@@ -32,7 +32,10 @@ def main():
     env = dict(os.environ)
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copyfile(os.path.join(DATA, NAME), os.path.join(tmp, NAME))
-        run = subprocess.run([binary, "-o", "out.gcode", NAME], cwd=tmp, capture_output=True, text=True, env=env)
+        # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+        # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+        run = subprocess.run([binary, "--project-settings-as-saved", "-o", "out.gcode", NAME], cwd=tmp, capture_output=True, text=True,
+                             env=env)
         events = [json.loads(l[len("[[SLICER_EVENT]] "):]) for l in run.stdout.splitlines()
                   if l.startswith("[[SLICER_EVENT]] ")]
         events = [e for e in events if e.get("event") == "validation_error"]

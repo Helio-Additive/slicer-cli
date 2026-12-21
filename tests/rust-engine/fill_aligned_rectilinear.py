@@ -30,11 +30,11 @@ BASE = {
 }
 CASES = {
     "top": ({"top_surface_pattern": "alignedrectilinear"},
-            ("2c65377334b76d5d8035b9ab2e385d0fcbcbe27805e34cfaa8627754938650b7", 6639)),
+            ("bd72466e55b514c2182f29b23a546479cfe36254b25b3653b173d092763438a3", 6639)),
     "internal-solid": ({"internal_solid_infill_pattern": "alignedrectilinear"},
-                       ("c68d0dcb74941156d968bd91ef8a88122eef091e5fbca067e6a4ecd9144e7f87", 6650)),
+                       ("410a2f23d663d622579b2ce7b2746b31788cffff87b83a0424a9f7cf6f58242a", 6650)),
     "sparse": ({"sparse_infill_pattern": "alignedrectilinear"},
-               ("b5f943df8229e42779a9cb1f05e1cbebdb7cfde3672069f5342c0a16c9fa7459", 6613)),
+               ("496bbfd3ef737005f13d304287c4f78927c00d544b82a1cbc110824fa5b717cc", 6613)),
 }
 
 

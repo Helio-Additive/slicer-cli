@@ -31,7 +31,7 @@ BASE = {
 }
 CASES = {
     "one-wall": ({"wall_loops": "1"},
-                 ("ba59984ff911f31c4930886159a694fa866d1057bc609fd143a3af6fbcf23557", 6260)),
+                 ("21392b99af07a1545e9bc7f0b8895be289c058ca70ec70803879347b5f45cf60", 6260)),
 }
 
 

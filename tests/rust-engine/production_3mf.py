@@ -24,7 +24,10 @@ def slice_case(binary, directory):
     directory.mkdir()
     model, output = directory / "model.3mf", directory / "out.gcode"
     shutil.copyfile(PROJECT, model)
-    run = subprocess.run([str(binary), "-o", str(output), str(model)], cwd=directory, capture_output=True, text=True)
+    # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+    # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+    run = subprocess.run([str(binary), "--project-settings-as-saved", "-o", str(output), str(model)], cwd=directory,
+                         capture_output=True, text=True)
     digest = hashlib.sha256(output.read_bytes()).hexdigest() if output.exists() else None
     return {"status": run.returncode, "gcode": digest}
 

@@ -21,8 +21,8 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items")
 CASES = {
-    "cube_modifier_y29.3mf": ("426de84bafb281fa733dded8e85a9d86e8dd5ace6bbaa7abd283a57fdf408453", 23101),
-    "two_objects_one_with_modifier.3mf": ("254e89076f81c11f1c50d6c86cef4754083be1dae415263f799054889479eba2", 34855),
+    "cube_modifier_y29.3mf": ("c81424a6dbdcea8fef273ae215b50e691f68c8932841d074c06194d3f403b9b1", 23101),
+    "two_objects_one_with_modifier.3mf": ("7610276aba1c8a2bc9485af0fcd3c79311ca9fb8663a4c0014d7aa581cab13a5", 34855),
 }
 
 
@@ -33,7 +33,10 @@ def main():
     for name, (sha, lines) in CASES.items():
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copyfile(os.path.join(DATA, name), os.path.join(tmp, name))
-            run = subprocess.run([binary, "-o", "out.gcode", name], cwd=tmp, capture_output=True, text=True, env=env)
+            # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+            # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+            run = subprocess.run([binary, "--project-settings-as-saved", "-o", "out.gcode", name], cwd=tmp, capture_output=True,
+                                 text=True, env=env)
             out = os.path.join(tmp, "out.gcode")
             if run.returncode != 0 or not os.path.exists(out):
                 print(f"FAIL {name}: exit {run.returncode}: {(run.stdout + run.stderr)[-300:]}")

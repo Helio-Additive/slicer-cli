@@ -67,7 +67,15 @@ check_gcode() {
         fail "$name" "no usable G-code in $file"
     fi
 }
-expect_exit slice-3mf 0 -- "$BIN" -o "$TMP/3mf/cube.gcode" "$DATA/painted_cube.3mf"
+# A 3MF with geometry only names no printer: refused as slicer_cli refuses it (cli_startup.cpp 379-393), exit status 1.
+expect_exit geometry-only-3mf-refused 1 -- "$BIN" -o "$TMP/3mf/geometry.gcode" "$DATA/painted_cube.3mf"
+if grep -q 'holds geometry only, with no printer or print settings. Name the printer with --printer-preset' "$TMP/err" && [ ! -e "$TMP/3mf/geometry.gcode" ]; then
+    ok geometry-only-3mf-sentence
+else
+    fail geometry-only-3mf-sentence "$(cat "$TMP/err")"
+fi
+# The same cube as a Bambu Studio project with its settings.
+expect_exit slice-3mf 0 -- "$BIN" -o "$TMP/3mf/cube.gcode" "$DATA/painted_cube_tagged.3mf"
 check_gcode slice-3mf-gcode "$TMP/3mf/cube.gcode"
 expect_exit slice-stl 0 -- "$BIN" --config "$DATA/cube_arachne_settings.json" --output="$TMP/stl.gcode" "$ROOT/tests/rust-engine/fixtures/Cube_25.6.stl"
 check_gcode slice-stl-gcode "$TMP/stl.gcode"
@@ -178,7 +186,7 @@ else
 fi
 
 # The same input gives the same bytes.
-"$BIN" -o "$TMP/again.gcode" "$DATA/painted_cube.3mf" >/dev/null 2>&1
+"$BIN" -o "$TMP/again.gcode" "$DATA/painted_cube_tagged.3mf" >/dev/null 2>&1
 if cmp -s "$TMP/3mf/cube.gcode" "$TMP/again.gcode"; then ok deterministic; else fail deterministic "two runs differ"; fi
 
 expect_exit scoped-geometry 0 -- python3 "$ROOT/tests/rust-engine/scoped_geometry.py" "$BIN"

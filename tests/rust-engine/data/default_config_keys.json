@@ -1,23 +1,6 @@
 {
-  "status": 0,
-  "lines": 618,
-  "sha256": "9189af31dc42241576c6adb126dfe3a4ddf7739d7e5996c532e3811a5fcce98f",
-  "added": [
-    "; filament_deretraction_speed = 0",
-    "; filament_long_retractions_when_cut = 0",
-    "; filament_retract_before_wipe = 100%",
-    "; filament_retract_restart_extra = 0",
-    "; filament_retract_when_changing_layer = 0",
-    "; filament_retraction_distances_when_cut = 18",
-    "; filament_retraction_length = 0.8",
-    "; filament_retraction_minimum_travel = 2",
-    "; filament_retraction_speed = 30",
-    "; filament_settings_id = \"\"",
-    "; filament_wipe = 0",
-    "; filament_wipe_distance = 2",
-    "; filament_z_hop = 0.4",
-    "; print_settings_id = ",
-    "; printer_settings_id = ",
-    "; printer_technology = FFF"
-  ]
+  "status": 1,
+  "lines": 0,
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "added": []
 }

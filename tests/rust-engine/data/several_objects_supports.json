@@ -11,8 +11,8 @@
   "wipe_tower_y": [
    "; wipe_tower_y = 217.697"
   ],
-  "gcode_without_tower": "173346886ac32b17bc925ed5a4972e10dd1d69f5de3077ae5b1f67630659278f",
-  "gcode": "c45226ad0fa781c53601746603059345c0d073f57745eda64f53e7e72d660575"
+  "gcode_without_tower": "dc5c448d6cbeb8769ba48542e2bafdf1c01a0fc7234646ece6bf03d18f08501c",
+  "gcode": "fd8aa3fa7856a8e723021db6353357fd254063817545e5289e58e102a34b6f2a"
  },
  "own-support-layers": {
   "status": 0,
@@ -26,8 +26,8 @@
   "wipe_tower_y": [
    "; wipe_tower_y = 217.697"
   ],
-  "gcode_without_tower": "8111b87bb29965214207c6254a6b6f891c787f09c10155f9188cc37a6fd9bb7f",
-  "gcode": "44c5d576335e6b14100bb4afc4a714236727a7bd701ceccdd132c94edd010595"
+  "gcode_without_tower": "dc81f7452c14fc030a62433ec8ab6b8019441dd9aa4fa69cd00e6440da91b62b",
+  "gcode": "e4e3347575cd96671df99ced703390aad318c65a52fc6167ccbccc6f9256e5ce"
  },
  "dontcare-tower": {
   "status": 0,
@@ -41,8 +41,8 @@
   "wipe_tower_y": [
    "; wipe_tower_y = 220.697"
   ],
-  "gcode_without_tower": "ecfc27fe733287f6aa3a862272386fe74683359f64fbf92cae761ea1d3a8e32f",
-  "gcode": "11d53ffca96c982db6ba371d80b1baef8329fef40985a9cf4dc039cfd6588a33"
+  "gcode_without_tower": "acd9be873af4eca528b36138a42929d7df14ba3121478d5afc5a93cb105cf54b",
+  "gcode": "469054bf6d66566663076c9ae58b3482180bf63e2607cff2b9b8f2c5d83e7570"
  },
  "dontcare-no-tower": {
   "status": 0,
@@ -56,8 +56,8 @@
   "wipe_tower_y": [
    "; wipe_tower_y = 220.697"
   ],
-  "gcode_without_tower": "b0782a6ec0dfbfe872860f1e99adc55e5556750fe9ab1d67b3c35f3d20d61d5c",
-  "gcode": "cd0b13491a29a3259e79f77f79c879fb6633456756f675e7d2f6554e0021ab32"
+  "gcode_without_tower": "f509c23c74d3b3d917bb12ac313d1d1a7f9d8fa588284e7ec20c73684b4a3385",
+  "gcode": "f2ecee572af7f47e99d3333700d87b72ac0b36e2a46b4b53e68070e075134561"
  },
  "dontcare-normal-tower": {
   "status": 0,
@@ -71,8 +71,8 @@
   "wipe_tower_y": [
    "; wipe_tower_y = 220.697"
   ],
-  "gcode_without_tower": "14635c8f02c8a635229be624e1c252f0945f5d845a8cbb3cb015630cd851fdac",
-  "gcode": "0a4753fa1b69c028b3ed14d5e51c61ccbadb6c26ec38cedc639ded5cf260ecdb"
+  "gcode_without_tower": "a69297103d1574b65e5115739281f6213b55f8643c80b9334abda311a16a0bcc",
+  "gcode": "325b80275a4136e387c204a7b1611642b660e99478a373287845249f3ed2aebf"
  },
  "dontcare-brim-tower": {
   "status": 0,
@@ -86,8 +86,8 @@
   "wipe_tower_y": [
    "; wipe_tower_y = 220.697"
   ],
-  "gcode_without_tower": "8cd6fd81b828850aac7c18cfb55af6bceb1debfc848f76bf350b730734d3dff8",
-  "gcode": "a207dfa62e54e4d471069d29c4d00b7b541a51a49962a199d2f5f5392a94f5f3"
+  "gcode_without_tower": "79f7ce49a3f90f9a656e4593fa6c55542609acd3d027c9b62e740c699dbf93be",
+  "gcode": "54db3cdca5397c201e3f6e2aed58a47dedc13320c93445b915f87c800a2e4073"
  },
  "dontcare-by-object": {
   "status": 0,
@@ -101,8 +101,8 @@
   "wipe_tower_y": [
    "; wipe_tower_y = 220.697"
   ],
-  "gcode_without_tower": "08489cc2c868c75a5e7c38d15c7c9c310154a244dd80d7eefb4afe8a6880a297",
-  "gcode": "64399f7b30d86f4d4ede5db983402134804bb1973b72caf5722c563e4ce67adb"
+  "gcode_without_tower": "e4a2b89b3b4e579992c4d8af2c52144c5b8f5231b52fdfdabb1e9a78db272617",
+  "gcode": "0187a7d7da7899634ff1e9a6a745d392caee74b3f94e358778d65ffef494e11a"
  },
  "dontcare-normal-by-object": {
   "status": 0,
@@ -116,7 +116,7 @@
   "wipe_tower_y": [
    "; wipe_tower_y = 220.697"
   ],
-  "gcode_without_tower": "b01ec4bbcfc85927e99782393ee344bf1efcc7263fecc6fc5ae484975acfcd5a",
-  "gcode": "1e2c6c4db7de19517dd5c99fda2ba90815ab9d36adaafcd7ba47e945fa1521b7"
+  "gcode_without_tower": "8b0f05c0e84e3980c12844a0c3856ad6144a5a8d5a871a5e220dff6f2276a85c",
+  "gcode": "39c46480bc8ad2b917451e95ed177298ebb6ccab9795deeee52cd169dbb5ab56"
  }
 }

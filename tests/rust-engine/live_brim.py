@@ -103,7 +103,9 @@ def slice_case(binary, directory, model, changes, copies):
                 if entry.filename == "Metadata/project_settings.config":
                     data = json.dumps(settings, indent=4).encode()
                 dst.writestr(entry, data)
-        command = [str(binary), "-o", str(output), str(m)]
+        # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+        # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+        command = [str(binary), "--project-settings-as-saved", "-o", str(output), str(m)]
     else:
         for i in range(copies):
             m = directory / f"{model}_{i}.stl"

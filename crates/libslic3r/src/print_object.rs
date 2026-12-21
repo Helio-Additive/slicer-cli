@@ -10008,8 +10008,13 @@ pub mod faithful {
                     }
                 }
 
-                let max_volumetric_speed = filament_max_volumetric_speed[idx_for_filament];
-                let flow_ratio = filament_flow_ratio[idx_for_filament];
+                // FIDELITY-NOTE: PrintObject.cpp 357-358 index the two vectors with the row found in the variant
+                // table. A settings file whose variant table has more rows than these lists (four rows of
+                // `filament_self_index` over two values) makes the C++ read past the end, which is undefined; the
+                // port reads such a row as `ConfigOptionVector::get_at` does (Config.hpp 681-685: the first
+                // value), which is what PrintApply.cpp 1480 takes for the same row of the same list.
+                let max_volumetric_speed = crate::gcode::wipe_tower::get_at(&filament_max_volumetric_speed, idx_for_filament);
+                let flow_ratio = crate::gcode::wipe_tower::get_at(&filament_flow_ratio, idx_for_filament);
 
                 // height * (width - height * (1 - PI / 4)) * flow_ratio: the inner difference contracts to an fma.
                 let mm3_per_mm = height * (-height).mul_add(1.0 - std::f64::consts::PI / 4.0, width) * flow_ratio;

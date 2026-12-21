@@ -38,7 +38,7 @@ BASE = {
 }
 CASES = {
     "back": ({"seam_position": "back"},
-             ("0ebeb70512f4e0f1d92027051a5608ac59d30c9fb46a93219d5c520d02d1cf27", 35686)),
+             ("cf88a1bc8a9af597881694fe26d243fa2bb08828003845ff7e8e9adbffc5f9cc", 35686)),
 }
 
 

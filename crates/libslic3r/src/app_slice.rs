@@ -1915,6 +1915,13 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
 /// (`Model::add_object(const ModelObject&)`, Model.cpp 623: `ModelObject::new_clone`, new ids), then the
 /// `model_loaded` event; `cli_model_files_place_on_bed` gives the instances. `=0`: the earlier direct load.
 fn cli_model_files_model(inputs: &[std::path::PathBuf]) -> Result<crate::model::Model> {
+    cli_model_files_model_announced(inputs, true)
+}
+
+/// [`cli_model_files_model`], with or without the `model_loaded` events. slicer_cli loads a run's model files once
+/// (src/cli_load_slice_inputs.cpp 99-114, cli_model_load.cpp 269-271), so each file is announced once; a second
+/// Model built from the same files, as [`put_tower_of_model_files_inside_plate`] builds one, says nothing.
+fn cli_model_files_model_announced(inputs: &[std::path::PathBuf], announce: bool) -> Result<crate::model::Model> {
     // cli_load_slice_inputs.cpp 99-114: what is said of a file that cannot be loaded.
     let refuse = |code: i32, message: String| {
         anyhow::Error::new(ModelLoadRefusal {
@@ -1981,12 +1988,14 @@ fn cli_model_files_model(inputs: &[std::path::PathBuf]) -> Result<crate::model::
             }
         }
         // R1034: cli_model_load.cpp 269-271, the `model_loaded` event of each model file (the path as given).
-        let event = serde_json::json!({"event": "model_loaded", "message": format!("Loaded {loaded} object(s) from {name}"),
-            "objects": loaded, "path": file, "tag": "ModelFileLoaded"});
-        use std::io::Write;
-        let mut out = std::io::stdout();
-        let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
-        let _ = out.flush();
+        if announce {
+            let event = serde_json::json!({"event": "model_loaded", "message": format!("Loaded {loaded} object(s) from {name}"),
+                "objects": loaded, "path": file, "tag": "ModelFileLoaded"});
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
+            let _ = out.flush();
+        }
     }
     cli_model_files_place_on_bed(&mut model);
     Ok(model)
@@ -9627,7 +9636,9 @@ fn put_tower_of_model_files_inside_plate(
     let model = if inputs.len() == 1 {
         live_model_from_desktop_placement(&desktop_place_stl(mesh, settings), settings, "")
     } else {
-        let mut model = cli_model_files_model(inputs)?;
+        // CLI_MODEL_FILES_ANNOUNCED_ONCE (faithful): the files were announced when the run loaded them; `=0`
+        // prints each file's `model_loaded` event a second time here.
+        let mut model = cli_model_files_model_announced(inputs, !crate::faithful_gate("CLI_MODEL_FILES_ANNOUNCED_ONCE"))?;
         cli_model_files_desktop_cells(&mut model, settings);
         model
     };

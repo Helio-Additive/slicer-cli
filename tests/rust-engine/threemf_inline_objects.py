@@ -27,7 +27,9 @@ def main():
     want = json.load(open(os.path.join(ROOT, "tests/rust-engine/data/threemf_inline_objects.json")))
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copyfile(os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items", NAME), os.path.join(tmp, NAME))
-        run = subprocess.run([binary, "-o", "out.gcode", NAME], cwd=tmp, capture_output=True, text=True)
+        # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+        # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+        run = subprocess.run([binary, "--project-settings-as-saved", "-o", "out.gcode", NAME], cwd=tmp, capture_output=True, text=True)
         events = [json.loads(l.split("[[SLICER_EVENT]] ", 1)[1]) for l in run.stdout.splitlines()
                   if "[[SLICER_EVENT]] " in l and ('"clearance_violation"' in l or '"validation_error"' in l)]
         written = os.path.exists(os.path.join(tmp, "out.gcode"))

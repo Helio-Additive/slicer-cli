@@ -61,7 +61,10 @@ def slice_job(binary, directory):
     directory.mkdir()
     model, output = directory / "tee.3mf", directory / "out.gcode"
     project(model)
-    run = subprocess.run([binary, "-o", output, model], cwd=directory, capture_output=True, text=True)
+    # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+    # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+    run = subprocess.run([binary, "--project-settings-as-saved", "-o", output, model], cwd=directory,
+                         capture_output=True, text=True)
     text = output.read_text() if run.returncode == 0 and output.exists() else ""
     layers = []
     for block in text.split("; CHANGE_LAYER")[1:]:

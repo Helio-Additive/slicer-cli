@@ -49,7 +49,10 @@ def make_project(path, options):
 def slice_case(binary, work, name, options):
     model, output = work / (name + ".3mf"), work / (name + ".gcode")
     make_project(model, options)
-    run = subprocess.run([str(binary), "--config", str(work / "settings.json"), "-o", str(output), str(model)],
+    # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+    # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+    run = subprocess.run([str(binary), "--project-settings-as-saved", "--config", str(work / "settings.json"),
+                          "-o", str(output), str(model)],
                          cwd=work, capture_output=True, text=True)
     if run.returncode or not output.exists():
         return {"status": run.returncode, "z_heights": [], "gcode": ""}
