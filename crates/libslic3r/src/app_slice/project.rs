@@ -243,7 +243,18 @@ pub(super) fn sliced_objects(
             | crate::print_object_slice::PrintObjectSliceError::InvalidArgument(text) => anyhow::anyhow!(text),
         })?;
 
-        let layers = std::mem::take(&mut object.m_layers);
+        let mut layers = std::mem::take(&mut object.m_layers);
+        // SLICED_OBJECT_FIRST_LAYER_ID (faithful): Fill.cpp 701, 914 `f->layer_id = this->id() -
+        // this->object()->get_layer(0)->id()`: a layer of the live object keeps the id of the object's first layer for
+        // it, which is the raft's layer count (PrintObjectSlice.cpp 37-60). `=0`: 0, so the fill of an object on a
+        // raft took its angle from the layer's own id.
+        if crate::faithful_gate("SLICED_OBJECT_FIRST_LAYER_ID") {
+            if let Some(first) = layers.first().map(|layer| layer.id()) {
+                for layer in layers.iter_mut() {
+                    layer.set_object_first_layer_id(first);
+                }
+            }
+        }
         let model_object = object.model_object(print);
         let trafo_centered = object.trafo_centered();
         let volumes: Vec<(TriangleMesh, [f64; 12], bool)> = model_object
