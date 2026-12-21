@@ -462,7 +462,9 @@ impl Engine for BambuStudio {
     }
 
     fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
-        None
+        // SUPPORT_NEED_CHECK (faithful): PrintObject.cpp 1335-1356, an object printed without supports is checked for
+        // regions that nothing holds. `=0`: no check, as before.
+        ::libslic3r::faithful_gate("SUPPORT_NEED_CHECK").then_some(::libslic3r::support::support_need::is_support_necessary as ::libslic3r::support::support_need::SupportNeedCheck)
     }
 
     fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {

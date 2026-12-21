@@ -809,6 +809,8 @@ fn slice_loaded_plate(
     print.set_model(plate.clone());
     print.set_extruders_model(plate);
     print.set_status_callback(|percent, message| info!("Progress: {percent}% - {message}"));
+    // cli_plate_print.cpp 573-590: the warning of an object that needs supports, with where.
+    print.support_need_callback = Some(plate_report::emit_support_need);
     applied.set_BBL_Printer(print.is_bbl_printer());
     if applied.is_sequential_print() {
         // Print.cpp:1126, in Print::validate: the order of the instances, which is kept on them. The checks below make

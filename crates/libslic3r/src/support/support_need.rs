@@ -30,3 +30,43 @@ pub fn live_support_need(check: SupportNeedCheck, print: &mut Print, model_objec
     print.m_objects.insert(k, object);
     need
 }
+
+/// PrintObject.cpp:6524-6538 `SupportNecessaryType PrintObject::is_support_necessary()`, with the words of
+/// `generate_support_material()` (:1348-1354) and the layers `add_unsupported_heights` (cli_plate_report.cpp:215-240) reads
+/// before `clear_support_layers()` (:1506-1518) empties them: the regions of a layer are kept by the tree support here,
+/// not by the layer, so there is nothing to empty but the support layers.
+pub fn is_support_necessary(this: &mut PrintObject, print: &Print) -> Result<Option<SupportNeed>> {
+    use crate::support::support_parameters::SupportParameters;
+    use crate::support::tree_support::TreeSupport;
+    // const double cantilevel_dist_thresh = scale_(6);
+    let cantilevel_dist_thresh = 6. / crate::libslic3r::scaling_factor();
+    let object = this.model_object(print).name.clone();
+    let tops: Vec<f64> = this.m_layers.iter().map(|layer| layer.print_z).collect();
+    let need = {
+        // TreeSupport tree_support(*this, m_slicing_params);
+        let slicing_params = this.slicing_parameters().clone();
+        let support_params = SupportParameters::new(this, print).map_err(|e| crate::Error::Slicing(format!("{e:?}")))?;
+        let bed = crate::support::tree_support_3d::get_bed_shape_with_excluded_area(print.full_print_config(), false);
+        let mut tree_support = TreeSupport::new(this, print, &slicing_params, support_params, &bed);
+        // need to set support type to fully utilize the power of feature detection
+        tree_support.support_type = crate::print_config::enums::SupportType::StTreeAuto as i32;
+        tree_support.detect_overhangs(true)?;
+        let reason = if tree_support.has_sharp_tails {
+            Some("floating regions")
+        } else if tree_support.has_cantilever && tree_support.max_cantilever_dist > cantilevel_dist_thresh {
+            Some("floating cantilever")
+        } else {
+            None
+        };
+        reason.map(|reason| {
+            let unsupported = |i: &usize| !tree_support.layer_sharp_tails[*i].is_empty() || !tree_support.layer_cantilevers[*i].is_empty();
+            // `posSupportMaterial` is the sixth step of an object (Print.hpp 133-135).
+            SupportNeed { object, step: 5, reason, layers: (0..tops.len()).filter(unsupported).map(|i| (i, tops[i])).collect() }
+        })
+    };
+    // this->clear_support_layers();
+    if this.m_shared_object.is_none() {
+        this.m_support_layers.clear();
+    }
+    Ok(need)
+}
