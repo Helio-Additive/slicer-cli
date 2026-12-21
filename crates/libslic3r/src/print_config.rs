@@ -211,6 +211,10 @@ pub struct PrintConfig {
     /// (PrintRegion.cpp:27-28). The PrintObjectConfig carries a historical
     /// copy of the same JSON key; this is the faithful print-level home.
     pub initial_layer_line_width: CoordF,
+    /// Line width of the infill of the initial layer (mm). 0 = follow `initial_layer_line_width`.
+    /// BambuStudio: `initial_layer_infill_line_width` (PrintConfig.hpp:1638, coFloat, default 0:
+    /// PrintConfig.cpp:3994-4004), read by `PrintRegion::flow` for the infill roles (PrintRegion.cpp:29-31).
+    pub initial_layer_infill_line_width: CoordF,
 
     // === Skirt/Brim ===
     /// Number of skirt loops.
@@ -1446,6 +1450,8 @@ impl Default for PrintConfig {
             extrusion_multiplier: 1.0,
             // PrintConfig.cpp:3004-3011 default ConfigOptionFloat(0.4)
             initial_layer_line_width: 0.4,
+            // PrintConfig.cpp:4004 default ConfigOptionFloat(0.)
+            initial_layer_infill_line_width: 0.0,
 
             // Skirt/Brim
             skirt_loops: 0, // Default to no skirt (opt-in); reference 3DBenchy has skirt_loops=0
@@ -3004,6 +3010,14 @@ impl PrintConfig {
             "initial_layer_line_width" => {
                 if let Some(v) = parse_f64(value) {
                     self.initial_layer_line_width = v;
+                }
+                true
+            }
+            // PrintConfig.hpp:1638: print-level option read by PrintRegion::flow for the infill roles
+            // of the initial layer (PrintRegion.cpp:29-31).
+            "initial_layer_infill_line_width" => {
+                if let Some(v) = parse_f64(value) {
+                    self.initial_layer_infill_line_width = v;
                 }
                 true
             }

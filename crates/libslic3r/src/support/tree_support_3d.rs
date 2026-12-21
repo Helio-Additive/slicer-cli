@@ -10793,6 +10793,24 @@ fn assemble_print_of_size(
     let region_diff = print.m_default_region_config.diff(&new_full_config).unwrap();
     // PrintApply.cpp:1644-1678
     if !full_config_diff.is_empty() {
+        // PrintApply.cpp:1655-1662: the placeholder parser's own configuration is cleared, takes the profile aliases
+        // for PrintBase::output_filename() and then the filament overrides, so that a custom G-code reads an extruder's
+        // retraction option as its filament overrides it ("Placeholders do not respect filament overrides.").
+        // `PRINT_APPLY_PLACEHOLDER_OVERRIDES=0` gives the earlier arm, where the parser read the machine's values.
+        if crate::faithful_gate("PRINT_APPLY_PLACEHOLDER_OVERRIDES") {
+            let pp = &mut print.base.base.m_placeholder_parser;
+            pp.clear_config();
+            for (alias, key) in [
+                ("print_preset", "print_settings_id"),
+                ("filament_preset", "filament_settings_id"),
+                ("printer_preset", "printer_settings_id"),
+            ] {
+                if let Some(opt) = ConfigOptionResolver::option(&new_full_config, key) {
+                    pp.set(alias, crate::config::ConfigOption::clone(opt));
+                }
+            }
+            let _ = pp.apply_config(&filament_overrides);
+        }
         let _ = print.m_config.apply_only(&new_full_config, &print_diff, true);
         let keys = filament_overrides.keys();
         let _ = print.m_config.apply_only(&filament_overrides, &keys, true);
