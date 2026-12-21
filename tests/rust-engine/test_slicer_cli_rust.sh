@@ -368,5 +368,11 @@ expect_exit avoid-crossing-perimeters 0 -- python3 "$ROOT/tests/rust-engine/avoi
 # also with reduce_crossing_wall, supports, a skirt and a brim.
 expect_exit infill-first 0 -- python3 "$ROOT/tests/rust-engine/infill_first.py" "$BIN"
 
+# `--slice N --outputdir DIR` on a project of two plates, as saved and with today's presets: plate N alone, every plate
+# from one load of the file with `--slice 0`, a plate beyond the count refused (cli_slice_run.cpp 388-470), and the
+# warning of an object that needs supports with its layers (PrintObject.cpp 1335-1356, cli_plate_report.cpp 215-255);
+# slicer_cli's G-code byte for byte and its result.json.
+expect_exit project-slice-plates 0 -- python3 "$ROOT/tests/rust-engine/project_slice_plates.py" "$BIN"
+
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
