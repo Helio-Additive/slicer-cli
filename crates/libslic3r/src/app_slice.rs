@@ -1796,7 +1796,7 @@ pub fn slice_mode_files_for_cli(
     let gcode_path = outputdir.join("plate_1.gcode");
     let _ = fs::remove_file(&gcode_path);
     let slice_started = std::time::Instant::now();
-    let (print, _, objects) = slice_stl_print_files(inputs, true, settings_json, legacy_gcode, job, verbose)?;
+    let (mut print, _, objects, mut applied) = slice_stl_print_files(inputs, true, settings_json, legacy_gcode, job, verbose)?;
     // R1047 CLI_GCODE_PATH_CONFLICT_REFUSAL (faithful): main.cpp 12177-12187, a toolpath conflict stops the plate
     // before any G-code is written (the engine's result: print.rs GCODE_PATH_CONFLICT_CHECK).
     if crate::faithful_gate("CLI_GCODE_PATH_CONFLICT_REFUSAL") {
@@ -1805,7 +1805,12 @@ pub fn slice_mode_files_for_cli(
             return Err(anyhow::Error::new(GcodePathConflictRefusal { conflict }));
         }
     }
-    print.export_gcode(&gcode_path).with_context(|| format!("Failed to export G-code to {:?}", gcode_path))?;
+    match applied.as_mut() {
+        // MODEL_FILES_GCODE_CLASS: the class `GCode` writes the plate.
+        Some(applied) => print.export_applied(applied, &gcode_path),
+        None => print.export_gcode(&gcode_path),
+    }
+    .with_context(|| format!("Failed to export G-code to {:?}", gcode_path))?;
     crate::g_code::correct_filament_volume_line(&gcode_path)?;
     cli_emit_filament_map_limited(&print);
     // R1047 CLI_POST_SLICE_CHECKS (faithful): main.cpp 12232, the checks after the export end the plate (the G-code
@@ -1854,7 +1859,7 @@ pub fn slice_stl_files_to_gcode_for_cli(
 fn slice_files_to_gcode_for_cli(
     inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
 ) -> Result<()> {
-    let (print, __proc_s, _) = slice_stl_print_files(inputs, arrange, settings_json, legacy_gcode, job, verbose)?;
+    let (mut print, __proc_s, _, mut applied) = slice_stl_print_files(inputs, arrange, settings_json, legacy_gcode, job, verbose)?;
     let __timing = crate::probe_enabled("SLICE_PHASE_TIMING");
 
     // Export G-code using Print::export_gcode().
@@ -1864,9 +1869,12 @@ fn slice_files_to_gcode_for_cli(
             .with_context(|| format!("Failed to create output directory {:?}", parent))?;
     }
     let __t_exp = std::time::Instant::now();
-    print
-        .export_gcode(output)
-        .with_context(|| format!("Failed to export G-code to {:?}", output))?;
+    match applied.as_mut() {
+        // MODEL_FILES_GCODE_CLASS: the class `GCode` writes the plate.
+        Some(applied) => print.export_applied(applied, output),
+        None => print.export_gcode(output),
+    }
+    .with_context(|| format!("Failed to export G-code to {:?}", output))?;
     crate::g_code::correct_filament_volume_line(output)?;
     cli_emit_filament_map_limited(&print);
     if __timing {
@@ -1895,7 +1903,7 @@ pub fn slice_stl_to_print(input: &Path, settings_json: &Path) -> Result<Print> {
 }
 
 fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool) -> Result<(Print, f64)> {
-    slice_stl_print_files(&[input.to_path_buf()], false, settings_json, legacy_gcode, job, verbose).map(|(print, s, _)| (print, s))
+    slice_stl_print_files(&[input.to_path_buf()], false, settings_json, legacy_gcode, job, verbose).map(|(print, s, _, _)| (print, s))
 }
 
 /// R1035: the model files loaded into the run's Model as cli_model_load.cpp loads them (110-280; gate
@@ -2651,7 +2659,7 @@ fn cli_model_files_object_id(_n: usize, k: usize) -> usize {
 /// [`slice_stl_print`] for one or (with `arrange`, R1032, gate CLI_SEVERAL_MODEL_FILES, faithful from R1033) several model files.
 fn slice_stl_print_files(
     inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
-) -> Result<(Print, f64, Vec<serde_json::Value>)> {
+) -> Result<(Print, f64, Vec<serde_json::Value>, Option<crate::print::faithful::Print>)> {
     let input: &Path = inputs.first().context("no model file")?;
     let CliJobSettings { overrides, nozzle, no_check, .. } = job;
     info!("Slicing (in-process): {:?}", input);
@@ -2778,7 +2786,7 @@ fn slice_stl_print_files(
     // per-filament vectors, so GlobalFeatureFilaments::from_full_config (Model.cpp 3399-3413) counts the
     // filaments the settings file's filament_diameter lists; `=0` arranges with the widened settings.
     let arrange_settings = crate::faithful_gate("CLI_ARRANGE_FRONT_END_CONFIG").then(|| settings_value.clone());
-    settings_before_print_apply(
+    let (print_variant_index, ori_full_print_config) = settings_before_print_apply(
         &mut settings_value,
         &crate::engine::FrontEndJob {
             model: None,
@@ -2940,6 +2948,18 @@ fn slice_stl_print_files(
         }
         _ => None,
     };
+    // MODEL_FILES_GCODE_CLASS (opt-in): the model files as one plate of a Model, which goes the way a project's plate
+    // goes: `Print::apply` on the Model, the slice of its print objects, and after `Print::process` the class `GCode`
+    // (project.rs `slice_loaded_plate`). Off: the live objects made of the placed meshes and the export of
+    // `Print::export_gcode`.
+    let class_plate = match &desktop_place {
+        Some(place) if crate::engine::engine().slices_project_from_model() && crate::opt_in_gate("MODEL_FILES_GCODE_CLASS") => {
+            let mut all = vec![(place, file_name_of(input))];
+            all.extend(more_places.iter().map(|(p, n)| (p, n.clone())));
+            Some(live_model_from_desktop_placements(&all, true))
+        }
+        _ => None,
+    };
     // Probe TREE_PIN_MODEL_PROBE (diagnostics only, R934): builds the same Model for any placed STL, times it and
     // drops it, to localize the R933 runaway; the Print never sees it, so the output does not change.
     if crate::probe_enabled("TREE_PIN_MODEL_PROBE") {
@@ -2978,6 +2998,7 @@ fn slice_stl_print_files(
     // Create PrintObject — slicing happens internally during Print::process().
     info!("Creating PrintObject...");
     let more_object_config = object_config.clone();
+    let class_region_config = class_plate.is_some().then(|| region_config.clone());
     let mut print_object = PrintObject::with_config(mesh, object_config);
     if let Some(place) = desktop_place {
         // The volume-local mesh goes through the exact composed f32 slicing
@@ -3054,6 +3075,66 @@ fn slice_stl_print_files(
     print.support_need_callback = Some(plate_report::emit_support_need);
     // R1033 (several model files): the instances' label ids (`ModelInstance::get_labeled_id`, the ObjectBase id).
     let file_count = 1 + more_places.len();
+    if let (Some(mut plate), Some(region_config)) = (class_plate, class_region_config) {
+        let labelled = arrange || (file_count > 1 && !label_ids.is_empty());
+        for (k, object) in plate.objects.iter_mut().enumerate() {
+            for instance in object.instances.iter_mut() {
+                // The id the instance has in slicer_cli's run (`ModelInstance::get_labeled_id`).
+                instance.loaded_id = label_ids.get(k).copied().filter(|_| labelled).unwrap_or_else(|| cli_model_files_label_id(file_count, k));
+                instance.use_loaded_id_for_label = true;
+            }
+        }
+        let settings = print.raw_settings.clone().context("the settings of the model files")?;
+        let filaments = print.config().num_filaments();
+        let with_bed_temperatures = |mut config: DynamicPrintConfig| {
+            crate::g_code::front_end_state_plate_bed_temperatures(&mut config.base);
+            config
+        };
+        let full = with_bed_temperatures(crate::print::full_print_config_from_settings(&settings));
+        let mut applied = crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &print_variant_index);
+        if let Some(ori) = ori_full_print_config {
+            use crate::config::ConfigBase;
+            let mut ori = with_bed_temperatures(ori);
+            // What Print::apply settled of the configuration before it kept it (PrintApply.cpp:1305-1453).
+            let settled = applied.base.base.m_ori_full_print_config.diff(&full)?;
+            ori.apply_only(&applied.base.base.m_ori_full_print_config, &settled, true)?;
+            applied.base.base.m_ori_full_print_config = ori;
+        }
+        if applied.m_objects.is_empty() {
+            // GCode.cpp 2812-2814, 2828-2830.
+            return Err(anyhow::Error::new(ExportSlicingError {
+                kind: "N6Slic3r12SlicingErrorE",
+                message: "No object can be printed. Maybe too small".to_owned(),
+            }));
+        }
+        print.print_variant_index = print_variant_index;
+        print.set_live_brim_model(plate.clone());
+        print.set_model(plate.clone());
+        print.set_extruders_model(plate);
+        applied.set_BBL_Printer(print.is_bbl_printer());
+        if applied.is_sequential_print() {
+            // Print.cpp:1126, in Print::validate: the order of the instances, which is kept on them.
+            crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
+        }
+        print.set_sliced_objects(project::sliced_objects(&mut applied, &more_object_config, &region_config, filaments)?);
+        if let Some(event) = clearance_event.as_deref() {
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            let _ = out.write_all(event.as_bytes());
+            let _ = out.flush();
+        }
+        let validation = no_check_layer_height_warning(validate_and_emit_warnings(&print), no_check);
+        if !validation.string.is_empty() && !validation.is_warning {
+            return Err(validation_refusal(validation));
+        }
+        if let Some(no_check) = no_check {
+            print.no_check = no_check;
+        }
+        info!("Running Print::process() pipeline...");
+        let started = std::time::Instant::now();
+        print.process_applied(&mut applied).context("Failed to process print")?;
+        return Ok((print, started.elapsed().as_secs_f64(), result_objects, Some(applied)));
+    }
     // R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT: several model files to `-o` take theirs too.
     if arrange || (file_count > 1 && !label_ids.is_empty()) {
         print_object.label_id = label_ids.first().copied().unwrap_or_else(|| cli_model_files_label_id(file_count, 0));
@@ -3102,7 +3183,7 @@ fn slice_stl_print_files(
         // diagnostic only: what the live Print::extruders() hands the header
         eprintln!("LIVE_PRINT_EXTRUDERS {:?} {:?}", print.extruders(true), print.extruders(false));
     }
-    Ok((print, __proc_s, result_objects))
+    Ok((print, __proc_s, result_objects, None))
 }
 
 /// A hard error of `Print::validate()`, carried to the front end so that it refuses the job the way

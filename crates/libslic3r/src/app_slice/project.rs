@@ -214,7 +214,7 @@ fn live_object_config(native: &DynamicPrintConfig, defaults: &DynamicPrintConfig
 
 /// The print objects of the loaded Model, sliced (PrintObjectSlice.cpp:1098-1200 `PrintObject::slice`), with the
 /// configs of their regions. A print object of several instances gives one live object per instance.
-fn sliced_objects(
+pub(super) fn sliced_objects(
     print: &mut pf::Print, object_config: &PrintObjectConfig, region_config: &PrintRegionConfig, filaments: usize,
 ) -> Result<Vec<SlicedObject>> {
     let mut out = Vec::new();
