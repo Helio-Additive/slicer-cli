@@ -1,14 +1,14 @@
 //! The settings a Bambu Studio project starts from: the presets this engine ships, with the file's settings over them
 //! (src/cli_load_project_archive.cpp `load_desktop_project_presets`, `resolve_bambu_project_profiles`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 
 use crate::config::{
-    ConfigBase, ConfigOptionFloats, ConfigOptionFloatsNullable, ConfigOptionInts, ConfigOptionResolver, ConfigOptionString,
+    ConfigBase, ConfigOption, ConfigOptionFloats, ConfigOptionFloatsNullable, ConfigOptionInts, ConfigOptionResolver, ConfigOptionString,
     ConfigOptionStrings, ForwardCompatibilitySubstitutionRule,
 };
 use crate::preset::Preset;
@@ -268,20 +268,85 @@ fn rebased_on_system_presets(
     Ok(DesktopLoad::Rebased(Box::new(rebased)))
 }
 
-/// src/cli_project_load.cpp:50-61 `same_value_repeated`
-fn same_value_repeated(a: &DynamicPrintConfig, b: &DynamicPrintConfig, key: &str) -> bool {
-    let elements = |c: &DynamicPrintConfig| c.option(key)?.as_vector_base()?.vserialize().ok();
+/// src/cli_project_load.cpp:50-69 `same_value_repeated`: two lists that hold one and the same value, whatever their
+/// lengths.
+fn same_value_repeated_options(a: Option<&dyn ConfigOption>, b: Option<&dyn ConfigOption>) -> bool {
+    let elements = |o: Option<&dyn ConfigOption>| o?.as_vector_base()?.vserialize().ok();
     let (Some(a), Some(b)) = (elements(a), elements(b)) else { return false };
     !a.is_empty() && !b.is_empty() && a.iter().chain(&b).all(|e| *e == a[0])
 }
 
-/// src/cli_project_load.cpp:107-117 `settings_replaced_by_presets`
-fn settings_replaced_by_presets(file: &DynamicPrintConfig, loaded: &DynamicPrintConfig) -> Result<Vec<String>> {
+fn same_value_repeated(a: &DynamicPrintConfig, b: &DynamicPrintConfig, key: &str) -> bool {
+    same_value_repeated_options(a.option(key), b.option(key))
+}
+
+/// src/cli_project_load.cpp:136-145 `settings_replaced_by_presets`
+pub(super) fn settings_replaced_by_presets(file: &DynamicPrintConfig, loaded: &DynamicPrintConfig) -> Result<Vec<String>> {
     Ok(file
         .diff(loaded)?
         .into_iter()
         .filter(|key| key != "different_settings_to_system" && key != "inherits_group" && !same_value_repeated(file, loaded, key))
         .collect())
+}
+
+/// src/cli_load_project_archive.cpp:363-371: of the settings the presets replaced, the values the file states:
+/// as the engine read each, and its text in the file.
+pub(super) fn replaced_file_values(replaced: &[String], file: &DynamicPrintConfig, file_settings: &Value) -> BTreeMap<String, Vec<String>> {
+    let mut values = BTreeMap::new();
+    for key in replaced {
+        let Some(stated) = file_settings.get(key) else { continue };
+        let of_key: &mut Vec<String> = values.entry(key.clone()).or_default();
+        of_key.push(file.opt_serialize(key).unwrap_or_default());
+        if let Some(text) = stated.as_str() {
+            of_key.push(text.to_owned());
+        }
+    }
+    values
+}
+
+/// src/cli_project_load.cpp:71-134 `keep_replaced_printed_differently`: of the settings the load replaced, those
+/// the print used with another value than the file's. Left out: a setting the command line wrote, the keys that
+/// index the presets' lists per variant, a setting the app does not show (no label, or the developer mode), and
+/// a setting of the project itself (the keys of a new PresetBundle's `project_config`: `s_project_options`,
+/// PresetBundle.cpp 59-95, 428).
+pub(super) fn keep_replaced_printed_differently(
+    replaced: &mut Vec<String>, file_values: &BTreeMap<String, Vec<String>>, printed: &DynamicPrintConfig, command_line: &BTreeSet<String>,
+) {
+    const VARIANT_INDEX: [&str; 6] = [
+        "print_extruder_id",
+        "print_extruder_variant",
+        "printer_extruder_id",
+        "printer_extruder_variant",
+        "filament_extruder_variant",
+        "filament_self_index",
+    ];
+    replaced.retain(|key| {
+        if command_line.contains(key) || VARIANT_INDEX.contains(&key.as_str()) {
+            return false;
+        }
+        let Some(def) = crate::print_config::config_def::print_config_def().get(key) else { return false };
+        if def.label.is_empty() || def.mode == crate::config::ConfigOptionMode::ComDevelop {
+            return false;
+        }
+        if crate::preset_bundle::S_PROJECT_OPTIONS.contains(&key.as_str()) {
+            return false;
+        }
+        let (Some(used), Some(file)) = (printed.option(key), file_values.get(key)) else { return false };
+        let used_text = used.serialize().unwrap_or_default();
+        for value in file {
+            if *value == used_text {
+                return false;
+            }
+            let mut stated = used.clone();
+            if !matches!(stated.deserialize(value, false), Ok(true)) {
+                continue;
+            }
+            if stated.operator_eq(used).unwrap_or(false) || same_value_repeated_options(Some(stated.as_ref()), Some(used)) {
+                return false;
+            }
+        }
+        true
+    });
 }
 
 /// The event of a load over the presets (src/cli_load_project_archive.cpp:372-401).

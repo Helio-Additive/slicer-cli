@@ -167,6 +167,9 @@ struct ImportedProject {
     presets: Vec<crate::preset::Preset>,
     /// The version of the program that wrote the file.
     file_version: crate::semver::Semver,
+    /// What the engine changed or left out while it read the file's settings (`archive.config_subst`); its
+    /// `unrecogized_keys` are the settings the engine has no definition for (src/cli_load_project_archive.cpp:141-144).
+    substitutions: crate::config::ConfigSubstitutionContext,
 }
 
 /// bbs_3mf.cpp:2263-2331. The importer decides whether to read embedded
@@ -613,7 +616,9 @@ fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStr
     )?;
     anyhow::ensure!(loaded, "Failed to load the model settings from {}", path.display());
     model.set_backup_path("detach");
-    Ok(ImportedProject { model, config, plates, presets, file_version })
+    // src/cli_load_project_archive.cpp:141-144: a project line without a key is not a setting.
+    substitutions.unrecogized_keys.retain(|key| !key.is_empty());
+    Ok(ImportedProject { model, config, plates, presets, file_version, substitutions })
 }
 
 /// Slice a model file to G-code using a BambuStudio `project_settings.config` JSON.
@@ -1610,6 +1615,9 @@ pub struct SliceModePlate {
     pub unknown_settings: Vec<String>,
     /// Settings of the project file that the presets replaced (src/cli_load_project_archive.cpp:362).
     pub settings_replaced_by_presets: Vec<String>,
+    /// Every slicing warning of the plate, and the last one's sentence (src/cli_plate_print.cpp:575-590).
+    pub warnings: Vec<serde_json::Value>,
+    pub warning_message: String,
 }
 
 /// R1034: main.cpp 3301-3497 `write_result_json` for the slice mode of model files: `<outputdir>/result.json`,
@@ -1639,8 +1647,15 @@ pub fn write_result_json(
     j.insert("layer_height".into(), json!(summary.map_or(0.0f32, |p| p.layer_height) as f64));
     j.insert("wall_loops".into(), json!(summary.map_or(0, |p| p.wall_loops)));
     j.insert("sparse_infill_density".into(), json!(summary.map_or(0.0f32, |p| p.sparse_infill_density) as f64));
-    j.insert("unknown_settings".into(), json!([]));
-    j.insert("settings_replaced_by_presets".into(), json!([]));
+    // src/cli_result_json.cpp:322-335: what any plate names, each once, in order.
+    let of_plates = |keys: fn(&SliceModePlate) -> &Vec<String>| -> Vec<&String> {
+        plates.iter().flat_map(keys).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    };
+    j.insert("unknown_settings".into(), json!(of_plates(|p| &p.unknown_settings)));
+    j.insert("settings_replaced_by_presets".into(), json!(of_plates(|p| &p.settings_replaced_by_presets)));
+    // src/cli_result_json.cpp:393 `prepare_predication`, which slicer_cli writes since the plate's figures
+    // carry it. Gate CLI_RESULT_PREPARE_PREDICATION (`=0`: left out, as before).
+    let with_prepare = crate::faithful_gate("CLI_RESULT_PREPARE_PREDICATION");
     let mut sliced = Vec::new();
     for p in plates {
         let mut plate = Map::new();
@@ -1648,9 +1663,12 @@ pub fn write_result_json(
         plate.insert("sliced_time".into(), p.sliced_time_ms.into());
         plate.insert("sliced_time_with_cache".into(), 0.into());
         plate.insert("triangle_count".into(), p.triangle_count.into());
-        plate.insert("warning_message".into(), "".into());
+        plate.insert("warning_message".into(), p.warning_message.clone().into());
         plate.insert("total_predication".into(), json!(p.total_predication as f64));
         plate.insert("main_predication".into(), json!(p.main_predication as f64));
+        if with_prepare {
+            plate.insert("prepare_predication".into(), json!(p.prepare_predication as f64));
+        }
         plate.insert("filament_change_times".into(), p.filament_change_times.into());
         if !p.feature_type_times.is_empty() {
             let mut times = Map::new();
@@ -1665,10 +1683,20 @@ pub fn write_result_json(
         if !p.filaments.is_empty() {
             plate.insert("filaments".into(), Value::Array(p.filaments.clone()));
         }
-        plate.insert("warnings".into(), json!([]));
+        // src/cli_result_json.cpp:402-404: the nozzle of each filament, on a printer with several.
+        if !p.filament_maps.is_empty() {
+            plate.insert("filament_maps".into(), json!(p.filament_maps));
+        }
+        if !p.filament_nozzle_map.is_empty() {
+            plate.insert("filament_nozzle_map".into(), json!(p.filament_nozzle_map));
+        }
+        if !p.filament_map_mode.is_empty() {
+            plate.insert("filament_map_mode".into(), p.filament_map_mode.clone().into());
+        }
+        plate.insert("warnings".into(), Value::Array(p.warnings.clone()));
         plate.insert("gcode_file".into(), p.gcode_path.clone().into());
-        plate.insert("unknown_settings".into(), json!([]));
-        plate.insert("settings_replaced_by_presets".into(), json!([]));
+        plate.insert("unknown_settings".into(), json!(p.unknown_settings));
+        plate.insert("settings_replaced_by_presets".into(), json!(p.settings_replaced_by_presets));
         sliced.push(Value::Object(plate));
     }
     j.insert("sliced_plates".into(), Value::Array(sliced));
@@ -2110,9 +2138,13 @@ fn cli_emit_config_unknown_keys(settings_json: &Path) {
             let _ = scratch.set_deserialize(key, &value_str, &mut ctx, false);
         }
     }
-    let source = format!("profile:bundle:{}", settings_json.to_string_lossy());
+    emit_config_substitutions(&ctx, &format!("profile:bundle:{}", settings_json.to_string_lossy()));
+}
+
+/// src/cli_engine_events.cpp:132-170 `emit_config_substitutions`: one `config_substituted` event per
+/// substitution (R1035), then the keys the engine does not know in one `config_unknown_keys` event.
+fn emit_config_substitutions(ctx: &crate::config::ConfigSubstitutionContext, source: &str) {
     use std::io::Write;
-    // R1035: main.cpp 216-228, one `config_substituted` event per substitution, before the unknown keys.
     for sub in &ctx.substitutions {
         let opt_key = sub.opt_def.map(|d| d.opt_key.clone()).unwrap_or_default();
         let shown = sub.opt_def.map(|d| d.opt_key.clone()).unwrap_or_else(|| "<unknown>".to_owned());
