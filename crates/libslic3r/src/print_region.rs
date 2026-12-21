@@ -308,6 +308,7 @@ pub fn print_region_flow_bambu(
         role,
         layer_height,
         first_layer,
+        print_config.initial_layer_infill_line_width,
         print_config.initial_layer_line_width,
         object_config.line_width,
         print_config.nozzle_diameter,
@@ -320,6 +321,7 @@ pub fn print_region_flow_bambu(
 // configs through their stored Arc snapshots rather than a `&PrintObject`)
 // can share it. Crate-private: the public entry points are
 // `PrintRegion::flow(&PrintObject, ...)` and the `LayerRegion` members.
+//   * `initial_layer_infill_line_width` = print_config.initial_layer_infill_line_width
 //   * `initial_layer_line_width` = print_config.initial_layer_line_width
 //   * `object_line_width`        = object.config().line_width
 //   * `nozzle_diameter`          = print_config.nozzle_diameter (the C++
@@ -330,6 +332,7 @@ pub(crate) fn flow_from_configs(
     role: FlowRole,
     layer_height: CoordF,
     first_layer: bool,
+    initial_layer_infill_line_width: CoordF,
     initial_layer_line_width: CoordF,
     object_line_width: CoordF,
     nozzle_diameter: CoordF,
@@ -339,9 +342,19 @@ pub(crate) fn flow_from_configs(
     let mut config_width: CoordF;
     // Get extrusion width from configuration.
     // (might be an absolute value, or a percent value, or zero for auto)
-    // PrintRegion.cpp:27
-    if first_layer && initial_layer_line_width > 0.0 {
-        // PrintRegion.cpp:28
+    // PrintRegion.cpp:27-31: the infill of the initial layer has its own line width, which takes over
+    // the responsibility of "initial_layer_line_width" for the infill roles only. Zero means to keep
+    // following "initial_layer_line_width". `INITIAL_LAYER_INFILL_LINE_WIDTH=0` gives the earlier arm,
+    // where every role of the initial layer took "initial_layer_line_width".
+    let infill_role = role == FlowRole::Infill || role == FlowRole::SolidInfill || role == FlowRole::TopSolidInfill;
+    if first_layer
+        && infill_role
+        && initial_layer_infill_line_width > 0.0
+        && crate::faithful_gate("INITIAL_LAYER_INFILL_LINE_WIDTH")
+    {
+        config_width = initial_layer_infill_line_width;
+    // PrintRegion.cpp:32-33
+    } else if first_layer && initial_layer_line_width > 0.0 {
         config_width = initial_layer_line_width;
     // PrintRegion.cpp:29
     } else if role == FlowRole::ExternalPerimeter {
@@ -443,7 +456,7 @@ mod tests {
         // Exercises the shared config-level core directly; the public
         // `PrintRegion::flow(&PrintObject, ...)` is a thin reader over it.
         let config = PrintRegionConfig::default();
-        let flow = flow_from_configs(FlowRole::Perimeter, 0.2, false, 0.0, 0.45, 0.4, &config)
+        let flow = flow_from_configs(FlowRole::Perimeter, 0.2, false, 0.0, 0.0, 0.45, 0.4, &config)
             .expect("Flow creation failed");
 
         assert!(flow.width() > 0.0);
