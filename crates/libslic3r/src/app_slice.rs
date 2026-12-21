@@ -3102,6 +3102,8 @@ fn slice_stl_print_files(
             // What Print::apply settled of the configuration before it kept it (PrintApply.cpp:1305-1453).
             let settled = applied.base.base.m_ori_full_print_config.diff(&full)?;
             ori.apply_only(&applied.base.base.m_ori_full_print_config, &settled, true)?;
+            // main.cpp 4630-4636: the arrangement wrote the tower's place into the config that Print::apply then takes.
+            ori.apply_only(&full, &["wipe_tower_x".to_owned(), "wipe_tower_y".to_owned()], true)?;
             applied.base.base.m_ori_full_print_config = ori;
         }
         if applied.m_objects.is_empty() {
