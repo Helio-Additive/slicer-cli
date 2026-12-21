@@ -36,7 +36,7 @@ BASE = {
 }
 CASES = {
     "tower-130-118": ({"wipe_tower_x": ["130"], "wipe_tower_y": ["118"]},
-                      ("596336fee8292681de2078dceb98a301dd503255a95f8ca47b50380f92bf4345", 21130)),
+                      ("32e5c1adef054e5c5a74a91eecda2f8f86728580f64aec851d28a876d01368da", 21130)),
 }
 
 

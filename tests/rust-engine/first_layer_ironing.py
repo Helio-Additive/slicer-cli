@@ -33,11 +33,11 @@ BASE = {
 }
 CASES = {
     "tee": (TEE, "tee.stl", {"ironing_type": "solid"},
-            ("a5fff624734bc0bf1f58d6a4bdd8ca492254ce8d457b8d6b996554dc4e240827", 9154)),
+            ("a85a1fa7d3fec6577e9403ae1ecce61bd2103fcec144149c08d29e242fc6510c", 9154)),
     "cube": (CUBE, "cube.stl", {"ironing_type": "solid"},
-             ("d8ab43d76bb8662a60b2aa2db40826b486cab37c3c4f0b3083a1e21ea5d9a75f", 17561)),
+             ("aaf9bfd0fbf6e4f037366f4aedadf1b9c8854852b76d1cc1128b8a3a6bb64ac6", 17561)),
     "tee-ironing-flow-30": (TEE, "tee.stl", {"ironing_type": "solid", "ironing_flow": "30%"},
-                            ("9faf89957b9d2bbc6452e8c764eb3c1230b49e99e5d2b8e6b22cdc93cceb604c", 9154)),
+                            ("0d9bad8a6f40b10cea90df72bddb90d081c9a68ed5b5cfcfd87ef75c417b7c89", 9154)),
 }
 
 

@@ -12,7 +12,7 @@ use libslic3r::extrusion_entity::{extrusion_entities_append_paths, is_bridge, Ex
 use libslic3r::fill::fill_adaptive::Octree;
 use libslic3r::fill::fill_base::Fill as SharedFill;
 use libslic3r::fill::lightning::generator::Generator;
-use libslic3r::flow::Flow;
+use libslic3r::flow::{Flow, FlowResult};
 use libslic3r::geometry::{BoundingBox, ExPolygon, ExPolygons, Point, Points, Polygons, Polyline, Polylines, ThickPolylines};
 use libslic3r::libslic3r::{EPSILON, RESOLUTION};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
@@ -487,8 +487,8 @@ pub(crate) fn set_reverse(entity: &mut ExtrusionEntityType) {
 
 /// `ExtrusionEntityCollection::polygons_covered_by_spacing(const float scaled_epsilon)` (ExtrusionEntity.cpp:59-69, 91-95,
 /// ExtrusionEntityCollection.cpp)
-pub(crate) fn polygons_covered_by_spacing(entities: &[ExtrusionEntityType], scaled_epsilon: f32) -> Result<Polygons> {
-    fn path_covered(path: &ExtrusionPath, scaled_epsilon: f32, out: &mut Polygons) -> Result<()> {
+pub(crate) fn polygons_covered_by_spacing(entities: &[ExtrusionEntityType], scaled_epsilon: f32) -> FlowResult<Polygons> {
+    fn path_covered(path: &ExtrusionPath, scaled_epsilon: f32, out: &mut Polygons) -> FlowResult<()> {
         // Instantiating the Flow class to get the line spacing.
         // Don't know the nozzle diameter, setting to zero. It shall not matter it shall be optimized out by the compiler.
         let flow = if is_bridge(path.role) { Flow::bridging_flow(path.width, 0.) } else { Flow::new(path.width, path.height, 0.)? };

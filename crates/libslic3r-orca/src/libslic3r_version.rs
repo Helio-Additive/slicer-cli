@@ -7,6 +7,8 @@ pub const SLIC3R_APP_NAME: &str = "OrcaSlicer";
 pub const SLIC3R_APP_KEY: &str = "OrcaSlicer";
 // version.inc:17  set(SLIC3R_VERSION "02.08.01.55"), into libslic3r_version.h.in:6
 pub const SLIC3R_VERSION: &str = "02.08.01.55";
+// version.inc:10  set(SoftFever_VERSION "2.5.2"), into libslic3r_version.h.in:7
+pub const SOFTFEVER_VERSION: &str = "2.5.2";
 // libslic3r.h:11  #define SLIC3R_APP_FULL_NAME "Orca Slicer"
 pub const SLIC3R_APP_FULL_NAME: &str = "Orca Slicer";
 // libslic3r.h:12  #define GCODEVIEWER_APP_NAME "OrcaSlicer G-code Viewer"

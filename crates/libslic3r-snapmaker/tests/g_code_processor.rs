@@ -104,7 +104,8 @@ fn writes_the_lines_of_the_cpp_again() {
     assert_eq!(failed, 0, "of {} files", files.len());
 }
 
-/// `ExtrusionEntity::role_to_string` for the role of a move, whose internal bridges count as bridges.
+/// `ExtrusionEntity::role_to_string` for the role of a move. gen.cpp `write_move` writes the move of an internal bridge as
+/// that of a bridge, from the time the Rust move did not tell them apart; the vectors keep that.
 fn role_name(role: ExtrusionRole) -> &'static str {
     use ExtrusionRole::*;
     match role {
@@ -118,6 +119,7 @@ fn role_name(role: ExtrusionRole) -> &'static str {
         BottomSurface => "Bottom surface",
         Ironing => "Ironing",
         BridgeInfill => "Bridge",
+        InternalBridgeInfill => "Bridge",
         GapFill => "Gap infill",
         Skirt => "Skirt",
         Brim => "Brim",

@@ -41,14 +41,16 @@ const PARALLEL_AREA_THRESHOLD: f64 = 0.0001;
 /// Maximum arc radius (scaled coordinates)
 /// Circle.hpp:64
 /// C++: #define DEFAULT_SCALED_MAX_RADIUS scale_(2000)        // 2000mm
-/// scale_(2000) = 2000 / SCALING_FACTOR = 2000 * 100000 = 2e8
-pub const DEFAULT_SCALED_MAX_RADIUS: f64 = 200_000_000.0; // scale_(2000)
+pub fn default_scaled_max_radius() -> f64 {
+    scale_f(2000.0)
+}
 
 /// Arc resolution (scaled coordinates)
 /// Circle.hpp:65
 /// C++: #define DEFAULT_SCALED_RESOLUTION scale_(0.05)        // 0.05mm
-/// scale_(0.05) = 0.05 * 100000 = 5000
-pub const DEFAULT_SCALED_RESOLUTION: f64 = 5_000.0; // scale_(0.05)
+pub fn default_scaled_resolution() -> f64 {
+    scale_f(0.05)
+}
 
 /// Arc length tolerance percentage
 /// Circle.hpp:66

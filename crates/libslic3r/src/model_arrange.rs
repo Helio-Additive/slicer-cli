@@ -445,14 +445,30 @@ pub fn duplicate_objects_arranged(
 /// `Engine resources: <not found>`). The main.cpp list ends with one absolute path of its author's machine, left out
 /// here.
 pub fn engine_resources_root(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    let candidates = [
-        exe_dir.join("..").join("references").join("BambuStudio").join("resources").join("profiles"),
-        exe_dir.join("..").join("..").join("references").join("BambuStudio").join("resources").join("profiles"),
-        exe_dir.join("..").join("resources").join("profiles"),
-        exe_dir.join("resources").join("profiles"),
-    ];
-    let profiles = candidates.into_iter().find(|p| p.is_dir())?;
-    std::fs::canonicalize(profiles.join("..")).ok()
+    crate::engine::engine().engine_resources_root(exe_dir)
+}
+
+/// The first of `places`, read from `exe_dir`, that is a directory.
+pub fn first_directory(exe_dir: &std::path::Path, places: &[&str]) -> Option<std::path::PathBuf> {
+    places.iter().map(|place| exe_dir.join(place)).find(|path| path.is_dir()).and_then(|path| std::fs::canonicalize(path).ok())
+}
+
+/// cli_printer_catalog.cpp:72-86 `engine_profiles_dir`, Bambu Studio's profiles.
+pub fn engine_profiles_dir_bambu(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    first_directory(
+        exe_dir,
+        &[
+            "../references/BambuStudio/resources/profiles",
+            "../../references/BambuStudio/resources/profiles",
+            "../resources/profiles",
+            "resources/profiles",
+        ],
+    )
+}
+
+/// cli_preset_staging.cpp:200-225 `engine_resources_root`, Bambu Studio's: the folder of its profiles.
+pub fn engine_resources_root_bambu(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    std::fs::canonicalize(engine_profiles_dir_bambu(exe_dir)?.join("..")).ok()
 }
 
 /// Print.cpp 3116-3153 `Print::get_filament_temp_type` with its resources lookup: the three lists from

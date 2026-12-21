@@ -30,7 +30,7 @@ PROJECT = os.path.join(ROOT, "tests/fixtures/calib_base.3mf")
 BASE = {"skirt_loops": "0", "brim_type": "no_brim"}
 CASES = {
     "octagram": ({"sparse_infill_pattern": "octagramspiral"},
-                 ("sha", ("37febe53150a2edc3c7f8c1c5c406b3466f853df3a6efe0305ba1ad1b3e22e8d", 6437))),
+                 ("sha", ("f696ac176eb9b70fe5611b4257402441e4119ea6489cdd71ffad2c061e7e80b7", 6437))),
     "hilbert": ({"sparse_infill_pattern": "hilbertcurve"}, ("moves", 718)),
 }
 

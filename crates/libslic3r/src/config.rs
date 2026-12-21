@@ -6704,7 +6704,7 @@ pub(crate) fn nlohmann_type_name(v: &serde_json::Value) -> &'static str {
 }
 
 /// C `atoi` of a text, for Preset.cpp.
-pub(crate) fn c_atoi_str(s: &str) -> i32 {
+pub fn c_atoi_str(s: &str) -> i32 {
     c_atoi(s.as_bytes())
 }
 

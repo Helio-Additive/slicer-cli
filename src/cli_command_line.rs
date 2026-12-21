@@ -61,6 +61,13 @@ pub(crate) fn several_model_files_enabled() -> bool {
     native_tokens() && libslic3r::faithful_gate("CLI_SEVERAL_MODEL_FILES")
 }
 
+/// Gate CLI_PROJECT_PLATES (faithful): `--slice N` and `--outputdir DIR` with one project 3MF, its plate N (0: every
+/// plate) to `<outputdir>/plate_<N>.gcode` with result.json (src/cli_slice_run.cpp `run_slice_mode`). `=0` refuses
+/// `--slice` with a 3MF as before.
+pub(crate) fn project_plates_enabled() -> bool {
+    several_model_files_enabled() && libslic3r::faithful_gate("CLI_PROJECT_PLATES")
+}
+
 /// R1050 (gate CLI_SEVERAL_MODEL_FILES_OUTPUT, faithful): several STL model files without `--slice`, sliced together
 /// to `-o` and placed as the desktop places them on load, not arranged (main.cpp 11028-11036, 11180). `=0` refuses
 /// them as before.
@@ -95,7 +102,13 @@ pub fn refusal(flag: &str) -> String {
     let nozzle = if nozzle_override_enabled() { ", --nozzle" } else { "" };
     let temperatures = if temperature_options_enabled() { ", --temp and --bed-temp" } else { "" };
     let timing = if libslic3r::faithful_gate("CLI_GCODE_TIMING") { ", and --gcode-timing" } else { "" };
-    let slice = if several_model_files_enabled() { ", --slice N (model files)" } else { "" };
+    let slice = if project_plates_enabled() {
+        ", --slice N (model files, the plates of a project)"
+    } else if several_model_files_enabled() {
+        ", --slice N (model files)"
+    } else {
+        ""
+    };
     let slice = if no_check_flag_enabled() { format!("{slice}, --no-check, --project-settings-as-saved") } else { slice.to_owned() };
     format!(
         "{flag} is not a flag of {PROGRAM}: the Rust engine takes only {flags}{geometry}{diameter}{nozzle}{temperatures}{slice}{extra}{timing} so far. \
@@ -228,7 +241,6 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                 "nozzle-diameter" if nozzle_diameter_enabled() => {
                     // cli_command_line.cpp 227–252: clear defaults on the first
                     // occurrence, then append typed rows on each subsequent one.
-                    use libslic3r::config::ConfigOptionFloatsNullable;
                     let key = "nozzle_diameter";
                     let word = value()?;
                     let text = word.to_str().expect("arguments are UTF-8 strings");
@@ -236,12 +248,12 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                     official.set_deserialize_strict(key, text, append).map_err(|_| (
                         format!("Error: --{flag}: '{text}' is not a value {app} takes for this flag; it takes a numbers, comma separated"), 1,
                     ))?;
-                    let rows = official.option(key).and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionFloatsNullable>())
-                        .expect("PrintConfig.cpp 5223–5230 defines a nullable float vector");
+                    let rows = official.option(key).and_then(|opt| opt.vector_values_any()?.downcast_ref::<Vec<f64>>())
+                        .expect("the nozzle diameters are a vector of floats in every engine");
                     // The profile loader needs each double before the config
                     // block rounds it to six significant digits for display.
-                    let mut values = Vec::with_capacity(rows.values.len());
-                    for &diameter in &rows.values {
+                    let mut values = Vec::with_capacity(rows.len());
+                    for &diameter in rows {
                         if diameter.is_infinite() {
                             return Err((format!("Error: --{flag}: Serializing invalid number"), 1));
                         }
@@ -285,8 +297,9 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                 "slice" if several_model_files_enabled() => {
                     let word = value()?;
                     let text = word.to_str().expect("arguments are UTF-8 strings");
-                    slice_plate = Some(text.trim().parse::<i32>().map_err(|_| (
-                        format!("Error: --{flag}: '{text}' is not a value {app} takes for this flag; it takes a whole number"), 1,
+                    // cli_command_line.cpp 170-181 and 675-678: std::stol over the whole word; the usage follows.
+                    slice_plate = Some(text.trim_start().parse::<i32>().map_err(|_| (
+                        format!("Error: --{flag} expects an integer, got '{text}'\n"), 1,
                     ))?);
                 }
                 // cli_command_line.cpp 572, cli_options.hpp 29.
@@ -308,6 +321,10 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
             return Err((format!("Error: Params in command line error: {message}"), 1));
         }
     }
+    // cli_command_line.cpp 792-796
+    if slice_plate.is_some_and(|plate| plate < 0) {
+        return Err(("Error: --slice expects 0 (every plate) or a plate number\n".into(), 1));
+    }
     if help {
         return Ok(Request::Help);
     }
@@ -318,9 +335,11 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     {
         return Err(multiple_models());
     }
-    // R1032: `--slice` here arranges model files; a project's plates are not taken yet.
+    // R1032: `--slice` arranges model files; with one 3MF it slices the plates of a project (CLI_PROJECT_PLATES).
+    let one_3mf = inputs.len() == 1 && inputs[0].extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
     if slice_plate.is_some()
         && inputs.iter().any(|p| !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl")))
+        && !(one_3mf && project_plates_enabled())
     {
         return Err((refusal("--slice"), CLI_INVALID_PARAMS));
     }
@@ -361,6 +380,41 @@ pub(crate) fn gcode_timing_requested(args: &[String]) -> bool {
 /// on a command line that is refused before it.
 pub(crate) fn layout_plan_requested(args: &[String]) -> bool {
     option_requested(args, "layout-plan")
+}
+
+/// cli_command_line.cpp 426-464 `read_refusal_output_options`: the two values a refused command line needs, the
+/// plate of `--slice` (0 for a value that is no number, or a negative one) and `--outputdir`. `None` without `--slice`.
+pub(crate) fn refusal_output_options(args: &[String]) -> Option<(i32, PathBuf)> {
+    if !several_model_files_enabled() {
+        return None;
+    }
+    let mut slice = None;
+    let mut outputdir = PathBuf::from(".");
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        if word == "--" {
+            break;
+        }
+        let Some(option) = word.strip_prefix("--").or_else(|| word.strip_prefix('-')).filter(|option| !option.is_empty()) else {
+            continue;
+        };
+        let (name, mut value) = match option.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (option, None),
+        };
+        if value.is_none() && timing_option_takes_value(name) {
+            value = words.next().map(String::as_str);
+        }
+        match name {
+            "slice" => {
+                let plate = value.and_then(|text| text.trim_start().parse::<i32>().ok());
+                slice = Some(plate.or(slice).unwrap_or(0));
+            }
+            "outputdir" => outputdir = value.filter(|text| !text.is_empty()).map_or_else(|| PathBuf::from("."), PathBuf::from),
+            _ => {}
+        }
+    }
+    slice.map(|plate| (plate.max(0), outputdir))
 }
 
 /// cli_command_line.cpp 388–422, the scan `gcode_timing_requested` makes, for the option `flag`:

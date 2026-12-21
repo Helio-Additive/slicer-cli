@@ -45,7 +45,10 @@ def slice_case(binary, directory, changes):
                 settings.update(changes)
                 data = json.dumps(settings, indent=4).encode()
             dst.writestr(entry, data)
-    run = subprocess.run([binary, "-o", output, model], cwd=directory, capture_output=True, text=True)
+    # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+    # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+    run = subprocess.run([binary, "--project-settings-as-saved", "-o", output, model], cwd=directory,
+                         capture_output=True, text=True)
     text = output.read_text() if run.returncode == 0 and output.exists() else ""
     config = {key: m.group(1) for key in KEYS for m in [re.search(rf"^; {key} = (.*)$", text, re.M)] if m}
     # The start G-code's bed-mesh area (first_layer_print_min/size: the objects and the first layer's

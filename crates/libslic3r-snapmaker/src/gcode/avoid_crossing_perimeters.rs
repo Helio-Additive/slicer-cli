@@ -19,6 +19,15 @@ fn is_support_layer(layer: &Layer) -> bool {
     layer.support_fills.is_some()
 }
 
+/// `Layer::lslices`. A support layer of the shared print keeps its islands in the field of that name.
+fn lslices_of(layer: &Layer) -> &[ExPolygon] {
+    if is_support_layer(layer) {
+        &layer.support_lslices
+    } else {
+        &layer.lslices
+    }
+}
+
 fn has_slices(layer: &Layer) -> bool {
     !is_support_layer(layer) && layer.regions().iter().any(|layer_region| !layer_region.slices.is_empty())
 }
@@ -85,10 +94,8 @@ impl<'c> LayerOf<'c> {
     fn get_boundary(&self, perimeter_spacing: f32) -> Vec<ExPolygon> {
         let perimeter_offset = perimeter_spacing / 2.0;
         let offset_dis = 1.5 * perimeter_spacing as f64;
-        // FIDELITY-NOTE: a support layer of the shared print keeps its islands where the C++ has no slices.
         let is_support_layer = is_support_layer(self.layer);
-        let lslices: &[ExPolygon] = if is_support_layer { &[] } else { &self.layer.lslices };
-        let mut boundary = union_ex(&inner_offset(lslices, offset_dis)[..]);
+        let mut boundary = union_ex(&inner_offset(lslices_of(self.layer), offset_dis)[..]);
         if is_support_layer {
             if let Some(layer_below) = self.lslices_below(self.object_idx) {
                 boundary.extend(inner_offset(layer_below, offset_dis));
@@ -229,8 +236,7 @@ impl AvoidCrossingPerimeters {
 
     /// AvoidCrossingPerimeters.cpp:1315-1341
     pub fn init_layer(&mut self, print: &Print<'_>, layer: &Layer, object_idx: usize) {
-        let lslices: &[ExPolygon] = if is_support_layer(layer) { &[] } else { &layer.lslices };
-        self.shared.init_layer_from(lslices, &|| LayerOf { print, layer, object_idx }.get_external_perimeter_width());
+        self.shared.init_layer_from(lslices_of(layer), &|| LayerOf { print, layer, object_idx }.get_external_perimeter_width());
     }
 }
 

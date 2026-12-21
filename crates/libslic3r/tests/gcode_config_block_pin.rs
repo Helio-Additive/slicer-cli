@@ -54,10 +54,13 @@ fn config_block_pin_serializes_like_the_pin() {
     assert!(keys.len() > 500, "{} keys", keys.len());
 }
 
-/// The front end's values (slicer_cli main.cpp:1355-1366 `ensure_temp_opt`, main.cpp:9944-9950 the
-/// `master_extruder_id` clamp), as the pin writes them: Benchy's block (H2D, one nozzle_diameter
-/// after the single-filament reduction) holds `bed_temperature = 60`,
-/// `bed_temperature_initial_layer = 60` and `master_extruder_id = 1`; Majora's (X1C) the same 60s.
+/// The front end's values, as today's slicer_cli writes them: `ensure_temp_opt` adds the two bed
+/// temperature keys where the settings hold none (src/cli_filament_config.cpp 280-290), and before
+/// Print::apply they take the temperatures of the plate in use (src/cli_plate_print.cpp 355-376,
+/// `normalize_plate_before_apply`), so the block agrees with the heat commands: here the Textured PEI
+/// Plate's 55 and 65. `master_extruder_id` is clamped to the nozzle count (src/cli_load_slice_inputs.cpp 1214-1220,
+/// the clamp after the padding). With CLI_PLATE_BED_TEMPERATURES=0 both keys stay at the 60 they are
+/// added with.
 #[test]
 fn config_block_pin_writes_the_front_end_values() {
     let settings = serde_json::json!({
@@ -67,12 +70,15 @@ fn config_block_pin_writes_the_front_end_values() {
         "flush_multiplier": ["1"],
         "flush_volumes_matrix": ["0"],
         "filament_colour": ["#FFFFFF"],
+        "curr_bed_type": "Textured PEI Plate",
+        "textured_plate_temp": ["55"],
+        "textured_plate_temp_initial_layer": ["65"],
     });
     let block = GCode::config_block_pin(&settings);
     let lines: Vec<&str> = block.lines().collect();
     let has = |l: &str| lines.iter().any(|x| *x == l);
-    assert!(has("; bed_temperature = 60"), "bed_temperature");
-    assert!(has("; bed_temperature_initial_layer = 60"), "bed_temperature_initial_layer");
+    assert!(has("; bed_temperature = 55"), "bed_temperature");
+    assert!(has("; bed_temperature_initial_layer = 65"), "bed_temperature_initial_layer");
     assert!(has("; master_extruder_id = 1"), "master_extruder_id");
     // ensure_temp_opt only fills a missing key.
     assert!(has("; nozzle_temperature = 220,220"), "nozzle_temperature");

@@ -36,9 +36,9 @@ BASE = {
 }
 CASES = {
     "no-tower": ({"enable_prime_tower": "0"},
-                 ("98c42671e2ada7eefc350b6114f964fb0d7a086fc8756e3c27bc64ea4b3125d1", 22028)),
+                 ("eeff4e6cff4c07bdc7d1ebcbe5472456231f6a357a9e692fcb45d14deaa257f3", 22028)),
     "tower-200": ({"wipe_tower_x": ["200"], "wipe_tower_y": ["200"]},
-                  ("a01bb6afe75f9a57e712193f1e6299712b5eb28751ebb1013e00b4026b01c9ef", 35677)),
+                  ("2b78b642e1889524c2ded564b33c629c3aa2fb35950ffd9c04dbc24e4b74275e", 35677)),
 }
 
 

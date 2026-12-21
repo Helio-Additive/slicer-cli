@@ -9,8 +9,11 @@
 //! the engine's debug assertions on: with `PAINTED_REGIONS_EVERY_FILAMENT=0` the port's region list
 //! holds the painted filaments only and the assertion fires.
 //!
-//! Expected: the one-worker slicer_cli's G-code for the file (29,820 lines, 616,677 bytes, its
-//! FNV-1a 64 hash), which `target/parity-tools/identical_jobs.sh` holds as `painted-cube`.
+//! Expected: the G-code of today's one-worker slicer_cli for the file sliced as saved
+//! (`--project-settings-as-saved`, which is what `slice_3mf_to_gcode` does: no presets are loaded
+//! under the project): 29,820 lines, 616,719 bytes, its FNV-1a 64 hash. The header states the filament
+//! volume in cm3 and the settings block the plate's bed temperatures (src/cli_plate_report.cpp
+//! 237-279, src/cli_plate_print.cpp 355-376), 42 bytes more than the program wrote before.
 
 use std::path::PathBuf;
 
@@ -34,6 +37,6 @@ fn painted_cube_with_eight_filaments_slices_as_slicer_cli() {
     let text = String::from_utf8_lossy(&gcode);
     assert!(text.lines().any(|l| l == "; total layer number: 67"), "slicer_cli prints 67 layers");
     assert_eq!(text.lines().count(), 29_820, "slicer_cli's line count");
-    assert_eq!(gcode.len(), 616_677, "slicer_cli's byte count");
-    assert_eq!(fnv1a64(&gcode), 0x0424_d91f_ebf2_f50a, "slicer_cli's G-code");
+    assert_eq!(gcode.len(), 616_719, "slicer_cli's byte count");
+    assert_eq!(fnv1a64(&gcode), 0x101f_b0c5_b3fd_1f4d, "slicer_cli's G-code");
 }

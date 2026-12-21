@@ -414,6 +414,10 @@ pub struct PrintObject {
         Option<std::sync::Arc<crate::fill::fill_adaptive::Octree>>,
         Option<std::sync::Arc<crate::fill::fill_adaptive::Octree>>,
     ),
+
+    /// What only one of the engines keeps of an object after slicing it, for its own later steps. Only that engine's crate
+    /// knows the type.
+    pub engine_plan: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 impl PrintObject {
@@ -462,6 +466,7 @@ impl PrintObject {
             num_total_filaments: 1,
             lightning_infill_outlines: None,
             adaptive_fill_octrees: (None, None),
+            engine_plan: None,
         }
     }
 
@@ -509,6 +514,7 @@ impl PrintObject {
             num_total_filaments: 1,
             lightning_infill_outlines: None,
             adaptive_fill_octrees: (None, None),
+            engine_plan: None,
         }
     }
 
@@ -708,6 +714,21 @@ impl PrintObject {
         if use_vol_trafo {
             slicer.set_frame_trafo(self.paint_tb_trafo);
         }
+        // PrintObjectSlice.cpp:167-200: the spiral mode keeps the largest contour above the bottom shell.
+        let slicing_mode = self.config.slicing_mode.of_mesh_slicer();
+        match self.printing_region(0).filter(|_| self.config.spiral_vase) {
+            Some(region) => {
+                let region_config = region.config();
+                let zs = slicer.slice_zs(mesh)?;
+                let mut normal_below_layer = region_config.bottom_solid_layers as usize;
+                // This needs to be in sync with LayerRegion::make_perimeters() spiral_mode!
+                while normal_below_layer < zs.len() && f64::from(zs[normal_below_layer] as f32) < region_config.bottom_solid_min_thickness - crate::libslic3r::EPSILON {
+                    normal_below_layer += 1;
+                }
+                slicer.set_slicing_mode(crate::triangle_mesh_slicer::SlicingMode::PositiveLargestContour, normal_below_layer, slicing_mode);
+            }
+            None => slicer.set_slicing_mode(slicing_mode, 0, slicing_mode),
+        }
         let layers = slicer.slice_with_geometry(
             mesh,
             if use_vol_trafo { self.raw_local_mesh.as_ref() } else { None },
@@ -769,7 +790,7 @@ impl PrintObject {
 
         if let Some(plan) = model_regions {
             let center = if crate::faithful_gate("SLICE_CENTER") { self.slice_center_offset } else { (0., 0.) };
-            // R1046 PLAN_OBJECT_FRAME (faithful; worker B's hunk): on the 3MF object-frame path the plan's volumes are
+            // R1046 PLAN_OBJECT_FRAME (faithful): on the 3MF object-frame path the plan's volumes are
             // sliced through `trafo_centered()` (PrintObjectSlice.cpp 2130-2133, `slice_volumes_inner(.., this->
             // trafo_centered(), model_object()->volumes, ..)`): the instance matrix with its XY translation dropped
             // (PrintApply.cpp 151-152) and `- unscale(m_center_offset)` pretranslated (Print.hpp 421-422), the centre
@@ -844,6 +865,8 @@ impl PrintObject {
                             let mut params = crate::triangle_mesh_slicer::MeshSlicingParamsEx::default();
                             params.resolution = neg_res;
                             params.closing_radius = neg_closing;
+                            params.base.mode = self.config.slicing_mode.of_mesh_slicer();
+                            params.base.mode_below = self.config.slicing_mode.of_mesh_slicer();
                             params.base.frame_trafo = Some(*t16);
                             let mut ls = crate::triangle_mesh_slicer::slice_mesh_ex(m, &[layer.slice_z as f32], &params, &|| {});
                             if !ls.is_empty() {
@@ -1030,6 +1053,10 @@ impl PrintObject {
                     .collect();
                 eprintln!("[SLICEPTS] A holes by layer: {}", head.join(" "));
             }
+        }
+        if let Some(apply_conical_overhang) = crate::engine::engine().apply_conical_overhang() {
+            self.wire_layer_hierarchy();
+            apply_conical_overhang(self)?;
         }
         // AUTO_CIRCLE_COMPENSATION_LIVE: without the segmentation below this is each layer's last
         // make_slices, so the compensation goes right before it (PrintObjectSlice.cpp:2385-2388).
@@ -9666,7 +9693,9 @@ pub mod faithful {
         pub fn add_tree_support_layer(&mut self, id: i32, height: f64, print_z: f64, slice_z: f64) -> &mut crate::print::faithful::SupportLayer {
             let object_id = self.m_model_object;
             self.m_support_layers.push(crate::print::faithful::SupportLayer::new(id as usize, 0, object_id, height, print_z, slice_z));
-            self.m_support_layers.last_mut().unwrap()
+            let support_layer = self.m_support_layers.last_mut().unwrap();
+            support_layer.layer.support_inner_tree = true;
+            support_layer
         }
 
         /// PrintObject.cpp:1536-1540 `SupportLayer* PrintObject::add_support_layer(int id, int interface_id, coordf_t
@@ -9979,8 +10008,13 @@ pub mod faithful {
                     }
                 }
 
-                let max_volumetric_speed = filament_max_volumetric_speed[idx_for_filament];
-                let flow_ratio = filament_flow_ratio[idx_for_filament];
+                // FIDELITY-NOTE: PrintObject.cpp 357-358 index the two vectors with the row found in the variant
+                // table. A settings file whose variant table has more rows than these lists (four rows of
+                // `filament_self_index` over two values) makes the C++ read past the end, which is undefined; the
+                // port reads such a row as `ConfigOptionVector::get_at` does (Config.hpp 681-685: the first
+                // value), which is what PrintApply.cpp 1480 takes for the same row of the same list.
+                let max_volumetric_speed = crate::gcode::wipe_tower::get_at(&filament_max_volumetric_speed, idx_for_filament);
+                let flow_ratio = crate::gcode::wipe_tower::get_at(&filament_flow_ratio, idx_for_filament);
 
                 // height * (width - height * (1 - PI / 4)) * flow_ratio: the inner difference contracts to an fma.
                 let mm3_per_mm = height * (-height).mul_add(1.0 - std::f64::consts::PI / 4.0, width) * flow_ratio;

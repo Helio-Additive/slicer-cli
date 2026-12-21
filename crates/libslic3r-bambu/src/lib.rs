@@ -30,6 +30,10 @@ impl Engine for BambuStudio {
         }
     }
 
+    fn app_version(&self) -> &'static str {
+        libslic3r_version::SLIC3R_VERSION
+    }
+
     fn slic3r_app_full_name(&self) -> &'static str {
         libslic3r_version::SLIC3R_APP_FULL_NAME
     }
@@ -190,9 +194,50 @@ impl Engine for BambuStudio {
         ::libslic3r::config::load_from_json_key(key)
     }
 
+    /// Bambu Studio has the spelling that cli_snapmaker.cpp converts from.
+    fn convert_flow_type_spelling(
+        &self,
+        _config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+        _context: &mut ::libslic3r::config::ConfigSubstitutionContext,
+    ) -> Vec<::libslic3r::engine::FlowTypeConversion> {
+        Vec::new()
+    }
+
     /// Config.cpp:836-854, 1088-1142.
     fn config_base_converts_fan_settings(&self) -> bool {
         true
+    }
+
+    fn front_end_names(&self) -> ::libslic3r::engine::FrontEndNames {
+        ::libslic3r::engine::FrontEndNames { app: "BambuStudio", engine: "bambustudio" }
+    }
+
+    fn plate_times(&self, stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
+        ::libslic3r::app_slice::plate_report::plate_times_bambu(stat)
+    }
+
+    fn slicing_status_percents(&self) -> &'static [usize] {
+        &[5, 10, 10, 12, 14]
+    }
+
+    fn front_end_sets_filament_defaults(&self) -> bool {
+        true
+    }
+
+    fn engine_profiles_dir(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        ::libslic3r::model_arrange::engine_profiles_dir_bambu(exe_dir)
+    }
+
+    fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        ::libslic3r::model_arrange::engine_resources_root_bambu(exe_dir)
+    }
+
+    fn desktop_bed_type(&self, printer: &::libslic3r::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
+        ::libslic3r::desktop_presets::desktop_bed_type_bambu(printer)
+    }
+
+    fn slice_warning_sentence(&self, key: &str, _config: &DynamicPrintConfig, _used_extruders: &[usize]) -> String {
+        ::libslic3r::app_slice::engine_events::slice_warning_sentence_bambu(key)
     }
 
     /// Config.hpp:918-939.
@@ -389,6 +434,10 @@ impl Engine for BambuStudio {
         None
     }
 
+    fn apply_conical_overhang(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        None
+    }
+
     fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
         None
     }
@@ -418,6 +467,16 @@ impl Engine for BambuStudio {
 
     fn slices_project_from_model(&self) -> bool {
         true
+    }
+
+    fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
+        // SUPPORT_NEED_CHECK (faithful): PrintObject.cpp 1335-1356, an object printed without supports is checked for
+        // regions that nothing holds. `=0`: no check, as before.
+        ::libslic3r::faithful_gate("SUPPORT_NEED_CHECK").then_some(::libslic3r::support::support_need::is_support_necessary as ::libslic3r::support::support_need::SupportNeedCheck)
+    }
+
+    fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {
+        None
     }
 
     fn model_default_filament(&self) -> i32 {
@@ -453,6 +512,11 @@ impl Engine for BambuStudio {
     }
 
     fn front_end_puts_towers_inside_plate(&self) -> bool {
+        true
+    }
+
+    /// BuildVolume.hpp:59 at 56a57d0: the constructor takes the extruders' areas and heights.
+    fn front_end_checks_extruder_areas(&self) -> bool {
         true
     }
 
@@ -506,8 +570,20 @@ impl Engine for BambuStudio {
         print.extruders_bambu(conside_custom_gcode)
     }
 
+    fn print_estimate_curled_extrusions(&self, _this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        Ok(())
+    }
+
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         this.process_wipe_tower_bambu()
+    }
+
+    fn print_process_skirt_brim(&self, _this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        Ok(())
+    }
+
+    fn print_object_has_brim(&self, config: &DynamicPrintConfig, _: &::libslic3r::model::ModelObject) -> bool {
+        ::libslic3r::print::print_object_has_brim_bambu(config)
     }
 
     fn make_brim(

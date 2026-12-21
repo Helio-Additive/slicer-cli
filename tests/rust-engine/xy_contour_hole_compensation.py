@@ -36,19 +36,19 @@ BASE = {
 }
 CASES = {
     "tee-contour": (TEE, "tee.stl", {"xy_contour_compensation": "0.05"},
-                    ("99d11fcf228c842ebb9303dcf2aa45c55a9859f670fd85a6c61f9b5b40251621", 6654)),
+                    ("42f06e9f43ece077c6656432961a0e38bd1c0cf55ea2be478da0b0b37017669e", 6654)),
     "tee-contour-shrink-elephant": (TEE, "tee.stl",
                                     {"xy_contour_compensation": "-0.05", "elefant_foot_compensation": "0.15"},
-                                    ("9510dbf907c30607695bd83f7531916db5c073d854f645e64f4cf4761356f662", 6619)),
+                                    ("b5c1ae1fc3359de5b334cd4e81b5c2b457d4ca71207f9b3e72782955c98bf2ba", 6619)),
     "benchy-hole-grow": (BENCHY, "benchy.stl", {"xy_hole_compensation": "-0.1"},
-                         ("be1ab8628b333d95ecd0428ccc55a4ec69c83b8ef2a983ec7031a7f74046445c", 111211)),
+                         ("043d1c82ce680338ac348ec6daf7bd657a389ba2c332f9792e55cbc981f2e24b", 111211)),
     "benchy-contour-and-hole": (BENCHY, "benchy.stl",
                                 {"xy_contour_compensation": "0.04", "xy_hole_compensation": "-0.06"},
-                                ("fc4bc9d704b162ee1bdd6d5fbf21d59b6c23b1087d133e85dccab7be71e6a1c9", 112939)),
+                                ("92ae702a6693a62748987f175843be9192b9ad7db376436ce0fce2349e27d097", 112939)),
     "modifier-two-regions-elephant": (MODIFIER, "model.3mf",
                                       {"xy_contour_compensation": "-0.05", "xy_hole_compensation": "0.05",
                                        "elefant_foot_compensation": "0.15"},
-                                      ("b8f0412ab531ca8f88a2ce82c281dad9507487edd7b385fee90d626d8df0b2d2", 22667)),
+                                      ("00a5c63ea739984e29785c3d90f3bb76f5300dc1a452058c3e57810932701bb9", 22667)),
 }
 
 
@@ -65,7 +65,10 @@ def main():
             with open(os.path.join(tmp, "settings.json"), "w") as fh:
                 json.dump(job, fh)
             shutil.copyfile(model, os.path.join(tmp, model_name))
-            run = subprocess.run([binary, "--config", "settings.json", "-o", "out.gcode", model_name], cwd=tmp,
+            # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+            # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+            run = subprocess.run([binary, "--project-settings-as-saved", "--config", "settings.json", "-o", "out.gcode", model_name],
+                                 cwd=tmp,
                                  capture_output=True, text=True)
             out = os.path.join(tmp, "out.gcode")
             if run.returncode != 0 or not os.path.exists(out):

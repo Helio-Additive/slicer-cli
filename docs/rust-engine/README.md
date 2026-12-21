@@ -32,8 +32,8 @@ Studio's. The C++ has one program per engine, this one carries all three. Cargo 
 read, because the option table is the engine's too.
 
 Only Bambu Studio slices without a switch. A run with `--engine orca` or `--engine snapmaker` is refused (return
-code -2) with the name of the C++ program to use, until the port follows that engine. Snapmaker Orca is close: 300 of 301
-jobs are byte-identical to its C++, nearly all on one printer ([its README](../../crates/libslic3r-snapmaker/README.md) has what is
+code -2) with the name of the C++ program to use, until the port follows that engine. Snapmaker Orca is close: 478 of 488
+jobs and 1,077 jobs over its shipped presets are byte-identical to its C++ ([its README](../../crates/libslic3r-snapmaker/README.md) has what is
 left). OrcaSlicer's G-code is not that engine's yet. `UNFINISHED_ENGINE=1` lets it run, for work on the port, and `slicer-parity`
 always does, for a job with `"engine": "orca"` or `"snapmaker"`.
 
@@ -84,8 +84,77 @@ filament mapping mode takes precedence over the external settings file.
 A manual plate supplies the physical extruder assignment for each filament
 and rejects assignments the printer cannot use. With automatic grouping,
 ToolOrdering selects the nozzle. `PLATE_FILAMENT_ROUTING=0` restores the
-previous external-profile behavior. Explicit multi-plate selection is
-still pending in the root CLI.
+previous external-profile behavior.
+
+A Bambu Studio project (a 3MF with its settings) loads the way `slicer_cli`
+loads it (`src/cli_load_project_archive.cpp`, `src/cli_project_load.cpp`).
+By default the settings are laid over the presets the program ships: the
+project names its printer, process and filament presets, the run takes those
+presets as they are today and keeps the values the maker changed; a setting
+whose preset value replaced the saved one is listed in `result.json` under
+`settings_replaced_by_presets` and in the load event. With
+`--project-settings-as-saved` the values saved in the file are sliced as they
+are. A 3MF that holds geometry only, with no printer or print settings, is
+refused by name with exit status 1 (`CLI_GEOMETRY_ONLY_3MF_REFUSAL=0` slices
+it on the engine's defaults, as before). The project goes through
+`Print::apply` on its `Model` and the class `GCode`
+(`crates/libslic3r/src/app_slice/project.rs`); `PROJECT_MODEL_PATH=0` gives
+the earlier merged-mesh path, and `PROJECT_PATH_TAKES_SETTINGS_FILE=0` keeps a
+project sliced with `--config` on it. `PROJECT_TOWERS_OF_EVERY_PLATE=0` and
+`PROJECT_UNKNOWN_SETTINGS_EVENT=0` give the earlier tower placement and the
+earlier event of the settings the engine does not know. A settings file
+given with a project is read as `load_json_config` reads it
+(`src/cli_json_config.cpp` 117-160: of a list, the entries that are text or
+numbers; `PROJECT_FILE_VALUE_FORMS=0`), and the settings block states what the
+command line lays over the configuration: the parent the file inherits
+(`src/cli_named_presets.cpp` 119-147), `fill_density` of `--infill` and
+`bed_temperature` of `--bed-temp` (`src/cli_setting_overrides.cpp` 35-37,
+63-69; `PROJECT_CLI_DYNAMIC_OPTIONS=0` leaves the three out).
+
+A plain call on a project slices its first plate to the file `-o` names.
+`--slice N` with `--outputdir DIR` slices plate N to `DIR/plate_<N>.gcode`
+and writes `DIR/result.json`; `--slice 0` slices every plate, one file per
+plate, as `run_slice_mode` does (`src/cli_slice_run.cpp`). The project is
+read once for all plates (`CLI_PROJECT_PLATES_ONE_LOAD=0` reads it again for
+each). `CLI_PROJECT_PLATES=0` refuses `--slice` with a 3MF, as before.
+
+The files follow today's `slicer_cli` in what its front end adds to the
+engine's G-code: the header states the filament volume in cm³
+(`src/cli_plate_report.cpp` 237-279, `CLI_FILAMENT_VOLUME_CM3=0`), and the
+settings block takes `bed_temperature` and `bed_temperature_initial_layer`
+from the plate in use (`src/cli_plate_print.cpp` 355-376,
+`CLI_PLATE_BED_TEMPERATURES=0`). Several model files are announced once, when
+the run loads them (`CLI_MODEL_FILES_ANNOUNCED_ONCE=0` prints each
+`model_loaded` event a second time), and their prime tower is kept inside the
+plate (`CLI_MODEL_FILES_TOWER_INSIDE_PLATE=0`). The picture `slicer_cli`
+draws into the G-code of a printer that is not a Bambu Lab one (the
+`THUMBNAIL_BLOCK`) is not written: it is drawn with OpenGL.
+
+The engine gates that came with the projects, each on unless `NAME=0`:
+`GCODE_CLASS_EXPORT` (the class `GCode` writes a project; `=0` is the export
+of the prints that come from model files), `CONFIG_STRUCT_LEGACY_VALUES`
+(old setting names and values become today's in the typed configs, Config.cpp
+636-645), `PRINT_APPLY_PLACEHOLDER_OVERRIDES` (the placeholder parser reads
+the filament overrides, PrintApply.cpp 1655-1662), `PREPARE_INFILL_PIN`
+(vertical shells and bridges over infill on polygons in scaled units,
+PrintObject.cpp 2301-2685, 3036-3890), `PERIMETER_OPTIONS_PIN`,
+`PRECISE_OUTER_WALL_LIVE` and `OBJECT_CONFIG_INTERFACE_SHELLS` (object
+settings the walls and shells read, PerimeterGenerator.cpp 872, 935, 1141,
+1525, 1863), `INITIAL_LAYER_INFILL_LINE_WIDTH` (PrintRegion.cpp 27-31),
+`RAW_MESH_INDICES_PIN` (the adaptive octree reads the mesh with the engine's
+indices, Model.cpp 1708-1735), `PAINTED_SUPPORTS` (painted enforcers and
+blockers reach the supports, PrintObject.cpp 6726-6765), `SUPPORT_NEED_CHECK`
+(PrintObject.cpp 1335-1356), `SUPPORT_LAYER_WITHOUT_SLICES` (a support layer
+has islands and no slices for the travel planner, AvoidCrossingPerimeters.cpp
+1119), `SLICED_OBJECT_FIRST_LAYER_ID` (the fill's layer id counts from the
+object's first layer, Fill.cpp 701, 914), `WIPE_PATH_APPEND_RANGE` (GCode.cpp
+478-481), `TIMELAPSE_PICKER_TOWER_RIB_OFFSET` (Print.cpp 4392-4393),
+`MMS_DEDUP_EPS_TRUNC` and `MMS_GRID_RES_TRUNC` (two lengths of the colour
+segmentation truncated as `coord_t(scale_())` gives them,
+MultiMaterialSegmentation.cpp 2205, 2288). `NARROW_BBOX_EARLYOUT` is opt-in
+now: Fill.cpp 156-164 finds a narrow area by the offset alone.
+`PROJECT_SETTINGS_PROBE=1` is a diagnostic and prints the settings of a
+project that the typed configs do not hold.
 
 On STL and Bambu 3MF jobs, `--temp` sets the regular nozzle temperature.
 The first-layer nozzle temperature keeps its profile setting. `--bed-temp`
@@ -348,10 +417,18 @@ behind the shims, what the port does differently by construction and what it lac
 | Majora, against the kept multi-threaded run | 1,512,438 (55.88%) | 2,863,693 (99.85%) |
 | Majora, prime tower | 83.5% | 99.96% |
 
-The kept G-code was written by a `slicer_cli` built in November 2026. The engine is at the same pin since, the command line
-is not: today's `slicer_cli` writes the filament volume in cm³ and other bed temperatures into the header and the settings
-block, and loads a project over the presets it ships unless `--project-settings-as-saved` is given. The Rust
-command line does not do these yet, so its files equal the November program's and not today's.
+The kept G-code of these fixtures was written by a `slicer_cli` built in November 2026. The engine is at the same pin
+since, the command line is not: today's `slicer_cli` writes the filament volume in cm³ and other bed temperatures into the
+header and the settings block, and loads a project over the presets it ships unless `--project-settings-as-saved` is given.
+The Rust command line does the same now ("The command line" above), so a reference is the G-code of today's `slicer_cli`,
+limited to one worker: a job with a 3MF has two, one of the plain call and one with `--project-settings-as-saved`. The
+recorded data of `tests/rust-engine/` comes from today's `slicer_cli` as well; the tests of a project's own settings pass
+`--project-settings-as-saved`.
+
+Fuzzy skin draws from `std::random_device`, so no two runs agree on such a job. For a comparison, the environment variable
+`FUZZY_SKIN_SEED=<number>` seeds every thread's generator of the Rust engine (`crates/libslic3r/src/fuzzy_skin.rs`), against
+a `slicer_cli` built with a `std::random_device` that answers the same number; with one worker (`RAYON_NUM_THREADS=1`) the
+layers draw in order. It is a diagnostic: without the variable the seed comes from the operating system.
 
 `seq_parity.py` scores the moves and leaves comments, empty lines and most
 M-codes out. `python3 scripts/parity/exact_lines.py <rust.gcode> <oracle.gcode> [n]`
@@ -1169,8 +1246,13 @@ settings file (R1038), and a 3MF project of several plain objects as one
 object per build item, and the arrangement's settings read as doubles
 (main.cpp 4092-4095, 4208-4223, 4556-4563; R1041). Open:
 
-- Plate origin (#35): it only matters once a plate selection is added; plate 1's
-  origin is 0.
+- Plates of a project (#35): `--slice N` slices plate N with its instances moved
+  by minus the plate's origin on the grid (`cli_plate_plan.cpp`
+  `plate_grid_origin`), and `--slice 0` every plate. Not ported:
+  `precheck_slice_plates` (`src/cli_slice_run.cpp` 204-251), which refuses
+  a call before any plate is sliced; here a later plate's refusal comes after
+  the earlier plates' G-code is written. A 3MF that does not go the project's
+  way (`PROJECT_MODEL_PATH`) still slices as one merged mesh.
 - Several model files (#35): without `--slice` they are sliced together,
   placed as on load and not arranged (R1050, main.cpp 11028-11036), and
   refused when printed by object too close to each other (R1052). Files
@@ -1205,7 +1287,13 @@ object per build item, and the arrangement's settings read as doubles
   together are `slicer_cli`'s G-code byte for byte, each file its own object
   (GCode.cpp 5545-5563, 5869, 5925-5937, 6446-6456; R1033), and the slice
   mode's outputs are `slicer_cli`'s (R1034), the ids and progress lines too
-  (R1035). Open there: `--slice` takes STL files only.
+  (R1035). With a project, `--slice` takes the plate the project saved
+  ("The command line" above); a model file other than an STL is still open
+  there. Behind the opt-in gate `MODEL_FILES_GCODE_CLASS`, model files go the
+  way a project's plate goes (`Print::apply` on one `Model`, then the class
+  `GCode`). The kept jobs of model files give the same bytes with it; it
+  stays opt-in until the command line's tests have run on it and the earlier
+  export can go.
 - Supports: the supports go in the tool loop (R1035) for one object whose
   support filaments are set or "don't care", also with a soluble or support
   filament among them (R1036, R1037), without a prime tower (R1038), for

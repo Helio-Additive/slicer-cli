@@ -34,11 +34,11 @@ BASE = {
 }
 CASES = {
     "concentric": ({"sparse_infill_pattern": "concentric"},
-               ("ea70987427b272df6f7b0f1a36ab68bd3d540cd3e7c6f24b2d536d56db90746c", 6550)),
+               ("2da17f18df7adcf80160fb0dab944953b15f70b9702cf31bbbf9757eb3425563", 6550)),
     "concentric-35": ({"sparse_infill_pattern": "concentric", "sparse_infill_density": "35%"},
-                  ("baab71a98d10cb192bd3b3f9fd478bbd78225340d1b277366891b4532203c4e0", 6946)),
+                  ("ab59667ce319ee0cf0b4aa515f1f1b6f3e3fb2a1dda844f58ab759949c83ef2a", 6946)),
     "line": ({"sparse_infill_pattern": "line"},
-             ("b5236e55f8d035170c05d564f66e11bc94bd4f159ef8c2e65305d5618575c1f9", 6465)),
+             ("17f7ca40957a452c402363abb4ffacee9560712db1944d3dace75c3f4316c7d8", 6465)),
 }
 
 

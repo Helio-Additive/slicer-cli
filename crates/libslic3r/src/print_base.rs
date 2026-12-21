@@ -1469,7 +1469,7 @@ impl PrintBase {
         if let Some(c) = config_override {
             cfg = c.clone();
         }
-        cfg.set_key_value("version", Box::new(ConfigOptionString::with_value(crate::semver::slic3r_version())));
+        cfg.set_key_value("version", Box::new(ConfigOptionString::with_value(crate::engine::engine().app_version())));
         crate::placeholder_parser::PlaceholderParser::update_timestamp_of(&mut cfg);
         self.update_object_placeholders(&mut cfg, default_ext);
         if !filename_base.is_empty() {

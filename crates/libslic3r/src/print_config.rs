@@ -4151,6 +4151,10 @@ impl PrintObjectConfig {
                 }
                 true
             }
+            "slicing_mode" => {
+                self.slicing_mode = SlicingMode::of_name(value);
+                true
+            }
             "xy_hole_compensation" => {
                 if let Some(v) = parse_f64(value) {
                     self.xy_size_compensation = v;
@@ -5308,6 +5312,26 @@ pub enum SlicingMode {
     Regular,
     EvenOdd,
     CloseHoles,
+}
+
+impl SlicingMode {
+    fn of_name(name: &str) -> Self {
+        match name.trim() {
+            "even_odd" => SlicingMode::EvenOdd,
+            "close_holes" => SlicingMode::CloseHoles,
+            _ => SlicingMode::Regular,
+        }
+    }
+
+    /// PrintObjectSlice.cpp:167-171: the mode the mesh slicer takes.
+    pub(crate) fn of_mesh_slicer(self) -> crate::triangle_mesh_slicer::SlicingMode {
+        use crate::triangle_mesh_slicer::SlicingMode as MeshSlicingMode;
+        match self {
+            SlicingMode::Regular => MeshSlicingMode::Regular,
+            SlicingMode::EvenOdd => MeshSlicingMode::EvenOdd,
+            SlicingMode::CloseHoles => MeshSlicingMode::Positive,
+        }
+    }
 }
 
 /// Tree support style.
@@ -7183,11 +7207,7 @@ impl PrintObjectConfig {
                     EnsureVerticalShellThickness::from_str_bambu(value);
             }
             "slicing_mode" => {
-                self.slicing_mode = match value.trim() {
-                    "even_odd" => SlicingMode::EvenOdd,
-                    "close_holes" => SlicingMode::CloseHoles,
-                    _ => SlicingMode::Regular,
-                };
+                self.slicing_mode = SlicingMode::of_name(value);
             }
             "precise_outer_wall" => {
                 self.precise_outer_wall = parse_bool(value);

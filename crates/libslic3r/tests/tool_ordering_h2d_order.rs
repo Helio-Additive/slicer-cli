@@ -46,7 +46,7 @@ fn h2d_majora_layer_order_equals_pin() {
 /// they do not give takes its default, as `ConfigBase::load_from_json` and then the print's
 /// PrintConfig do (Config.cpp:296-325, 885-1243; PrintConfig.cpp:8667-8670; the port's
 /// `full_print_config_from_settings` in print.rs). An option made from its definition reads an enum
-/// vector by its names (`nozzle_volume_type`, `extruder_type`, `z_hop_types`, ... : worker C's
+/// vector by its names (`nozzle_volume_type`, `extruder_type`, `z_hop_types`, ... :
 /// tests/print_config_enum_vectors_native_parity.rs); the clones of `full_print_config()` have no
 /// keys map, in the pin too. A key the configuration does not know is left out, as the loader
 /// leaves it.

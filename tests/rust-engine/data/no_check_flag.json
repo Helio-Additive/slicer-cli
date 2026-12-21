@@ -1,6 +1,6 @@
 {
  "comment": "Recorded from a slicer_cli build limited to one worker: two Cube_25.6 on calib_base's settings (raft_layers 0), --config settings.json --slice 1 --no-check a.stl b.stl. sha256 / lines of plate_1.gcode; progress: the SliceProgress messages in order (PrintObject.cpp 1335: no 'Checking support necessity' with --no-check). refusal: the stderr line of --no-check=x (exit 1).",
- "sha256": "63b49762e2af8b798e27e932cf610895565deede39029f5e50819dc18ee0150a",
+ "sha256": "0c0a53d367cbc87d6ac4dd101a2f5e27c4a604c41ca0a6221d2efbd9b6a76b81",
  "lines": 26717,
  "progress": [
   "Prepare slicing",

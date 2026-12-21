@@ -26,21 +26,25 @@ grep -q -- '--config FILE' "$TMP/out" && ok help-names-config || fail help-names
 
 # A flag of slicer_cli that this program does not take: refused by name, with
 # CLI_INVALID_PARAMS (-2, exit status 254), pointing at slicer_cli.
-for flag in --slice --arrange --load-settings --export-3mf --simplify --plate --engine-info; do
-    expect_exit "refuses$flag" 254 -- "$BIN" "$flag" 1 "$DATA/painted_cube.3mf"
+for flag in --arrange --load-settings --export-3mf --simplify --plate --engine-info; do
+    expect_exit "refuses$flag" 254 -- "$BIN" "$flag" 1 --slice 1 --outputdir "$TMP/refused" "$DATA/painted_cube.3mf"
     if grep -q "^$flag is not a flag of slicer_cli-rust" "$TMP/err" && grep -q 'Use slicer_cli ' "$TMP/err"; then
         ok "sentence$flag"
     else
         fail "sentence$flag" "$(cat "$TMP/err")"
     fi
 done
+# A refused command line with --slice leaves result.json in --outputdir, as slicer_cli's does (cli_startup.cpp 180-191).
+grep -q '"return_code": -2' "$TMP/refused/result.json" 2>/dev/null && ok refused-slice-result-json || fail refused-slice-result-json "no result.json of the refused --slice"
 
 expect_exit timing-missing-input 1 -- "$BIN" --gcode-timing "$TMP/missing.gcode" "$TMP/missing.gcode"
 grep -q '"error_code":"INPUT_UNREADABLE"' "$TMP/out" && test ! -s "$TMP/err" && ok timing-error-json || fail timing-error-json "$(cat "$TMP/out" "$TMP/err")"
 
 # The refusal comes before anything loads: the model file here does not exist.
 expect_exit refused-before-loading 254 -- "$BIN" "$TMP/no-such.stl" --orient
-expect_exit missing-model 253 -- "$BIN" "$TMP/no-such.stl"
+# slicer_cli's loader refuses an STL that is not there (cli_load_slice_inputs.cpp 99-105): its sentence, exit 1.
+expect_exit missing-model 1 -- "$BIN" "$TMP/no-such.stl"
+grep -q '^Failed to load STL file$' "$TMP/err" && ok missing-model-sentence || fail missing-model-sentence "$(cat "$TMP/err")"
 expect_exit no-model 254 -- "$BIN" -o "$TMP/x.gcode"
 
 # --engine: one of three; an engine the port does not slice as yet is refused with the C++ program to use.
@@ -63,7 +67,15 @@ check_gcode() {
         fail "$name" "no usable G-code in $file"
     fi
 }
-expect_exit slice-3mf 0 -- "$BIN" -o "$TMP/3mf/cube.gcode" "$DATA/painted_cube.3mf"
+# A 3MF with geometry only names no printer: refused as slicer_cli refuses it (cli_startup.cpp 379-393), exit status 1.
+expect_exit geometry-only-3mf-refused 1 -- "$BIN" -o "$TMP/3mf/geometry.gcode" "$DATA/painted_cube.3mf"
+if grep -q 'holds geometry only, with no printer or print settings. Name the printer with --printer-preset' "$TMP/err" && [ ! -e "$TMP/3mf/geometry.gcode" ]; then
+    ok geometry-only-3mf-sentence
+else
+    fail geometry-only-3mf-sentence "$(cat "$TMP/err")"
+fi
+# The same cube as a Bambu Studio project with its settings.
+expect_exit slice-3mf 0 -- "$BIN" -o "$TMP/3mf/cube.gcode" "$DATA/painted_cube_tagged.3mf"
 check_gcode slice-3mf-gcode "$TMP/3mf/cube.gcode"
 expect_exit slice-stl 0 -- "$BIN" --config "$DATA/cube_arachne_settings.json" --output="$TMP/stl.gcode" "$ROOT/tests/rust-engine/fixtures/Cube_25.6.stl"
 check_gcode slice-stl-gcode "$TMP/stl.gcode"
@@ -174,7 +186,7 @@ else
 fi
 
 # The same input gives the same bytes.
-"$BIN" -o "$TMP/again.gcode" "$DATA/painted_cube.3mf" >/dev/null 2>&1
+"$BIN" -o "$TMP/again.gcode" "$DATA/painted_cube_tagged.3mf" >/dev/null 2>&1
 if cmp -s "$TMP/3mf/cube.gcode" "$TMP/again.gcode"; then ok deterministic; else fail deterministic "two runs differ"; fi
 
 expect_exit scoped-geometry 0 -- python3 "$ROOT/tests/rust-engine/scoped_geometry.py" "$BIN"
@@ -363,6 +375,18 @@ expect_exit avoid-crossing-perimeters 0 -- python3 "$ROOT/tests/rust-engine/avoi
 # is_infill_first on the live export (GCode.cpp 5946-5998): off the first layer an island's infill before its walls,
 # also with reduce_crossing_wall, supports, a skirt and a brim.
 expect_exit infill-first 0 -- python3 "$ROOT/tests/rust-engine/infill_first.py" "$BIN"
+
+# `--slice N --outputdir DIR` on a project of two plates, as saved and with today's presets: plate N alone, every plate
+# from one load of the file with `--slice 0`, a plate beyond the count refused (cli_slice_run.cpp 388-470), and the
+# warning of an object that needs supports with its layers (PrintObject.cpp 1335-1356, cli_plate_report.cpp 215-255);
+# slicer_cli's G-code byte for byte and its result.json.
+expect_exit project-slice-plates 0 -- python3 "$ROOT/tests/rust-engine/project_slice_plates.py" "$BIN"
+
+# A model file through the port of the GCode class (MODEL_FILES_GCODE_CLASS=1) and through the first exporter:
+# supports with reduce_crossing_wall (a support layer has no slices, AvoidCrossingPerimeters.cpp 1111-1130), a raft
+# (the fill's layer number leaves the raft out, Fill.cpp 701, 914) and a turned prime tower (the wipe path appended
+# as a range, GCode.cpp 478-481, Polyline.hpp 89-96); slicer_cli's G-code byte for byte on both routes.
+expect_exit model-files-gcode-class 0 -- python3 "$ROOT/tests/rust-engine/model_files_gcode_class.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

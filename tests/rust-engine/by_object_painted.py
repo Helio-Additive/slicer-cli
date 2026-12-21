@@ -25,7 +25,7 @@ that takes the head back after the time-lapse block is part of the block the lay
 
 Projects (crates/libslic3r/tests/data/threemf_build_items): two copies of the tagged painted cube (two filaments
 painted of eight) at X 40 and 170, print by object, without and with enable_prime_tower (a sequential print has no
-tower); they load as two objects with worker B's THREEMF_SEVERAL_PAINTED_OBJECTS (faithful since R1048). And
+tower); they load as two objects with THREEMF_SEVERAL_PAINTED_OBJECTS (faithful since R1048). And
 one painted cube at X 40 without a tower (by layer), and two at X 70 and 130 by layer without a tower, without and with
 the time-lapse (timelapse_type 1), and the same two with a prime tower (also loaded as two objects). The whole G-code's SHA-256 and line count are those of a slicer_cli
 build limited to one worker (run twice with the same bytes).
@@ -42,12 +42,12 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items")
 CASES = {
-    "two_painted_cubes_by_object.3mf": ("d0d19666c191e332a1e7cf25174d70a9be7c6465349525a4f97b60dcbfda2157", 44420),
-    "two_painted_cubes_by_object_tower.3mf": ("9277317b9bdb4f3a381da520f7dc79ec67148848ad13e18b26d8d8f3aa3da4ce", 44420),
-    "one_painted_cube_no_tower.3mf": ("b3ebd154b9b955459e022e84b719275b3b79e2636f53103024c9460dca8ed9b1", 22123),
-    "two_painted_cubes_no_tower.3mf": ("f293fdd87432b25f18419e13f991d046114fb30a5655cbd9cb8ebfb2c42875f3", 32946),
-    "two_painted_cubes_no_tower_timelapse.3mf": ("513077d5eac82bf1a76d9430ea9622e653f7301efa48c3056b91e1ba9e6f56f4", 33686),
-    "two_painted_cubes_tower.3mf": ("1aecc8a4b68091ab46ab4cd4fdb285b5a96775fcee7dd93e7a93fb030bcc3d36", 41211),
+    "two_painted_cubes_by_object.3mf": ("262c15896639f2a9e4f6068cc5874ecf96c4668baa3ce3723ee9bd80c994bcb2", 44420),
+    "two_painted_cubes_by_object_tower.3mf": ("6c87de14fc3a054ee6a0248abc36c14f4511f0e29a707b19a3cbb8b5ddefe2ca", 44420),
+    "one_painted_cube_no_tower.3mf": ("7e20fda8036be5d1eec026acce9c4a2ddcf16c688e84ec83e1e39087b3610a7b", 22123),
+    "two_painted_cubes_no_tower.3mf": ("7f321e942a7db7c01742eb5e3e956debb88ee5997ff1a254ec12e4648c77cafd", 32946),
+    "two_painted_cubes_no_tower_timelapse.3mf": ("92f2f64c3decfeb07894de99ed35d8bc8c26447c4235d9a2250d93558afbce78", 33686),
+    "two_painted_cubes_tower.3mf": ("784ba841f0e25814ca42f2bb74f7bd4ceb838809641b8ea109fecf441ebdd910", 41211),
 }
 
 
@@ -58,7 +58,10 @@ def main():
     for name, want in CASES.items():
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copyfile(os.path.join(DATA, name), os.path.join(tmp, name))
-            run = subprocess.run([binary, "-o", "out.gcode", name], cwd=tmp, capture_output=True, text=True, env=env)
+            # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+            # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+            run = subprocess.run([binary, "--project-settings-as-saved", "-o", "out.gcode", name], cwd=tmp, capture_output=True,
+                                 text=True, env=env)
             out = os.path.join(tmp, "out.gcode")
             if run.returncode != 0 or not os.path.exists(out):
                 print(f"FAIL {name}: exit {run.returncode}: {(run.stdout + run.stderr)[-300:]}")

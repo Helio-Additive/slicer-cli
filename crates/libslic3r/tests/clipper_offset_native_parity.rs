@@ -648,6 +648,40 @@ fn degenerate_inputs() {
     assert!(tally.failures.is_empty(), "{} of {} degenerate cases differ; the first:\n{}", tally.failures.len(), tally.cases, tally.failures[0]);
 }
 
+/// A strip far narrower than twice the delta, with a spike of no width on one long side: the contour runs
+/// down past its corner and back up over itself. Shrunk by more than its width, the strip itself goes,
+/// but the spike is a loop of the opposite orientation, which the shrink grows, so the library's solution
+/// is not empty. `is_narrow_infill_area` (Fill.cpp:156-164) reads exactly this, and must not take the
+/// contour's bounding box for the answer.
+#[test]
+fn strip_with_a_spike_that_runs_back() {
+    let mut tally = Tally::default();
+    let strip: Path = [(0, 100_000), (40_000, 140_000), (40_000, 900_000), (2, 905_000), (2, 820_000), (0, 0)]
+        .iter()
+        .map(|q| IntPoint::new(q.0, q.1))
+        .collect();
+    let delta = -300_000.0f64;
+    let case = Case {
+        name: "a strip with a spike that runs back over itself".to_owned(),
+        paths: vec![strip.clone()],
+        join: vec![2],
+        end: vec![0],
+        miter_limit: 3.0,
+        arc_tolerance: 0.25,
+        shortest_edge_length: (delta * 0.005).abs(),
+        delta,
+    };
+    assert!(!run_library(&case, false).contours.is_empty(), "the library shrinks the strip with a spike to nothing");
+    tally.check(&case);
+    assert!(tally.failures.is_empty(), "{}", tally.failures[0]);
+
+    // The same strip through Fill.cpp's test, and without its spike.
+    use libslic3r::geometry::{ExPolygon, Point, Polygon};
+    let expolygon = |points: &[IntPoint]| ExPolygon::new(Polygon::from_points(points.iter().map(|q| Point { x: q.x as i64, y: q.y as i64 }).collect()));
+    assert!(!libslic3r::fill::fill::is_narrow_infill_area(&expolygon(&strip)), "the strip with a spike is not narrow to Fill.cpp");
+    assert!(libslic3r::fill::fill::is_narrow_infill_area(&expolygon(&strip[..5])), "the strip without its spike is narrow");
+}
+
 /// `m_sin` and `m_cos` are `std::sin` and `std::cos` of one argument (clipper.cpp:3529-3530),
 /// which the C++ compiler may turn into one call that returns both. On macOS that call
 /// (`__sincos_stret`) gives a sine one unit in the last place away from `sin` for about one

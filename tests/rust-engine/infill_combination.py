@@ -33,13 +33,13 @@ BASE = {
 }
 CASES = {
     "tee": (TEE, "tee.stl", {"infill_combination": "1"},
-            ("c3579dce2d4c7586084fc51aa649afd0dae066a472489ca0f5f59b651319481a", 6240)),
+            ("dfcec9650be63159cca3fec84673fd3bbecd8204ee5ceee7130b146212e282d4", 6240)),
     "tee-layer-height-0.12": (TEE, "tee.stl", {"infill_combination": "1", "layer_height": "0.12"},
-                              ("42e37415063fde07044ea0ff864ebf65a41fd6934c90381fe0cd8872802da683", 8877)),
+                              ("6186049de8dde2522fd1f5a5eebc8b3d92b0c845de0e3d6d11c84dcd99ec24fb", 8877)),
     "tee-gyroid": (TEE, "tee.stl", {"infill_combination": "1", "sparse_infill_pattern": "gyroid"},
-                   ("3be9a319e3618c3b7f6b13bcc1d8f940ae88c8264d5e64a00508ac2c4cc4dc9b", 6344)),
+                   ("4bbbff72acaceb4ed5e6424262737e71d8e0d8d2af00b78ea1dc6c67c3cd264b", 6344)),
     "modifier-two-regions": (MODIFIER, "model.3mf", {"infill_combination": "1"},
-                             ("24f87288831022cdd9b5cf09a9a78f3d2f519db9be411563f44aa73f428cf9c7", 18045)),
+                             ("6a7078563b4778cb3978f628e89ccdb624359947e715706c7f050bce9dad84e3", 18045)),
 }
 
 
@@ -56,7 +56,10 @@ def main():
             with open(os.path.join(tmp, "settings.json"), "w") as fh:
                 json.dump(job, fh)
             shutil.copyfile(model, os.path.join(tmp, model_name))
-            run = subprocess.run([binary, "--config", "settings.json", "-o", "out.gcode", model_name], cwd=tmp,
+            # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+            # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+            run = subprocess.run([binary, "--project-settings-as-saved", "--config", "settings.json", "-o", "out.gcode", model_name],
+                                 cwd=tmp,
                                  capture_output=True, text=True)
             out = os.path.join(tmp, "out.gcode")
             if run.returncode != 0 or not os.path.exists(out):
