@@ -30,10 +30,12 @@ fn legacy_template_alias_is_a_per_slice_cli_choice() {
     let gcode = dir.path().join("out.gcode");
     let original = "initial_no_support_filament_id";
     for normalize in [true, false, true] {
+        // --project-settings-as-saved: the custom G-code under test is the project's own; the plain call loads the
+        // project over the presets the program ships, whose templates hold no legacy placeholder.
         let options: &[&str] = if normalize {
-            &[]
+            &["--project-settings-as-saved"]
         } else {
-            &["--no-normalize-legacy-gcode"]
+            &["--project-settings-as-saved", "--no-normalize-legacy-gcode"]
         };
         let out = run(&project, &gcode, options);
         assert!(

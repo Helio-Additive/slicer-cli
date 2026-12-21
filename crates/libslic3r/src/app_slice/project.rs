@@ -408,6 +408,8 @@ struct ProjectSettings {
     /// (src/cli_load_project_archive.cpp:362-371).
     replaced: Vec<String>,
     replaced_file_values: std::collections::BTreeMap<String, Vec<String>>,
+    /// The parent the settings file names, where its values came in (src/cli_named_presets.cpp:119-147).
+    file_parent: Option<String>,
 }
 
 /// A settings file given with `--config`, as `load_json_config` reads it over the settings of the project
@@ -419,19 +421,66 @@ struct SettingsOfFile {
     nozzle_map: bool,
     /// The name of a machine file.
     machine_name: Option<String>,
+    /// The parent the file names, where the run resolved it and laid the file over its values.
+    parent: Option<String>,
+}
+
+/// src/cli_json_config.cpp:117-160 `load_json_config`: of a list, the entries that are text or numbers make the value, a
+/// number as `std::to_string(double)` writes it, and every other entry is left out; a list with nothing left sets
+/// nothing. A number or a truth value alone is read as its text. `filament_nozzle_map` has a reading of its own
+/// (97-111, 163-190). Gate PROJECT_FILE_VALUE_FORMS (`=0`: such a value of a project's settings file is not read, as
+/// before).
+fn file_values_as_load_json_config_reads(settings: &mut serde_json::Value) {
+    use serde_json::Value;
+    let Some(map) = settings.as_object_mut() else { return };
+    let mut emptied = Vec::new();
+    for (key, value) in map.iter_mut() {
+        if key == "filament_nozzle_map" {
+            continue;
+        }
+        match value {
+            Value::Array(items) if items.iter().any(|item| !item.is_string()) && !items.iter().any(Value::is_array) => {
+                let parts: Vec<Value> = items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Value::String(text) => Some(Value::String(text.clone())),
+                        Value::Number(number) => Some(Value::String(format!("{:.6}", number.as_f64()?))),
+                        _ => None,
+                    })
+                    .collect();
+                if parts.is_empty() {
+                    emptied.push(key.clone());
+                } else {
+                    *value = Value::Array(parts);
+                }
+            }
+            Value::Number(_) | Value::Bool(_) => {
+                if let Some(token) = external_profile_token(value) {
+                    *value = Value::String(token);
+                }
+            }
+            _ => {}
+        }
+    }
+    for key in emptied {
+        map.remove(&key);
+    }
 }
 
 fn settings_of_file(path: &Path, job: &CliJobSettings<'_>) -> Result<SettingsOfFile> {
     let text = fs::read_to_string(path).with_context(|| format!("Failed to read settings: {path:?}"))?;
     let mut settings: serde_json::Value = serde_json::from_str(&text).with_context(|| format!("Failed to parse settings JSON: {path:?}"))?;
+    if crate::faithful_gate("PROJECT_FILE_VALUE_FORMS") {
+        file_values_as_load_json_config_reads(&mut settings);
+    }
     let machine_name = (settings.get("type").and_then(|v| v.as_str()) == Some("machine"))
         .then(|| settings.get("name").and_then(|v| v.as_str()).map(str::to_owned))
         .flatten();
     apply_load_from_json_fan_fallbacks(&mut settings);
     let relative_extrusion = settings.get(EXTRUSION_MODE).and_then(|requested| external_extrusion_mode(path, requested));
     let nozzle_map = crate::engine::engine().front_end_maps_filaments_to_nozzles() && read_external_nozzle_map(&mut settings);
-    job.apply_file_parent(Some(path), &mut settings)?;
-    Ok(SettingsOfFile { settings, relative_extrusion, nozzle_map, machine_name })
+    let parent = job.apply_file_parent(Some(path), &mut settings)?;
+    Ok(SettingsOfFile { settings, relative_extrusion, nozzle_map, machine_name, parent })
 }
 
 fn config_text(config: &DynamicPrintConfig, key: &str) -> String {
@@ -472,8 +521,10 @@ fn project_settings(
     let mut relative = file.option(EXTRUSION_MODE).map(|o| o.get_bool()).transpose()?.unwrap_or(true);
     let mut supplied_nozzle_map = false;
     let mut printer_change = false;
+    let mut file_parent = None;
     if let Some(path) = settings_file {
-        let stated = settings_of_file(path, job)?;
+        let mut stated = settings_of_file(path, job)?;
+        file_parent = stated.parent.take();
         printer_change = stated.machine_name.as_deref().is_some_and(|name| !name.is_empty() && name != config_text(&file, "printer_settings_id"));
         relative = stated.relative_extrusion.unwrap_or(relative);
         supplied_nozzle_map = stated.nozzle_map;
@@ -540,7 +591,7 @@ fn project_settings(
             filament_volume_type_given: given("filament_volume_type"),
         },
     )?;
-    Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, flat, replaced, replaced_file_values })
+    Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, flat, replaced, replaced_file_values, file_parent })
 }
 
 /// Slice a project by the call without a plate.
@@ -793,6 +844,23 @@ fn slice_loaded_plate(
     }
     if let Some(ori) = settings.ori_full_print_config {
         let mut ori = with_bed_temperatures(ori);
+        // What the command line lays over the run's configuration and no class of the engine holds; the settings block
+        // states it all the same. The name of the parent a settings file inherits goes in with the file's own values
+        // (src/cli_named_presets.cpp:119-122, 143-147: `own.set("inherits", parent, true)`, `config.apply(own)`),
+        // `--infill` sets `fill_density` beside `sparse_infill_density` (src/cli_setting_overrides.cpp:35-37) and
+        // `--bed-temp` sets `bed_temperature` (63-69). Gate PROJECT_CLI_DYNAMIC_OPTIONS (`=0`: a project's settings
+        // block leaves the three out, as before).
+        if crate::faithful_gate("PROJECT_CLI_DYNAMIC_OPTIONS") {
+            if let Some(parent) = settings.file_parent.as_deref() {
+                ori.set_key_value("inherits", Box::new(crate::config::ConfigOptionString::with_value(parent.to_owned())));
+            }
+            if let Some(density) = job.overrides.and_then(|o| o.fill_density) {
+                ori.set_key_value("fill_density", Box::new(crate::config::ConfigOptionPercent::with_value(f64::from(density))));
+            }
+            if let Some(temperature) = job.overrides.and_then(|o| o.values.get("bed_temperature")?.parse::<i32>().ok()) {
+                ori.set_key_value("bed_temperature", Box::new(crate::config::ConfigOptionInts::from_values(vec![temperature])));
+            }
+        }
         // What Print::apply settled of the configuration before it kept it (PrintApply.cpp:1305-1453).
         let settled = applied.base.base.m_ori_full_print_config.diff(&full)?;
         ori.apply_only(&applied.base.base.m_ori_full_print_config, &settled, true)?;

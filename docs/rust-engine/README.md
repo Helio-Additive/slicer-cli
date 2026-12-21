@@ -102,7 +102,14 @@ it on the engine's defaults, as before). The project goes through
 the earlier merged-mesh path, and `PROJECT_PATH_TAKES_SETTINGS_FILE=0` keeps a
 project sliced with `--config` on it. `PROJECT_TOWERS_OF_EVERY_PLATE=0` and
 `PROJECT_UNKNOWN_SETTINGS_EVENT=0` give the earlier tower placement and the
-earlier event of the settings the engine does not know.
+earlier event of the settings the engine does not know. A settings file
+given with a project is read as `load_json_config` reads it
+(`src/cli_json_config.cpp` 117-160: of a list, the entries that are text or
+numbers; `PROJECT_FILE_VALUE_FORMS=0`), and the settings block states what the
+command line lays over the configuration: the parent the file inherits
+(`src/cli_named_presets.cpp` 119-147), `fill_density` of `--infill` and
+`bed_temperature` of `--bed-temp` (`src/cli_setting_overrides.cpp` 35-37,
+63-69; `PROJECT_CLI_DYNAMIC_OPTIONS=0` leaves the three out).
 
 A plain call on a project slices its first plate to the file `-o` names.
 `--slice N` with `--outputdir DIR` slices plate N to `DIR/plate_<N>.gcode`
