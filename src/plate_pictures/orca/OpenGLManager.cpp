@@ -1,5 +1,5 @@
 // Copied from references/OrcaSlicer/src/slic3r/GUI/OpenGLManager.cpp at
-// f92a7c0 for the plate pictures. Edits, marked "slicer-cli:": the wxWidgets
+// 74449c7 for the plate pictures. Edits, marked "slicer-cli:": the wxWidgets
 // parts are left out (the wx includes, init_glcontext, the make-current
 // failure report, create_wxglcanvas, is_scene_canvas, detect_multisample and
 // init_gl's message boxes; the CLI passes popup_error = false), and init_gl

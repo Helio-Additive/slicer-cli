@@ -1,7 +1,7 @@
-// Parts of references/SnapmakerOrca/src/slic3r/GUI/GLCanvas3D.cpp at bac6fd5,
+// Parts of references/SnapmakerOrca/src/slic3r/GUI/GLCanvas3D.cpp at e8f1aa0,
 // for the plate pictures: the static functions the official command line calls
 // (GLCanvas3D::render_thumbnail_framebuffer and _ext, Snapmaker_Orca.cpp
-// 5617-5629, 5669-5681, 5753-5770) and render_thumbnail_internal. They are
+// 5621-5633, 5673-5685, 5757-5774) and render_thumbnail_internal. They are
 // free functions here, as GLCanvas3D.hpp needs the app. Edit, marked
 // "slicer-cli:": the plate's build volume is passed in, where the upstream
 // asks the PartPlateList (slicer-cli has no PartPlate); the _ext function
@@ -24,7 +24,7 @@ Slic3r::ColorRGBA adjust_color_for_rendering(const Slic3r::ColorRGBA& colors); /
 namespace Slic3r {
 namespace GUI {
 
-// GLCanvas3D.cpp 7101-7344
+// GLCanvas3D.cpp 7512-7755
 static void render_thumbnail_internal(ThumbnailData& thumbnail_data, const ThumbnailsParams& thumbnail_params,
     const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list
     ModelObjectPtrs& model_objects, const GLVolumeCollection& volumes, std::vector<ColorRGBA>& extruder_colors,
@@ -271,7 +271,7 @@ static void render_thumbnail_internal(ThumbnailData& thumbnail_data, const Thumb
     BOOST_LOG_TRIVIAL(info) << boost::format("render_thumbnail: finished");
 }
 
-// GLCanvas3D.cpp 7346-7453
+// GLCanvas3D.cpp 7757-7864
 void render_thumbnail_framebuffer(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,
     const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list
     ModelObjectPtrs& model_objects, const GLVolumeCollection& volumes, std::vector<ColorRGBA>& extruder_colors,
@@ -382,7 +382,7 @@ void render_thumbnail_framebuffer(ThumbnailData& thumbnail_data, unsigned int w,
     BOOST_LOG_TRIVIAL(info) << boost::format("render_thumbnail prepare: finished");
 }
 
-// GLCanvas3D.cpp 7455-7557
+// GLCanvas3D.cpp 7866-7968
 void render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,
     const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list
     ModelObjectPtrs& model_objects, const GLVolumeCollection& volumes, std::vector<ColorRGBA>& extruder_colors,
@@ -421,7 +421,7 @@ void render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data, unsigned in
         glsafe(::glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr));
         glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
         glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
-        glsafe(::glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, render_tex, 0)); // slicer-cli: was glFramebufferTexture2D, null in an EXT-only context; OrcaSlicer GLCanvas3D.cpp 7430 at f92a7c0
+        glsafe(::glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, render_tex, 0)); // slicer-cli: was glFramebufferTexture2D, null in an EXT-only context; OrcaSlicer GLCanvas3D.cpp 7439 at 74449c7
     }
 
     GLuint render_depth;

@@ -1,5 +1,5 @@
 // Copied from references/OrcaSlicer/src/slic3r/GUI/GLShadersManager.cpp at
-// f92a7c0 for the plate pictures. Edits, marked "slicer-cli:": the OpenGL
+// 74449c7 for the plate pictures. Edits, marked "slicer-cli:": the OpenGL
 // version is read from OpenGLManager::get_gl_info() where the upstream asks
 // wxGetApp() (which forwards to the same call, GUI_App.cpp), and the macOS
 // version test asks the system rather than wxPlatformInfo. Everything else is

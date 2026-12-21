@@ -1,5 +1,5 @@
-// slicer-cli override layer. The log-file sink of BambuStudio v02.09.01.70
-// (src/libslic3r/LogSink.cpp) without its encrypted-file path: that path
+// slicer-cli override layer. The log-file sink of BambuStudio v02.09.02.65
+// (src/libslic3r/LogSink.cpp at 7aff212) without its encrypted-file path: that path
 // needs the desktop's slic3r/Utils/Http.hpp and BBLUtil.hpp (the AES key is
 // fetched from Bambu's servers), which a headless libslic3r does not carry.
 // Log.cpp links LogSinkUtil::get_log_filename_format, LogSinkBackend and

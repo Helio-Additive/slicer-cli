@@ -2,7 +2,7 @@
 //
 // The Bambu Studio and Snapmaker Orca GUI files copied into
 // src/plate_pictures/<engine>/ include <GL/glew.h>. slicer-cli loads OpenGL
-// with glad instead (references/OrcaSlicer/src/glad at f92a7c0, OrcaSlicer's own
+// with glad instead (references/OrcaSlicer/src/glad at 74449c7, OrcaSlicer's own
 // loader, OpenGLManager.cpp 16 and 263-281 there): GLEW's glewInit asks GLX for
 // a display and fails on the EGL context the Linux build makes with no display
 // (src/cli_gl_context.cpp), while glad takes the context's own

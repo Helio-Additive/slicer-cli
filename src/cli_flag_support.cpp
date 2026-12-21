@@ -22,8 +22,11 @@ const char* const kOtherApp = "OrcaSlicer";
 // (PrintConfig.cpp export_png 9549, estimate_mode 9867, skip_useless_pick
 // 9917, camera_view 9959) have no counterpart in OrcaSlicer's at 31f6803
 // (PrintConfig.cpp 10329-10800). OrcaSlicer's CLI has no flag BambuStudio lacks.
+// Bambu Studio 2.9.2 adds three more (PrintConfig.cpp at 7aff212:
+// old_to_new_filament_map 11698, import_positions 11745, switch_process 11841).
 const std::set<std::string>& bambu_only_keys() {
-    static const std::set<std::string> keys = {"export_png", "estimate_mode", "skip_useless_pick", "camera_view"};
+    static const std::set<std::string> keys = {"export_png", "estimate_mode", "skip_useless_pick", "camera_view",
+                                               "old_to_new_filament_map", "import_positions", "switch_process"};
     return keys;
 }
 

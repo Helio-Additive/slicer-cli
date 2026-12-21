@@ -66,9 +66,12 @@ std::vector<std::string> settings_replaced_by_presets(const Slic3r::DynamicPrint
 /// mode only), and a project-level setting is the project's, not a preset's.
 /// A key's file values are its value as the engine read it and, for a text
 /// value, the text the file writes. `file_values` holds the value of each key the file
-/// states; a key it does not state was never the file's value.
+/// states; a key it does not state was never the file's value. A file value
+/// with one entry per variant is narrowed to the variants the print used, by
+/// the file's own index lists (`file_variant_index`), before it is compared.
 void keep_replaced_printed_differently(std::vector<std::string>& replaced,
                                        const std::map<std::string, std::vector<std::string>>& file_values,
+                                       const std::map<std::string, std::vector<std::string>>& file_variant_index,
                                        const Slic3r::DynamicPrintConfig& printed,
                                        const std::set<std::string>& command_line);
 

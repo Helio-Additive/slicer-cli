@@ -23,6 +23,9 @@
 #include "libslic3r/Format/objparser.hpp"
 #ifdef ENGINE_BAMBU
 #include <boost/algorithm/string.hpp>
+#include <cstring>
+
+#include <expat.h>
 #include <boost/locale.hpp>
 #include <assimp/DefaultIOSystem.h>
 #include <assimp/Importer.hpp>
@@ -30,6 +33,7 @@
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
 #include "libslic3r/Format/ResourcePathUtils.hpp"
+#include "libslic3r/Format/ExternalMixedFilament.hpp"
 #endif
 
 #include "cli_events.hpp"
@@ -84,6 +88,8 @@ std::string file_name(const std::string& path) {
 } // namespace
 
 static void note_mesh_state(const Slic3r::ModelObject& object, const std::string& file);
+static void note_other_app_project(const std::string& file, const std::string& app, const OtherAppMixedFilaments& mixed);
+static std::set<std::string> triangle_colours(const std::string& file, size_t enough);
 static void note_unread_colours(const std::string& file);
 
 ThreeMfKind classify_3mf(const std::string& path) {
@@ -122,7 +128,149 @@ ThreeMfKind classify_3mf(const std::string& path) {
             // Not JSON: the loader's to report.
         }
     }
+    if (!other_app_project(path).empty())
+        return ThreeMfKind::GeometryOnly;
     return ThreeMfKind::Project;
+}
+
+std::string other_app_project(const std::string& path) {
+#ifdef ENGINE_BAMBU
+    // Bambu Studio reads the settings of a 3MF only when its Application
+    // starts "BambuStudio-" (m_is_bbl_3mf, bbs_3mf.cpp 4626-4631 at 7aff212;
+    // without it the importer skips project_settings.config, 2270-2281 and
+    // 2332-2334), and the app then loads "geometry data and color data only"
+    // (Plater.cpp 12660-12670). A project another app saved is therefore
+    // geometry here.
+    if (!boost::algorithm::iends_with(path, ".3mf") || !zip_member_readable(path, "Metadata/project_settings.config"))
+        return {};
+    // Read <metadata name="Application"> with expat, the parser the engine's
+    // importer uses: either quote, spaces, comments as XML has them. The model
+    // streams out of the archive into the parser, which stops at the element's
+    // end or at <resources>, so the size of the meshes does not matter.
+    struct Scan {
+        XML_Parser parser;
+        bool in_application = false;
+        std::string name;
+    } scan{XML_ParserCreate(nullptr)};
+    if (scan.parser == nullptr)
+        return {};
+    XML_SetUserData(scan.parser, &scan);
+    XML_SetElementHandler(
+        scan.parser,
+        [](void* data, const XML_Char* element, const XML_Char** attributes) {
+            auto& sc = *static_cast<Scan*>(data);
+            if (std::strcmp(element, "resources") == 0) {
+                XML_StopParser(sc.parser, XML_FALSE);
+                return;
+            }
+            if (std::strcmp(element, "metadata") != 0)
+                return;
+            for (int i = 0; attributes[i] != nullptr; i += 2)
+                if (std::strcmp(attributes[i], "name") == 0 && std::strcmp(attributes[i + 1], "Application") == 0)
+                    sc.in_application = true;
+        },
+        [](void* data, const XML_Char*) {
+            auto& sc = *static_cast<Scan*>(data);
+            if (sc.in_application)
+                XML_StopParser(sc.parser, XML_FALSE);
+        });
+    XML_SetCharacterDataHandler(scan.parser, [](void* data, const XML_Char* text, int length) {
+        auto& sc = *static_cast<Scan*>(data);
+        if (sc.in_application)
+            sc.name.append(text, static_cast<size_t>(length));
+    });
+    mz_zip_archive zip;
+    mz_zip_zero_struct(&zip);
+    if (Slic3r::open_zip_reader(&zip, path)) {
+        const mz_uint count = mz_zip_reader_get_num_files(&zip);
+        for (mz_uint file_idx = 0; file_idx < count; ++file_idx) {
+            mz_zip_archive_file_stat stat;
+            if (!mz_zip_reader_file_stat(&zip, file_idx, &stat))
+                continue;
+            std::string member(stat.m_filename);
+            std::replace(member.begin(), member.end(), '\\', '/');
+            if (!boost::algorithm::iequals(member, "3D/3dmodel.model"))
+                continue;
+            // Returning less than n ends the extraction once the parser stops.
+            auto feed = [](void* data, mz_uint64, const void* bytes, size_t n) -> size_t {
+                const XML_Parser parser = static_cast<Scan*>(data)->parser;
+                return XML_Parse(parser, static_cast<const char*>(bytes), static_cast<int>(n), 0) == XML_STATUS_OK ? n : 0;
+            };
+            mz_zip_reader_extract_to_callback(&zip, file_idx, feed, &scan, 0);
+            break;
+        }
+        Slic3r::close_zip_reader(&zip);
+    }
+    XML_ParserFree(scan.parser);
+    const std::string name = boost::algorithm::trim_copy(scan.name);
+    if (boost::algorithm::starts_with(name, "BambuStudio-"))
+        return {};
+    return name.empty() ? std::string("an app that does not name itself") : name;
+#else
+    (void)path;
+    return {};
+#endif
+}
+
+OtherAppMixedFilaments other_app_mixed_filaments(const CliOptions& o, const Slic3r::Model& model, const std::string& file) {
+#ifdef ENGINE_BAMBU
+    // Plater.cpp 13385-13413 at 7aff212. Of another app's 3MF with objects
+    // (En3mfType::From_Other) the app makes a colour preview of its 3MF colour
+    // groups when no part is painted and a triangle has a colour
+    // (standard_3mf_to_textured_meshes, ObjColorUtils.cpp 153-205); else it
+    // takes the project's filaments when it opens the file as a project,
+    // alone, into an empty scene (replace_filaments) and the project holds
+    // mixed filaments. A command-line run opens its one file as a project
+    // into an empty scene.
+    if (o.input_files.size() != 1 || model.objects.empty() || other_app_project(file).empty())
+        return {};
+    bool painted = false;
+    for (const Slic3r::ModelObject* object : model.objects)
+        for (const Slic3r::ModelVolume* volume : object->volumes)
+            painted = painted || (volume->is_model_part() && !volume->mmu_segmentation_facets.empty());
+    // ponytail: any triangle with a colour group counts as the app's
+    // "colored" part; the app also needs every triangle of that part read.
+    if (!painted && !triangle_colours(file, 1).empty())
+        return {};
+    // The importer's _extract_external_mixed_from_archive (bbs_3mf.cpp
+    // 3134-3162): the definitions, and the physical slots' colours and types.
+    std::string text;
+    if (!read_zip_member(file, "Metadata/project_settings.config", text))
+        return {};
+    nlohmann::json settings;
+    try {
+        settings = nlohmann::json::parse(text);
+    } catch (...) {
+        return {};
+    }
+    if (!settings.is_object())
+        return {};
+    const auto definitions = settings.find("mixed_filament_definitions");
+    const auto colours     = settings.find("filament_colour");
+    if (definitions == settings.end() || !definitions->is_string() || colours == settings.end() || !colours->is_array())
+        return {};
+    Slic3r::ExternalMixedFilamentInfo info;
+    info.definitions = definitions->get<std::string>();
+    for (const auto& colour : *colours)
+        info.physical_colours.push_back(colour.is_string() ? colour.get<std::string>() : std::string());
+    if (const auto types = settings.find("filament_type"); types != settings.end() && types->is_array())
+        for (const auto& type : *types)
+            info.physical_types.push_back(type.is_string() ? type.get<std::string>() : std::string());
+    // apply_external_mixed_filaments (Plater.cpp 9829-9840): what refuses the
+    // import before the filament list is touched.
+    if (info.empty() || info.physical_colours.size() > Slic3r::MAX_PHYSICAL_FILAMENT_COUNT)
+        return {};
+    const size_t slots = Slic3r::parse_external_mixed_definitions(info.definitions, info.physical_colours.size()).size();
+    if (slots == 0 || slots > Slic3r::MAX_MIXED_FILAMENT_COUNT ||
+        info.physical_colours.size() + slots > Slic3r::MAX_FILAMENT_COUNT)
+        return {};
+    return {info.physical_colours, info.physical_types, info.definitions, slots};
+#else
+    (void)o;
+    (void)model;
+    (void)file;
+    return {};
+#endif
 }
 
 bool is_loadable_model_file(const std::string& path) {
@@ -224,6 +372,8 @@ ModelLoadResult load_geometry_files(const CliOptions& o, const std::vector<std::
                 } else
                 loaded = Slic3r::Model::read_from_file(file, &file_config, &subst, strategy, &plates, &presets,
                                                        &is_bbl_3mf);
+                if (const std::string app = other_app_project(file); !app.empty())
+                    note_other_app_project(file, app, other_app_mixed_filaments(o, loaded, file));
                 Slic3r::release_PlateData_list(plates);
                 for (Slic3r::Preset* p : presets)
                     delete p;
@@ -452,6 +602,56 @@ void desktop_place_on_bed(Slic3r::Model& model, const Slic3r::DynamicPrintConfig
     }
 }
 
+// What another app's project loses on the Bambu Studio engine, which reads
+// its geometry and colours as the app does (other_app_project): the
+// settings file, with the printer, process and filaments it names, and the
+// plates, which the app makes only from a project's settings (Plater.cpp
+// 12699-12728 at 7aff212: without them it puts the objects on the plates it
+// has, PartPlateList::reload_all_objects). Each object's own settings and
+// filament stay (the importer reads Metadata/model_settings.config whatever
+// made the file, bbs_3mf.cpp 2364-2371).
+//
+// From 2.9.2 the app makes one exception: a project it opens alone whose
+// settings hold mixed filaments gives it the file's physical colours and
+// materials and those mixes (other_app_mixed_filaments), which this run takes
+// too (add_filaments_the_model_uses); the filament presets the file names
+// are still not kept.
+static void note_other_app_project(const std::string& file, const std::string& app, const OtherAppMixedFilaments& mixed) {
+    nlohmann::json settings = nlohmann::json::object();
+    if (std::string text; read_zip_member(file, "Metadata/project_settings.config", text)) {
+        try {
+            settings = nlohmann::json::parse(text);
+        } catch (...) {
+        }
+    }
+    const auto stated = [&settings](const char* key) {
+        const auto it = settings.is_object() ? settings.find(key) : settings.end();
+        return it != settings.end() ? *it : nlohmann::json(nullptr);
+    };
+    const int plates = count_3mf_plates(file);
+    std::vector<std::string> parts;
+    if (stated("printer_settings_id").is_string())
+        parts.push_back("printer '" + stated("printer_settings_id").get<std::string>() + "'");
+    if (stated("print_settings_id").is_string())
+        parts.push_back("process '" + stated("print_settings_id").get<std::string>() + "'");
+    if (stated("filament_settings_id").is_array() && !stated("filament_settings_id").empty())
+        parts.push_back(std::to_string(stated("filament_settings_id").size()) +
+                        (mixed.empty() ? " filament(s) and their colours"
+                                       : " filament preset(s) (their colours and materials are kept, as are its " +
+                                             std::to_string(mixed.mixes) + " mixed filament(s))"));
+    if (plates > 1)
+        parts.push_back(std::to_string(plates) + " plates (every object goes on one plate)");
+    std::string dropped = parts.empty() ? std::string("its settings") : "its " + boost::algorithm::join(parts, ", ");
+    emit({{"event", "model_loaded"}, {"tag", "ProjectSettingsNotRead"}, {"path", file}, {"application", app},
+          {"printer_settings_id", stated("printer_settings_id")}, {"print_settings_id", stated("print_settings_id")},
+          {"filament_settings_id", stated("filament_settings_id")}, {"plates", plates},
+          {"mixed_filaments_taken", mixed.mixes},
+          {"message", file_name(file) + " is a project saved by " + app + ". Bambu Studio reads only the geometry, colours "
+                      "and each object's own settings and filament of another app's project" +
+                      (mixed.empty() ? std::string() : ", and the colours, materials and mixed filaments of one it opens alone") +
+                      ", so this run slices it with the presets the run names. Not kept: " + dropped + "."}});
+}
+
 void desktop_center_geometry_3mf(Slic3r::Model& model, const Slic3r::DynamicPrintConfig& config) {
     for (Slic3r::ModelObject* object : model.objects)
         object->ensure_on_bed();
@@ -646,29 +846,37 @@ static void note_mesh_state(const Slic3r::ModelObject& object, const std::string
 ///  - PrusaSlicer's colour changes and pauses by height: the reader's own
 ///    code for them is switched off (Format/3mf.cpp 1374 at 56a57d0, 1420 at
 ///    f92a7c0, 1371 at bac6fd5), in the desktop apps too.
-static void note_unread_colours(const std::string& file) {
+/// The colours of the 3MF colour groups on the triangles of `file`
+/// (pid="G" p1="C"), up to `enough` of them.
+static std::set<std::string> triangle_colours(const std::string& file, size_t enough) {
+    std::set<std::string> colours;
     std::string xml;
-    if (read_zip_member(file, "3D/3dmodel.model", xml)) {
-        std::set<std::string> colours;
-        const std::string_view text(xml);
-        // The next search starts after the tag just read, so no byte is read
-        // twice (a comment full of "<triangle " has no ">" until its end).
-        size_t end = 0;
-        for (size_t at = text.find("<triangle "); at != std::string_view::npos && colours.size() < 2;
-             at = text.find("<triangle ", end + 1)) {
-            end = text.find('>', at);
-            if (end == std::string_view::npos)
-                break;
-            const std::string_view tag = text.substr(at, end - at);
-            const size_t pid = tag.find(" pid=\"");
-            if (pid == std::string_view::npos)
-                continue;
-            // The group and the colour in it: pid="G" p1="C".
-            const size_t p1 = tag.find(" p1=\"");
-            colours.insert(std::string(tag.substr(pid, tag.find('"', pid + 6) - pid)) + "/" +
-                           (p1 == std::string_view::npos ? std::string() : std::string(tag.substr(p1, tag.find('"', p1 + 5) - p1))));
-        }
-        if (colours.size() > 1)
+    if (!read_zip_member(file, "3D/3dmodel.model", xml))
+        return colours;
+    const std::string_view text(xml);
+    // The next search starts after the tag just read, so no byte is read
+    // twice (a comment full of "<triangle " has no ">" until its end).
+    size_t end = 0;
+    for (size_t at = text.find("<triangle "); at != std::string_view::npos && colours.size() < enough;
+         at = text.find("<triangle ", end + 1)) {
+        end = text.find('>', at);
+        if (end == std::string_view::npos)
+            break;
+        const std::string_view tag = text.substr(at, end - at);
+        const size_t pid = tag.find(" pid=\"");
+        if (pid == std::string_view::npos)
+            continue;
+        // The group and the colour in it: pid="G" p1="C".
+        const size_t p1 = tag.find(" p1=\"");
+        colours.insert(std::string(tag.substr(pid, tag.find('"', pid + 6) - pid)) + "/" +
+                       (p1 == std::string_view::npos ? std::string() : std::string(tag.substr(p1, tag.find('"', p1 + 5) - p1))));
+    }
+    return colours;
+}
+
+static void note_unread_colours(const std::string& file) {
+    {
+        if (triangle_colours(file, 2).size() > 1)
             emit({{"event", "model_warning"}, {"tag", "ColoursNotImported"}, {"path", file}, {"what", "triangle_colours"},
                   {"message", file_name(file) + " colours single triangles (3MF colour groups). No engine's command line"
                               " imports a colour for a triangle, so those faces print in their object's filament; paint"

@@ -1,6 +1,6 @@
 // The declarations of GLCanvas3D::render_thumbnail_framebuffer and
 // render_thumbnail_framebuffer_ext (references/SnapmakerOrca/src/slic3r/GUI/
-// GLCanvas3D.hpp 977-982 at bac6fd5) as free functions, with the plates'
+// GLCanvas3D.hpp 1078-1083 at e8f1aa0) as free functions, with the plates'
 // build volumes in place of the PartPlateList (thumbnail_render.cpp).
 #pragma once
 

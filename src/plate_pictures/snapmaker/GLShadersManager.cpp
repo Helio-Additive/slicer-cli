@@ -1,5 +1,5 @@
 // Copied from references/SnapmakerOrca/src/slic3r/GUI/GLShadersManager.cpp at
-// bac6fd5 for the plate pictures. Edits, marked "slicer-cli:": the OpenGL
+// e8f1aa0 for the plate pictures. Edits, marked "slicer-cli:": the OpenGL
 // version is read from OpenGLManager::get_gl_info() where the upstream asks
 // wxGetApp() (which forwards to the same call, GUI_App.cpp), and the macOS
 // version test asks the system rather than wxPlatformInfo. Everything else is
@@ -99,6 +99,17 @@ std::pair<bool, std::string> GLShadersManager::init()
     if (GUI::OpenGLManager::get_gl_info().is_version_greater_or_equal_to(3, 1)) {
         valid &= append_shader("gpu_path", { prefix + "gpu_path.vs", prefix + "gpu_path.fs" });
         valid &= append_shader("gpu_path_marker", { prefix + "gpu_path_marker.vs", prefix + "gpu_path_marker.fs" });
+    }
+    // used to bake and composite PCSS soft shadows on the build plate (sampler objects need GL 3.3)
+    if (GUI::OpenGLManager::get_gl_info().is_version_greater_or_equal_to(3, 3))
+    {
+        appendOptionalShader("shadow_ground_mask", { prefix + "shadow_ground_mask.vs", prefix + "shadow_ground_mask.fs" });
+        appendOptionalShader("shadow_receiver", { prefix + "shadow_receiver.vs", prefix + "shadow_receiver.fs" });
+        appendOptionalShader("shadow_mask_blur", { prefix + "background.vs", prefix + "shadow_mask_blur.fs" });
+        appendOptionalShader("shadow_depth_min", { prefix + "background.vs", prefix + "shadow_depth_min.fs" });
+        // screen-space pass that darkens object pixels lying in the shadow
+        appendOptionalShader("shadow_screen", { prefix + "background.vs", prefix + "shadow_screen.fs" });
+        appendOptionalShader("shadow_screen_composite", { prefix + "background.vs", prefix + "shadow_screen_composite.fs" });
     }
     //used to render thumbnail
     valid &= append_shader("thumbnail", { prefix + "thumbnail.vs", prefix + "thumbnail.fs"});

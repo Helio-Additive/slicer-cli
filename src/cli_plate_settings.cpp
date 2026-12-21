@@ -521,12 +521,19 @@ static int apply_plate_overrides(const CliOptions& o, RunSettings& run_settings,
     // BambuStudio.cpp 6902-6904, OrcaSlicer.cpp 5905-5907).
     if (!extra.empty())
         config.apply(extra, true);
+#ifdef ENGINE_BAMBU
+    // In multi-diameter mode an extruder whose installed nozzles share one
+    // diameter takes it on nozzle_diameter, as full_fff_config does
+    // (BambuStudio.cpp 7892-7900 at 7aff212).
+    if (Slic3r::multi_nozzle_diameter_mode_enabled(config))
+        Slic3r::apply_installed_extruder_nozzle_diameters(config);
+#endif
     // Apply command-line overrides
     apply_command_line_overrides(config, overrides, /*report_rejections=*/true);
 #ifndef ENGINE_SNAPMAKER
     // A manual map, the command line's or the plate's, that puts a filament
     // on an extruder it cannot print with (BambuStudio.cpp 7357-7400;
-    // OrcaSlicer.cpp 6912-6933 at f92a7c0).
+    // OrcaSlicer.cpp 6921-6944 at 74449c7).
     // A --slice run checks it after the plate's object exclusions
     // (--skip-objects), with the bed checks below.
     if (!o.slice_mode && !manual_map_extruders_fit(config, model, plate_id, outcome))

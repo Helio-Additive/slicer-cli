@@ -87,11 +87,26 @@ same filament preset is named for every slot: a different colour is a
 different filament. A project made for a printer this engine does not have
 is still moved to a printer it has (`ProjectPrinterNotInEngine`), where the
 engine reads the project's settings. `slicer_cli` reads the settings of a
-Bambu Studio project only (Bambu Studio imports the geometry of another app's
-project, without its plates), so it refuses an OrcaSlicer or Snapmaker Orca
-project for a printer it does not have and names the binary that reads it
-(-15, `engine_mismatch` event `PrinterModelNotInEngine`): `slicer_cli-orcaslicer`
-has the Bambu Lab printers too.
+project whose `Application` is Bambu Studio's (`BambuStudio-...`) only, as
+Bambu Studio does. OrcaSlicer writes that name too, so an OrcaSlicer project is
+read as a Bambu Studio one. Of any other project, such as a Snapmaker Orca one
+(`Snapmaker_Orca-...`), it takes what Bambu Studio takes: the geometry, the
+colours and each object's own settings and filament, on one plate. It slices
+them with the presets the run names, whatever printer the project was saved
+for, and the `model_loaded` event `ProjectSettingsNotRead` names what the
+project held that is not kept: its printer, process and filaments, and its
+plates. With no printer named such a project is refused (-2), and the message
+names the binary that reads its settings. The filaments added for its objects
+take the app's colours, not the file's. A project with mixed filaments
+(`mixed_filament_definitions`, as Snapmaker Orca saves them) given alone is
+the exception, as in Bambu Studio 2.9.2: the run takes its physical filaments
+in the file's colours, each the run's filament where that is the file's
+material and else a preset of that material for the printer, then makes its
+mixed filaments after them, so every object keeps its filament number
+(`presets_resolved` event `MixedFilamentsTakenFromProject`;
+`ProjectSettingsNotRead` then names only what is still not kept). `slicer_cli-orcaslicer` reads a
+Snapmaker Orca project, and `slicer_cli-snapmaker` a project that names itself
+`OrcaSlicer-...`, as a project, settings and plates, as their apps do.
 
 A Bambu Studio project states `filament_notes` as one value; OrcaSlicer and
 Snapmaker Orca keep one per filament. Each filament takes the value
@@ -284,6 +299,9 @@ flag takes its value as the next word or after `=`.
 | `--uptodate-settings` | "machine.json;process.json" | The system printer and process files for `--uptodate` | all binaries |
 | `--uptodate-filaments` | "f1.json;..." | The system filament files for `--uptodate` | all binaries |
 | `--estimate-mode` | | After a printer change, fill filament presets and extruder state for an estimate | slicer_cli only (Bambu Studio engine) |
+| `--switch-process` | `=0` or `=1` | After a printer change (a Bambu Studio project, `--load-settings` with another printer, no process given): take the new printer's system process of the same layer height and keep the settings the project's maker changed; anything that fails keeps the project's process. `result.json` reports it as `process_switch` | slicer_cli only (Bambu Studio engine) |
+| `--old-to-new-filament-map` | "1,2,3" | Remap a project's filaments to a new list: one 1-based new filament per old filament. The new list is `--filament-colour` with `--filament-is-mixed` (and `--filament-mixed-components`, `--filament-mixed-sublayer-ratios`, `--filament-mixed-gradient` for mixed slots), one `--load-filaments` preset per new filament (`--load-defaultfila` fills empty and mixed slots); objects, parts, paint and tool changes follow the map. A bad list is refused (-2) | slicer_cli only (Bambu Studio engine) |
+| `--import-positions` | file | Place a Bambu Studio project's objects (and each plate's prime tower) from a positions file the desktop arrange exports (`"type": "bbs_arrange_config"`) instead of transforming and arranging them; each object then prints on the plate its place is on. Refused (-2) for input that is not a Bambu Studio project, with any of `--arrange`, `--orient`, `--rotate`, `--rotate-x`, `--rotate-y`, `--scale`, `--repetitions`, `--convert-unit`, `--assemble`, `--ensure-on-bed`, `--clone-objects`, `--load-assemble-list`, `--allow-rotations`, `--allow-multicolor-oneplate`, `--avoid-extrusion-cali-region`, or for a file of another printer model; a missing file is -3 and an unreadable one -6 | slicer_cli only (Bambu Studio engine) |
 | `--load-filament-ids` | "1,2,3" | The filament of each loaded object | all binaries |
 | `--clone-objects` | "1,3" | Copies of each loaded object | all binaries |
 | `--load-custom-gcodes` | file | Plate custom G-code (tool changes, pauses) from JSON | all binaries |
@@ -546,25 +564,25 @@ rack nozzle of each filament, 0-based, as the G-code states it) and
 `filament_map`: in an automatic mode `project_settings.config` keeps the map
 it was saved with while the slice used another.
 
-Mixed nozzle diameters (`slicer_cli`, Bambu Studio 2.9.1): `filament_diameter_map`
+Mixed nozzle diameters (`slicer_cli`, Bambu Studio 2.9.2): `filament_diameter_map`
 names the nozzle diameter each filament prints with, one entry per filament
 (`--filament-diameter-map "0.4;0.2"`). Without the flag every loaded
 filament takes the printer's diameter, as the official command line fills
 it. The project's `multi_nozzle_diameter_mode` turns the checks on (or
-`--multi-nozzle-diameter-mode=1`, which wins over the project's): the map
-must then select two or more diameters, one entry per filament of the run
+`--multi-nozzle-diameter-mode=1`, which wins over the project's); on a
+printer that offers no multi-diameter mode the mode is turned off and the
+project slices in single-diameter mode, as the desktop app opens it there
+(`config_normalized` / `MultiNozzleDiameterModeOff`). With the mode on, the
+map needs one entry per filament of the run
 (the project's or the named presets', plus any slot `--load-filaments`
 adds); each file `--load-filaments` loads is also checked, in the slot it
 fills, against the diameters its preset supports (`compatible_printers`),
 while the project's own filaments are checked for the entry count only.
 The entry count is checked when the run merges settings (`--load-settings`,
 `--load-filaments`, `--filament-colour`, `--uptodate`); a project or a
-named-preset run sliced with only a map skips it (named presets enter the
-check through `--filament-colour` or a loaded file), and the plate check
-below still refuses a plate that ends up with one diameter.
-Every plate must use two or more diameters; a
-plate that uses one is refused (-108, `config_refused` /
-`PlateSingleNozzleDiameter`). With the mode off, the project's map is set to
+named-preset run sliced with only a map skips it. A map of one diameter,
+and a plate that prints with one diameter, are taken (Bambu Studio 2.9.1
+refused both with -108; 2.9.2 dropped the refusal). With the mode off, the project's map is set to
 the printer's diameter and nothing is checked (a map given on the command
 line still applies, as every setting flag does). `--downward-check` fails a printer that mounts fewer nozzles than
 the diameters the project uses (`warning` / `PrinterNozzleCountTooSmall`).
@@ -861,7 +879,8 @@ in the 3MF, named in that plate's entry of `Metadata/model_settings.config` by
 Names that both official command lines only mention in comments (such as
 `--cut`, `--export-obj`, `--center`) are refused as not being flags of either.
 A flag only one engine's command line has (the OrcaSlicer 2.5 flags above, or
-`--estimate-mode` of Bambu Studio) is refused by the other binaries with the
+`--estimate-mode`, `--switch-process`, `--old-to-new-filament-map` and
+`--import-positions` of Bambu Studio) is refused by the other binaries with the
 name of the binary that runs it.
 
 ### Other flags
@@ -1013,7 +1032,7 @@ A run of `slicer_cli cube.stl --slice 1 --printer-preset "Bambu Lab A1 mini 0.4 
 | `unknown_settings` | Settings in the file this engine does not have, by name. A name is never empty |
 | `strict_mode` | `slicer_cli-orcaslicer`: whether `--strict` was given |
 | `warnings` | `slicer_cli-orcaslicer`: one entry per warning with a fixed `class`: `config_value_substituted` (`file`, `key`, `old_value`, `new_value`: a value the engine did not know and replaced) and `slicing_warning_non_critical` (`plate_id`, `text`). The list is there with and without `--strict` |
-| `settings_replaced_by_presets` | Settings the project file states and that printed with the preset's value instead: the file does not list them as changed by its maker (`different_settings_to_system`), and the desktop app drops such a value the same way. Only settings the app shows (a labelled setting outside its developer mode), not set by a flag, whose printed value differs from the file's; a printer's per-nozzle-variant lists are compared after the print narrows them to the plate's own variant. Also on each sliced plate. The `ProjectRebasedOnSystemPresets` event's `replaced_settings` is the load's own list, before that narrowing, and can name more. A caller that edits a project file lists its edits there, gives them as setting flags, or slices with `--project-settings-as-saved` |
+| `settings_replaced_by_presets` | Settings the project file states and that printed with the preset's value instead: the file does not list them as changed by its maker (`different_settings_to_system`), and the desktop app drops such a value the same way. Only settings the app shows (a labelled setting outside its developer mode), not set by a flag, whose printed value differs from the file's; a per-nozzle-variant list is compared after the print narrows it to the plate's own variants, the file's value by the file's own variant lists, so a list the print only shortened is not named. Also on each sliced plate. The `ProjectRebasedOnSystemPresets` event's `replaced_settings` is the load's own list, before that narrowing, and can name more. A caller that edits a project file lists its edits there, gives them as setting flags, or slices with `--project-settings-as-saved` |
 | `plates_without_pictures` | Only when a project 3MF was exported: its plates that have no picture, by number (see "Plate pictures" above for why and how to add one) |
 | `plates_with_drawn_pictures` | Only when a project 3MF was exported: the plates whose main picture this run drew, by number |
 | `sliced_plates[]` | One entry per sliced plate |
@@ -1090,12 +1109,12 @@ for -2):
 | -2 | Invalid parameters (an unknown flag, a value a flag does not take) |
 | -3 | Input file not found |
 | -5 | Settings file cannot be parsed |
-| -6 | Model file cannot be parsed |
+| -6 | Model file cannot be parsed; `slicer_cli`: a project whose filament_extruder_variant / filament_self_index lengths do not match its filaments, or an unreadable `--import-positions` file |
 | -8 | Unsupported instruction |
 | -11 | STL export failed |
 | -13 | 3MF export failed |
 | -15, -16, -17 | The printer or process does not suit the project (settings merge) |
-| -18 | Invalid values in the 3MF |
+| -18 | Invalid values in the 3MF; `slicer_cli`: a filament colour that is not #RRGGBB or #RRGGBBAA when every plate is sliced (Bambu Studio 2.9.2) |
 | -19 | The project names post-processing scripts |
 | -21 | Arrange failed |
 | -24 | The 3MF is from a newer app version |
@@ -1118,7 +1137,7 @@ for -2):
 | -103 | A filament cannot print on the first layer of this plate type |
 | -104 | G-code outside the printable area |
 | -105 | G-code in the wrapping detection area |
-| -108 | Mixed nozzle diameters: a plate uses one nozzle diameter, or the map selects fewer than two (`slicer_cli`) |
+| -108 | Not returned from Bambu Studio 2.9.2 on (it was: mixed nozzle diameters, a plate using one diameter or a map selecting fewer than two; upstream dropped the refusal) |
 
 `result.json` gives the sentence for each code.
 
