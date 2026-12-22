@@ -1,0 +1,204 @@
+diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
+index 986258e91..4567c6d15 100644
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -6623,6 +6623,8 @@ DynamicConfig GCode::timelapse_gcode_config(const Print &print, coordf_t print_z
+ // For multi-material prints, this routine minimizes extruder switches by gathering extruder specific extrusion paths
+ // and performing the extruder specific extrusions together.
+ 
++#include "GCode/PelletRouting.inc"
++
+ LayerResult GCode::process_layer(
+     const Print                    			&print,
+     // Set of object & print layers of the same PrintObject and with the same print_z.
+@@ -7790,7 +7792,17 @@ LayerResult GCode::process_layer(
+                             island_order.emplace_back(i);
+                     }
+                 }
+-                for (size_t island_idx : island_order) {
++                // Pellet printers (GingerSlicer): order them by the real distance between them, and tell each
++                // island where the next one starts.
++                std::vector<Point> island_entry;
++                if (print.config().pellet_modded_printer.value && instance_to_print.print_object.printing_region(0).config().single_path_mode.value) {
++                    std::vector<size_t> tour = pellet_island_order(islands, this->last_pos(), island_entry);
++                    if (visit.islands.empty())
++                        island_order = std::move(tour);
++                }
++                for (size_t island_seq = 0; island_seq < island_order.size(); ++ island_seq) {
++                    const size_t island_idx = island_order[island_seq];
++                    const Point *next_island = island_entry.empty() || island_seq + 1 == island_order.size() ? nullptr : &island_entry[island_order[island_seq + 1]];
+                     ObjectByExtruder::Island &island = islands[island_idx];
+                     const auto& by_region_specific = is_anything_overridden ? island.by_region_per_copy(by_region_per_copy_cache, static_cast<unsigned int>(instance_to_print.instance_id), extruder_id, print_wipe_extrusions != 0) : island.by_region;
+                     // When starting a new object, use the external motion planner for the first travel move.
+@@ -7812,7 +7824,7 @@ LayerResult GCode::process_layer(
+                     };
+                     {
+                         // Print perimeters of regions that has is_infill_first == false
+-                        gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false);
++                        gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false, false, next_island);
+                         if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional && printer_structure == PrinterStructure::psI3
+                             && !has_insert_timelapse_gcode && has_infill(by_region_specific)) {
+                             gcode += this->retract(false, false, auto_lift_type, true);
+@@ -7825,7 +7837,7 @@ LayerResult GCode::process_layer(
+                         // Then the walls left hanging in mid air, now that the infill can anchor them
+                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false, true);
+                         // Then print perimeters of regions that has is_infill_first == true
+-                        gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true);
++                        gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true, false, next_island);
+                     }
+                     // ironing
+                     gcode += this->extrude_infill(print,by_region_specific, true);
+@@ -8592,7 +8604,10 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
+     // or, if `start_point` is specified, start the loop at point closest to it
+     Point last_pos = start_point ? *start_point : this->last_pos();
+     float seam_overhang = std::numeric_limits<float>::lowest();
+-    if (!m_config.spiral_mode && description == "perimeter") {
++    if (start_point != nullptr && !m_config.spiral_mode && description == "perimeter") {
++        // Pellet printers (GingerSlicer): the wall ends where the infill starts, so nothing is travelled between.
++        loop.split_at(*start_point, false);
++    } else if (!m_config.spiral_mode && description == "perimeter") {
+         assert(m_layer != nullptr);
+         m_seam_placer.place_seam(m_layer, loop, last_pos, seam_overhang);
+     } else
+@@ -8920,14 +8935,15 @@ std::string GCode::extrude_entity(const ExtrusionEntity&                     ent
+                                   const std::string&                         description,
+                                   double                                     speed,
+                                   const std::vector<const ExtrusionEntity*>& region_perimeters,
+-                                  const WipeInwardSupport*                   wipe_support)
++                                  const WipeInwardSupport*                   wipe_support,
++                                  const Point*                               start_point)
+ {
+     if (const ExtrusionPath* path = dynamic_cast<const ExtrusionPath*>(&entity))
+         return this->extrude_path(*path, description, speed);
+     else if (const ExtrusionMultiPath* multipath = dynamic_cast<const ExtrusionMultiPath*>(&entity))
+         return this->extrude_multi_path(*multipath, description, speed);
+     else if (const ExtrusionLoop* loop = dynamic_cast<const ExtrusionLoop*>(&entity))
+-        return this->extrude_loop(*loop, description, speed, region_perimeters, nullptr, wipe_support);
++        return this->extrude_loop(*loop, description, speed, region_perimeters, start_point, wipe_support);
+     else
+         throw Slic3r::InvalidArgument("Invalid argument supplied to extrude()");
+     return "";
+@@ -8962,7 +8978,7 @@ std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& de
+ }
+ 
+ // Extrude perimeters: Decide where to put seams (hide or align seams).
+-std::string GCode::extrude_perimeters(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only)
++std::string GCode::extrude_perimeters(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only, const Point *next_island)
+ {
+     std::string gcode;
+     for (const ObjectByExtruder::Island::Region &region : by_region)
+@@ -9008,11 +9024,26 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
+                     if (!waits_for_infill(ee))
+                         wipe_support->append(*ee);
+ 
+-            for (const ExtrusionEntity* ee : region.perimeters) {
++            // Pellet printers (GingerSlicer): walls joined by ribs, each started where the least travel follows.
++            const bool single_path = m_config.pellet_modded_printer.value && m_config.single_path_mode.value;
++            PelletWalls            walls;
++            const ExtrusionEntity *last_wall = nullptr;
++            if (single_path) {
++                walls = pellet_walls(*m_layer, region.perimeters);
++                for (const ExtrusionEntity* ee : walls.entities)
++                    if (! defer_unsupported || waits_for_infill(ee) == unsupported_loops_only)
++                        last_wall = ee;
++            }
++
++            for (const ExtrusionEntity* ee : single_path ? walls.entities : region.perimeters) {
+                 if (defer_unsupported && waits_for_infill(ee) != unsupported_loops_only)
+                     continue;
++                Point start;
++                if (single_path)
++                    start = pellet_wall_start(walls, ee, ee == last_wall, this->last_pos(),
++                                              is_infill_first || unsupported_loops_only ? nullptr : &region.infills, next_island);
+                 gcode += this->extrude_entity(*ee, "perimeter", -1., region.perimeters,
+-                                             wipe_support ? &*wipe_support : nullptr);
++                                             wipe_support ? &*wipe_support : nullptr, single_path ? &start : nullptr);
+                 if (wipe_support)
+                     wipe_support->append(*ee);
+             }
+@@ -9036,6 +9067,10 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
+                     extrusions.emplace_back(ee);
+             if (! extrusions.empty()) {
+                 m_config.apply(print.get_print_region(&region - &by_region.front()).config());
++                if (! ironing && m_config.pellet_modded_printer.value && m_config.single_path_mode.value) {
++                    gcode += this->extrude_infill_routed(extrusions, extrusion_name);
++                    continue;
++                }
+                 reversed.clear();
+                 chain_and_reorder_extrusion_entities(extrusions, m_last_pos.to_point(), reversed);
+                 // The reversed copies are in chain order.
+diff --git a/src/libslic3r/GCode.hpp b/src/libslic3r/GCode.hpp
+index 0aff8f92b..c0a6e9eb4 100644
+--- a/src/libslic3r/GCode.hpp
++++ b/src/libslic3r/GCode.hpp
+@@ -574,7 +574,8 @@ protected:
+                                const std::string&                         description       = "",
+                                double                                     speed             = -1.,
+                                const std::vector<const ExtrusionEntity*>& region_perimeters = {},
+-                               const WipeInwardSupport*                   wipe_support      = nullptr);
++                               const WipeInwardSupport*                   wipe_support      = nullptr,
++                               const Point*                               start_point = nullptr);
+     // Orca: pass the complete collection of region perimeters to the extrude loop to check whether the wipe before external loop
+     // should be executed
+     std::string extrude_loop(const ExtrusionLoop&                       loop,
+@@ -663,7 +664,9 @@ protected:
+ 		// For sequential print, the instance of the object to be printing has to be defined.
+ 		const size_t                     				 single_object_instance_idx);
+ 
+-    std::string     extrude_perimeters(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false);
++    std::string     extrude_perimeters(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false, const Point *next_island = nullptr);
++    // Pellet printers (GingerSlicer): the infill of an island in the order with the least travel.
++    std::string     extrude_infill_routed(const std::vector<const ExtrusionEntity*> &extrusions, const char *extrusion_name);
+     std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
+     std::string     extrude_support(const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
+ 
+diff --git a/src/libslic3r/Layer.hpp b/src/libslic3r/Layer.hpp
+index d691a1da9..b24e92dba 100644
+--- a/src/libslic3r/Layer.hpp
++++ b/src/libslic3r/Layer.hpp
+@@ -15,6 +15,7 @@
+ #include <string>
+ #include <functional>
+ #include "ExPolygon.hpp"
++#include "WallRibs.hpp"
+ 
+ namespace Slic3r { class ExtrusionLoop; }
+ namespace Slic3r { class ExtrusionMultiPath; }
+@@ -167,6 +168,8 @@ public:
+     // order will be applied by the G-code generator to the extrusions fitting into these lslices.
+     // These lslices are also used to detect overhangs and overlaps between successive layers, therefore it is important
+     // that the 1st lslice is not compensated by the Elephant foot compensation algorithm.
++    // Pellet printers (GingerSlicer): the walls to join with ribs. Planned by PrintObject::generate_wall_ribs().
++    std::vector<WallRibMerge>   wall_ribs;
+     ExPolygons 				 lslices;
+     ExPolygons 				 lslices_extrudable;  // BBS: the extrudable part of lslices used for tree support
+     std::vector<BoundingBox> lslices_bboxes;
+diff --git a/src/libslic3r/Print.hpp b/src/libslic3r/Print.hpp
+index 59f409901..fff7bde5b 100644
+--- a/src/libslic3r/Print.hpp
++++ b/src/libslic3r/Print.hpp
+@@ -652,6 +652,8 @@ private:
+     void clip_fill_surfaces();
+     void discover_horizontal_shells();
+     void combine_infill();
++    // Pellet printers (GingerSlicer): plans the wall ribs and cuts their room out of the infill.
++    void generate_wall_ribs();
+     void _generate_support_material();
+     FillAdaptive::RegionOctrees prepare_adaptive_infill_data(
+         const std::vector<std::pair<const Surface*, const Layer*>>& surfaces_w_layer) const;
+diff --git a/src/libslic3r/PrintObject.cpp b/src/libslic3r/PrintObject.cpp
+index 04759e6aa..ee509419b 100644
+--- a/src/libslic3r/PrintObject.cpp
++++ b/src/libslic3r/PrintObject.cpp
+@@ -793,6 +793,11 @@ void PrintObject::prepare_infill()
+     this->combine_infill();
+     m_print->throw_if_canceled();
+ 
++    if (m_print->config().pellet_modded_printer.value) {
++        this->generate_wall_ribs();
++        m_print->throw_if_canceled();
++    }
++
+ #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
+     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+         for (const Layer *layer : m_layers) {

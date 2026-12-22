@@ -23,7 +23,7 @@ fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected $3, got $2"; fail=1; fi; }
 slice() { # slice <name> <args...>: G-code in <name>.gcode, exit code in RC
     local name="$1"; shift
-    set +e; "$BIN" box.stl "$@" -o "$name.gcode" > "$name.log" 2>&1; RC=$?; set -e
+    set +e; "$BIN" "${MODEL:-box.stl}" "$@" -o "$name.gcode" > "$name.log" 2>&1; RC=$?; set -e
 }
 used() { sed -n 's/^; filament used \[mm\] = //p' "$1.gcode" | head -1; }
 ratio() { python3 -c 'import sys; print(round(float(sys.argv[1]) / float(sys.argv[2]), 2))' "$(used "$1")" "$(used "$2")"; }
@@ -78,7 +78,43 @@ check "the first layer sets every zone" "$(zones zones_marlin M104 | grep -oE '^
 check "later layers change only the zones that differ" "$(zones zones M104 | grep -oE 'M104 S205 Z3 M104 S195 Z2$')" "M104 S205 Z3 M104 S195 Z2"
 check "the screw and the feeder get their volume" "$(grep -E '^SET_EXTRUDER_ROTATION' zones.gcode | sort -u | tr '\n' ' ')" \
     "SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=extruder DISTANCE=456 SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=feeder DISTANCE=6000 "
-slice normal_all "${NORMAL[@]}" "${RAMPS[@]:1}" "${COOLING[@]:4}" "${ZONES[@]}" "${SCREW[@]}"
+# Single path: a plate with two holes, printed with fewer stops, and with fewer still when ribs join its walls.
+python3 - holes.stl <<'PY'
+import struct, sys
+xs, ys, H, t = [0, 20, 40, 60, 80, 100], [0, 35, 65, 100], 12., []
+solid = lambda i, j: 0 <= i < 5 and 0 <= j < 3 and not (j == 1 and i in (1, 3))
+def quad(a, b, c, d): t.extend([(a, b, c), (a, c, d)])
+for i in range(5):
+    for j in range(3):
+        if not solid(i, j): continue
+        x0, x1, y0, y1 = xs[i], xs[i + 1], ys[j], ys[j + 1]
+        quad((x0, y0, H), (x1, y0, H), (x1, y1, H), (x0, y1, H))
+        quad((x0, y0, 0), (x0, y1, 0), (x1, y1, 0), (x1, y0, 0))
+        for di, dj, p, q in ((-1, 0, (x0, y1), (x0, y0)), (1, 0, (x1, y0), (x1, y1)), (0, -1, (x0, y0), (x1, y0)), (0, 1, (x1, y1), (x0, y1))):
+            if not solid(i + di, j + dj): quad((*p, 0), (*q, 0), (*q, H), (*p, H))
+open(sys.argv[1], 'wb').write(b'\0' * 80 + struct.pack('<I', len(t)) + b''.join(struct.pack('<12fH', 0, 0, 0, *a, *b, *c, 0) for a, b, c in t))
+PY
+travel() { # millimetres moved without printing
+    python3 - "$1.gcode" <<'PY'
+import math, re, sys
+x = y = total = 0.
+for line in open(sys.argv[1], encoding='utf-8', errors='replace'):
+    if not re.match(r'G[0-3] ', line): continue
+    a = {k: float(v) for k, v in re.findall(r'([XYE])(-?\d*\.?\d+)', line.split(';')[0])}
+    nx, ny = a.get('X', x), a.get('Y', y)
+    if a.get('E', 0.) <= 0: total += math.hypot(nx - x, ny - y)
+    x, y = nx, ny
+print(int(total))
+PY
+}
+SINGLE=(--single-path-mode=1 --single-path-wall-ribs=1)
+HOLES=("${PELLET[@]}" --process-preset "1.50mm Standard" --sparse-infill-pattern=grid)
+MODEL=holes.stl slice holes "${HOLES[@]}"
+MODEL=holes.stl slice holes_single "${HOLES[@]}" "${SINGLE[@]:0:1}"
+MODEL=holes.stl slice holes_ribs "${HOLES[@]}" "${SINGLE[@]}"
+check "single path travels less" "$([ "$(travel holes_single)" -lt "$(travel holes)" ] && echo yes || echo no)" yes
+check "wall ribs travel less still" "$([ "$(travel holes_ribs)" -lt "$(travel holes_single)" ] && echo yes || echo no)" yes
+slice normal_all "${NORMAL[@]}" "${RAMPS[@]:1}" "${COOLING[@]:4}" "${ZONES[@]}" "${SCREW[@]}" "${SINGLE[@]}"
 check "filament printer slices with the pellet settings" "$RC" 0
 moves normal_all > normal_all.moves
 check "a filament printer ignores the pellet settings" "$([ -s normal_all.moves ] && cmp -s normal.moves normal_all.moves && echo same || echo different)" same
