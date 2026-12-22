@@ -382,6 +382,12 @@ expect_exit infill-first 0 -- python3 "$ROOT/tests/rust-engine/infill_first.py" 
 # slicer_cli's G-code byte for byte and its result.json.
 expect_exit project-slice-plates 0 -- python3 "$ROOT/tests/rust-engine/project_slice_plates.py" "$BIN"
 
+# A project whose filament preset is saved in the file and shipped by no program: loaded over the presets, the
+# run's configuration is the presets' (cli_load_project_archive.cpp 373) and the settings block has none of the bed
+# temperatures the command line lays under a file's settings (cli_filament_config.cpp 281-290); slicer_cli's G-code
+# byte for byte in both ways of loading.
+expect_exit project-preset-saved-in-file 0 -- python3 "$ROOT/tests/rust-engine/project_preset_saved_in_file.py" "$BIN"
+
 # A model file through the port of the GCode class (MODEL_FILES_GCODE_CLASS=1) and through the first exporter:
 # supports with reduce_crossing_wall (a support layer has no slices, AvoidCrossingPerimeters.cpp 1111-1130), a raft
 # (the fill's layer number leaves the raft out, Fill.cpp 701, 914) and a turned prime tower (the wipe path appended

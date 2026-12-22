@@ -402,7 +402,8 @@ struct ProjectSettings {
     print_variant_index: Vec<i32>,
     /// `m_ori_full_print_config` (PrintApply.cpp:1453)
     ori_full_print_config: Option<DynamicPrintConfig>,
-    /// The engine ships no presets for the project: its settings lie over the command line's own defaults.
+    /// The engine ships no presets for the project and the load did not lay it over presets either: its settings lie
+    /// over the command line's own defaults.
     flat: bool,
     /// The settings of the file that the presets replaced on load, and the file's values of them
     /// (src/cli_load_project_archive.cpp:362-371).
@@ -498,6 +499,7 @@ fn project_settings(
     // src/cli_load_project_archive.cpp:1250-1346: over the presets this engine ships, as the desktop app loads a project.
     let mut file = crate::print::full_print_config_from_settings(&value);
     let (mut replaced, mut replaced_file_values) = (Vec::new(), std::collections::BTreeMap::new());
+    let mut rebased_on_presets = false;
     if !job.project_settings_as_saved {
         let loaded = project_presets::load_desktop_project_presets(input, &file, &value, &project.presets, project.file_version.clone())?;
         if !call.later_plate {
@@ -508,13 +510,19 @@ fn project_settings(
             replaced_file_values = project_presets::replaced_file_values(&replaced, &file, &value);
             project_presets::keep_file_nozzle_map(&mut rebased, &file);
             file = *rebased;
+            rebased_on_presets = true;
             // src/cli_load_slice_inputs.cpp:222-224: the saved tower back inside the plate.
             put_project_towers_inside_plate(&mut file, project, plate, call);
             value = project_presets::settings_of_config(&file);
         }
     }
     let shipped = project_presets::shipped_presets_config(&file)?;
-    let flat = shipped.is_none();
+    // src/cli_load_project_archive.cpp:373 `config = std::move(rebased)`: from there the run's configuration is the one
+    // built from the presets, and what `set_default_config` laid under the file's settings
+    // (src/cli_load_slice_inputs.cpp:1247) went with the configuration it replaced. A project loaded over the presets
+    // whose own preset names the engine does not ship (a filament preset saved in the file, 1017-1049) has neither.
+    // Gate PROJECT_REBASE_DROPS_CLI_DEFAULTS (`=0`: such a project keeps the command line's defaults, as before).
+    let flat = shipped.is_none() && !(rebased_on_presets && crate::faithful_gate("PROJECT_REBASE_DROPS_CLI_DEFAULTS"));
     if let Some(shipped) = shipped {
         project_presets::add_settings_of_shipped_presets(&mut value, &file, &shipped);
     }

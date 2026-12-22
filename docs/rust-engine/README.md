@@ -109,7 +109,12 @@ numbers; `PROJECT_FILE_VALUE_FORMS=0`), and the settings block states what the
 command line lays over the configuration: the parent the file inherits
 (`src/cli_named_presets.cpp` 119-147), `fill_density` of `--infill` and
 `bed_temperature` of `--bed-temp` (`src/cli_setting_overrides.cpp` 35-37,
-63-69; `PROJECT_CLI_DYNAMIC_OPTIONS=0` leaves the three out).
+63-69; `PROJECT_CLI_DYNAMIC_OPTIONS=0` leaves the three out). A project
+loaded over the presets has none of the defaults the command line lays under a
+file's settings, also when a preset it names is saved in the file and shipped
+by no program (`src/cli_load_project_archive.cpp` 373;
+`PROJECT_REBASE_DROPS_CLI_DEFAULTS=0` states `bed_temperature` and
+`bed_temperature_initial_layer` for such a project, as before).
 
 A plain call on a project slices its first plate to the file `-o` names.
 `--slice N` with `--outputdir DIR` slices plate N to `DIR/plate_<N>.gcode`
@@ -424,6 +429,12 @@ The Rust command line does the same now ("The command line" above), so a referen
 limited to one worker: a job with a 3MF has two, one of the plain call and one with `--project-settings-as-saved`. The
 recorded data of `tests/rust-engine/` comes from today's `slicer_cli` as well; the tests of a project's own settings pass
 `--project-settings-as-saved`.
+
+Against today's one-worker `slicer_cli` the four fixtures are byte-identical as well: the two Benchy jobs (197,655 and
+249,350 lines of G-code), and Majora and the H2D job in both ways of loading (the plain call 3,025,988 and 4,104,165
+lines, `--project-settings-as-saved` 3,025,987 and 5,073,363 lines). `slicer-parity` loads a project over the presets
+only when the engine's `resources` lie beside it, as `slicer_cli` does; without them both programs slice the file's own
+settings.
 
 Fuzzy skin draws from `std::random_device`, so no two runs agree on such a job. For a comparison, the environment variable
 `FUZZY_SKIN_SEED=<number>` seeds every thread's generator of the Rust engine (`crates/libslic3r/src/fuzzy_skin.rs`), against
