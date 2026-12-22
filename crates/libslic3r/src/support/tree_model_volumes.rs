@@ -781,6 +781,10 @@ pub struct TreeModelVolumes {
     pub(crate) m_machine_border: Vec<Polygon>,
     // TreeModelVolumes.hpp:477  std::vector<std::pair<TreeSupportMeshGroupSettings, std::vector<Polygons>>> m_layer_outlines;
     pub(crate) m_layer_outlines: Vec<(TreeSupportMeshGroupSettings, Vec<Vec<Polygon>>)>,
+    // TreeModelVolumes.hpp:478-482 (7aff212)  std::vector<std::vector<Polygons>> m_layer_outlines_extrudable;
+    // The outlines without what is thinner than an extrusion, with the indices of `m_layer_outlines`; read
+    // only for the collision of the layers of the top Z gap. Empty when the pin before is followed.
+    pub(crate) m_layer_outlines_extrudable: Vec<Vec<Vec<Polygon>>>,
     // TreeModelVolumes.hpp:481  std::vector<Polygons> m_anti_overhang;
     pub(crate) m_anti_overhang: Vec<Vec<Polygon>>,
     // TreeModelVolumes.hpp:485  std::vector<coord_t> m_ignorable_radii;
@@ -874,6 +878,7 @@ impl TreeModelVolumes {
             m_increase_until_radius: config.increase_until_radius,
             m_machine_border: calculate_machine_border_collision(Polygon::new()),
             m_layer_outlines: Vec::new(),
+            m_layer_outlines_extrudable: Vec::new(),
             m_anti_overhang: Vec::new(),
             m_ignorable_radii: Vec::new(),
             // TreeModelVolumes.cpp:121  m_radius_0 = config.getRadius(0);
@@ -978,15 +983,55 @@ impl TreeModelVolumes {
             let num_raft_layers = this.m_raft_layers.len();
             let num_layers = print_object.layer_count() + num_raft_layers;
             let mut outlines: Vec<Vec<Polygon>> = vec![Vec::new(); num_layers];
+            // TreeModelVolumes.cpp:126-137 (7aff212): the outlines an extrusion fits into, with the width
+            // and the filter of the overhang detection (TreeSupport.cpp `lslices_extrudable`).
+            let pin_extrudable = crate::pin_7aff212!("TREE_VOLUMES");
+            let mut outlines_extrudable: Vec<Vec<Polygon>> = if pin_extrudable { vec![Vec::new(); num_layers] } else { Vec::new() };
+            let extrusion_width_scaled: Coord = if pin_extrudable {
+                let object_config = print_object.config();
+                let full_print_config = print.full_print_config();
+                let extrusion_width = crate::flow::Flow::extrusion_width_for_nozzle(
+                    &crate::support::tree_support::cfg_float_option(object_config, "line_width"),
+                    crate::print_config::config_def::primary_nozzle_diameter(full_print_config) as f32,
+                    crate::support::tree_support::support_nozzle_diameter(
+                        print,
+                        crate::support::tree_support::cfg_int(object_config, "support_filament") as u32,
+                    ),
+                    crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(full_print_config),
+                );
+                // Point.hpp:535-540 `scaled<coord_t>(const double &v)`: `coord_t(v / double(SCALING_FACTOR))`.
+                (extrusion_width / crate::libslic3r::scaling_factor()) as i32 as Coord
+            } else {
+                0
+            };
             // tbb::parallel_for over the object layers: every layer on its own.
             for layer_idx in num_raft_layers..num_layers {
-                outlines[layer_idx] = polygons_simplify(
-                    &to_polygons(&print_object.get_layer((layer_idx - num_raft_layers) as i32).lslices),
-                    mesh_settings.resolution,
-                );
+                let lslices = &print_object.get_layer((layer_idx - num_raft_layers) as i32).lslices;
+                outlines[layer_idx] = polygons_simplify(&to_polygons(lslices), mesh_settings.resolution);
                 outlines[layer_idx].extend(machine_borders.iter().cloned());
+                if pin_extrudable {
+                    // TreeModelVolumes.cpp:144-146
+                    use crate::support::tree_support::cx;
+                    outlines_extrudable[layer_idx] = polygons_simplify(
+                        &to_polygons(&cx::intersection_ex(
+                            lslices,
+                            &cx::offset2_ex(
+                                lslices,
+                                -(extrusion_width_scaled as f32) / 2.,
+                                extrusion_width_scaled as f32,
+                                cx::DEFAULT_JOIN_TYPE,
+                                cx::DEFAULT_MITER_LIMIT,
+                            ),
+                        )),
+                        mesh_settings.resolution,
+                    );
+                    outlines_extrudable[layer_idx].extend(machine_borders.iter().cloned());
+                }
             }
             this.m_layer_outlines.push((mesh_settings, outlines));
+            if pin_extrudable {
+                this.m_layer_outlines_extrudable.push(outlines_extrudable);
+            }
         }
 
         // TreeModelVolumes.cpp:139-144
@@ -1455,6 +1500,15 @@ impl TreeModelVolumes {
             if outlines.is_empty() {
                 continue;
             }
+            // TreeModelVolumes.cpp:477-480 (7aff212): the layers of the top gap collide with the outlines an
+            // extrusion fits into; with none of them, with the outlines themselves.
+            let outlines_top_gap: &Vec<Vec<Polygon>> = if outline_idx < self.m_layer_outlines_extrudable.len()
+                && self.m_layer_outlines_extrudable[outline_idx].len() == outlines.len()
+            {
+                &self.m_layer_outlines_extrudable[outline_idx]
+            } else {
+                outlines
+            };
             let settings = &self.m_layer_outlines[outline_idx].0;
             let layer_height = settings.layer_height;
             let z_distance_bottom_layers = (settings.support_bottom_distance as f64 / layer_height as f64).round() as i32;
@@ -1507,7 +1561,7 @@ impl TreeModelVolumes {
                     let j = layer_idx + i;
                     if j < outlines.len() as i32 {
                         let mut collision_areas_original = self.m_machine_border.clone();
-                        collision_areas_original.extend(outlines[j as usize].iter().cloned());
+                        collision_areas_original.extend(outlines_top_gap[j as usize].iter().cloned());
 
                         // If just the collision (including the xy distance) of the layers above is accumulated, it leads to the
                         // following issue:

@@ -4887,8 +4887,12 @@ pub fn generate_initial_areas(
             let min_xy_dist = config.xy_distance > xy_min_distance;
             let collision_radius: Coord =
                 config.get_radius(0, 0.) + if min_xy_dist { std::cmp::max(0, xy_min_distance - config.xy_min_distance) } else { 0 };
+            // TreeSupport3D.cpp:1300-1304 (pin 7aff212): with min_xy_dist false (xy <= half the outer wall's width)
+            // the fallback below is off, so the outset is the same as with it true; otherwise the narrow overhang
+            // of a steep slope finds no place to land and loses its support. The pin before added the half line
+            // width only with min_xy_dist.
             let extra_outset: Coord = std::cmp::max(0, config.min_radius - config.support_line_width / 2)
-                + if min_xy_dist { config.support_line_width / 2 } else { 0 };
+                + if min_xy_dist || crate::pin_7aff212!("TREE_VOLUMES") { config.support_line_width / 2 } else { 0 };
 
             // take the least restrictive avoidance possible
             let relevant_forbidden: Polygons;
