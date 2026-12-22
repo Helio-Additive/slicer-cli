@@ -277,6 +277,35 @@ The files the build leaves out of each engine, and why:
 | `LogSink.cpp` | logs into a GUI widget |
 | `NSVGUtils.cpp` (Bambu) | replaced by the override without the wxWidgets image path |
 
+## Pellet printers (OrcaSlicer engine)
+
+The features of [GingerSlicer](https://github.com/gingeradditive/GingerSlicer) for pellet printers are
+in `libslic3r/orcaslicer-pellet`:
+
+- `files/`: whole files that the engine does not have.
+- `patches/`: the hooks in the engine's own files, one patch per feature.
+
+`cmake/pellet_engine.cmake` copies the engine's `src/libslic3r` into the build tree (`engine-src`), adds
+the files and applies the patches in order. `references/` is only read. If a patch does not apply after
+an engine update, the configure step stops and names it: redo that patch against the new source.
+
+Every hook acts only when the printer profile sets `pellet_modded_printer`. For any other printer the
+G-code moves must stay the same; its settings block lists the pellet settings with their defaults.
+
+What differs from GingerSlicer:
+
+| Setting or feature | Here |
+|-|-|
+| `use_extruder_rotation_volume` | off by default: its command replaces the calibration of the printer |
+| `adaptive_layer_height` | named `pellet_adaptive_layer_height`: the engine drops the old name from every profile |
+| `exclusion_volumes` | not ported: `bed_exclude_volumes` does the same |
+| Multi-line infill | the engine's own, which is newer |
+| Single path | fills every island of a surface, and leaves doubled lines at the wall |
+
+`profiles/orca` holds the printer profiles that we add to OrcaSlicer's. The package copies them into
+`resources/profiles-orca`. A binary run from a checkout reads `references/` and does not see them;
+`tests/test_g5_ultra_profile.sh` shows how to lay out a folder that does.
+
 ## Moving an engine pin
 
 Moving a submodule to a newer engine commit can change the dependencies and
