@@ -156,6 +156,12 @@ pub fn tree_support_new<'a>(
         support_base_width,
         preset_nozzle_diameter: 0.,
         multi_nozzle_diameter_mode: false,
+        // Members of Bambu Studio's TreeSupport at pin 7aff212, which Snapmaker Orca's tree supports do not have.
+        m_raft_only_overhangs: Vec::new(),
+        m_xy_ramp: false,
+        m_ramp_collision_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+        m_ramp_draw_collision_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+        m_first_support_layer_z: 0.,
     }
 }
 

@@ -729,6 +729,10 @@ pub struct SupportNode {
 
     // TreeSupport.hpp:209 std::list<SupportNode*> merged_neighbours;
     pub merged_neighbours: Vec<NodeId>,
+    /// TreeSupport.hpp:141-143 (pin 7aff212) `coordf_t xy_gap = -1.;`: the XY gap this node is clipped with while
+    /// "Z overrides X/Y" ramps the gap, below 0 for support_object_xy_distance. generate_contact_points() and
+    /// drop_nodes() write it.
+    pub xy_gap: CoordF,
 
     // TreeSupport.hpp:211 coordf_t print_z;
     pub print_z: CoordF,
@@ -788,6 +792,7 @@ impl SupportNode {
             parents: Vec::new(),
             child: None,
             merged_neighbours: Vec::new(),
+            xy_gap: -1.,
             print_z: 0.0,
             height: 0.0,
         }
@@ -2311,6 +2316,47 @@ pub struct TreeSupport<'a> {
     pub preset_nozzle_diameter: f32,
     /// SupportParameters.hpp:341 `bool multi_nozzle_diameter_mode`
     pub multi_nozzle_diameter_mode: bool,
+    /// TreeSupport.hpp:479-480 (pin 7aff212) `ExPolygons m_raft_only_overhangs;`: overhangs too close to the first
+    /// object layer to grow a branch. With a raft they are merged into it instead.
+    pub m_raft_only_overhangs: ExPolygons,
+    /// TreeSupport.hpp:525-528 (pin 7aff212) `bool m_xy_ramp = false;`: with "Z overrides X/Y" the contacts use the
+    /// reduced XY gap, and the branch body below ramps it back to support_object_xy_distance one branch-angle step
+    /// per layer. Off when the reduced gap is not smaller. The contact gap is m_support_params.gap_xy, the body gap
+    /// m_ts_data->m_xy_distance.
+    pub m_xy_ramp: bool,
+    /// TreeSupport.hpp:544-545 (pin 7aff212) the caches per (object layer, gap) of ramp_collision() and
+    /// ramp_draw_collision(), keyed like the collision cache of TreeSupportData.
+    pub m_ramp_collision_cache: RefCell<HashMap<i64, Arc<ExPolygons>>>,
+    pub m_ramp_draw_collision_cache: RefCell<HashMap<i64, Arc<ExPolygons>>>,
+    /// TreeSupport.hpp:617-618 (pin 7aff212) `coordf_t m_first_support_layer_z { 0. };`: the height of the top of
+    /// the pinned first support layer, 0 when none is pinned (one diameter, a raft, or nothing to pin).
+    pub m_first_support_layer_z: CoordF,
+}
+
+/// TreeSupport.cpp:765-766 (pin 7aff212) `static constexpr double xy_ramp_gap_quantum = 0.05;`: the steps are
+/// 0.05 mm, rounded down, so that the clipping is at most a little looser than the theoretical value and never
+/// cuts more of the support away.
+pub const XY_RAMP_GAP_QUANTUM: f64 = 0.05;
+
+/// TreeSupport.cpp:775-779 (pin 7aff212) `static int64_t gap_layer_key(size_t obj_layer_nr, coordf_t gap)`: the gap
+/// goes into the key in microns; the contact gap need not be on a step and must not share a cache entry with the
+/// step next to it.
+pub fn gap_layer_key(obj_layer_nr: usize, gap: CoordF) -> i64 {
+    obj_layer_nr as i64 * 1000000 + (gap * 1000.).round() as i64
+}
+
+/// TreeSupport.hpp:40-44 (pin 7aff212) `inline coordf_t min_ramp_xy_gap(coordf_t a, coordf_t b)`: below 0 stands
+/// for the full gap (the largest), the minimum is taken among the values that are not negative.
+pub fn min_ramp_xy_gap(a: CoordF, b: CoordF) -> CoordF {
+    if a < 0. {
+        b
+    } else if b < 0. {
+        a
+    } else if b < a {
+        b
+    } else {
+        a
+    }
 }
 
 // TreeSupport.hpp:466-470, 480-484
@@ -2466,10 +2512,90 @@ impl<'a> TreeSupport<'a> {
             support_base_width,
             preset_nozzle_diameter,
             multi_nozzle_diameter_mode,
+            m_raft_only_overhangs: Vec::new(),
+            m_xy_ramp: false,
+            m_ramp_collision_cache: RefCell::new(HashMap::new()),
+            m_ramp_draw_collision_cache: RefCell::new(HashMap::new()),
+            m_first_support_layer_z: 0.,
         };
         // 644
         this.init_top_z_by_nozzle();
+        // TreeSupport.cpp:688-692 (pin 7aff212). Multi-diameter is left out: its per nozzle top-z and folded slabs
+        // need a span aware contact collision.
+        this.m_xy_ramp = crate::pin_7aff212!("TREE_SUPPORT")
+            && cfg_bool(this.m_print_config, "top_z_overrides_xy_distance")
+            && this.m_support_params.support_style != SupportMaterialStyle::SmsTreeOrganic as i32
+            && !this.m_print.uses_multiple_nozzle_diameters()
+            && this.m_support_params.gap_xy < this.m_ts_data.m_xy_distance - EPSILON;
         this
+    }
+
+    /// TreeSupport.cpp:768-773 (pin 7aff212) `coordf_t TreeSupport::node_xy_gap(coordf_t gap) const`: the gap
+    /// actually used for a node, as quantized for the caches of ramp_collision() and ramp_draw_collision().
+    pub fn node_xy_gap(&self, gap: CoordF) -> CoordF {
+        if !self.m_xy_ramp || gap < 0. || gap >= self.m_ts_data.m_xy_distance - EPSILON {
+            return self.m_ts_data.m_xy_distance;
+        }
+        // std::max(a, b): `a < b ? b : a`
+        let quantized = (gap / XY_RAMP_GAP_QUANTUM + EPSILON).floor() * XY_RAMP_GAP_QUANTUM;
+        if self.m_support_params.gap_xy < quantized {
+            quantized
+        } else {
+            self.m_support_params.gap_xy
+        }
+    }
+
+    /// TreeSupport.hpp:532-536 (pin 7aff212) `bool is_ramp_node(const SupportNode &node, size_t obj_layer_nr) const`:
+    /// a ramp node is clipped by its own gap when drawn. Sharp tails and the object first layer keep the old rules.
+    /// xy_gap >= 0 is only ever written while m_xy_ramp is on.
+    pub fn is_ramp_node(&self, node: &SupportNode, obj_layer_nr: usize) -> bool {
+        obj_layer_nr > 0 && node.xy_gap >= 0. && !node.is_sharp_tail && self.node_xy_gap(node.xy_gap) < self.m_ts_data.m_xy_distance - EPSILON
+    }
+
+    /// TreeSupport.hpp:537-540 (pin 7aff212) `const ExPolygons &ramp_node_collision(const SupportNode &node,
+    /// size_t obj_layer_nr) const`
+    pub fn ramp_node_collision(&self, node: &SupportNode, obj_layer_nr: usize) -> Arc<ExPolygons> {
+        self.ramp_draw_collision(obj_layer_nr, self.node_xy_gap(node.xy_gap))
+    }
+
+    /// TreeSupport.cpp:781-790 (pin 7aff212) `const ExPolygons &TreeSupport::ramp_collision(size_t obj_layer_nr,
+    /// coordf_t gap) const`: matches TreeSupportData::get_collision(0, layer) for drop_nodes().
+    pub fn ramp_collision(&self, obj_layer_nr: usize, gap: CoordF) -> Arc<ExPolygons> {
+        let key = gap_layer_key(obj_layer_nr, gap);
+        if let Some(found) = self.m_ramp_collision_cache.borrow().get(&key) {
+            return found.clone();
+        }
+        let collision = expolygons_simplify(
+            &offset_ex(&self.m_ts_data.m_layer_outlines[obj_layer_nr], scale_(gap) as f32),
+            scale_(self.m_ts_data.m_radius_sample_resolution),
+        );
+        // insert() keeps the element already there
+        self.m_ramp_collision_cache.borrow_mut().entry(key).or_insert_with(|| Arc::new(collision)).clone()
+    }
+
+    /// TreeSupport.cpp:792-801 (pin 7aff212) `const ExPolygons &TreeSupport::ramp_draw_collision(size_t obj_layer_nr,
+    /// coordf_t gap) const`: matches the base collision of draw_circles(), union_outlines_within_top_z() included.
+    pub fn ramp_draw_collision(&self, obj_layer_nr: usize, gap: CoordF) -> Arc<ExPolygons> {
+        let key = gap_layer_key(obj_layer_nr, gap);
+        if let Some(found) = self.m_ramp_draw_collision_cache.borrow().get(&key) {
+            return found.clone();
+        }
+        let delta: f64 = scale_(if obj_layer_nr == 0 { cfg_float(self.object_config(), "support_object_first_layer_gap") } else { gap });
+        let mut collision = cx::offset_ex(&self.m_ts_data.m_layer_outlines[obj_layer_nr], delta as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT);
+        self.union_outlines_within_top_z(&mut collision, obj_layer_nr, obj_layer_nr == 0);
+        // insert() keeps the element already there
+        self.m_ramp_draw_collision_cache.borrow_mut().entry(key).or_insert_with(|| Arc::new(collision)).clone()
+    }
+
+    /// TreeSupport.cpp:803-807 (pin 7aff212) `const ExPolygons &TreeSupport::node_collision(size_t obj_layer_nr,
+    /// coordf_t gap)`: the collision drop_nodes() uses for a node with this gap; the plain one when the ramp is off.
+    pub fn node_collision(&self, obj_layer_nr: usize, gap: CoordF) -> Arc<ExPolygons> {
+        let g = self.node_xy_gap(gap);
+        if g < self.m_ts_data.m_xy_distance - EPSILON {
+            self.ramp_collision(obj_layer_nr, g)
+        } else {
+            self.m_ts_data.get_collision(0., obj_layer_nr)
+        }
     }
 
     /// TreeSupport.hpp:410-422 `SupportNode* create_node(...)`
@@ -2781,22 +2907,108 @@ pub fn point_rotate(pt: Point, cos_a: f64, sin_a: f64) -> Point {
     Point::new(cos_a.mul_add(cur_x, -(sin_a * cur_y)).round() as Coord, cos_a.mul_add(cur_y, sin_a * cur_x).round() as Coord)
 }
 
-/// TreeSupport.cpp:1758-1784 `static ExPolygon tree_support_node_disk(const SupportNode &node, const Polygon &unit_circle,
-/// coordf_t branch_radius, coordf_t branch_radius_scaled, bool square_support, coordf_t radius = 0.)`
+/// TreeSupport.cpp:1862-1915 `class TreeSupportUnitCircles` (pin 7aff212): the unit circles of a branch, with as
+/// many points as the sagitta asks for, so that arc fitting recognises a large circle too; a square support still
+/// has 4 points. The pin before had one circle of SUPPORT_TREE_CIRCLE_RESOLUTION points for every radius, which
+/// `single()` keeps.
+pub struct TreeSupportUnitCircles {
+    m_branch_radius_scaled: CoordF,
+    m_square: bool,
+    m_circles: Vec<Polygon>,
+}
+
+impl TreeSupportUnitCircles {
+    /// TreeSupport.cpp:1867 `static constexpr double SAGITTA = SUPPORT_RESOLUTION * 0.5;`: half the fitting
+    /// tolerance, so that the middle of a chord stays inside the tolerance after rounding and clipping.
+    pub const SAGITTA: f64 = crate::libslic3r::SUPPORT_RESOLUTION * 0.5;
+    /// TreeSupport.cpp:1868 `static constexpr size_t MIN_RESOLUTION = SUPPORT_TREE_CIRCLE_RESOLUTION;`
+    pub const MIN_RESOLUTION: usize = crate::support::tree_support_common::SUPPORT_TREE_CIRCLE_RESOLUTION;
+
+    /// TreeSupport.cpp:1871-1882 `TreeSupportUnitCircles(coordf_t branch_radius, double square_angle,
+    /// bool square_support, coordf_t max_radius)`: every resolution up to that of max_radius is made here, and the
+    /// object is read only afterwards.
+    pub fn new(branch_radius: CoordF, square_angle: f64, square_support: bool, max_radius: CoordF) -> Self {
+        let mut this = Self { m_branch_radius_scaled: scale_(branch_radius), m_square: square_support, m_circles: Vec::new() };
+        if this.m_square {
+            let unit = this.make_unit(4, square_angle);
+            this.m_circles.push(unit);
+            return this;
+        }
+        let max_n = Self::resolution_for(max_radius);
+        this.m_circles.reserve(max_n - Self::MIN_RESOLUTION + 1);
+        for n in Self::MIN_RESOLUTION..=max_n {
+            let unit = this.make_unit(n, 0.);
+            this.m_circles.push(unit);
+        }
+        this
+    }
+
+    /// The one circle of the pin before (TreeSupport.cpp 56a57d0 3990-3996 and 1885-1894): `get()` returns it for
+    /// every radius.
+    pub fn single(branch_radius_scaled: CoordF, unit_circle: Polygon) -> Self {
+        Self { m_branch_radius_scaled: branch_radius_scaled, m_square: true, m_circles: vec![unit_circle] }
+    }
+
+    /// TreeSupport.cpp:1884-1890 `static size_t resolution_for(coordf_t radius)`
+    pub fn resolution_for(radius: CoordF) -> usize {
+        if !(radius > Self::SAGITTA) {
+            return Self::MIN_RESOLUTION;
+        }
+        let angle_step: f64 = 2. * std_clamp(1. - Self::SAGITTA / radius, -1., 1.).acos();
+        Self::MIN_RESOLUTION.max((2. * M_PI / angle_step).ceil() as usize)
+    }
+
+    /// TreeSupport.cpp:1892-1899 `const Polygon &get(coordf_t radius) const`: the unit circle of radius
+    /// branch_radius, with the number of points chosen for `radius` (the largest radius of the node, in mm).
+    pub fn get(&self, radius: CoordF) -> &Polygon {
+        if self.m_square {
+            return &self.m_circles[0];
+        }
+        let idx = (Self::resolution_for(radius) - Self::MIN_RESOLUTION).min(self.m_circles.len() - 1);
+        &self.m_circles[idx]
+    }
+
+    /// TreeSupport.cpp:1902-1911 `Polygon make_unit(size_t n, double phase) const`
+    fn make_unit(&self, n: usize, phase: f64) -> Polygon {
+        let mut circle = Polygon::new();
+        circle.points.reserve(n);
+        for i in 0..n {
+            // `double(i) / double(n) * TAU + phase`: the product is contracted with the sum
+            let angle: f64 = (i as f64 / n as f64).mul_add(TAU, phase);
+            // cos(angle) and sin(angle) of one argument: one `__sincos_stret` call
+            let (sin_a, cos_a) = crate::clipper::sin_cos(angle);
+            circle.points.push(point_from_f64(cos_a * self.m_branch_radius_scaled, sin_a * self.m_branch_radius_scaled));
+        }
+        circle
+    }
+}
+
+/// TreeSupport.cpp:1918-1946 `static ExPolygon tree_support_node_disk(const SupportNode &node,
+/// const TreeSupportUnitCircles &unit_circles, coordf_t branch_radius, coordf_t branch_radius_scaled,
+/// bool square_support, coordf_t radius = 0.)`
 pub fn tree_support_node_disk(
     node: &SupportNode,
-    unit_circle: &Polygon,
+    unit_circles: &TreeSupportUnitCircles,
     branch_radius: CoordF,
     branch_radius_scaled: CoordF,
     square_support: bool,
     radius: CoordF,
 ) -> ExPolygon {
-    let mut circle = unit_circle.clone();
     let scale = (if radius > 0.0 { radius } else { node.radius }) / branch_radius;
     let move_x = node.movement.x as f64 / (scale * branch_radius_scaled);
     let move_y = node.movement.y as f64 / (scale * branch_radius_scaled);
-    if !square_support && move_x.abs() > 0.001 && move_y.abs() > 0.001 {
-        let vsize_inv = 0.5 / (0.01 + move_x.mul_add(move_x, move_y * move_y).sqrt());
+    // TreeSupport.cpp:1925 (pin 7aff212): a movement along one axis stretches the disk too; the pin before asked
+    // for both components (`&&`).
+    let stretch = if crate::pin_7aff212!("TREE_SUPPORT") {
+        !square_support && (move_x.abs() > 0.001 || move_y.abs() > 0.001)
+    } else {
+        !square_support && move_x.abs() > 0.001 && move_y.abs() > 0.001
+    };
+    let vsize_inv = if stretch { 0.5 / (0.01 + move_x.mul_add(move_x, move_y * move_y).sqrt()) } else { 0. };
+    // The number of points follows the long axis after stretching, so that the sagitta holds where the disk bends most.
+    let max_scale = scale * move_x.mul_add(move_x, move_y * move_y).mul_add(vsize_inv, 1.);
+    let mut circle = unit_circles.get(max_scale * branch_radius).clone();
+    if stretch {
         let matrix: [f64; 4] = [
             scale * (move_x * move_x).mul_add(vsize_inv, 1.0),
             scale * move_x * move_y * vsize_inv,
@@ -3716,7 +3928,9 @@ impl<'a> TreeSupport<'a> {
             // print_z=object_layer->bottom_z: it directly contacts the bottom
             // height=z_distance_top: it's height is exactly the gap distance (the layer height once pre-split)
             // dist_mm_to_top=0: it directly contacts the bottom
-            if ctx.bottom_z - ctx.overhang_top_z < self.m_object.get_layer(0).print_z {
+            // TreeSupport.cpp:7002 (pin 7aff212) compares with `print_z - EPSILON`
+            let first_layer_print_z = self.m_object.get_layer(0).print_z - if crate::pin_7aff212!("TREE_SUPPORT") { EPSILON } else { 0. };
+            if ctx.bottom_z - ctx.overhang_top_z < first_layer_print_z {
                 return contact_node; // dont add it if overlapping with the initial layer
             }
             let node = self.m_ts_data.create_node(
@@ -3735,6 +3949,10 @@ impl<'a> TreeSupport<'a> {
             n.overhang = overhang.clone();
             n.is_sharp_tail = ctx.is_sharp_tail;
             n.carried_mass = (M_PI * sq(radius.max(self.tip_radius))) as f32;
+            // TreeSupport.cpp:7008-7009 (pin 7aff212)
+            if self.m_xy_ramp && !ctx.is_sharp_tail {
+                n.xy_gap = self.m_support_params.gap_xy;
+            }
             ctx.curr_nodes.push(node);
             ctx.added = true;
             contact_node = Some(node);
@@ -3853,8 +4071,15 @@ impl<'a> TreeSupport<'a> {
             }
         }
 
+        // TreeSupport.cpp:6904 (pin 7aff212) `m_raft_only_overhangs.clear();`
+        self.m_raft_only_overhangs.clear();
+        let pin_tree_support = crate::pin_7aff212!("TREE_SUPPORT");
+
         let mut nonempty_layers: i32 = 0;
         let mut all_nodes: Vec<[f32; 3]> = Vec::new();
+        // TreeSupport.cpp:7166-7185 (pin 7aff212) reads the position of the nodes of every layer but the last, in
+        // the order of the layers; the pin before went through `all_nodes`, the positions as floats.
+        let mut all_node_positions: Vec<Point> = Vec::new();
         let soluble_interface = self.m_support_params.soluble_interface;
         let support_style = self.m_support_params.support_style;
         let xy_distance = self.m_ts_data.m_xy_distance;
@@ -3887,8 +4112,23 @@ impl<'a> TreeSupport<'a> {
                 ctx.is_sharp_tail = (overhang_type & OverhangType::SHARP_TAIL.0 as i32) != 0;
                 let top_z = self.top_z_for_overhang(layer_nr, overhang_part) as CoordF;
                 self.contact_points_set_overhang_top_z(&mut ctx, top_z, gap_layers, presplit_gap);
+                // TreeSupport.cpp:7029-7037 (pin 7aff212): with the bottom of the node below the first object layer
+                // insert_point() adds no point, and no branch grows under the overhang. With a raft its area goes
+                // into the raft, and the gap between the raft and the model stays; without a raft nothing is made.
+                if pin_tree_support && ctx.bottom_z - ctx.overhang_top_z < self.m_object.get_layer(0).print_z - EPSILON {
+                    if self.m_raft_layers > 0 {
+                        self.m_raft_only_overhangs.push(overhang_part.clone());
+                    }
+                    continue;
+                }
                 let mut add_interface = force_tip_to_roof || overhang_part.area() > self.minimum_roof_area;
-                let relevant_forbidden = self.get_collision(0.0, layer_nr - 1);
+                // TreeSupport.cpp:7042-7044 (pin 7aff212): with "Z overrides X/Y" the expanded contact area keeps the
+                // contact gap only and must not be clipped by the full gap again.
+                let relevant_forbidden = if self.m_xy_ramp {
+                    self.node_collision(layer_nr - 1, self.m_support_params.gap_xy)
+                } else {
+                    self.get_collision(0.0, layer_nr - 1)
+                };
                 let mut overhangs: ExPolygons = vec![overhang_part.clone()];
                 let mut overhangs_regular: ExPolygons;
                 if !ctx.is_sharp_tail && (support_expansion > EPSILON) {
@@ -4068,6 +4308,7 @@ impl<'a> TreeSupport<'a> {
             for &node in &ctx.curr_nodes {
                 let n = &self.m_ts_data.contact_nodes[node];
                 all_nodes.push([n.position.x as f32, n.position.y as f32, scale_(n.print_z) as f32]);
+                all_node_positions.push(n.position);
             }
             self.contact_nodes[layer_nr - 1] = ctx.curr_nodes;
         }
@@ -4081,9 +4322,14 @@ impl<'a> TreeSupport<'a> {
             // line: y=kx+b, where
             //       k=tan(nodes_angle)=(n\sum{xy}-\sum{x}\sum{y})/(n\sum{x^2}-\sum{x}^2)
             let (mut mx, mut my, mut mxy, mut mx2) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
-            for pt in &all_nodes {
-                let x: f32 = (pt[0] as f64 * crate::libslic3r::scaling_factor()) as f32;
-                let y: f32 = (pt[1] as f64 * crate::libslic3r::scaling_factor()) as f32;
+            for (pt, position) in all_nodes.iter().zip(all_node_positions.iter()) {
+                // TreeSupport.cpp:7179-7180 (pin 7aff212) `float x = unscale_(node->position(0));`; the pin before
+                // `float x = unscale_(pt(0));` of a Vec3f
+                let (x, y): (f32, f32) = if pin_tree_support {
+                    ((position.x as f64 * crate::libslic3r::scaling_factor()) as f32, (position.y as f64 * crate::libslic3r::scaling_factor()) as f32)
+                } else {
+                    ((pt[0] as f64 * crate::libslic3r::scaling_factor()) as f32, (pt[1] as f64 * crate::libslic3r::scaling_factor()) as f32)
+                };
                 mx += x;
                 my += y;
                 mxy = x.mul_add(y, mxy);
@@ -4157,6 +4403,15 @@ impl<'a> TreeSupport<'a> {
                 self.m_ts_data.contact_nodes[$id]
             };
         }
+        /// TreeSupport.cpp:5918 (pin 7aff212) `enum class SecondPassResult : uint8_t { Keep, Invalidate, UnsupportedLeaf };`
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum SecondPassResult {
+            Keep,
+            Invalidate,
+            UnsupportedLeaf,
+        }
+        // What Support/TreeSupport.cpp of pin 7aff212 changed in this function.
+        let pin_tree_support = crate::pin_7aff212!("TREE_SUPPORT");
         let config = self.m_object.config();
         // Use Minimum Spanning Tree to connect the points on each layer and move them while dropping them down.
         let support_extrusion_width: CoordF = self.m_support_params.support_extrusion_width;
@@ -4220,6 +4475,28 @@ impl<'a> TreeSupport<'a> {
 
         self.m_spanning_trees.resize(self.contact_nodes.len(), Vec::new());
 
+        // TreeSupport.cpp:5493-5495 (pin 7aff212). Z overrides X/Y: gap each node hands to its children on the next
+        // layer, filled per layer before any merge and only read afterwards. Absent means the full gap. Stays empty
+        // when the ramp is off.
+        let mut child_xy_gaps: HashMap<NodeId, CoordF> = HashMap::new();
+        // TreeSupport.cpp:5556-5567 (pin 7aff212) the lambda `merged_child_gap`: the smallest ramp gap of a node and
+        // everything merged into it, the gap its child continues with.
+        fn merged_child_gap(child_xy_gaps: &HashMap<NodeId, CoordF>, nodes: &[SupportNode], node: NodeId) -> CoordF {
+            let mut gap: CoordF = -1.;
+            if child_xy_gaps.is_empty() {
+                return gap;
+            }
+            for n in &nodes[node].merged_neighbours {
+                if let Some(found) = child_xy_gaps.get(n) {
+                    gap = min_ramp_xy_gap(gap, *found);
+                }
+            }
+            if let Some(found) = child_xy_gaps.get(&node) {
+                gap = min_ramp_xy_gap(gap, *found);
+            }
+            gap
+        }
+
         let mut layer_nr = self.contact_nodes.len() - 1;
         // Skip layer 0, since we can't drop down the vertices there.
         while layer_nr > 0 {
@@ -4244,12 +4521,86 @@ impl<'a> TreeSupport<'a> {
 
             let layer_contours: Polygons = self.m_ts_data.get_contours_with_holes(obj_layer_nr);
             let mut mst_line_x_layer_contour_cache: HashMap<(Point, Point), bool> = HashMap::new();
+            let layer_contact_nodes = self.contact_nodes[layer_nr].clone();
+
+            if self.m_xy_ramp {
+                child_xy_gaps.clear();
+                // TreeSupport.cpp:5568-5612 (pin 7aff212): the gap of the children is worked out once before the
+                // merges, and written into the children the merge and the move create. Inside the contact region
+                // the contact gap stays; after it every layer loosens the gap by at most one step of the branch
+                // angle and by no more than the real distance from the wall, and the ramp ends as soon as the disk
+                // leaves the collision of the full gap. An ePolygon contact node that appears twice in the list of
+                // this layer inserts the same value.
+                let contact_gap: CoordF = self.m_support_params.gap_xy;
+                let body_gap: CoordF = self.m_ts_data.m_xy_distance;
+                // std::max(m_ts_data->branch_scale_factor, 0.1)
+                let ramp_tan: CoordF = if self.m_ts_data.branch_scale_factor < 0.1 { 0.1 } else { self.m_ts_data.branch_scale_factor };
+                for &p_node in &layer_contact_nodes {
+                    let mut child_gap: CoordF = -1.;
+                    let (node_xy_gap, node_position) = (n!(p_node).xy_gap, n!(p_node).position);
+                    if node_xy_gap >= 0. && !n!(p_node).is_sharp_tail {
+                        if n!(p_node).distance_to_top + 1 < 0 || n!(p_node).support_roof_layers_below - 1 >= 0 {
+                            child_gap = contact_gap;
+                        } else if n!(p_node).type_ == TreeNodeType::EPolygon {
+                            // An ePolygon is made layer by layer from the polygon above minus the collision and does
+                            // not move away with the avoidance: it ramps by the step only, without ending early and
+                            // without the cap of the distance from the wall, or a polygon along a wall would stop
+                            // as a whole or jump.
+                            let gap: CoordF = ramp_tan.mul_add(height_next, node_xy_gap);
+                            child_gap = if gap < body_gap - EPSILON { gap } else { -1. };
+                        } else {
+                            // The ramp ends early only when this layer and the next have both left the collision of
+                            // the full gap, so that a wall that widens below does not cut hard.
+                            // the lambda `clear_of_body_gap`
+                            let radius_now = self.get_radius(p_node);
+                            let clear_here = !is_inside_ex(&self.m_ts_data.get_collision(radius_now, obj_layer_nr), &node_position);
+                            let clear = clear_here && {
+                                let radius_now = self.get_radius(p_node);
+                                !is_inside_ex(&self.m_ts_data.get_collision(radius_now, obj_layer_nr_next), &node_position)
+                            };
+                            if !clear {
+                                // the lambda `reachable_gap`: the gap of a disk node grows only as far as the next
+                                // layer really leaves room to the wall, so that a disk caught in a narrow slot is
+                                // not clipped away.
+                                let stepped: CoordF = ramp_tan.mul_add(height_next, node_xy_gap);
+                                let gap_in: CoordF = if body_gap < stepped { body_gap } else { stepped };
+                                let radius: CoordF = self.calc_radius(n!(p_node).dist_mm_to_top + height_next);
+                                let reach: Coord = scale_(radius + gap_in) as Coord;
+                                let walls: Polygons = cx::clip_clipper_polygons_with_subject_bbox(
+                                    &self.m_ts_data.m_layer_outlines[obj_layer_nr_next],
+                                    &BoundingBox::from_points_minmax(node_position, node_position).inflated(reach as CoordF),
+                                );
+                                let gap: CoordF = if walls.is_empty() {
+                                    gap_in
+                                } else {
+                                    let mut dist2 = f64::MAX;
+                                    for wall in &walls {
+                                        let projected = point_projection_onto_polygon(&node_position, wall);
+                                        let (dx, dy) = ((projected.x - node_position.x) as f64, (projected.y - node_position.y) as f64);
+                                        // `.cast<double>().squaredNorm()`
+                                        let d2 = dx * dx + dy * dy;
+                                        if d2 < dist2 {
+                                            dist2 = d2;
+                                        }
+                                    }
+                                    // `unscale_(std::sqrt(dist2)) - radius`: the product is contracted with the difference
+                                    std_clamp(dist2.sqrt().mul_add(crate::libslic3r::scaling_factor(), -radius), node_xy_gap, gap_in)
+                                };
+                                child_gap = if gap < body_gap - EPSILON { gap } else { -1. };
+                            }
+                        }
+                    }
+                    if child_gap >= 0. {
+                        // insert() keeps the element already there
+                        child_xy_gaps.entry(p_node).or_insert(child_gap);
+                    }
+                }
+            }
 
             //Group together all nodes for each part.
             let parts: ExPolygons = self.m_ts_data.m_layer_outlines_below[obj_layer_nr].clone();
             //All nodes that aren't inside a part get grouped together in the 0th part.
             let mut nodes_per_part: Vec<HashMap<Point, NodeId>> = vec![HashMap::new(); 1 + parts.len()];
-            let layer_contact_nodes = self.contact_nodes[layer_nr].clone();
             for &p_node in &layer_contact_nodes {
                 if !n!(p_node).to_buildplate {
                     // Can't rest on model and unable to reach the build plate. Then we must drop the node and leave parts unsupported.
@@ -4261,7 +4612,9 @@ impl<'a> TreeSupport<'a> {
                     //If permitted to fall on the model, downward growth ceases.
                     let node_radius = n!(p_node).radius;
                     let node_position = n!(p_node).position;
-                    let collision0 = self.get_collision(0.0, obj_layer_nr);
+                    // TreeSupport.cpp:5641 (pin 7aff212) `node_collision(obj_layer_nr, node.xy_gap)`: get_collision(0,
+                    // obj_layer_nr) unless the gap of the node is ramping
+                    let collision0 = self.node_collision(obj_layer_nr, n!(p_node).xy_gap);
                     let overlap_with_circle = shrink_ex(&collision0, scale_(node_radius) as f32);
                     if !overlap_with_circle.is_empty() && is_inside_ex(&overlap_with_circle, &node_position) {
                         continue;
@@ -4412,6 +4765,11 @@ impl<'a> TreeSupport<'a> {
                                                 n!(next_node).origin_area = n!(next_node).overhang.area();
                                                 let nb_mass = n!(neighbour_node).total_carried_mass(&self.m_ts_data.contact_nodes);
                                                 n!(next_node).carried_mass += nb_mass;
+                                                // TreeSupport.cpp:5800 (pin 7aff212)
+                                                n!(next_node).xy_gap = min_ramp_xy_gap(
+                                                    merged_child_gap(&child_xy_gaps, &self.m_ts_data.contact_nodes, p_node),
+                                                    merged_child_gap(&child_xy_gaps, &self.m_ts_data.contact_nodes, neighbour_node),
+                                                );
                                                 self.contact_nodes[layer_nr_next].push(next_node);
                                                 n!(p_node).valid = false;
                                                 n!(neighbour_node).valid = false;
@@ -4503,7 +4861,12 @@ impl<'a> TreeSupport<'a> {
                             // Make sure the next pass doesn't drop down either of these (since that already happened).
                             let other = if node_parent == p_node { neighbour } else { p_node };
                             n!(node_parent).merged_neighbours.insert(0, other);
-                            let to_buildplate = !is_inside_ex(&self.get_collision(0.0, obj_layer_nr_next), &next_position);
+                            // TreeSupport.cpp:5877-5878 (pin 7aff212)
+                            let merged_gap: CoordF = min_ramp_xy_gap(
+                                merged_child_gap(&child_xy_gaps, &self.m_ts_data.contact_nodes, p_node),
+                                merged_child_gap(&child_xy_gaps, &self.m_ts_data.contact_nodes, neighbour),
+                            );
+                            let to_buildplate = !is_inside_ex(&self.node_collision(obj_layer_nr_next, merged_gap), &next_position);
                             let (parent_dtt, parent_roof) = (n!(node_parent).distance_to_top, n!(node_parent).support_roof_layers_below);
                             let next_node = self.m_ts_data.create_node(
                                 next_position,
@@ -4517,6 +4880,8 @@ impl<'a> TreeSupport<'a> {
                                 0.0,
                                 0.0,
                             );
+                            // TreeSupport.cpp:5881 (pin 7aff212)
+                            n!(next_node).xy_gap = merged_gap;
                             let dist_xy_to_node = point_dist(next_position, n!(p_node).position);
                             let dist_xy_to_neighbor = point_dist(next_position, n!(neighbour).position);
                             n!(next_node).orig_pos = if dist_xy_to_neighbor < dist_xy_to_node { n!(p_node).orig_pos } else { n!(neighbour).orig_pos };
@@ -4542,6 +4907,15 @@ impl<'a> TreeSupport<'a> {
                                     if n!(p_node).radius < n!(neighbour_node).radius {
                                         continue;
                                     }
+                                    // TreeSupport.cpp:5901-5902 (pin 7aff212): of two nodes of one radius the older
+                                    // branch, the one further from its top, takes the new node in; the other way
+                                    // round the old branch would be reset layer after layer along a steep slope.
+                                    if pin_tree_support
+                                        && n!(p_node).radius <= n!(neighbour_node).radius + EPSILON
+                                        && n!(p_node).dist_mm_to_top < n!(neighbour_node).dist_mm_to_top - EPSILON
+                                    {
+                                        continue;
+                                    }
                                     if n!(p_node).valid {
                                         let nb_merged = n!(neighbour_node).merged_neighbours.clone();
                                         n!(p_node).merged_neighbours.insert(0, neighbour_node);
@@ -4555,7 +4929,13 @@ impl<'a> TreeSupport<'a> {
                 }
 
                 //In the second pass, move all middle nodes.
-                for entry in &nodes_vec {
+                // TreeSupport.cpp:5916-5921 (pin 7aff212): a node reads the `valid` flag and the overhang of its
+                // neighbours only; what the pass decides for the node itself (invalid, an unsupported leaf, a
+                // contour to densify) is noted here and written back in the order of the nodes after the loop.
+                // The pin before wrote them at once.
+                let mut second_pass_results: Vec<SecondPassResult> = vec![SecondPassResult::Keep; nodes_vec.len()];
+                let mut densify_overhang: Vec<bool> = vec![false; nodes_vec.len()];
+                for (node_idx, entry) in nodes_vec.iter().enumerate() {
                     let p_node = entry.1;
                     if !n!(p_node).valid {
                         continue;
@@ -4580,6 +4960,8 @@ impl<'a> TreeSupport<'a> {
                             0.0,
                         );
                         n!(next_node).max_move_dist = 0.0;
+                        // TreeSupport.cpp:5935 (pin 7aff212)
+                        n!(next_node).xy_gap = merged_child_gap(&child_xy_gaps, &self.m_ts_data.contact_nodes, p_node);
                         n!(next_node).radius = next_radius;
                         n!(next_node).fading = true;
                         self.contact_nodes[layer_nr_next].push(next_node);
@@ -4588,7 +4970,11 @@ impl<'a> TreeSupport<'a> {
                     if n!(p_node).type_ == TreeNodeType::EPolygon {
                         // polygon node do not merge or move
                         if n!(p_node).overhang.contour.points.is_empty() {
-                            n!(p_node).valid = false;
+                            if pin_tree_support {
+                                second_pass_results[node_idx] = SecondPassResult::Invalidate;
+                            } else {
+                                n!(p_node).valid = false;
+                            }
                             continue;
                         }
                         let to_buildplate = true;
@@ -4608,13 +4994,21 @@ impl<'a> TreeSupport<'a> {
                             offseted = true;
                         }
                         // keep only the part that won't be removed by the next layer
-                        let collision_next = self.get_collision(0.0, obj_layer_nr_next);
+                        // TreeSupport.cpp:5962-5965 (pin 7aff212): the child takes the smallest gap of this node and
+                        // of the neighbours merged into it, and is clipped by that gap; get_collision(0,
+                        // obj_layer_nr_next) unless the gap is ramping.
+                        let child_gap: CoordF = merged_child_gap(&child_xy_gaps, &self.m_ts_data.contact_nodes, p_node);
+                        let collision_next = self.node_collision(obj_layer_nr_next, child_gap);
                         overhangs_next = diff_clipped(&overhangs_next, &collision_next);
                         let node_dtt = n!(p_node).distance_to_top;
                         if node_dtt == 0 {
                             overhangs_next = offset2_ex(&overhangs_next, scale_(max_move_distance) as f32, -scale_(max_move_distance) as f32);
                             n!(p_node).origin_area = node_overhang.area();
-                            densify_polygon(&mut n!(p_node).overhang.contour, 2.0);
+                            if pin_tree_support {
+                                densify_overhang[node_idx] = true;
+                            } else {
+                                densify_polygon(&mut n!(p_node).overhang.contour, 2.0);
+                            }
                         }
                         let node_roof = n!(p_node).support_roof_layers_below;
                         if num_top_interface_layers > 0
@@ -4687,6 +5081,8 @@ impl<'a> TreeSupport<'a> {
                                 0.0,
                             );
                             n!(next_node).max_move_dist = 0.0;
+                            // TreeSupport.cpp:5999, 6012 (pin 7aff212)
+                            n!(next_node).xy_gap = child_gap;
                             n!(next_node).overhang = overhang;
                             n!(next_node).target_radius = node_target_radius;
                             n!(next_node).origin_area = node_origin_area;
@@ -4697,23 +5093,37 @@ impl<'a> TreeSupport<'a> {
 
                     let node_position = n!(p_node).position;
                     //If the branch falls completely inside a collision area (the entire branch would be removed by the X/Y offset), delete it.
-                    if group_index > 0 && is_inside_ex(&self.get_collision(0.0, obj_layer_nr), &node_position) {
+                    // TreeSupport.cpp:6025-6028 (pin 7aff212): a ramp node is checked in the outside group too, or a disk
+                    // that its own gap eats up completely keeps falling and a branch hangs in the air below.
+                    let node_layer_collision = self.node_collision(obj_layer_nr, n!(p_node).xy_gap);
+                    if (group_index > 0 || n!(p_node).xy_gap >= 0.) && is_inside_ex(&node_layer_collision, &node_position) {
                         let branch_radius_node: CoordF = self.get_radius(p_node);
-                        let to_outside = projection_onto(&self.get_collision(0.0, obj_layer_nr), &node_position);
+                        let to_outside = projection_onto(&node_layer_collision, &node_position);
                         let dist2_to_outside = vsize2_with_unscale(Point::new(node_position.x - to_outside.x, node_position.y - to_outside.y));
                         if dist2_to_outside >= branch_radius_node * branch_radius_node {
                             //Too far inside.
                             if support_on_buildplate_only {
-                                unsupported_branch_leaves.push_front((layer_nr, p_node));
+                                if pin_tree_support {
+                                    second_pass_results[node_idx] = SecondPassResult::UnsupportedLeaf;
+                                } else {
+                                    unsupported_branch_leaves.push_front((layer_nr, p_node));
+                                }
+                            } else if pin_tree_support {
+                                second_pass_results[node_idx] = SecondPassResult::Invalidate;
                             } else {
                                 n!(p_node).valid = false;
                             }
                             continue;
                         }
                         // if the link between parent and current is cut by contours, mark current as bottom contact node
-                        if let Some(parent) = n!(p_node).parent {
+                        // TreeSupport.cpp:6044 (pin 7aff212) `group_index > 0 &&`: true here unless the gap ramps
+                        if let Some(parent) = n!(p_node).parent.filter(|_| group_index > 0) {
                             if !intersection_ln(&Line::new(n!(p_node).position, n!(parent).position), &layer_contours).is_empty() {
-                                n!(p_node).valid = false;
+                                if pin_tree_support {
+                                    second_pass_results[node_idx] = SecondPassResult::Invalidate;
+                                } else {
+                                    n!(p_node).valid = false;
+                                }
                                 continue;
                             }
                         }
@@ -4786,6 +5196,17 @@ impl<'a> TreeSupport<'a> {
                             }
 
                             if is_line_cut_by_contour(&mut mst_line_x_layer_contour_cache, &layer_contours, node_position, *neighbour) {
+                                continue;
+                            }
+
+                            // TreeSupport.cpp:6109-6112 (pin 7aff212): a circle node still in the contact layers (the Z
+                            // gap included) is drawn as its overhang in the end and attracts nobody; a node pulls the
+                            // others only once it is in the body of the support. Otherwise the contact points born
+                            // layer after layer on a steep slope drag a grown trunk along the slope.
+                            if pin_tree_support
+                                && n!(neighbour_node).type_ == TreeNodeType::ECircle
+                                && n!(neighbour_node).support_roof_layers_below >= 0
+                            {
                                 continue;
                             }
 
@@ -4943,7 +5364,6 @@ impl<'a> TreeSupport<'a> {
 
                     // `if (group_index == 0 && 0)`: never taken
 
-                    let next_collision = self.get_collision(0.0, obj_layer_nr_next);
                     let to_buildplate = !is_inside_ex(&self.m_ts_data.m_layer_outlines[obj_layer_nr_next], &next_layer_vertex);
                     let (node_dtt, node_roof) = (n!(p_node).distance_to_top, n!(p_node).support_roof_layers_below);
                     let next_node = self.m_ts_data.create_node(
@@ -4958,6 +5378,27 @@ impl<'a> TreeSupport<'a> {
                         0.0,
                         0.0,
                     );
+                    // TreeSupport.cpp:6280 (pin 7aff212)
+                    n!(next_node).xy_gap = merged_child_gap(&child_xy_gaps, &self.m_ts_data.contact_nodes, p_node);
+                    // TreeSupport.cpp:6281-6288 (pin 7aff212): while the node itself is still in the contact layers it
+                    // takes in the overhang of the nodes merged into it, so that no contact face is lost. The number
+                    // of contact layers is not extended: on a steep slope a new contact point is merged in at every
+                    // layer, and the whole branch would be drawn as a contact face and clipped away by the gap.
+                    if pin_tree_support && n!(next_node).support_roof_layers_below >= 0 {
+                        let merged_neighbours = n!(p_node).merged_neighbours.clone();
+                        for neighbour in merged_neighbours {
+                            if n!(neighbour).support_roof_layers_below <= 0 || n!(neighbour).overhang.contour.points.is_empty() {
+                                continue;
+                            }
+                            let mut merged = union_ex(&[n!(next_node).overhang.clone(), n!(neighbour).overhang.clone()]);
+                            if merged.len() == 1 {
+                                n!(next_node).overhang = merged.swap_remove(0);
+                            }
+                        }
+                    }
+                    // TreeSupport.cpp:6289 (pin 7aff212) `node_collision(obj_layer_nr_next, next_node->xy_gap)`:
+                    // get_collision(0, obj_layer_nr_next) unless the gap of the node is ramping
+                    let next_collision = self.node_collision(obj_layer_nr_next, n!(next_node).xy_gap);
                     // don't increase radius if next node will collide partially with the object (STUDIO-7883)
                     to_outside = projection_onto(&next_collision, &n!(next_node).position);
                     direction_to_outer = Point::new(to_outside.x - node_position.x, to_outside.y - node_position.y);
@@ -4972,6 +5413,18 @@ impl<'a> TreeSupport<'a> {
                         };
                     self.get_max_move_dist(next_node, tan_angle, 1);
                     self.contact_nodes[layer_nr_next].push(next_node);
+                }
+                // TreeSupport.cpp:6303-6312 (pin 7aff212)
+                for (node_idx, entry) in nodes_vec.iter().enumerate() {
+                    let p_node = entry.1;
+                    if densify_overhang[node_idx] {
+                        densify_polygon(&mut n!(p_node).overhang.contour, 2.0);
+                    }
+                    match second_pass_results[node_idx] {
+                        SecondPassResult::Keep => {}
+                        SecondPassResult::Invalidate => n!(p_node).valid = false,
+                        SecondPassResult::UnsupportedLeaf => unsupported_branch_leaves.push_front((layer_nr, p_node)),
+                    }
                 }
 
                 // Sort contact_nodes for deterministic processing in the next layer
@@ -5132,6 +5585,9 @@ pub struct LayerDrawData {
     max_layers_above_roof1: CoordF,
     interface_id: i32,
     collision_base: ExPolygons,
+    /// TreeSupport.cpp:4209-4210 (pin 7aff212) `bool has_relaxed_base { false };`: collision_base already leaves
+    /// the ramp region free, and must not fall back to the collision of the full gap even when it is empty.
+    has_relaxed_base: bool,
     area_poly: ExPolygons,
     extra_wall_area: ExPolygons,
     cooldown_area: ExPolygons,
@@ -5330,6 +5786,13 @@ impl<'a> TreeSupport<'a> {
             let (sin_a, cos_a) = crate::clipper::sin_cos(angle);
             branch_circle.points.push(point_from_f64(cos_a * branch_radius_scaled, sin_a * branch_radius_scaled));
         }
+        // TreeSupport.cpp:4190-4191 (pin 7aff212) `const TreeSupportUnitCircles branch_circle(branch_radius,
+        // PI / 4.0 + nodes_angle, SQUARE_SUPPORT, 2. * MAX_BRANCH_RADIUS);`
+        let branch_circle = if crate::pin_7aff212!("TREE_SUPPORT") {
+            TreeSupportUnitCircles::new(branch_radius, M_PI / 4.0 + self.nodes_angle as f64, square_support, 2. * TS_MAX_BRANCH_RADIUS)
+        } else {
+            TreeSupportUnitCircles::single(branch_radius_scaled, branch_circle)
+        };
 
         // Performance optimization. Only generate lslices for brim and skirt.
         let mut brim_skirt_layers: usize = if has_brim { 1 } else { 0 };
@@ -5400,6 +5863,9 @@ impl<'a> TreeSupport<'a> {
             let mut interface_id: i32 = 0;
             let mut _has_circle_node = false;
             let mut collision = DrawCirclesCollision::default();
+            // TreeSupport.cpp:4297-4298 (pin 7aff212): the ramp nodes were clipped by their own gap, and the finish
+            // must not cut them by the full XY gap again.
+            let mut relaxed_base_areas: ExPolygons = Vec::new();
             // A folded interface is one extrusion over the slab span as well. Its areas come from the overhang
             // and skip the node collision, so the span has to be cleared when the roof segments are joined.
             let mut roof_span_node: Option<NodeId> = None;
@@ -5429,8 +5895,15 @@ impl<'a> TreeSupport<'a> {
                         cx::DEFAULT_JOIN_TYPE,
                         cx::DEFAULT_MITER_LIMIT,
                     );
-                    let slot = self.draw_circles_get_node_collision(&mut collision, obj_layer_nr, node, node.is_sharp_tail && node.distance_to_top <= 0);
-                    area = cx::diff_clipped(&area, collision.get(slot));
+                    // the lambda `get_draw_collision` (TreeSupport.cpp:4293-4296, pin 7aff212): a ramp node of "Z
+                    // overrides X/Y" is clipped by its own gap
+                    let sharp_tail = node.is_sharp_tail && node.distance_to_top <= 0;
+                    if !sharp_tail && self.is_ramp_node(node, obj_layer_nr) {
+                        area = cx::diff_clipped(&area, &self.ramp_node_collision(node, obj_layer_nr));
+                    } else {
+                        let slot = self.draw_circles_get_node_collision(&mut collision, obj_layer_nr, node, sharp_tail);
+                        area = cx::diff_clipped(&area, collision.get(slot));
+                    }
                     if node.type_ == TreeNodeType::EPolygon {
                         append(&mut area_poly, area.clone());
                         if node.need_extra_wall {
@@ -5454,13 +5927,21 @@ impl<'a> TreeSupport<'a> {
                                 cx::DEFAULT_MITER_LIMIT,
                             );
                         }
+                        // TreeSupport.cpp:4344-4346 (pin 7aff212): the finish leaves the ramp region free, so what
+                        // reaches into the model has to be cut away here by the gap of the node itself.
+                        if self.is_ramp_node(node, obj_layer_nr) {
+                            area = cx::diff_clipped(&area, &self.ramp_node_collision(node, obj_layer_nr));
+                        }
                     } else {
-                        let slot =
-                            self.draw_circles_get_node_collision(&mut collision, obj_layer_nr, node, node.is_sharp_tail && node.distance_to_top <= 0);
-                        area = avoid_object_remove_extra_small_parts(
-                            &tree_support_node_disk(node, &branch_circle, branch_radius, branch_radius_scaled, square_support, 0.0),
-                            collision.get(slot),
-                        );
+                        // the lambda `get_draw_collision`
+                        let sharp_tail = node.is_sharp_tail && node.distance_to_top <= 0;
+                        let disk = tree_support_node_disk(node, &branch_circle, branch_radius, branch_radius_scaled, square_support, 0.0);
+                        if !sharp_tail && self.is_ramp_node(node, obj_layer_nr) {
+                            area = avoid_object_remove_extra_small_parts(&disk, &self.ramp_node_collision(node, obj_layer_nr));
+                        } else {
+                            let slot = self.draw_circles_get_node_collision(&mut collision, obj_layer_nr, node, sharp_tail);
+                            area = avoid_object_remove_extra_small_parts(&disk, collision.get(slot));
+                        }
                     }
 
                     if !area.is_empty() {
@@ -5532,6 +6013,11 @@ impl<'a> TreeSupport<'a> {
                             });
                         }
                     }
+                    // TreeSupport.cpp:4393-4395 (pin 7aff212): every branch of a ramp node was clipped by its own gap,
+                    // and the finish leaves that region free.
+                    if self.is_ramp_node(node, obj_layer_nr) {
+                        append(&mut relaxed_base_areas, area.clone());
+                    }
                     append(&mut base_areas, area);
                     max_layers_above_base = max_layers_above_base.max(node.dist_mm_to_top);
                 }
@@ -5546,14 +6032,25 @@ impl<'a> TreeSupport<'a> {
                 }
             };
             let lw = line_width_scaled as f32;
-            {
+            if self.m_xy_ramp {
+                // TreeSupport.cpp:4407-4414 (pin 7aff212): the contact layers use the contact gap throughout, and
+                // roof_1st_layer is not widened by half a line any more (the body below ramps from the contact gap,
+                // which avoids a dent).
+                if !roof_areas.is_empty() || !roof_1st_layer.is_empty() {
+                    let contact_collision = self.ramp_draw_collision(obj_layer_nr, self.m_support_params.gap_xy);
+                    roof_areas =
+                        cx::diff_clipped(&cx::offset2_ex(&roof_areas, lw, -lw, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT), &contact_collision);
+                    roof_1st_layer =
+                        cx::diff_clipped(&cx::offset2_ex(&roof_1st_layer, lw, -lw, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT), &contact_collision);
+                }
+            } else {
                 let closed = cx::offset2_ex(&roof_areas, lw, -lw, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT);
                 let slot = roof_collision(self, &mut collision, z_overrides);
                 roof_areas = cx::diff_clipped(&closed, collision.get(slot));
             }
             roof_areas = cx::intersection_ex(&roof_areas, std::slice::from_ref(&self.m_machine_border));
             roof_areas = cx::union_ex(&roof_areas);
-            {
+            if !self.m_xy_ramp {
                 let closed = cx::offset2_ex(&roof_1st_layer, lw, -lw, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT);
                 let clip: ExPolygons = if z_overrides {
                     let slot = roof_collision(self, &mut collision, z_overrides);
@@ -5586,6 +6083,12 @@ impl<'a> TreeSupport<'a> {
             data.max_layers_above_roof = max_layers_above_roof;
             data.max_layers_above_roof1 = max_layers_above_roof1;
             data.interface_id = interface_id;
+            // TreeSupport.cpp:4432-4434 (pin 7aff212)
+            if !relaxed_base_areas.is_empty() {
+                let slot = self.draw_circles_get_collision(&mut collision, obj_layer_nr, false);
+                collision.collision_base = cx::diff_ex(collision.get(slot), &cx::union_ex(&relaxed_base_areas));
+            }
+            data.has_relaxed_base = !relaxed_base_areas.is_empty();
             data.collision_base = std::mem::take(&mut collision.collision_base);
             data.area_poly = area_poly;
             data.extra_wall_area = extra_wall_area;
@@ -5690,7 +6193,8 @@ impl<'a> TreeSupport<'a> {
             append(&mut roofs, gap_keep_out);
 
             // slightly slow down the slicing speed
-            base_areas = if collision_base.is_empty() {
+            // TreeSupport.cpp:4503-4504 (pin 7aff212) `collision_base.empty() && ! data.has_relaxed_base`
+            base_areas = if collision_base.is_empty() && !data.has_relaxed_base {
                 cx::diff_ex(&base_areas, &self.m_ts_data.get_collision(0.0, obj_layer_nr))
             } else {
                 cx::diff_ex(&base_areas, collision_base)
@@ -6117,7 +6621,13 @@ impl<'a> TreeSupport<'a> {
                                     // Note: We can't replace roof1 directly, as we have recorded its address.
                                     //       So instead we need to replace its members one by one.
                                     let roof1: ExPolygon = self.m_object.m_support_layers[ts_idx].roof_1st_layer[roof1_idx].clone();
-                                    let collision = self.get_collision(0.0, self.m_ts_data.layer_heights[layer_nr as usize].obj_layer_nr);
+                                    // TreeSupport.cpp:4833-4836 (pin 7aff212)
+                                    let roof1_obj_layer: usize = self.m_ts_data.layer_heights[layer_nr as usize].obj_layer_nr;
+                                    let collision = if self.m_xy_ramp && roof1_obj_layer > 0 {
+                                        self.ramp_draw_collision(roof1_obj_layer, self.m_support_params.gap_xy)
+                                    } else {
+                                        self.get_collision(0.0, roof1_obj_layer)
+                                    };
                                     let mut tmp1 = cx::diff_ex(std::slice::from_ref(&roof1), &collision);
                                     tmp1 = cx::diff_ex(&tmp1, &self.m_object.m_support_layers[ts_idx].roof_areas);
                                     if !tmp1.is_empty() {
@@ -9535,7 +10045,7 @@ pub fn fold_contains_span(outer: &FoldCarrierColumn, inner: &FoldCarrierColumn) 
 /// geometry draw_circles() will render of a node. Collision clipping is deliberately left out: it may only shrink
 /// this probe, so refusing an ambiguous fold remains the safe outcome.
 pub struct FoldProbe {
-    branch_circle: Polygon,
+    branch_circle: TreeSupportUnitCircles,
     branch_radius: CoordF,
     branch_radius_scaled: CoordF,
     square_support: bool,
@@ -9660,6 +10170,13 @@ impl<'a> TreeSupport<'a> {
             let (sin_a, cos_a) = crate::clipper::sin_cos(angle);
             branch_circle.points.push(point_from_f64(cos_a * branch_radius_scaled, sin_a * branch_radius_scaled));
         }
+        // TreeSupport.cpp:2080-2081 (pin 7aff212) `const TreeSupportUnitCircles branch_circle(branch_radius,
+        // PI / 4. + nodes_angle, square_support, 2. * MAX_BRANCH_RADIUS);`
+        let branch_circle = if crate::pin_7aff212!("TREE_SUPPORT") {
+            TreeSupportUnitCircles::new(branch_radius, M_PI / 4. + self.nodes_angle as f64, square_support, 2. * TS_MAX_BRANCH_RADIUS)
+        } else {
+            TreeSupportUnitCircles::single(branch_radius_scaled, branch_circle)
+        };
         let mut prober = FoldProbe {
             branch_circle,
             branch_radius,
