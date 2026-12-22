@@ -1,0 +1,228 @@
+diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
+index f1793396e..f6eb6a61e 100644
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -3587,7 +3587,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
+     if (print.config().spiral_mode.value)
+         m_spiral_vase = make_unique<SpiralVase>(print.config());
+ 
+-    if (print.config().max_volumetric_extrusion_rate_slope.value > 0){
++    if (print.config().max_volumetric_extrusion_rate_slope.value > 0 && print.config().pellet_modded_printer.value && print.config().pellet_ers_mode.value) {
++        m_pellet_pressure_equalizer = make_unique<PelletPressureEqualizer>(print.config(), nullptr);
++        m_enable_extrusion_role_markers = true;
++    } else if (print.config().max_volumetric_extrusion_rate_slope.value > 0){
+     		m_pressure_equalizer = make_unique<PressureEqualizer>(print.config());
+     		m_enable_extrusion_role_markers = (bool)m_pressure_equalizer;
+     } else
+@@ -5194,7 +5197,7 @@ void GCode::process_layers(
+ {
+     // The pipeline is variable: The vase mode filter is optional.
+     size_t layer_to_print_idx = 0;
+-    const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
++    const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr || m_pellet_pressure_equalizer != nullptr,
+         overhang_fan_enabled(print.config(), m_enable_cooling_markers),
+         [&layers_to_print](size_t index) -> const std::vector<LayerToPrint> & { return layers_to_print[index].second; });
+     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
+@@ -5232,8 +5235,8 @@ void GCode::process_layers(
+             return { spiral_mode.process_layer(std::move(in.gcode), last_layer), in.layer_id, in.spiral_vase_enable, in.cooling_buffer_flush};
+         });
+     const auto pressure_equalizer = tbb::make_filter<LayerResult, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
+-        [pressure_equalizer = this->m_pressure_equalizer.get()](LayerResult in) -> LayerResult {
+-            return pressure_equalizer->process_layer(std::move(in));
++        [pressure_equalizer = this->m_pressure_equalizer.get(), pellet = this->m_pellet_pressure_equalizer.get()](LayerResult in) -> LayerResult {
++            return pellet ? pellet->process_layer(std::move(in)) : pressure_equalizer->process_layer(std::move(in));
+         });
+     const auto cooling = tbb::make_filter<LayerResult, std::string>(slic3r_tbb_filtermode::serial_in_order,
+         [&cooling_buffer = *this->m_cooling_buffer.get()](LayerResult in) -> std::string {
+@@ -5272,11 +5275,11 @@ void GCode::process_layers(
+     });
+ 
+     // The pipeline elements are joined using const references, thus no copying is performed.
+-    if (m_spiral_vase && m_pressure_equalizer)
++    if (m_spiral_vase && (m_pressure_equalizer || m_pellet_pressure_equalizer))
+         tbb::parallel_pipeline(12, source & generator & spiral_mode & pressure_equalizer & cooling & fan_mover & output);
+     else if (m_spiral_vase)
+     	tbb::parallel_pipeline(12, source & generator & spiral_mode & cooling & fan_mover & output);
+-    else if	(m_pressure_equalizer)
++    else if	(m_pressure_equalizer || m_pellet_pressure_equalizer)
+         tbb::parallel_pipeline(12, source & generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & output);
+     else
+     	tbb::parallel_pipeline(12, source & generator & cooling & fan_mover & pa_processor_filter & output);
+@@ -5299,7 +5302,7 @@ void GCode::process_layers(
+ {
+     // The pipeline is variable: The vase mode filter is optional.
+     size_t layer_to_print_idx = 0;
+-    const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
++    const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr || m_pellet_pressure_equalizer != nullptr,
+         overhang_fan_enabled(print.config(), m_enable_cooling_markers),
+         [&layers_to_print](size_t index) { return std::vector<LayerToPrint>{layers_to_print[index]}; });
+     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
+@@ -5328,8 +5331,8 @@ void GCode::process_layers(
+             return { spiral_mode.process_layer(std::move(in.gcode), last_layer), in.layer_id, in.spiral_vase_enable, in.cooling_buffer_flush };
+         });
+     const auto pressure_equalizer = tbb::make_filter<LayerResult, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
+-        [pressure_equalizer = this->m_pressure_equalizer.get()](LayerResult in) -> LayerResult {
+-             return pressure_equalizer->process_layer(std::move(in));
++        [pressure_equalizer = this->m_pressure_equalizer.get(), pellet = this->m_pellet_pressure_equalizer.get()](LayerResult in) -> LayerResult {
++             return pellet ? pellet->process_layer(std::move(in)) : pressure_equalizer->process_layer(std::move(in));
+         });
+     const auto cooling = tbb::make_filter<LayerResult, std::string>(slic3r_tbb_filtermode::serial_in_order,
+         [&cooling_buffer = *this->m_cooling_buffer.get()](LayerResult in)->std::string {
+@@ -5366,11 +5369,11 @@ void GCode::process_layers(
+     });
+ 
+     // The pipeline elements are joined using const references, thus no copying is performed.
+-    if (m_spiral_vase && m_pressure_equalizer)
++    if (m_spiral_vase && (m_pressure_equalizer || m_pellet_pressure_equalizer))
+         tbb::parallel_pipeline(12, source & generator & spiral_mode & pressure_equalizer & cooling & fan_mover & output);
+     else if (m_spiral_vase)
+     	tbb::parallel_pipeline(12, source & generator & spiral_mode & cooling & fan_mover & output);
+-    else if	(m_pressure_equalizer)
++    else if	(m_pressure_equalizer || m_pellet_pressure_equalizer)
+         tbb::parallel_pipeline(12, source & generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & output);
+     else
+     	tbb::parallel_pipeline(12, source & generator & cooling & fan_mover & pa_processor_filter & output);
+@@ -9265,6 +9268,16 @@ std::string GCode::_extrude(const ExtrusionPath &path, const std::string &path_d
+ {
+     std::vector<std::vector<double>> uncut_line_lengths;
+     const ExtrusionPaths pieces = this->belt_cut_at_band_edges(path, uncut_line_lengths);
++    if (pieces.size() < 2 && m_pellet_pressure_equalizer != nullptr) {
++        // Pellet printers (GingerSlicer): where one line of plastic starts and ends, and the travel
++        // before it. PelletPressureEqualizer ramps the flow at these places.
++        const double travel_dist = m_last_pos_defined ?
++            unscale<double>((m_last_pos.to_point() - path.first_point()).cast<double>().norm()) : 0.0;
++        std::string marked = ";POLYLINE_START id=" + std::to_string(m_pellet_polyline_id++) + " travel_mm=" + std::to_string(travel_dist) + "\n";
++        marked += this->_extrude_piece(path, path_description, speed);
++        marked += ";POLYLINE_END\n";
++        return marked;
++    }
+     if (pieces.size() < 2)
+         return this->_extrude_piece(path, path_description, speed);
+     std::string gcode;
+diff --git a/src/libslic3r/GCode.hpp b/src/libslic3r/GCode.hpp
+index 6bfdfd315..0aff8f92b 100644
+--- a/src/libslic3r/GCode.hpp
++++ b/src/libslic3r/GCode.hpp
+@@ -27,6 +27,7 @@
+ #include "GCode/ExtrusionProcessor.hpp"
+ 
+ #include "GCode/PressureEqualizer.hpp"
++#include "GCode/PelletPressureEqualizer.hpp"
+ #include "GCode/SmallAreaInfillFlowCompensator.hpp"
+ // ORCA: post processor below used for Dynamic Pressure advance
+ #include "GCode/AdaptivePAProcessor.hpp"
+@@ -886,6 +887,9 @@ protected:
+     std::unique_ptr<CoolingBuffer>      m_cooling_buffer;
+     std::unique_ptr<SpiralVase>         m_spiral_vase;
+     std::unique_ptr<PressureEqualizer>  m_pressure_equalizer;
++    // Pellet printers use this one in place of the one above.
++    std::unique_ptr<PelletPressureEqualizer> m_pellet_pressure_equalizer;
++    unsigned int                        m_pellet_polyline_id { 0 };
+     
+     std::unique_ptr<AdaptivePAProcessor>      m_pa_processor;
+ 
+@@ -1073,6 +1077,7 @@ protected:
+     friend class Wipe;
+     friend class WipeTowerIntegration;
+     friend class PressureEqualizer;
++    friend class PelletPressureEqualizer;
+     friend class Print;
+     friend class SmallAreaInfillFlowCompensator;
+ };
+diff --git a/src/libslic3r/Preset.cpp b/src/libslic3r/Preset.cpp
+index 7a532ff40..8c31fc7ab 100644
+--- a/src/libslic3r/Preset.cpp
++++ b/src/libslic3r/Preset.cpp
+@@ -1181,6 +1181,8 @@ bool Preset::has_cali_lines(PresetBundle* preset_bundle)
+ }
+ 
+ static std::vector<std::string> s_Preset_print_options{
++    "pellet_ers_mode", "pellet_ers_travel_threshold_mm", "pellet_ers_ramp_profile", "pellet_ers_deceleration_slope", "pellet_ers_min_rate",
++    "pellet_ers_rampup_flow", "pellet_ers_rampdown_flow", "pellet_ers_pressure_tau",
+     "layer_height",
+     "initial_layer_print_height",
+     "wall_loops",
+diff --git a/src/libslic3r/PrintConfig.cpp b/src/libslic3r/PrintConfig.cpp
+index d2c507b24..884cfbb6b 100644
+--- a/src/libslic3r/PrintConfig.cpp
++++ b/src/libslic3r/PrintConfig.cpp
+@@ -389,6 +389,13 @@ static t_config_enum_values s_keys_map_WallDirection{
+ };
+ CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(WallDirection)
+ 
++static t_config_enum_values s_keys_map_PelletERSRampProfile {
++    { "linear",      int(PelletERSRampProfile::Linear) },
++    { "sqrt",        int(PelletERSRampProfile::Sqrt) },
++    { "exponential", int(PelletERSRampProfile::Exponential) }
++};
++CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PelletERSRampProfile)
++
+ //Orca
+ static t_config_enum_values s_keys_map_SurfaceFillOrder{
+     { "default",  int(SurfaceFillOrder::Default) },
+@@ -9008,6 +9015,8 @@ void PrintConfigDef::init_fff_params()
+                      "Otherwise, the rectilinear pattern will be used by default.");
+     def->mode = comAdvanced;
+     def->set_default_value(new ConfigOptionBool(true));
++
++#include "PelletPrintConfig.inc"
+ }
+ 
+ void PrintConfigDef::init_extruder_option_keys()
+diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
+index 71a80bf90..11a162742 100644
+--- a/src/libslic3r/PrintConfig.hpp
++++ b/src/libslic3r/PrintConfig.hpp
+@@ -250,6 +250,13 @@ enum class WallSequence {
+ };
+ 
+ // Orca
++// Pellet printers (GingerSlicer): the shape of the flow ramp.
++enum class PelletERSRampProfile {
++    Linear,
++    Sqrt,
++    Exponential,
++};
++
+ enum class WallDirection
+ {
+     CounterClockwise,
+@@ -1797,6 +1804,15 @@ PRINT_CONFIG_CLASS_DEFINE(
+     ((ConfigOptionString,              wrapping_detection_gcode))
+ 
+     ((ConfigOptionFloat,               max_volumetric_extrusion_rate_slope))
++    ((ConfigOptionBool,                pellet_modded_printer))
++    ((ConfigOptionBool,                pellet_ers_mode))
++    ((ConfigOptionFloat,               pellet_ers_travel_threshold_mm))
++    ((ConfigOptionEnum<PelletERSRampProfile>, pellet_ers_ramp_profile))
++    ((ConfigOptionFloat,               pellet_ers_deceleration_slope))
++    ((ConfigOptionFloat,               pellet_ers_min_rate))
++    ((ConfigOptionPercent,             pellet_ers_rampup_flow))
++    ((ConfigOptionPercent,             pellet_ers_rampdown_flow))
++    ((ConfigOptionFloat,               pellet_ers_pressure_tau))
+     ((ConfigOptionFloat,               max_volumetric_extrusion_rate_slope_segment_length))
+     ((ConfigOptionBool,                extrusion_rate_smoothing_external_perimeter_only))
+ 
+diff --git a/src/libslic3r/calib.hpp b/src/libslic3r/calib.hpp
+index 6a63a243b..487e375a9 100644
+--- a/src/libslic3r/calib.hpp
++++ b/src/libslic3r/calib.hpp
+@@ -33,7 +33,8 @@ enum class CalibMode : int {
+     Calib_Retraction_tower,
+     Calib_Input_shaping_freq,
+     Calib_Input_shaping_damp,
+-    Calib_Cornering
++    Calib_Cornering,
++    Calib_Param_Sweep // pellet printers (GingerSlicer): one parameter changes from layer to layer
+ };
+ 
+ enum class CalibState { Start = 0, Preset, Calibration, CoarseSave, FineCalibration, Save, Finish };
+@@ -57,6 +58,8 @@ struct Calib_Params
+     bool nozzle_based_resize = true;
+ 
+     CalibMode mode;
++    // Pellet printers (GingerSlicer): the key of the setting a Calib_Param_Sweep changes.
++    std::string sweep_param;
+ };
+ 
+ // Number of printed layers per speed block in the VFA tower. The base model has 5 mm blocks designed
