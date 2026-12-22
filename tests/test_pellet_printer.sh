@@ -64,7 +64,21 @@ check "flow ramps keep the amount of plastic" "$(ratio ramped pellet)" 1.0
 slice thick "${PELLET[@]}" --process-preset "1.50mm Standard" "${COOLING[@]:0:4}"
 slice thick_cooled "${PELLET[@]}" --process-preset "1.50mm Standard" "${COOLING[@]}"
 check "a thick layer gets more time to cool" "$([ "$(seconds thick_cooled)" -gt "$(seconds thick)" ] && echo yes || echo no)" yes
-slice normal_all "${NORMAL[@]}" "${RAMPS[@]:1}" "${COOLING[@]:4}"
+ZONES=(--multi-zone=1 --multi-zone-number=3 --multi-zone-1-initial-layer=170 --multi-zone-1-temperature=170
+       --multi-zone-2-initial-layer=200 --multi-zone-2-temperature=195 --multi-zone-3-initial-layer=210 --multi-zone-3-temperature=205)
+SCREW=(--use-extruder-rotation-volume=1 --extruder-rotation-volume=456 --use-active-pellet-feeding=1
+       --active-feeder-motor-name=feeder --mixing-stepper-rotation-volume=6000)
+zones() { grep -oE '^M10[49] S[0-9]+ Z[0-9]+' "$1.gcode" | grep "$2" | tr '\n' ' ' | sed 's/ $//' || true; }
+check "no zone or screw commands unless they are on" "$(grep -cE '^M10[49].* Z[0-9]|SET_EXTRUDER_ROTATION' pellet.gcode || true)" 0
+# Klipper: the start G-code heats the printer, so the zones are values it can use. Other firmware: we write them.
+slice zones "${PELLET[@]}" "${ZONES[@]}" "${SCREW[@]}" --machine-start-gcode='HEAT A={multi_zone_1_initial_layer[0]} B={multi_zone_2_initial_layer[0]}'
+check "the start G-code can use the zones" "$(grep -E '^HEAT' zones.gcode)" "HEAT A=170 B=200"
+slice zones_marlin "${PELLET[@]}" "${ZONES[@]}" --gcode-flavor=marlin --machine-start-gcode=G28
+check "the first layer sets every zone" "$(zones zones_marlin M104 | grep -oE '^M104 S210 Z3 M104 S200 Z2 M104 S170 Z1')" "M104 S210 Z3 M104 S200 Z2 M104 S170 Z1"
+check "later layers change only the zones that differ" "$(zones zones M104 | grep -oE 'M104 S205 Z3 M104 S195 Z2$')" "M104 S205 Z3 M104 S195 Z2"
+check "the screw and the feeder get their volume" "$(grep -E '^SET_EXTRUDER_ROTATION' zones.gcode | sort -u | tr '\n' ' ')" \
+    "SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=extruder DISTANCE=456 SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=feeder DISTANCE=6000 "
+slice normal_all "${NORMAL[@]}" "${RAMPS[@]:1}" "${COOLING[@]:4}" "${ZONES[@]}" "${SCREW[@]}"
 check "filament printer slices with the pellet settings" "$RC" 0
 moves normal_all > normal_all.moves
 check "a filament printer ignores the pellet settings" "$([ -s normal_all.moves ] && cmp -s normal.moves normal_all.moves && echo same || echo different)" same

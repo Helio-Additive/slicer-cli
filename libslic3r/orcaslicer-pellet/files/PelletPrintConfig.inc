@@ -294,7 +294,8 @@
     def->label   = L("Use extruder rotation volume");
     def->tooltip = L("Enable extruder rotation volume in material settings");
     def->mode    = comAdvanced;
-    def->set_default_value(new ConfigOptionBool(true));
+    // GingerSlicer has this on. Off here: its command replaces the calibration of the printer.
+    def->set_default_value(new ConfigOptionBool(false));
 
     def           = this->add("extruder_rotation_volume", coFloats);
     def->label    = L("Extruder rotation volume");

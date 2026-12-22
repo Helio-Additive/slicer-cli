@@ -1,0 +1,63 @@
+#ifndef slic3r_PelletGCode_hpp_
+#define slic3r_PelletGCode_hpp_
+
+// From GingerSlicer (https://github.com/gingeradditive/GingerSlicer, AGPL-3.0, commit 0df904f1),
+// src/libslic3r/GCode.cpp and GCodeWriter.cpp: the commands for the heating zones and for the screw
+// of a pellet printer. Every function gives an empty string when its feature is off.
+
+#include "../GCodeWriter.hpp"
+#include "../PrintConfig.hpp"
+
+#include <sstream>
+#include <string>
+
+namespace Slic3r { namespace PelletGCode {
+
+inline bool has_zones(const PrintConfig &config)
+{
+    return config.pellet_modded_printer.value && config.multi_zone.value;
+}
+
+// tool is -1 on a printer with one extruder. The first layer sets every zone; later layers only
+// the zones that change.
+inline std::string zone_temperatures(const PrintConfig &config, unsigned int filament_id, int tool, bool first_layer, bool wait)
+{
+    std::string out;
+    if (! has_zones(config))
+        return out;
+    for (int zone = config.multi_zone_number.value; zone > 0; -- zone) {
+        const std::string key   = "multi_zone_" + std::to_string(zone);
+        const int         first = config.option<ConfigOptionInts>(key + "_initial_layer")->get_at(filament_id);
+        const int         later = config.option<ConfigOptionInts>(key + "_temperature")->get_at(filament_id);
+        const int         temp  = first_layer ? first : later;
+        if (temp <= 0 || (! first_layer && first == later))
+            continue;
+        std::string  line = GCodeWriter::set_temperature(temp, config.gcode_flavor.value, wait, tool,
+                                                         "set zone " + std::to_string(zone) + " temperature");
+        const size_t pos  = line.find(" ; ");
+        if (pos != std::string::npos)
+            out += line.insert(pos, " Z" + std::to_string(zone));
+    }
+    return out;
+}
+
+// The volume of one turn of the screw, and of the motor that feeds the pellets.
+inline std::string rotation_volumes(const PrintConfig &config, unsigned int filament_id)
+{
+    if (! config.pellet_modded_printer.value || ! config.use_extruder_rotation_volume.value)
+        return {};
+    std::ostringstream gcode;
+    auto add = [&gcode](const std::string &name, double value) {
+        gcode << "SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=" << name << " DISTANCE=" << value << "\n";
+    };
+    if (config.gcode_flavor.value == gcfKlipper)
+        add(filament_id > 0 ? "extruder" + std::to_string(filament_id) : std::string("extruder"),
+            config.extruder_rotation_volume.get_at(filament_id));
+    if (config.use_active_pellet_feeding.value)
+        add(config.active_feeder_motor_name.get_at(filament_id), config.mixing_stepper_rotation_volume.get_at(filament_id));
+    return gcode.str();
+}
+
+}} // namespace Slic3r::PelletGCode
+
+#endif // slic3r_PelletGCode_hpp_

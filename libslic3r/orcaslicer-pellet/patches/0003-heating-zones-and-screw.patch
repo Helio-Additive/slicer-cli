@@ -1,0 +1,112 @@
+diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
+index f6eb6a61e..986258e91 100644
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -32,6 +32,7 @@
+ #include "I18N.hpp"
+ #include "IMEXHelpers.hpp"
+ #include "GCode.hpp"
++#include "GCode/PelletGCode.hpp"
+ #include <cstdio>
+ #include "Exception.hpp"
+ #include "LifecycleEvents.hpp"
+@@ -5628,7 +5629,9 @@ void GCode::_print_first_layer_extruder_temperatures(GCodeOutputStream &file, Pr
+         m_writer.set_temperature(temp, wait, first_printing_extruder_id);
+     } else {
+         // Custom G-code does not set the extruder temperature. Do it now.
+-        if (print.config().single_extruder_multi_material.value) {
++        if (print.config().single_extruder_multi_material.value && PelletGCode::has_zones(print.config())) {
++            file.write(PelletGCode::zone_temperatures(print.config(), first_printing_extruder_id, -1, true, wait));
++        } else if (print.config().single_extruder_multi_material.value) {
+             // Set temperature of the first printing extruder only.
+             int temp = print.config().nozzle_temperature_initial_layer.get_at(get_filament_config_index((int)first_printing_extruder_id));
+             if (temp > 0)
+@@ -6977,6 +6980,12 @@ LayerResult GCode::process_layer(
+                     gcode += GCodeWriter::set_temperature(temperature, m_writer.config.gcode_flavor, false,
+                         tool_idx, "set IMEX tool temperature");
+             }
++        } else if (PelletGCode::has_zones(print.config())) {
++            const bool one_tool = ! m_writer.multiple_extruders || print.config().single_extruder_multi_material.value;
++            for (const Extruder &extruder : m_writer.extruders())
++                if (! (print.config().single_extruder_multi_material.value || m_ooze_prevention.enable) ||
++                    extruder.id() == m_writer.filament()->id())
++                    gcode += PelletGCode::zone_temperatures(print.config(), extruder.id(), one_tool ? -1 : int(extruder.id()), false, false);
+         } else {
+             // Adjust nozzle temperatures as prescribed by the nozzle dependent
+             // nozzle_temperature_initial_layer vs. temperature settings.
+@@ -11068,6 +11077,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
+         // print toolchanges (count > 1) emit normally — Print::validate() blocks
+         // multi-color in configurations where mid-print T<n> wouldn't make sense
+         // (see imex_multicolor_block_reason).
++        gcode += PelletGCode::rotation_volumes(m_config, new_filament_id);
+         const std::string toolchange_command = m_writer.toolchange(new_filament_id, new_extruder_id);
+         const bool emit_toolchange = !toolchange_command.empty() && !imex_suppresses_bare_toolchange(m_imex_parallel_mode, m_toolchange_count);
+         if (emit_toolchange)
+@@ -11528,6 +11538,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
+     if (position_before_toolchange)
+         this->synchronize_toolchange_position(*position_before_toolchange, gcode);
+ 
++    gcode += PelletGCode::rotation_volumes(m_config, new_filament_id);
+     return gcode;
+ }
+ 
+diff --git a/src/libslic3r/Preset.cpp b/src/libslic3r/Preset.cpp
+index 240bfba36..77d58fbcb 100644
+--- a/src/libslic3r/Preset.cpp
++++ b/src/libslic3r/Preset.cpp
+@@ -1523,7 +1523,8 @@ static std::vector<std::string> s_Preset_print_options{
+     "ironing_expansion",
+ };
+ 
+-static std::vector<std::string> s_Preset_filament_options {"volume_based_cooling", "cooling_time_per_cross_section", /*"filament_colour", */ "default_filament_colour", "required_nozzle_HRC", "filament_diameter", "pellet_flow_coefficient", "volumetric_speed_coefficients", "filament_type",
++static std::vector<std::string> s_Preset_filament_options {"extruder_rotation_volume", "mixing_stepper_rotation_volume", "multi_zone_1_initial_layer", "multi_zone_1_temperature", "multi_zone_2_initial_layer", "multi_zone_2_temperature", "multi_zone_3_initial_layer", "multi_zone_3_temperature", "multi_zone_4_initial_layer", "multi_zone_4_temperature", "multi_zone_5_initial_layer", "multi_zone_5_temperature", "multi_zone_6_initial_layer", "multi_zone_6_temperature", "multi_zone_7_initial_layer", "multi_zone_7_temperature", "multi_zone_8_initial_layer", "multi_zone_8_temperature", "multi_zone_9_initial_layer", "multi_zone_9_temperature", "multi_zone_10_initial_layer", "multi_zone_10_temperature",
++    "volume_based_cooling", "cooling_time_per_cross_section", /*"filament_colour", */ "default_filament_colour", "required_nozzle_HRC", "filament_diameter", "pellet_flow_coefficient", "volumetric_speed_coefficients", "filament_type",
+                                                           "filament_soluble", "filament_is_support", "filament_printable", "filament_extruder_compatibility",
+     "filament_max_volumetric_speed", "filament_adaptive_volumetric_speed",
+     "filament_flow_ratio", "filament_density", "filament_adhesiveness_category", "filament_cost", "filament_minimal_purge_on_wipe_tower",
+@@ -1604,6 +1605,7 @@ static std::vector<std::string> s_Preset_machine_limits_options {
+ };
+ 
+ static std::vector<std::string> s_Preset_printer_options {
++    "multi_zone", "multi_zone_number", "use_extruder_rotation_volume", "use_active_pellet_feeding", "active_feeder_motor_name",
+     "printer_technology",
+     "printable_area", "extruder_printable_area", "support_parallel_printheads", "parallel_printheads_count", "parallel_printheads_bed_exclude_areas", "bed_exclude_area","bed_custom_texture", "bed_custom_model", "build_plate_tilt_x", "build_plate_tilt_y", "belt_printer", "belt_printer_infinite_y",
+     "belt_slice_rotation", "belt_slice_rotation_angle",
+diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
+index c01308a9f..b0eb836b4 100644
+--- a/src/libslic3r/PrintConfig.hpp
++++ b/src/libslic3r/PrintConfig.hpp
+@@ -1805,6 +1805,33 @@ PRINT_CONFIG_CLASS_DEFINE(
+ 
+     ((ConfigOptionFloat,               max_volumetric_extrusion_rate_slope))
+     ((ConfigOptionBool,                pellet_modded_printer))
++    ((ConfigOptionBool,                use_extruder_rotation_volume))
++    ((ConfigOptionFloats,              extruder_rotation_volume))
++    ((ConfigOptionBool,                use_active_pellet_feeding))
++    ((ConfigOptionStrings,             active_feeder_motor_name))
++    ((ConfigOptionFloats,              mixing_stepper_rotation_volume))
++    ((ConfigOptionBool,                multi_zone))
++    ((ConfigOptionInt,                 multi_zone_number))
++    ((ConfigOptionInts,                multi_zone_1_initial_layer))
++    ((ConfigOptionInts,                multi_zone_1_temperature))
++    ((ConfigOptionInts,                multi_zone_2_initial_layer))
++    ((ConfigOptionInts,                multi_zone_2_temperature))
++    ((ConfigOptionInts,                multi_zone_3_initial_layer))
++    ((ConfigOptionInts,                multi_zone_3_temperature))
++    ((ConfigOptionInts,                multi_zone_4_initial_layer))
++    ((ConfigOptionInts,                multi_zone_4_temperature))
++    ((ConfigOptionInts,                multi_zone_5_initial_layer))
++    ((ConfigOptionInts,                multi_zone_5_temperature))
++    ((ConfigOptionInts,                multi_zone_6_initial_layer))
++    ((ConfigOptionInts,                multi_zone_6_temperature))
++    ((ConfigOptionInts,                multi_zone_7_initial_layer))
++    ((ConfigOptionInts,                multi_zone_7_temperature))
++    ((ConfigOptionInts,                multi_zone_8_initial_layer))
++    ((ConfigOptionInts,                multi_zone_8_temperature))
++    ((ConfigOptionInts,                multi_zone_9_initial_layer))
++    ((ConfigOptionInts,                multi_zone_9_temperature))
++    ((ConfigOptionInts,                multi_zone_10_initial_layer))
++    ((ConfigOptionInts,                multi_zone_10_temperature))
+     ((ConfigOptionBool,                pellet_ers_mode))
+     ((ConfigOptionFloat,               pellet_ers_travel_threshold_mm))
+     ((ConfigOptionEnum<PelletERSRampProfile>, pellet_ers_ramp_profile))
