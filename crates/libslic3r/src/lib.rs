@@ -154,6 +154,14 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     // Support/SupportCommon.cpp 400-401, 2329-2365, SupportParameters.hpp 128-137, Support/SupportMaterial.cpp: the
     // raft's own first layer height and flows, and the changes of the normal supports.
     "PIN_7AFF212_SUPPORT",
+    // FilamentGroup.cpp 80-121, 235-357, 387-471, 1098-1118, 1588-1599: the enumeration of the filament groups walks
+    // the nozzles every filament may be placed on, a nozzle's hash has its extruder, its support preference, whether
+    // it is the main one and its print times, and too many distinct groups go to the k-medoids search.
+    "PIN_7AFF212_FILAMENT_GROUP",
+    // GCode/ToolOrdering.cpp 1692-1713, 1896, 1908-1914, 2006-2018, 2092-2129, 2226-2257, 2539-2545, 2570-2602,
+    // 2722-2724: the nozzles the grouping is given (the sizes of the groups, the padding when nothing is loaded, the
+    // diameters an extruder carries), the manual nozzle map and its checks.
+    "PIN_7AFF212_TOOL_ORDERING",
 ];
 
 /// Whether the installed engine's source has the change of Bambu Studio's pin `7aff212` that the gate
