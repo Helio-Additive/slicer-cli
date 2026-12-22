@@ -1182,7 +1182,8 @@ fn run_scenario(r: &mut Run, scenario: usize) {
         let line = r.input(&format!("in {s} disk")).expect("disk");
         let mut t = Tok::new(&line);
         let (branch_radius, branch_radius_scaled) = (t.d(), t.d());
-        let unit_circle = t.poly();
+        // The oracle hands over the one unit circle of its pin: `single` returns it for every radius.
+        let unit_circle = libslic3r::support::tree_support::TreeSupportUnitCircles::single(branch_radius_scaled, t.poly());
         let mut done = 0;
         let mut layer_nr = 1;
         while layer_nr < ts.contact_nodes.len() && done < 4 {
