@@ -46,4 +46,26 @@ slice normal_flag "${NORMAL[@]}" --pellet-flow-coefficient=0.5
 check "filament printer slices with the coefficient" "$RC" 0
 moves normal > normal.moves; moves normal_flag > normal_flag.moves
 check "a filament printer ignores the coefficient" "$([ -s normal.moves ] && cmp -s normal.moves normal_flag.moves && echo same || echo different)" same
+
+# The features from GingerSlicer: each acts on a pellet printer only, and only when it is on.
+RAMPS=(--max-volumetric-extrusion-rate-slope=50 --pellet-ers-mode=1 --pellet-ers-min-rate=10)
+COOLING=(--slow-down-for-layer-cooling=1 --slow-down-min-speed=1 --dont-slow-down-outer-wall=0 --slow-down-layer-time=1
+         --volume-based-cooling=1 --cooling-time-per-cross-section=100)
+ramps() { grep -c '_ERS_RAMPDOWN' "$1.gcode" || true; }
+seconds() { # the estimated print time
+    sed -n 's/^; estimated printing time (normal mode) = //p' "$1.gcode" | python3 -c '
+import re, sys
+print(sum(int(n) * {"d": 86400, "h": 3600, "m": 60, "s": 1}[u] for n, u in re.findall(r"(\d+)([dhms])", sys.stdin.read())))'
+}
+check "no flow ramps unless they are on" "$(ramps pellet)" 0
+slice ramped "${PELLET[@]}" "${RAMPS[@]}"
+check "flow ramps are written" "$([ "$(ramps ramped)" -gt 0 ] && echo yes || echo no)" yes
+check "flow ramps keep the amount of plastic" "$(ratio ramped pellet)" 1.0
+slice thick "${PELLET[@]}" --layer-height=1 "${COOLING[@]}" --volume-based-cooling=0
+slice thick_cooled "${PELLET[@]}" --layer-height=1 "${COOLING[@]}"
+check "a thick layer gets more time to cool" "$([ "$(seconds thick_cooled)" -gt "$(seconds thick)" ] && echo yes || echo no)" yes
+slice normal_all "${NORMAL[@]}" "${RAMPS[@]:1}" "${COOLING[@]:4}"
+check "filament printer slices with the pellet settings" "$RC" 0
+moves normal_all > normal_all.moves
+check "a filament printer ignores the pellet settings" "$([ -s normal_all.moves ] && cmp -s normal.moves normal_all.moves && echo same || echo different)" same
 exit "$fail"
