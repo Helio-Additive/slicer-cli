@@ -832,7 +832,9 @@ impl<'a> GCode<'a> {
             let no_extrusion = path.is_force_no_extrusion();
             // BBS: use G1 if not enable arc fitting or has no arc fitting result or in spiral_mode mode
             // Attention: G2 and G3 is not supported in spiral_mode mode
-            if !self.m_config.boolean("enable_arc_fitting")
+            // GCode.cpp 7900-7901 (pin 7aff212): a support path is written with its arcs whether or not
+            // enable_arc_fitting is set.
+            if (!self.m_config.boolean("enable_arc_fitting") && !(crate::pin_7aff212!("GCODE") && crate::extrusion_entity::is_support(path.role)))
                 || path.polyline.fitting_result.is_empty()
                 || self.m_config.boolean("spiral_mode")
                 || sloped.is_some()

@@ -179,7 +179,9 @@ fn collect_object_layers_to_print<'a>(
             // the actual support gap may be larger than the configured one due to rounding to layer height for organic
             // support, regardless of independent support layer height
             let top_cd = round_up(top);
-            let bottom_cd = round_up(if bottom == 0. { top } else { bottom });
+            // GCode.cpp 1705 (pin 7aff212): `support_bottom_z_distance <= 0. ? top_cd : ...`; `== 0.` before.
+            let bottom_unset = if crate::pin_7aff212!("GCODE") { bottom <= 0. } else { bottom == 0. };
+            let bottom_cd = round_up(if bottom_unset { top } else { bottom });
             let mut extra_gap = if layer_to_print.support_layer.is_some() { bottom_cd } else { top_cd };
 
             // raft contact distance should not trigger any warning

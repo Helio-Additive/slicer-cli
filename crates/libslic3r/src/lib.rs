@@ -136,6 +136,8 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     // LayerRegion.cpp 414-426, 498-507, 535, 544, 572-577, 588-596: the bridge bodies grow with every vertex kept, the
     // growth ends when the candidates are reached, and the touch tests are clipped to the piece's bounding box.
     "PIN_7AFF212_BRIDGE_ANCHORS",
+    // Layer.cpp 685-727: the support paths are fitted with arcs whether or not enable_arc_fitting is set.
+    "PIN_7AFF212_LAYER",
 ];
 
 /// Whether the installed engine's source has the change of Bambu Studio's pin `7aff212` that the gate

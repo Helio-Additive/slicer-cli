@@ -4425,6 +4425,9 @@ pub fn extrude_path_with_arc_fitting(
     // Working copy of the scaled points.
     let mut work_points: Vec<Point> = points.to_vec();
 
+    // GCode.cpp 7900-7901 (pin 7aff212): `(!m_config.enable_arc_fitting && !is_support(path.role()))`, a support
+    // path is written with its arcs whether or not enable_arc_fitting is set.
+    let enable_arc_fitting = enable_arc_fitting || (crate::pin_7aff212!("GCODE") && crate::extrusion_entity::is_support(path.role));
     if enable_arc_fitting && !spiral_mode && !path.polyline.fitting_result.is_empty() {
         // -------------------------------------------------------------------
         // Arc-fitting path: emit the STORED fitting_result that

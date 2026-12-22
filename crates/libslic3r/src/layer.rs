@@ -6984,9 +6984,18 @@ impl Layer {
 
     /// The `print_config` values the `simplify_support_*` functions read (Layer.cpp:640-643):
     /// `spiral_mode`, `enable_arc_fitting`, `scaled<double>(resolution)`.
+    ///
+    /// Layer.cpp 685-727 (pin 7aff212): the three functions no longer read `enable_arc_fitting`, a support path is
+    /// fitted with arcs whenever the print is not in spiral mode ("supports always get arcs, whatever
+    /// enable_arc_fitting says, so that support circles of a low resolution neither resonate nor collapse"). The
+    /// second value is then true.
     fn simplify_support_print_params(&self) -> (bool, bool, f64) {
         let print_config = self.print_config.as_deref().expect("config hierarchy not wired — call wire_layer_hierarchy");
-        (print_config.spiral_vase, print_config.arc_fitting_enabled, print_config.resolution / crate::libslic3r::scaling_factor())
+        (
+            print_config.spiral_vase,
+            print_config.arc_fitting_enabled || crate::pin_7aff212!("LAYER"),
+            print_config.resolution / crate::libslic3r::scaling_factor(),
+        )
     }
 
     /// Layer.cpp:622-636 `void Layer::simplify_support_entity_collection(ExtrusionEntityCollection* entity_collection)`

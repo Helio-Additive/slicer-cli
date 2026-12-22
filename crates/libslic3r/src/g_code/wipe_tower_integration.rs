@@ -49,6 +49,9 @@ impl<'w> WipeTowerIntegration<'w> {
     /// GCode.cpp:741-1379 `std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const
     /// WipeTower::ToolChangeResult& tcr, int new_filament_id, double z) const`
     pub fn append_tcr(&self, gcodegen: &mut GCode<'_>, tcr: &ToolChangeResult, new_filament_id: i32, mut z: f64) -> ExportResult<String> {
+        // GCode.cpp 798-826, 1254-1326, 1374-1385 (pin 7aff212): at a compacted tower the deretract waits until the
+        // nozzle is down at the tower's height, and leaving it wipes as leaving a full tower does.
+        let pin_7aff212 = crate::pin_7aff212!("GCODE");
         gcodegen.reset_last_acceleration();
         let print = gcodegen.print();
         let print_config = print.config();
@@ -101,7 +104,13 @@ impl<'w> WipeTowerIntegration<'w> {
             gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
             let point = self.to_object(gcodegen, start_pos);
             gcode += &gcodegen.travel_to(&point, ExtrusionRole::Mixed, "Travel to a Wipe Tower", f64::MAX);
-            gcode += &gcodegen.unretract(0.0, true);
+            if pin_7aff212 {
+                // GCode.cpp 798-799 (pin 7aff212). Only restore the layer Z here; the deretract waits until the nozzle
+                // reaches the tower Z below.
+                gcode += &gcodegen.writer_mut().unlift();
+            } else {
+                gcode += &gcodegen.unretract(0.0, true);
+            }
         }
 
         let current_z = gcodegen.writer().get_position().z;
@@ -118,7 +127,19 @@ impl<'w> WipeTowerIntegration<'w> {
             let writer = gcodegen.writer_mut();
             gcode += &writer.retract(false);
             gcode += &writer.travel_to_z(z, "Travel down to the last wipe tower layer.");
-            gcode += &writer.unretract(0.0);
+            if !pin_7aff212 {
+                gcode += &writer.unretract(0.0);
+            }
+        }
+        if pin_7aff212 {
+            // GCode.cpp 821-826 (pin 7aff212). Deretract once the nozzle is down at the tower Z. Doing it right after
+            // the travel and retracting again for the descent pushed filament out and pulled it straight back above the
+            // tower.
+            if !tcr.priming && tcr.is_finish_first {
+                gcode += &gcodegen.unretract(0.0, true);
+            } else if !is_approx(z, current_z) && !defer_compacted_descend {
+                gcode += &gcodegen.writer_mut().unretract(0.0);
+            }
         }
 
         let diameters = get_nozzle_diameters_by_nozzle_id(Some(&group_result));
@@ -512,9 +533,16 @@ impl<'w> WipeTowerIntegration<'w> {
         // still happen *before* it.
         let mut unretract_str = String::new();
         let mut side_scrape_deretract_str = String::new();
+        // GCode.cpp 1255-1258 (pin 7aff212). A compacted tower sits far below the layer the toolchange returns to. The
+        // deretract then has to wait until the nozzle is down on the tower; pushing filament out at the object height
+        // and descending afterwards drags the blob all the way down.
+        let compacted_descend_after_change = self.m_sparse_layers_skipped && z >= 0.0 && (tcr.print_z as f64 - z) > EPSILON;
         if tcr.side_scrape {
             unretract_str += &gcodegen.writer_mut().unlift();
             side_scrape_deretract_str = gcodegen.unretract(extra_unretract, false);
+        } else if pin_7aff212 && compacted_descend_after_change {
+            // GCode.cpp 1262-1263 (pin 7aff212).
+            unretract_str += &gcodegen.writer_mut().unlift();
         } else {
             unretract_str += &gcodegen.unretract(extra_unretract.max(0.0), true);
         }
@@ -550,10 +578,16 @@ impl<'w> WipeTowerIntegration<'w> {
 
         // BBS: wipe_tower_no_sparse_layers compaction fix: the extrusions after change_filament_gcode carry no Z of their
         // own. Re-descend to the compacted wipe tower z before they run.
-        if self.m_sparse_layers_skipped && z >= 0.0 && (tcr.print_z as f64 - z) > EPSILON {
+        if compacted_descend_after_change {
             let mut z_descend = gcodegen.writer_mut().travel_to_z(z, "Descend to compacted wipe tower z (no sparse layers)");
             check_add_eol(&mut z_descend);
             start_filament_gcode_str += &z_descend;
+            // GCode.cpp 1321-1325 (pin 7aff212): the deretract that waited for the tower's height.
+            if pin_7aff212 && !tcr.side_scrape {
+                let mut compacted_deretract_str = gcodegen.unretract(extra_unretract, false);
+                check_add_eol(&mut compacted_deretract_str);
+                start_filament_gcode_str += &compacted_deretract_str;
+            }
         }
 
         // Insert the end filament, toolchange, and start filament gcode into the generated gcode.
@@ -604,14 +638,26 @@ impl<'w> WipeTowerIntegration<'w> {
         gcodegen.writer_mut().travel_to_xy(phony, "");
         let last_pos = self.to_object(gcodegen, end_pos);
         gcodegen.set_last_pos(last_pos);
-        if !is_approx(z, current_z) {
+        if pin_7aff212 {
+            // GCode.cpp 1374-1377 (pin 7aff212). Prepare a future wipe. Leaving a compacted tower has to wipe the same
+            // way as leaving a full one.
+            self.store_wipe_path(gcodegen, alpha, &tcr.wipe_path);
+        }
+        if !is_approx(z, current_z) && pin_7aff212 {
+            // GCode.cpp 1378-1383 (pin 7aff212). Retract while wiping along the tower, then climb back. The nozzle
+            // stays retracted on the way to the model; the travel there unretracts right before the next extrusion.
+            gcode += &gcodegen.retract(false, false, auto_lift_type, false, true);
+            gcode += &gcodegen.writer_mut().travel_to_z(current_z, "Travel back up to the topmost object layer.");
+        } else if !is_approx(z, current_z) {
             let writer = gcodegen.writer_mut();
             gcode += &writer.retract(false);
             gcode += &writer.travel_to_z(current_z, "Travel back up to the topmost object layer.");
             gcode += &writer.unretract(0.0);
         } else {
             // Prepare a future wipe.
-            self.store_wipe_path(gcodegen, alpha, &tcr.wipe_path);
+            if !pin_7aff212 {
+                self.store_wipe_path(gcodegen, alpha, &tcr.wipe_path);
+            }
             // Retract & spiral lift when leaving the wipe tower, heading back to the model: normal retract distance, but
             // always slow spiral lift to avoid stringing from the tower surface.
             gcode += &gcodegen.retract(false, false, auto_lift_type, true, true);
