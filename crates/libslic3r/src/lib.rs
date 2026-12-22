@@ -133,6 +133,9 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     // Arachne/utils/PolylineStitcher.hpp 58, 90-99, 140-146, 180-181: a chain is not stitched back to the point where
     // the path before it was connected.
     "PIN_7AFF212_ARACHNE",
+    // LayerRegion.cpp 414-426, 498-507, 535, 544, 572-577, 588-596: the bridge bodies grow with every vertex kept, the
+    // growth ends when the candidates are reached, and the touch tests are clipped to the piece's bounding box.
+    "PIN_7AFF212_BRIDGE_ANCHORS",
 ];
 
 /// Whether the installed engine's source has the change of Bambu Studio's pin `7aff212` that the gate
