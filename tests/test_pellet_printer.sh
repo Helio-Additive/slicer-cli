@@ -107,6 +107,26 @@ for line in open(sys.argv[1], encoding='utf-8', errors='replace'):
 print(int(total))
 PY
 }
+# Adaptive layers: a cone leaning 45 degrees gets thinner layers, a box with straight walls keeps its own.
+python3 - cone.stl <<'PY'
+import math, struct, sys
+n, H, a, b, t = 48, 20., 30., 50., []
+ring = lambda r, z: [(60 + r * math.cos(2 * math.pi * k / n), 60 + r * math.sin(2 * math.pi * k / n), z) for k in range(n)]
+lo, hi = ring(a, 0.), ring(b, H)
+for k in range(n):
+    m = (k + 1) % n
+    t += [(lo[k], lo[m], hi[m]), (lo[k], hi[m], hi[k]), ((60, 60, 0.), lo[m], lo[k]), ((60, 60, H), hi[k], hi[m])]
+open(sys.argv[1], 'wb').write(b'\0' * 80 + struct.pack('<I', len(t)) + b''.join(struct.pack('<12fH', 0, 0, 0, *p, *q, *r, 0) for p, q, r in t))
+PY
+layers() { grep -c '^;LAYER_CHANGE' "$1.gcode"; }
+ADAPTIVE=(--pellet-adaptive-layer-height=1 --adaptive-layer-surface-step=1 --adaptive-layer-min-height=0.4)
+THICK=("${PELLET[@]}" --process-preset "1.50mm Standard")
+MODEL=cone.stl slice cone "${THICK[@]}"
+MODEL=cone.stl slice cone_adaptive "${THICK[@]}" "${ADAPTIVE[@]}"
+slice box_adaptive "${THICK[@]}" "${ADAPTIVE[@]:0:1}" --adaptive-layer-surface-step=5 --adaptive-layer-min-height=0.4
+check "a leaning wall gets thinner layers" "$([ "$(layers cone_adaptive)" -gt "$(layers cone)" ] && echo yes || echo no)" yes
+# From the thinner first layer the layers grow step by step, back to the height of the process.
+check "a straight wall gets back to its layer height" "$(grep '^;HEIGHT:' box_adaptive.gcode | tail -1)" ";HEIGHT:1.5"
 SINGLE=(--single-path-mode=1 --single-path-wall-ribs=1)
 HOLES=("${PELLET[@]}" --process-preset "1.50mm Standard" --sparse-infill-pattern=grid)
 MODEL=holes.stl slice holes "${HOLES[@]}"
@@ -114,7 +134,7 @@ MODEL=holes.stl slice holes_single "${HOLES[@]}" "${SINGLE[@]:0:1}"
 MODEL=holes.stl slice holes_ribs "${HOLES[@]}" "${SINGLE[@]}"
 check "single path travels less" "$([ "$(travel holes_single)" -lt "$(travel holes)" ] && echo yes || echo no)" yes
 check "wall ribs travel less still" "$([ "$(travel holes_ribs)" -lt "$(travel holes_single)" ] && echo yes || echo no)" yes
-slice normal_all "${NORMAL[@]}" "${RAMPS[@]:1}" "${COOLING[@]:4}" "${ZONES[@]}" "${SCREW[@]}" "${SINGLE[@]}"
+slice normal_all "${NORMAL[@]}" "${RAMPS[@]:1}" "${COOLING[@]:4}" "${ZONES[@]}" "${SCREW[@]}" "${SINGLE[@]}" "${ADAPTIVE[@]}"
 check "filament printer slices with the pellet settings" "$RC" 0
 moves normal_all > normal_all.moves
 check "a filament printer ignores the pellet settings" "$([ -s normal_all.moves ] && cmp -s normal.moves normal_all.moves && echo same || echo different)" same

@@ -1,0 +1,119 @@
+diff --git a/src/libslic3r/GCode/SpiralVase.cpp b/src/libslic3r/GCode/SpiralVase.cpp
+index 64fa30497..c491a41fd 100644
+--- a/src/libslic3r/GCode/SpiralVase.cpp
++++ b/src/libslic3r/GCode/SpiralVase.cpp
+@@ -129,6 +129,7 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
+     bool  transition_in = m_transition_layer && m_config.use_relative_e_distances.value;
+     bool  transition_out = last_layer && m_config.use_relative_e_distances.value;
+ 
++    const bool pellet = m_config.pellet_modded_printer.value;
+     float starting_flowrate  = float(m_config.spiral_starting_flow_ratio.value);
+     float finishing_flowrate = float(m_config.spiral_finishing_flow_ratio.value);
+     const float min_segment_length = std::max(float(EPSILON), 2 * float(m_config.resolution.value));
+@@ -137,7 +138,7 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
+     const int e_digits = GCodeFormatter::e_digits(m_config.high_precision_gcode.value);
+     float len = 0.f;
+     SpiralVase::SpiralPoint last_point = previous_layer != NULL && previous_layer->size() >0? previous_layer->at(previous_layer->size()-1): SpiralVase::SpiralPoint(0,0);
+-    m_reader.parse_buffer(gcode, [&new_gcode, &z, total_layer_length, layer_height, transition_in, &len, &current_layer, &previous_layer, &transition_gcode, transition_out, smooth_spiral, &max_xy_dist_for_smoothing, &last_point, starting_flowrate, finishing_flowrate, min_segment_length, xyz_digits, e_digits]
++    m_reader.parse_buffer(gcode, [pellet, &new_gcode, &z, total_layer_length, layer_height, transition_in, &len, &current_layer, &previous_layer, &transition_gcode, transition_out, smooth_spiral, &max_xy_dist_for_smoothing, &last_point, starting_flowrate, finishing_flowrate, min_segment_length, xyz_digits, e_digits]
+         (GCodeReader &reader, GCodeReader::GCodeLine line) {
+         if (line.cmd_is("G1")) {
+             // Orca: Filter out retractions at layer change
+@@ -213,7 +214,8 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
+             }
+         }
+         new_gcode += line.raw() + '\n';
+-        if(transition_out) {
++        // Pellet printers (GingerSlicer): the transition is the same layer. A second layer tag would halve its time.
++        if(transition_out && ! (pellet && (line.raw() == ";LAYER_CHANGE" || line.raw() == "; CHANGE_LAYER"))) {
+             transition_gcode += line.raw() + '\n';
+         }
+     });
+diff --git a/src/libslic3r/Preset.cpp b/src/libslic3r/Preset.cpp
+index 2591e7c75..e0c7af420 100644
+--- a/src/libslic3r/Preset.cpp
++++ b/src/libslic3r/Preset.cpp
+@@ -1217,6 +1217,7 @@ static std::vector<std::string> s_Preset_print_options{
+     "wall_sequence",
+     "is_infill_first",
+     "sparse_infill_density",
++    "pellet_adaptive_layer_height", "adaptive_layer_surface_step", "adaptive_layer_min_height",
+     "single_path_mode", "single_path_wall_ribs", "single_path_wall_rib_max_length",
+     "fill_multiline",
+     "adaptive_infill_mode",
+diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
+index 57b5240bb..4ce66c843 100644
+--- a/src/libslic3r/PrintConfig.hpp
++++ b/src/libslic3r/PrintConfig.hpp
+@@ -1400,6 +1400,9 @@ PRINT_CONFIG_CLASS_DEFINE(
+     ((ConfigOptionFloat,              tree_support_brim_width))
+     ((ConfigOptionBool,               detect_narrow_internal_solid_infill))
+     // ((ConfigOptionBool,               adaptive_layer_height))
++    ((ConfigOptionBool,                pellet_adaptive_layer_height))
++    ((ConfigOptionFloat,               adaptive_layer_surface_step))
++    ((ConfigOptionFloat,               adaptive_layer_min_height))
+     ((ConfigOptionFloat,              support_bottom_interface_spacing))
+     ((ConfigOptionEnum<PerimeterGeneratorType>, wall_generator))
+     ((ConfigOptionPercent,            wall_transition_length))
+diff --git a/src/libslic3r/PrintObjectSlice.cpp b/src/libslic3r/PrintObjectSlice.cpp
+index afa4280ff..2bfda42c2 100644
+--- a/src/libslic3r/PrintObjectSlice.cpp
++++ b/src/libslic3r/PrintObjectSlice.cpp
+@@ -897,7 +897,11 @@ void PrintObject::slice()
+     //BBS: add flag to reload scene for shell rendering
+     m_print->set_status(5, L("Slicing mesh"), PrintBase::SlicingStatus::RELOAD_SCENE);
+     std::vector<coordf_t> layer_height_profile;
+-    this->update_layer_height_profile(*this->model_object(), m_slicing_params, layer_height_profile);
++    if (m_print->config().pellet_modded_printer.value && m_config.pellet_adaptive_layer_height.value)
++        layer_height_profile = pellet_layer_height_profile_from_overhang(m_slicing_params, *this->model_object(),
++            float(m_config.adaptive_layer_surface_step.value), float(m_config.adaptive_layer_min_height.value));
++    else
++        this->update_layer_height_profile(*this->model_object(), m_slicing_params, layer_height_profile);
+     m_print->throw_if_canceled();
+     m_typed_slices = false;
+     // The belt state below is only written while belt mode is on (and the min-Z
+diff --git a/src/libslic3r/Slicing.hpp b/src/libslic3r/Slicing.hpp
+index 344dfafb9..bae201559 100644
+--- a/src/libslic3r/Slicing.hpp
++++ b/src/libslic3r/Slicing.hpp
+@@ -162,6 +162,13 @@ std::vector<coordf_t> layer_height_profile_from_ranges(
+     const SlicingParameters     &slicing_params,
+     const t_layer_config_ranges &layer_config_ranges);
+ 
++// Pellet printers (GingerSlicer), see PelletAdaptiveLayers.cpp.
++std::vector<double> pellet_layer_height_profile_from_overhang(
++    const SlicingParameters& slicing_params,
++    const ModelObject& object,
++    float max_surface_distance,
++    float min_layer_height);
++
+ std::vector<double> layer_height_profile_adaptive(
+     const SlicingParameters& slicing_params,
+     const ModelObject& object, float quality_factor);
+diff --git a/src/libslic3r/SlicingAdaptive.cpp b/src/libslic3r/SlicingAdaptive.cpp
+index 65600b400..f7cde4ddb 100644
+--- a/src/libslic3r/SlicingAdaptive.cpp
++++ b/src/libslic3r/SlicingAdaptive.cpp
+@@ -95,7 +95,8 @@ void SlicingAdaptive::prepare(const ModelObject &object)
+ 			std::min(std::min(vertex[0].z(), vertex[1].z()), vertex[2].z()),
+ 			std::max(std::max(vertex[0].z(), vertex[1].z()), vertex[2].z())
+ 		};
+-		m_faces.emplace_back(FaceZ({ face_z_span, std::abs(n.z()), std::sqrt(n.x() * n.x() + n.y() * n.y()) }));
++		m_faces.emplace_back(FaceZ({ face_z_span, std::abs(n.z()), std::sqrt(n.x() * n.x() + n.y() * n.y()),
++			0.5f * stl_vertex((vertex[1] - vertex[0]).cross(vertex[2] - vertex[0])).norm() }));
+     }
+ 
+ 	// 2) Sort faces lexicographically by their Z span.
+diff --git a/src/libslic3r/SlicingAdaptive.hpp b/src/libslic3r/SlicingAdaptive.hpp
+index 6d828f9a4..26664932b 100644
+--- a/src/libslic3r/SlicingAdaptive.hpp
++++ b/src/libslic3r/SlicingAdaptive.hpp
+@@ -34,6 +34,8 @@ public:
+ 		float					n_cos;
+ 		// Sine of the normal vector towards the Z axis.
+ 		float					n_sin;
++		// Pellet printers (GingerSlicer): the area of the face.
++		float					area { 0.f };
+ 	};
+ 
+ protected:

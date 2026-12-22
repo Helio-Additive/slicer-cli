@@ -231,6 +231,14 @@
     def->mode       = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(20.));
 
+    // GingerSlicer calls this adaptive_layer_height, a name the engine drops from every profile it reads.
+    def = this->add("pellet_adaptive_layer_height", coBool);
+    def->label = L("Adaptive layer height");
+    def->category = L("Quality");
+    def->tooltip = L("Print thinner layers where the part leans, so that each layer rests on the one below.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("adaptive_layer_surface_step", coFloat);
     def->label = L("Surface step");
     def->category = L("Quality");
@@ -324,17 +332,6 @@
     def->min      = 0;
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionFloats{6000});
-
-    def = this->add("exclusion_volumes", coStrings);
-    def->label = L("Exclusion volumes");
-    def->tooltip = L("Volumes of the build space the toolhead must not reach, for example because it would hit the frame. "
-        "Each volume is given by the machine coordinates of two opposite corners, \"xmin,ymin,zmin,xmax,ymax,zmax\"; separate volumes with a semicolon. "
-        "No move may end inside a volume; a point on a face is allowed. Objects inside a volume are not sliced. "
-        "To close a face on the edge of the build volume, put it beyond the edge, e.g. -9999 or 9999. Leave empty to disable.");
-    def->gui_flags = "serialized";
-    def->full_width = true;
-    def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionStrings());
 
     def          = this->add("multi_zone", coBool);
     def->label   = L("Multi heating zone");
