@@ -437,6 +437,35 @@ impl<'a> GCode<'a> {
         let is_soluble = |extruder_id: u32| print.config().bool_at("filament_soluble", extruder_id as usize);
         let is_support = |extruder_id: u32| print.config().bool_at("filament_is_support", extruder_id as usize);
         let find = |fits: &dyn Fn(u32) -> bool| layer_tools.extruders.iter().copied().find(|&extruder_id| fits(extruder_id));
+        // ToolOrdering.cpp:4323-4345 (pin 7aff212) `rank_support_role`
+        // The active filament may be TPU or, for the base, unsuitable on this object (e.g. another object's PLA
+        // interface on a PETG model). Move the role to the best ranked filament of the layer that can extrude it;
+        // the nozzle choice made above only decides within the same rank. Before that pin the object has no ranks,
+        // every penalty is 0 and the role stays.
+        let ranks = &object.support_filament_ranks;
+        let rank_support_role = |extruder_id: u32, interface_role: bool, height: f64, interface_dontcare: bool, interface_extruder: u32| {
+            let mut best = extruder_id;
+            let mut best_penalty = ranks.penalty(extruder_id, interface_role);
+            for &candidate in &layer_tools.extruders {
+                if best_penalty == 0 {
+                    break;
+                }
+                // A fixed interface filament stays off the base, as in the pick above.
+                if is_soluble(candidate)
+                    || is_support(candidate)
+                    || (!interface_role && !interface_dontcare && candidate == interface_extruder)
+                    || !nozzle_can_print_height(candidate, height)
+                {
+                    continue;
+                }
+                let penalty = ranks.penalty(candidate, interface_role);
+                if penalty < best_penalty {
+                    best = candidate;
+                    best_penalty = penalty;
+                }
+            }
+            best
+        };
 
         // BBS: try to print support base with a filament other than interface filament
         if support_dontcare && !interface_dontcare {
@@ -446,7 +475,7 @@ impl<'a> GCode<'a> {
             if !nozzle_can_print_layer(dontcare_extruder) {
                 dontcare_extruder = find(&|id| suits_body(id) && nozzle_can_print_layer(id)).unwrap_or(dontcare_extruder);
             }
-            support_extruder = dontcare_extruder;
+            support_extruder = rank_support_role(dontcare_extruder, false, support_slab_height, interface_dontcare, interface_extruder);
         } else if support_dontcare || interface_dontcare {
             // Some support will be printed with "don't care" material, preferably non-soluble.
             // Is the current extruder assigned a soluble filament?
@@ -466,10 +495,10 @@ impl<'a> GCode<'a> {
                 dontcare_extruder = find(&|id| nozzle_can_print_layer(id) && !is_soluble(id)).unwrap_or(dontcare_extruder);
             }
             if support_dontcare {
-                support_extruder = dontcare_extruder;
+                support_extruder = rank_support_role(dontcare_extruder, false, support_slab_height, interface_dontcare, interface_extruder);
             }
             if interface_dontcare {
-                interface_extruder = dontcare_extruder;
+                interface_extruder = rank_support_role(dontcare_extruder, true, interface_slab_height, interface_dontcare, interface_extruder);
             }
         }
         // Both the support and the support interface are printed with the same extruder, therefore

@@ -140,6 +140,23 @@ pub struct SupportMaterialCombination {
     pub zero_bottom: bool,
 }
 
+/// SupportRecommendedParams.cpp:25-28 (pin 7aff212) `bool is_tpu_filament_type(const std::string &filament_type)`
+///
+/// Exactly "TPU" or "TPU-AMS", the types of the PLA-for-TPU default entry. Automatic support selection ranks TPU
+/// below any rigid filament because it is too soft to carry a support structure.
+pub fn is_tpu_filament_type(filament_type: &str) -> bool {
+    filament_type == "TPU" || filament_type == "TPU-AMS"
+}
+
+/// SupportRecommendedParams.cpp:30-34 (pin 7aff212) `bool unsuitable_as_support_base(const std::string &support_type,
+/// const std::string &model_type)`
+///
+/// Support material types that bond too poorly to the model material type to carry a support base on it
+/// (PLA <-> PETG, PLA on TPU). Independent of the interface distances evaluated below.
+pub fn unsuitable_as_support_base(support_type: &str, model_type: &str) -> bool {
+    (support_type == "PLA" && (model_type == "PETG" || is_tpu_filament_type(model_type))) || (support_type == "PETG" && model_type == "PLA")
+}
+
 /// SupportRecommendedParams.cpp:16-22
 pub fn support_recommended_material_name(mut preset_name: String) -> String {
     if let Some(pos) = preset_name.as_bytes().iter().position(|b| *b == b'@') {

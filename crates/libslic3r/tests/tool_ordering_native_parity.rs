@@ -1026,7 +1026,16 @@ fn build_objects(t: &mut Toks) -> (bool, Vec<ToolOrderingObject>) {
             let support_fills = coll(t);
             let planned_filament_id = t.i() as i32;
             let planned_interface_filament_id = t.i() as i32;
-            support_layers.push(ToolOrderingSupportLayer { print_z, support_fills, planned_filament_id, planned_interface_filament_id });
+            // The vectors carry no heights: only the fallback requests of the pin 7aff212 read them.
+            support_layers.push(ToolOrderingSupportLayer {
+                print_z,
+                support_fills,
+                planned_filament_id,
+                planned_interface_filament_id,
+                height: 0.,
+                base_slab_height: 0.,
+                interface_slab_height: 0.,
+            });
         }
         objects.push(ToolOrderingObject {
             key,
@@ -1047,6 +1056,8 @@ fn build_objects(t: &mut Toks) -> (bool, Vec<ToolOrderingObject>) {
             flush_into_support,
             line_width,
             has_brim,
+            // The vectors carry no object filaments: no ranks of the support filaments (pin 7aff212).
+            object_extruders: Vec::new(),
         });
     }
     (has_skirt, objects)

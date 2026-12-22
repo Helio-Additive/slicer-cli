@@ -9223,6 +9223,9 @@ fn wiping_objects_for_layer(
         support_filament: support.map_or(0, |s| s.support_filament),
         support_interface_filament: support.map_or(0, |s| s.support_interface_filament),
         support_interface_not_for_body: support.is_some_and(|s| s.support_interface_not_for_body),
+        // FIDELITY-NOTE: this path keeps no ranks of the support filaments (ToolOrdering.cpp:1140, pin 7aff212):
+        // nothing is avoided, as before that pin.
+        support_filament_ranks: Default::default(),
         regions,
         support_layer: support.and_then(|_| {
             let sl = object.support_layers.iter().find(|sl| (sl.print_z as f32 - z).abs() < 1e-4)?;
@@ -10015,8 +10018,10 @@ impl Print {
             }
             // ToolOrdering.cpp 525-528: a multi-diameter plate adds the skirt's filament to the first layer only when
             // that layer prints with it.
+            // ToolOrdering.cpp 548-559 (pin 7aff212): the skirt's filament is not added to the first layer any more.
+            let skirt_filament_added = !crate::pin_7aff212!("TOOL_ORDERING");
             let can_add_skirt_filament = |ordering: &crate::gcode::tool_ordering::ToolOrdering, filament: u32| {
-                !multi_diameter || ordering.layer_tools()[0].has_extruder(filament)
+                skirt_filament_added && (!multi_diameter || ordering.layer_tools()[0].has_extruder(filament))
             };
             // R1045 BY_OBJECT_FIRST_LAYER_SEQUENCE: ToolOrdering.cpp 529 `first_extruder == -1 ||
             // first_layer_print_sequence_op->size() > 1`.
@@ -13042,6 +13047,8 @@ pub mod faithful {
         pub object_brim_filament: i32,
         /// Print.hpp `double object_brim_print_z`
         pub object_brim_print_z: f64,
+        /// Print.hpp:583 (pin 7aff212) `SupportFilamentRanks support_filament_ranks`
+        pub support_filament_ranks: crate::gcode::tool_ordering::SupportFilamentRanks,
         /// Print.hpp `bool has_variable_layer_heights`
         pub has_variable_layer_heights: bool,
         /// Print.hpp `LayerPtrs m_layers`: the layers the slicing steps made (none until they ran).
@@ -13088,6 +13095,7 @@ pub mod faithful {
                 object_first_layer_wall_extruders: Vec::new(),
                 object_brim_filament: 0,
                 object_brim_print_z: 0.0,
+                support_filament_ranks: Default::default(),
                 has_variable_layer_heights: false,
                 m_layers: Vec::new(),
                 m_support_layers: Vec::new(),

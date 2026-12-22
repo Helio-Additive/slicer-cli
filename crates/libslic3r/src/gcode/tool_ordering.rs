@@ -551,6 +551,8 @@ pub struct WipingObject {
     pub support_filament: i32,
     pub support_interface_filament: i32,
     pub support_interface_not_for_body: bool,
+    /// `object->support_filament_ranks` (pin 7aff212); empty before that pin: nothing is avoided.
+    pub support_filament_ranks: SupportFilamentRanks,
     /// `None` when the object has no layer at this print_z.
     pub regions: Option<Vec<WipingRegion>>,
     pub support_layer: Option<WipingSupportLayer>,
@@ -771,6 +773,8 @@ impl WipingExtrusions {
                                 && !support_intf_overriddable
                                 && (new_extruder as i32 == object.support_interface_filament - 1
                                     || old_extruder as i32 == object.support_interface_filament - 1))
+                            // ToolOrdering.cpp:4120 (pin 7aff212)
+                            && !object.support_filament_ranks.should_avoid(new_extruder, false)
                         {
                             self.set_support_extruder_override(object.id, new_extruder as i32);
                             for (role, volume) in entities {
@@ -785,7 +789,11 @@ impl WipingExtrusions {
                             }
                         }
 
-                        if support_intf_overriddable && !self.is_support_interface_overridden(object.id) {
+                        // ToolOrdering.cpp:4131-4132 (pin 7aff212)
+                        if support_intf_overriddable
+                            && !self.is_support_interface_overridden(object.id)
+                            && !object.support_filament_ranks.should_avoid(new_extruder, true)
+                        {
                             self.set_support_interface_extruder_override(object.id, new_extruder as i32);
                             for (role, volume) in entities {
                                 if *role == crate::extrusion_entity::ExtrusionRole::SupportMaterialInterface {
@@ -1356,6 +1364,8 @@ pub struct ToolOrdering {
     pub directly_used_filaments: Vec<u32>,
     /// ToolOrdering.hpp:460 (print_z, 1-based slot)
     pub bed_contact_filaments: Vec<(f64, u32)>,
+    /// ToolOrdering.hpp:490 (pin 7aff212) `std::vector<SupportFallbackRequest> m_support_fallback_requests`
+    pub support_fallback_requests: Vec<SupportFallbackRequest>,
     /// ToolOrdering.hpp:465
     pub object_all_layer_indices: BTreeMap<usize, Vec<usize>>,
     /// ToolOrdering.hpp:470
@@ -1406,6 +1416,7 @@ impl ToolOrdering {
             used_mixed_filaments: Vec::new(),
             directly_used_filaments: Vec::new(),
             bed_contact_filaments: Vec::new(),
+            support_fallback_requests: Vec::new(),
             object_all_layer_indices: BTreeMap::new(),
             mixed_swallowed_layers: BTreeMap::new(),
             gradient_volume_swallowed_layers: BTreeMap::new(),
@@ -2231,6 +2242,8 @@ impl ToolOrdering {
             self.stats_multi_ext_best.clear();
             self.stats_multi_ext_curr.clear();
             self.bed_contact_filaments.clear();
+            // ToolOrdering.hpp:328 (pin 7aff212)
+            self.support_fallback_requests.clear();
             return;
         }
         self.layer_tools.clear();
@@ -6634,6 +6647,79 @@ pub struct ToolOrderingLayer {
     pub regions: Vec<ToolOrderingLayerRegion>,
 }
 
+/// ToolOrdering.hpp:28-42 (pin 7aff212) `struct SupportFilamentRanks`
+///
+/// Automatic support base penalty per 0-based filament of one object, lower is better: 1 TPU while the object
+/// prints a rigid filament, 2 a foreign filament unsuitable_as_support_base(). The object's best always ranks 0.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SupportFilamentRanks {
+    pub own_filaments: Vec<u32>,
+    pub base_penalty: Vec<i32>,
+}
+
+impl SupportFilamentRanks {
+    /// The interface only avoids TPU; a penalty 2 filament is never TPU.
+    pub fn penalty(&self, filament_id: u32, interface_role: bool) -> i32 {
+        let base = if (filament_id as usize) < self.base_penalty.len() { self.base_penalty[filament_id as usize] } else { 0 };
+        if interface_role {
+            (base == 1) as i32
+        } else {
+            base
+        }
+    }
+
+    pub fn should_avoid(&self, filament_id: u32, interface_role: bool) -> bool {
+        self.penalty(filament_id, interface_role) > 0
+    }
+}
+
+/// ToolOrdering.cpp:60-79 (pin 7aff212) `SupportFilamentRanks make_support_filament_ranks(const Print &print,
+/// const PrintObject &object)`: `types` is `print.config().filament_type.values` and `own_filaments` is
+/// `object.object_extruders()`.
+pub fn make_support_filament_ranks(types: &[String], own_filaments: Vec<u32>) -> SupportFilamentRanks {
+    use crate::support_recommended_params::{is_tpu_filament_type, unsuitable_as_support_base};
+    let mut ranks = SupportFilamentRanks { own_filaments, base_penalty: Vec::new() };
+    // A pure TPU object keeps printing its support with TPU.
+    let avoid_tpu = ranks
+        .own_filaments
+        .iter()
+        .any(|&filament_id| (filament_id as usize) < types.len() && !is_tpu_filament_type(&types[filament_id as usize]));
+    ranks.base_penalty = vec![0; types.len()];
+    for filament_id in 0..types.len() {
+        // Scope: only a filament the object does not print is penalized here; a multi-material object keeps
+        // picking among its own filaments (and SupportMergePlan only drops TPU) as before.
+        let own = ranks.own_filaments.iter().any(|&f| f as usize == filament_id);
+        let unsuitable = !own
+            && ranks
+                .own_filaments
+                .iter()
+                .any(|&model| (model as usize) < types.len() && unsuitable_as_support_base(&types[filament_id], &types[model as usize]));
+        ranks.base_penalty[filament_id] = if unsuitable { 2 } else { (avoid_tpu && is_tpu_filament_type(&types[filament_id])) as i32 };
+    }
+    ranks
+}
+
+/// ToolOrdering.cpp:82-86 (pin 7aff212) `static bool filament_can_print_height(const PrintConfig &config,
+/// unsigned int filament_id, coordf_t height)`: the nozzle of a 0-based filament can extrude a support layer or
+/// slab of this height. `nozzle` is `nozzle_diameter_for_filament(config, filament_id + 1)`.
+pub fn filament_can_print_height(nozzle: f64, height: f64) -> bool {
+    nozzle <= EPSILON || crate::adaptive_layer_merge::adaptive_layer_height_range(nozzle).contains(height)
+}
+
+/// ToolOrdering.hpp:481-489 (pin 7aff212) `struct SupportFallbackRequest`
+///
+/// Automatic support layers that may need a filament of their object, resolved once all objects are collected.
+#[derive(Debug, Clone)]
+pub struct SupportFallbackRequest {
+    pub layer_idx: usize,
+    /// `const PrintObject *object`: what the request reads of it, its `support_filament_ranks`.
+    pub ranks: SupportFilamentRanks,
+    pub height: f64,
+    pub is_interface: bool,
+    /// 1-based fixed interface filament the base stays off, 0 if the interface is automatic.
+    pub fixed_interface: u32,
+}
+
 /// What ToolOrdering reads of one `SupportLayer` of an object.
 #[derive(Debug, Clone)]
 pub struct ToolOrderingSupportLayer {
@@ -6645,6 +6731,12 @@ pub struct ToolOrderingSupportLayer {
     pub planned_filament_id: i32,
     /// `support_layer->planned_interface_filament_id`
     pub planned_interface_filament_id: i32,
+    /// `support_layer->height`
+    pub height: f64,
+    /// `support_layer->base_slab_height`
+    pub base_slab_height: f64,
+    /// `support_layer->interface_slab_height`
+    pub interface_slab_height: f64,
 }
 
 /// What ToolOrdering reads of a `PrintObject` (its print is the `ToolOrderingPrint` the functions
@@ -6679,6 +6771,8 @@ pub struct ToolOrderingObject {
     pub line_width: f64,
     /// `object.has_brim()`
     pub has_brim: bool,
+    /// `object.object_extruders()`
+    pub object_extruders: Vec<u32>,
 }
 
 /// What collect_extruders writes into the PrintObject (`const_cast`, ToolOrdering.cpp:1108-1110).
@@ -6690,6 +6784,8 @@ pub struct ToolOrderingObjectOutputs {
     pub object_brim_filament: i32,
     /// `object_brim_print_z`
     pub object_brim_print_z: f64,
+    /// `support_filament_ranks` (ToolOrdering.cpp:1140, pin 7aff212)
+    pub support_filament_ranks: SupportFilamentRanks,
 }
 
 /// What the constructors and collect_extruders read of `Print` beyond `ToolOrderingPrint`.
@@ -7301,13 +7397,26 @@ impl ToolOrdering {
             adhesion_layer.extruders.extend_from_slice(&adhesion_extruders);
             sort_remove_duplicates_u32(&mut adhesion_layer.extruders);
         }
+        // Collect the support extruders.
+        // ToolOrdering.cpp:1140-1149 (pin 7aff212). Before that pin there are no ranks: every penalty is 0.
+        let ranks: SupportFilamentRanks = if crate::pin_7aff212!("TOOL_ORDERING") {
+            make_support_filament_ranks(&cfg_strings(print_config, "filament_type"), object.object_extruders.clone())
+        } else {
+            SupportFilamentRanks::default()
+        };
+        // 盘上有本对象该避开的耗材时，自动支撑才可能落到它上面，才需要登记补料。
+        let plate_filaments: Vec<u32> = print.extruders();
+        let plate_has_worse =
+            |interface_role: bool| plate_filaments.iter().any(|&filament_id| ranks.should_avoid(filament_id, interface_role));
+        let base_may_go_worse = object.support_filament == 0 && plate_has_worse(false);
+        let interface_may_go_worse = object.support_interface_filament == 0 && plate_has_worse(true);
         let outputs = ToolOrderingObjectOutputs {
             object_first_layer_wall_extruders: first_layer_extruders,
             object_brim_filament: brim_filament,
             object_brim_print_z: brim_print_z,
+            support_filament_ranks: ranks.clone(),
         };
 
-        // Collect the support extruders.
         let flush_volumes_matrix = cfg_floats(print_config, "flush_volumes_matrix");
         let nozzle_count = cfg_floats(print_config, "nozzle_diameter").len();
         for support_layer in &object.support_layers {
@@ -7379,13 +7488,18 @@ impl ToolOrdering {
                         }
                         let mut next_extruder = current_extruder;
                         let mut min_flush = f32::MAX;
+                        let mut min_penalty = i32::MAX;
                         for &extruder_id in extruders {
                             if get_at(&filament_soluble, extruder_id as usize) != 0 || extruder_id as i32 == current_extruder {
                                 continue;
                             }
                             let v = wipe_volumes[(extruder_interface - 1) as usize][extruder_id as usize];
-                            if v < min_flush {
+                            // ToolOrdering.cpp:1209-1218 (pin 7aff212)
+                            // Prefer the best support base rank (suitable, then not TPU), then the least flush.
+                            let penalty = ranks.penalty(extruder_id, false);
+                            if penalty < min_penalty || (penalty == min_penalty && v < min_flush) {
                                 next_extruder = extruder_id as i32;
+                                min_penalty = penalty;
                                 min_flush = v;
                             }
                         }
@@ -7401,11 +7515,37 @@ impl ToolOrdering {
                 if support_touches_bed && back > 0 {
                     self.bed_contact_filaments.push((support_layer.print_z, back));
                 }
+                // ToolOrdering.cpp:1226-1230 (pin 7aff212)
+                // 本对象在此层可能无出料，先登记；所有对象收集完后，若该层仍无可用耗材再补本对象耗材。
+                if back == 0 && base_may_go_worse {
+                    self.support_fallback_requests.push(SupportFallbackRequest {
+                        layer_idx,
+                        ranks: ranks.clone(),
+                        height: if support_layer.base_slab_height > EPSILON { support_layer.base_slab_height } else { support_layer.height },
+                        is_interface: false,
+                        fixed_interface: extruder_interface,
+                    });
+                }
             }
             if has_interface {
                 self.layer_tools[layer_idx].extruders.push(extruder_interface);
                 if interface_touches_bed && extruder_interface > 0 {
                     self.bed_contact_filaments.push((support_layer.print_z, extruder_interface));
+                }
+                // ToolOrdering.cpp:1236-1239 (pin 7aff212)
+                // 自动接触面同理：盘上有本对象应避开的 TPU 时，延后确认该层有可用的非 TPU 耗材。
+                if extruder_interface == 0 && interface_may_go_worse {
+                    self.support_fallback_requests.push(SupportFallbackRequest {
+                        layer_idx,
+                        ranks: ranks.clone(),
+                        height: if support_layer.interface_slab_height > EPSILON {
+                            support_layer.interface_slab_height
+                        } else {
+                            support_layer.height
+                        },
+                        is_interface: true,
+                        fixed_interface: 0,
+                    });
                 }
             }
             if has_support || has_interface {
@@ -7431,6 +7571,55 @@ impl ToolOrdering {
         }
 
         outputs
+    }
+
+    /// ToolOrdering.cpp:815-853 (pin 7aff212) `void ToolOrdering::add_support_fallback_filaments()`
+    ///
+    /// Resolves the requests of collect_extruders() once every object has added its filaments, so that a usable
+    /// filament of another object on the layer is seen regardless of object order and no idle filament is added.
+    pub fn add_support_fallback_filaments(&mut self, print: &dyn ToolOrderingPrintObjects) {
+        let config = print.config();
+        let filament_soluble = cfg_bools(config, "filament_soluble");
+        let filament_is_support = cfg_bools(config, "filament_is_support");
+        let can_print_height = |filament_id: u32, height: f64| {
+            filament_can_print_height(print.nozzle_diameter_for_filament(filament_id + 1) as f64, height)
+        };
+        let requests = std::mem::take(&mut self.support_fallback_requests);
+        for request in &requests {
+            let layer_tools = &mut self.layer_tools[request.layer_idx];
+            let ranks = &request.ranks;
+            // Same restrictions as support_layer_filaments() applies when it re-ranks a "don't care" pick.
+            let has_usable = layer_tools.extruders.iter().any(|&filament_1based| {
+                if filament_1based == 0 {
+                    return false;
+                }
+                let filament_id = filament_1based - 1;
+                get_at(&filament_soluble, filament_id as usize) == 0
+                    && get_at(&filament_is_support, filament_id as usize) == 0
+                    && filament_1based != request.fixed_interface
+                    && !ranks.should_avoid(filament_id, request.is_interface)
+                    && can_print_height(filament_id, request.height)
+            });
+            if has_usable {
+                continue;
+            }
+
+            // 取能打此层高、分数最低的本对象耗材；主体可退而用 TPU，接触面只接受非 TPU。
+            let mut best = u32::MAX;
+            let mut best_penalty = if request.is_interface { 1 } else { 2 };
+            for &filament_id in &ranks.own_filaments {
+                let penalty = ranks.penalty(filament_id, request.is_interface);
+                if penalty < best_penalty && can_print_height(filament_id, request.height) {
+                    best = filament_id;
+                    best_penalty = penalty;
+                }
+            }
+            // collect_extruders() 已对各层排序去重，这里补入后需再做一次。
+            if best != u32::MAX {
+                layer_tools.extruders.push(best + 1);
+                sort_remove_duplicates_u32(&mut layer_tools.extruders);
+            }
+        }
     }
 
     /// ToolOrdering.cpp:499-553 `ToolOrdering::ToolOrdering(const PrintObject &object, unsigned int
@@ -7463,6 +7652,8 @@ impl ToolOrdering {
 
         // Collect extruders reuqired to print the layers. Add dontcare extruders
         let outputs = to.collect_extruders(object, print, &[]);
+        // ToolOrdering.cpp:551 (pin 7aff212); without the ranks of that pin there are no requests.
+        to.add_support_fallback_filaments(print);
 
         // BBS
         // Reorder the extruders to minimize tool switches.
@@ -7556,6 +7747,8 @@ impl ToolOrdering {
         for object in print.objects() {
             outputs.push(to.collect_extruders(object, print, &per_layer_extruder_switches));
         }
+        // ToolOrdering.cpp:609 (pin 7aff212); without the ranks of that pin there are no requests.
+        to.add_support_fallback_filaments(print);
 
         // Reorder the extruders to minimize tool switches.
         let mut first_layer_tool_order: Vec<u32> = Vec::new();

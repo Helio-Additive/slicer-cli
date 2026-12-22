@@ -151,6 +151,9 @@ fn object_view(key: usize, live: &PrintObject, applied: &faithful::PrintObject, 
             // Set only where several nozzle diameters print one plate (SupportLayer, Layer.hpp).
             planned_filament_id: 0,
             planned_interface_filament_id: 0,
+            height: layer.height,
+            base_slab_height: 0.,
+            interface_slab_height: 0.,
         })
         .collect();
     ToolOrderingObject {
@@ -172,6 +175,7 @@ fn object_view(key: usize, live: &PrintObject, applied: &faithful::PrintObject, 
         flush_into_support: cfg_bool("flush_into_support"),
         line_width: cfg_float(config, "line_width"),
         has_brim: applied.has_brim(),
+        object_extruders: applied.object_extruders(print),
     }
 }
 
@@ -454,6 +458,7 @@ fn write_object_outputs(print: &mut faithful::Print, outputs: Vec<ToolOrderingOb
         object.object_first_layer_wall_extruders = output.object_first_layer_wall_extruders;
         object.object_brim_filament = output.object_brim_filament;
         object.object_brim_print_z = output.object_brim_print_z;
+        object.support_filament_ranks = output.support_filament_ranks;
     }
 }
 
@@ -615,6 +620,7 @@ fn object_settings(object: &faithful::PrintObject) -> WipingObject {
         support_filament: filament("support_filament"),
         support_interface_filament: filament("support_interface_filament"),
         support_interface_not_for_body: flag("support_interface_not_for_body"),
+        support_filament_ranks: object.support_filament_ranks.clone(),
         ..Default::default()
     }
 }
