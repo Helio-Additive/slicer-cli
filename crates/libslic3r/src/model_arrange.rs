@@ -486,6 +486,17 @@ pub fn filament_temp_type_lists(resources: Option<&std::path::Path>) -> [Vec<Str
     });
     parsed.unwrap_or_else(|| {
         let v = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        // Print.cpp 3132-3134 (7aff212): the fallback lists of that pin, which are those of its filament_info.json.
+        if crate::pin_7aff212!("PRINT") {
+            return [
+                v(&[
+                    "ABS", "ASA", "ASA-CF", "PC", "PA", "PA-CF", "PA-GF", "PA6-CF", "PET-CF", "PPS", "PPS-CF", "PPA-CF", "PPA-GF",
+                    "ABS-GF", "ASA-AERO",
+                ]),
+                v(&["PLA", "TPU", "TPU-AMS", "PLA-CF", "PLA-AERO", "PVA", "BVOH", "PCTG", "PETG", "PETG-CF"]),
+                v(&["HIPS", "PE", "PP", "EVA", "PE-CF", "PP-CF", "PP-GF", "PHA"]),
+            ];
+        }
         [
             v(&["ABS", "ASA", "PC", "PA", "PA-CF", "PA-GF", "PA6-CF", "PET-CF", "PPS", "PPS-CF", "PPA-GF", "PPA-CF", "ABS-Aero", "ABS-GF"]),
             v(&["PLA", "TPU", "PLA-CF", "PLA-AERO", "PVA", "BVOH"]),

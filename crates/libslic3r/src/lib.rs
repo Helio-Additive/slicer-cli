@@ -173,6 +173,10 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     "PIN_7AFF212_PRINT_OBJECT",
     // Interlocking/InterlockingGenerator.cpp 147: the rounding allowance of the thin areas is 0.005 mm, scaled.
     "PIN_7AFF212_INTERLOCKING",
+    // Print.cpp 1310-1312 (no dynamic filament map with several nozzle diameters), 1542-1561 (the warning about
+    // a prime tower with different nozzle diameters is gone), 1797-1799 (the 3D Effect Plate takes low temperature
+    // filaments only), 3132-3134 (the filament temperature types without filament_info.json).
+    "PIN_7AFF212_PRINT",
     // The front end of the pin (src/cli_model_load.cpp 131-209, src/cli_startup.cpp 393-417): a project another
     // app saved is geometry for the Bambu Studio engine, and the refusal says which app saved it.
     "PIN_7AFF212_CLI",

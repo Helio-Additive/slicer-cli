@@ -5485,7 +5485,14 @@ impl Print {
                 let bed_temp_opt = cfg_ints(full, &bed_temp_key);
                 for &extruder_id in &extruders {
                     let curr_bed_temp = get_at(&bed_temp_opt, extruder_id);
-                    if curr_bed_temp == 0 {
+                    // Print.cpp:1797-1799 (7aff212)
+                    let unsupported_effect_plate = crate::pin_7aff212!("PRINT")
+                        && curr_bed_type == BedType::Bt3DEffect as i32
+                        && crate::model_arrange::get_filament_temp_type(&get_at(
+                            &crate::gcode::wipe_tower::cfg_strings(full, "filament_type"),
+                            extruder_id,
+                        )) != FilamentTempType::LowTemp;
+                    if curr_bed_temp == 0 || unsupported_effect_plate {
                         let mut bed_type_name = String::new();
                         for (name, value) in bed_type_keys_map.iter() {
                             if *value == curr_bed_type {
@@ -7144,16 +7151,31 @@ impl Print {
         // Print.cpp:2620-2622
         // const static std::string HighTempFilamentStr = "high_temp_filament"; ... (unused as keys here)
         // Print.cpp:2642 : high_temp fallback set
-        const HIGH_TEMP_FILAMENT: &[&str] = &[
-            "ABS", "ASA", "PC", "PA", "PA-CF", "PA-GF", "PA6-CF", "PET-CF", "PPS", "PPS-CF",
-            "PPA-GF", "PPA-CF", "ABS-Aero", "ABS-GF",
-        ];
+        // Print.cpp:3132-3134 (7aff212): the three fallback sets of that pin.
+        let pin = crate::pin_7aff212!("PRINT");
+        #[allow(non_snake_case)]
+        let HIGH_TEMP_FILAMENT: &[&str] = if pin {
+            &[
+                "ABS", "ASA", "ASA-CF", "PC", "PA", "PA-CF", "PA-GF", "PA6-CF", "PET-CF", "PPS", "PPS-CF", "PPA-CF", "PPA-GF",
+                "ABS-GF", "ASA-AERO",
+            ]
+        } else {
+            &["ABS", "ASA", "PC", "PA", "PA-CF", "PA-GF", "PA6-CF", "PET-CF", "PPS", "PPS-CF", "PPA-GF", "PPA-CF", "ABS-Aero", "ABS-GF"]
+        };
         // Print.cpp:2643 : low_temp fallback set
-        const LOW_TEMP_FILAMENT: &[&str] =
-            &["PLA", "TPU", "PLA-CF", "PLA-AERO", "PVA", "BVOH"];
+        #[allow(non_snake_case)]
+        let LOW_TEMP_FILAMENT: &[&str] = if pin {
+            &["PLA", "TPU", "TPU-AMS", "PLA-CF", "PLA-AERO", "PVA", "BVOH", "PCTG", "PETG", "PETG-CF"]
+        } else {
+            &["PLA", "TPU", "PLA-CF", "PLA-AERO", "PVA", "BVOH"]
+        };
         // Print.cpp:2644 : high_low_compatible fallback set
-        const HIGH_LOW_COMPATIBLE_FILAMENT: &[&str] =
-            &["HIPS", "PETG", "PCTG", "PE", "PP", "EVA", "PE-CF", "PP-CF", "PP-GF", "PHA"];
+        #[allow(non_snake_case)]
+        let HIGH_LOW_COMPATIBLE_FILAMENT: &[&str] = if pin {
+            &["HIPS", "PE", "PP", "EVA", "PE-CF", "PP-CF", "PP-GF", "PHA"]
+        } else {
+            &["HIPS", "PETG", "PCTG", "PE", "PP", "EVA", "PE-CF", "PP-CF", "PP-GF", "PHA"]
+        };
 
         // Print.cpp:2648-2649
         if HIGH_LOW_COMPATIBLE_FILAMENT.contains(&filament_type) {
@@ -15094,6 +15116,14 @@ pub mod faithful {
 
         /// Print.cpp:1306-1317 `bool Print::is_dynamic_group_reorder() const`
         pub fn is_dynamic_group_reorder(&self) -> bool {
+            // Print.cpp:1310-1312 (7aff212): no dynamic map with several nozzle diameters, where a filament stays on
+            // the extruder its diameter group has and does not cross diameters layer by layer.
+            if crate::pin_7aff212!("PRINT")
+                && crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(self.full_print_config())
+            {
+                return false;
+            }
+
             if !cfg_bool(self.config(), "enable_filament_dynamic_map")
                 || cfg_enum(self.config(), "filament_map_mode") != FilamentMapMode::FmmAutoForFlush as i32
                 || cfg_floats(self.config(), "nozzle_diameter").len() <= 1
@@ -17550,9 +17580,11 @@ pub mod faithful {
             // Print.cpp:1536-1690
             if self.has_wipe_tower() && !self.m_objects.is_empty() {
                 // Different nozzle diameters are supported by the prime tower's per-filament extrusion planning.
+                // Print.cpp:1542-1561 of the pin before: 7aff212 has no such warning.
                 let nozzle_diameter = cfg_floats(&self.m_config, "nozzle_diameter");
                 let first_nozzle_diam = get_at(&nozzle_diameter, extruders[0] as usize);
-                for &extruder_idx in &extruders {
+                let no_warning: Vec<u32> = Vec::new();
+                for &extruder_idx in if crate::pin_7aff212!("PRINT") { &no_warning } else { &extruders } {
                     let nozzle_diam = get_at(&nozzle_diameter, extruder_idx as usize);
                     if nozzle_diam - EPSILON > first_nozzle_diam || nozzle_diam + EPSILON < first_nozzle_diam {
                         if let Some(w) = warnings.as_deref_mut() {
@@ -17783,7 +17815,14 @@ pub mod faithful {
                 let bed_temp_opt = cfg_ints(&self.m_config, &bed_temp_key);
                 for &extruder_id in &extruders {
                     let curr_bed_temp = get_at(&bed_temp_opt, extruder_id as usize);
-                    if curr_bed_temp == 0 {
+                    // Print.cpp:1797-1799 (7aff212)
+                    let unsupported_effect_plate = crate::pin_7aff212!("PRINT")
+                        && curr_bed_type == BedType::Bt3DEffect as i32
+                        && crate::model_arrange::get_filament_temp_type(&get_at(
+                            &cfg_strings(&self.m_config, "filament_type"),
+                            extruder_id as usize,
+                        )) != crate::print::FilamentTempType::LowTemp;
+                    if curr_bed_temp == 0 || unsupported_effect_plate {
                         let mut bed_type_name = String::new();
                         for (name, value) in bed_type_keys_map.iter() {
                             if *value == curr_bed_type {
