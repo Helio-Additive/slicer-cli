@@ -694,6 +694,16 @@ impl<'a> GCode<'a> {
                 acceleration = cpp_min(acceleration, desired_max_acc);
             }
             self.m_writer.set_acceleration((acceleration + 0.5).floor() as u32);
+
+            // GCode.cpp 7568-7572 (pin 7aff212). Below 10000 mm/s^2 these sparse infill patterns stay quiet enough.
+            if crate::pin_7aff212!("GCODE") && path.role == ExtrusionRole::InternalInfill && acceleration >= 10000.0 - EPSILON {
+                let pattern = self.m_config.int("sparse_infill_pattern");
+                use crate::print_config::enums::InfillPattern;
+                if pattern == InfillPattern::Ip3DHoneycomb as i32 || pattern == InfillPattern::IpHoneycomb as i32 || pattern == InfillPattern::IpGyroid as i32
+                {
+                    self.m_has_high_accel_noise_infill = true;
+                }
+            }
         }
 
         if self.m_config.float("default_jerk") > 0. && !self.is_bbl_printer() {
@@ -753,6 +763,28 @@ impl<'a> GCode<'a> {
             // cap speed with max_volumetric_speed anyway (even if user is not using autospeed)
             speed = cpp_min(speed, filament_max_volumetric_speed / mm3_per_mm_for_speed);
         }
+        // GCode.cpp 7754-7765 (pin 7aff212). Several nozzle diameters: a support layer lower than the least layer
+        // height of the nozzle that prints it is slowed down by its height over the nozzle's default layer height,
+        // to 10 mm/s at the least.
+        if crate::extrusion_entity::is_support(path.role)
+            && path.role != ExtrusionRole::SupportIroning
+            && (filament_id as usize) < self.m_multi_diameter_nozzles.len()
+        {
+            let nozzle = self.m_multi_diameter_nozzles[filament_id as usize];
+            if path.height < crate::adaptive_layer_merge::adaptive_layer_height_range(nozzle).min_height - EPSILON {
+                let base_speed = if path.role == ExtrusionRole::SupportMaterial {
+                    self.m_config.float_at("support_speed", nozzle_idx)
+                } else if path.role == ExtrusionRole::SupportMaterialInterface {
+                    self.m_config.float_at("support_interface_speed", nozzle_idx)
+                } else if self.m_config.bool_at("override_process_overhang_speed", filament_idx) {
+                    self.m_config.float_at("filament_bridge_speed", filament_idx)
+                } else {
+                    self.m_config.float_at("bridge_speed", nozzle_idx)
+                };
+                speed = cpp_min(speed, crate::libslic3r::cpp_max(10., base_speed * path.height / (0.5 * nozzle)));
+            }
+        }
+
         if do_slowdown_by_height {
             speed = cpp_min(speed, desired_max_speed);
         }

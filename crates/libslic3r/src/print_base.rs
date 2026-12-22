@@ -133,6 +133,8 @@ pub enum SlicingNotificationType {
     // PrintBase.hpp:67-68
     SlicingSupportIncomplete,
     SlicingSupportIncompleteOnBuildPlate,
+    // PrintBase.hpp 69 (pin 7aff212)
+    SlicingInfillHighAccelNoise,
 }
 
 // PrintBase.hpp:69 : typedef size_t TimeStamp;

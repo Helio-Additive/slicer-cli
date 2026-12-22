@@ -62,7 +62,13 @@ pub struct Exported {
     pub statistics_by_extruder_count: StatisticsByExtruderCount,
     /// The warning about empty layers (`PrintStateBase::SlicingEmptyGcodeLayers`).
     pub empty_layer_warning: Option<String>,
+    /// GCode.cpp 2199-2203 (pin 7aff212): the warning about sparse infill patterns that are noisy at high
+    /// acceleration (`PrintStateBase::SlicingInfillHighAccelNoise`), on a printer that handles hotends as extruders.
+    pub infill_high_accel_noise_warning: Option<String>,
 }
+
+/// GCode.cpp 2202 (pin 7aff212): the text of the warning `PrintStateBase::SlicingInfillHighAccelNoise`.
+const INFILL_HIGH_ACCEL_NOISE: &str = "When the infill pattern is 3D Honeycomb, Honeycomb, or Gyroid, the printer produces significant vibration and noise when printing at high acceleration. It is recommended to reduce the infill acceleration.";
 
 /// The filaments the print starts with (GCode.cpp:2776-2863).
 struct StartFilaments {
@@ -388,7 +394,9 @@ impl<'a> GCode<'a> {
             print_statistics: PrintStatistics::default(),
             statistics_by_extruder_count: StatisticsByExtruderCount::default(),
             empty_layer_warning: None,
+            infill_high_accel_noise_warning: None,
         };
+        self.m_has_high_accel_noise_infill = false;
         self._do_export(print, settings, tools, &object_info, &mut exported)?;
         self.check_placeholder_parser_failed()?;
 
@@ -419,6 +427,11 @@ impl<'a> GCode<'a> {
         exported.result.label_object_enabled = self.m_enable_label_object;
         exported.result.support_material_on_wipe_tower = print.support_material_on_wipe_tower();
         self.export_layer_filaments(&mut exported.result);
+        // GCode.cpp 2199-2203 (pin 7aff212). Printers that handle hotends as extruders vibrate and get noisy on these
+        // sparse infill patterns at high acceleration.
+        if self.m_has_high_accel_noise_infill && print.config().boolean("handle_hotend_as_extruder") {
+            exported.infill_high_accel_noise_warning = Some(INFILL_HIGH_ACCEL_NOISE.to_owned());
+        }
         Ok(exported)
     }
 
@@ -524,6 +537,14 @@ impl<'a> GCode<'a> {
         &mut self, print: &'a Print, settings: &crate::print_config::PrintConfig, tools: PlannedTools, object_info: &str,
         exported: &mut Exported,
     ) -> ExportResult<()> {
+        // GCode.cpp 2508-2511 (pin 7aff212): the nozzle diameter of every filament of a print with several nozzle
+        // diameters, for the slow thin support layers of `_extrude`.
+        self.m_multi_diameter_nozzles.clear();
+        if crate::pin_7aff212!("GCODE") && print.uses_multiple_nozzle_diameters() {
+            for filament in 0..print.config().floats("filament_diameter").len() {
+                self.m_multi_diameter_nozzles.push(super::nozzle_diameter_for_filament(print.config(), filament as u32 + 1) as f64);
+            }
+        }
         let (offset_x, offset_y) = self.m_writer.get_xy_offset();
         self.m_timelapse_pos_picker.init(print, &Point::new(offset_x as crate::Coord, offset_y as crate::Coord));
         // init as filament map

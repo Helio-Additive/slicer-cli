@@ -1693,6 +1693,9 @@ pub fn to_bambu_bed_type(ty: BedType) -> BambuBedType {
         bambu_bed_type = BambuBedType::TexturedPeiPlate;
     } else if ty == BedType::SuperTack {
         bambu_bed_type = BambuBedType::SuperTackPlate;
+    } else if ty == BedType::Effect3D {
+        // GCode.cpp 2497-2498 (pin 7aff212): `bt3DEffect` gives `bbt3DEffectPlate`.
+        bambu_bed_type = BambuBedType::Effect3DPlate;
     }
     // GCode.cpp:2050
     bambu_bed_type
@@ -1786,6 +1789,8 @@ pub enum BedType {
     Pei,
     Pte,
     SuperTack,
+    /// `bt3DEffect` (PrintConfig.hpp 310, pin 7aff212).
+    Effect3D,
 }
 
 /// `BambuBedType` (GCode/GCodeProcessor or BBS plate types).
@@ -1797,6 +1802,8 @@ pub enum BambuBedType {
     HighTemperaturePlate,
     TexturedPeiPlate,
     SuperTackPlate,
+    /// `bbt3DEffectPlate = 6` (GCode.cpp 2481, pin 7aff212).
+    Effect3DPlate,
 }
 
 // ---------------------------------------------------------------------------
@@ -1920,6 +1927,9 @@ mod tests {
             to_bambu_bed_type(BedType::SuperTack),
             BambuBedType::SuperTackPlate
         );
+        // GCode.cpp 2481, 2497-2498 (pin 7aff212).
+        assert_eq!(to_bambu_bed_type(BedType::Effect3D), BambuBedType::Effect3DPlate);
+        assert_eq!(BambuBedType::Effect3DPlate as i32, 6);
     }
 
     #[test]
@@ -16803,6 +16813,13 @@ pub mod gcode_class {
         /// GCode.hpp 638-639 (pin 7aff212): filaments that have completed their first-layer nozzle temperature
         /// transition. Read only with the gate `PIN_7AFF212_GCODE`.
         pub m_nozzle_temp_transition_done: std::collections::BTreeSet<u32>,
+        /// GCode.hpp 642-643 (pin 7aff212): some sparse infill was emitted with a noisy pattern at or above the
+        /// high-acceleration noise threshold. Set only with the gate `PIN_7AFF212_GCODE`.
+        pub m_has_high_accel_noise_infill: bool,
+        /// GCode.hpp 682-683 (pin 7aff212): the nozzle diameter of every filament when the print has several nozzle
+        /// diameters, computed before the export; empty otherwise, and thin support layers are not slowed down. Filled
+        /// only with the gate `PIN_7AFF212_GCODE`.
+        pub m_multi_diameter_nozzles: Vec<f64>,
         //BBS
         pub m_enable_label_object: bool,
         pub m_label_objects_ids: Vec<usize>,
@@ -16920,6 +16937,8 @@ pub mod gcode_class {
                 m_second_layer_things_done: false,
                 m_bed_temp_transition_done: false,
                 m_nozzle_temp_transition_done: std::collections::BTreeSet::new(),
+                m_has_high_accel_noise_infill: false,
+                m_multi_diameter_nozzles: Vec::new(),
                 m_enable_label_object: false,
                 m_label_objects_ids: Vec::new(),
                 m_remaining_objects_bitmap: 0,
