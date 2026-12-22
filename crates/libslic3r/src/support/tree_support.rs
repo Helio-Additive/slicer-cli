@@ -7460,7 +7460,47 @@ impl<'a> TreeSupport<'a> {
             }
         }
 
-        if self.m_object.support_layer_count() > self.m_raft_layers {
+        let pin_tree_support = crate::pin_7aff212!("TREE_SUPPORT");
+        let mut first_non_raft_base: ExPolygons = Vec::new();
+        if pin_tree_support {
+            // TreeSupport.cpp:3303-3333 (pin 7aff212)
+            // Overhangs no branch could grow under rest on the raft, see generate_contact_points().
+            raft_areas.extend(self.m_raft_only_overhangs.iter().cloned());
+            if self.m_raft_layers > 0 && self.m_object.support_layer_count() > self.m_raft_layers {
+                // 多口径折叠后，落在 raft 上的厚层可能不是 raft 上第一层，需按段底高度收集；
+                // 层底比 raft 顶高出最大段高后不可能再落在 raft 上，提前退出。单口径只取第一层。
+                let mut max_slab_height: CoordF = 0.;
+                if self.m_support_merge_plan.enabled && !self.m_fold_slab_of_layer.is_empty() {
+                    for slab in &self.m_support_merge_plan.slabs {
+                        max_slab_height = max_slab_height.max(slab.height as CoordF);
+                    }
+                }
+                let raft_top_z: CoordF = self.m_object.m_support_layers[self.m_raft_layers - 1].layer.print_z;
+                for layer_id in self.m_raft_layers..self.m_object.support_layer_count() {
+                    let ts_layer = &self.m_object.m_support_layers[layer_id];
+                    let first_layer = layer_id == self.m_raft_layers;
+                    if !first_layer && ts_layer.layer.print_z - max_slab_height > raft_top_z + EPSILON {
+                        break;
+                    }
+                    let base_height: CoordF =
+                        if ts_layer.base_slab_height > EPSILON { ts_layer.base_slab_height } else { ts_layer.layer.height };
+                    let interface_height: CoordF =
+                        if ts_layer.interface_slab_height > EPSILON { ts_layer.interface_slab_height } else { ts_layer.layer.height };
+                    if first_layer || ts_layer.layer.print_z - interface_height <= raft_top_z + EPSILON {
+                        raft_areas.extend(ts_layer.floor_areas.iter().cloned());
+                        raft_areas.extend(ts_layer.roof_areas.iter().cloned());
+                    }
+                    if first_layer || ts_layer.layer.print_z - base_height <= raft_top_z + EPSILON {
+                        raft_areas.extend(ts_layer.base_areas.iter().cloned());
+                        for area_group in &ts_layer.area_groups {
+                            if area_group.type_ == SupportLayerAreaType::BaseType {
+                                first_non_raft_base.push(ts_layer.area_group_area(area_group).clone());
+                            }
+                        }
+                    }
+                }
+            }
+        } else if self.m_object.support_layer_count() > self.m_raft_layers {
             let ts_layer = &self.m_object.m_support_layers[self.m_raft_layers];
             for expoly in &ts_layer.floor_areas {
                 raft_areas.push(expoly.clone());
@@ -7474,6 +7514,11 @@ impl<'a> TreeSupport<'a> {
         }
 
         raft_areas = cx::offset_ex(&raft_areas, scale_(3.) as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT);
+
+        // TreeSupport.cpp:3338-3342 (pin 7aff212) `raft_flow`: an automatic raft of a multi-diameter print
+        // (`m_slicing_params.raft_filament_id > 0`) takes the flows of SupportParameters.hpp 128-137. FIDELITY-NOTE:
+        // the slicing parameters of the port carry no raft filament yet (Slicing.cpp 181-209), so every raft keeps
+        // `Flow(support_extrusion_width, height, nozzle_diameter)`, which is what a raft that is not automatic gets.
 
         let mut layer_nr: usize = 0;
         while layer_nr < self.m_slicing_params.base_raft_layers {
@@ -7519,11 +7564,13 @@ impl<'a> TreeSupport<'a> {
         }
 
         // subtract the non-raft support bases, otherwise we'll get support base on top of raft interfaces which is not stable
-        let mut first_non_raft_base: ExPolygons = Vec::new();
-        if let Some(first_non_raft_layer) = self.m_object.m_support_layers.get(self.m_raft_layers) {
-            for area_group in &first_non_raft_layer.area_groups {
-                if area_group.type_ == SupportLayerAreaType::BaseType {
-                    first_non_raft_base.push(first_non_raft_layer.area_group_area(area_group).clone());
+        // (TreeSupport.cpp:3305-3333 of the pin 7aff212 collects them with the raft's areas, above.)
+        if !pin_tree_support {
+            if let Some(first_non_raft_layer) = self.m_object.m_support_layers.get(self.m_raft_layers) {
+                for area_group in &first_non_raft_layer.area_groups {
+                    if area_group.type_ == SupportLayerAreaType::BaseType {
+                        first_non_raft_base.push(first_non_raft_layer.area_group_area(area_group).clone());
+                    }
                 }
             }
         }
@@ -7586,12 +7633,16 @@ impl<'a> TreeSupport<'a> {
             filler_raft.fill_mut().spacing = support_flow.spacing();
             let mut entities = std::mem::take(&mut self.m_object.m_support_layers[layer_nr].support_fills.entities);
             let mut res: FlowResult<()> = Ok(());
+            // TreeSupport.cpp:3409 (pin 7aff212) `const size_t raft_gap_wall_count = wall_count == 0 ? 0 : 1;`. The
+            // pin before handed `std::min(1, wall_count)` to a size_t, so an automatic wall count (-1) drew loops
+            // until the area was full.
+            let raft_gap_wall_count: usize =
+                if pin_tree_support { if wall_count == 0 { 0 } else { 1 } } else { 1.min(wall_count) as usize };
             for poly in &first_non_raft_base {
-                // `std::min(1, wall_count)` handed to a size_t
                 res = make_perimeter_and_infill(
                     &mut entities,
                     poly,
-                    1.min(wall_count) as usize,
+                    raft_gap_wall_count,
                     &support_flow,
                     ExtrusionRole::SupportMaterial,
                     filler_raft.as_mut(),
