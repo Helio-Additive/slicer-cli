@@ -463,7 +463,11 @@ impl<'a> InterlockingGenerator<'a> {
         let number_of_beams_detect: Coord = self.boundary_avoidance;
         let number_of_beams_expand: Coord = self.boundary_avoidance - 1;
         // C++: constexpr coord_t rounding_errors = 5;
-        const ROUNDING_ERRORS: Coord = 5;
+        // InterlockingGenerator.cpp:147 (7aff212): `constexpr coord_t rounding_errors = scaled<coord_t>(0.005);`
+        // (Point.hpp:535-540: `coord_t(v / double(SCALING_FACTOR))`).
+        #[allow(non_snake_case)]
+        let ROUNDING_ERRORS: Coord =
+            if crate::pin_7aff212!("INTERLOCKING") { (0.005 / crate::libslic3r::scaling_factor()) as i32 as Coord } else { 5 };
 
         // InterlockingGenerator.cpp:142-144
         let max_beam_width: Coord = self.beam_width;

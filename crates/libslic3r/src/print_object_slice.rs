@@ -2295,6 +2295,31 @@ pub fn apply_fuzzy_skin_segmentation(
 /// PrintObjectSlice.cpp:2086-2098 `static bool should_skip_filament_shrink(const PrintObject &object)`: MMU
 /// cannot apply filament shrinkage compensation.
 pub fn should_skip_filament_shrink(print: &Print, object: &PrintObject) -> bool {
+    // PrintObjectSlice.cpp:2086-2110 (7aff212): a painted object is scaled as a whole, so it can be compensated only
+    // when the filaments it uses all shrink alike; shrinkages that differ would tear the colour borders apart, and
+    // only then is the object skipped.
+    if crate::pin_7aff212!("PRINT_OBJECT") {
+        if !object.is_mm_painted(print) {
+            return false;
+        }
+
+        let filament_shrink = cfg_floats(print.config(), "filament_shrink");
+        // A shrinkage of 0 (or a missing one) means no compensation: compared as 100%.
+        let effective_shrink_percent = |extruder: u32| -> f64 {
+            if extruder as usize >= filament_shrink.len() || filament_shrink[extruder as usize] == 0. {
+                return 100.;
+            }
+            filament_shrink[extruder as usize]
+        };
+
+        let used_filaments = object.object_extruders(print);
+        if used_filaments.is_empty() {
+            return false;
+        }
+
+        let first_shrink_percent = effective_shrink_percent(used_filaments[0]);
+        return used_filaments[1..].iter().any(|&extruder| effective_shrink_percent(extruder) != first_shrink_percent);
+    }
     if cfg_floats(print.config(), "filament_diameter").len() <= 1 || !object.is_mm_painted(print) {
         return false;
     }

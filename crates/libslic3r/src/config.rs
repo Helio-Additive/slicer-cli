@@ -5736,16 +5736,16 @@ const S_AUX_FAN_STANDARD_TO_OPTIONAL_KEYS: [(&str, &str); 4] = [
 ];
 
 /// Preset.hpp:38-57 `BBL_JSON_KEY_*`, the ones Config.cpp reads and writes.
-const BBL_JSON_KEY_VERSION: &str = "version";
+pub(crate) const BBL_JSON_KEY_VERSION: &str = "version";
 const BBL_JSON_KEY_IS_CUSTOM: &str = "is_custom_defined";
 const BBL_JSON_KEY_URL: &str = "url";
-const BBL_JSON_KEY_NAME: &str = "name";
+pub(crate) const BBL_JSON_KEY_NAME: &str = "name";
 const BBL_JSON_KEY_DESCRIPTION: &str = "description";
 const BBL_JSON_KEY_TYPE: &str = "type";
 const BBL_JSON_KEY_FROM: &str = "from";
 const BBL_JSON_KEY_SETTING_ID: &str = "setting_id";
 const BBL_JSON_KEY_FILAMENT_ID: &str = "filament_id";
-const BBL_JSON_KEY_INHERITS: &str = "inherits";
+pub(crate) const BBL_JSON_KEY_INHERITS: &str = "inherits";
 const BBL_JSON_KEY_INCLUDES: &str = "include";
 const BBL_JSON_KEY_INSTANTIATION: &str = "instantiation";
 
@@ -7016,6 +7016,13 @@ pub trait ConfigBase: ConfigOptionResolver {
     fn handle_legacy_composite(&mut self) -> CfgResult<()> {
         Ok(())
     }
+    /// Config.hpp:2548-2550 (Bambu Studio 7aff212)
+    /// `virtual void handle_legacy_composite(const std::map<std::string, std::string> &key_values)`: fix legacy values
+    /// that depend on several keys or on file metadata (version, name, inherits). Called once at the end of
+    /// `load_from_json()` and `load_string_map()`.
+    fn handle_legacy_composite_key_values(&mut self, _key_values: &std::collections::BTreeMap<String, String>) -> CfgResult<()> {
+        Ok(())
+    }
 
     // Non-virtual methods:
 
@@ -7527,6 +7534,8 @@ pub trait ConfigBase: ConfigOptionResolver {
                 dst.set(&*src)?;
             }
         }
+        // Config.cpp:855 (7aff212) `this->handle_legacy_composite(key_values);`
+        self.handle_legacy_composite_key_values(key_values)?;
         Ok(substitutions_ctxt.substitutions)
     }
 
@@ -7906,6 +7915,8 @@ pub trait ConfigBase: ConfigOptionResolver {
             }
             // Do legacy conversion on a completely loaded dictionary.
             self.handle_legacy_composite().map_err(Thrown::Config)?;
+            // Config.cpp:1227 (Bambu Studio 7aff212) `this->handle_legacy_composite(key_values);`
+            self.handle_legacy_composite_key_values(key_values).map_err(Thrown::Config)?;
             Ok(0)
         };
         match body() {

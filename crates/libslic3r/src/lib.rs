@@ -165,6 +165,14 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     // GCode/ToolOrderUtils.cpp 1724-1732: the nozzles of an extruder are walked in ascending order within a layer,
     // with only the nozzle used last on the layer before moved to the front.
     "PIN_7AFF212_TOOL_ORDER_UTILS",
+    // Fill/FillBase.cpp 464-470: two infill ends on the same contour point are joined directly instead of by a walk
+    // around the whole contour.
+    "PIN_7AFF212_FILL",
+    // PrintObjectSlice.cpp 2086-2110: a painted object is compensated for filament shrinkage when all the filaments
+    // it uses shrink alike, and skipped only when they differ.
+    "PIN_7AFF212_PRINT_OBJECT",
+    // Interlocking/InterlockingGenerator.cpp 147: the rounding allowance of the thin areas is 0.005 mm, scaled.
+    "PIN_7AFF212_INTERLOCKING",
     // The front end of the pin (src/cli_model_load.cpp 131-209, src/cli_startup.cpp 393-417): a project another
     // app saved is geometry for the Bambu Studio engine, and the refusal says which app saved it.
     "PIN_7AFF212_CLI",

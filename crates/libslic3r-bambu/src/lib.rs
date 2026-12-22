@@ -187,6 +187,18 @@ impl Engine for BambuStudio {
         Ok(())
     }
 
+    /// PrintConfig.hpp:740-741 (7aff212): `{ this->normalize_legacy_print_extruder_id(key_values); }`
+    fn handle_legacy_composite_key_values(
+        &self,
+        config: &mut DynamicPrintConfig,
+        key_values: &std::collections::BTreeMap<String, String>,
+    ) -> CfgResult<()> {
+        if ::libslic3r::pin_7aff212_gate("PIN_7AFF212_CONFIG") {
+            config.normalize_legacy_print_extruder_id(key_values)?;
+        }
+        Ok(())
+    }
+
     fn load_from_json_array(&self, optdef: Option<&ConfigOptionDef>, values: &[::libslic3r::config::JsonValue]) -> ::libslic3r::config::JsonArray {
         ::libslic3r::config::load_from_json_array(optdef, values)
     }

@@ -1093,8 +1093,8 @@ fn dump_sorted(o: &mut Out, print: &GroupPrint, to: &ToolOrdering, orig: &ToolOr
             let gr = &to.nozzle_group_result;
             if !gr.is_support_dynamic_nozzle_map() {
                 o.s("M");
-                o.list(&libslic3r::filament_group_utils::update_used_filament_values(&ints_of(orig, "filament_map"), &gr.get_extruder_map(false, -1), &used));
-                o.list(&libslic3r::filament_group_utils::update_used_filament_values(&ints_of(orig, "filament_volume_map"), &gr.get_volume_map(-1), &used));
+                o.list(&libslic3r::filament_group_utils::update_used_filament_values(&ints_of(orig, "filament_map"), &gr.get_extruder_map(false, -1), &used).unwrap());
+                o.list(&libslic3r::filament_group_utils::update_used_filament_values(&ints_of(orig, "filament_volume_map"), &gr.get_volume_map(-1), &used).unwrap());
                 let keep = orig.opt_bool("handle_hotend_as_extruder")
                     && orig.option("filament_map_mode").and_then(|x| x.get_int().ok()).expect("filament_map_mode") == FilamentMapMode::FmmNozzleManual as i32;
                 o.list(&if keep { ints_of(orig, "filament_nozzle_map") } else { gr.get_nozzle_map(-1) });

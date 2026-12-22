@@ -337,8 +337,10 @@ impl std::error::Error for FilamentGroupException {}
 pub fn calc_max_group_size(ams_counts: &[BTreeMap<i32, i32>], ignore_ext_filament: bool) -> Vec<i32> {
     // FilamentGroupUtils.cpp:74
     let mut group_size: Vec<i32> = vec![0; 2];
-    // FilamentGroupUtils.cpp:75-81
-    for idx in 0..ams_counts.len() {
+    // FilamentGroupUtils.cpp:75-81; at 7aff212 (76) `idx < std::min(ams_counts.size(), group_size.size())`.
+    let idx_end =
+        if crate::pin_7aff212!("FILAMENT_GROUP") { ams_counts.len().min(group_size.len()) } else { ams_counts.len() };
+    for idx in 0..idx_end {
         let ams_count = &ams_counts[idx];
         for (key, value) in ams_count.iter() {
             group_size[idx] += key * value;
@@ -395,8 +397,13 @@ fn build_full_machine_filaments(
 
     // FilamentGroupUtils.cpp:106
     let mut machine_filaments: Vec<Vec<MachineFilamentInfo>> = vec![Vec::new(); 2];
-    // FilamentGroupUtils.cpp:107-142
-    for idx in 0..filament_configs.len() {
+    // FilamentGroupUtils.cpp:107-142; at 7aff212 (107) `idx < std::min(filament_configs.size(), machine_filaments.size())`.
+    let idx_end = if crate::pin_7aff212!("FILAMENT_GROUP") {
+        filament_configs.len().min(machine_filaments.len())
+    } else {
+        filament_configs.len()
+    };
+    for idx in 0..idx_end {
         let arr = &filament_configs[idx];
         for item in arr {
             let mut temp = MachineFilamentInfo::default();
@@ -719,12 +726,32 @@ pub fn build_extruder_nozzle_list(nozzle_list: &[NozzleInfo]) -> BTreeMap<i32, V
 }
 
 /// FilamentGroupUtils.cpp:336-342 `std::vector<int> update_used_filament_values(const std::vector<int>& old_values, const std::vector<int>& new_values, const std::vector<unsigned int>& used_filaments)`
-pub fn update_used_filament_values(old_values: &[i32], new_values: &[i32], used_filaments: &[u32]) -> Vec<i32> {
+///
+/// The `Err` is the `Slic3r::RuntimeError` of lines 340-347 at 7aff212.
+pub fn update_used_filament_values(
+    old_values: &[i32],
+    new_values: &[i32],
+    used_filaments: &[u32],
+) -> Result<Vec<i32>, crate::exception::RuntimeError> {
     let mut res: Vec<i32> = old_values.to_vec();
     for i in 0..used_filaments.len() {
+        // FilamentGroupUtils.cpp:340-347 (7aff212): a grouping result the solver could not fill carries empty or
+        // short maps; `throw Slic3r::RuntimeError("grouping result does not cover filament ...")`. The pin before
+        // read past the end of the vector there, which is the panic of the indexing below.
+        if crate::pin_7aff212!("FILAMENT_GROUP")
+            && (used_filaments[i] as usize >= res.len() || used_filaments[i] as usize >= new_values.len())
+        {
+            return Err(crate::exception::RuntimeError::new(format!(
+                "grouping result does not cover filament {} (old={} new={} used={})",
+                used_filaments[i],
+                old_values.len(),
+                new_values.len(),
+                used_filaments.len()
+            )));
+        }
         res[used_filaments[i] as usize] = new_values[used_filaments[i] as usize];
     }
-    res
+    Ok(res)
 }
 
 // libslic3r.h:204
@@ -821,7 +848,7 @@ mod tests {
         let old = vec![0, 0, 0, 0];
         let new = vec![5, 6, 7, 8];
         let used = vec![1u32, 3];
-        assert_eq!(update_used_filament_values(&old, &new, &used), vec![0, 6, 0, 8]);
+        assert_eq!(update_used_filament_values(&old, &new, &used).unwrap(), vec![0, 6, 0, 8]);
     }
 
     #[test]

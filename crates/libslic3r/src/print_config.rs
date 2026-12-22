@@ -18023,6 +18023,11 @@ pub mod config_def {
         fn handle_legacy_composite(&mut self) -> CfgResult<()> {
             crate::engine::engine().handle_legacy_composite(self)
         }
+        /// PrintConfig.hpp:740-741 (Bambu Studio 7aff212)
+        /// `void handle_legacy_composite(const std::map<std::string, std::string> &key_values) override`
+        fn handle_legacy_composite_key_values(&mut self, key_values: &std::collections::BTreeMap<String, String>) -> CfgResult<()> {
+            crate::engine::engine().handle_legacy_composite_key_values(self, key_values)
+        }
     }
 
     impl DynamicPrintConfig {
@@ -20275,6 +20280,84 @@ pub mod config_def {
             filament_overrides.set_key_value(opt_key, opt_copy);
         }
         Ok(())
+    }
+
+    /// PrintConfig.cpp:10854-10869 (7aff212) `static bool refers_to_legacy_print_extruder_id_printer(const std::string &name)`:
+    /// match "@BBL H3C" / "Bambu Lab H3C" as a whole model name, so that e.g. "H3CP" is not matched.
+    fn refers_to_legacy_print_extruder_id_printer(name: &str) -> bool {
+        const PREFIXES: [&str; 2] = ["@BBL ", "Bambu Lab "];
+        const MODELS: [&str; 2] = ["H3C", "P3C"];
+        let name = name.as_bytes();
+        for prefix in PREFIXES {
+            for model in MODELS {
+                let token = format!("{prefix}{model}");
+                let token = token.as_bytes();
+                // for (size_t pos = name.find(token); pos != std::string::npos; pos = name.find(token, pos + 1))
+                let mut from = 0usize;
+                while from + token.len() <= name.len() {
+                    let Some(found) = name[from..].windows(token.len()).position(|w| w == token) else { break };
+                    let pos = from + found;
+                    let end = pos + token.len();
+                    if end == name.len() || name[end] == b' ' || name[end] == b'(' {
+                        return true;
+                    }
+                    from = pos + 1;
+                }
+            }
+        }
+        false
+    }
+
+    impl DynamicPrintConfig {
+        /// PrintConfig.cpp:10871-10911 (7aff212)
+        /// `bool DynamicPrintConfig::normalize_legacy_print_extruder_id(const std::map<std::string, std::string> &key_values)`
+        ///
+        /// Some H3C / P3C single-extruder process presets were shipped with print_extruder_id = 2 (valid ids start
+        /// from 1). Shift the ids so the smallest one becomes 1, only for presets older than 02.09.00.76 or
+        /// project_settings saved by Studio older than 02.09.01.73. Returns true if modified.
+        /// The warning line of the C++ log is not written.
+        pub fn normalize_legacy_print_extruder_id(&mut self, key_values: &std::collections::BTreeMap<String, String>) -> CfgResult<bool> {
+            use crate::config::{BBL_JSON_KEY_INHERITS, BBL_JSON_KEY_NAME, BBL_JSON_KEY_VERSION};
+            let min_id = match opt_values::<i32>(self, "print_extruder_id", ConfigOptionType::CoInts) {
+                Some(values) if !values.is_empty() => *values.iter().min().unwrap(),
+                _ => return Ok(false),
+            };
+            if min_id <= 1 {
+                return Ok(false);
+            }
+
+            let Some(version_text) = key_values.get(BBL_JSON_KEY_VERSION) else { return Ok(false) };
+            let Some(version) = crate::semver::Semver::parse(version_text) else { return Ok(false) };
+            let is_project_settings = key_values.get(BBL_JSON_KEY_NAME).map(|name| name == "project_settings").unwrap_or(false);
+            if version >= crate::semver::Semver::from_str_or_panic(if is_project_settings { "02.09.01.73" } else { "02.09.00.76" }) {
+                return Ok(false);
+            }
+
+            let mut names: Vec<String> = Vec::new();
+            for key in [BBL_JSON_KEY_NAME, BBL_JSON_KEY_INHERITS] {
+                if let Some(value) = key_values.get(key) {
+                    names.push(value.clone());
+                }
+            }
+            for key in ["inherits", "print_settings_id", "printer_settings_id", "printer_model"] {
+                if let Some(value) = opt_value::<String>(self, key, ConfigOptionType::CoString) {
+                    names.push(value.clone());
+                }
+            }
+            if let Some(printers) = opt_values::<String>(self, "compatible_printers", ConfigOptionType::CoStrings) {
+                names.extend(printers.iter().cloned());
+            }
+            if !names.iter().any(|name| refers_to_legacy_print_extruder_id_printer(name)) {
+                return Ok(false);
+            }
+
+            if let Some(values) = typed_values_mut::<i32>(self, "print_extruder_id", ConfigOptionType::CoInts)? {
+                for id in values.iter_mut() {
+                    *id -= min_id - 1;
+                }
+            }
+            Ok(true)
+        }
     }
 
     /// The variant lists of PrintConfig.cpp:10329-10342 / 10406-10419: the extruder ids and

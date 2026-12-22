@@ -165,6 +165,15 @@ pub trait Engine: Send + Sync {
     /// that take more than one of them, made once the whole configuration is loaded.
     fn handle_legacy_composite(&self, config: &mut DynamicPrintConfig) -> CfgResult<()>;
 
+    /// `DynamicPrintConfig::handle_legacy_composite(const std::map<std::string, std::string> &key_values)` (PrintConfig.hpp
+    /// of Bambu Studio from `7aff212` on): the conversions of old settings that need the keys of the file (version, name,
+    /// inherits), made at the end of `ConfigBase::load_from_json()` and `load_string_map()`. An engine whose Config.cpp
+    /// makes no such call keeps this answer.
+    fn handle_legacy_composite_key_values(&self, config: &mut DynamicPrintConfig, key_values: &BTreeMap<String, String>) -> CfgResult<()> {
+        let _ = (config, key_values);
+        Ok(())
+    }
+
     /// `ConfigBase::load_from_json` (Config.cpp): what becomes of the array `values` of the option `optdef`.
     fn load_from_json_array(&self, optdef: Option<&ConfigOptionDef>, values: &[crate::config::JsonValue]) -> crate::config::JsonArray;
 
@@ -952,6 +961,16 @@ mod bambu_pin {
             crate::print_config::config_def::handle_legacy(opt_key, value)
         }
         fn handle_legacy_composite(&self, _config: &mut super::DynamicPrintConfig) -> super::CfgResult<()> {
+            Ok(())
+        }
+        fn handle_legacy_composite_key_values(
+            &self,
+            config: &mut super::DynamicPrintConfig,
+            key_values: &std::collections::BTreeMap<String, String>,
+        ) -> super::CfgResult<()> {
+            if crate::pin_7aff212_gate("PIN_7AFF212_CONFIG") {
+                config.normalize_legacy_print_extruder_id(key_values)?;
+            }
             Ok(())
         }
         fn normalize_fdm(&self, this: &mut super::DynamicPrintConfig) -> super::CfgResult<()> {

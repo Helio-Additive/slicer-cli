@@ -6339,12 +6339,14 @@ impl ToolOrdering {
                         &cfg_ints(print_config, "filament_map"),
                         &grouping_result.get_extruder_map(false, -1),
                         &layer_data.used_filaments,
-                    ),
+                    )
+                .map_err(crate::filament_group::FilamentGroupError::Runtime)?,
                     crate::filament_group_utils::update_used_filament_values(
                         &cfg_ints(print_config, "filament_volume_map"),
                         &grouping_result.get_volume_map(-1),
                         &layer_data.used_filaments,
-                    ),
+                    )
+                .map_err(crate::filament_group::FilamentGroupError::Runtime)?,
                     if keep_user_nozzle_map { cfg_ints(print_config, "filament_nozzle_map") } else { grouping_result.get_nozzle_map(-1) },
                 );
             } else {
@@ -8367,12 +8369,14 @@ pub fn try_reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
                     &cfg_ints(config, "filament_map"),
                     &grouping_result.get_extruder_map(false, -1),
                     &used_filaments,
-                ),
+                )
+                .map_err(crate::filament_group::FilamentGroupError::Runtime)?,
                 crate::filament_group_utils::update_used_filament_values(
                     &cfg_ints(config, "filament_volume_map"),
                     &grouping_result.get_volume_map(-1),
                     &used_filaments,
-                ),
+                )
+                .map_err(crate::filament_group::FilamentGroupError::Runtime)?,
                 if keep_user_nozzle_map { cfg_ints(config, "filament_nozzle_map") } else { grouping_result.get_nozzle_map(-1) },
             );
         }
@@ -8468,12 +8472,14 @@ pub fn by_object_grouping_with_maps(
                 &cfg_ints(config, "filament_map"),
                 &grouping_result.get_extruder_map(false, -1),
                 &grouped_used,
-            ),
+            )
+                .map_err(crate::filament_group::FilamentGroupError::Runtime)?,
             crate::filament_group_utils::update_used_filament_values(
                 &cfg_ints(config, "filament_volume_map"),
                 &grouping_result.get_volume_map(-1),
                 &grouped_used,
-            ),
+            )
+                .map_err(crate::filament_group::FilamentGroupError::Runtime)?,
             if keep_user_nozzle_map { cfg_ints(config, "filament_nozzle_map") } else { grouping_result.get_nozzle_map(-1) },
         );
     }

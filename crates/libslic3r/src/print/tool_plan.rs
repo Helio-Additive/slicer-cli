@@ -444,8 +444,11 @@ fn by_object(
         let config = print.config();
         let keep_user_nozzle_map = config.opt_bool("handle_hotend_as_extruder") && map_mode == FilamentMapMode::FmmNozzleManual;
         let used = group_result.get_used_filaments();
-        let f_maps = update_used_filament_values(&cfg_ints(config, "filament_map"), &group_result.get_extruder_map(false, -1), &used);
-        let f_volume_maps = update_used_filament_values(&cfg_ints(config, "filament_volume_map"), &group_result.get_volume_map(-1), &used);
+        let f_maps = update_used_filament_values(&cfg_ints(config, "filament_map"), &group_result.get_extruder_map(false, -1), &used)
+            .map_err(FilamentGroupError::Runtime)?;
+        let f_volume_maps =
+            update_used_filament_values(&cfg_ints(config, "filament_volume_map"), &group_result.get_volume_map(-1), &used)
+                .map_err(FilamentGroupError::Runtime)?;
         let f_nozzle_maps = if keep_user_nozzle_map { cfg_ints(config, "filament_nozzle_map") } else { group_result.get_nozzle_map(-1) };
         print.update_filament_maps_to_config(f_maps, f_volume_maps, f_nozzle_maps);
     }
