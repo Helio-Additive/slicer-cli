@@ -7584,6 +7584,18 @@ impl ToolOrdering {
         let can_print_height = |filament_id: u32, height: f64| {
             filament_can_print_height(print.nozzle_diameter_for_filament(filament_id + 1) as f64, height)
         };
+        self.add_support_fallback_filaments_with(&filament_soluble, &filament_is_support, &can_print_height);
+    }
+
+    /// The body of `add_support_fallback_filaments()` (ToolOrdering.cpp:815-853, pin 7aff212) over what it reads of
+    /// the print's configuration: `filament_soluble`, `filament_is_support` and
+    /// `filament_can_print_height(config, filament_id, height)`.
+    pub fn add_support_fallback_filaments_with(
+        &mut self,
+        filament_soluble: &[u8],
+        filament_is_support: &[u8],
+        can_print_height: &dyn Fn(u32, f64) -> bool,
+    ) {
         let requests = std::mem::take(&mut self.support_fallback_requests);
         for request in &requests {
             let layer_tools = &mut self.layer_tools[request.layer_idx];
@@ -7594,8 +7606,8 @@ impl ToolOrdering {
                     return false;
                 }
                 let filament_id = filament_1based - 1;
-                get_at(&filament_soluble, filament_id as usize) == 0
-                    && get_at(&filament_is_support, filament_id as usize) == 0
+                get_at(filament_soluble, filament_id as usize) == 0
+                    && get_at(filament_is_support, filament_id as usize) == 0
                     && filament_1based != request.fixed_interface
                     && !ranks.should_avoid(filament_id, request.is_interface)
                     && can_print_height(filament_id, request.height)

@@ -2070,6 +2070,8 @@ impl Print {
         let mut cooling_layer_ids: Vec<usize> = Vec::new();
         // R1044 BY_OBJECT_ZSMOOTH: per "; CHANGE_LAYER" written, the object it belongs to (a print by object).
         let mut cooling_layer_objects: Vec<usize> = Vec::new();
+        // ToolOrdering.cpp 1140 (pin 7aff212): `object->support_filament_ranks` of every object.
+        let live_support_filament_ranks = self.live_support_filament_ranks();
         while i < all_layers.len() {
             let print_z = all_layers[i].layer.print_z;
             let mut j = i + 1;
@@ -2934,7 +2936,45 @@ impl Print {
                             })
                         })
                     });
-                    if !layer_feature_tools(ltp.layer).contains(&tool) && !support_tool {
+                    // ToolOrdering.cpp 4255-4392 (pin 7aff212): with the object's ranks a "don't care" role of its
+                    // supports may go to a filament that prints nothing else of the instance on this layer; the
+                    // instance is in that filament's pass too (GCode.cpp 5415-5421 `object_by_extruder`, 5550-5552).
+                    let ranked_support_tool = support_passes_export.is_some_and(|set| {
+                        use crate::extrusion_entity::ExtrusionRole;
+                        let Some(ranks) = live_support_filament_ranks
+                            .get(ltp.object_idx)
+                            .filter(|ranks| ranks.base_penalty.iter().any(|&penalty| penalty != 0))
+                        else {
+                            return false;
+                        };
+                        let fills = match ltp.support_layer {
+                            Some(sl) => sl.support_fills.as_ref(),
+                            None => ltp.layer.support_fills.as_ref(),
+                        };
+                        let Some(fills) = fills.filter(|fills| !fills.entities.is_empty()) else { return false };
+                        let role = fills.role();
+                        let has_support =
+                            matches!(role, ExtrusionRole::Mixed | ExtrusionRole::SupportMaterial | ExtrusionRole::SupportTransition);
+                        let has_interface = matches!(role, ExtrusionRole::Mixed | ExtrusionRole::SupportMaterialInterface);
+                        let layer_extruders: &[usize] = by_object_tools_list
+                            .iter()
+                            .find(|(z, _)| (z - ltp.layer.print_z).abs() < 1e-4)
+                            .map_or(&[], |(_, tools)| tools.as_slice());
+                        let (Some(support), Some(interface)) = self.live_support_layer_filaments(
+                            set,
+                            self.live_support_overrides_at(ltp.layer.print_z, ltp.object_idx),
+                            layer_extruders,
+                            tool,
+                            ltp.support_layer.map_or(ltp.layer.height, |sl| sl.height),
+                            Some(ranks),
+                        ) else {
+                            return false;
+                        };
+                        let single_extruder = !has_support || support == interface;
+                        let base = if has_support { support } else { interface };
+                        tool == base || (!single_extruder && has_interface && tool == interface)
+                    });
+                    if !layer_feature_tools(ltp.layer).contains(&tool) && !support_tool && !ranked_support_tool {
                         continue;
                     }
                 }
@@ -3335,46 +3375,9 @@ impl Print {
                     .filter(|_| crate::faithful_gate("GCODE_SUPPORT_ISLANDS_PIN"))
                     .map(|islands| islands.as_slice());
                 // R1035 SUPPORT_DONTCARE_PASSES: the filaments the layer's tool changes flushed into its supports.
-                let support_overrides_here = self
-                    .wiping_support_overrides
-                    .iter()
-                    .find(|(z, _)| (z - ltp.layer.print_z).abs() < 1e-4)
-                    .map_or((-1, -1), |(_, o)| *o);
-                // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: the instance's own (GCode.cpp 5900-5902).
-                let support_overrides_here = if self.wiping_support_overrides_several.is_empty() {
-                    support_overrides_here
-                } else {
-                    self.wiping_support_overrides_several
-                        .iter()
-                        .find(|(z, _)| (z - ltp.layer.print_z).abs() < 1e-4)
-                        .and_then(|(_, o)| o.get(ltp.object_idx).copied())
-                        .unwrap_or((-1, -1))
-                };
+                let support_overrides_here = self.live_support_overrides_at(ltp.layer.print_z, ltp.object_idx);
                 let layer_extruders: &[usize] = optimized_tools.unwrap_or_default();
-                // R1036 SUPPORT_SOLUBLE_ARMS: `filament_soluble.get_at(id)` / `filament_is_support.get_at(id)`
-                // (ConfigOptionVector::get_at: the first value past the end).
-                let soluble_arms = crate::faithful_gate("SUPPORT_SOLUBLE_ARMS");
-                let soluble_flags = self.filament_flags("filament_soluble");
-                let support_flags = self.filament_flags("filament_is_support");
-                let flag_at = |flags: &[bool], id: usize| soluble_arms && flags.get(id).or(flags.first()).copied().unwrap_or(false);
-                // R1038 NOZZLE_CAN_PRINT_LAYER_PIN (faithful): GCode.cpp 5316-5330, a "don't care" pick whose nozzle cannot
-                // extrude the support layer's height (`adaptive_layer_height_range(nozzle_diameter_for_filament)`) moves to
-                // the layer's first filament that can (5346-5355, 5390-5397). FIDELITY-NOTE: the live support layer keeps
-                // no `base_slab_height` / `interface_slab_height` (a tree support's merged slab), so both are its height.
-                // `=0`: every nozzle taken as able.
-                let nozzle_pin = crate::faithful_gate("NOZZLE_CAN_PRINT_LAYER_PIN");
                 let support_layer_height = ltp.support_layer.map_or(ltp.layer.height, |sl| sl.height);
-                let full_config_for_nozzles = self.full_print_config.as_ref();
-                let nozzle_can_print_height = |extruder_id: usize, height: f64| -> bool {
-                    match full_config_for_nozzles {
-                        Some(cfg) if nozzle_pin => {
-                            let nozzle = crate::print::faithful::nozzle_diameter_for_filament(cfg, extruder_id as u32 + 1) as f64;
-                            nozzle <= crate::libslic3r::EPSILON
-                                || crate::adaptive_layer_merge::adaptive_layer_height_range(nozzle).contains(height)
-                        }
-                        _ => true,
-                    }
-                };
                 let mut support_pass = |writer: &mut crate::gcode::GCodeWriter,
                                         tool: usize,
                                         wipe_pass: bool,
@@ -3390,65 +3393,14 @@ impl Print {
                     let has_interface = matches!(role, ExtrusionRole::Mixed | ExtrusionRole::SupportMaterialInterface);
                     // GCode.cpp 5292-5306: a "don't care" filament the tool change flushed into the support.
                     let (support_ov, interface_ov) = support_overrides_here;
-                    let mut support_extruder = support_set.or((support_ov >= 0).then_some(support_ov as usize));
-                    let mut interface_extruder = interface_set.or((interface_ov >= 0).then_some(interface_ov as usize));
-                    // `layer_tools.extruders.front()` (GCode.cpp 4971).
-                    let first_extruder_id = layer_extruders.first().copied().unwrap_or(tool);
-                    // GCode.cpp 5326-5330 nozzle_can_print_layer: only the roles still "don't care" constrain the pick.
-                    let (support_dontcare, interface_dontcare) = (support_extruder.is_none(), interface_extruder.is_none());
-                    let nozzle_can_print_layer = |extruder_id: usize| -> bool {
-                        (!support_dontcare || nozzle_can_print_height(extruder_id, support_layer_height))
-                            && (!interface_dontcare || nozzle_can_print_height(extruder_id, support_layer_height))
-                    };
-                    match (support_extruder, interface_extruder) {
-                        (None, Some(interface)) => {
-                            // GCode.cpp 5333-5366: the layer's first filament that is neither soluble nor the
-                            // interface's.
-                            let mut dontcare_extruder = layer_extruders
-                                .iter()
-                                .copied()
-                                .find(|&e| !flag_at(&soluble_flags, e) && e != interface)
-                                .unwrap_or(first_extruder_id);
-                            // GCode.cpp 5346-5355 (R1038 NOZZLE_CAN_PRINT_LAYER_PIN).
-                            if !nozzle_can_print_layer(dontcare_extruder) {
-                                if let Some(e) = layer_extruders.iter().copied().find(|&e| {
-                                    !flag_at(&soluble_flags, e) && e != interface && nozzle_can_print_layer(e)
-                                }) {
-                                    dontcare_extruder = e;
-                                }
-                            }
-                            support_extruder = Some(dontcare_extruder);
-                        }
-                        (s, i) if s.is_none() || i.is_none() => {
-                            // GCode.cpp 5367-5401: the layer's first filament; when it is soluble, the layer's first
-                            // non-soluble one, then when that is a support filament, the layer's first that is not
-                            // (R1036 SUPPORT_SOLUBLE_ARMS), then one whose nozzle can print the layer.
-                            let mut dontcare_extruder = first_extruder_id;
-                            if flag_at(&soluble_flags, dontcare_extruder) {
-                                if let Some(e) = layer_extruders.iter().copied().find(|&e| !flag_at(&soluble_flags, e)) {
-                                    dontcare_extruder = e;
-                                }
-                            }
-                            if flag_at(&support_flags, dontcare_extruder) {
-                                if let Some(e) = layer_extruders.iter().copied().find(|&e| !flag_at(&support_flags, e)) {
-                                    dontcare_extruder = e;
-                                }
-                            }
-                            // GCode.cpp 5390-5397 (R1038 NOZZLE_CAN_PRINT_LAYER_PIN).
-                            if !nozzle_can_print_layer(dontcare_extruder) {
-                                if let Some(e) = layer_extruders
-                                    .iter()
-                                    .copied()
-                                    .find(|&e| nozzle_can_print_layer(e) && !flag_at(&soluble_flags, e))
-                                {
-                                    dontcare_extruder = e;
-                                }
-                            }
-                            support_extruder = Some(s.unwrap_or(dontcare_extruder));
-                            interface_extruder = Some(i.unwrap_or(dontcare_extruder));
-                        }
-                        _ => {}
-                    }
+                    let (support_extruder, interface_extruder) = self.live_support_layer_filaments(
+                        (support_set, interface_set),
+                        support_overrides_here,
+                        layer_extruders,
+                        tool,
+                        support_layer_height,
+                        live_support_filament_ranks.get(ltp.object_idx),
+                    );
                     let (Some(support_tool), Some(interface_tool)) = (support_extruder, interface_extruder) else {
                         return;
                     };
@@ -8524,6 +8476,8 @@ struct FlushIntoLayers<'a> {
     several_painted_wiping: bool,
     filament_soluble: Vec<bool>,
     filament_is_support: Vec<bool>,
+    /// `object->support_filament_ranks` of every object (ToolOrdering.cpp 1140, pin 7aff212).
+    support_filament_ranks: Vec<crate::gcode::tool_ordering::SupportFilamentRanks>,
     // R1052 IS_INFILL_FIRST_LIVE (faithful): `print.config().is_infill_first` (ToolOrdering.cpp 3961, 4078). `=0`:
     // false, the walls first.
     is_infill_first: bool,
@@ -8569,7 +8523,8 @@ impl TowerWiping for FlushIntoLayers<'_> {
                 .enumerate()
                 .flat_map(|(k, o)| {
                     let mut objects = wiping_objects_for_layer(o, print_z, self.flush_into_objects,
-                        self.flush_into_infill, self.support, self.by_feature);
+                        self.flush_into_infill, self.support, self.by_feature,
+                        self.support_filament_ranks.get(k).cloned().unwrap_or_default());
                     for w in &mut objects {
                         w.id = k as u64;
                     }
@@ -8578,7 +8533,7 @@ impl TowerWiping for FlushIntoLayers<'_> {
                 .collect()
         } else if self.wipe_gate {
             wiping_objects_for_layer(&self.objects[0], print_z, self.flush_into_objects, self.flush_into_infill,
-                self.support, self.by_feature)
+                self.support, self.by_feature, self.support_filament_ranks.first().cloned().unwrap_or_default())
         } else {
             Vec::new()
         };
@@ -8958,10 +8913,21 @@ fn physical_feature_order(
     // R1038 SUPPORT_OWN_LAYERS_PASSES: the support layers off the object's print_z get layer tools of their own,
     // in print_z order with the object's layers (GCode.cpp 1626-1650 / ToolOrdering.cpp 305-347).
     support_own_layers: bool,
+    // ToolOrdering.cpp 1140-1149 (pin 7aff212): the support filament ranks of the print's objects, with the place
+    // of each of `objects` among the print's.
+    support_ranks: Option<(&LiveSupportRanks, &[usize])>,
 ) -> Vec<(f64, f64, Vec<usize>)> {
     use crate::gcode::tool_ordering::HandleDontcareExtruder;
-    let (mut ordering, entries) =
-        physical_feature_layer_tools(objects, wipe_into_infill, full_config, support_passes, flush_into_support, support_own_layers, None);
+    let (mut ordering, entries) = physical_feature_layer_tools(
+        objects,
+        wipe_into_infill,
+        full_config,
+        support_passes,
+        flush_into_support,
+        support_own_layers,
+        None,
+        support_ranks,
+    );
     if use_first_layer_order {
         let one_based: Vec<u32> = first_layer_order.iter().map(|&tool| tool as u32 + 1).collect();
         ordering.handle_dontcare_extruder(one_based.as_slice());
@@ -8974,6 +8940,28 @@ fn physical_feature_order(
         .zip(&entries)
         .map(|(layer, &(print_z, height))| (print_z, height, layer.extruders.iter().map(|&t| t as usize).collect()))
         .collect()
+}
+
+/// What collect_extruders() and add_support_fallback_filaments() of the pin 7aff212 read of the live print beside
+/// the layers (ToolOrdering.cpp 1140-1149, 815-853): [`Print::live_support_ranks`].
+struct LiveSupportRanks {
+    /// `object->support_filament_ranks` of every object of the print, in their order.
+    ranks: Vec<crate::gcode::tool_ordering::SupportFilamentRanks>,
+    /// `object.print()->extruders()`
+    plate_filaments: Vec<u32>,
+    /// `config.filament_soluble.values` and `config.filament_is_support.values`
+    filament_soluble: Vec<u8>,
+    filament_is_support: Vec<u8>,
+    /// `object.print()->config()`, for `nozzle_diameter_for_filament`.
+    config: crate::print_config::config_def::DynamicPrintConfig,
+}
+
+impl LiveSupportRanks {
+    /// ToolOrdering.cpp:82-86 `filament_can_print_height(config, filament_id, height)`.
+    fn can_print_height(&self, filament_id: u32, height: f64) -> bool {
+        let nozzle = crate::print::faithful::nozzle_diameter_for_filament(&self.config, filament_id + 1) as f64;
+        crate::gcode::tool_ordering::filament_can_print_height(nozzle, height)
+    }
 }
 
 /// The layer tools `physical_feature_order` collects (ToolOrdering.cpp 305-347 / 830-1206 `collect_extruders`,
@@ -8991,6 +8979,9 @@ fn physical_feature_layer_tools(
     // `is_obj_overriddable_and_mark(fill, object)` (ToolOrdering.cpp 1002-1008, 2658-2667): the object's
     // (flush_into_objects, flush_into_infill), no soluble test. `None`: `is_overriddable_and_mark` as before.
     obj_overridable: Option<(bool, bool)>,
+    // ToolOrdering.cpp 1140-1149 (pin 7aff212): the support filament ranks of the print's objects, with the place
+    // of each of `objects` among the print's. `None`: no object avoids a filament, as before that pin.
+    support_ranks: Option<(&LiveSupportRanks, &[usize])>,
 ) -> (crate::gcode::tool_ordering::ToolOrdering, Vec<(f64, f64)>) {
     use crate::gcode::tool_ordering::{LayerTools, ToolOrdering, ToolOrderingConfig};
     let soluble = full_config.map(|cfg| crate::gcode::wipe_tower::cfg_bools(cfg, "filament_soluble")).unwrap_or_default();
@@ -9058,17 +9049,20 @@ fn physical_feature_layer_tools(
             let extruder_interface = interface_tool.map_or(0, |t| t as u32 + 1);
             // R1039 SEVERAL_OBJECTS_SUPPORTS: every object's support layer at this print_z (collect_extruders runs
             // per object, ToolOrdering.cpp 557-603); one object: the entry's.
-            let support_layers_here: Vec<&crate::layer::Layer> = if objects.len() == 1 {
-                support_layer.into_iter().collect()
+            // With the object's place in `objects`.
+            let support_layers_here: Vec<(usize, &crate::layer::Layer)> = if objects.len() == 1 {
+                support_layer.into_iter().map(|sl| (0, sl)).collect()
             } else {
                 objects
                     .iter()
-                    .filter_map(|o| {
-                        o.support_layers.iter().find(|sl| (sl.print_z - print_z).abs() < crate::libslic3r::EPSILON)
+                    .enumerate()
+                    .filter_map(|(k, o)| {
+                        Some((k, o.support_layers.iter().find(|sl| (sl.print_z - print_z).abs() < crate::libslic3r::EPSILON)?))
                     })
                     .collect()
             };
-            for fills in support_layers_here.into_iter().filter_map(|sl| sl.support_fills.as_ref()) {
+            for (object_place, sl) in support_layers_here {
+                let Some(fills) = sl.support_fills.as_ref() else { continue };
                 use crate::extrusion_entity::ExtrusionRole;
                 let (mut has_support, mut has_interface) = (false, false);
                 for ee in &fills.entities {
@@ -9080,11 +9074,42 @@ fn physical_feature_layer_tools(
                         has_interface = true;
                     }
                 }
+                // ToolOrdering.cpp 1140-1149 (pin 7aff212): an automatic support may land on a filament its object
+                // avoids only when the plate has one.
+                let object_ranks =
+                    support_ranks.and_then(|(live, places)| Some((live, live.ranks.get(*places.get(object_place)?)?)));
+                let plate_has_worse = |interface_role: bool| {
+                    object_ranks.is_some_and(|(live, ranks)| {
+                        live.plate_filaments.iter().any(|&filament_id| ranks.should_avoid(filament_id, interface_role))
+                    })
+                };
                 if has_support {
                     tools.extruders.push(extruder_support);
+                    // ToolOrdering.cpp 1226-1230 (pin 7aff212): the object may print nothing on this layer; the
+                    // request is resolved once every object is collected. FIDELITY-NOTE: the live support layer
+                    // keeps no `base_slab_height` / `interface_slab_height`, so both are its height.
+                    if let Some((_, ranks)) = object_ranks.filter(|_| extruder_support == 0 && plate_has_worse(false)) {
+                        ordering.support_fallback_requests.push(crate::gcode::tool_ordering::SupportFallbackRequest {
+                            layer_idx: ordering.layer_tools().len(),
+                            ranks: ranks.clone(),
+                            height: sl.height,
+                            is_interface: false,
+                            fixed_interface: extruder_interface,
+                        });
+                    }
                 }
                 if has_interface {
                     tools.extruders.push(extruder_interface);
+                    // ToolOrdering.cpp 1236-1239 (pin 7aff212)
+                    if let Some((_, ranks)) = object_ranks.filter(|_| extruder_interface == 0 && plate_has_worse(true)) {
+                        ordering.support_fallback_requests.push(crate::gcode::tool_ordering::SupportFallbackRequest {
+                            layer_idx: ordering.layer_tools().len(),
+                            ranks: ranks.clone(),
+                            height: sl.height,
+                            is_interface: true,
+                            fixed_interface: 0,
+                        });
+                    }
                 }
                 if has_support || has_interface {
                     tools.has_support = true;
@@ -9103,6 +9128,19 @@ fn physical_feature_layer_tools(
             tools.extruders.push(0);
         }
         ordering.layer_tools_mut().push(tools);
+    }
+    // ToolOrdering.cpp 551 and 609 (pin 7aff212) `add_support_fallback_filaments()`, once every object is collected.
+    if let Some((live, _)) = support_ranks {
+        if crate::probe_enabled("SUPPORT_RANKS_PROBE") {
+            eprintln!(
+                "SUPPORT_RANKS_PROBE requests {:?}; layer 0 tools {:?}",
+                ordering.support_fallback_requests.iter().map(|r| (r.layer_idx, r.is_interface)).take(6).collect::<Vec<_>>(),
+                ordering.layer_tools().first().map(|l| l.extruders.clone())
+            );
+        }
+        ordering.add_support_fallback_filaments_with(&live.filament_soluble, &live.filament_is_support, &|filament_id, height| {
+            live.can_print_height(filament_id, height)
+        });
     }
     let entries = entries.iter().map(|&(_, _, print_z, height)| (print_z, height)).collect();
     (ordering, entries)
@@ -9182,6 +9220,8 @@ fn wiping_objects_for_layer(
     // (Print::support_filament_passes with a "don't care" filament).
     support: Option<WipingSupport>,
     by_feature: bool,
+    // `object->support_filament_ranks` (ToolOrdering.cpp 1140, pin 7aff212); empty: nothing is avoided.
+    support_filament_ranks: crate::gcode::tool_ordering::SupportFilamentRanks,
 ) -> Vec<crate::gcode::tool_ordering::WipingObject> {
     use crate::gcode::tool_ordering::{WipingEntity, WipingObject, WipingRegion};
     let layer = object.layers().iter().find(|l| (l.print_z as f32 - z).abs() < 1e-4);
@@ -9223,9 +9263,7 @@ fn wiping_objects_for_layer(
         support_filament: support.map_or(0, |s| s.support_filament),
         support_interface_filament: support.map_or(0, |s| s.support_interface_filament),
         support_interface_not_for_body: support.is_some_and(|s| s.support_interface_not_for_body),
-        // FIDELITY-NOTE: this path keeps no ranks of the support filaments (ToolOrdering.cpp:1140, pin 7aff212):
-        // nothing is avoided, as before that pin.
-        support_filament_ranks: Default::default(),
+        support_filament_ranks,
         regions,
         support_layer: support.and_then(|_| {
             let sl = object.support_layers.iter().find(|sl| (sl.print_z as f32 - z).abs() < 1e-4)?;
@@ -9995,7 +10033,9 @@ impl Print {
         let multi_diameter = crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(&cfg);
         let mut out: Vec<Vec<(f64, Vec<usize>)>> = Vec::with_capacity(self.objects.len());
         // ToolOrdering.cpp 501-553 `ToolOrdering(object, first_extruder)`: `None` is `first_extruder == -1`.
+        let live_support_ranks = self.live_support_ranks();
         let object_ordering = |object: &PrintObject, last_filament_id: Option<u32>| {
+            let object_place = self.objects.iter().position(|own| std::ptr::eq(own, object)).unwrap_or(0);
             // ToolOrdering.cpp 507-516: the object's layers and its support layers; a support layer off the object's
             // print_z gets layer tools of its own (as SUPPORT_OWN_LAYERS_PASSES for one object).
             let own_support_layers = support_passes.is_some()
@@ -10012,6 +10052,8 @@ impl Print {
                 // FIDELITY-NOTE: the print's flush_into_objects / flush_into_infill stand for the object's (the live
                 // object config does not carry them; a CLI object has no settings of its own here).
                 crate::faithful_gate("BY_OBJECT_OBJ_OVERRIDABLE").then_some((self.config.flush_into_objects, self.config.flush_into_infill)),
+                // ToolOrdering.cpp 1140-1149, 551 (pin 7aff212): the object's support filament ranks.
+                live_support_ranks.as_ref().map(|live| (live, std::slice::from_ref(&object_place))),
             );
             if ordering.layer_tools().is_empty() {
                 return (ordering, entries);
@@ -10254,6 +10296,206 @@ impl Print {
             .as_ref()
             .filter(|c| crate::config::ConfigOptionResolver::has(*c, "support_interface_not_for_body"))
             .map_or(true, |c| c.opt_bool("support_interface_not_for_body"))
+    }
+
+    /// The filaments a tool change flushed into the supports of the instance `object_idx` on the layer at `print_z`
+    /// (`get_support_extruder_overrides`, `get_support_interface_extruder_overrides`; -1: none).
+    fn live_support_overrides_at(&self, print_z: f64, object_idx: usize) -> (i32, i32) {
+        // R1041 SEVERAL_OBJECTS_DONTCARE_SUPPORTS: the instance's own (GCode.cpp 5900-5902).
+        if self.wiping_support_overrides_several.is_empty() {
+            self.wiping_support_overrides.iter().find(|(z, _)| (z - print_z).abs() < 1e-4).map_or((-1, -1), |(_, o)| *o)
+        } else {
+            self.wiping_support_overrides_several
+                .iter()
+                .find(|(z, _)| (z - print_z).abs() < 1e-4)
+                .and_then(|(_, o)| o.get(object_idx).copied())
+                .unwrap_or((-1, -1))
+        }
+    }
+
+    /// GCode.cpp 5262-5401 (ToolOrdering.cpp 4255-4392 at 7aff212, `support_layer_filaments`): the 0-based filaments
+    /// of the base and of the interface of an instance's support layer. `set` are the filaments the settings name
+    /// (`None`: "don't care"), `overrides` the ones a tool change flushed into the supports (-1: none),
+    /// `layer_extruders` the layer's tools in their order, `tool` the extruder of the pass that asks (the first
+    /// extruder of a layer without tools), `ranks` the object's `support_filament_ranks`.
+    fn live_support_layer_filaments(
+        &self,
+        (support_set, interface_set): (Option<usize>, Option<usize>),
+        (support_ov, interface_ov): (i32, i32),
+        layer_extruders: &[usize],
+        tool: usize,
+        support_layer_height: f64,
+        ranks: Option<&crate::gcode::tool_ordering::SupportFilamentRanks>,
+    ) -> (Option<usize>, Option<usize>) {
+        // R1036 SUPPORT_SOLUBLE_ARMS: `filament_soluble.get_at(id)` / `filament_is_support.get_at(id)`
+        // (ConfigOptionVector::get_at: the first value past the end).
+        let soluble_arms = crate::faithful_gate("SUPPORT_SOLUBLE_ARMS");
+        let soluble_flags = self.filament_flags("filament_soluble");
+        let support_flags = self.filament_flags("filament_is_support");
+        let flag_at = |flags: &[bool], id: usize| soluble_arms && flags.get(id).or(flags.first()).copied().unwrap_or(false);
+        // R1038 NOZZLE_CAN_PRINT_LAYER_PIN (faithful): GCode.cpp 5316-5330, a "don't care" pick whose nozzle cannot
+        // extrude the support layer's height (`adaptive_layer_height_range(nozzle_diameter_for_filament)`) moves to
+        // the layer's first filament that can (5346-5355, 5390-5397). FIDELITY-NOTE: the live support layer keeps
+        // no `base_slab_height` / `interface_slab_height` (a tree support's merged slab), so both are its height.
+        // `=0`: every nozzle taken as able.
+        let nozzle_pin = crate::faithful_gate("NOZZLE_CAN_PRINT_LAYER_PIN");
+        let full_config_for_nozzles = self.full_print_config.as_ref();
+        let nozzle_can_print_height = |extruder_id: usize, height: f64| -> bool {
+            match full_config_for_nozzles {
+                Some(cfg) if nozzle_pin => {
+                    let nozzle = crate::print::faithful::nozzle_diameter_for_filament(cfg, extruder_id as u32 + 1) as f64;
+                    nozzle <= crate::libslic3r::EPSILON
+                        || crate::adaptive_layer_merge::adaptive_layer_height_range(nozzle).contains(height)
+                }
+                _ => true,
+            }
+        };
+        // GCode.cpp 5292-5306: a "don't care" filament the tool change flushed into the support.
+        let mut support_extruder = support_set.or((support_ov >= 0).then_some(support_ov as usize));
+        let mut interface_extruder = interface_set.or((interface_ov >= 0).then_some(interface_ov as usize));
+        // `layer_tools.extruders.front()` (GCode.cpp 4971).
+        let first_extruder_id = layer_extruders.first().copied().unwrap_or(tool);
+        // GCode.cpp 5326-5330 nozzle_can_print_layer: only the roles still "don't care" constrain the pick.
+        let (support_dontcare, interface_dontcare) = (support_extruder.is_none(), interface_extruder.is_none());
+        let nozzle_can_print_layer = |extruder_id: usize| -> bool {
+            (!support_dontcare || nozzle_can_print_height(extruder_id, support_layer_height))
+                && (!interface_dontcare || nozzle_can_print_height(extruder_id, support_layer_height))
+        };
+        // ToolOrdering.cpp 4323-4345 (pin 7aff212) `rank_support_role`: the active filament may be TPU
+        // or, for the base, unsuitable on this object; the role moves to the best ranked filament of the
+        // layer that can extrude it. Without ranks every penalty is 0 and the role stays.
+                let rank_support_role = |extruder_id: usize, interface_role: bool, fixed_interface: Option<usize>| -> usize {
+            let Some(ranks) = ranks else { return extruder_id };
+            let mut best = extruder_id;
+            let mut best_penalty = ranks.penalty(extruder_id as u32, interface_role);
+            for &candidate in layer_extruders {
+                if best_penalty == 0 {
+                    break;
+                }
+                // A fixed interface filament stays off the base, as in the pick above.
+                if flag_at(&soluble_flags, candidate)
+                    || flag_at(&support_flags, candidate)
+                    || (!interface_role && fixed_interface == Some(candidate))
+                    || !nozzle_can_print_height(candidate, support_layer_height)
+                {
+                    continue;
+                }
+                let penalty = ranks.penalty(candidate as u32, interface_role);
+                if penalty < best_penalty {
+                    best = candidate;
+                    best_penalty = penalty;
+                }
+            }
+            best
+        };
+        match (support_extruder, interface_extruder) {
+            (None, Some(interface)) => {
+                // GCode.cpp 5333-5366: the layer's first filament that is neither soluble nor the
+                // interface's.
+                let mut dontcare_extruder = layer_extruders
+                    .iter()
+                    .copied()
+                    .find(|&e| !flag_at(&soluble_flags, e) && e != interface)
+                    .unwrap_or(first_extruder_id);
+                // GCode.cpp 5346-5355 (R1038 NOZZLE_CAN_PRINT_LAYER_PIN).
+                if !nozzle_can_print_layer(dontcare_extruder) {
+                    if let Some(e) = layer_extruders.iter().copied().find(|&e| {
+                        !flag_at(&soluble_flags, e) && e != interface && nozzle_can_print_layer(e)
+                    }) {
+                        dontcare_extruder = e;
+                    }
+                }
+                support_extruder = Some(rank_support_role(dontcare_extruder, false, Some(interface)));
+            }
+            (s, i) if s.is_none() || i.is_none() => {
+                // GCode.cpp 5367-5401: the layer's first filament; when it is soluble, the layer's first
+                // non-soluble one, then when that is a support filament, the layer's first that is not
+                // (R1036 SUPPORT_SOLUBLE_ARMS), then one whose nozzle can print the layer.
+                let mut dontcare_extruder = first_extruder_id;
+                if flag_at(&soluble_flags, dontcare_extruder) {
+                    if let Some(e) = layer_extruders.iter().copied().find(|&e| !flag_at(&soluble_flags, e)) {
+                        dontcare_extruder = e;
+                    }
+                }
+                if flag_at(&support_flags, dontcare_extruder) {
+                    if let Some(e) = layer_extruders.iter().copied().find(|&e| !flag_at(&support_flags, e)) {
+                        dontcare_extruder = e;
+                    }
+                }
+                // GCode.cpp 5390-5397 (R1038 NOZZLE_CAN_PRINT_LAYER_PIN).
+                if !nozzle_can_print_layer(dontcare_extruder) {
+                    if let Some(e) = layer_extruders
+                        .iter()
+                        .copied()
+                        .find(|&e| nozzle_can_print_layer(e) && !flag_at(&soluble_flags, e))
+                    {
+                        dontcare_extruder = e;
+                    }
+                }
+                // GCode.cpp 5398-5401 with ToolOrdering.cpp 4387-4390 (pin 7aff212): a base ranked here
+                // has an interface that is "don't care" too.
+                support_extruder = Some(s.unwrap_or_else(|| rank_support_role(dontcare_extruder, false, None)));
+                interface_extruder = Some(i.unwrap_or_else(|| rank_support_role(dontcare_extruder, true, None)));
+            }
+            _ => {}
+        }
+        (support_extruder, interface_extruder)
+    }
+
+    /// PrintObject.cpp:4048-4068 `PrintObject::object_extruders()` of a live object: the 0-based filaments of the
+    /// volumes of its Model object, paint included. Empty without the Model ([`Print::set_extruders_model`]).
+    fn live_object_extruders(&self, object: &PrintObject) -> Vec<u32> {
+        let mut extruders: Vec<u32> = Vec::new();
+        let (Some(model), Some(full)) = (self.extruders_model.as_ref(), self.full_print_config.as_ref()) else {
+            return extruders;
+        };
+        let Some(mo) = model.objects.get(object.model_object_id) else { return extruders };
+        let global_features = crate::model::GlobalFeatureFilaments::from_config(full, self.config.filament_diameters.len());
+        for mv in &mo.volumes {
+            for extruder in mv.get_extruders(mo, &global_features) {
+                debug_assert!(extruder > 0);
+                extruders.push((extruder - 1) as u32);
+            }
+        }
+        crate::libslic3r::sort_remove_duplicates(&mut extruders);
+        extruders
+    }
+
+    /// `object->support_filament_ranks` of every live object, as collect_extruders() makes them (ToolOrdering.cpp
+    /// 60-79 and 1140, pin 7aff212). Before that pin there are no ranks and nothing is avoided; the same without
+    /// the full configuration or the Model, which leave every penalty at 0.
+    fn live_support_filament_ranks(&self) -> Vec<crate::gcode::tool_ordering::SupportFilamentRanks> {
+        let Some(full) = self.full_print_config.as_ref().filter(|_| crate::pin_7aff212!("TOOL_ORDERING")) else {
+            return vec![Default::default(); self.objects.len()];
+        };
+        let types = crate::gcode::wipe_tower::cfg_strings(full, "filament_type");
+        self.objects
+            .iter()
+            .map(|object| crate::gcode::tool_ordering::make_support_filament_ranks(&types, self.live_object_extruders(object)))
+            .collect()
+    }
+
+    /// What collect_extruders() and add_support_fallback_filaments() of the pin 7aff212 read of the live print
+    /// beside the layers (ToolOrdering.cpp 1140-1149, 815-853). `None` when no object avoids a filament.
+    fn live_support_ranks(&self) -> Option<LiveSupportRanks> {
+        let ranks = self.live_support_filament_ranks();
+        if crate::probe_enabled("SUPPORT_RANKS_PROBE") {
+            for (k, r) in ranks.iter().enumerate() {
+                eprintln!("SUPPORT_RANKS_PROBE object {k}: own {:?} penalty {:?}; plate {:?}", r.own_filaments, r.base_penalty, self.extruders(false));
+            }
+        }
+        if ranks.iter().all(|r| r.base_penalty.iter().all(|&penalty| penalty == 0)) {
+            return None;
+        }
+        let full = self.full_print_config.as_ref()?;
+        let flags = |key: &str| self.filament_flags(key).into_iter().map(|flag| flag as u8).collect::<Vec<u8>>();
+        Some(LiveSupportRanks {
+            ranks,
+            plate_filaments: self.extruders(false),
+            filament_soluble: flags("filament_soluble"),
+            filament_is_support: flags("filament_is_support"),
+            config: full.clone(),
+        })
     }
 
     /// The ids `GCode::_do_export` hands `set_extruders` (GCode.cpp:2790-2851):
@@ -10853,8 +11095,15 @@ impl Print {
                 } else {
                     vec![object]
                 };
+                // ToolOrdering.cpp 1140-1149 (pin 7aff212): the objects' support filament ranks.
+                let live_support_ranks = self.live_support_ranks();
+                let object_places: Vec<usize> = feature_objects
+                    .iter()
+                    .map(|o| self.objects.iter().position(|own| std::ptr::eq(own, *o)).unwrap_or(0))
+                    .collect();
                 physical_feature_order(&feature_objects, &first_layer_order, flo_gate, wipe_gate, self.full_print_config.as_ref(),
-                    self.support_filament_passes(), self.config.flush_into_support, support_own_layers)
+                    self.support_filament_passes(), self.config.flush_into_support, support_own_layers,
+                    live_support_ranks.as_ref().map(|live| (live, object_places.as_slice())))
             } else {
                 Vec::new()
             }.into_iter();
@@ -11439,6 +11688,8 @@ impl Print {
                             self.config.flush_into_infill,
                             None,
                             by_feature,
+                            // No support layer is handed over here, so its ranks are not read.
+                            Default::default(),
                         )
                     } else {
                         Vec::new()
@@ -12007,6 +12258,7 @@ impl Print {
             several_painted_wiping,
             filament_soluble: cfg_bools(&config, "filament_soluble"),
             filament_is_support: cfg_bools(&config, "filament_is_support"),
+            support_filament_ranks: self.live_support_filament_ranks(),
             is_infill_first: crate::faithful_gate("IS_INFILL_FIRST_LIVE")
                 && self.objects.first().map_or(false, |o| o.config.is_infill_first),
             wiping_objects: Vec::new(),
