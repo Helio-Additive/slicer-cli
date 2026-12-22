@@ -31,18 +31,18 @@ moves() { grep -E '^(G|M|T)[0-9]' "$1.gcode"; }
 
 PELLET=(--printer-preset "Ginger G1 3.0 nozzle" --filament-preset "Generic PLA @Ginger")
 slice pellet "${PELLET[@]}";                                check "pellet printer slices" "$RC" 0
-slice double "${PELLET[@]}" --pellet-flow-coefficient=2;    check "coefficient 2 slices" "$RC" 0
-check "coefficient 2 asks for twice the E" "$(ratio double pellet)" 2.0
+slice half "${PELLET[@]}" --pellet-flow-coefficient=0.5;    check "coefficient 0.5 slices" "$RC" 0
+check "coefficient 0.5 asks for half the E" "$(ratio half pellet)" 0.5
 slice same "${PELLET[@]}" --pellet-flow-coefficient=1
 check "coefficient 1 is the profile's own" "$(ratio same pellet)" 1.0
 slice zero "${PELLET[@]}" --pellet-flow-coefficient=0
 check "coefficient 0 is refused" "$([ "$RC" != 0 ] && echo refused || echo sliced)" refused
-slice both "${PELLET[@]}" --pellet-flow-coefficient=2 --filament-diameter=1.75
+slice both "${PELLET[@]}" --pellet-flow-coefficient=0.5 --filament-diameter=1.75
 check "two different flows are refused" "$([ "$RC" != 0 ] && echo refused || echo sliced)" refused
 
 NORMAL=(--printer-preset "Bambu Lab A1 mini 0.4 nozzle")
 slice normal "${NORMAL[@]}";                                check "filament printer slices" "$RC" 0
-slice normal_flag "${NORMAL[@]}" --pellet-flow-coefficient=2
+slice normal_flag "${NORMAL[@]}" --pellet-flow-coefficient=0.5
 check "filament printer slices with the coefficient" "$RC" 0
 moves normal > normal.moves; moves normal_flag > normal_flag.moves
 check "a filament printer ignores the coefficient" "$([ -s normal.moves ] && cmp -s normal.moves normal_flag.moves && echo same || echo different)" same
