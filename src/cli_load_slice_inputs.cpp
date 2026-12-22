@@ -481,6 +481,44 @@ static int merge_slice_settings(CliRunContext& context, const CliOptions& o, Pla
     return 0;
 }
 
+#if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
+/// On a pellet printer (pellet_modded_printer) pellet_flow_coefficient sets how
+/// much is extruded, but the engine reads filament_diameter only. The desktop
+/// app keeps the two in step when a person edits either one
+/// (references/OrcaSlicer/src/slic3r/GUI/Tab.cpp:2235-2244), in code the engine
+/// does not hold. The same here for the value given as a flag. Any other printer
+/// is left alone. Returns why the values cannot be used, or "".
+static std::string sync_pellet_flow(const Slic3r::DynamicPrintConfig& config, Slic3r::DynamicPrintConfig& extra) {
+    using namespace Slic3r;
+    const auto* pellet = extra.option<ConfigOptionBool>("pellet_modded_printer");
+    if (pellet == nullptr)
+        pellet = config.option<ConfigOptionBool>("pellet_modded_printer");
+    if (pellet == nullptr || !pellet->value)
+        return "";
+    const auto* flow = extra.option<ConfigOptionFloats>("pellet_flow_coefficient");
+    const auto* diameter = extra.option<ConfigOptionFloats>("filament_diameter");
+    if (flow == nullptr && diameter == nullptr)
+        return "";
+    const bool from_flow = flow != nullptr;
+    std::vector<double> converted;
+    for (const double value : (from_flow ? flow : diameter)->values) {
+        if (!(value > 0.))
+            return std::string(from_flow ? "pellet_flow_coefficient" : "filament_diameter") + " must be greater than 0";
+        converted.push_back(from_flow ? Preset::convert_pellet_flow_to_filament_diameter(value)
+                                      : Preset::convert_filament_diameter_to_pellet_flow(value));
+    }
+    if (from_flow && diameter != nullptr) {
+        bool same = converted.size() == diameter->values.size();
+        for (size_t i = 0; same && i < converted.size(); ++i)
+            same = std::abs(converted[i] - diameter->values[i]) < 0.001;
+        return same ? "" : "pellet_flow_coefficient and filament_diameter state two different flows for this pellet "
+                           "printer; give one of them";
+    }
+    extra.set_key_value(from_flow ? "filament_diameter" : "pellet_flow_coefficient", new ConfigOptionFloats(converted));
+    return "";
+}
+#endif
+
 static int apply_slice_setting_flags(const CliOptions& o, PlateOutcome& outcome,
             Slic3r::DynamicPrintConfig& config, Slic3r::DynamicPrintConfig& extra) {
 #ifndef ENGINE_SNAPMAKER
@@ -503,6 +541,13 @@ static int apply_slice_setting_flags(const CliOptions& o, PlateOutcome& outcome,
             set_outcome_failure(outcome, CLI_INVALID_PARAMS, why);
             return 1;
         }
+    }
+#endif
+#if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
+    if (const std::string why = sync_pellet_flow(config, extra); !why.empty()) {
+        std::cerr << "Error: " << why << "\n";
+        set_outcome_failure(outcome, CLI_INVALID_PARAMS, why);
+        return 1;
     }
 #endif
     if (!extra.empty())

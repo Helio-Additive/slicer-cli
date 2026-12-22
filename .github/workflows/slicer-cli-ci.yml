@@ -807,6 +807,11 @@ jobs:
           fi
           bash tests/test_simplify.sh --engine "${{ matrix.engine }}" "$SIMPLIFY_BINARY"
 
+      - name: Test pellet printer (${{ matrix.engine }})
+        if: runner.os != 'Windows' && matrix.engine == 'orca'
+        shell: bash
+        run: bash tests/test_pellet_printer.sh "$ENGINE_BINARY"
+
       - name: Test flag list (${{ matrix.engine }})
         if: runner.os != 'Windows'
         shell: bash
@@ -1574,6 +1579,11 @@ jobs:
             fi
           fi
           bash tests/test_simplify.sh --engine "${{ matrix.engine }}" "$SIMPLIFY_BINARY"
+
+      - name: Test pellet printer (${{ matrix.engine }})
+        if: runner.os != 'Windows' && matrix.engine == 'orca'
+        shell: bash
+        run: bash tests/test_pellet_printer.sh "$ENGINE_BINARY"
 
       - name: Test flag list (${{ matrix.engine }})
         if: runner.os != 'Windows'
