@@ -138,6 +138,12 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     "PIN_7AFF212_BRIDGE_ANCHORS",
     // Layer.cpp 685-727: the support paths are fitted with arcs whether or not enable_arc_fitting is set.
     "PIN_7AFF212_LAYER",
+    // GCode/GCodeEditor.cpp 688-697: the fan speed is sent again after every M624 when the overhang fan starts ahead,
+    // and no fan line is written at M625.
+    "PIN_7AFF212_GCODE_EDITOR",
+    // Slicing.cpp 159-161: a support_bottom_z_distance of 0 is no gap; only a negative one falls back to the top
+    // distance. 181 and 222-230: the raft's first layer height is a member of its own.
+    "PIN_7AFF212_SLICING",
     // MinimumSpanningTree.cpp 44-92: Prim's algorithm keeps its distances in arrays by the vertex's index.
     "PIN_7AFF212_MST",
     // Support/TreeSupport.cpp, TreeSupport.hpp: the tree supports of the styles slim, strong and hybrid.

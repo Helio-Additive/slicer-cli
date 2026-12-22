@@ -8194,6 +8194,9 @@ pub fn multipoint_distance_to(points: &[Point], point: &Point) -> f64 {
 pub struct OverhangCluster {
     pub layer_overhangs: BTreeMap<i32, ExPolygons>,
     pub merged_poly: ExPolygons,
+    /// TreeSupport.cpp:938-939 (pin 7aff212) `ExPolygons dilated_parts;`: while the clusters are formed only the
+    /// grown members are collected; finalize_merged_poly() unions them once into merged_poly.
+    pub dilated_parts: ExPolygons,
     pub merged_bbox: BBoxCpp,
     pub min_layer: i32,
     pub max_layer: i32,
@@ -8208,6 +8211,7 @@ impl OverhangCluster {
         let mut cluster = OverhangCluster {
             layer_overhangs: BTreeMap::new(),
             merged_poly: Vec::new(),
+            dilated_parts: Vec::new(),
             merged_bbox: BBoxCpp::new(),
             min_layer: 10000000, // 1e7
             max_layer: 0,
@@ -8242,12 +8246,21 @@ impl OverhangCluster {
         self.layer_overhangs.entry(layer_nr).or_default().push(expoly.clone());
         // `offset_ex(*expoly, offset)`: the overload of one ExPolygon
         let dilate1 = cx::offset_ex_expolygon(expoly, self.offset as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT);
-        if !dilate1.is_empty() {
+        if crate::pin_7aff212!("TREE_SUPPORT") {
+            // TreeSupport.cpp:967 (pin 7aff212) `append(dilated_parts, dilate1);`
+            append(&mut self.dilated_parts, dilate1.clone());
+        } else if !dilate1.is_empty() {
             self.merged_poly = cx::union_ex_2(&self.merged_poly, &dilate1);
         }
         self.min_layer = self.min_layer.min(layer_nr);
         self.max_layer = self.max_layer.max(layer_nr);
         self.merged_bbox.merge(&BBoxCpp::of_expolygons(&dilate1));
+    }
+    /// TreeSupport.cpp:972 (pin 7aff212) `void finalize_merged_poly() { merged_poly = union_ex(dilated_parts);
+    /// dilated_parts.clear(); dilated_parts.shrink_to_fit(); }`
+    pub fn finalize_merged_poly(&mut self) {
+        self.merged_poly = cx::union_ex(&self.dilated_parts);
+        self.dilated_parts = Vec::new();
     }
     // 877-879
     pub fn height(&self) -> i32 {
@@ -8303,7 +8316,12 @@ impl OverhangCluster {
         }
         if is_intersect {
             self.layer_overhangs.entry(layer_nr).or_default().push(region.clone());
-            self.merged_poly = cx::union_ex_2(&self.merged_poly, &dilate1);
+            if crate::pin_7aff212!("TREE_SUPPORT") {
+                // TreeSupport.cpp:1012 (pin 7aff212) `append(dilated_parts, dilate1);`
+                append(&mut self.dilated_parts, dilate1.clone());
+            } else {
+                self.merged_poly = cx::union_ex_2(&self.merged_poly, &dilate1);
+            }
             self.min_layer = self.min_layer.min(layer_nr);
             self.max_layer = self.max_layer.max(layer_nr);
             self.merged_bbox.merge(&bbox);
@@ -9207,7 +9225,13 @@ impl<'a> TreeSupport<'a> {
             }
         }
 
+        // TreeSupport.cpp:1476-1527 (pin 7aff212) classifies the clusters in parallel (each reads shared data only) and
+        // writes the overhangs back to the layers in the order of the clusters afterwards; one loop in that order here.
+        let pin_tree_support = crate::pin_7aff212!("TREE_SUPPORT");
         for cluster in overhang_clusters.iter_mut() {
+            if pin_tree_support {
+                cluster.finalize_merged_poly();
+            }
             let mut enforce_add = false;
             // remove small overhangs
             if is_auto(stype) && config_remove_small_overhangs {

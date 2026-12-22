@@ -1418,13 +1418,22 @@ impl GCodeEditorState {
                     }
                 }
             } else if (line.line_type & CoolingLine::TYPE_OBJECT_START) != 0 {
+                // GCodeEditor.cpp:688-693 (pin 7aff212). BBS: the pre-start overhang fan command may be written inside
+                // the previous M624/M625 region. If that region is skipped by the firmware, the command is skipped
+                // too, so re-send the current fan speed after every M624 to keep the fan correct. The pin before
+                // re-sent it only while it was above the layer's fan speed.
+                let pin_gcode_editor = crate::pin_7aff212!("GCODE_EDITOR");
                 new_gcode.push_str(line_start_bytes);
-                if pre_start_overhang_fan_time > 0.0 && self.m_current_fan_speed > self.m_fan_speed
+                if pre_start_overhang_fan_time > 0.0
+                    && if pin_gcode_editor { self.m_current_fan_speed != -1 } else { self.m_current_fan_speed > self.m_fan_speed }
                 {
                     new_gcode.push_str(&format_set_fan(self.m_current_fan_speed));
                 }
             } else if (line.line_type & CoolingLine::TYPE_OBJECT_END) != 0 {
-                if pre_start_overhang_fan_time > 0.0 && self.m_current_fan_speed > self.m_fan_speed
+                // GCodeEditor.cpp:694-697 (pin 7aff212). BBS: keep the fan speed unchanged at M625. Lowering it here
+                // would cancel the pre-started fan before the overhang is reached, e.g. when a timelapse M624/M625
+                // pair is inserted in the middle of an object.
+                if !crate::pin_7aff212!("GCODE_EDITOR") && pre_start_overhang_fan_time > 0.0 && self.m_current_fan_speed > self.m_fan_speed
                 {
                     new_gcode.push_str(&format_set_fan(self.m_fan_speed));
                 }

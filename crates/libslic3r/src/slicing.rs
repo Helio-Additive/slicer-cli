@@ -1587,7 +1587,9 @@ impl SlicingParams {
         //BBS
         params.gap_object_support = cfg_float(object_config, "support_bottom_z_distance");
         params.gap_support_object = cfg_float(object_config, "support_top_z_distance");
-        if params.gap_object_support <= 0. {
+        // Slicing.cpp:159-161 (pin 7aff212): a bottom distance of 0 means no gap. Negative values still fall back
+        // to the top distance. The pin before fell back for 0 too.
+        if if crate::pin_7aff212!("SLICING") { params.gap_object_support < 0. } else { params.gap_object_support <= 0. } {
             params.gap_object_support = params.gap_support_object;
         }
 
