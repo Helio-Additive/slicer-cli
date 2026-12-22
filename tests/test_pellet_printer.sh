@@ -61,8 +61,8 @@ check "no flow ramps unless they are on" "$(ramps pellet)" 0
 slice ramped "${PELLET[@]}" "${RAMPS[@]}"
 check "flow ramps are written" "$([ "$(ramps ramped)" -gt 0 ] && echo yes || echo no)" yes
 check "flow ramps keep the amount of plastic" "$(ratio ramped pellet)" 1.0
-slice thick "${PELLET[@]}" --layer-height=1 "${COOLING[@]}" --volume-based-cooling=0
-slice thick_cooled "${PELLET[@]}" --layer-height=1 "${COOLING[@]}"
+slice thick "${PELLET[@]}" --process-preset "1.50mm Standard" "${COOLING[@]:0:4}"
+slice thick_cooled "${PELLET[@]}" --process-preset "1.50mm Standard" "${COOLING[@]}"
 check "a thick layer gets more time to cool" "$([ "$(seconds thick_cooled)" -gt "$(seconds thick)" ] && echo yes || echo no)" yes
 slice normal_all "${NORMAL[@]}" "${RAMPS[@]:1}" "${COOLING[@]:4}"
 check "filament printer slices with the pellet settings" "$RC" 0
