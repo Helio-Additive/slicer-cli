@@ -162,6 +162,12 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     // 2722-2724: the nozzles the grouping is given (the sizes of the groups, the padding when nothing is loaded, the
     // diameters an extruder carries), the manual nozzle map and its checks.
     "PIN_7AFF212_TOOL_ORDERING",
+    // GCode/ToolOrderUtils.cpp 1724-1732: the nozzles of an extruder are walked in ascending order within a layer,
+    // with only the nozzle used last on the layer before moved to the front.
+    "PIN_7AFF212_TOOL_ORDER_UTILS",
+    // The front end of the pin (src/cli_model_load.cpp 131-209, src/cli_startup.cpp 393-417): a project another
+    // app saved is geometry for the Bambu Studio engine, and the refusal says which app saved it.
+    "PIN_7AFF212_CLI",
 ];
 
 /// Whether the installed engine's source has the change of Bambu Studio's pin `7aff212` that the gate

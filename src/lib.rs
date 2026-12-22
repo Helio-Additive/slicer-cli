@@ -12,6 +12,7 @@
 
 mod cli_command_line;
 mod cli_gcode_timing;
+mod cli_printer_catalog;
 mod desktop_presets;
 pub mod engine_choice;
 pub mod engine_cli;

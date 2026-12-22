@@ -264,11 +264,39 @@ fn geometry_only_3mf_check(request: &SliceRequest) -> Result<(), (String, i32)> 
     {
         return Ok(());
     }
-    let sentence = format!(
+    let mut sentence = format!(
         "{} holds geometry only, with no printer or print settings. Name the printer with --printer-preset (and \
          optionally --process-preset and --filament-preset), or give settings files with --load-settings.",
         request.input.display()
     );
+    // src/cli_startup.cpp 393-417 (the front end of the pin 7aff212): another app's project. This engine reads its
+    // geometry only, and the binary that reads its settings is named when there is one.
+    let app = if libslic3r::faithful_gate("PIN_7AFF212_CLI") { libslic3r::app_slice::other_app_project(&request.input) } else { String::new() };
+    if !app.is_empty() {
+        sentence = format!(
+            "{} is a project saved by {app}. This engine reads only its geometry, as Bambu Studio does: name the printer \
+             to slice it for with --printer-preset",
+            request.input.display()
+        );
+        let printer_model = libslic3r::app_slice::read_zip_member(&request.input, "Metadata/project_settings.config")
+            .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+            .and_then(|settings| settings.as_object()?.get("printer_model")?.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let fit = match std::env::current_exe().ok().and_then(|exe| exe.canonicalize().ok()).and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+            Some(exe_dir) if !printer_model.is_empty() => crate::cli_printer_catalog::engine_fit_for(&exe_dir, &printer_model),
+            _ => crate::cli_printer_catalog::EngineFit::default(),
+        };
+        // The saving app's own engine first, then the other one that has the project's printer.
+        let snapmaker_made = app.starts_with("Snapmaker_Orca-");
+        if snapmaker_made && fit.third_has {
+            sentence += &format!(", or slice it as saved with {}", fit.third_binary);
+        } else if fit.other_has {
+            sentence += &format!(", or slice it as saved with {}", fit.other_binary);
+        } else if fit.third_has {
+            sentence += &format!(", or slice it as saved with {}", fit.third_binary);
+        }
+        sentence += ".";
+    }
     eprintln!("Error: {sentence}");
     let Some(slice_plate) = request.slice_plate else {
         return Err((String::new(), 1));

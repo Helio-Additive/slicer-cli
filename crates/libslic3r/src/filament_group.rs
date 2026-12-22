@@ -1140,6 +1140,13 @@ impl FilamentGroup {
 
             let mg = MemoryedGroup::new(used_labels.clone(), score, prefer_level);
             update_memoryed_groups(&mg, one_change_budget, self.ctx.group_info.max_gap_threshold, &mut self.m_memoryed_heap);
+            if crate::probe_enabled("FGPROBE") {
+                eprint!("[FG] group");
+                for l in used_labels {
+                    eprint!(" {l}");
+                }
+                eprintln!(" prefer={prefer_level} score={score:.6} flush={flush_vol}");
+            }
         }
 
         if let Some(c) = cost {
@@ -2023,6 +2030,39 @@ impl FilamentGroup {
                 }
             }
 
+            if crate::probe_enabled("FGPROBE") {
+                eprintln!(
+                    "[FG] k={k} n={n} master={} total={} strategy={} with_time={}",
+                    available_ctx.machine_info.master_extruder_id,
+                    available_ctx.group_info.total_filament_num,
+                    available_ctx.group_info.strategy as i32,
+                    available_ctx.speed_info.group_with_time as i32
+                );
+                for i in 0..k as usize {
+                    let nz = &available_ctx.nozzle_info.nozzle_list[i];
+                    eprintln!(
+                        "[FG] nozzle {i} group_id={} full={} d={} vol={} ext={} installed={} cap={} status={} prefer={}",
+                        nz.group_id,
+                        full_nozzle_ids[i],
+                        nz.diameter,
+                        nz.volume_type as i32,
+                        nz.extruder_id,
+                        nz.installed as i32,
+                        available_ctx.nozzle_info.per_nozzle_capacity.get(i).copied().unwrap_or(-1),
+                        available_ctx.nozzle_info.nozzle_status.get(nz.group_id).copied().unwrap_or(-1),
+                        available_ctx.machine_info.prefer_non_model_filament.get(i).map_or(-1, |&b| b as i32)
+                    );
+                }
+                for i in 0..n as usize {
+                    eprint!("[FG] cand {i} (filament {}):", used_filaments[i]);
+                    for c in &candidates[i] {
+                        eprint!(" {c}");
+                    }
+                    eprintln!();
+                }
+                eprintln!("[FG] assignments={} groups={}", assignment_num.unwrap_or(-1), enum_groups.as_ref().map_or(-1, |g| g.len() as i64));
+                eprintln!("[FG] full nozzles={}", self.ctx.nozzle_info.nozzle_list.len());
+            }
             if let Some(enum_groups) = enum_groups {
                 result = available_group.calc_group_by_enum_pin_7aff212(k, &used_filaments, &enum_groups, cost);
             } else {
@@ -2039,6 +2079,13 @@ impl FilamentGroup {
         }
 
         map_to_full_nozzle_ids(&mut result, &full_nozzle_ids);
+        if crate::probe_enabled("FGPROBE") {
+            eprint!("[FG] result");
+            for r in &result {
+                eprint!(" {r}");
+            }
+            eprintln!();
+        }
 
         change_memoryed_heaps_to_arrays(
             &mut available_group.m_memoryed_heap,
