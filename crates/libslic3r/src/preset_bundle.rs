@@ -6005,6 +6005,11 @@ impl PresetBundle {
         if filament_volume_maps.len() != num_filaments {
             filament_volume_maps.resize(num_filaments, NozzleVolumeType::NvtStandard as i32);
         }
+        // PresetBundle.cpp:5153-5155 (7aff212): the padded map is written back into the configuration, so what is
+        // sliced and what is written out agree.
+        if crate::pin_7aff212!("PRESET_BUNDLE") && filament_volume_map_opt.is_some() {
+            *ints_mut(&mut out, "filament_volume_map", false)?.expect("filament_volume_map") = filament_volume_maps.clone();
+        }
 
         // Collect the "compatible_printers_condition" and "inherits" values over all presets (print, filaments, printers) into a single vector.
         let mut compatible_printers_condition: Vec<String> = Vec::new();
