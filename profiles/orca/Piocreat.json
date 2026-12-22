@@ -1,0 +1,50 @@
+{
+    "name": "Piocreat",
+    "version": "02.04.00.00",
+    "force_update": "0",
+    "description": "Piocreat pellet printers",
+    "machine_model_list": [
+        {
+            "name": "Piocreat G5 Ultra",
+            "sub_path": "machine/Piocreat G5 Ultra.json"
+        }
+    ],
+    "machine_list": [
+        {
+            "name": "fdm_piocreat_g5_ultra_common",
+            "sub_path": "machine/fdm_piocreat_g5_ultra_common.json"
+        },
+        {
+            "name": "Piocreat G5 Ultra 2.0 nozzle",
+            "sub_path": "machine/Piocreat G5 Ultra 2.0 nozzle.json"
+        },
+        {
+            "name": "Piocreat G5 Ultra 3.0 nozzle",
+            "sub_path": "machine/Piocreat G5 Ultra 3.0 nozzle.json"
+        }
+    ],
+    "process_list": [
+        {
+            "name": "1.00mm Vase @Piocreat G5 Ultra 2.0",
+            "sub_path": "process/1.00mm Vase @Piocreat G5 Ultra 2.0.json"
+        },
+        {
+            "name": "1.00mm Standard @Piocreat G5 Ultra 2.0",
+            "sub_path": "process/1.00mm Standard @Piocreat G5 Ultra 2.0.json"
+        },
+        {
+            "name": "1.00mm Vase @Piocreat G5 Ultra 3.0",
+            "sub_path": "process/1.00mm Vase @Piocreat G5 Ultra 3.0.json"
+        },
+        {
+            "name": "1.00mm Standard @Piocreat G5 Ultra 3.0",
+            "sub_path": "process/1.00mm Standard @Piocreat G5 Ultra 3.0.json"
+        }
+    ],
+    "filament_list": [
+        {
+            "name": "Generic PETG @Piocreat G5 Ultra",
+            "sub_path": "filament/Generic PETG @Piocreat G5 Ultra.json"
+        }
+    ]
+}
