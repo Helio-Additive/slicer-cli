@@ -138,6 +138,16 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     "PIN_7AFF212_BRIDGE_ANCHORS",
     // Layer.cpp 685-727: the support paths are fitted with arcs whether or not enable_arc_fitting is set.
     "PIN_7AFF212_LAYER",
+    // MinimumSpanningTree.cpp 44-92: Prim's algorithm keeps its distances in arrays by the vertex's index.
+    "PIN_7AFF212_MST",
+    // Support/TreeSupport.cpp, TreeSupport.hpp: the tree supports of the styles slim, strong and hybrid.
+    "PIN_7AFF212_TREE_SUPPORT",
+    // Support/TreeModelVolumes.cpp 126-146, 477-529, TreeSupport3D.cpp 1300-1304, TreeSupportCommon.hpp 78-80, 363:
+    // the organic tree's collision with the extrudable outline in the top gap, its outset and its raft heights.
+    "PIN_7AFF212_TREE_VOLUMES",
+    // Support/SupportCommon.cpp 400-401, 2329-2365, SupportParameters.hpp 128-137, Support/SupportMaterial.cpp: the
+    // raft's own first layer height and flows, and the changes of the normal supports.
+    "PIN_7AFF212_SUPPORT",
 ];
 
 /// Whether the installed engine's source has the change of Bambu Studio's pin `7aff212` that the gate
