@@ -33,7 +33,7 @@
     "elefant_foot_compensation": "0",
     "brim_type": "outer_only",
     "brim_width": "10",
-    "brim_object_gap": "3",
+    "brim_object_gap": "2",
     "skirt_loops": "0",
     "seam_position": "nearest",
     "infill_wall_overlap": "25%",
