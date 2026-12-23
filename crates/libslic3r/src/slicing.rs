@@ -81,6 +81,18 @@ pub struct SlicingParams {
     /// Slicing.hpp:56
     pub contact_raft_layer_height: CoordF,
 
+    /// Slicing.hpp 71-72 (7aff212): height of the first raft layer. Equal to first_print_layer_height unless the raft is
+    /// pinned to a filament.
+    pub raft_first_layer_height: CoordF,
+    /// Slicing.hpp 73-75 (7aff212): BBS multi-diameter: 1-based filament of an automatic raft and its nozzle; 0 keeps
+    /// the regular resolution.
+    pub raft_filament_id: i32,
+    pub raft_nozzle_diameter: CoordF,
+    /// Slicing.hpp 76-78 (7aff212): raft interface layers: the explicit support interface filament, else the raft
+    /// filament.
+    pub raft_interface_filament_id: i32,
+    pub raft_interface_nozzle_diameter: CoordF,
+
     /// Whether the first object layer uses bridging flow over non-soluble raft
     /// Slicing.hpp:81
     pub first_object_layer_bridging: bool,
@@ -173,6 +185,18 @@ impl SlicingParams {
         self.base_raft_layers + self.interface_raft_layers
     }
 
+    /// The height of the first raft layer, as the support generators read it: `raft_first_layer_height` of
+    /// Slicing.hpp 71-72 (7aff212) for a raft pinned to a filament, which is the only raft whose first layer is not
+    /// `first_print_layer_height`. The member is filled by `create_from_config` of that pin alone; parameters made
+    /// another way (another engine, the pin before, a test) have the first layer height in its place.
+    pub fn first_raft_layer_height(&self) -> CoordF {
+        if self.raft_filament_id > 0 {
+            self.raft_first_layer_height
+        } else {
+            self.first_print_layer_height
+        }
+    }
+
     /// Check if the first object layer height is fixed
     /// Slicing.hpp:42
     pub fn first_object_layer_height_fixed(&self) -> bool {
@@ -221,6 +245,11 @@ impl SlicingParams {
             base_raft_layer_height: 0.0,
             interface_raft_layer_height: 0.0,
             contact_raft_layer_height: 0.0,
+            raft_first_layer_height: 0.0,
+            raft_filament_id: 0,
+            raft_nozzle_diameter: 0.0,
+            raft_interface_filament_id: 0,
+            raft_interface_nozzle_diameter: 0.0,
             first_object_layer_bridging: false,
             soluble_interface: false,
             gap_raft_object: 0.0,
@@ -259,6 +288,11 @@ impl Default for SlicingParams {
             base_raft_layer_height: 0.3,
             interface_raft_layer_height: 0.2,
             contact_raft_layer_height: 0.2,
+            raft_first_layer_height: 0.0,
+            raft_filament_id: 0,
+            raft_nozzle_diameter: 0.0,
+            raft_interface_filament_id: 0,
+            raft_interface_nozzle_diameter: 0.0,
             first_object_layer_bridging: false,
             soluble_interface: false,
             gap_raft_object: 0.1,
@@ -305,6 +339,8 @@ pub fn equal_layering(sp1: &SlicingParams, sp2: &SlicingParams) -> bool {
         && sp1.base_raft_layer_height == sp2.base_raft_layer_height
         && sp1.interface_raft_layer_height == sp2.interface_raft_layer_height
         && sp1.contact_raft_layer_height == sp2.contact_raft_layer_height
+        // Slicing.hpp 144 (7aff212). Without an automatic raft it is the first layer height of both, in either pin.
+        && sp1.raft_first_layer_height == sp2.raft_first_layer_height
         && sp1.layer_height == sp2.layer_height
         && sp1.layer_grid_subdivision == sp2.layer_grid_subdivision
         && sp1.layer_grid_multiplier == sp2.layer_grid_multiplier
@@ -1494,9 +1530,38 @@ impl SlicingParams {
         )
     }
 
+    /// [`Self::create_from_config`] with the two arguments Bambu Studio 02.09.02 adds (Slicing.hpp 46-48): the
+    /// filament of an automatic raft and the nozzle diameter of the presets.
+    pub fn create_from_config_with_raft(
+        print_config: &SlicingConfig,
+        object_config: &SlicingConfig,
+        object_height: CoordF,
+        object_extruders: &[u32],
+        layer_grid_subdivision: i32,
+        layer_grid_multiplier: i32,
+        single_diameter_layering_nozzle: f64,
+        object_shrinkage_compensation: &crate::geometry::geometry::Vec3d,
+        raft_filament_id: i32,
+        preset_nozzle_diameter: f64,
+    ) -> SlicingParams {
+        crate::engine::engine().slicing_parameters_create_from_config_with_raft(
+            print_config,
+            object_config,
+            object_height,
+            object_extruders,
+            layer_grid_subdivision,
+            layer_grid_multiplier,
+            single_diameter_layering_nozzle,
+            object_shrinkage_compensation,
+            raft_filament_id,
+            preset_nozzle_diameter,
+        )
+    }
+
     /// Slicing.cpp:63-209 `SlicingParameters SlicingParameters::create_from_config(const PrintConfig &print_config,
     /// const PrintObjectConfig &object_config, coordf_t object_height, const std::vector<unsigned int> &object_extruders,
     /// int layer_grid_subdivision, int layer_grid_multiplier, double single_diameter_layering_nozzle)`.
+    /// Slicing.cpp 63-73 of 7aff212 adds `int raft_filament_id, double preset_nozzle_diameter`.
     pub fn create_from_config_bambu(
         print_config: &SlicingConfig,
         object_config: &SlicingConfig,
@@ -1505,6 +1570,8 @@ impl SlicingParams {
         layer_grid_subdivision: i32,
         layer_grid_multiplier: i32,
         single_diameter_layering_nozzle: f64,
+        raft_filament_id: i32,
+        preset_nozzle_diameter: f64,
     ) -> SlicingParams {
         use crate::adaptive_layer_merge::adaptive_layer_height_range;
         use crate::gcode::wipe_tower::cfg_float;
@@ -1610,9 +1677,58 @@ impl SlicingParams {
             params.contact_raft_layer_height = params.layer_height.max(0.75 * support_material_interface_extruder_dmr);
             params.first_object_layer_height = params.layer_height;
         }
+        // Slicing.cpp 181 (7aff212)
+        params.raft_first_layer_height = initial_layer_print_height;
+
+        // Slicing.cpp 183-209 (7aff212): the automatic raft of a multi-diameter print. Its layers take their heights
+        // from the nozzle that was picked, the height worked out above from the finest nozzle being too thin for a
+        // wide one; the first layer is the first layer height that was set, scaled by the ratio of the nozzles, as
+        // the first layer of a tree support with a support filament of its own is.
+        if params.raft_layers() > 0 && raft_filament_id > 0 && crate::pin_7aff212!("SLICING") {
+            let raft_nozzle = nozzle_diameter_for_filament(print_config, raft_filament_id as u32) as f64;
+            // An interface filament that was set prints the raft's interface layers, which still hold a body of the
+            // raft filament: both nozzles must be able to print their height.
+            let interface_filament = if cfg_int_value(object_config, "support_interface_filament") > 0 {
+                cfg_int_value(object_config, "support_interface_filament")
+            } else {
+                raft_filament_id
+            };
+            let interface_nozzle = nozzle_diameter_for_filament(print_config, interface_filament as u32) as f64;
+            let range = adaptive_layer_height_range(raft_nozzle);
+            let interface_range = adaptive_layer_height_range(interface_nozzle);
+            let interface_min = range.min_height.max(interface_range.min_height);
+            let interface_max = range.max_height.min(interface_range.max_height);
+            // No automatic choice for a raft of one layer, which is all interface, and for two nozzles without a
+            // layer height in common.
+            if raft_nozzle > EPSILON
+                && interface_nozzle > EPSILON
+                && interface_min <= interface_max + EPSILON
+                && !(interface_filament != raft_filament_id && params.raft_layers() == 1)
+            {
+                let first = if preset_nozzle_diameter > EPSILON {
+                    authored_initial_layer_height * raft_nozzle / preset_nozzle_diameter
+                } else {
+                    authored_initial_layer_height
+                };
+                params.raft_filament_id = raft_filament_id;
+                params.raft_nozzle_diameter = raft_nozzle;
+                params.raft_interface_filament_id = interface_filament;
+                params.raft_interface_nozzle_diameter = interface_nozzle;
+                // `std::clamp(v, lo, hi)`: `v < lo ? lo : hi < v ? hi : v`, also where `hi` is below `lo` by less than
+                // EPSILON (f64::clamp panics there).
+                let std_clamp = |v: f64, lo: f64, hi: f64| if v < lo { lo } else if hi < v { hi } else { v };
+                params.raft_first_layer_height = std_clamp(first, range.min_height, range.max_height);
+                params.base_raft_layer_height = std_clamp(0.75 * raft_nozzle, range.min_height, range.max_height);
+                params.interface_raft_layer_height = std_clamp(0.75 * interface_nozzle, interface_min, interface_max);
+                params.contact_raft_layer_height = params.interface_raft_layer_height;
+            }
+        }
 
         if params.has_raft() {
             // Raise first object layer Z by the thickness of the raft itself plus the extra distance required by the support material logic.
+            // Slicing.cpp 222-230 (7aff212): `params.raft_first_layer_height` where the pin before had
+            // `initial_layer_print_height`, which it equals without an automatic raft.
+            let initial_layer_print_height = params.raft_first_layer_height;
             if params.raft_layers() == 1 {
                 // There is only the contact layer.
                 params.contact_raft_layer_height = initial_layer_print_height;

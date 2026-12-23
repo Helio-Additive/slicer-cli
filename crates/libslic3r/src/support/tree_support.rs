@@ -3141,8 +3141,9 @@ impl<'a> TreeSupport<'a> {
             let mut raft_print_z: CoordF = 0.0;
             let mut raft_slice_z: CoordF;
             if self.m_slicing_params.base_raft_layers > 0 {
-                // Do not add the raft contact layer, 1st layer should use first_print_layer_height
-                let height = self.m_slicing_params.first_print_layer_height;
+                // Do not add the raft contact layer, 1st layer should use raft_first_layer_height
+                // (TreeSupport.cpp 1666-1667 of 7aff212)
+                let height = self.m_slicing_params.first_raft_layer_height();
                 raft_print_z += height;
                 raft_slice_z = raft_print_z - height / 2.0;
                 self.m_object.add_tree_support_layer(layer_id, height, raft_print_z, raft_slice_z);
@@ -7515,10 +7516,18 @@ impl<'a> TreeSupport<'a> {
 
         raft_areas = cx::offset_ex(&raft_areas, scale_(3.) as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT);
 
-        // TreeSupport.cpp:3338-3342 (pin 7aff212) `raft_flow`: an automatic raft of a multi-diameter print
-        // (`m_slicing_params.raft_filament_id > 0`) takes the flows of SupportParameters.hpp 128-137. FIDELITY-NOTE:
-        // the slicing parameters of the port carry no raft filament yet (Slicing.cpp 181-209), so every raft keeps
-        // `Flow(support_extrusion_width, height, nozzle_diameter)`, which is what a raft that is not automatic gets.
+        // TreeSupport.cpp:3337-3342 (pin 7aff212)
+        // BBS multi-diameter: an automatic raft is sized for its own nozzles, see SupportParameters.
+        let auto_raft = self.m_slicing_params.raft_filament_id > 0;
+        let raft_base_flow = self.m_support_params.raft_base_flow;
+        let raft_interface_flow = self.m_support_params.raft_interface_flow;
+        let raft_flow = |auto_raft_flow: &Flow, height: CoordF| -> FlowResult<Flow> {
+            if auto_raft {
+                auto_raft_flow.with_height((height as f32) as f64)
+            } else {
+                Flow::new(support_extrusion_width, height, nozzle_diameter)
+            }
+        };
 
         let mut layer_nr: usize = 0;
         while layer_nr < self.m_slicing_params.base_raft_layers {
@@ -7526,7 +7535,7 @@ impl<'a> TreeSupport<'a> {
             let expand_offset: CoordF = if layer_nr == 0 { raft_first_layer_expansion } else { 0. };
             let mut raft_areas1 = cx::offset_ex(&raft_areas, scale_(expand_offset) as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT);
 
-            let support_flow = Flow::new(support_extrusion_width, ts_height, nozzle_diameter)?;
+            let support_flow = raft_flow(&raft_base_flow, ts_height)?;
             let mut filler_raft = fill_factory.new_from_type(InfillPattern::Rectilinear);
             filler_raft.fill_mut().angle = if layer_nr == 0 { (M_PI / 2.) as f32 } else { 0. };
             filler_raft.fill_mut().spacing = support_flow.spacing();
@@ -7546,7 +7555,7 @@ impl<'a> TreeSupport<'a> {
             let mut entities = std::mem::take(&mut self.m_object.m_support_layers[layer_nr].support_fills.entities);
             // wall of first layer raft
             if layer_nr == 0 {
-                let flow = Flow::new(support_extrusion_width, ts_height, nozzle_diameter)?;
+                let flow = support_flow;
                 extrusion_entities_append_loops(
                     &mut entities,
                     to_polygons(&raft_areas1),
@@ -7587,10 +7596,13 @@ impl<'a> TreeSupport<'a> {
                 (ts_layer.layer.height, ts_layer.layer.id(), ts_layer.layer.print_z)
             };
 
-            let support_flow = Flow::new(support_extrusion_width, ts_height, nozzle_diameter)?;
+            // TreeSupport.cpp:3379-3381 (pin 7aff212): an interface filament that was set prints the interface
+            // areas with its own nozzle. Without an automatic raft the two flows are the same.
+            let support_flow = raft_flow(&raft_base_flow, ts_height)?;
+            let interface_flow = raft_flow(&raft_interface_flow, ts_height)?;
             let mut filler_interface = fill_factory.new_from_type(InfillPattern::Rectilinear);
             filler_interface.fill_mut().angle = (M_PI / 2.) as f32; // interface should be perpendicular to base
-            filler_interface.fill_mut().spacing = support_flow.spacing();
+            filler_interface.fill_mut().spacing = interface_flow.spacing();
 
             let mut fill_params = default_fill_params();
             fill_params.density = (interface_density as f32) as f64;
@@ -7604,7 +7616,7 @@ impl<'a> TreeSupport<'a> {
                     filler_interface.as_mut(),
                     &fill_params,
                     ExtrusionRole::SupportMaterialInterface,
-                    &support_flow,
+                    &interface_flow,
                 )?;
 
                 if self.m_support_params.enable_support_ironing
@@ -7612,10 +7624,12 @@ impl<'a> TreeSupport<'a> {
                     && layer_nr == self.m_slicing_params.base_raft_layers + self.m_slicing_params.interface_raft_layers - 1
                 {
                     let bbox_object = BoundingBox::from_points_minmax(point_from_f64(-scale_(1.), -scale_(1.0)), point_from_f64(scale_(1.), scale_(1.)));
-                    self.generate_support_ironing_entity(fill_factory, &raft_interface_areas, &bbox_object, ts_id, ts_print_z, &mut entities, &support_flow)?;
+                    self.generate_support_ironing_entity(fill_factory, &raft_interface_areas, &bbox_object, ts_id, ts_print_z, &mut entities, &interface_flow)?;
                 }
 
                 fill_params.density = ((raft_first_layer_density * 0.01) as f32) as f64;
+                // TreeSupport.cpp:3401 (pin 7aff212)
+                filler_interface.fill_mut().spacing = support_flow.spacing();
                 fill_expolygons_generate_paths(&mut entities, &mut raft_base_areas, filler_interface.as_mut(), &fill_params, ExtrusionRole::SupportMaterial, &support_flow)?;
                 Ok(())
             })();
@@ -7627,7 +7641,7 @@ impl<'a> TreeSupport<'a> {
         // layers between raft and object
         while layer_nr < self.m_raft_layers {
             let ts_height = self.m_object.m_support_layers[layer_nr].layer.height;
-            let support_flow = Flow::new(support_extrusion_width, ts_height, nozzle_diameter)?;
+            let support_flow = raft_flow(&raft_base_flow, ts_height)?;
             let mut filler_raft = fill_factory.new_from_type(InfillPattern::Rectilinear);
             filler_raft.fill_mut().angle = (M_PI / 2.) as f32;
             filler_raft.fill_mut().spacing = support_flow.spacing();

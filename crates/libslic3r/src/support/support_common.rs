@@ -1783,8 +1783,9 @@ pub fn generate_raft_base(
             layer_storage
                 .allocate(if slicing_params.base_raft_layers > 0 { SupporLayerType::SltRaftBase } else { SupporLayerType::SltRaftInterface });
             raft_layers.push(new_layer);
-            layer_storage[new_layer].print_z = slicing_params.first_print_layer_height;
-            layer_storage[new_layer].height = slicing_params.first_print_layer_height;
+            // SupportCommon.cpp 400-401 (7aff212): `slicing_params.raft_first_layer_height`
+            layer_storage[new_layer].print_z = slicing_params.first_raft_layer_height();
+            layer_storage[new_layer].height = slicing_params.first_raft_layer_height();
             layer_storage[new_layer].bottom_z = 0.;
             first_layer = cu::union_2(&first_layer, &base);
             if inflate_factor_1st_layer < 0. {
@@ -3754,16 +3755,18 @@ pub fn generate_support_toolpaths(
                 }
             };
             // Trees may cut through the raft layers down to a print bed.
+            // SupportCommon.cpp 2329, 2334 (7aff212): `support_params.raft_base_flow`, which is
+            // `support_material_flow` unless the raft is pinned to a filament.
             let flow = Flow::new(
-                support_params.support_material_flow.width() as f32 as f64,
+                support_params.raft_base_flow.width() as f32 as f64,
                 raft_layer.height as f32 as f64,
-                support_params.support_material_flow.nozzle_diameter(),
+                support_params.raft_base_flow.nozzle_diameter(),
             )?;
             debug_assert!(!raft_layer.bridging);
             if !to_infill_polygons.is_empty() {
                 let filler = filler_support.as_mut();
                 filler.fill_mut().angle = support_params.raft_angle_base;
-                filler.fill_mut().spacing = support_params.support_material_flow.spacing();
+                filler.fill_mut().spacing = support_params.raft_base_flow.spacing();
                 filler.fill_mut().link_max_length = scale_(filler.fill().spacing * link_max_length_factor / support_params.support_density) as i32 as Coord;
                 let trimmed: Polygons;
                 fill_expolygons_with_sheath_generate_paths(
@@ -3804,7 +3807,14 @@ pub fn generate_support_toolpaths(
             filler.fill_mut().angle = support_params.raft_interface_angle(support_layer.interface_id());
             // We don't use $base_flow->spacing because we need a constant spacing
             // value that guarantees that all layers are correctly aligned.
-            filler.fill_mut().spacing = support_params.support_material_flow.spacing();
+            // SupportCommon.cpp 2363-2365 (7aff212): A raft interface pinned to its own nozzle follows its own lines
+            // instead.
+            filler.fill_mut().spacing =
+                if (slicing_params.raft_interface_nozzle_diameter - slicing_params.raft_nozzle_diameter).abs() > EPSILON {
+                    support_params.raft_interface_flow.spacing()
+                } else {
+                    support_params.raft_base_flow.spacing()
+                };
             debug_assert!(!raft_layer.bridging);
             flow = Flow::new(
                 support_params.raft_interface_flow.width() as f32 as f64,

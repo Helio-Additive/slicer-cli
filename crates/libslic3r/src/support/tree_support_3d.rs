@@ -10977,18 +10977,61 @@ pub fn generate_support_material_bambu(
         if painted {
             support_material.custom_facets_projector = Some(&crate::print_object::faithful::PaintedSupports);
         }
-        return support_material.generate(this, fill_factory);
+        support_material.generate(this, fill_factory)?;
+    } else {
+        // TreeSupport.cpp:632 m_machine_border.contour = get_bed_shape_with_excluded_area(*m_print_config);
+        let bed = get_bed_shape_with_excluded_area(print.full_print_config(), false);
+        // PrintObject.cpp: the SupportParameters constructor throws on an invalid flow.
+        let params = SupportParameters::new(this, print).map_err(|e| crate::Error::Slicing(format!("{e:?}")))?;
+        let organic = OrganicTreeSupport3D { idx, fill_factory, throw_on_cancel: &|| {} };
+        let mut ts = crate::support::tree_support::TreeSupport::new(this, print, &sp, params, &bed);
+        if painted {
+            ts.custom_facets_projector = Some(Box::new(crate::print_object::faithful::PaintedSupports));
+        }
+        ts.generate(fill_factory, &organic)?;
     }
-    // TreeSupport.cpp:632 m_machine_border.contour = get_bed_shape_with_excluded_area(*m_print_config);
-    let bed = get_bed_shape_with_excluded_area(print.full_print_config(), false);
-    // PrintObject.cpp: the SupportParameters constructor throws on an invalid flow.
-    let params = SupportParameters::new(this, print).map_err(|e| crate::Error::Slicing(format!("{e:?}")))?;
-    let organic = OrganicTreeSupport3D { idx, fill_factory, throw_on_cancel: &|| {} };
-    let mut ts = crate::support::tree_support::TreeSupport::new(this, print, &sp, params, &bed);
-    if painted {
-        ts.custom_facets_projector = Some(Box::new(crate::print_object::faithful::PaintedSupports));
+    pin_raft_layers_to_the_raft_filament(this, print, &sp, support_type);
+    Ok(())
+}
+
+/// PrintObject.cpp 6104-6122 (7aff212), the end of `_generate_support_material()`:
+/// BBS multi-diameter: pin the raft layers to the filament the raft was sized for, so ToolOrdering and the
+/// G-code export print them with it instead of whatever "don't care" filament is active.
+fn pin_raft_layers_to_the_raft_filament(
+    this: &mut pf::PrintObject,
+    print: &pf::Print,
+    m_slicing_params: &crate::slicing::SlicingParams,
+    support_type: crate::print_config::enums::SupportType,
+) {
+    use crate::config::ConfigEnum;
+    use crate::print_config::enums::SupportMaterialStyle;
+    use crate::support::support_parameters::{config_flag_or_false, resolve_support_style};
+    if m_slicing_params.raft_filament_id > 0 {
+        let print_config = print.config();
+        let support_style = SupportMaterialStyle::from_int(crate::gcode::wipe_tower::cfg_enum(this.config(), "support_style"));
+        let tree = crate::print_config::config_def::is_tree(support_type)
+            && resolve_support_style(
+                support_style,
+                support_type,
+                this.has_variable_layer_heights,
+                m_slicing_params.soluble_interface,
+                config_flag_or_false(print_config, "heat_preserve_mode"),
+                config_flag_or_false(print_config, "enable_support_ring"),
+                print.uses_multiple_nozzle_diameters(),
+            ) != SupportMaterialStyle::SmsTreeOrganic;
+        for layer_id in 0..this.support_layer_count() {
+            let layer = &mut this.m_support_layers[layer_id];
+            if layer_id >= m_slicing_params.raft_layers()
+                && (!tree || layer.layer.print_z > m_slicing_params.object_print_z_min + crate::libslic3r::EPSILON)
+            {
+                break;
+            }
+            layer.planned_filament_id = m_slicing_params.raft_filament_id;
+            layer.planned_nozzle_diameter = m_slicing_params.raft_nozzle_diameter;
+            layer.planned_interface_filament_id = m_slicing_params.raft_interface_filament_id;
+            layer.planned_interface_nozzle_diameter = m_slicing_params.raft_interface_nozzle_diameter;
+        }
     }
-    ts.generate(fill_factory, &organic)
 }
 
 /// The live caller of the tree supports (gate `TREE_SUPPORT_ORGANIC_PIN`, print.rs / print_object.rs):

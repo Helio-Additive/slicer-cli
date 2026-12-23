@@ -581,6 +581,34 @@ pub trait Engine: Send + Sync {
         object_shrinkage_compensation: &crate::geometry::geometry::Vec3d,
     ) -> crate::slicing::SlicingParams;
 
+    /// `SlicingParameters::create_from_config` (Slicing.cpp) of an engine whose function takes the filament of an
+    /// automatic raft and the nozzle diameter of the presets (Bambu Studio from 02.09.02, Slicing.hpp 46-48). An engine
+    /// without the two arguments answers with [`Engine::slicing_parameters_create_from_config`].
+    fn slicing_parameters_create_from_config_with_raft(
+        &self,
+        print_config: &crate::print_config::config_def::DynamicPrintConfig,
+        object_config: &crate::print_config::config_def::DynamicPrintConfig,
+        object_height: f64,
+        object_extruders: &[u32],
+        layer_grid_subdivision: i32,
+        layer_grid_multiplier: i32,
+        single_diameter_layering_nozzle: f64,
+        object_shrinkage_compensation: &crate::geometry::geometry::Vec3d,
+        _raft_filament_id: i32,
+        _preset_nozzle_diameter: f64,
+    ) -> crate::slicing::SlicingParams {
+        self.slicing_parameters_create_from_config(
+            print_config,
+            object_config,
+            object_height,
+            object_extruders,
+            layer_grid_subdivision,
+            layer_grid_multiplier,
+            single_diameter_layering_nozzle,
+            object_shrinkage_compensation,
+        )
+    }
+
     /// Whether the settings ask for objects of another size to make up for the shrinkage of a filament
     /// (`Print::shrinkage_compensation()`, Print.cpp). Bambu Studio resizes the slices of a layer instead.
     fn filaments_compensate_shrinkage(&self, full_config: &crate::print_config::config_def::DynamicPrintConfig) -> bool;
@@ -1318,6 +1346,7 @@ mod bambu_pin {
             single_diameter_layering_nozzle: f64,
             _object_shrinkage_compensation: &crate::geometry::geometry::Vec3d,
         ) -> crate::slicing::SlicingParams {
+            // Slicing.hpp 46-48: `int raft_filament_id = 0, double preset_nozzle_diameter = 0.`
             crate::slicing::SlicingParams::create_from_config_bambu(
                 print_config,
                 object_config,
@@ -1326,6 +1355,33 @@ mod bambu_pin {
                 layer_grid_subdivision,
                 layer_grid_multiplier,
                 single_diameter_layering_nozzle,
+                0,
+                0.,
+            )
+        }
+        fn slicing_parameters_create_from_config_with_raft(
+            &self,
+            print_config: &crate::print_config::config_def::DynamicPrintConfig,
+            object_config: &crate::print_config::config_def::DynamicPrintConfig,
+            object_height: f64,
+            object_extruders: &[u32],
+            layer_grid_subdivision: i32,
+            layer_grid_multiplier: i32,
+            single_diameter_layering_nozzle: f64,
+            _object_shrinkage_compensation: &crate::geometry::geometry::Vec3d,
+            raft_filament_id: i32,
+            preset_nozzle_diameter: f64,
+        ) -> crate::slicing::SlicingParams {
+            crate::slicing::SlicingParams::create_from_config_bambu(
+                print_config,
+                object_config,
+                object_height,
+                object_extruders,
+                layer_grid_subdivision,
+                layer_grid_multiplier,
+                single_diameter_layering_nozzle,
+                raft_filament_id,
+                preset_nozzle_diameter,
             )
         }
         fn filaments_compensate_shrinkage(&self, _full_config: &crate::print_config::config_def::DynamicPrintConfig) -> bool {

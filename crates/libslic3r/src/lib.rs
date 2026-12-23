@@ -142,7 +142,12 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     // and no fan line is written at M625.
     "PIN_7AFF212_GCODE_EDITOR",
     // Slicing.cpp 159-161: a support_bottom_z_distance of 0 is no gap; only a negative one falls back to the top
-    // distance. 181 and 222-230: the raft's first layer height is a member of its own.
+    // distance. 181 and 222-230: the raft's first layer height is a member of its own. 63-73 and 183-209 with
+    // PrintObject.cpp 3943-4004 and 6104-6122: the automatic raft of a print in multi-diameter mode is pinned to a
+    // filament of the object and takes its layer heights from that filament's nozzle; the readers of the pinned
+    // raft (SupportParameters.hpp 128-137, SupportCommon.cpp 400-401 and 2329-2365, TreeSupportCommon.hpp 363,
+    // TreeSupport.cpp 1666-1667 and 3337-3412) follow the slicing parameters, which carry no raft filament with
+    // this gate off.
     "PIN_7AFF212_SLICING",
     // MinimumSpanningTree.cpp 44-92: Prim's algorithm keeps its distances in arrays by the vertex's index.
     "PIN_7AFF212_MST",

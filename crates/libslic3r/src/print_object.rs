@@ -8895,7 +8895,8 @@ pub mod faithful {
                     cfg_float(&self.m_config, "layer_height") / (1.max(subdivision) as f64),
                 ) as i32;
             }
-            SlicingParams::create_from_config(
+            // PrintObject.cpp 4000-4004 (7aff212): `automatic_raft_filament(*this), primary_nozzle_diameter(full_config)`.
+            SlicingParams::create_from_config_with_raft(
                 print.config(),
                 &self.m_config,
                 self.model_object(print).bounding_box().max.z,
@@ -8904,7 +8905,91 @@ pub mod faithful {
                 multiplier,
                 single_diameter_layering_nozzle,
                 &crate::engine::engine().print_shrinkage_compensation(print),
+                self.automatic_raft_filament(print),
+                crate::print_config::config_def::primary_nozzle_diameter(full_config),
             )
+        }
+
+        /// PrintObject.cpp 3943-3989 (7aff212) `static int automatic_raft_filament(const PrintObject &object)`: the
+        /// filament of the automatic raft of a multi-diameter print, picked among the filaments of the parts that
+        /// stand on the bed: one that is not TPU first, then the wider nozzle. The candidates are filaments of this
+        /// object, so no support material combination is asked. 0: no automatic raft (no raft, a support filament
+        /// that was set, no multi-diameter mode).
+        pub fn automatic_raft_filament(&self, print: &Print) -> i32 {
+            use crate::config::{ConfigOptionBools, ConfigOptionStrings};
+            use crate::print_config::config_def::{layer_grid_subdivision, multi_nozzle_diameter_mode_enabled};
+            let config = &self.m_config;
+            let print_config = print.config();
+            if cfg_int(config, "raft_layers") <= 0
+                || cfg_int(config, "support_filament") != 0
+                || !multi_nozzle_diameter_mode_enabled(print.full_print_config())
+            {
+                return 0;
+            }
+
+            let model_object = self.model_object(print);
+            if model_object.instances.is_empty() {
+                return 0;
+            }
+            // Parts reaching down to the object's bottom, within the first grid step.
+            let inst_matrix = model_object.instances[0].get_transformation().get_matrix(true, false, false, false);
+            let bottom_z = model_object.raw_bounding_box().expect("an object with instances").min.z;
+            let first_step =
+                cfg_float(print_config, "initial_layer_print_height") / (1.max(layer_grid_subdivision(print.full_print_config())) as f64);
+            let filament_types: Vec<String> = print_config
+                .option("filament_type")
+                .and_then(|o| o.as_any().downcast_ref::<ConfigOptionStrings>())
+                .map(|o| o.values.clone())
+                .unwrap_or_default();
+            let filament_diameter_count =
+                print_config.option("filament_diameter").and_then(|o| o.as_vector_base()).map(|v| v.size()).unwrap_or(0);
+            let global_features = crate::model::GlobalFeatureFilaments::from_config(print.default_region_config(), filament_diameter_count);
+            let mut filaments: Vec<i32> = Vec::new();
+            for volume in &model_object.volumes {
+                if !volume.is_model_part() {
+                    continue;
+                }
+                if volume.mesh().transformed_bounding_box(&crate::model::eigen_mul_affine(&inst_matrix, &volume.matrix())).min.z
+                    > bottom_z + first_step + EPSILON
+                {
+                    continue;
+                }
+                filaments.extend(volume.get_extruders(model_object, &global_features));
+            }
+            // sort_remove_duplicates(filaments)
+            filaments.sort();
+            filaments.dedup();
+
+            // `ConfigOptionVector::get_at(i)`: the first value past the end.
+            let bool_at = |key: &str, idx: usize| -> bool {
+                print_config.option(key).and_then(|o| o.as_any().downcast_ref::<ConfigOptionBools>()).is_some_and(|o| {
+                    if idx < o.values.len() {
+                        o.values[idx] != 0
+                    } else {
+                        o.values.first().is_some_and(|&value| value != 0)
+                    }
+                })
+            };
+            let mut best: i32 = 0;
+            let mut best_is_tpu = true;
+            let mut best_nozzle: f64 = 0.;
+            for &filament_id in &filaments {
+                if filament_id <= 0
+                    || filament_id as usize > filament_types.len()
+                    || bool_at("filament_soluble", (filament_id - 1) as usize)
+                    || bool_at("filament_is_support", (filament_id - 1) as usize)
+                {
+                    continue;
+                }
+                let tpu = crate::support_recommended_params::is_tpu_filament_type(&filament_types[(filament_id - 1) as usize]);
+                let nozzle = crate::print::faithful::nozzle_diameter_for_filament(print_config, filament_id as u32) as f64;
+                if best == 0 || (best_is_tpu && !tpu) || (best_is_tpu == tpu && nozzle > best_nozzle + EPSILON) {
+                    best = filament_id;
+                    best_is_tpu = tpu;
+                    best_nozzle = nozzle;
+                }
+            }
+            best
         }
 
         /// PrintObject.cpp:3902-3923 `std::vector<unsigned int> PrintObject::object_extruders() const`:

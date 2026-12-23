@@ -632,6 +632,7 @@ impl Engine for BambuStudio {
         single_diameter_layering_nozzle: f64,
         _object_shrinkage_compensation: &::libslic3r::geometry::geometry::Vec3d,
     ) -> ::libslic3r::slicing::SlicingParams {
+        // Slicing.hpp 46-48: `int raft_filament_id = 0, double preset_nozzle_diameter = 0.`
         ::libslic3r::slicing::SlicingParams::create_from_config_bambu(
             print_config,
             object_config,
@@ -640,6 +641,35 @@ impl Engine for BambuStudio {
             layer_grid_subdivision,
             layer_grid_multiplier,
             single_diameter_layering_nozzle,
+            0,
+            0.,
+        )
+    }
+
+    /// Slicing.cpp 63-73 (7aff212): `create_from_config` with `raft_filament_id` and `preset_nozzle_diameter`.
+    fn slicing_parameters_create_from_config_with_raft(
+        &self,
+        print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+        object_config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+        object_height: f64,
+        object_extruders: &[u32],
+        layer_grid_subdivision: i32,
+        layer_grid_multiplier: i32,
+        single_diameter_layering_nozzle: f64,
+        _object_shrinkage_compensation: &::libslic3r::geometry::geometry::Vec3d,
+        raft_filament_id: i32,
+        preset_nozzle_diameter: f64,
+    ) -> ::libslic3r::slicing::SlicingParams {
+        ::libslic3r::slicing::SlicingParams::create_from_config_bambu(
+            print_config,
+            object_config,
+            object_height,
+            object_extruders,
+            layer_grid_subdivision,
+            layer_grid_multiplier,
+            single_diameter_layering_nozzle,
+            raft_filament_id,
+            preset_nozzle_diameter,
         )
     }
 

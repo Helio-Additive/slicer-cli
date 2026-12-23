@@ -889,7 +889,8 @@ impl TreeSupportSettings {
             // TreeSupportCommon.hpp:313-315
             // Fill in raft_layers with the heights of the layers below the first object layer.
             // First layer
-            let mut z = slicing_params.first_print_layer_height;
+            // TreeSupportCommon.hpp 363 (7aff212): `double z = slicing_params.raft_first_layer_height;`
+            let mut z = slicing_params.first_raft_layer_height();
             // TreeSupportCommon.hpp:316  this->raft_layers.emplace_back(z);
             this.raft_layers.push(z);
             // TreeSupportCommon.hpp:317-318  Raft base layers
