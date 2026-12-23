@@ -9267,17 +9267,25 @@ impl WipeTower {
         let ptrlw = cfg_float(config, "prime_tower_ramming_line_width");
         let ptff = cfg_float(config, "prime_tower_feedrate_factor");
         let line_width = if self.per_nozzle_tower_params {
-            crate::print_config::config_def::multi_nozzle_prime_tower_line_width(nozzle_diameter as f64, ptlw) as f32
+            // WipeTower.cpp 2054-2064 (7aff212): multi-diameter mode uses the per-diameter values of the printer
+            // model's rule set; the three lookups take the configuration.
+            crate::print_config::config_def::throw_configuration_error(
+                crate::print_config::config_def::multi_nozzle_prime_tower_line_width(config, nozzle_diameter as f64, ptlw),
+            ) as f32
         } else {
             ptlw as f32
         };
         let ramming_line_width = if self.per_nozzle_tower_params {
-            crate::print_config::config_def::multi_nozzle_prime_tower_ramming_line_width(nozzle_diameter as f64, ptrlw) as f32
+            crate::print_config::config_def::throw_configuration_error(
+                crate::print_config::config_def::multi_nozzle_prime_tower_ramming_line_width(config, nozzle_diameter as f64, ptrlw),
+            ) as f32
         } else {
             ptrlw as f32
         };
         let feedrate_factor = if self.per_nozzle_tower_params {
-            crate::print_config::config_def::multi_nozzle_prime_tower_feedrate_factor(nozzle_diameter as f64, ptff) as f32
+            crate::print_config::config_def::throw_configuration_error(
+                crate::print_config::config_def::multi_nozzle_prime_tower_feedrate_factor(config, nozzle_diameter as f64, ptff),
+            ) as f32
         } else {
             ptff as f32
         };

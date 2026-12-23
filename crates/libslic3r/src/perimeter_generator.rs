@@ -6063,7 +6063,12 @@ impl PerimeterGenerator {
         }
         let nozzle_diameter: f64 =
             crate::print::faithful::nozzle_diameter_for_filament(print_config, pg_cfg_int(config, "wall_filament") as u32) as f64;
-        crate::print_config::config_def::multi_nozzle_wall_loops(nozzle_diameter, preset_value)
+        // PerimeterGenerator.cpp 856 (7aff212): `multi_nozzle_wall_loops(*this->print_config, nozzle_diameter, preset_value)`
+        crate::print_config::config_def::throw_configuration_error(crate::print_config::config_def::multi_nozzle_wall_loops(
+            print_config,
+            nozzle_diameter,
+            preset_value,
+        ))
     }
 
     /// PerimeterGenerator.cpp:1886-1909 `std::vector<Polygons> PerimeterGenerator::generate_lower_polygons_series(float width)`

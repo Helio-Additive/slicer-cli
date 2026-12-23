@@ -191,31 +191,38 @@ mod functions {
                 }
             }
         }
+        // The lookups of pin 7aff212 read the rule set of the config's printer model from
+        // resources/info/multi_nozzle_rules.json (PrintConfig.cpp 227-281). The vectors are the tables the pin before
+        // kept in the code; the rule set of this model holds the same values, and its Direct Drive length (extruder
+        // type 0) is the retraction length that pin had, so the lines stay as they were recorded.
+        let mut rules_config = libslic3r::print_config::config_def::DynamicPrintConfig::new();
+        rules_config.set_key_value("printer_model", Box::new(ConfigOptionString::with_value("Bambu Lab H3C")));
+        libslic3r::utils::set_resources_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../references/BambuStudio/resources"));
         for d in [0.2, 0.4, 0.6, 0.8, 0.2005, 0.199, 0.401, 0.3, 1.0, 0.0, 0.4009, 0.39901, 0.8010, -0.2] {
             emit(vec![
                 "fn".into(),
                 "multi_nozzle_double".into(),
                 dbl(d),
                 "=>".into(),
-                dbl(multi_nozzle_retraction_length(d, 9.5)),
-                dbl(multi_nozzle_ironing_inset(d, 9.5)),
-                dbl(multi_nozzle_top_shell_thickness(d, 9.5)),
-                dbl(multi_nozzle_bottom_shell_thickness(d, 9.5)),
+                dbl(multi_nozzle_retraction_length(&rules_config, d, 0, 9.5).unwrap()),
+                dbl(multi_nozzle_ironing_inset(&rules_config, d, 9.5).unwrap()),
+                dbl(multi_nozzle_top_shell_thickness(&rules_config, d, 9.5).unwrap()),
+                dbl(multi_nozzle_bottom_shell_thickness(&rules_config, d, 9.5).unwrap()),
                 dbl(multi_nozzle_support_z_distance(d, 9.5)),
-                dbl(multi_nozzle_prime_tower_line_width(d, 9.5)),
-                dbl(multi_nozzle_prime_tower_ramming_line_width(d, 9.5)),
-                dbl(multi_nozzle_prime_tower_feedrate_factor(d, 9.5)),
+                dbl(multi_nozzle_prime_tower_line_width(&rules_config, d, 9.5).unwrap()),
+                dbl(multi_nozzle_prime_tower_ramming_line_width(&rules_config, d, 9.5).unwrap()),
+                dbl(multi_nozzle_prime_tower_feedrate_factor(&rules_config, d, 9.5).unwrap()),
             ]);
             emit(vec![
                 "fn".into(),
                 "multi_nozzle_int".into(),
                 dbl(d),
                 "=>".into(),
-                multi_nozzle_wall_loops(d, 99).to_string(),
-                multi_nozzle_top_shell_layers(d, 99).to_string(),
-                multi_nozzle_bottom_shell_layers(d, 99).to_string(),
-                multi_nozzle_top_color_penetration_layers(d, 99).to_string(),
-                multi_nozzle_bottom_color_penetration_layers(d, 99).to_string(),
+                multi_nozzle_wall_loops(&rules_config, d, 99).unwrap().to_string(),
+                multi_nozzle_top_shell_layers(&rules_config, d, 99).unwrap().to_string(),
+                multi_nozzle_bottom_shell_layers(&rules_config, d, 99).unwrap().to_string(),
+                multi_nozzle_top_color_penetration_layers(&rules_config, d, 99).unwrap().to_string(),
+                multi_nozzle_bottom_color_penetration_layers(&rules_config, d, 99).unwrap().to_string(),
             ]);
         }
         for k in [

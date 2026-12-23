@@ -9186,23 +9186,28 @@ pub mod faithful {
     /// PrintObject.cpp:2270-2283 `static EffectiveShellParameters effective_top_shell_parameters(const
     /// PrintObject &object, const PrintRegionConfig &config, double base_layer_height)`
     pub fn effective_top_shell_parameters(print: &Print, config: &PrintRegionConfig, base_layer_height: f64) -> EffectiveShellParameters {
-        use crate::print_config::config_def::{multi_nozzle_diameter_mode_enabled, multi_nozzle_top_shell_layers, multi_nozzle_top_shell_thickness};
+        use crate::print_config::config_def::{
+            multi_nozzle_diameter_mode_enabled, multi_nozzle_top_shell_layers, multi_nozzle_top_shell_thickness, throw_configuration_error,
+        };
         let mut out = EffectiveShellParameters { layers: cfg_int(config, "top_shell_layers"), thickness: cfg_float(config, "top_shell_thickness") };
         if !multi_nozzle_diameter_mode_enabled(print.full_print_config()) {
             return out;
         }
         let nozzle_diameter =
             crate::print::faithful::nozzle_diameter_for_filament(print.config(), cfg_int(config, "solid_infill_filament") as u32) as f64;
-        out.layers = multi_nozzle_top_shell_layers(nozzle_diameter, out.layers);
+        // PrintObject.cpp 2376, 2378 (7aff212): the lookups take `object.print()->full_print_config()`.
+        out.layers = throw_configuration_error(multi_nozzle_top_shell_layers(print.full_print_config(), nozzle_diameter, out.layers));
         out.layers *= shell_band_size(print, nozzle_diameter, base_layer_height);
-        out.thickness = multi_nozzle_top_shell_thickness(nozzle_diameter, out.thickness);
+        out.thickness = throw_configuration_error(multi_nozzle_top_shell_thickness(print.full_print_config(), nozzle_diameter, out.thickness));
         out
     }
 
     /// PrintObject.cpp:2285-2298 `static EffectiveShellParameters effective_bottom_shell_parameters(const
     /// PrintObject &object, const PrintRegionConfig &config, double base_layer_height)`
     pub fn effective_bottom_shell_parameters(print: &Print, config: &PrintRegionConfig, base_layer_height: f64) -> EffectiveShellParameters {
-        use crate::print_config::config_def::{multi_nozzle_bottom_shell_layers, multi_nozzle_bottom_shell_thickness, multi_nozzle_diameter_mode_enabled};
+        use crate::print_config::config_def::{
+            multi_nozzle_bottom_shell_layers, multi_nozzle_bottom_shell_thickness, multi_nozzle_diameter_mode_enabled, throw_configuration_error,
+        };
         let mut out =
             EffectiveShellParameters { layers: cfg_int(config, "bottom_shell_layers"), thickness: cfg_float(config, "bottom_shell_thickness") };
         if !multi_nozzle_diameter_mode_enabled(print.full_print_config()) {
@@ -9210,9 +9215,10 @@ pub mod faithful {
         }
         let nozzle_diameter =
             crate::print::faithful::nozzle_diameter_for_filament(print.config(), cfg_int(config, "solid_infill_filament") as u32) as f64;
-        out.layers = multi_nozzle_bottom_shell_layers(nozzle_diameter, out.layers);
+        // PrintObject.cpp 2391, 2393 (7aff212)
+        out.layers = throw_configuration_error(multi_nozzle_bottom_shell_layers(print.full_print_config(), nozzle_diameter, out.layers));
         out.layers *= shell_band_size(print, nozzle_diameter, base_layer_height);
-        out.thickness = multi_nozzle_bottom_shell_thickness(nozzle_diameter, out.thickness);
+        out.thickness = throw_configuration_error(multi_nozzle_bottom_shell_thickness(print.full_print_config(), nozzle_diameter, out.thickness));
         out
     }
 

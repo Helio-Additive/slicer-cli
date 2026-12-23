@@ -3366,7 +3366,7 @@ pub fn effective_color_penetration_layers(
     use crate::config::ConfigOptionResolver;
     use crate::print_config::config_def::{
         layer_grid_nozzle_diameter, multi_nozzle_bottom_color_penetration_layers, multi_nozzle_diameter_mode_enabled,
-        multi_nozzle_top_color_penetration_layers,
+        multi_nozzle_top_color_penetration_layers, throw_configuration_error,
     };
     let cfg_int = |key: &str| -> i32 { config.option(key).and_then(|o| o.get_int().ok()).unwrap_or(0) };
     let mut out = EffectiveColorPenetrationLayers {
@@ -3379,8 +3379,9 @@ pub fn effective_color_penetration_layers(
     }
 
     let nozzle_diameter: f64 = crate::print::faithful::nozzle_diameter_for_filament(print.config(), cfg_int("wall_filament") as u32) as f64;
-    out.top = multi_nozzle_top_color_penetration_layers(nozzle_diameter, out.top);
-    out.bottom = multi_nozzle_bottom_color_penetration_layers(nozzle_diameter, out.bottom);
+    // MultiMaterialSegmentation.cpp 1343-1344 (7aff212): the lookups take `object.print()->full_print_config()`.
+    out.top = throw_configuration_error(multi_nozzle_top_color_penetration_layers(print.full_print_config(), nozzle_diameter, out.top));
+    out.bottom = throw_configuration_error(multi_nozzle_bottom_color_penetration_layers(print.full_print_config(), nozzle_diameter, out.bottom));
     // A plate sliced for a single diameter is already on that nozzle's band height, one layer per extrusion.
     out.band_size = if print.single_diameter_layering_nozzle() > EPSILON {
         1

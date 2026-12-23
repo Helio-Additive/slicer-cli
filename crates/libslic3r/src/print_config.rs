@@ -16576,8 +16576,261 @@ pub mod config_def {
         }
     }
 
-    /// PrintConfig.cpp:152-160 `template<typename T> T multi_nozzle_value(double nozzle_diameter, T preset_value, const std::array<T, 4> &values)`
-    fn multi_nozzle_value<T: Copy>(nozzle_diameter: f64, preset_value: T, values: &[T; 4]) -> T {
+    // -----------------------------------------------------------------------------------------
+    // PrintConfig.cpp 166-290 (pin 7aff212): the multi-diameter rule sets of resources/info/multi_nozzle_rules.json.
+    // The pin before kept one table per value in the code (`multi_nozzle_value_pin_56a57d0` below), which is what
+    // the lookups answer with the gate PIN_7AFF212_CONFIG off.
+    // -----------------------------------------------------------------------------------------
+
+    /// PrintConfig.cpp 168-187 (7aff212) `struct MultiNozzleDiameterRule`: one diameter of a rule set in
+    /// resources/info/multi_nozzle_rules.json.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct MultiNozzleDiameterRule {
+        pub diameter: f64,
+        /// `std::map<ExtruderType, double>`, per extruder type: a Bowden extruder retracts further.
+        pub retraction_length: BTreeMap<i32, f64>,
+        pub ironing_inset: f64,
+        pub wall_loops: i32,
+        pub top_shell_layers: i32,
+        pub top_shell_thickness: f64,
+        pub bottom_shell_layers: i32,
+        pub bottom_shell_thickness: f64,
+        pub top_color_penetration_layers: i32,
+        pub bottom_color_penetration_layers: i32,
+        pub support_top_z_distance: f64,
+        pub support_bottom_z_distance: f64,
+        pub prime_tower_line_width: f64,
+        pub prime_tower_ramming_line_width: f64,
+        pub prime_tower_feedrate_factor: f64,
+    }
+
+    /// PrintConfig.cpp 189 (7aff212) `using MultiNozzleRuleSet = std::vector<MultiNozzleDiameterRule>;`
+    pub type MultiNozzleRuleSet = Vec<MultiNozzleDiameterRule>;
+
+    /// PrintConfig.cpp 191-192 (7aff212) `using MultiNozzleRules = std::map<std::string, MultiNozzleRuleSet>;`, keyed by
+    /// printer_model.
+    pub type MultiNozzleRules = BTreeMap<String, MultiNozzleRuleSet>;
+
+    /// nlohmann `type_name()` of a value, for the texts of its exceptions.
+    fn json_type_name(j: &serde_json::Value) -> &'static str {
+        match j {
+            serde_json::Value::Null => "null",
+            serde_json::Value::Object(_) => "object",
+            serde_json::Value::Array(_) => "array",
+            serde_json::Value::String(_) => "string",
+            serde_json::Value::Bool(_) => "boolean",
+            serde_json::Value::Number(_) => "number",
+        }
+    }
+
+    /// nlohmann `j.items()`: the members of an object in the order of their keys (its object type is a `std::map`),
+    /// the elements of an array under their indices, nothing of null, and one item with an empty key of any other
+    /// value.
+    fn json_items(j: &serde_json::Value) -> Vec<(String, &serde_json::Value)> {
+        match j {
+            serde_json::Value::Object(map) => {
+                let mut items: Vec<(String, &serde_json::Value)> = map.iter().map(|(k, v)| (k.clone(), v)).collect();
+                items.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+                items
+            }
+            serde_json::Value::Array(values) => values.iter().enumerate().map(|(i, v)| (i.to_string(), v)).collect(),
+            serde_json::Value::Null => Vec::new(),
+            other => vec![(String::new(), other)],
+        }
+    }
+
+    /// nlohmann `j.at(key)`: the member of an object, or what the library throws (`out_of_range` 403 for a missing
+    /// key, `type_error` 304 for a value that is no object). The C++ exception is nlohmann's own class, not a
+    /// ConfigurationError; here it is an `Err` with the same `what()` text.
+    fn json_at<'a>(j: &'a serde_json::Value, key: &str) -> CfgResult<&'a serde_json::Value> {
+        match j {
+            serde_json::Value::Object(map) => match map.get(key) {
+                Some(value) => Ok(value),
+                None => Err(ConfigurationError::new(format!("[json.exception.out_of_range.403] key '{key}' not found"))),
+            },
+            other => Err(ConfigurationError::new(format!("[json.exception.type_error.304] cannot use at() with {}", json_type_name(other)))),
+        }
+    }
+
+    /// nlohmann `j.get<double>()`: a number or a boolean converted, `type_error` 302 for anything else.
+    fn json_get_double(j: &serde_json::Value) -> CfgResult<f64> {
+        match j {
+            serde_json::Value::Number(n) => {
+                if let Some(u) = n.as_u64() {
+                    Ok(u as f64)
+                } else if let Some(i) = n.as_i64() {
+                    Ok(i as f64)
+                } else {
+                    Ok(n.as_f64().unwrap_or(0.0))
+                }
+            }
+            serde_json::Value::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
+            other => Err(ConfigurationError::new(format!("[json.exception.type_error.302] type must be number, but is {}", json_type_name(other)))),
+        }
+    }
+
+    /// nlohmann `j.get<int>()`: `static_cast<int>` of the stored integer or floating point number, a boolean as 0 or
+    /// 1, `type_error` 302 for anything else.
+    fn json_get_int(j: &serde_json::Value) -> CfgResult<i32> {
+        match j {
+            serde_json::Value::Number(n) => {
+                if let Some(u) = n.as_u64() {
+                    Ok(u as i32)
+                } else if let Some(i) = n.as_i64() {
+                    Ok(i as i32)
+                } else {
+                    Ok(n.as_f64().unwrap_or(0.0) as i32)
+                }
+            }
+            serde_json::Value::Bool(b) => Ok(i32::from(*b)),
+            other => Err(ConfigurationError::new(format!("[json.exception.type_error.302] type must be number, but is {}", json_type_name(other)))),
+        }
+    }
+
+    /// PrintConfig.cpp 194-201 (7aff212) `ExtruderType extruder_type_from_name(const std::string &name)`
+    fn extruder_type_from_name(name: &str) -> CfgResult<i32> {
+        // `ConfigOptionEnum<ExtruderType>::get_enum_values()`
+        let names: &t_config_enum_values = &enums::s_keys_map_ExtruderType;
+        match names.get(name) {
+            Some(value) => Ok(*value),
+            None => Err(ConfigurationError::new(format!("multi_nozzle_rules.json: unknown extruder type {name}"))),
+        }
+    }
+
+    /// PrintConfig.cpp 203-225 (7aff212)
+    /// `MultiNozzleDiameterRule parse_diameter_rule(const std::string &diameter, const nlohmann::json &j)`
+    fn parse_diameter_rule(diameter: &str, j: &serde_json::Value) -> CfgResult<MultiNozzleDiameterRule> {
+        let mut rule = MultiNozzleDiameterRule::default();
+        rule.diameter = crate::locales_utils::string_to_double_decimal_point(diameter).0;
+        if rule.diameter <= 0. {
+            return Err(ConfigurationError::new(format!("multi_nozzle_rules.json: invalid diameter {diameter}")));
+        }
+        for (extruder_type, length) in json_items(json_at(j, "retraction_length")?) {
+            // `rule.retraction_length[extruder_type_from_name(extruder_type)] = length.get<double>();`: the right
+            // side of an assignment is evaluated first.
+            let length = json_get_double(length)?;
+            rule.retraction_length.insert(extruder_type_from_name(&extruder_type)?, length);
+        }
+        rule.ironing_inset = json_get_double(json_at(j, "ironing_inset")?)?;
+        rule.wall_loops = json_get_int(json_at(j, "wall_loops")?)?;
+        rule.top_shell_layers = json_get_int(json_at(j, "top_shell_layers")?)?;
+        rule.top_shell_thickness = json_get_double(json_at(j, "top_shell_thickness")?)?;
+        rule.bottom_shell_layers = json_get_int(json_at(j, "bottom_shell_layers")?)?;
+        rule.bottom_shell_thickness = json_get_double(json_at(j, "bottom_shell_thickness")?)?;
+        rule.top_color_penetration_layers = json_get_int(json_at(j, "top_color_penetration_layers")?)?;
+        rule.bottom_color_penetration_layers = json_get_int(json_at(j, "bottom_color_penetration_layers")?)?;
+        rule.support_top_z_distance = json_get_double(json_at(j, "support_top_z_distance")?)?;
+        rule.support_bottom_z_distance = json_get_double(json_at(j, "support_bottom_z_distance")?)?;
+        rule.prime_tower_line_width = json_get_double(json_at(j, "prime_tower_line_width")?)?;
+        rule.prime_tower_ramming_line_width = json_get_double(json_at(j, "prime_tower_ramming_line_width")?)?;
+        rule.prime_tower_feedrate_factor = json_get_double(json_at(j, "prime_tower_feedrate_factor")?)?;
+        Ok(rule)
+    }
+
+    /// `resources_dir()` of PrintConfig.cpp 229: the folder libslic3r was pointed at (`set_resources_dir`). Where
+    /// nothing has set one, the resources root the front end's lookup finds beside the executable: the port's
+    /// program does not hand libslic3r that root at startup and reads its resources where a slice needs them, as
+    /// model_arrange.rs `get_filament_temp_type` does.
+    fn multi_nozzle_rules_resources_dir() -> std::path::PathBuf {
+        let dir = crate::utils::resources_dir();
+        if !dir.as_os_str().is_empty() {
+            return dir;
+        }
+        std::env::current_exe().ok().and_then(|exe| exe.parent().and_then(crate::model_arrange::engine_resources_root)).unwrap_or(dir)
+    }
+
+    /// PrintConfig.cpp 227-243 (7aff212) `MultiNozzleRules load_multi_nozzle_rules()`
+    pub fn load_multi_nozzle_rules_from(resources: &std::path::Path) -> CfgResult<MultiNozzleRules> {
+        let path = resources.join("info").join("multi_nozzle_rules.json");
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(_) => return Err(ConfigurationError::new(format!("cannot open {}", path.to_string_lossy()))),
+        };
+        // nlohmann's lexer skips a UTF-8 byte order mark.
+        let text: &[u8] = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+        let j: serde_json::Value = match serde_json::from_slice(text) {
+            Ok(j) => j,
+            // `nlohmann::json::parse` throws its `parse_error` 101.
+            Err(e) => return Err(ConfigurationError::new(format!("[json.exception.parse_error.101] parse error: {e}"))),
+        };
+
+        let mut rules = MultiNozzleRules::new();
+        for (printer_model, diameters) in json_items(json_at(&j, "printer_models")?) {
+            let set: &mut MultiNozzleRuleSet = rules.entry(printer_model).or_default();
+            for (diameter, values) in json_items(diameters) {
+                set.push(parse_diameter_rule(&diameter, values)?);
+            }
+        }
+        // BOOST_LOG_TRIVIAL(info) << "multi-nozzle rules loaded for " << rules.size() << " printer models";
+        Ok(rules)
+    }
+
+    /// PrintConfig.cpp 245-249 (7aff212) `const MultiNozzleRules &multi_nozzle_rules()`: the function's static, built
+    /// by the first call whose load does not throw (a static whose initializer throws is initialized again by the
+    /// next call).
+    fn multi_nozzle_rules() -> CfgResult<&'static MultiNozzleRules> {
+        static RULES: std::sync::OnceLock<MultiNozzleRules> = std::sync::OnceLock::new();
+        if let Some(rules) = RULES.get() {
+            return Ok(rules);
+        }
+        let rules = load_multi_nozzle_rules_from(&multi_nozzle_rules_resources_dir())?;
+        Ok(RULES.get_or_init(|| rules))
+    }
+
+    /// PrintConfig.cpp 251-255 (7aff212) `std::string printer_model_of(const ConfigBase &config)`
+    fn printer_model_of(config: &(impl ConfigOptionResolver + ?Sized)) -> String {
+        match opt_value::<String>(config, "printer_model", ConfigOptionType::CoString) {
+            None => String::new(),
+            Some(printer_model) => printer_model.clone(),
+        }
+    }
+
+    /// PrintConfig.cpp 257-262 (7aff212) `const MultiNozzleRuleSet *find_multi_nozzle_rule_set(const ConfigBase &config)`
+    fn find_multi_nozzle_rule_set(config: &(impl ConfigOptionResolver + ?Sized)) -> CfgResult<Option<&'static MultiNozzleRuleSet>> {
+        let rules = multi_nozzle_rules()?;
+        Ok(rules.get(&printer_model_of(config)))
+    }
+
+    /// PrintConfig.cpp 264-274 (7aff212)
+    /// `const MultiNozzleDiameterRule *find_multi_nozzle_diameter_rule(const ConfigBase &config, double nozzle_diameter)`:
+    /// the rule of the config's printer model for nozzle_diameter, or `None` when the rule set has no entry for that
+    /// diameter.
+    fn find_multi_nozzle_diameter_rule(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+    ) -> CfgResult<Option<&'static MultiNozzleDiameterRule>> {
+        let set = match find_multi_nozzle_rule_set(config)? {
+            Some(set) => set,
+            None => {
+                return Err(ConfigurationError::new(format!("printer model {} has no multi-diameter rule set", printer_model_of(config))));
+            }
+        };
+        for rule in set {
+            if (nozzle_diameter - rule.diameter).abs() < 1e-3 {
+                return Ok(Some(rule));
+            }
+        }
+        Ok(None)
+    }
+
+    /// PrintConfig.cpp 276-281 (7aff212) `template<typename T> T multi_nozzle_value(const ConfigBase &config, double
+    /// nozzle_diameter, T preset_value, T MultiNozzleDiameterRule::*member)`
+    fn multi_nozzle_value<T: Copy>(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        preset_value: T,
+        member: fn(&MultiNozzleDiameterRule) -> T,
+    ) -> CfgResult<T> {
+        let rule = find_multi_nozzle_diameter_rule(config, nozzle_diameter)?;
+        Ok(match rule {
+            None => preset_value,
+            Some(rule) => member(rule),
+        })
+    }
+
+    /// PrintConfig.cpp:152-160 of the pin before (56a57d0) `template<typename T> T multi_nozzle_value(double
+    /// nozzle_diameter, T preset_value, const std::array<T, 4> &values)`: the tables that pin kept in the code.
+    fn multi_nozzle_value_pin_56a57d0<T: Copy>(nozzle_diameter: f64, preset_value: T, values: &[T; 4]) -> T {
         const DIAMETERS: [f64; 4] = [0.2, 0.4, 0.6, 0.8];
         for i in 0..DIAMETERS.len() {
             if (nozzle_diameter - DIAMETERS[i]).abs() < 1e-3 {
@@ -16587,54 +16840,158 @@ pub mod config_def {
         preset_value
     }
 
-    /// PrintConfig.cpp:163-166
-    pub fn multi_nozzle_retraction_length(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.4, 0.8, 1.4, 3.0])
+    /// PrintConfig.cpp 283-290 (7aff212) `ExtruderType extruder_type_of_variant(const std::string &variant)`: the
+    /// extruder type of a filament row's extruder variant, e.g. "Bowden High Flow" -> etBowden.
+    pub fn extruder_type_of_variant(variant: &str) -> CfgResult<i32> {
+        // `ConfigOptionEnum<ExtruderType>::get_enum_values()`, a map in the order of its names.
+        let names: &t_config_enum_values = &enums::s_keys_map_ExtruderType;
+        for (name, extruder_type) in names.iter() {
+            if variant.starts_with(&format!("{name} ")) {
+                return Ok(*extruder_type);
+            }
+        }
+        Err(ConfigurationError::new(format!("filament_extruder_variant {variant} names no extruder type")))
     }
 
-    /// PrintConfig.cpp:168-171
-    pub fn multi_nozzle_ironing_inset(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.11, 0.21, 0.31, 0.41])
+    /// A lookup's ConfigurationError thrown where the C++ caller lets it pass: the unwinding takes it up.
+    pub fn throw_configuration_error<T>(result: CfgResult<T>) -> T {
+        match result {
+            Ok(value) => value,
+            Err(error) => std::panic::panic_any(error),
+        }
     }
 
-    /// PrintConfig.cpp:173-176
-    pub fn multi_nozzle_wall_loops(nozzle_diameter: f64, preset_value: i32) -> i32 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[4, 2, 2, 2])
+    /// PrintConfig.cpp 294-297 (7aff212) `bool supports_multi_nozzle_diameter_mode(const ConfigBase &config)`: whether
+    /// the printer model has a rule set in resources/info/multi_nozzle_rules.json. The table is the list of models
+    /// that offer multi-diameter mode: a model without one never enters it.
+    pub fn supports_multi_nozzle_diameter_mode(config: &(impl ConfigOptionResolver + ?Sized)) -> CfgResult<bool> {
+        Ok(find_multi_nozzle_rule_set(config)?.is_some())
     }
 
-    /// PrintConfig.cpp:178-181
-    pub fn multi_nozzle_top_shell_layers(nozzle_diameter: f64, preset_value: i32) -> i32 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[7, 5, 3, 3])
+    /// PrintConfig.cpp 299-310 (7aff212) `double multi_nozzle_retraction_length(const ConfigBase &config, double
+    /// nozzle_diameter, ExtruderType extruder_type, double preset_value)`. The pin before (163-166) took the diameter
+    /// and the preset value only.
+    pub fn multi_nozzle_retraction_length(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        extruder_type: i32,
+        preset_value: f64,
+    ) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.4, 0.8, 1.4, 3.0]));
+        }
+        let rule = match find_multi_nozzle_diameter_rule(config, nozzle_diameter)? {
+            None => return Ok(preset_value),
+            Some(rule) => rule,
+        };
+        match rule.retraction_length.get(&extruder_type) {
+            Some(length) => Ok(*length),
+            None => Err(ConfigurationError::new(format!(
+                "multi_nozzle_rules.json: no retraction length for extruder type {} of printer model {}",
+                // `ConfigOptionEnum<ExtruderType>::get_enum_names()[extruder_type]`
+                enums::s_keys_names_ExtruderType[extruder_type as usize],
+                printer_model_of(config)
+            ))),
+        }
     }
 
-    /// PrintConfig.cpp:183-186
-    pub fn multi_nozzle_top_shell_thickness(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.8, 1.0, 0.8, 0.8])
+    /// PrintConfig.cpp 312-315 (7aff212)
+    pub fn multi_nozzle_ironing_inset(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: f64) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.11, 0.21, 0.31, 0.41]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.ironing_inset)
     }
 
-    /// PrintConfig.cpp:188-191
-    pub fn multi_nozzle_bottom_shell_layers(nozzle_diameter: f64, preset_value: i32) -> i32 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[5, 3, 3, 3])
+    /// PrintConfig.cpp 317-320 (7aff212)
+    pub fn multi_nozzle_wall_loops(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: i32) -> CfgResult<i32> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[4, 2, 2, 2]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.wall_loops)
     }
 
-    /// PrintConfig.cpp:193-196
-    pub fn multi_nozzle_bottom_shell_thickness(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.0, 0.0, 0.0, 0.0])
+    /// PrintConfig.cpp 322-325 (7aff212)
+    pub fn multi_nozzle_top_shell_layers(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: i32) -> CfgResult<i32> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[7, 5, 3, 3]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.top_shell_layers)
     }
 
-    /// PrintConfig.cpp:198-201
-    pub fn multi_nozzle_top_color_penetration_layers(nozzle_diameter: f64, preset_value: i32) -> i32 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[7, 5, 3, 3])
+    /// PrintConfig.cpp 327-330 (7aff212)
+    pub fn multi_nozzle_top_shell_thickness(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: f64) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.8, 1.0, 0.8, 0.8]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.top_shell_thickness)
     }
 
-    /// PrintConfig.cpp:203-206
-    pub fn multi_nozzle_bottom_color_penetration_layers(nozzle_diameter: f64, preset_value: i32) -> i32 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[5, 3, 3, 3])
+    /// PrintConfig.cpp 332-335 (7aff212)
+    pub fn multi_nozzle_bottom_shell_layers(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: i32) -> CfgResult<i32> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[5, 3, 3, 3]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.bottom_shell_layers)
     }
 
-    /// PrintConfig.cpp:208-211
+    /// PrintConfig.cpp 337-340 (7aff212)
+    pub fn multi_nozzle_bottom_shell_thickness(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: f64) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.0, 0.0, 0.0, 0.0]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.bottom_shell_thickness)
+    }
+
+    /// PrintConfig.cpp 342-345 (7aff212)
+    pub fn multi_nozzle_top_color_penetration_layers(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        preset_value: i32,
+    ) -> CfgResult<i32> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[7, 5, 3, 3]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.top_color_penetration_layers)
+    }
+
+    /// PrintConfig.cpp 347-350 (7aff212)
+    pub fn multi_nozzle_bottom_color_penetration_layers(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        preset_value: i32,
+    ) -> CfgResult<i32> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[5, 3, 3, 3]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.bottom_color_penetration_layers)
+    }
+
+    /// PrintConfig.cpp 352-355 (7aff212). The pin before had one function for both gaps,
+    /// [`multi_nozzle_support_z_distance`].
+    pub fn multi_nozzle_support_top_z_distance(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: f64) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_support_z_distance(nozzle_diameter, preset_value));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.support_top_z_distance)
+    }
+
+    /// PrintConfig.cpp 357-360 (7aff212)
+    pub fn multi_nozzle_support_bottom_z_distance(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        preset_value: f64,
+    ) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_support_z_distance(nozzle_diameter, preset_value));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.support_bottom_z_distance)
+    }
+
+    /// PrintConfig.cpp:208-211 of the pin before (56a57d0) `double multi_nozzle_support_z_distance(double
+    /// nozzle_diameter, double preset_value)`: 7aff212 has the two functions above in its place.
     pub fn multi_nozzle_support_z_distance(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.1, 0.2, 0.2, 0.2])
+        multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.1, 0.2, 0.2, 0.2])
     }
 
     /// PrintConfig.cpp:213-234
@@ -16669,20 +17026,58 @@ pub mod config_def {
         AUTO_OPTIONS.contains(base)
     }
 
-    /// PrintConfig.cpp:236-241: 0.2 mm nozzle uses 0.4 mm; 0.4 / 0.6 / 0.8 mm nozzles keep the
-    /// historical 0.8 mm tower line.
-    pub fn multi_nozzle_prime_tower_line_width(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.4, 0.8, 0.8, 0.8])
+    /// PrintConfig.cpp 400-403 (7aff212): the multi-diameter prime tower values come from the same rule set as the
+    /// other multi_nozzle_* lookups. The pin before (236-241): 0.2 mm nozzle uses 0.4 mm; 0.4 / 0.6 / 0.8 mm nozzles
+    /// keep the historical 0.8 mm tower line.
+    pub fn multi_nozzle_prime_tower_line_width(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: f64) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.4, 0.8, 0.8, 0.8]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.prime_tower_line_width)
     }
 
-    /// PrintConfig.cpp:243-248: 0 keeps the built-in ramming-width table.
-    pub fn multi_nozzle_prime_tower_ramming_line_width(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.0, 0.0, 0.0, 0.0])
+    /// PrintConfig.cpp 405-408 (7aff212). The pin before (243-248): 0 keeps the built-in ramming-width table.
+    pub fn multi_nozzle_prime_tower_ramming_line_width(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        preset_value: f64,
+    ) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.0, 0.0, 0.0, 0.0]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.prime_tower_ramming_line_width)
     }
 
-    /// PrintConfig.cpp:250-254: feedrate factor is 1 on every standard nozzle.
-    pub fn multi_nozzle_prime_tower_feedrate_factor(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[1.0, 1.0, 1.0, 1.0])
+    /// PrintConfig.cpp 410-413 (7aff212). The pin before (250-254): feedrate factor is 1 on every standard nozzle.
+    pub fn multi_nozzle_prime_tower_feedrate_factor(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        preset_value: f64,
+    ) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[1.0, 1.0, 1.0, 1.0]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.prime_tower_feedrate_factor)
+    }
+
+    /// PrintConfig.hpp 2344-2346 (7aff212): single-extruder multi-nozzle machines (handle_hotend_as_extruder) author
+    /// wide first-layer line widths on their process presets, and multi-diameter mode scales an authored width by the
+    /// nozzle ratio. While multi-diameter mode is on for such a machine, the system process presets hold this width
+    /// for these keys, a width authored for the 0.4 nozzle the process preset sits on.
+    pub const MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH: f64 = 0.42;
+    pub const MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH_KEYS: [&str; 2] = ["initial_layer_line_width", "initial_layer_infill_line_width"];
+
+    /// PrintConfig.cpp 415-420 (7aff212) `bool uses_multi_nozzle_initial_layer_line_width(const ConfigBase
+    /// &printer_config, bool multi_nozzle_diameter_mode)`
+    pub fn uses_multi_nozzle_initial_layer_line_width(
+        printer_config: &(impl ConfigOptionResolver + ?Sized),
+        multi_nozzle_diameter_mode: bool,
+    ) -> CfgResult<bool> {
+        let hotend_as_extruder = opt_value::<bool>(printer_config, "handle_hotend_as_extruder", ConfigOptionType::CoBool);
+        Ok(multi_nozzle_diameter_mode
+            && supports_multi_nozzle_diameter_mode(printer_config)?
+            && hotend_as_extruder.is_some()
+            && *hotend_as_extruder.unwrap())
     }
 
     /// PrintConfig.cpp:256-271: the diameters that describe what the machine offers: per-slot
@@ -17394,6 +17789,16 @@ pub mod config_def {
 
         // Runtime: an AMS-capable model may currently have no AMS connected. In that case every nozzle
         // (including the AMS slot) is a fixed nozzle, so report -1.
+        // PrintConfig.cpp 1397-1401 (7aff212): an AMS with no nozzle on its slot cannot feed anything either, so it
+        // counts as no AMS too.
+        if crate::pin_7aff212!("CONFIG") {
+            if let Some(nozzle_slot) = dyn_ints(config.option("extruder_nozzle_slot")) {
+                if !nozzle_slot.is_empty() && !nozzle_slot.contains(&ams_idx) {
+                    return -1;
+                }
+            }
+        }
+
         let ams_count_opt = match dyn_strings(config.option("extruder_ams_count")) {
             None => return ams_idx, // missing data: stay permissive and keep the configured slot
             Some(v) => v,
@@ -20143,21 +20548,27 @@ pub mod config_def {
         Ok(())
     }
 
-    /// PrintConfig.cpp:10552-10572: multi-diameter: the machine retraction_length is stored per
-    /// machine variant, and one variant can carry nozzles of different diameters. Filament rows
-    /// without their own filament_retraction_length take the length for the diameter of the
-    /// nozzle the filament is assigned to.
+    /// PrintConfig.cpp 10989-11017 (7aff212; 10552-10572 at the pin before): multi-diameter: the machine
+    /// retraction_length is stored per machine variant, and one variant can carry nozzles of different diameters.
+    /// Filament rows without their own filament_retraction_length take the length the rule set gives for the diameter
+    /// of the nozzle the filament is assigned to and for the extruder type of the row's variant.
     pub(crate) fn apply_multi_nozzle_retraction_length(
         config: &DynamicPrintConfig,
         filament_retraction: &ConfigOptionFloatsNullable,
         retraction: &mut ConfigOptionFloatsNullable,
     ) -> CfgResult<()> {
         let self_index = opt_values::<i32>(config, "filament_self_index", ConfigOptionType::CoInts);
+        let variants = opt_values::<String>(config, "filament_extruder_variant", ConfigOptionType::CoStrings);
         let selected = opt_values::<String>(config, "filament_diameter_map", ConfigOptionType::CoStrings);
         let (self_index, selected) = match (self_index, selected) {
             (Some(s), Some(m)) if s.len() == retraction.values.len() => (s, m),
             _ => return Err(ConfigurationError::new("filament_self_index does not match the filament retraction rows")),
         };
+        // PrintConfig.cpp 11001-11002 (7aff212): the rule set gives the length for the extruder type of the row's variant.
+        let pin_rules = crate::pin_7aff212!("CONFIG");
+        if pin_rules && !matches!(variants, Some(v) if v.len() == retraction.values.len()) {
+            return Err(ConfigurationError::new("filament_extruder_variant does not match the filament retraction rows"));
+        }
 
         for row in 0..retraction.values.len() {
             if !filament_retraction.is_nil_at(row) {
@@ -20172,7 +20583,9 @@ pub mod config_def {
                 continue;
             }
             let diameter = crate::locales_utils::string_to_double_decimal_point(diameter_str).0;
-            retraction.values[row] = multi_nozzle_retraction_length(diameter, retraction.values[row]);
+            // PrintConfig.cpp 11014-11015 (7aff212); the pin before asked with the diameter alone (10570).
+            let extruder_type = if pin_rules { extruder_type_of_variant(&variants.unwrap()[row])? } else { enums::ExtruderType::EtDirectDrive as i32 };
+            retraction.values[row] = multi_nozzle_retraction_length(config, diameter, extruder_type, retraction.values[row])?;
         }
         Ok(())
     }

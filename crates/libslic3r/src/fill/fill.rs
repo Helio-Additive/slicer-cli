@@ -1568,7 +1568,10 @@ impl Layer {
                 if let Some(full) = full_print_config {
                     if crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(full) {
                         let nozzle_diameter = crate::print::faithful::nozzle_diameter_for_filament(full, config.solid_infill_filament as u32) as f64;
-                        inset = crate::print_config::config_def::multi_nozzle_ironing_inset(nozzle_diameter, inset);
+                        // Fill.cpp 1111 (7aff212): `multi_nozzle_ironing_inset(this->object()->print()->full_print_config(), ...)`
+                        inset = crate::print_config::config_def::throw_configuration_error(
+                            crate::print_config::config_def::multi_nozzle_ironing_inset(full, nozzle_diameter, inset),
+                        );
                     }
                 }
                 by_extruder.push(IroningParams {

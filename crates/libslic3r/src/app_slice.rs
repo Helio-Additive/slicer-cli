@@ -8357,6 +8357,14 @@ fn apply_filament_overrides_in_json(json: &mut serde_json::Value) {
                     let mut config = DynamicPrintConfig::new();
                     config.base.set_key_value("filament_self_index", Box::new(ConfigOptionInts::from_values(self_index.clone())));
                     config.base.set_key_value("filament_diameter_map", Box::new(ConfigOptionStrings::from_values(selected.clone())));
+                    // PrintConfig.cpp 10996-11002, 11014-11015 (7aff212): the length comes from the rule set of the
+                    // printer model, for the extruder type of the row's variant.
+                    if let Some(variants) = variants.as_ref() {
+                        config.base.set_key_value("filament_extruder_variant", Box::new(ConfigOptionStrings::from_values(variants.clone())));
+                    }
+                    if let Some(serde_json::Value::String(printer_model)) = obj.get("printer_model") {
+                        config.base.set_key_value("printer_model", Box::new(crate::config::ConfigOptionString::with_value(printer_model.clone())));
+                    }
                     let filament_rows = ConfigOptionFloatsNullable::from_values(filament.iter().map(|s| parse(s)).collect());
                     let mut retraction = ConfigOptionFloatsNullable::from_values(values.iter().map(|s| parse(s)).collect());
                     let before = retraction.values.clone();
