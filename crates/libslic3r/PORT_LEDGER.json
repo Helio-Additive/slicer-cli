@@ -1256,9 +1256,10 @@
     "rust": "crates/libslic3r/src/layer.rs",
     "rust_exists": true,
     "loc": 657,
-    "status": "done",
+    "status": "partial",
     "priority": 2,
-    "fidelity": "fixed"
+    "fidelity": "fixed",
+    "notes": "Pin 7aff212: 685-727 (supports always get arcs) is in. Open: 232-243, 300-313 and 335-342 (cross_part_color_penetration: no_shadow_upper_ptr and the slices of a part that limits colour penetration) and 379-403 (the swallowed fill of adaptive merge patches). The first needs a painted object with stacked parts where a part sets the option to 0, the second a plate that prints with two nozzle diameters; no fixture has either."
   },
   {
     "cpp": "Polyline.cpp",
@@ -1389,7 +1390,8 @@
     "loc": 927,
     "status": "done",
     "priority": 2,
-    "fidelity": "ok"
+    "fidelity": "ok",
+    "notes": "Pin 7aff212: flush_volume_exceeds_limit (1009) is open; only the desktop app's screens call it."
   },
   {
     "cpp": "Slicing.cpp",
@@ -1401,7 +1403,8 @@
     "loc": 927,
     "status": "done",
     "priority": 2,
-    "fidelity": "fixed"
+    "fidelity": "fixed",
+    "notes": "Pin 7aff212: 63-73 and 181-230 (the automatic raft of a plate in multi-diameter mode, pinned to a filament and sized for its nozzle) are in, gate PIN_7AFF212_SLICING."
   },
   {
     "cpp": "Utils.hpp",
@@ -1642,7 +1645,7 @@
     "status": "partial",
     "priority": 2,
     "fidelity": "fixed",
-    "notes": "R978 ports the model-derived scarf-seam flag at PrintApply.cpp 1339-1435. All 20 full/typed native model results match after normalization, including tool changes and scoped filament, circle and seam options. The live STL and 3MF entries reproduce the native flag on 14 supplemental jobs. R983 connects the live 3MF path to the existing region resolver when all parts and roles agree on one physical filament (PrintApply.cpp 1045-1055,1091 and PrintObject.cpp 3742-3806). Six native region vectors and 23 real projects cover the assignment. Differing part or role slots, modifiers and layer-specific settings still need separate live regions and tool ordering. R984 additionally carries a common physical wall/sparse/solid tuple across unpainted parts. Different tuples between parts and layer or modifier assignments still need separate regions. R996 passes the resolved wall_loops to the live merged 3MF region when all parts agree. Native Print::apply vectors and full motion controls cover global, object, and part precedence. Heterogeneous part and height-range geometry remains partial. R998 uses native region generation for scoped walls and sparse density on the unpainted Bambu 3MF path. Distinct effective configurations keep separate live regions, including height ranges."
+    "notes": "R978 ports the model-derived scarf-seam flag at PrintApply.cpp 1339-1435. All 20 full/typed native model results match after normalization, including tool changes and scoped filament, circle and seam options. The live STL and 3MF entries reproduce the native flag on 14 supplemental jobs. R983 connects the live 3MF path to the existing region resolver when all parts and roles agree on one physical filament (PrintApply.cpp 1045-1055,1091 and PrintObject.cpp 3742-3806). Six native region vectors and 23 real projects cover the assignment. Differing part or role slots, modifiers and layer-specific settings still need separate live regions and tool ordering. R984 additionally carries a common physical wall/sparse/solid tuple across unpainted parts. Different tuples between parts and layer or modifier assignments still need separate regions. R996 passes the resolved wall_loops to the live merged 3MF region when all parts agree. Native Print::apply vectors and full motion controls cover global, object, and part precedence. Heterogeneous part and height-range geometry remains partial. R998 uses native region generation for scoped walls and sparse density on the unpainted Bambu 3MF path. Distinct effective configurations keep separate live regions, including height ranges. Pin 7aff212: in are 1280-1286 (the table of recommended support parameters), 1382 and 1727-1730 (tool changes do nothing in multi-diameter mode), 1679-1701 apply_multi_diameter_object_tuning, 1981-1983, 2312-2339 (the support gaps and support_top_z_fixed). Open: 1519-1522 (filament_volume_map kept in the diff) and 1736-1750, both branches of a second apply; the port applies once a run."
   },
   {
     "cpp": "Brim.cpp",
@@ -1689,9 +1692,10 @@
     "rust": "crates/libslic3r/src/triangle_selector.rs",
     "rust_exists": true,
     "loc": 2288,
-    "status": "done",
+    "status": "partial",
     "priority": 2,
-    "fidelity": "ok"
+    "fidelity": "ok",
+    "notes": "Pin 7aff212: open are is_valid_triangle_division (52; refuses a damaged split code when painted triangles are read, 216, 1703, 2230) and remap_filament_states (for --old-to-new-filament-map, which slicer_cli-rust refuses)."
   },
   {
     "cpp": "Emboss.cpp",
@@ -1716,7 +1720,7 @@
     "status": "partial",
     "priority": 2,
     "fidelity": "fixed",
-    "notes": "R986 uses the safe eigen-transform crate for affine f32 composition and vertex multiplication. The three vertex_transform_native_parity cases compare 20,000 inputs each with Eigen."
+    "notes": "R986 uses the safe eigen-transform crate for affine f32 composition and vertex multiplication. The three vertex_transform_native_parity cases compare 20,000 inputs each with Eigen. Pin 7aff212: the 28 new functions of the cutting tool (cut_plane_*, cut_weld_*, cut_boundary_*) are open; no slice calls them."
   },
   {
     "cpp": "MultiMaterialSegmentation.cpp",
@@ -1729,7 +1733,7 @@
     "status": "partial",
     "priority": 2,
     "fidelity": "ok",
-    "notes": "The distance of remove_duplicates and the cell width of the edge grids are truncated as the C++ converts them, to 999 and 999999 units (MultiMaterialSegmentation.cpp 2205, 2259, 2288, 2520; gates MMS_DEDUP_EPS_TRUNC and MMS_GRID_RES_TRUNC). On a print object of a loaded Model the segmentation by painting runs over every part of the object (app_slice/project_slice.rs)."
+    "notes": "The distance of remove_duplicates and the cell width of the edge grids are truncated as the C++ converts them, to 999 and 999999 units (MultiMaterialSegmentation.cpp 2205, 2259, 2288, 2520; gates MMS_DEDUP_EPS_TRUNC and MMS_GRID_RES_TRUNC). On a print object of a loaded Model the segmentation by painting runs over every part of the object (app_slice/project_slice.rs). Pin 7aff212: find_part_slices (cross_part_color_penetration) is open, with the PrintObject.cpp functions it serves."
   },
   {
     "cpp": "Preset.cpp",
@@ -1762,7 +1766,7 @@
     "area": "root",
     "rust": "crates/libslic3r/src/print_object.rs",
     "rust_exists": true,
-    "notes": "R961 verifies the hole-intersection order in discover_vertical_shells (PrintObject.cpp 2476-2481) with nested and disjoint rings. The intersection, following difference and regularized shell at H2D layer 671 match the pinned engine. The rest of the function remains partial. discover_vertical_shells and bridge_over_infill work on polygons in scaled units in print_object/vertical_shells.rs and print_object/bridge_over_infill.rs (PrintObject.cpp 2301-2685, 3036-3890; gate PREPARE_INFILL_PIN). An object printed without supports is checked for regions that nothing holds (1335-1356; gate SUPPORT_NEED_CHECK). calc_estimated_filament_print_time (357-358) reads a variant row past the end of a filament list as get_at does, where the C++ reads past the end.",
+    "notes": "R961 verifies the hole-intersection order in discover_vertical_shells (PrintObject.cpp 2476-2481) with nested and disjoint rings. The intersection, following difference and regularized shell at H2D layer 671 match the pinned engine. The rest of the function remains partial. discover_vertical_shells and bridge_over_infill work on polygons in scaled units in print_object/vertical_shells.rs and print_object/bridge_over_infill.rs (PrintObject.cpp 2301-2685, 3036-3890; gate PREPARE_INFILL_PIN). An object printed without supports is checked for regions that nothing holds (1335-1356; gate SUPPORT_NEED_CHECK). calc_estimated_filament_print_time (357-358) reads a variant row past the end of a filament list as get_at does, where the C++ reads past the end. Pin 7aff212: in are 2458-2464 (walls of the rule set), 3943-4004 automatic_raft_filament and 6104-6122 (the raft pinned to a filament). Open: find_volume_slices, limits_color_penetration, build_part_limited_transparent and the detect_surfaces_type hunk (cross_part_color_penetration; needs a painted object with stacked parts as a fixture), and warn_uncovered_overhangs with 6265 (a warning only; not in the port at either pin).",
     "loc": 4128,
     "status": "partial",
     "priority": 2,
@@ -1778,7 +1782,8 @@
     "loc": 4554,
     "status": "partial",
     "priority": 2,
-    "fidelity": "fixed"
+    "fidelity": "fixed",
+    "notes": "Pin 7aff212: remap_filament_ids is open (FilamentRemapper.cpp, for --old-to-new-filament-map, which slicer_cli-rust refuses)."
   },
   {
     "cpp": "Print.cpp",
@@ -1803,7 +1808,8 @@
     "loc": 6031,
     "status": "partial",
     "priority": 2,
-    "fidelity": "ok"
+    "fidelity": "ok",
+    "notes": "Pin 7aff212: open are the functions of the installed nozzles and of the multi-diameter process presets (apply_installed_extruder_nozzle_diameters, collect_printable_installed_nozzle_variants, has_compatible_installed_nozzle, stamp_process_nozzle_diameter_mode, is_other_multi_nozzle_mode_process_preset, update_multi_nozzle_process_values, forget_loaded_process_keys, check_project_config, full_config_for_3mf)."
   },
   {
     "cpp": "GCode.cpp",
@@ -1827,7 +1833,7 @@
     "rust_exists": true,
     "loc": 9849,
     "status": "partial",
-    "notes": "R981 reads the raw sparse_infill_filament and solid_infill_filament options, including their zero defaults. Both profile values and both applied region values match PrintConfig.cpp 4680-4687, 6090-6100 and PrintObject.cpp 3742-3806 on 72 native cases. R983 binds a uniform physical slot on unpainted 3MF objects and parts. Distinct per-feature and per-part assignments remain partial in the live slicer. R984 connects differing physical feature assignments shared across unpainted parts. Distinct part regions remain partial.",
+    "notes": "R981 reads the raw sparse_infill_filament and solid_infill_filament options, including their zero defaults. Both profile values and both applied region values match PrintConfig.cpp 4680-4687, 6090-6100 and PrintObject.cpp 3742-3806 on 72 native cases. R983 binds a uniform physical slot on unpainted 3MF objects and parts. Distinct per-feature and per-part assignments remain partial in the live slicer. R984 connects differing physical feature assignments shared across unpainted parts. Distinct part regions remain partial. Pin 7aff212: in are the options and classes of the pin, the multi-diameter rule sets (166-420, 1397-1401, 10989-11017), nozzle_diameter_for_filament for any config (621-642) and wipe_tower_estimate_layer_height (648-676). Open: update_values_from_multi_to_multi_2 with variant_index (9810-9940), has_multiple_extruder_ids and compute_variant_index_by_name (9947-9985), skirt_flow_from_config (12068-12075); the desktop app's screens call them, no slice does.",
     "priority": 2,
     "fidelity": "fixed"
   },
@@ -2467,7 +2473,7 @@
     "status": "partial",
     "priority": 4,
     "fidelity": "fixed",
-    "notes": "R968: Layer::make_fills keeps one gyroid extrusion collection per original surface when an offset splits it (Fill.cpp 835-847, FillBase.cpp 99-110, 127-170). The native narrow- and wide-neck cases verify both path counts and collection volumes. A narrow solid area is found by the offset alone (Fill.cpp 156-164); the bounding-box shortcut is behind the opt-in gate NARROW_BBOX_EARLYOUT. A layer of a sliced object keeps the id of the object's first layer for the fill (Fill.cpp 701, 914; gate SLICED_OBJECT_FIRST_LAYER_ID)."
+    "notes": "R968: Layer::make_fills keeps one gyroid extrusion collection per original surface when an offset splits it (Fill.cpp 835-847, FillBase.cpp 99-110, 127-170). The native narrow- and wide-neck cases verify both path counts and collection volumes. A narrow solid area is found by the offset alone (Fill.cpp 156-164); the bounding-box shortcut is behind the opt-in gate NARROW_BBOX_EARLYOUT. A layer of a sliced object keeps the id of the object's first layer for the fill (Fill.cpp 701, 914; gate SLICED_OBJECT_FIRST_LAYER_ID). Pin 7aff212: 1108-1111 (the ironing inset of the rule set) is in. Open: surface_fill_thickness and layer_under_fill with their uses in group_fills (563-583) and make_fills (759-787). They differ from the lower layer only for a solid infill merged over several base layers, which combine_adaptive_infill makes only on a plate with two nozzle diameters; no fixture prints with two."
   },
   {
     "cpp": "Fill/FillAdaptive.cpp",
@@ -2844,7 +2850,7 @@
     "loc": 2933,
     "status": "deferred",
     "priority": 5,
-    "notes": "R1013 routes single-filament by-layer jobs on fixed multi-extruder printers through the actual grouping and writes the resulting four maps (3536-3543,3601-3614 and Print.cpp 3241-3288). Single-plate Bambu models supply their mode and manual map before ordering. General multi-plate selection, grouping with dynamic nozzle racks, and the no-tower multi-material collector remain partial. R984 connects physical single-region feature slots to live layer ordering and wiping overrides (167-217,939-1017,1197-1204). Six 3MF jobs cover 768 native layer orders. Support, mixed slots and flush-into-objects remain partial in the live collector."
+    "notes": "R1013 routes single-filament by-layer jobs on fixed multi-extruder printers through the actual grouping and writes the resulting four maps (3536-3543,3601-3614 and Print.cpp 3241-3288). Single-plate Bambu models supply their mode and manual map before ordering. General multi-plate selection, grouping with dynamic nozzle racks, and the no-tower multi-material collector remain partial. R984 connects physical single-region feature slots to live layer ordering and wiping overrides (167-217,939-1017,1197-1204). Six 3MF jobs cover 768 native layer orders. Support, mixed slots and flush-into-objects remain partial in the live collector. Pin 7aff212: the support filament ranks are in for the g_code/ export (make_support_filament_ranks, filament_can_print_height, add_support_fallback_filaments); support_layer_filaments of the older export in print.rs is open (nine variant jobs of three filament types differ there)."
   },
   {
     "cpp": "GCode/WipeTower.cpp",
@@ -2856,7 +2862,8 @@
     "loc": 5258,
     "status": "partial",
     "priority": 5,
-    "fidelity": "fixed"
+    "fidelity": "fixed",
+    "notes": "Pin 7aff212: the whole difference of WipeTower.cpp and .hpp is in, gate PIN_7AFF212_WIPE_TOWER."
   },
   {
     "cpp": "GCode/GCodeProcessor.cpp",
@@ -2865,7 +2872,7 @@
     "area": "GCode",
     "rust": "crates/libslic3r/src/gcode/g_code_processor.rs",
     "rust_exists": true,
-    "notes": "R955 verifies mounted-nozzle machine row selection. R958 retains the speed, acceleration and jerk rows explicitly supplied for X, Y, Z and E. On two 1000 mm X moves at F30000 with limits 500,200 mm/s, both timing modes match the pin (4.107150 s normal, 10.040533 s stealth). R959 retains the configured rows for all three motion accelerations and both minimum feedrates. Across 75 synthetic profiles, both typed setters reproduce the native machine limits on modern Marlin, legacy Marlin and Klipper. A modern Marlin travel acceleration of 9000,50 gives 4.107150 s normal and 17.183027 s stealth in both engines. R962 selects the six per-AMS load and unload settings through PrintConfig.cpp 1085-1108 and GCodeProcessor.cpp 2042-2051. All 18 native profiles reproduce the configured times and the resulting T0/T1/T0 estimate. R963 maps typed extruder_offset rows to each filament using the master extruder for missing assignments. Both typed setters reproduce all 48 native offset tables, and loaded profiles reproduce the travel positions in 12 GCodeProcessor.cpp 2016-2022, 6199-6200 cases. R966 compares per-filament nozzle hardness, vitrification temperature and cost with 18 native typed profiles (2024-2027), including fallback to row zero and resizing on reapplication. R973 copies spiral_mode and has_scarf_joint_seam from the typed profile to layer-tag detection (GCodeProcessor.cpp 2081-2087). Reapplying each pair of flag combinations reproduces the native layer heights and move indices. R978 supplies the model-derived value from PrintApply.cpp 1339-1435 on STL and 3MF input. R974 copies the typed printable height and all three build-area polygons into the processor result (GCodeProcessor.cpp 2072, 2089-2091). The six native reset and reconfiguration states agree for height and every coordinate, including empty polygons. R975 records pause and custom option moves, corrects their Z at the next extrusion and expands opening and closing progress tags in the file pass (GCodeProcessor.cpp 675-703, 3597-3614 and GCodeProcessor.hpp 1067-1100). A pause-print Benchy matches all 197,591 native lines. R976 implements color-change tags (3525-3595). The active filament records a colored option, stop and filament-volume boundary. An inactive filament retains its preview color until selected. Thirteen native programs cover palette and preview-counter wrap, malformed fields, both estimation modes and per-color volumes. R977 records M400 U1 pauses by motion ID and layer, resolves the elapsed time in each enabled mode and exports the normal-mode percent and whole minutes (GCodeProcessor.cpp 513-542, 2858-2866, 5794-5811). All 56 native snapshots and the full layer-300 Benchy pause agree. R979 applies temperature targets for M104, M109 and their virtual counterparts. The requested I filament or all filaments mapped to physical T match native on 400 profiles/commands and a replay of the H2D startup. R980 calls update_preview_layers_times_stats after final move times. All 120 native snapshots and 381 preview durations per mode on the mixed-color cube export match. The standalone finalize(true) file rewrite and renumbered result moves remain partial. R990 binds command handlers directly using safe Rust function pointers. Four native uppercase and lowercase programs cover ordinary and virtual commands, shared arc handlers and tool selection. R991 applies the export printer kind to G29 and estimated-time placeholders. Eight native file snapshots cover vendor, measurement flag and one or two active time modes. R992 ports file import for root Bambu timing. Twenty-eight native state snapshots verify layer detection, moves, line ends, filament count, shared/no published group and both time modes. Complete native Benchy and tower pairs verify the CLI JSON. The dynamic configuration overload remains partial for viewer fields and thermal post-processing beyond finalize(false).",
+    "notes": "R955 verifies mounted-nozzle machine row selection. R958 retains the speed, acceleration and jerk rows explicitly supplied for X, Y, Z and E. On two 1000 mm X moves at F30000 with limits 500,200 mm/s, both timing modes match the pin (4.107150 s normal, 10.040533 s stealth). R959 retains the configured rows for all three motion accelerations and both minimum feedrates. Across 75 synthetic profiles, both typed setters reproduce the native machine limits on modern Marlin, legacy Marlin and Klipper. A modern Marlin travel acceleration of 9000,50 gives 4.107150 s normal and 17.183027 s stealth in both engines. R962 selects the six per-AMS load and unload settings through PrintConfig.cpp 1085-1108 and GCodeProcessor.cpp 2042-2051. All 18 native profiles reproduce the configured times and the resulting T0/T1/T0 estimate. R963 maps typed extruder_offset rows to each filament using the master extruder for missing assignments. Both typed setters reproduce all 48 native offset tables, and loaded profiles reproduce the travel positions in 12 GCodeProcessor.cpp 2016-2022, 6199-6200 cases. R966 compares per-filament nozzle hardness, vitrification temperature and cost with 18 native typed profiles (2024-2027), including fallback to row zero and resizing on reapplication. R973 copies spiral_mode and has_scarf_joint_seam from the typed profile to layer-tag detection (GCodeProcessor.cpp 2081-2087). Reapplying each pair of flag combinations reproduces the native layer heights and move indices. R978 supplies the model-derived value from PrintApply.cpp 1339-1435 on STL and 3MF input. R974 copies the typed printable height and all three build-area polygons into the processor result (GCodeProcessor.cpp 2072, 2089-2091). The six native reset and reconfiguration states agree for height and every coordinate, including empty polygons. R975 records pause and custom option moves, corrects their Z at the next extrusion and expands opening and closing progress tags in the file pass (GCodeProcessor.cpp 675-703, 3597-3614 and GCodeProcessor.hpp 1067-1100). A pause-print Benchy matches all 197,591 native lines. R976 implements color-change tags (3525-3595). The active filament records a colored option, stop and filament-volume boundary. An inactive filament retains its preview color until selected. Thirteen native programs cover palette and preview-counter wrap, malformed fields, both estimation modes and per-color volumes. R977 records M400 U1 pauses by motion ID and layer, resolves the elapsed time in each enabled mode and exports the normal-mode percent and whole minutes (GCodeProcessor.cpp 513-542, 2858-2866, 5794-5811). All 56 native snapshots and the full layer-300 Benchy pause agree. R979 applies temperature targets for M104, M109 and their virtual counterparts. The requested I filament or all filaments mapped to physical T match native on 400 profiles/commands and a replay of the H2D startup. R980 calls update_preview_layers_times_stats after final move times. All 120 native snapshots and 381 preview durations per mode on the mixed-color cube export match. The standalone finalize(true) file rewrite and renumbered result moves remain partial. R990 binds command handlers directly using safe Rust function pointers. Four native uppercase and lowercase programs cover ordinary and virtual commands, shared arc handlers and tool selection. R991 applies the export printer kind to G29 and estimated-time placeholders. Eight native file snapshots cover vendor, measurement flag and one or two active time modes. R992 ports file import for root Bambu timing. Twenty-eight native state snapshots verify layer detection, moves, line ends, filament count, shared/no published group and both time modes. Complete native Benchy and tower pairs verify the CLI JSON. The dynamic configuration overload remains partial for viewer fields and thermal post-processing beyond finalize(false). Pin 7aff212: the print time as a double is in (gate PIN_7AFF212_TIME_DOUBLE). Open: get_filaments_time (2983-2997) and resolve_move_nozzle_id (6234-6270); both feed the preview's data (filaments_times, a move's nozzle id), not the G-code.",
     "loc": 6771,
     "status": "partial",
     "priority": 5,
@@ -2953,7 +2960,8 @@
     "loc": 4330,
     "status": "partial",
     "priority": 6,
-    "fidelity": "fixed"
+    "fidelity": "fixed",
+    "notes": "Pin 7aff212: in are the unit circles and node disks, the changes of drop_nodes, generate_contact_points, draw_circles and detect_overhangs (the single union of a cluster), the raft flows (1666-1667, 3303-3412) and init_top_z_by_nozzle 708. Open: pin_first_support_slab (6668-6725) with its uses, for a plate with two nozzle diameters; and what changes speed only: ContourCutTester, move_out_expolys_dilated, remove_duplicate_expolygons, near_any_edge, the iterative get_avoidance."
   },
   {
     "cpp": "Support/TreeSupport3D.cpp",
@@ -3087,7 +3095,8 @@
     "loc": 9455,
     "status": "partial",
     "priority": 7,
-    "fidelity": "ok"
+    "fidelity": "ok",
+    "notes": "Pin 7aff212: set_collect_external_mixed and _extract_external_mixed_from_archive (3134-3162) are open, with Format/ExternalMixedFilament.cpp."
   },
   {
     "cpp": "Interlocking/VoxelUtils.cpp",
@@ -3352,5 +3361,54 @@
     "status": "partial",
     "priority": 9,
     "fidelity": "ok"
+  },
+  {
+    "cpp": "FilamentRemapper.cpp",
+    "hpp": "FilamentRemapper.hpp",
+    "kind": "cpp",
+    "area": "root",
+    "rust": "crates/libslic3r/src/filament_remapper.rs",
+    "rust_exists": false,
+    "loc": 689,
+    "status": "partial",
+    "priority": 2,
+    "notes": "New at pin 7aff212, not started. remap_project_filaments is called only for --old-to-new-filament-map (BambuStudio.cpp 4819-4973, src/cli_load_settings.cpp 3215-3288), a flag slicer_cli-rust refuses by name. Blocked by that flag and its front end: the merge of the filament presets, the flush matrix and the remap of the model's and the custom G-codes' filaments."
+  },
+  {
+    "cpp": "Format/ExternalMixedFilament.cpp",
+    "hpp": "Format/ExternalMixedFilament.hpp",
+    "kind": "cpp",
+    "area": "Format",
+    "rust": "crates/libslic3r/src/format/external_mixed_filament.rs",
+    "rust_exists": false,
+    "loc": 412,
+    "status": "partial",
+    "priority": 7,
+    "notes": "New at pin 7aff212, not started. parse_external_mixed_definitions reads the mixed filament definitions of another app's painted project (bbs_3mf.cpp 3134-3162; src/cli_model_load.cpp 235-263, src/cli_named_presets.cpp 582-712). Blocked by a fixture: no test project carries mixed_filament_definitions."
+  },
+  {
+    "cpp": "BuildInfo.hpp",
+    "hpp": "BuildInfo.hpp",
+    "kind": "hpp",
+    "area": "root",
+    "rust": "crates/libslic3r/src/build_info.rs",
+    "rust_exists": false,
+    "loc": 24,
+    "status": "partial",
+    "priority": 2,
+    "notes": "New at pin 7aff212, not started: the build's identity (branch, commit, time) for the log sink (LogSink.cpp). No effect on a slice."
+  },
+  {
+    "cpp": "SupportRecommendedParams.cpp",
+    "hpp": "SupportRecommendedParams.hpp",
+    "kind": "cpp",
+    "area": "root",
+    "rust": "crates/libslic3r/src/support_recommended_params.rs",
+    "rust_exists": true,
+    "loc": 399,
+    "status": "done",
+    "priority": 2,
+    "fidelity": "ok",
+    "notes": "Both pins are in: the map of the pin before and, behind PIN_7AFF212_SUPPORT_RECOMMENDED_PARAMS, the table of pin 7aff212 with its lookups. tests/support_recommended_params_native_parity.rs compares 3,700 cases with the C++ of the pin."
   }
 ]

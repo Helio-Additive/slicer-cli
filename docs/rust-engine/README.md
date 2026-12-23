@@ -1165,9 +1165,9 @@ agree is done; the first stage with differing layers is where to look.
 
 ## What the port has to catch up with
 
-`main` moved the Bambu Studio engine twice while the port was developed
-(02.06.00.51 → 02.08.01.55 → 02.08.02.61 → 02.09.01.70), and its front end now
-does work the branch's driver did not.
+`main` moved the Bambu Studio engine while the port was developed
+(02.06.00.51 → 02.08.01.55 → 02.08.02.61 → 02.09.01.70 → 02.09.02.65), and its
+front end now does work the branch's driver did not.
 
 Engine, `references/BambuStudio/src/libslic3r` between the port's pin `b506005`
 and `56a57d0`:
@@ -1196,6 +1196,25 @@ and `56a57d0`:
   and with the exact estimator the moved `M73` lines take 2 in-order lines off
   Benchy arachne (238,663 to 238,661), which come back when that fixture's moves
   agree. This is the one accepted exception to "do not lower a fixture's score".
+- To 02.09.02.65 (pin `7aff212`): 105 files of `libslic3r` changed and three
+  units are new (`FilamentRemapper`, `Format/ExternalMixedFilament`,
+  `BuildInfo`); 185 functions are new. Everything the port took from that range
+  sits behind a `PIN_7AFF212_<AREA>` gate (the list `PIN_7AFF212_GATES` in
+  `crates/libslic3r/src/lib.rs`). The gates are on. With all of them at `0` and
+  the resources of `56a57d0` the port writes what it wrote for that pin: every
+  kept job is byte-identical with that pin's `slicer_cli`. With the gates on,
+  the kept jobs are byte-identical with the `slicer_cli` of 02.09.02.65, except
+  one that differs by its picture block. The tests still hold the expectations
+  of 02.09.01.70: they pass with the gates off and that pin's sources as
+  `references/BambuStudio`, and with the gates on the ones that compare with
+  that pin's output fail until their expectations are recorded again from the
+  new `slicer_cli`. Not ported from the range: what only a plate printing with
+  two nozzle diameters reaches (`layer_under_fill` in `Fill.cpp`,
+  `pin_first_support_slab` in `TreeSupport.cpp`), `cross_part_color_penetration`
+  (`PrintObject.cpp`, `Layer.cpp`, `MultiMaterialSegmentation.cpp`), the filament
+  remap of `--old-to-new-filament-map`, the mixed filaments of another app's
+  project, the cutting tool's new functions, and what only the desktop app's
+  screens call. `crates/libslic3r/PORT_LEDGER.json` has a note for each file.
 - The override layer: `libslic3r/bambustudio/libslic3r/Fill/FillFloatingConcentric.cpp`
   fixes five out-of-bounds reads in the engine's floating-concentric fill. It is the
   file `slicer_cli` compiles, so the port follows it (gate `FFC_OVERRIDE`, R826), and
