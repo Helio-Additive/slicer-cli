@@ -18,6 +18,8 @@
 #   - the G-code header's bed temperature is the plate's in use;
 #   - --engine-info states each object's size, triangles, bodies and whether
 #     it is a closed solid, and the slice says when a file holds several bodies;
+#   - triangles the load took out of an STL are counted, and a mesh with open
+#     edges is not called closed, whatever its file type;
 #   - a PrusaSlicer project keeps each part's filament, and a part in a
 #     filament the run did not name gets that filament;
 #   - colours on single triangles, which no command line imports, are named;
@@ -446,6 +448,44 @@ info_case() {   # NAME BINARY PRINTER
 info_case bambu "$B" "$X1C"
 [ -z "$O" ] || info_case orca "$O" "$X1C"
 [ -z "$S" ] || info_case snapmaker "$S" "$U1"
+
+# --- 9b. what the load took out of a mesh, and a mesh with holes -------------
+# A cube with two triangles of no area: the engines read 14 and keep 12. A cube
+# without its top: 10 triangles, 4 open edges, as an OBJ and as an STL.
+python3 - <<'PYEOF'
+v = [(x, y, z) for z in (0, 20) for y in (0, 20) for x in (0, 20)]
+f = [(0,2,1),(1,2,3),(4,5,6),(5,7,6),(0,1,4),(1,5,4),(2,6,3),(3,6,7),(0,4,2),(2,4,6),(1,3,5),(3,7,5)]
+def stl(path, faces):
+    with open(path, "w") as o:
+        o.write("solid t\n")
+        for t in faces:
+            o.write("facet normal 0 0 0\nouter loop\n" + "".join("vertex %g %g %g\n" % v[i] for i in t) + "endloop\nendfacet\n")
+        o.write("endsolid t\n")
+stl("extra.stl", f + [(0, 0, 1), (6, 7, 7)])
+holed = f[:2] + f[4:]
+stl("holed.stl", holed)
+with open("holed.obj", "w") as o:
+    o.write("".join("v %g %g %g\n" % p for p in v) + "".join("f %d %d %d\n" % tuple(i + 1 for i in t) for t in holed))
+PYEOF
+mesh_case() {   # NAME BINARY PRINTER
+    local e=$1 bin=$2 printer=$3 kind
+    info $e-info-extra "$bin" extra.stl
+    check $e-info-extra 'models[0]["number_of_facets"] == 12 and models[0]["repaired"].get("facets_removed") == 2' \
+        "$e: --engine-info does not say the load removed two of a file's triangles"
+    run $e-extra "$bin" extra.stl --printer-preset "$printer"
+    check $e-extra 'rc == 0 and "facets_removed 2" in msg.get("MeshRepaired", "") and "12 triangles" in msg["MeshRepaired"]' \
+        "$e: triangles the load removed were not reported"
+    for kind in obj stl; do
+        info $e-info-holed-$kind "$bin" holed.$kind
+        check $e-info-holed-$kind 'models[0]["open_edges"] == 4 and models[0]["manifold"] is False' \
+            "$e: --engine-info calls a mesh with open edges closed ($kind)"
+    done
+    check $e-info-cube 'models[0]["repaired"] == {}' "$e: --engine-info says a clean cube was repaired"
+    pass "$e states what the load took out of a mesh, and that a mesh with holes is not closed"
+}
+mesh_case bambu "$B" "$X1C"
+[ -z "$O" ] || mesh_case orca "$O" "$X1C"
+[ -z "$S" ] || mesh_case snapmaker "$S" "$U1"
 
 # --- 10. a PrusaSlicer project keeps each part's filament -------------------
 # Two cubes in one object, the second in filament 2, written the way

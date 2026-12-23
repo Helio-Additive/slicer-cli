@@ -96,8 +96,9 @@ bool model_file_has_objects(const std::string& path);
 /// min_*, max_*, number_of_facets, manifold, open_edges, the repair counts
 /// that are not zero, number_of_parts and volume. `looks_like` is "meters"
 /// or "inches" when the volume is under the desktop's limit for that
-/// question (Model.cpp 979 and 1026 at 56a57d0), else null.
-nlohmann::json object_mesh_facts(const Slic3r::ModelObject& object);
+/// question (Model.cpp 979 and 1026 at 56a57d0), else null. `file` is the file
+/// the object was read from; an STL's own triangle count is read from it.
+nlohmann::json object_mesh_facts(const Slic3r::ModelObject& object, const std::string& file);
 
 /// object_mesh_facts of every object in the file at `path`, read with the
 /// slice path's loader; an empty array when it does not read. Nothing the

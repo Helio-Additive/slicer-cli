@@ -178,7 +178,8 @@ and in `result.json`'s `error_reason` when the plate then fails);
 for meters or inches; `--scale 25.4` or `--scale 1000` converts any model). The test looks at the size the run slices: a
 model `--scale` brings to a normal size is not reported. The load also says
 what it did to a mesh and what the slice makes of it (`model_warning` events):
-`MeshRepaired` with the repair counts, `MeshNotClosed` with the open edges,
+`MeshRepaired` with the repair counts (for an STL, `facets_removed`: the
+triangles of the file the load dropped), `MeshNotClosed` with the open edges,
 and `ModelHasSeveralBodies` when one file holds several separate bodies,
 which are sliced as one object. An object larger than the bed is scaled down to
 fit when it is far too large, as the desktop does, and reported.
