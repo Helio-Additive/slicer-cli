@@ -22,6 +22,8 @@
 #     filament the run did not name gets that filament;
 #   - colours on single triangles, which no command line imports, are named;
 #   - the "needs support" warning states the layers and heights without support;
+#   - the two Orca engines, which do not check that tree supports reach every
+#     overhang, say so once on a plate that has overhangs to support;
 #   - the result states the start routine's time on its own;
 #   - OrcaSlicer's mixed-temperature refusal names the filaments and the flag;
 #   - --convert-unit says when it converted nothing;
@@ -617,9 +619,26 @@ arm_case() {   # NAME BINARY PRINTER
     check $e-arm '"UnsupportedRegions" in tags' "$e: no event names the unsupported layers"
     pass "$e says where a model needs support"
 }
+# With tree supports Bambu Studio checks that they reached the overhangs and
+# warns when not. The Orca engines have no such check: the run says so, once,
+# and only on a plate with overhangs to support.
+coverage_case() {   # NAME BINARY PRINTER
+    local e=$1 bin=$2 printer=$3
+    run $e-arm-tree "$bin" arm.stl --printer-preset "$printer" --enable-support=1 --support-type "tree(auto)"
+    check $e-arm-tree 'rc == 0 and sum(e.get("tag") == "SupportCoverageNotChecked" for e in events) == 1 and sum(w["tag"] == "SupportCoverageNotChecked" and "does not check" in w["message"] and "arm.stl" in w["message"] for w in warnings) == 1' \
+        "$e: a plate with tree supports does not say the engine did not check them"
+    run $e-cube-tree "$bin" cube.stl --printer-preset "$printer" --enable-support=1 --support-type "tree(auto)"
+    check $e-cube-tree 'rc == 0 and "SupportCoverageNotChecked" not in tags' "$e: a plate with nothing to support drew the note"
+    check $e-arm '"SupportCoverageNotChecked" not in tags' "$e: a plate without supports drew the note"
+    pass "$e says that it does not check its tree supports"
+}
 arm_case bambu "$B" "$X1C"
 [ -z "$O" ] || arm_case orca "$O" "$X1C"
 [ -z "$S" ] || arm_case snapmaker "$S" "$U1"
+[ -z "$O" ] || coverage_case orca "$O" "$X1C"
+[ -z "$S" ] || coverage_case snapmaker "$S" "$U1"
+run bambu-arm-tree "$B" arm.stl --printer-preset "$X1C" --enable-support=1 --support-type "tree(auto)"
+check bambu-arm-tree 'rc == 0 and "SupportCoverageNotChecked" not in tags' "bambu: the engine that checks its supports said it does not"
 
 # --- 12. the start routine has its own time ---------------------------------
 start_case() {   # NAME BINARY PRINTER

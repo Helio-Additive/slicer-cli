@@ -249,6 +249,39 @@ void add_unsupported_heights(Slic3r::PrintObject& object, nlohmann::json& warnin
                 {"message", name + " has regions without support in " + where.str() + "."}});
 }
 
+#ifdef ENGINE_ORCA
+void note_support_coverage_not_checked(const Slic3r::Print& print, PlateOutcome& outcome) {
+    // --no-check turns Bambu Studio's check off too.
+    if (print.get_no_check_flag())
+        return;
+    std::string names;
+    for (const Slic3r::PrintObject* object : print.objects()) {
+        // The objects Bambu Studio checks: supports on, of a tree type
+        // (PrintObject.cpp 1367 at 7aff212). loverhangs holds what the tree
+        // supports were to cover (TreeSupport::detect_overhangs).
+        if (!object->config().enable_support.value || !Slic3r::is_tree(object->config().support_type.value) ||
+            std::none_of(object->layers().begin(), object->layers().end(),
+                         [](const Slic3r::Layer* layer) { return !layer->loverhangs.empty(); }))
+            continue;
+        const std::string name = "'" + object->model_object()->name + "'";
+        if (names.find(name) == std::string::npos)
+            names += (names.empty() ? "" : ", ") + name;
+    }
+    if (names.empty())
+        return;
+#ifdef ENGINE_SNAPMAKER
+    const std::string engine = "Snapmaker Orca";
+#else
+    const std::string engine = "OrcaSlicer";
+#endif
+    const std::string message = "The " + engine + " engine does not check whether tree supports reach every overhang, and "
+                                "this plate has overhangs to support (" + names + "): no warning here does not mean that "
+                                "all of them are supported.";
+    emit_event({{"event","warning"}, {"tag","SupportCoverageNotChecked"}, {"plate_id", outcome.plate_id}, {"message", message}});
+    outcome.warnings.push_back(json{{"message", message}, {"level", "warning"}, {"tag", "SupportCoverageNotChecked"}});
+}
+#endif
+
 #ifdef ENGINE_BAMBU
 void correct_filament_volume_line(const std::string& gcode_path) {
     boost::nowide::fstream file(gcode_path, std::ios::in | std::ios::out | std::ios::binary);

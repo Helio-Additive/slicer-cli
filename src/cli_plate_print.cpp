@@ -1157,6 +1157,9 @@ static int process_plate_toolpath(CliRunContext& context, const CliOptions& o, P
     }
 
     std::cout << "\n✓ Slicing complete!\n";
+#ifdef ENGINE_ORCA
+    note_support_coverage_not_checked(print, outcome);
+#endif
 
     // --slice: toolpath conflicts stop the plate before any G-code
     // is written, as the official CLI checks them right after
