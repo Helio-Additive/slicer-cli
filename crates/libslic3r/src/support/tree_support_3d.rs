@@ -10844,7 +10844,18 @@ fn assemble_print_of_size(
     }
     for (mo_idx, print_instances) in &statuses {
         let model_object = &print.m_model.objects[*mo_idx];
-        let config = object_config_from_model_object(&print.m_default_object_config, model_object, num_total_filaments, &mut print_variant_index);
+        let mut config = object_config_from_model_object(&print.m_default_object_config, model_object, num_total_filaments, &mut print_variant_index);
+        // PrintApply.cpp 1981-1983 (7aff212): `apply_multi_diameter_object_tuning(config, *model_object,
+        // m_single_diameter_layering_nozzle)`, with the nozzle the Print holds before this apply resolves its own.
+        if crate::pin_7aff212!("PRINT_APPLY") {
+            crate::print_apply::apply_multi_diameter_object_tuning(
+                &print.base.base.m_full_print_config,
+                &print.m_config,
+                &mut config,
+                model_object,
+                print.m_single_diameter_layering_nozzle,
+            );
+        }
         for pi in print_instances {
             // PrintApply.cpp:1983 `new PrintObject(this, model_object, trafo, std::move(instances))`
             let mut po = pf::PrintObject::new(&mut print, *mo_idx, pi.trafo, pi.instances.clone());
@@ -10915,6 +10926,22 @@ fn assemble_print_of_size(
     let single_nozzle = print.resolve_single_diameter_layering_nozzle();
     if (single_nozzle - print.m_single_diameter_layering_nozzle).abs() > EPSILON {
         print.m_single_diameter_layering_nozzle = single_nozzle;
+    }
+    // PrintApply.cpp 2312-2328 (7aff212): the object configs above are tuned with the single-diameter result of the
+    // apply before. Retune with the result just resolved, which is the actual nozzle instead of the printer's first
+    // nozzle slot.
+    if crate::pin_7aff212!("PRINT_APPLY") && crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(&new_full_config) {
+        for i in 0..print.m_objects.len() {
+            let mut tuned_config = print.m_objects[i].m_config.clone();
+            crate::print_apply::apply_multi_diameter_object_tuning(
+                &print.base.base.m_full_print_config,
+                &print.m_config,
+                &mut tuned_config,
+                &print.m_model.objects[print.m_objects[i].m_model_object],
+                print.m_single_diameter_layering_nozzle,
+            );
+            print.m_objects[i].m_config = tuned_config;
+        }
     }
     // PrintApply.cpp:2326-2331
     for i in 0..print.m_objects.len() {

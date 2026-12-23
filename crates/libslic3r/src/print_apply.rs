@@ -2288,6 +2288,52 @@ pub fn same_ams_grouping(old_map: &[i32], new_map: &[i32], ams_idx: i32) -> bool
     old_map.len() == new_map.len() && old_map.iter().zip(new_map).all(|(&o, &n)| (o == ams_idx) == (n == ams_idx))
 }
 
+/// PrintApply.cpp 1679-1701 (7aff212), the lambda `apply_multi_diameter_object_tuning` of `Print::apply`: the gaps
+/// between the supports and the object of a print in multi-diameter mode. `full_print_config` is
+/// `m_full_print_config`, `print_config` is `m_config`, `config` the object's config.
+///
+/// An object override does not apply: the project value is the user's gap (`project_support_z_distance`), and only
+/// auto follows the material combination and the nozzle of the support filament.
+pub fn apply_multi_diameter_object_tuning(
+    full_print_config: &DynamicPrintConfig,
+    print_config: &DynamicPrintConfig,
+    config: &mut DynamicPrintConfig,
+    model_object: &ModelObject,
+    default_support_nozzle: f64,
+) {
+    use crate::print_config::config_def::{
+        multi_nozzle_diameter_mode_enabled, multi_nozzle_support_bottom_z_distance, multi_nozzle_support_top_z_distance,
+        project_support_z_distance, throw_configuration_error,
+    };
+    if !multi_nozzle_diameter_mode_enabled(full_print_config) {
+        return;
+    }
+    let support_filament: u32 = if config.opt_int("support_interface_filament") > 0 {
+        config.opt_int("support_interface_filament") as u32
+    } else {
+        config.opt_int("support_filament") as u32
+    };
+    let nozzle_diameter: f64 = if support_filament == 0 && default_support_nozzle > EPSILON {
+        default_support_nozzle
+    } else {
+        crate::print::faithful::nozzle_diameter_for_filament(print_config, support_filament) as f64
+    };
+    let combo = multi_nozzle_support_combo(full_print_config, config, model_object);
+    let mut tune_gap = |opt_key: &str, zero: bool, auto_gap: &dyn Fn(f64) -> crate::print_config::config_def::CfgResult<f64>| {
+        let user_gap = project_support_z_distance(full_print_config, opt_key);
+        let gap = if user_gap >= 0. {
+            user_gap
+        } else if zero {
+            0.
+        } else {
+            throw_configuration_error(auto_gap(*config.opt_float(opt_key)))
+        };
+        config.set_key_value(opt_key, Box::new(crate::config::ConfigOptionFloat::with_value(gap)));
+    };
+    tune_gap("support_top_z_distance", combo.zero_top, &|gap| multi_nozzle_support_top_z_distance(full_print_config, nozzle_diameter, gap));
+    tune_gap("support_bottom_z_distance", combo.zero_bottom, &|gap| multi_nozzle_support_bottom_z_distance(full_print_config, nozzle_diameter, gap));
+}
+
 /// PrintApply.cpp:1195-1240 `static std::vector<SupportMaterialProperties>
 /// collect_model_filament_materials(const ModelObject &model_object, const DynamicPrintConfig
 /// &full_config)`: the materials printed by this object.
