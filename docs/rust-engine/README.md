@@ -131,7 +131,12 @@ from the plate in use (`src/cli_plate_print.cpp` 355-376,
 `CLI_PLATE_BED_TEMPERATURES=0`). Several model files are announced once, when
 the run loads them (`CLI_MODEL_FILES_ANNOUNCED_ONCE=0` prints each
 `model_loaded` event a second time), and their prime tower is kept inside the
-plate (`CLI_MODEL_FILES_TOWER_INSIDE_PLATE=0`). The picture `slicer_cli`
+plate (`CLI_MODEL_FILES_TOWER_INSIDE_PLATE=0`). That tower is sized as
+`slicer_cli` sizes it at that point, for two filaments and no height, because
+the plate's scope holds no object of a model file yet, and a tower that moved
+is reported with the `PrimeTowerMoved` event
+(`CLI_MODEL_FILES_TOWER_EMPTY_SCOPE=0` sizes it for the model's objects and
+says nothing). The picture `slicer_cli`
 draws into the G-code of a printer that is not a Bambu Lab one (the
 `THUMBNAIL_BLOCK`) is not written: it is drawn with OpenGL.
 

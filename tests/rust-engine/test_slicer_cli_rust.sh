@@ -283,6 +283,11 @@ expect_exit several-objects-region-filaments 0 -- python3 "$ROOT/tests/rust-engi
 # around the box are turned as WipeTowerIntegration::append_tcr turns them (GCode.cpp 759-782, 997-998, 1206-1229).
 expect_exit wipe-tower-rotation 0 -- python3 "$ROOT/tests/rust-engine/wipe_tower_rotation.py" "$BIN"
 
+# A model file's prime tower is put inside the plate while the plate's scope holds no object yet: it is sized for two
+# filaments and no height, and a tower that moved is reported (src/cli_load_slice_inputs.cpp 137-183, 1399-1418,
+# src/cli_plate_scope.cpp 7-30).
+expect_exit model-files-tower-scope 0 -- python3 "$ROOT/tests/rust-engine/model_files_tower_scope.py" "$BIN"
+
 # An object with a modifier part: every volume is sliced in the object's own frame, `trafo_centered()` (PrintApply.cpp
 # 151-152, PrintObject.cpp 88).
 expect_exit plan-object-frame 0 -- python3 "$ROOT/tests/rust-engine/plan_object_frame.py" "$BIN"

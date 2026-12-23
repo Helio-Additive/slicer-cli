@@ -17206,6 +17206,69 @@ pub mod config_def {
         1.max((primary / anchor + 0.5) as i32)
     }
 
+    /// PrintConfig.cpp:621-642 (pin 7aff212) `float nozzle_diameter_for_filament(const ConfigBase &config, unsigned
+    /// int filament_id)`: the nozzle diameter a 1-based filament selected (`filament_diameter_map`), else that of
+    /// its slot. Unlike the PrintConfig overload of the pin before, it reads any config, and answers 0 for one
+    /// without `nozzle_diameter` (an object's or a region's).
+    pub fn nozzle_diameter_for_filament_config_base(config: &(impl ConfigOptionResolver + ?Sized), filament_id: u32) -> f32 {
+        if filament_id != 0 {
+            let fil_idx = (filament_id - 1) as usize;
+            if let Some(selected) = opt_values::<String>(config, "filament_diameter_map", ConfigOptionType::CoStrings) {
+                if fil_idx < selected.len() && !selected[fil_idx].is_empty() && !selected[fil_idx].contains(';') {
+                    let diameter = crate::locales_utils::string_to_double_decimal_point(&selected[fil_idx]).0;
+                    if diameter > 0.0 {
+                        return diameter as f32;
+                    }
+                }
+            }
+        }
+
+        let nozzle_idx = if filament_id == 0 { 0 } else { (filament_id - 1) as usize };
+        if let Some(nozzles) = opt_values::<f64>(config, "nozzle_diameter", ConfigOptionType::CoFloats) {
+            if !nozzles.is_empty() {
+                // Config.hpp `get_at(i)`: `values[i]`, the first value past the end.
+                return (if nozzle_idx < nozzles.len() { nozzles[nozzle_idx] } else { nozzles[0] }) as f32;
+            }
+        }
+        0.
+    }
+
+    /// PrintConfig.cpp:648-676 (pin 7aff212) `double wipe_tower_estimate_layer_height(const ConfigBase &config, const
+    /// std::vector<int> &filaments)`: the layer height the prime tower is sized for. `filaments` are 1-based.
+    pub fn wipe_tower_estimate_layer_height(config: &(impl ConfigOptionResolver + ?Sized), filaments: &[i32]) -> f64 {
+        let layer_height_opt = config.option("layer_height");
+        let layer_height = match layer_height_opt {
+            Some(opt) => opt.get_float().unwrap_or(0.08),
+            None => 0.08,
+        };
+        let mut sizing_height = layer_height;
+        // Multi-diameter slicing pins the layer grid to the 0.2 nozzle, so a 0.4 preset's 0.2 mm
+        // layer is cut into 0.1 mm steps. WipeTower::plan_toolchange() sizes the tower from that
+        // physical height. A nozzle that cannot merge those steps back up to the authored height
+        // (a 0.2 nozzle tops out at 0.14 mm) keeps the fine grid, and dividing by the authored
+        // height makes the estimate too small. Plates whose nozzles all merge back keep it.
+        if layer_height > crate::libslic3r::EPSILON && multi_nozzle_diameter_mode_enabled(config) {
+            let subdivision = 1.max(layer_grid_subdivision(config));
+            let base_height = layer_height / subdivision as f64;
+            let grid_nozzle = layer_grid_nozzle_diameter(config);
+            for &filament_id in filaments {
+                if filament_id <= 0 {
+                    continue;
+                }
+                let nozzle = nozzle_diameter_for_filament_config_base(config, filament_id as u32) as f64;
+                if nozzle <= crate::libslic3r::EPSILON {
+                    continue;
+                }
+                let band_height = crate::adaptive_layer_merge::adaptive_layer_band_size(nozzle, grid_nozzle, base_height) as f64 * base_height;
+                if band_height + crate::libslic3r::EPSILON < layer_height {
+                    sizing_height = base_height;
+                    break;
+                }
+            }
+        }
+        sizing_height
+    }
+
     /// PrintConfig.cpp:315-366
     ///
     /// FIDELITY-NOTE: the C++ holds the mutable `filament_diameter_map` and the two read-only

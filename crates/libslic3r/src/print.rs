@@ -16705,7 +16705,19 @@ pub mod faithful {
             }
 
             // `double layer_height = 0.08f; // hard code layer height`, then overwritten by the object's.
-            let layer_height = cfg_float(self.m_objects[0].config(), "layer_height");
+            let layer_height = if crate::pin_7aff212!("PRINT") {
+                // Print.cpp:3673-3680 (pin 7aff212): the same sizing height as PartPlate::estimate_wipe_tower_size().
+                // extruders() is 0-based; the helper expects 1-based ids. The config is the first object's, a
+                // PrintObjectConfig, which has no `multi_nozzle_diameter_mode`: the helper answers its layer height.
+                let used_extruders = self.extruders(false);
+                let mut filaments_1based: Vec<i32> = Vec::with_capacity(used_extruders.len());
+                for filament_id in used_extruders {
+                    filaments_1based.push(filament_id as i32 + 1);
+                }
+                crate::print_config::config_def::wipe_tower_estimate_layer_height(self.m_objects[0].config(), &filaments_1based)
+            } else {
+                cfg_float(self.m_objects[0].config(), "layer_height")
+            };
 
             let need_wipe_tower = (cfg_enum(&self.m_config, "timelapse_type") == TimelapseType::TlSmooth as i32)
                 | cfg_bool(&self.m_config, "prime_tower_rib_wall");

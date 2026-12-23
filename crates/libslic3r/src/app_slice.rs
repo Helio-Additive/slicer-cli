@@ -9406,6 +9406,7 @@ fn cli_arrange_estimate_wipe_tower_size(
     plate_box: &crate::bounding_box::BoundingBoxf3,
     exclude_boxes: &[crate::bounding_box::BoundingBoxf],
     legacy_behavior: bool,
+    plate_filaments: &[i32],
 ) -> crate::geometry::Vec3d {
     use crate::config::ConfigOptionResolver;
     use crate::gcode::wipe_tower::WipeTower;
@@ -9459,6 +9460,13 @@ fn cli_arrange_estimate_wipe_tower_size(
         && filament_change_volume > 0.
     {
         volume += filament_change_volume * (plate_extruder_size - 1) as f64;
+    }
+    // src/cli_arrange_geometry.cpp 545-551 (the front end for 7aff212; PartPlate.cpp 2389-2393, 2428-2429): the
+    // height the tower is sized for, shared with Print::wipe_tower_data(). In multi-diameter mode a plate whose
+    // nozzles keep the finer layer grid sizes for that grid (wipe_tower_estimate_layer_height, PrintConfig.cpp 648).
+    // `plate_filaments` are the plate's filaments; without them the layer height is used, as before.
+    if crate::faithful_gate("PIN_7AFF212_CLI") {
+        layer_height = crate::print_config::config_def::wipe_tower_estimate_layer_height(config, plate_filaments);
     }
     if use_rib_wall {
         depth = (volume / layer_height * extra_spacing).sqrt();
@@ -9595,6 +9603,7 @@ fn cli_assemble_tower_inside_plate(
         &plate_box,
         &cli_arrange_exclude_boxes(config),
         true,
+        &[],
     );
     // libslic3r.h:77 WIPE_TOWER_MARGIN
     let margin = 15.0f64 as f32;
@@ -9648,9 +9657,21 @@ fn cli_put_tower_inside_plate(config: &mut DynamicPrintConfig, model: &crate::mo
     if positions.iter().any(|values| values.len() <= plate_index) {
         return;
     }
+    // src/cli_load_slice_inputs.cpp 165-169 (the front end for 7aff212): the estimate also gets the plate's filaments.
+    let plate_filaments = arrange_plate_extruders_of_plate(model, config, plate_index);
     let tower_size = |filaments: i32| {
         cli_arrange_estimate_wipe_tower_size(
-            model, config, wipe.width as f64, wipe.volume, wipe.extruder_count, filaments, wipe.wrapping, &plate_box, &exclude, false,
+            model,
+            config,
+            wipe.width as f64,
+            wipe.volume,
+            wipe.extruder_count,
+            filaments,
+            wipe.wrapping,
+            &plate_box,
+            &exclude,
+            false,
+            &plate_filaments,
         )
     };
     let is_zero = |tower: &crate::geometry::Vec3d| {
@@ -9682,7 +9703,7 @@ fn put_tower_of_model_files_inside_plate(
     if !crate::engine::engine().front_end_puts_towers_inside_plate() || !crate::faithful_gate("CLI_MODEL_FILES_TOWER_INSIDE_PLATE") {
         return Ok(());
     }
-    let model = if inputs.len() == 1 {
+    let mut model = if inputs.len() == 1 {
         live_model_from_desktop_placement(&desktop_place_stl(mesh, settings), settings, "")
     } else {
         // CLI_MODEL_FILES_ANNOUNCED_ONCE (faithful): the files were announced when the run loaded them; `=0`
@@ -9697,10 +9718,45 @@ fn put_tower_of_model_files_inside_plate(
         ["wipe_tower_x", "wipe_tower_y"].map(|key| cli_arrange_floats(config.option(key)))
     };
     let before = towers(&config);
+    // src/cli_load_slice_inputs.cpp 146-170 with src/cli_plate_scope.cpp 7-30: the step runs inside the plate's scope
+    // (PlateScope), and the instances of model files are not members of a plate yet when the run loads them, so the
+    // scope holds no object. The tower is therefore sized without the model: no filament of the plate, so the two
+    // that project_load_tower_inside_plate falls back to, and no height. A twin probe of
+    // wipe_tower_estimate_layer_height and WipeTower::get_limit_depth_by_height showed both in slicer_cli.
+    // CLI_MODEL_FILES_TOWER_EMPTY_SCOPE=0 sizes the tower for the model's objects and says nothing of the move, as
+    // before.
+    let empty_scope = crate::faithful_gate("CLI_MODEL_FILES_TOWER_EMPTY_SCOPE");
+    if empty_scope {
+        model.objects.clear();
+    }
     cli_put_tower_inside_plate(&mut config, &model, 0, 1);
-    for ((key, old), new) in ["wipe_tower_x", "wipe_tower_y"].into_iter().zip(before).zip(towers(&config)) {
+    let after = towers(&config);
+    for ((key, old), new) in ["wipe_tower_x", "wipe_tower_y"].into_iter().zip(&before).zip(&after) {
         if old != new {
             settings[key] = serde_json::Value::Array(new.iter().map(|v| serde_json::Value::String(v.to_string())).collect());
+        }
+    }
+    // src/cli_load_slice_inputs.cpp 171-178 and 1403-1417: the plate whose tower moved, said only when the run prints a
+    // tower. The record's keys are in nlohmann's order.
+    if empty_scope {
+        use crate::config::ConfigOptionResolver;
+        let position = |lists: &[Vec<f64>; 2]| match (lists[0].first(), lists[1].first()) {
+            (Some(&x), Some(&y)) => (x, y),
+            _ => (f64::NAN, f64::NAN),
+        };
+        let (before, after) = (position(&before), position(&after));
+        let tower_on = config.option("enable_prime_tower").and_then(|o| o.get_bool().ok()).unwrap_or(false);
+        if !before.0.is_nan()
+            && !after.0.is_nan()
+            && ((before.0 - after.0).abs() > 1e-3 || (before.1 - after.1).abs() > 1e-3)
+            && tower_on
+        {
+            let list = format!("plate 1: ({:.2}, {:.2}) -> ({:.2}, {:.2})", before.0, before.1, after.0, after.1);
+            engine_events::emit_event(&serde_json::json!({
+                "event": "config_normalized",
+                "message": format!("The prime tower was put inside the printer's plate: {list}"),
+                "tag": "PrimeTowerMoved",
+            }));
         }
     }
     Ok(())
@@ -9772,6 +9828,8 @@ fn cli_arrange_add_wipe_tower_item(
         &plate_box,
         &exclude_boxes,
         true,
+        // src/cli_plate_arrange.cpp 663-665 (the front end for 7aff212): the plate's filaments.
+        &arrange_plate_extruders(model, config),
     );
     let plate_width = if area.len() >= 4 { (area[2].x - area[0].x) as i32 } else { bed.size().x as i32 };
     let plate_depth = if area.len() >= 4 { (area[2].y - area[0].y) as i32 } else { bed.size().y as i32 };
