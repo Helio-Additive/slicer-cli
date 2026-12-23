@@ -3147,7 +3147,7 @@ fn slice_stl_print_files(
         }
         info!("Running Print::process() pipeline...");
         let started = std::time::Instant::now();
-        print.process_applied(&mut applied).context("Failed to process print")?;
+        process_catching_exception(|| print.process_applied(&mut applied)).context("Failed to process print")?;
         return Ok((print, started.elapsed().as_secs_f64(), result_objects, Some(applied)));
     }
     // R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT: several model files to `-o` take theirs too.
@@ -3190,9 +3190,7 @@ fn slice_stl_print_files(
 
     info!("Running Print::process() pipeline...");
     let __t_proc = std::time::Instant::now();
-    print
-        .process(None, false)
-        .with_context(|| "Failed to process print")?;
+    process_catching_exception(|| print.process(None, false)).with_context(|| "Failed to process print")?;
     let __proc_s = __t_proc.elapsed().as_secs_f64();
     if crate::probe_enabled("LIVE_PRINT_EXTRUDERS_PROBE") {
         // diagnostic only: what the live Print::extruders() hands the header
@@ -3469,6 +3467,35 @@ pub(crate) fn cli_model_files_arrange_params(
     (params, beds)
 }
 
+/// main.cpp 12311-12330 `try { print->process(); } ... catch (const std::exception &e)` of the front end: an exception
+/// the process step throws through code the port keeps infallible travels as a panic that carries it
+/// (`print_config::config_def::throw_configuration_error`), and leaves here as the error the front end reports, the
+/// slicing_error of phase process with the exception's `what()`. A thrown exception prints nothing by itself, so the
+/// panic hook passes these by. Any other panic goes on. Pin 7aff212 is the first to throw one on this way (the
+/// multi-diameter rule sets, PrintConfig.cpp 247-281), so the catch stands behind its gate.
+pub(crate) fn process_catching_exception<T>(process: impl FnOnce() -> crate::Result<T>) -> crate::Result<T> {
+    if !crate::pin_7aff212!("CONFIG") {
+        return process();
+    }
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if info.payload().is::<crate::config::ConfigurationError>() {
+                return;
+            }
+            previous(info);
+        }));
+    });
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(process)) {
+        Ok(result) => result,
+        Err(payload) => match payload.downcast::<crate::config::ConfigurationError>() {
+            Ok(error) => Err(crate::Error::ProcessRuntime(crate::exception::RuntimeError::new(error.message.clone()))),
+            Err(payload) => std::panic::resume_unwind(payload),
+        },
+    }
+}
+
 /// R1030 (gate PLATE_SINGLE_NOZZLE_DIAMETER_REFUSAL): the front end's mixed-nozzle-diameter check (Bambu
 /// build, main.cpp 11941-11970, BambuStudio.cpp 5066-5086 at v02.09.01.70): with multi_nozzle_diameter_mode on,
 /// a plate whose filaments all print with one nozzle diameter is refused: the `config_refused` event (tag
@@ -3612,6 +3639,11 @@ fn plate_single_nozzle_diameter(settings: &serde_json::Value, plate_filaments: &
 /// main.cpp 11941-11970: the check for the job's one plate (a model file's plate is number 1).
 fn check_plate_single_nozzle_diameter(model: Option<&crate::model::Model>, settings: &serde_json::Value) -> Result<()> {
     if !crate::faithful_gate("PLATE_SINGLE_NOZZLE_DIAMETER_REFUSAL") {
+        return Ok(());
+    }
+    // cli_plate_print.cpp 848-850 (the front end for 7aff212): a plate printing with one diameter in multi-diameter
+    // mode is no longer refused; upstream dropped the check (BambuStudio.cpp 5066-5086 of 56a57d0 has none at 7aff212).
+    if crate::faithful_gate("PIN_7AFF212_CLI") {
         return Ok(());
     }
     let Some(model) = model else { return Ok(()) };
@@ -5207,9 +5239,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     info!("Running Print::process() pipeline...");
     let __timing = crate::probe_enabled("SLICE_PHASE_TIMING");
     let __t_proc = std::time::Instant::now();
-    print
-        .process(None, false)
-        .with_context(|| "Failed to process print")?;
+    process_catching_exception(|| print.process(None, false)).with_context(|| "Failed to process print")?;
     let __proc_s = __t_proc.elapsed().as_secs_f64();
     if crate::probe_enabled("LIVE_PRINT_EXTRUDERS_PROBE") {
         // diagnostic only: what the live Print::extruders() hands the header

@@ -920,7 +920,7 @@ fn slice_loaded_plate(
         print.no_check = no_check;
     }
     info!("Running Print::process() pipeline...");
-    print.process_applied(&mut applied).context("Failed to process print")?;
+    super::process_catching_exception(|| print.process_applied(&mut applied)).context("Failed to process print")?;
     info!("Exporting G-code...");
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent).with_context(|| format!("Failed to create output directory {parent:?}"))?;
