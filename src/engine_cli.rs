@@ -838,6 +838,9 @@ mod tests {
 
     #[test]
     fn a_config_refusal_is_refused_as_slicer_cli_refuses_it() {
+        // The sentence names the engine's app: without an engine installed the test passed only when another test of
+        // this module had run before it.
+        crate::engine_choice::install_default();
         // main.cpp:9554-9590, as slicer_cli printed it for a spiral-vase job with two walls.
         let mut settings = std::collections::BTreeMap::new();
         settings.insert("wall_loops".to_string(), "Invalid value when spiral vase mode is enabled: 2".to_string());
