@@ -560,6 +560,16 @@ bool post_slice_checks(const Slic3r::Print& print, const Slic3r::Model& model,
             return false;
         }
     }
+#ifdef ENGINE_SNAPMAKER
+    // This engine checks no toolpath against the bed (below), so a tower that
+    // cannot fit prints past the edge without a word. It is told, not refused:
+    // the engine's own command line slices it.
+    if (print.has_wipe_tower() && !outcome.tower_misfit.empty()) {
+        emit_event({{"event","warning"}, {"tag","PrimeTowerDoesNotFit"}, {"plate_id", outcome.plate_id},
+                    {"message", outcome.tower_misfit}});
+        outcome.warnings.push_back(json{{"message", outcome.tower_misfit}, {"level", "warning"}, {"tag", "PrimeTowerDoesNotFit"}});
+    }
+#endif
 #ifndef ENGINE_SNAPMAKER
     // The post-slice G-code check (gcode_check_result) and the unprintable
     // filament result are OrcaSlicer 2.4 only; the Snapmaker fork's
@@ -580,7 +590,9 @@ bool post_slice_checks(const Slic3r::Print& print, const Slic3r::Model& model,
             // A negative label is the prime tower, skirt or brim (label_names):
             // say what moves it, after the existing text.
             if (!labels.empty() && *labels.begin() < 0)
-                detail += " Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with --enable-prime-tower=0.";
+                detail += outcome.tower_misfit.empty()
+                    ? " Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with --enable-prime-tower=0."
+                    : " " + outcome.tower_misfit;
             set_outcome_failure(outcome, CLI_GCODE_PATH_OUTSIDE, detail);
         } else if (code & 0b10000) {
             set_outcome_failure(outcome, CLI_GCODE_IN_WRAPPING_DETECT_AREA,

@@ -9,6 +9,8 @@
 #     run gives as a flag still wins; the result says what stayed;
 #   - a setting the maker changed to the value the project's own preset has
 #     today, which the new printer's process changes, is reported as not kept;
+#   - a prime tower too big for the bed is named in the refusal, with its size
+#     and the settings that change it, not an object that fits;
 #   - a project saved for a printer the engine does not have is sliced for the
 #     printer the run names, and is still refused when the run names none;
 #   - the objects and the prime tower move onto the new bed when the run names
@@ -257,7 +259,7 @@ run h2d-make "$B" cube.stl --printer-preset "$H2D" --filament-preset "Bambu PLA 
 [ "$(cat h2d-make/rc)" = 0 ] || { show h2d-make; fail "the two-filament H2D project was not made"; }
 python3 - <<'PYEOF'
 import json, zipfile
-def variant(dst, colours, tower, listed):
+def variant(dst, colours, tower, listed, tower_at=("300", "250")):
     with zipfile.ZipFile("h2d-make/out/h2d.3mf") as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
         for item in zin.infolist():
             data = zin.read(item.filename)
@@ -266,13 +268,14 @@ def variant(dst, colours, tower, listed):
             if item.filename == "Metadata/project_settings.config":
                 d = json.loads(data)
                 d.update({"sparse_infill_filament": "2", "enable_prime_tower": tower,
-                          "wipe_tower_x": ["300"], "wipe_tower_y": ["250"], "filament_colour": colours})
+                          "wipe_tower_x": [tower_at[0]], "wipe_tower_y": [tower_at[1]], "filament_colour": colours})
                 diff = list(d.get("different_settings_to_system") or [""])
                 diff[0] = ";".join(listed)
                 d["different_settings_to_system"] = diff
                 data = json.dumps(d, indent=4).encode("utf-8")
             zout.writestr(item, data)
 variant("two-colours.3mf", ["#FF0000", "#0000FF"], "1", ["sparse_infill_filament"])
+variant("tower-left.3mf", ["#FF0000", "#0000FF"], "1", ["sparse_infill_filament"], ("15", "250"))
 variant("one-colour.3mf", ["#FF0000", "#FF0000"], "1", ["sparse_infill_filament"])
 variant("tower-off.3mf", ["#FF0000", "#0000FF"], "0", ["sparse_infill_filament", "enable_prime_tower"])
 PYEOF
@@ -288,6 +291,35 @@ check colours 'g.get("enable_prime_tower") == "1" and "PrimeTowerOffOneFilament"
 check colours 'used() == [1, 2]' "two colours of one preset: both filaments were not used"
 check colours "$tower_inside" "the prime tower was left outside the P1S bed"
 pass "two colours of one preset keep the prime tower, inside the new bed"
+
+# A prime tower wider than the bed: the move onto the bed centres the cube and
+# the tower together, which pushes the cube off it. The cube is not the cause.
+tower_case() {   # NAME BINARY ARGS...
+    local e=$1 bin=$2; shift 2
+    run $e-bigtower "$bin" two-colours.3mf "$@" --prime-tower-width 400
+    check $e-bigtower 'rc not in (0, None) and "PrimeTowerDoesNotFit" in tags and "The prime tower takes 4" in r["error_string"]' \
+        "$e: a prime tower wider than the bed is not what the refusal names"
+    check $e-bigtower 'all(w in r["error_string"] for w in ("prime_tower_width", "enable_prime_tower", "the bed is ")) and "cube" not in r["error_string"] and "nothing to slice" not in r["error_string"]' \
+        "$e: the refusal of a prime tower wider than the bed does not name its settings, or blames an object"
+    # The same tower beside a cube that stays on the bed. Snapmaker Orca checks
+    # no toolpath against the bed: the run says it. The others fail on the
+    # tower's own moves, and no other place would help.
+    if [ $e = snapmaker ]; then
+        run $e-bigtower-on "$bin" cube.stl cube.stl --load-filament-ids 1,2 "$@" --prime-tower-width 400
+        check $e-bigtower-on 'rc == 0 and "The prime tower takes 4" in ev["PrimeTowerDoesNotFit"][0]["message"] and any(w["tag"] == "PrimeTowerDoesNotFit" for w in r["sliced_plates"][0]["warnings"])' \
+            "$e: a prime tower wider than the bed was sliced without a word"
+        pass "$e names a prime tower too big for the bed"
+        return
+    fi
+    run $e-bigtower-on "$bin" tower-left.3mf "$@" --prime-tower-width 400
+    check $e-bigtower-on 'rc not in (0, None) and "The prime tower takes 4" in r["error_string"] and "prime_tower_width" in r["error_string"] and "--wipe-tower-x" not in r["error_string"]' \
+        "$e: a prime tower wider than the bed was to be moved, not made smaller"
+    pass "$e names a prime tower too big for the bed"
+}
+tower_case bambu "$B" "${to_p1s[@]}" --prime-tower-rib-wall=0
+[ -z "$O" ] || tower_case orca "$O" "${to_p1s[@]}" --wipe-tower-wall-type rectangle
+[ -z "$S" ] || tower_case snapmaker "$S" --printer-preset "$U1" --process-preset "0.20mm Standard @Snapmaker U1 (0.4 nozzle)" \
+    --filament-preset "Snapmaker PLA Basic @U1" --filament-preset "Snapmaker PLA Basic @U1" --wipe-tower-wall-type rectangle
 
 run onecolour "$B" one-colour.3mf "${to_p1s[@]}"
 check onecolour "$with_presets and g.get(\"enable_prime_tower\") == \"0\" and \"PrimeTowerOffOneFilament\" in tags" \

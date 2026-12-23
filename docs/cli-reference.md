@@ -1122,7 +1122,7 @@ for -2):
 | -21 | Arrange failed |
 | -24 | The 3MF is from a newer app version |
 | -25 | Bambu Studio: unsupported feature in the 3MF (the official code; no slicer-cli check gives it since Bambu Studio 2.9.1 slices a mixed filament). OrcaSlicer from 2.5: the statistics of `--export-statistics` could not be written |
-| -50 | A plate is empty, or an object is larger than the bed |
+| -50 | A plate is empty, an object is larger than the bed, or a prime tower with no room on the bed pushed the objects off it (`PrimeTowerDoesNotFit`: the tower's size and the settings that change it) |
 | -51 | Invalid slicing settings |
 | -52 | An object is partly outside the bed |
 | -53, -54, -55 | Export or import of slicing data failed |

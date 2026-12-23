@@ -70,6 +70,18 @@ static std::string object_size_text(const Slic3r::BoundingBoxf3& box) {
 /// (arrange_on_bed), which replays the turn advice before it is offered.
 static bool plate_arranges(CliRunContext& context, Slic3r::Model& plate, const Slic3r::DynamicPrintConfig& config,
                            int plate_index, size_t sliced_filament_count, bool allow_rotations);
+static std::string prime_tower_misfit(CliRunContext& context, const Slic3r::Model& model,
+                                      const Slic3r::DynamicPrintConfig& config, int plate_index);
+/// The refusal of a plate whose objects a prime tower without room pushed off
+/// the bed (move_to_new_bed centres the objects and the tower together): the
+/// tower is named, not an object that fits. The code stays the official one.
+static bool refuse_tower_misfit(PlateOutcome& outcome, int code) {
+    set_outcome_failure(outcome, code, outcome.tower_misfit);
+    // The official sentence blames the objects.
+    outcome.error_string.erase(0, cli_error_sentence(code).size() + 1);
+    emit_event({{"event","plate_error"}, {"tag","PrimeTowerDoesNotFit"}, {"message", outcome.tower_misfit}});
+    return false;
+}
 bool check_objects_inside_bed(CliRunContext& context, Slic3r::Model& model, const Slic3r::DynamicPrintConfig& config,
                                      PlateOutcome& outcome, bool arranged, bool rotate_flag_ok,
                                      bool rotations_tried, bool from_list, int plate_index,
@@ -103,11 +115,20 @@ bool check_objects_inside_bed(CliRunContext& context, Slic3r::Model& model, cons
     Slic3r::BuildVolume build_volume(area->values, height);
 #endif
     const unsigned int inside = model.update_print_volume_state(build_volume);
+    outcome.tower_misfit = prime_tower_misfit(context, model, config, plate_index);
+    // An object larger than the bed is the cause itself, whatever the tower is.
+    const Slic3r::Vec2d bed_size = Slic3r::BoundingBoxf(area->values).size();
+    const auto fits_bed = [&](const Slic3r::ModelObject& object, size_t instance) {
+        const Slic3r::Vec3d size = object.instance_bounding_box(instance).size();
+        return size.x() <= bed_size.x() + EPSILON && size.y() <= bed_size.y() + EPSILON && size.z() <= height + EPSILON;
+    };
 
     for (const Slic3r::ModelObject* object : model.objects) {
         for (size_t i = 0; i < object->instances.size(); ++i) {
             if (object->instances[i]->print_volume_state != Slic3r::ModelInstancePVS_Partly_Outside)
                 continue;
+            if (!outcome.tower_misfit.empty() && fits_bed(*object, i))
+                return refuse_tower_misfit(outcome, CLI_OBJECTS_PARTLY_INSIDE);
             const auto turn = slicer_cli::oversized_fitting_z_rotation(*object, i, config);
             std::string detail = "Object '" + object->name + "' (" +
                 object_size_text(object->instance_bounding_box(i)) +
@@ -139,6 +160,12 @@ bool check_objects_inside_bed(CliRunContext& context, Slic3r::Model& model, cons
         }
     }
     if (inside == 0) {
+        bool all_fit_bed = !model.objects.empty();
+        for (const Slic3r::ModelObject* object : model.objects)
+            for (size_t i = 0; i < object->instances.size(); ++i)
+                all_fit_bed = all_fit_bed && fits_bed(*object, i);
+        if (!outcome.tower_misfit.empty() && all_fit_bed)
+            return refuse_tower_misfit(outcome, CLI_NO_SUITABLE_OBJECTS);
         std::string detail;
         for (const Slic3r::ModelObject* object : model.objects) {
             const Slic3r::BoundingBoxf3 box = object_world_bbox(object);
@@ -180,9 +207,12 @@ bool check_objects_inside_bed(CliRunContext& context, Slic3r::Model& model, cons
 /// extruder_count and hotend_as_extruder_override: the machine whose tower is
 /// estimated, -1 for the slicing printer (check_plate_wipe_tower's last two
 /// arguments, BambuStudio.cpp 5277-5280 at 7aff212).
+/// tower_box: takes the tower's own box, sized for the plate's objects wherever
+/// they stand; the official estimate leaves out an object off the bed.
 static Slic3r::BoundingBoxf3 downward_plate_bbox(CliRunContext& context, const Slic3r::Model& model, const Slic3r::DynamicPrintConfig& config,
                                                  int plate_index, bool is_sequence, bool* has_wipe_tower = nullptr,
-                                                 int target_extruder_count = -1, int hotend_as_extruder_override = -1) {
+                                                 int target_extruder_count = -1, int hotend_as_extruder_override = -1,
+                                                 Slic3r::BoundingBoxf3* tower_box = nullptr) {
     using namespace Slic3r;
     if (has_wipe_tower)
         *has_wipe_tower = false;
@@ -221,14 +251,23 @@ static Slic3r::BoundingBoxf3 downward_plate_bbox(CliRunContext& context, const S
         if (const auto* area = config.option<ConfigOptionPoints>("printable_area"))
             for (const Vec2d& pt : area->values) bed.merge(pt);
         const double bed_height = config.has("printable_height") ? config.opt_float("printable_height") : 0.;
-        const BoundingBoxf3 plate_box(Vec3d(bed.min.x(), bed.min.y(), 0.), Vec3d(bed.max.x(), bed.max.y(), bed_height));
+        BoundingBoxf3 plate_box(Vec3d(bed.min.x(), bed.min.y(), 0.), Vec3d(bed.max.x(), bed.max.y(), bed_height));
+        std::vector<BoundingBoxf> exclude = arrange_exclude_boxes(config);
+        if (tower_box) {
+            plate_box.merge(obj_bbox.inflated(1.));
+            exclude.clear();
+        }
+        BoundingBoxf3 tower_bbox;   // a box of two points on one height is defined only when merged
         const WipeTowerFootprint footprint = plate_tower_footprint(
             model, config, arrange_plate_extruders(model, config, plate_index), (int)filaments_cnt, plate_box,
-            arrange_exclude_boxes(config));
+            exclude);
         const float brim_width = float(footprint.brim_width);
         // The brim on the sides only (4612-4616).
-        obj_bbox.merge(Vec3d(wipe_x - brim_width, wipe_y, 0.f));
-        obj_bbox.merge(Vec3d(wipe_x + footprint.width + brim_width, wipe_y + footprint.depth, 0.f));
+        tower_bbox.merge(Vec3d(wipe_x - brim_width, wipe_y, 0.f));
+        tower_bbox.merge(Vec3d(wipe_x + footprint.width + brim_width, wipe_y + footprint.depth, 0.f));
+        obj_bbox.merge(tower_bbox);
+        if (tower_box)
+            *tower_box = tower_bbox;
         if (has_wipe_tower)
             *has_wipe_tower = true;
         return obj_bbox;
@@ -272,22 +311,77 @@ static Slic3r::BoundingBoxf3 downward_plate_bbox(CliRunContext& context, const S
     if (const auto* area = config.option<ConfigOptionPoints>("printable_area"))
         for (const Vec2d& pt : area->values) bed.merge(pt);
     const double bed_height = config.has("printable_height") ? config.opt_float("printable_height") : 0.;
-    const BoundingBoxf3 plate_box(Vec3d(bed.min.x(), bed.min.y(), 0.), Vec3d(bed.max.x(), bed.max.y(), bed_height));
+    BoundingBoxf3 plate_box(Vec3d(bed.min.x(), bed.min.y(), 0.), Vec3d(bed.max.x(), bed.max.y(), bed_height));
+    std::vector<BoundingBoxf> exclude = arrange_exclude_boxes(config);
+    if (tower_box) {
+        plate_box.merge(obj_bbox.inflated(1.));
+        exclude.clear();
+    }
+    BoundingBoxf3 tower_bbox;   // a box of two points on one height is defined only when merged
     const Vec3d tower = arrange_estimate_wipe_tower_size(model, config, width, wipe_volume, extruder_count, (int)filaments_cnt,
-                                                         enable_wrapping, plate_box, arrange_exclude_boxes(config),
+                                                         enable_wrapping, plate_box, exclude,
                                                          nullptr, true, hotend_as_extruder_override);
 #ifdef ENGINE_ORCA
     // OrcaSlicer.cpp 3876-3879: the brim on the sides only.
-    obj_bbox.merge(Vec3d(wipe_x - brim_width, wipe_y, 0.f));
-    obj_bbox.merge(Vec3d(wipe_x + tower(0) + brim_width, wipe_y + tower(1), 0.f));
+    tower_bbox.merge(Vec3d(wipe_x - brim_width, wipe_y, 0.f));
+    tower_bbox.merge(Vec3d(wipe_x + tower(0) + brim_width, wipe_y + tower(1), 0.f));
 #else
-    obj_bbox.merge(Vec3d(wipe_x - brim_width, wipe_y - brim_width, 0.f));
-    obj_bbox.merge(Vec3d(wipe_x + tower(0) + brim_width, wipe_y + tower(1) + brim_width, 0.f));
+    tower_bbox.merge(Vec3d(wipe_x - brim_width, wipe_y - brim_width, 0.f));
+    tower_bbox.merge(Vec3d(wipe_x + tower(0) + brim_width, wipe_y + tower(1) + brim_width, 0.f));
 #endif
+    obj_bbox.merge(tower_bbox);
+    if (tower_box)
+        *tower_box = tower_bbox;
     if (has_wipe_tower)
         *has_wipe_tower = true;
     return obj_bbox;
 #endif // OrcaSlicer from 2.5
+}
+
+/// Why the plate's prime tower cannot fit its bed: larger than the bed, or no
+/// room beside objects that fit the bed themselves. Empty when it fits, or when
+/// the plate prints none. Its size and the settings that change it.
+static std::string prime_tower_misfit(CliRunContext& context, const Slic3r::Model& model,
+                                      const Slic3r::DynamicPrintConfig& config, int plate_index) {
+    using namespace Slic3r;
+    const auto* area = config.option<ConfigOptionPoints>("printable_area");
+    const auto* wipe_x = config.option<ConfigOptionFloats>("wipe_tower_x");
+    const auto* wipe_y = config.option<ConfigOptionFloats>("wipe_tower_y");
+    if (area == nullptr || area->values.size() < 3 || wipe_x == nullptr || wipe_x->values.empty() ||
+        wipe_y == nullptr || wipe_y->values.empty())
+        return {};
+    const auto* sequence = config.option<ConfigOptionEnum<PrintSequence>>("print_sequence");
+    bool has_tower = false;
+    BoundingBoxf3 tower_box, objects_box;
+    downward_plate_bbox(context, model, config, plate_index,
+                        sequence != nullptr && sequence->value == PrintSequence::ByObject, &has_tower, -1, -1, &tower_box);
+    if (!has_tower)
+        return {};
+    for (const ModelObject* object : model.objects)
+        objects_box.merge(object_world_bbox(object));
+    const Vec2d bed = BoundingBoxf(area->values).size();
+    const Vec3d tower = tower_box.size(), objects = objects_box.size();
+    const auto fits = [&bed](double width, double depth) { return width <= bed.x() + EPSILON && depth <= bed.y() + EPSILON; };
+    std::string text = "The prime tower takes " + mm_text(tower.x()) + " x " + mm_text(tower.y()) + " mm with its brim; ";
+    if (!fits(tower.x(), tower.y()))
+        text += "the bed is " + bed_size_text(config) + ".";
+    else if (fits(objects.x(), objects.y()) && !fits(objects.x() + tower.x(), 0.) && !fits(0., objects.y() + tower.y()))
+        text += "it has no room beside the plate's objects (" + mm_text(objects.x()) + " x " + mm_text(objects.y()) +
+                " mm) on the " + bed_size_text(config) + " bed.";
+    else
+        return {};
+    // A rib wall sizes the tower by its volume alone.
+#ifdef ENGINE_ORCA
+    const auto* wall = config.option<ConfigOptionEnum<WipeTowerWallType>>("wipe_tower_wall_type");
+    const bool rib = wall != nullptr && wall->value == WipeTowerWallType::wtwRib;
+    const std::string volume = "prime_volume";
+#else
+    const auto* wall = config.option<ConfigOptionBool>("prime_tower_rib_wall");
+    const bool rib = wall == nullptr || wall->value;
+    const std::string volume = "filament_prime_volume";
+#endif
+    return text + " Make the tower smaller with " + (rib ? "" : "prime_tower_width, ") + volume +
+           " or prime_tower_brim_width, or turn it off with enable_prime_tower = 0 (--enable-prime-tower=0).";
 }
 
 Slic3r::Vec3d downward_plate_size(CliRunContext& context, const Slic3r::Model& model, const Slic3r::DynamicPrintConfig& config,
@@ -568,6 +662,8 @@ static bool apply_bed_placements(CliRunContext& context, Slic3r::Model& model, S
                              // bigger printer's bed takes them together.
                              " Move some objects to another plate in the file, or use a printer with a bigger bed.";
         detail += turn_advice;
+        if (const std::string misfit = prime_tower_misfit(context, model, config, plate_index); !misfit.empty())
+            detail = misfit;
         set_outcome_failure(outcome, CLI_OBJECT_ARRANGE_FAILED, detail);
         emit_event({{"event","plate_error"}, {"tag","ArrangeFailed"}, {"message", detail}});
         return false;
