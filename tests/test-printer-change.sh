@@ -297,6 +297,24 @@ check colours 'used() == [1, 2]' "two colours of one preset: both filaments were
 check colours "$tower_inside" "the prime tower was left outside the P1S bed"
 pass "two colours of one preset keep the prime tower, inside the new bed"
 
+# A square frame, 240 mm outside and 220 mm inside, 4 mm high.
+python3 - <<'PYEOF'
+ring = [(0, 0), (240, 0), (240, 240), (0, 240)], [(10, 10), (230, 10), (230, 230), (10, 230)]
+faces = []
+def quad(a, b, c, d): faces.extend([(a, b, c), (a, c, d)])
+for i in range(4):
+    j = (i + 1) % 4
+    (o1, o2), (i1, i2) = [(r[i], r[j]) for r in ring]
+    quad(o1 + (0,), o2 + (0,), o2 + (4,), o1 + (4,))
+    quad(i2 + (0,), i1 + (0,), i1 + (4,), i2 + (4,))
+    quad(o1 + (4,), o2 + (4,), i2 + (4,), i1 + (4,))
+    quad(o2 + (0,), o1 + (0,), i1 + (0,), i2 + (0,))
+with open("frame.stl", "w") as f:
+    f.write("solid f\n")
+    for t in faces:
+        f.write("facet normal 0 0 0\nouter loop\n" + "".join("vertex %g %g %g\n" % p for p in t) + "endloop\nendfacet\n")
+    f.write("endsolid f\n")
+PYEOF
 # A prime tower wider than the bed: the move onto the bed centres the cube and
 # the tower together, which pushes the cube off it. The cube is not the cause.
 tower_case() {   # NAME BINARY ARGS...
@@ -313,6 +331,10 @@ tower_case() {   # NAME BINARY ARGS...
         run $e-bigtower-on "$bin" cube.stl cube.stl --load-filament-ids 1,2 "$@" --prime-tower-width 400
         check $e-bigtower-on 'rc == 0 and "The prime tower takes 4" in ev["PrimeTowerDoesNotFit"][0]["message"] and any(w["tag"] == "PrimeTowerDoesNotFit" for w in r["sliced_plates"][0]["warnings"])' \
             "$e: a prime tower wider than the bed was sliced without a word"
+        # A tower with its place inside a hollow object fits.
+        run $e-frame "$bin" frame.stl "$@" --sparse-infill-filament 2 --wipe-tower-x 110 --wipe-tower-y 110
+        check $e-frame 'rc == 0 and used() == [1, 2] and g.get("enable_prime_tower") == "1" and "PrimeTowerDoesNotFit" not in tags' \
+            "$e: a prime tower that fits inside an object was called too big"
         pass "$e names a prime tower too big for the bed"
         return
     fi

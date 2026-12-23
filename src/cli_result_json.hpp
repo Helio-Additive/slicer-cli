@@ -39,6 +39,7 @@ struct PlateOutcome {
     std::string error_string;      // the official sentence for cli_code, plus specifics
     std::string refusal_note;      // appended to any refusal of this plate (set_outcome_failure)
     std::string tower_misfit;      // the plate's prime tower cannot fit its bed: its size and the settings that change it
+    bool        tower_exceeds_bed = false; // it is larger than the bed itself, whatever stands beside it
     std::string error_reason;      // why it failed, beyond error_string: result.json error_reason
     std::string gcode_path;
     bool        exported   = false;

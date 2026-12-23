@@ -71,7 +71,8 @@ static std::string object_size_text(const Slic3r::BoundingBoxf3& box) {
 static bool plate_arranges(CliRunContext& context, Slic3r::Model& plate, const Slic3r::DynamicPrintConfig& config,
                            int plate_index, size_t sliced_filament_count, bool allow_rotations);
 static std::string prime_tower_misfit(CliRunContext& context, const Slic3r::Model& model,
-                                      const Slic3r::DynamicPrintConfig& config, int plate_index);
+                                      const Slic3r::DynamicPrintConfig& config, int plate_index,
+                                      bool* exceeds_bed = nullptr);
 /// The refusal of a plate whose objects a prime tower without room pushed off
 /// the bed (move_to_new_bed centres the objects and the tower together): the
 /// tower is named, not an object that fits. The code stays the official one.
@@ -115,7 +116,7 @@ bool check_objects_inside_bed(CliRunContext& context, Slic3r::Model& model, cons
     Slic3r::BuildVolume build_volume(area->values, height);
 #endif
     const unsigned int inside = model.update_print_volume_state(build_volume);
-    outcome.tower_misfit = prime_tower_misfit(context, model, config, plate_index);
+    outcome.tower_misfit = prime_tower_misfit(context, model, config, plate_index, &outcome.tower_exceeds_bed);
     // An object larger than the bed is the cause itself, whatever the tower is.
     const Slic3r::Vec2d bed_size = Slic3r::BoundingBoxf(area->values).size();
     const auto fits_bed = [&](const Slic3r::ModelObject& object, size_t instance) {
@@ -338,11 +339,45 @@ static Slic3r::BoundingBoxf3 downward_plate_bbox(CliRunContext& context, const S
 #endif // OrcaSlicer from 2.5
 }
 
+/// Whether the tower has a place on the bed beside or between the objects, kept
+/// as they stand to each other and moved together into a corner of the bed. A
+/// box that has a place has one against the bed's or an object's edges.
+static bool tower_has_room(const Slic3r::Model& model, const Slic3r::BoundingBoxf3& objects_box,
+                           const Slic3r::Vec3d& tower, const Slic3r::Vec2d& bed) {
+    using namespace Slic3r;
+    std::vector<BoundingBoxf> boxes;
+    for (const ModelObject* object : model.objects)
+        for (size_t i = 0; i < object->instances.size(); ++i) {
+            const BoundingBoxf3 box = object->instance_bounding_box(i);
+            boxes.emplace_back(Vec2d(box.min.x(), box.min.y()), Vec2d(box.max.x(), box.max.y()));
+        }
+    const Vec2d spare = bed - Vec2d(objects_box.size().x(), objects_box.size().y());
+    for (const double corner_x : {0., spare.x()})
+        for (const double corner_y : {0., spare.y()}) {
+            const Vec2d move(corner_x - objects_box.min.x(), corner_y - objects_box.min.y());
+            std::set<double> xs{0.}, ys{0.};   // the objects of a grid share their edges
+            for (const BoundingBoxf& box : boxes) {
+                xs.insert(box.max.x() + move.x());
+                ys.insert(box.max.y() + move.y());
+            }
+            for (const double x : xs)
+                for (const double y : ys)
+                    if (x + tower.x() <= bed.x() + EPSILON && y + tower.y() <= bed.y() + EPSILON &&
+                        std::none_of(boxes.begin(), boxes.end(), [&](const BoundingBoxf& box) {
+                            return x < box.max.x() + move.x() - EPSILON && x + tower.x() > box.min.x() + move.x() + EPSILON &&
+                                   y < box.max.y() + move.y() - EPSILON && y + tower.y() > box.min.y() + move.y() + EPSILON;
+                        }))
+                        return true;
+        }
+    return false;
+}
+
 /// Why the plate's prime tower cannot fit its bed: larger than the bed, or no
 /// room beside objects that fit the bed themselves. Empty when it fits, or when
 /// the plate prints none. Its size and the settings that change it.
 static std::string prime_tower_misfit(CliRunContext& context, const Slic3r::Model& model,
-                                      const Slic3r::DynamicPrintConfig& config, int plate_index) {
+                                      const Slic3r::DynamicPrintConfig& config, int plate_index,
+                                      bool* exceeds_bed) {
     using namespace Slic3r;
     const auto* area = config.option<ConfigOptionPoints>("printable_area");
     const auto* wipe_x = config.option<ConfigOptionFloats>("wipe_tower_x");
@@ -363,9 +398,13 @@ static std::string prime_tower_misfit(CliRunContext& context, const Slic3r::Mode
     const Vec3d tower = tower_box.size(), objects = objects_box.size();
     const auto fits = [&bed](double width, double depth) { return width <= bed.x() + EPSILON && depth <= bed.y() + EPSILON; };
     std::string text = "The prime tower takes " + mm_text(tower.x()) + " x " + mm_text(tower.y()) + " mm with its brim; ";
-    if (!fits(tower.x(), tower.y()))
+    const bool exceeds = !fits(tower.x(), tower.y());
+    if (exceeds_bed)
+        *exceeds_bed = exceeds;
+    if (exceeds)
         text += "the bed is " + bed_size_text(config) + ".";
-    else if (fits(objects.x(), objects.y()) && !fits(objects.x() + tower.x(), 0.) && !fits(0., objects.y() + tower.y()))
+    else if (fits(objects.x(), objects.y()) && !fits(objects.x() + tower.x(), 0.) && !fits(0., objects.y() + tower.y()) &&
+             !tower_has_room(model, objects_box, tower, bed))
         text += "it has no room beside the plate's objects (" + mm_text(objects.x()) + " x " + mm_text(objects.y()) +
                 " mm) on the " + bed_size_text(config) + " bed.";
     else

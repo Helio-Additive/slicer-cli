@@ -596,8 +596,10 @@ bool post_slice_checks(const Slic3r::Print& print, const Slic3r::Model& model,
 #ifdef ENGINE_SNAPMAKER
     // This engine checks no toolpath against the bed (below), so a tower that
     // cannot fit prints past the edge without a word. It is told, not refused:
-    // the engine's own command line slices it.
-    if (print.has_wipe_tower() && !outcome.tower_misfit.empty()) {
+    // the engine's own command line slices it. Only a tower larger than the bed:
+    // the room beside the objects is judged by their boxes, and a tower can
+    // stand inside a hollow one.
+    if (print.has_wipe_tower() && outcome.tower_exceeds_bed) {
         emit_event({{"event","warning"}, {"tag","PrimeTowerDoesNotFit"}, {"plate_id", outcome.plate_id},
                     {"message", outcome.tower_misfit}});
         outcome.warnings.push_back(json{{"message", outcome.tower_misfit}, {"level", "warning"}, {"tag", "PrimeTowerDoesNotFit"}});
