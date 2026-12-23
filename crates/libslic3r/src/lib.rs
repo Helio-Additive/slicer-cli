@@ -173,6 +173,10 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     "PIN_7AFF212_PRINT_OBJECT",
     // Interlocking/InterlockingGenerator.cpp 147: the rounding allowance of the thin areas is 0.005 mm, scaled.
     "PIN_7AFF212_INTERLOCKING",
+    // GCode/WipeTower.cpp, WipeTower.hpp: a wipe line over a floating band takes the flow of half the nozzle
+    // diameter, capped at 0.2 mm and at the gap down to the last dense surface (bridge_flow_height), and a tower
+    // without sparse layers knows which layers it prints (the dense floor, the contact layers, the floating area).
+    "PIN_7AFF212_WIPE_TOWER",
     // Print.cpp 1310-1312 (no dynamic filament map with several nozzle diameters), 1542-1561 (the warning about
     // a prime tower with different nozzle diameters is gone), 1797-1799 (the 3D Effect Plate takes low temperature
     // filaments only), 3132-3134 (the filament temperature types without filament_info.json).
