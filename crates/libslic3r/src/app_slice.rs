@@ -3131,7 +3131,9 @@ fn slice_stl_print_files(
             // Print.cpp:1126, in Print::validate: the order of the instances, which is kept on them.
             crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
         }
-        print.set_sliced_objects(project::sliced_objects(&mut applied, &more_object_config, &region_config, filaments)?);
+        print.set_sliced_objects(process_catching_exception(|| {
+            project::sliced_objects(&mut applied, &more_object_config, &region_config, filaments)
+        })?);
         if let Some(event) = clearance_event.as_deref() {
             use std::io::Write;
             let mut out = std::io::stdout();
@@ -3473,7 +3475,13 @@ pub(crate) fn cli_model_files_arrange_params(
 /// slicing_error of phase process with the exception's `what()`. A thrown exception prints nothing by itself, so the
 /// panic hook passes these by. Any other panic goes on. Pin 7aff212 is the first to throw one on this way (the
 /// multi-diameter rule sets, PrintConfig.cpp 247-281), so the catch stands behind its gate.
-pub(crate) fn process_catching_exception<T>(process: impl FnOnce() -> crate::Result<T>) -> crate::Result<T> {
+///
+/// The port slices a project's objects (`project::sliced_objects`, the posSlice step of `Print::process`) before it
+/// validates the plate, so an exception thrown there is taken here too and leaves before the validation's warnings,
+/// which the C++ prints first.
+pub(crate) fn process_catching_exception<T, E: From<crate::Error>>(
+    process: impl FnOnce() -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
     if !crate::pin_7aff212!("CONFIG") {
         return process();
     }
@@ -3490,7 +3498,7 @@ pub(crate) fn process_catching_exception<T>(process: impl FnOnce() -> crate::Res
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(process)) {
         Ok(result) => result,
         Err(payload) => match payload.downcast::<crate::config::ConfigurationError>() {
-            Ok(error) => Err(crate::Error::ProcessRuntime(crate::exception::RuntimeError::new(error.message.clone()))),
+            Ok(error) => Err(crate::Error::ProcessRuntime(crate::exception::RuntimeError::new(error.message.clone())).into()),
             Err(payload) => std::panic::resume_unwind(payload),
         },
     }
@@ -3540,7 +3548,10 @@ fn arrange_plate_extruders_of_plate(model: &crate::model::Model, full_config: &D
     use crate::config::ConfigOptionResolver;
     let mut plate_extruders = arrange_plate_extruders(model, full_config);
     let colours = full_config.option("filament_colour").and_then(|o| o.as_vector_base()).map_or(0, |v| v.size() as i32);
-    if let Some(info) = model.plates_custom_gcodes.get(&(plate_index as i32)) {
+    // src/cli_arrange_geometry.cpp 342-347 (the front end for 7aff212): tool changes do nothing in multi-diameter mode
+    // (PartPlate.cpp 1386, CustomGCode::tool_changes_active).
+    let tool_changes_active = !crate::faithful_gate("PIN_7AFF212_CLI") || crate::custom_g_code::tool_changes_active(full_config);
+    if let Some(info) = model.plates_custom_gcodes.get(&(plate_index as i32)).filter(|_| tool_changes_active) {
         plate_extruders.extend(
             info.gcodes.iter().filter(|item| item.gcode_type == crate::custom_g_code::Type::ToolChange && item.extruder <= colours).map(|item| item.extruder),
         );

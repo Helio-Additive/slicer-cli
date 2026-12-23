@@ -10826,6 +10826,13 @@ fn assemble_print_of_size(
     let num_extruders = print.m_config.option("filament_diameter").and_then(|o| o.as_vector_base()).map(|v| v.size()).unwrap_or(0);
     let num_total_filaments = crate::engine::engine().num_total_filaments(num_extruders, &new_full_config);
     print.m_model = model.clone();
+    // PrintApply.cpp 1727-1730 (7aff212): the Print's model keeps the custom G-codes as they take effect, so that
+    // everything reading print.model() skips the ToolChange items that do not.
+    if crate::pin_7aff212!("PRINT_APPLY") {
+        for plate_custom_gcodes in print.m_model.plates_custom_gcodes.values_mut() {
+            *plate_custom_gcodes = crate::custom_g_code::effective_custom_gcodes(plate_custom_gcodes, &new_full_config);
+        }
+    }
     // PrintApply.cpp:1958-1990: the PrintObjects of every ModelObject, in the order of the model.
     let mut statuses: Vec<(usize, Vec<PrintObjectTrafoAndInstances>)> = Vec::new();
     for (mo_idx, model_object) in print.m_model.objects.iter().enumerate() {

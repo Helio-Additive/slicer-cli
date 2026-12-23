@@ -181,6 +181,9 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     // a prime tower with different nozzle diameters is gone), 1797-1799 (the 3D Effect Plate takes low temperature
     // filaments only), 3132-3134 (the filament temperature types without filament_info.json).
     "PIN_7AFF212_PRINT",
+    // CustomGCode.cpp 86-99 and PrintApply.cpp 1382, 1727-1730: the ToolChange items of a plate's custom G-code do
+    // nothing in multi-diameter mode, and the Print's model keeps the custom G-codes as they take effect.
+    "PIN_7AFF212_PRINT_APPLY",
     // The front end of the pin (src/cli_model_load.cpp 131-209, src/cli_startup.cpp 393-417): a project another
     // app saved is geometry for the Bambu Studio engine, and the refusal says which app saved it.
     "PIN_7AFF212_CLI",

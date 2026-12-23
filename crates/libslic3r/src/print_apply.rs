@@ -405,7 +405,10 @@ pub fn model_uses_scarf_seam(model: &Model, config: &DynamicPrintConfig) -> bool
             .and_then(|index| types.get(index)).is_some_and(|&kind| kind != 0)
     };
     if types.iter().any(|&kind| kind != 0) {
-        if model.plates_custom_gcodes.values().any(|plate| plate.gcodes.iter().any(|item| {
+        // PrintApply.cpp 1382 (7aff212): `CustomGCode::tool_changes_active(new_full_config) &&
+        // check_gcode_scarf_seam_type(scarf_seam_type, model)`.
+        let tool_changes_active = !crate::pin_7aff212!("PRINT_APPLY") || crate::custom_g_code::tool_changes_active(config);
+        if tool_changes_active && model.plates_custom_gcodes.values().any(|plate| plate.gcodes.iter().any(|item| {
             item.gcode_type == CustomGCodeType::ToolChange && uses_scarf(item.extruder)
         })) {
             return true;

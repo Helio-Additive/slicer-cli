@@ -279,8 +279,11 @@ mod functions {
             }
             emit(l);
         }
-        for bt in 0..=BedType::BtCount as i32 {
-            let t = BedType::from_i32(bt);
+        // PrintConfig.hpp 303-311: `btCount` is 6 at 56a57d0 and 7 at 7aff212 (`bt3DEffect` came in between). The lines
+        // are those of the pin the gate picks: one per bed type and one for `btCount`, the value of "no bed type".
+        let bt_count = if libslic3r::faithful_gate("PIN_7AFF212_CONFIG") { BedType::BtCount as i32 } else { 6 };
+        for bt in 0..=bt_count {
+            let t = if bt == bt_count { BedType::BtCount } else { BedType::from_i32(bt) };
             emit(vec![
                 "fn".into(),
                 "bed_type".into(),

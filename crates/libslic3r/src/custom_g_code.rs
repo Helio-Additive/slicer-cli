@@ -299,6 +299,24 @@ pub fn check_mode_for_custom_gcode_per_print_z(info: &mut Info) {
     };
 }
 
+/// CustomGCode.cpp 86-89 (7aff212) `bool tool_changes_active(const ConfigOptionResolver &config)`: whether the
+/// ToolChange items take effect under this config. Multi-diameter mode disables per-layer filament changes; the items
+/// stay in the model and take effect again once the mode is turned off (CustomGCode.hpp 131-133).
+pub fn tool_changes_active(config: &(impl crate::config::ConfigOptionResolver + ?Sized)) -> bool {
+    !crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(config)
+}
+
+/// CustomGCode.cpp 91-99 (7aff212) `Info effective_custom_gcodes(const Info &custom_gcode_per_print_z, const
+/// ConfigOptionResolver &config)`: `custom_gcode_per_print_z` as it takes effect under this config, without its
+/// ToolChange items when [`tool_changes_active`] is false.
+pub fn effective_custom_gcodes(custom_gcode_per_print_z: &Info, config: &(impl crate::config::ConfigOptionResolver + ?Sized)) -> Info {
+    let mut effective = custom_gcode_per_print_z.clone();
+    if !tool_changes_active(config) {
+        effective.gcodes.retain(|item| item.gcode_type != Type::ToolChange);
+    }
+    effective
+}
+
 // Return pairs of <print_z, 1-based extruder ID> sorted by increasing print_z from custom_gcode_per_print_z.
 // print_z corresponds to the first layer printed with the new extruder.
 // CustomGCode.cpp:62-72

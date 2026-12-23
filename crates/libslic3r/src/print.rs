@@ -820,18 +820,38 @@ impl Print {
     /// `TREE_SUPPORT_ORGANIC_PIN` on, for the support step's faithful Print (`assemble_faithful_print`); nothing else
     /// of the live path reads `model`.
     pub fn set_model(&mut self, model: Model) {
-        self.model = model;
+        self.model = self.model_as_applied(model);
+    }
+
+    /// PrintApply.cpp 1727-1730 (7aff212): the Print's model keeps the custom G-codes as they take effect, so that
+    /// everything reading `print.model()` skips the ToolChange items that do not (`CustomGCode::effective_custom_gcodes`
+    /// with the full config, here the settings the Print was given before its model).
+    fn model_as_applied(&self, mut model: Model) -> Model {
+        if !crate::pin_7aff212!("PRINT_APPLY") {
+            return model;
+        }
+        let has_tool_changes = model
+            .plates_custom_gcodes
+            .values()
+            .any(|plate| plate.gcodes.iter().any(|item| item.gcode_type == crate::custom_g_code::Type::ToolChange));
+        if let Some(settings) = self.raw_settings.as_ref().filter(|_| has_tool_changes) {
+            let full_config = full_print_config_from_settings(settings);
+            for plate_custom_gcodes in model.plates_custom_gcodes.values_mut() {
+                *plate_custom_gcodes = crate::custom_g_code::effective_custom_gcodes(plate_custom_gcodes, &full_config);
+            }
+        }
+        model
     }
 
     /// R1023 (gate LIVE_BRIM_PIN): the Model of the live job for the pin's brim (`make_brim_pin`).
     pub fn set_live_brim_model(&mut self, model: Model) {
-        self.live_brim_model = Some(model);
+        self.live_brim_model = Some(self.model_as_applied(model));
     }
 
     /// R1027 (gate LIVE_PRINT_EXTRUDERS): the Model of the live job (the project's, paint included)
     /// that [`Print::extruders`] reads, as the pin's Print reads `m_model`.
     pub fn set_extruders_model(&mut self, model: Model) {
-        self.extruders_model = Some(model);
+        self.extruders_model = Some(self.model_as_applied(model));
     }
 
     /// Print.hpp `const Model& model() const` of the live print: the project's model with its paint and its plates'

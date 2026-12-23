@@ -904,7 +904,7 @@ fn slice_loaded_plate(
         // prints of their own.
         crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
     }
-    print.set_sliced_objects(sliced_objects(&mut applied, &object_config, &region_config, filaments)?);
+    print.set_sliced_objects(super::process_catching_exception(|| sliced_objects(&mut applied, &object_config, &region_config, filaments))?);
 
     if let Some(event) = clearance_event.as_deref() {
         use std::io::Write;
