@@ -6449,7 +6449,10 @@ lines={} grown_polys={} grown_verts={}",
                     return Err(Error::Cancelled);
                 }
                 // PrintObject.cpp:1259
-                self.layers[layer_idx].make_ironing()?;
+                // Fill.cpp 1105-1112: in multi-diameter mode the inset is that of the rule of the solid infill
+                // filament's nozzle, read from `this->object()->print()->full_print_config()`.
+                let full_print_config = self.print_config.multi_nozzle_diameter_mode_config.0.clone();
+                self.layers[layer_idx].make_ironing_with_full_config(full_print_config.as_deref());
             }
             // PrintObject.cpp:1263  m_print->throw_if_canceled();
             if cancel_checks && self.canceled.load(Ordering::Relaxed) {
@@ -7718,11 +7721,21 @@ lines={} grown_polys={} grown_verts={}",
 
                     /// PrintObject.cpp:3405
                     /// C++: int num_solid_layers = (type == stTop) ? region_config.top_shell_layers.value : region_config.bottom_shell_layers.value;
-                    let num_solid_layers = if surface_type == SurfaceType::Top {
-                        region_config.top_solid_layers as i32
-                    } else {
-                        region_config.bottom_solid_layers as i32
-                    };
+                    // PrintObject.cpp 4244-4247 (7aff212): `effective_top_shell_parameters`,
+                    // `effective_bottom_shell_parameters`; `num_solid_layers = (type == stTop) ? top_shell.layers :
+                    // bottom_shell.layers` (4257).
+                    let multi_diameter_mode = &self.print_config.multi_nozzle_diameter_mode_config;
+                    let top_shell = multi_diameter_mode.effective_top_shell_parameters(
+                        region_config.top_solid_layers as i32,
+                        region_config.top_solid_min_thickness,
+                        region_config.solid_infill_filament as u32,
+                    );
+                    let bottom_shell = multi_diameter_mode.effective_bottom_shell_parameters(
+                        region_config.bottom_solid_layers as i32,
+                        region_config.bottom_solid_min_thickness,
+                        region_config.solid_infill_filament as u32,
+                    );
+                    let num_solid_layers = if surface_type == SurfaceType::Top { top_shell.0 } else { bottom_shell.0 };
 
                     /// PrintObject.cpp:3406-3407
                     /// C++: if (num_solid_layers == 0)
@@ -7778,8 +7791,8 @@ lines={} grown_polys={} grown_verts={}",
                     /// C++:     (type == stTop) ? --n : ++n)
                     // C++: region_config.top_shell_thickness / bottom_shell_thickness
                     // (Rust field names are the legacy top/bottom_solid_min_thickness aliases)
-                    let top_shell_thickness = region_config.top_solid_min_thickness;
-                    let bottom_shell_thickness = region_config.bottom_solid_min_thickness;
+                    let top_shell_thickness = top_shell.1;
+                    let bottom_shell_thickness = bottom_shell.1;
                     let epsilon = 1e-4;
 
                     let mut n: i32 = if surface_type == SurfaceType::Top {

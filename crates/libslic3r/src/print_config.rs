@@ -84,6 +84,57 @@ fn is_ams_filament_time(key: &str) -> bool {
     )
 }
 
+/// `Print::full_print_config()` where `multi_nozzle_diameter_mode_enabled` holds for it, and nothing for a print
+/// without the mode. The C++ reaches it from a layer through `object()->print()->full_print_config()`; here the Print
+/// puts it into the [`PrintConfig`] it stamps onto its objects (`Print::set_raw_settings`), and the layers read it there.
+#[derive(Clone, Default)]
+pub struct MultiNozzleDiameterModeConfig(pub Option<std::sync::Arc<config_def::DynamicPrintConfig>>);
+
+impl std::fmt::Debug for MultiNozzleDiameterModeConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "Some(full print config)" } else { "None" })
+    }
+}
+
+impl MultiNozzleDiameterModeConfig {
+    /// PerimeterGenerator.cpp 849-857 `int PerimeterGenerator::effective_wall_loops() const`. LayerRegion.cpp 821-827
+    /// (`process_external_surfaces`) and PrintObject.cpp 2458-2464 (`discover_vertical_shells`) are the same lines
+    /// over the same values: the wall count of a region, in multi-diameter mode that of the rule of the nozzle its
+    /// wall filament prints with.
+    pub fn effective_wall_loops(&self, preset_value: i32, wall_filament: u32) -> i32 {
+        let Some(full) = self.0.as_deref() else { return preset_value };
+        let nozzle_diameter = crate::print::faithful::nozzle_diameter_for_filament(full, wall_filament) as f64;
+        config_def::throw_configuration_error(config_def::multi_nozzle_wall_loops(full, nozzle_diameter, preset_value))
+    }
+
+    /// PrintObject.cpp 2367-2380 `static EffectiveShellParameters effective_top_shell_parameters(const PrintObject
+    /// &object, const PrintRegionConfig &config, double base_layer_height)`: `(layers, thickness)`.
+    ///
+    /// `shell_band_size` (2359-2365) is 1 here: this path lays every layer of the plate for one nozzle diameter, which
+    /// is the C++ plate with `single_diameter_layering_nozzle() > EPSILON`. It has no merge path, where a wide nozzle
+    /// covers several base layers with one extrusion.
+    pub fn effective_top_shell_parameters(&self, layers: i32, thickness: f64, solid_infill_filament: u32) -> (i32, f64) {
+        let Some(full) = self.0.as_deref() else { return (layers, thickness) };
+        let nozzle_diameter = crate::print::faithful::nozzle_diameter_for_filament(full, solid_infill_filament) as f64;
+        (
+            config_def::throw_configuration_error(config_def::multi_nozzle_top_shell_layers(full, nozzle_diameter, layers)),
+            config_def::throw_configuration_error(config_def::multi_nozzle_top_shell_thickness(full, nozzle_diameter, thickness)),
+        )
+    }
+
+    /// PrintObject.cpp 2382-2395 `static EffectiveShellParameters effective_bottom_shell_parameters(const PrintObject
+    /// &object, const PrintRegionConfig &config, double base_layer_height)`: `(layers, thickness)`, with the band size
+    /// of [`Self::effective_top_shell_parameters`].
+    pub fn effective_bottom_shell_parameters(&self, layers: i32, thickness: f64, solid_infill_filament: u32) -> (i32, f64) {
+        let Some(full) = self.0.as_deref() else { return (layers, thickness) };
+        let nozzle_diameter = crate::print::faithful::nozzle_diameter_for_filament(full, solid_infill_filament) as f64;
+        (
+            config_def::throw_configuration_error(config_def::multi_nozzle_bottom_shell_layers(full, nozzle_diameter, layers)),
+            config_def::throw_configuration_error(config_def::multi_nozzle_bottom_shell_thickness(full, nozzle_diameter, thickness)),
+        )
+    }
+}
+
 /// Main print configuration containing global print settings.
 ///
 /// This encompasses settings that affect the entire print, such as
@@ -93,6 +144,10 @@ pub struct PrintConfig {
     /// The installed engine's whole `PrintConfig`, for an engine whose options are not the fields below.
     #[serde(skip)]
     pub engine_options: crate::engine_options::EngineOptions,
+    /// `Print::full_print_config()` of a print in multi-diameter mode, for the code that reads the mode, the
+    /// filaments' nozzle diameters and the printer model's rule set from it. See [`MultiNozzleDiameterModeConfig`].
+    #[serde(skip)]
+    pub multi_nozzle_diameter_mode_config: MultiNozzleDiameterModeConfig,
 
     // === Bed Configuration ===
     /// Bed size X (mm).
@@ -1394,6 +1449,7 @@ impl Default for PrintConfig {
         let bed_side = if native_bed { 200.0 } else { 256.0 };
         Self {
             engine_options: Default::default(),
+            multi_nozzle_diameter_mode_config: Default::default(),
             // Bed
             bed_size_x: 256.0,
             bed_size_y: 256.0,

@@ -843,6 +843,24 @@ impl Print {
         model
     }
 
+    /// The job's settings (`raw_settings`), and with them what the code of the multi-diameter mode reads from
+    /// `Print::full_print_config()` (PrintApply.cpp 1668 `m_full_print_config = new_full_config`): the layers reach
+    /// it through the print config the Print stamps onto its objects, so it is kept there when the mode is on
+    /// ([`crate::print_config::MultiNozzleDiameterModeConfig`]). Call it after [`Print::apply`], which sets that config.
+    /// With `PIN_7AFF212_CONFIG=0` the layers keep the preset's values, as before the front end let a plate on one
+    /// diameter through in this mode.
+    pub fn set_raw_settings(&mut self, settings: Option<serde_json::Value>) {
+        self.config.multi_nozzle_diameter_mode_config = Default::default();
+        let asked = |settings: &serde_json::Value| settings.get("multi_nozzle_diameter_mode").is_some_and(|value| value.as_str() != Some("0"));
+        if let Some(settings) = settings.as_ref().filter(|settings| crate::pin_7aff212!("CONFIG") && asked(settings)) {
+            let full_config = full_print_config_from_settings(settings);
+            if crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(&full_config) {
+                self.config.multi_nozzle_diameter_mode_config = crate::print_config::MultiNozzleDiameterModeConfig(Some(Arc::new(full_config)));
+            }
+        }
+        self.raw_settings = settings;
+    }
+
     /// R1023 (gate LIVE_BRIM_PIN): the Model of the live job for the pin's brim (`make_brim_pin`).
     pub fn set_live_brim_model(&mut self, model: Model) {
         self.live_brim_model = Some(self.model_as_applied(model));

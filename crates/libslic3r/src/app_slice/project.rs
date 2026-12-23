@@ -887,7 +887,7 @@ fn slice_loaded_plate(
     print.apply(print_config, region_config.clone());
     // main.cpp 12003-12033: the event comes out of validate before its warnings and its error.
     let clearance_event = clearance_violation_event(Some(&plate), Some(&settings.value), plate.objects.len() > 1);
-    print.raw_settings = Some(settings.value);
+    print.set_raw_settings(Some(settings.value));
     print.config_block_settings = settings.config_block;
     print.print_variant_index = settings.print_variant_index;
     print.cli_fill_density = job.overrides.and_then(|o| o.fill_density);

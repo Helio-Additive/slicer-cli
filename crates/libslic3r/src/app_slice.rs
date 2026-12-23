@@ -3047,7 +3047,7 @@ fn slice_stl_print_files(
     // main.cpp:1456 — print.apply(model, config). Applies the resolved config +
     // default region config; objects are added separately below.
     print.apply(print_config, region_config);
-    print.raw_settings = raw_settings_json;
+    print.set_raw_settings(raw_settings_json);
     print.config_block_settings = config_block_settings_json;
     if let Some(shrinkage) = &shrinkage {
         print.object_shrinkage_compensation = shrinkage.scale;
@@ -5126,7 +5126,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     // Only for a live print of several objects, the one the live validation checks.
     let clearance_event =
         clearance_violation_event(live_brim_model.as_ref().or(extruders_model.as_ref()), raw_settings_json.as_ref(), several_objects);
-    print.raw_settings = raw_settings_json;
+    print.set_raw_settings(raw_settings_json);
     print.config_block_settings = config_block_settings_json;
     if let Some(shrinkage) = &shrinkage {
         print.object_shrinkage_compensation = shrinkage.scale;

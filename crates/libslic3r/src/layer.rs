@@ -1202,7 +1202,10 @@ impl LayerRegion {
             wall_transition_angle: object_config.wall_transition_angle,
             wall_transition_filter_deviation: object_config.wall_transition_filter_deviation,
             wall_distribution_count: object_config.wall_distribution_count,
-            perimeter_count: config.perimeters as usize,
+            // PerimeterGenerator.cpp 849-857 `effective_wall_loops()`, which process_classic (911) and process_arachne
+            // (1507) read in place of `config->wall_loops`.
+            perimeter_count: print_config.multi_nozzle_diameter_mode_config.effective_wall_loops(config.perimeters as i32, config.wall_filament as u32)
+                as usize,
             perimeter_extrusion_width: perimeter_flow.width(),
             external_perimeter_extrusion_width: external_perimeter_flow.width(),
             smaller_external_perimeter_width: external_perimeter_flow.width() * 0.9, // TODO: Get from config
@@ -1921,7 +1924,17 @@ impl LayerRegion {
 
         // LayerRegion.cpp:526-539 — width of the perimeters.
         // C++: int num_perimeters = this->region().config().wall_loops;
-        let num_perimeters = self.region().config().perimeters as usize;
+        // LayerRegion.cpp 821-827 (7aff212): in multi-diameter mode `multi_nozzle_wall_loops(...)` of the wall
+        // filament's nozzle.
+        let num_perimeters = {
+            let config = self.region().config();
+            match self.print_config.as_ref() {
+                Some(print_config) => {
+                    print_config.multi_nozzle_diameter_mode_config.effective_wall_loops(config.perimeters as i32, config.wall_filament as u32) as usize
+                }
+                None => config.perimeters as usize,
+            }
+        };
 
         // LayerRegion.cpp:529-534
         // C++: Flow external_perimeter_flow = this->flow(frExternalPerimeter);

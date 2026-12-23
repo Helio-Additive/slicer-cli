@@ -62,6 +62,7 @@ pub(super) fn discover_vertical_shells(this: &mut PrintObject) -> Result<()> {
         }
         let layers = &this.layers;
         let num_regions = this.num_printing_regions();
+        let multi_diameter_mode = &this.print_config.multi_nozzle_diameter_mode_config;
         cache_top_botom_regions = PrintObject::parallel_for(num_layers, |idx_layer| {
             let layer = &layers[idx_layer];
             let mut cache = DiscoverVerticalShellsCacheEntry::default();
@@ -76,7 +77,11 @@ pub(super) fn discover_vertical_shells(this: &mut PrintObject) -> Result<()> {
                 // Bottom surfaces.
                 cache.bottom_surfaces.extend(offset(layerm.slices.filter_by_types(&SURFACES_BOTTOM).as_slice(), top_bottom_expansion));
                 let mut perimeters = layerm.slices.surfaces.iter().map(|s| s.extra_perimeters as u32).max().unwrap_or(0);
-                perimeters = perimeters.wrapping_add(layerm.region().config().perimeters);
+                // PrintObject.cpp 2457-2465: `int wall_loops = region_config.wall_loops.value;`, in multi-diameter mode
+                // `multi_nozzle_wall_loops(...)` of the wall filament's nozzle; `perimeters += wall_loops;`.
+                let region_config = layerm.region().config();
+                let wall_loops = multi_diameter_mode.effective_wall_loops(region_config.perimeters as i32, region_config.wall_filament as u32);
+                perimeters = perimeters.wrapping_add(wall_loops as u32);
                 // Then calculate the infill offset.
                 if perimeters > 0 {
                     let extflow = flow(layer, region_id, FlowRole::ExternalPerimeter)?;
@@ -148,7 +153,9 @@ pub(super) fn discover_vertical_shells(this: &mut PrintObject) -> Result<()> {
 
         let layers = &this.layers;
         let cache = &cache_top_botom_regions;
-        let new_surfaces = PrintObject::parallel_for(num_layers, |idx_layer| vertical_shell_of_layer(layers, cache, idx_layer, region_id))?;
+        let multi_diameter_mode = &this.print_config.multi_nozzle_diameter_mode_config;
+        let new_surfaces =
+            PrintObject::parallel_for(num_layers, |idx_layer| vertical_shell_of_layer(layers, cache, idx_layer, region_id, multi_diameter_mode))?;
         for (layer, new_surfaces) in this.layers.iter_mut().zip(new_surfaces) {
             if let Some(new_surfaces) = new_surfaces {
                 // Assign resulting internal surfaces to layer.
@@ -171,6 +178,7 @@ fn vertical_shell_of_layer(
     cache_top_botom_regions: &[DiscoverVerticalShellsCacheEntry],
     idx_layer: usize,
     region_id: usize,
+    multi_diameter_mode: &crate::print_config::MultiNozzleDiameterModeConfig,
 ) -> Result<Option<NewInternalSurfaces>> {
     let layer = &layers[idx_layer];
     let layerm = &layer.regions()[region_id];
@@ -202,10 +210,19 @@ fn vertical_shell_of_layer(
     };
     let external_spacing = flow(layer, region_id, FlowRole::ExternalPerimeter)?.scaled_spacing() as f32;
 
-    let n_top_layers = region_config.top_solid_layers;
+    // PrintObject.cpp 2589-2592: `effective_top_shell_parameters`, `effective_bottom_shell_parameters`.
+    let (n_top_layers, top_shell_thickness) = multi_diameter_mode.effective_top_shell_parameters(
+        region_config.top_solid_layers as i32,
+        region_config.top_solid_min_thickness,
+        region_config.solid_infill_filament as u32,
+    );
+    let (n_bottom_layers, bottom_shell_thickness) = multi_diameter_mode.effective_bottom_shell_parameters(
+        region_config.bottom_solid_layers as i32,
+        region_config.bottom_solid_min_thickness,
+        region_config.solid_infill_filament as u32,
+    );
     if n_top_layers > 0 {
         // Gather top regions projected to this layer.
-        let top_shell_thickness = region_config.top_solid_min_thickness;
         let print_z = layer.print_z;
         let mut i = idx_layer + 1;
         let itop = idx_layer as i64 + n_top_layers as i64;
@@ -230,10 +247,8 @@ fn vertical_shell_of_layer(
             combine_shells(&mut shell, &anchor_area);
         }
     }
-    let n_bottom_layers = region_config.bottom_solid_layers;
     if n_bottom_layers > 0 {
         // Gather bottom regions projected to this layer.
-        let bottom_shell_thickness = region_config.bottom_solid_min_thickness;
         let bottom_z = layer.bottom_z();
         let mut i = idx_layer as i64 - 1;
         let ibottom = idx_layer as i64 - n_bottom_layers as i64;
