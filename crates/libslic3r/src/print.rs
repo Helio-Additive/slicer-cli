@@ -13363,6 +13363,9 @@ pub mod faithful {
         pub support_filament_ranks: crate::gcode::tool_ordering::SupportFilamentRanks,
         /// Print.hpp `bool has_variable_layer_heights`
         pub has_variable_layer_heights: bool,
+        /// Print.hpp 723-724 (7aff212) `bool m_support_top_z_fixed { false };` See support_top_z_fixed(). Set by
+        /// Print::apply() only.
+        pub m_support_top_z_fixed: bool,
         /// Print.hpp `LayerPtrs m_layers`: the layers the slicing steps made (none until they ran).
         pub m_layers: Vec<crate::layer::Layer>,
         /// Print.hpp `SupportLayerPtrs m_support_layers`
@@ -13409,6 +13412,7 @@ pub mod faithful {
                 object_brim_print_z: 0.0,
                 support_filament_ranks: Default::default(),
                 has_variable_layer_heights: false,
+                m_support_top_z_fixed: false,
                 m_layers: Vec::new(),
                 m_support_layers: Vec::new(),
                 firstLayerObjectBrimBoundingBox: crate::geometry::BoundingBox::default(),
@@ -13550,6 +13554,13 @@ pub mod faithful {
             &self.m_layers[idx as usize]
         }
         /// Print.hpp:499
+        /// Print.hpp 530-533 (7aff212) `bool support_top_z_fixed() const`: whether the support generators keep the top
+        /// gap instead of following the nozzle that prints the overhang (the project sets the gap in multi-diameter
+        /// mode).
+        pub fn support_top_z_fixed(&self) -> bool {
+            self.m_support_top_z_fixed
+        }
+
         pub fn support_layer_count(&self) -> usize {
             self.m_support_layers.len()
         }

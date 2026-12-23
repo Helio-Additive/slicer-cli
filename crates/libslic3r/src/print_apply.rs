@@ -2453,6 +2453,19 @@ pub fn multi_nozzle_support_combo(full_config: &DynamicPrintConfig, object_confi
         .map(|o| o.value.clone())
         .unwrap_or_default();
 
+    // PrintApply.cpp 1283-1286 (7aff212): the object takes the zero gaps of the recommendation for all its materials,
+    // the same one the support interface suggestion offers.
+    if crate::pin_7aff212!("SUPPORT_RECOMMENDED_PARAMS") {
+        let result = crate::support_recommended_params::evaluate_support_material_combination_of_materials(
+            &interface_material,
+            &model_materials,
+            &printer_model,
+            None,
+        );
+        combo.zero_top = result.zero_top;
+        combo.zero_bottom = result.zero_bottom;
+        return combo;
+    }
     combo.zero_top = true;
     combo.zero_bottom = true;
     for material in &model_materials {

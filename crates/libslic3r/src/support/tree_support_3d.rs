@@ -10943,6 +10943,16 @@ fn assemble_print_of_size(
             print.m_objects[i].m_config = tuned_config;
         }
     }
+    // PrintApply.cpp 2329-2339 (7aff212): Whether the support generators keep the top gap instead of following the
+    // overhang nozzle. Switching between a user gap and auto can keep the same value (0.2 both ways) yet change how
+    // the tree support splits the gap per overhang nozzle.
+    if crate::pin_7aff212!("PRINT_APPLY") {
+        let support_top_z_fixed = crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(&new_full_config)
+            && crate::print_config::config_def::project_support_z_distance(&print.base.base.m_full_print_config, "support_top_z_distance") >= 0.;
+        for object in &mut print.m_objects {
+            object.m_support_top_z_fixed = support_top_z_fixed;
+        }
+    }
     // PrintApply.cpp:2326-2331
     for i in 0..print.m_objects.len() {
         pf::PrintObject::update_slicing_parameters(&mut print, i);

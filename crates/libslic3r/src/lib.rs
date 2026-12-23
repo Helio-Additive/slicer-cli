@@ -189,6 +189,12 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     // CustomGCode.cpp 86-99 and PrintApply.cpp 1382, 1727-1730: the ToolChange items of a plate's custom G-code do
     // nothing in multi-diameter mode, and the Print's model keeps the custom G-codes as they take effect.
     "PIN_7AFF212_PRINT_APPLY",
+    // SupportRecommendedParams.cpp and .hpp, whole files: the table of recommended support parameters is a list whose
+    // entries match a material by name, by type or by a property (soluble, support, any), an entry of the printer
+    // comes before a default one and takes the gaps it leaves out from it, parameter sets are inherited, and the
+    // material pair rules that were built in are entries of the table. PrintApply.cpp 1283-1286: an object in
+    // multi-diameter mode asks for all its materials at once.
+    "PIN_7AFF212_SUPPORT_RECOMMENDED_PARAMS",
     // The front end of the pin (src/cli_model_load.cpp 131-209, src/cli_startup.cpp 393-417): a project another
     // app saved is geometry for the Bambu Studio engine, and the refusal says which app saved it.
     "PIN_7AFF212_CLI",

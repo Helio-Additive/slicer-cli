@@ -2635,10 +2635,12 @@ impl<'a> TreeSupport<'a> {
         self.m_top_z_outlines.clear();
         self.m_top_z_max = self.top_z_distance;
         // The contact nodes are pre-split on the object layer grid, see generate_contact_points(), so independent
-        // support layers keep the global gap. A zero gap is the soluble interface contract and is never replaced.
+        // support layers keep the global gap. A zero gap is the soluble interface contract and is never replaced,
+        // and neither is a gap the user set (TreeSupport.cpp 705-708 of 7aff212: `|| m_object->support_top_z_fixed()`).
         if (self.top_z_distance as f64) < EPSILON
             || self.m_support_params.independent_layer_height
             || !self.m_print.uses_multiple_nozzle_diameters()
+            || self.m_object.support_top_z_fixed()
         {
             return;
         }
