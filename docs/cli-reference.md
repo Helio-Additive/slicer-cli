@@ -79,7 +79,10 @@ them when it asks to transfer the modified settings, and a setting flag
 (`--wall-loops 2`) still wins over both. The `presets_resolved` event
 `MakerSettingsKept` lists the kept settings (`kept`) and those not kept
 (`not_kept`, with the maker's value and the run's in `not_kept_values`): a setting the named process file itself changes, and the prime
-tower switch when the new printer has another number of nozzles. A setting
+tower switch when the new printer has another number of nozzles, and a
+setting whose value the project's own preset has too today, when the new
+process has another (loading the project takes it off the changed list, as in
+the desktop app, which then has nothing to transfer). A setting
 not kept is also in `settings_replaced_by_presets`. The prime tower moves
 inside the new bed when its saved place is off it (`PrimeTowerMoved`), and a
 project whose filaments have more than one colour keeps its tower when the

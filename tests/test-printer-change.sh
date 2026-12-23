@@ -7,6 +7,8 @@
 #   - the process settings the project's maker changed stay, over the process
 #     the new printer takes and over a process the run names; a setting the
 #     run gives as a flag still wins; the result says what stayed;
+#   - a setting the maker changed to the value the project's own preset has
+#     today, which the new printer's process changes, is reported as not kept;
 #   - a project saved for a printer the engine does not have is sliced for the
 #     printer the run names, and is still refused when the run names none;
 #   - the objects and the prime tower move onto the new bed when the run names
@@ -213,6 +215,38 @@ maker_case() {   # NAME BINARY PRINTER PROCESS FILAMENT
 maker_case bambu "$B" "$A1M" "0.20mm Standard @BBL A1M" "Bambu PLA Basic @BBL A1M"
 [ -z "$O" ] || maker_case orca "$O" "$A1M" "0.20mm Standard @BBL A1M" "Bambu PLA Basic @BBL A1M"
 [ -z "$S" ] || maker_case snapmaker "$S" "$U1" "0.20mm Standard @Snapmaker U1 (0.4 nozzle)" "Snapmaker PLA Basic @U1"
+
+# A setting the maker changed to a value the project's own preset has too today:
+# the load takes it off the changed list, as the app does, so it is not carried
+# to the new printer's process. The run says so when that process changes it.
+dropped_case() {   # NAME BINARY PRINTER KEY SAVED NOW
+    local e=$1 bin=$2 printer=$3 key=$4 saved=$5 now=$6
+    python3 - "$e-preset-value.3mf" "$key" "$saved" <<'PYEOF'
+import json, sys, zipfile
+dst, key, saved = sys.argv[1:]
+with zipfile.ZipFile("maker.3mf") as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/project_settings.config":
+            d = json.loads(data)
+            d[key] = saved
+            d["different_settings_to_system"][0] += ";" + key
+            data = json.dumps(d, indent=4).encode("utf-8")
+        zout.writestr(item, data)
+PYEOF
+    run $e-dropped "$bin" $e-preset-value.3mf --printer-preset "$printer"
+    check $e-dropped "$with_presets and g.get(\"$key\") == \"$now\" and $kept" "$e: the new printer's process does not set $key to $now"
+    check $e-dropped "ev[\"MakerSettingsKept\"][0][\"not_kept_values\"].get(\"$key\") == {\"maker\": \"$saved\", \"now\": \"$now\"} and \"$key\" in r[\"settings_replaced_by_presets\"]" \
+        "$e: a maker's setting the printer change replaced ($key) was not reported"
+    # On the project's own printer nothing replaced it.
+    run $e-same "$bin" $e-preset-value.3mf
+    check $e-same "rc == 0 and g.get(\"$key\") == \"$saved\" and \"$key\" not in r[\"settings_replaced_by_presets\"]" \
+        "$e: a maker's setting that printed was reported as replaced ($key)"
+    pass "$e reports a maker's setting the load took off the changed list"
+}
+dropped_case bambu "$B" "$A1M" elefant_foot_compensation 0.15 0
+[ -z "$O" ] || dropped_case orca "$O" "$A1M" elefant_foot_compensation 0.15 0
+[ -z "$S" ] || dropped_case snapmaker "$S" "$U1" enable_arc_fitting 1 0
 
 # --- 2. a two-colour project on a big bed, with the tower far right --------
 # Made by the BambuStudio engine for an H2D (350 mm wide, two nozzles): the
