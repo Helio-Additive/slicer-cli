@@ -68,6 +68,7 @@ struct PlateOutcome {
     // the project was loaded the way its desktop app loads it.
     std::vector<std::string> settings_replaced_by_presets;
     std::map<std::string, std::vector<std::string>> replaced_file_values;  // each one's value in the file
+    std::map<std::string, std::string> replaced_used_values;  // and the value it printed with
     // The file's lists that index its per-variant values (print_extruder_id,
     // print_extruder_variant and the like), one entry per list value.
     std::map<std::string, std::vector<std::string>> file_variant_index;

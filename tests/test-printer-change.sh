@@ -9,6 +9,7 @@
 #     run gives as a flag still wins; the result says what stayed;
 #   - a setting the maker changed to the value the project's own preset has
 #     today, which the new printer's process changes, is reported as not kept;
+#   - the result states the file's and the printed value of each replaced setting;
 #   - a prime tower too big for the bed is named in the refusal, with its size
 #     and the settings that change it, not an object that fits;
 #   - a project saved for a printer the engine does not have is sliced for the
@@ -240,6 +241,10 @@ PYEOF
     check $e-dropped "$with_presets and g.get(\"$key\") == \"$now\" and $kept" "$e: the new printer's process does not set $key to $now"
     check $e-dropped "ev[\"MakerSettingsKept\"][0][\"not_kept_values\"].get(\"$key\") == {\"maker\": \"$saved\", \"now\": \"$now\"} and \"$key\" in r[\"settings_replaced_by_presets\"]" \
         "$e: a maker's setting the printer change replaced ($key) was not reported"
+    # result.json states both values, for the run and for the plate, of every
+    # setting it names as replaced; the used one is the G-code's.
+    check $e-dropped "all({\"key\": \"$key\", \"file_value\": \"$saved\", \"used_value\": \"$now\"} in x[\"settings_replaced_values\"] and [v[\"key\"] for v in x[\"settings_replaced_values\"]] == x[\"settings_replaced_by_presets\"] and all(v[\"file_value\"] is not None and v[\"used_value\"] not in (None, v[\"file_value\"]) for v in x[\"settings_replaced_values\"]) for x in (r, r[\"sliced_plates\"][0]))" \
+        "$e: the result does not state the old and the new value of a replaced setting"
     # On the project's own printer nothing replaced it.
     run $e-same "$bin" $e-preset-value.3mf
     check $e-same "rc == 0 and g.get(\"$key\") == \"$saved\" and \"$key\" not in r[\"settings_replaced_by_presets\"]" \

@@ -480,6 +480,8 @@ static void apply_plate_to_print(const CliOptions& o, RunPlatePlan& plate_plan, 
                                                           outcome.replaced_file_values,
                                                           outcome.file_variant_index,
                                                           print.full_print_config(), command_line);
+            for (const std::string& key : outcome.settings_replaced_by_presets)
+                outcome.replaced_used_values[key] = print.full_print_config().opt_serialize(key);
         }
     }
 }

@@ -1011,12 +1011,14 @@ A run of `slicer_cli cube.stl --slice 1 --printer-preset "Bambu Lab A1 mini 0.4 
             "total_predication": 1133.287353515625,
             "triangle_count": 12,
             "settings_replaced_by_presets": [],
+            "settings_replaced_values": [],
             "unknown_settings": [],
             "warning_message": "",
             "warnings": []
         }
     ],
     "settings_replaced_by_presets": [],
+    "settings_replaced_values": [],
     "sparse_infill_density": 15.0,
     "unknown_settings": [],
     "wall_loops": 2
@@ -1037,6 +1039,7 @@ A run of `slicer_cli cube.stl --slice 1 --printer-preset "Bambu Lab A1 mini 0.4 
 | `strict_mode` | `slicer_cli-orcaslicer`: whether `--strict` was given |
 | `warnings` | `slicer_cli-orcaslicer`: one entry per warning with a fixed `class`: `config_value_substituted` (`file`, `key`, `old_value`, `new_value`: a value the engine did not know and replaced) and `slicing_warning_non_critical` (`plate_id`, `text`). The list is there with and without `--strict` |
 | `settings_replaced_by_presets` | Settings the project file states and that printed with the preset's value instead: the file does not list them as changed by its maker (`different_settings_to_system`), and the desktop app drops such a value the same way. Only settings the app shows (a labelled setting outside its developer mode), not set by a flag, whose printed value differs from the file's; a per-nozzle-variant list is compared after the print narrows it to the plate's own variants, the file's value by the file's own variant lists, so a list the print only shortened is not named. Also on each sliced plate. The `ProjectRebasedOnSystemPresets` event's `replaced_settings` is the load's own list, before that narrowing, and can name more. A caller that edits a project file lists its edits there, gives them as setting flags, or slices with `--project-settings-as-saved` |
+| `settings_replaced_values` | The settings of `settings_replaced_by_presets` with both values: a list of `{"key": "enable_arc_fitting", "file_value": "0", "used_value": "1"}`, the project file's value and the one that printed, both written as in the G-code's settings. `used_value` is null when the plate failed before its settings were final. Also on each sliced plate; the run's list has one entry for each value when plates printed a setting with different ones |
 | `plates_without_pictures` | Only when a project 3MF was exported: its plates that have no picture, by number (see "Plate pictures" above for why and how to add one) |
 | `plates_with_drawn_pictures` | Only when a project 3MF was exported: the plates whose main picture this run drew, by number |
 | `sliced_plates[]` | One entry per sliced plate |
