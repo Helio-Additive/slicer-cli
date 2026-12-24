@@ -9,6 +9,8 @@
 //! `mass_load_limited_machine_acceleration`, `print_machine_envelope`, `DoExport::validate_custom_gcode`
 //! and the `Skirt` helpers. The header of gen.cpp describes the lines.
 
+mod pin_vectors;
+
 use libslic3r::config::ConfigBase;
 use libslic3r::g_code::gcode_class::*;
 use libslic3r::geometry::{Point, Polyline};
@@ -16,11 +18,7 @@ use libslic3r::print_config::config_def::DynamicPrintConfig;
 use std::io::Read;
 
 fn read_vectors() -> String {
-    let path = format!("{}/tests/data/g_code/g_code.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors("g_code/g_code.txt.gz")
 }
 
 fn unhex(t: &str) -> String {

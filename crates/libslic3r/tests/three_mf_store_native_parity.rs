@@ -7,6 +7,8 @@
 //! R1045: format/three_mf.rs's store and load sides are ported onto the live Model (ModelObject::volumes,
 //! ModelVolume::source, ModelConfig).
 
+mod pin_vectors;
+
 use libslic3r::config::{ConfigBase, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
 use libslic3r::format::three_mf::{load_3mf, store_3mf};
 use libslic3r::geometry::geometry::{Transform3d, Vec3d};
@@ -16,8 +18,8 @@ use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::triangle_mesh::{its_make_cube, ModelMesh, Vec3f};
 use std::io::Read;
 
-fn data_dir() -> String {
-    format!("{}/tests/data/three_mf_store", env!("CARGO_MANIFEST_DIR"))
+fn pin_file() -> String {
+    pin_vectors::pin_vectors("three_mf_store/pin.3mf").to_string_lossy().into_owned()
 }
 
 fn box_its(sx: f64, sy: f64, sz: f64, ox: f32, oy: f32, oz: f32) -> indexed_triangle_set {
@@ -107,7 +109,7 @@ fn build_model() -> (Model, DynamicPrintConfig) {
 }
 
 fn pin_lines() -> Vec<String> {
-    std::fs::read_to_string(format!("{}/vectors.txt", data_dir())).expect("vectors").lines().map(str::to_owned).collect()
+    pin_vectors::read_pin_vectors("three_mf_store/vectors.txt").lines().map(str::to_owned).collect()
 }
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -157,7 +159,7 @@ fn store_3mf_writes_the_pins_entries() {
 
 #[test]
 fn load_3mf_reads_the_pins_file_as_the_pin() {
-    let path = format!("{}/pin.3mf", data_dir());
+    let path = pin_file();
     let mut model = Model::new();
     // The pin's 3mf.cpp 791-794 has the print config read commented out, so nothing reaches the config: "config 0".
     let mut config = DynamicPrintConfig::new();
@@ -210,7 +212,7 @@ fn load_3mf_reads_the_pins_file_as_the_pin() {
 /// elefant_foot_compensation's value when the config has no brim_object_gap.
 #[test]
 fn load_3mf_converts_the_legacy_brim_gap_as_the_pin() {
-    let path = format!("{}/pin.3mf", data_dir());
+    let path = pin_file();
     let mut out = Vec::new();
     for with_gap in 0..2 {
         let mut legacy = DynamicPrintConfig::new();

@@ -20426,13 +20426,18 @@ pub mod config_def {
             Ok(0)
         }
 
-        /// PrintConfig.cpp:9505-9622 `int DynamicPrintConfig::update_values_from_multi_to_multi_2(...)`
+        /// PrintConfig.cpp 9810-9945 (7aff212) `int DynamicPrintConfig::update_values_from_multi_to_multi_2(...)`: maps the
+        /// variant values (an object config's, for one) from `src_extruder_variants` to `dst_extruder_variants`, in place.
+        /// `variant_index`, when it is not empty, names for each dst variant the one src index to take the value from, or -1
+        /// for none; the variant names are then not used. The pin before (9505-9622) had neither that argument nor the
+        /// removal of a key `dst_config` has too few values for.
         pub fn update_values_from_multi_to_multi_2(
             &mut self,
             src_extruder_variants: &[String],
             dst_extruder_variants: &[String],
             dst_config: &DynamicPrintConfig,
             key_sets: &BTreeSet<String>,
+            variant_index: &[i32],
         ) -> CfgResult<i32> {
             let config_def = match self.def() {
                 None => {
@@ -20452,11 +20457,19 @@ pub mod config_def {
                 indices
             };
 
+            // for each dst variant, the src variants to take the value from
             let mut same_variant_indices: Vec<Vec<i32>> = Vec::new();
-            for dst_idx in 0..dst_extruder_variants.len() {
-                let dst_variant = &dst_extruder_variants[dst_idx];
-                let indices = get_same_variant_indices(src_extruder_variants, dst_variant);
-                same_variant_indices.push(indices);
+            if !variant_index.is_empty() {
+                // only one src variant, so the min / first non-nil value below is just its value
+                for &src_idx in variant_index {
+                    same_variant_indices.push(if src_idx >= 0 { vec![src_idx] } else { Vec::new() });
+                }
+            } else {
+                for dst_idx in 0..dst_extruder_variants.len() {
+                    let dst_variant = &dst_extruder_variants[dst_idx];
+                    let indices = get_same_variant_indices(src_extruder_variants, dst_variant);
+                    same_variant_indices.push(indices);
+                }
             }
 
             let keys = self.keys();
@@ -20471,6 +20484,21 @@ pub mod config_def {
                     }
                     Some(d) => d,
                 };
+                // the values are taken from dst_config first, so it must have a value for each dst variant
+                // otherwise remove the key so that the dst_config value is used, instead of keeping the values in the src
+                // variant layout
+                if crate::pin_7aff212!("CONFIG") {
+                    let has_the_values = dst_config.option(key).is_some_and(|dst_opt| {
+                        dst_opt.r#type() == optdef.r#type
+                            && dst_opt.is_vector()
+                            && dst_opt.as_vector_base().is_some_and(|values| values.size() >= same_variant_indices.len())
+                    });
+                    if !has_the_values {
+                        // BOOST_LOG_TRIVIAL(error) << boost::format("can not map the variants of %1%, dst config has less than %2% values, remove it: %3%")...;
+                        self.erase(key);
+                        continue;
+                    }
+                }
 
                 match optdef.r#type {
                     ConfigOptionType::CoFloats => {
@@ -20515,8 +20543,9 @@ pub mod config_def {
                             let mut has_value = false;
                             let mut target_value = FloatOrPercent::with((9999.0f32) as f64, true);
                             for &idx in indices {
-                                // `!opt->is_nil(idx)`: the value of the FloatOrPercent is NaN (no bounds check in the C++).
-                                if !opt[idx as usize].value.is_nan() {
+                                // `!opt->is_nil(idx)`: the value of the FloatOrPercent is NaN. The bounds check is 7aff212's
+                                // (9898); the pin before read past the end.
+                                if (idx as usize) < opt.len() && !opt[idx as usize].value.is_nan() {
                                     has_value = true;
                                     target_value = if src_values[idx as usize].value < target_value.value { src_values[idx as usize] } else { target_value };
                                 }
@@ -20542,7 +20571,8 @@ pub mod config_def {
                             let mut target_value = false;
                             for &idx in &indices {
                                 // `!opt->is_nil(idx)`: ConfigOptionBoolsNullable::nil_value() is 255.
-                                if opt[idx as usize] != ConfigOptionBoolsNullable::nil_value() {
+                                // The bounds check is 7aff212's (9922), as above.
+                                if (idx as usize) < opt.len() && opt[idx as usize] != ConfigOptionBoolsNullable::nil_value() {
                                     has_value = true;
                                     target_value = src_values[idx as usize] != 0;
                                     break;
@@ -20564,6 +20594,55 @@ pub mod config_def {
 
             Ok(0)
         }
+    }
+
+    /// PrintConfig.cpp 9947-9950 (7aff212) `bool has_multiple_extruder_ids(const std::vector<int> &ids)`: whether the
+    /// extruder ids have different values, i.e. multi-extruder; only then the variants need to be matched by id. It only
+    /// looks at the ids, so a single extruder config with wrong ids (e.g. all 2) is still regarded as single extruder.
+    pub fn has_multiple_extruder_ids(ids: &[i32]) -> bool {
+        ids.windows(2).any(|pair| pair[0] != pair[1])
+    }
+
+    /// PrintConfig.cpp 9952-9987 (7aff212) `std::vector<int> compute_variant_index_by_name(...)`: for each dst variant, the
+    /// index of the src variant with the same name, or -1 if none. A missing id (the ids shorter than the variants) is
+    /// regarded as 1. With `match_id`, the extruder id must also be the same; without it, the src variant of extruder
+    /// `preferred_src_id` is preferred, otherwise the first one with the name.
+    pub fn compute_variant_index_by_name(
+        src_variants: &[String],
+        src_ids: &[i32],
+        dst_variants: &[String],
+        dst_ids: &[i32],
+        match_id: bool,
+        preferred_src_id: i32,
+    ) -> Vec<i32> {
+        let mut variant_index = vec![-1; dst_variants.len()];
+        for i in 0..dst_variants.len() {
+            let dst_id = if i < dst_ids.len() { dst_ids[i] } else { 1 };
+            for j in 0..src_variants.len() {
+                if src_variants[j] != dst_variants[i] {
+                    continue;
+                }
+                let src_id = if j < src_ids.len() { src_ids[j] } else { 1 };
+                if match_id {
+                    // both are multi-extruder: only the variant with the same name on the same extruder
+                    if src_id == dst_id {
+                        variant_index[i] = j as i32;
+                        break;
+                    }
+                } else {
+                    // the ids are not compared, so a wrong id (e.g. 2 on a single extruder) still matches
+                    // prefer the variant on extruder preferred_src_id, otherwise the first one with the name
+                    if variant_index[i] == -1 {
+                        variant_index[i] = j as i32;
+                    }
+                    if src_id == preferred_src_id {
+                        variant_index[i] = j as i32;
+                        break;
+                    }
+                }
+            }
+        }
+        variant_index
     }
 
     /// PrintConfig.cpp:10490-10510 `void update_static_print_config_from_dynamic(ConfigBase& config, const DynamicPrintConfig& dest_config, std::vector<int> variant_index, std::set<std::string>& key_set1, int stride)`

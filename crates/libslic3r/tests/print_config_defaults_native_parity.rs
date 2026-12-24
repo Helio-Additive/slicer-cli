@@ -4,6 +4,8 @@
 //! `gen.cpp` beside it, which says how it is built). Enum options are written through their
 //! definition's key map, as the generator writes them.
 
+mod pin_vectors;
+
 use libslic3r::config::{ConfigBase, ConfigOptionResolver, ConfigOptionType};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use std::collections::BTreeMap;
@@ -44,8 +46,7 @@ fn port_defaults() -> BTreeMap<String, String> {
 
 #[test]
 fn print_config_defaults_match_the_pin() {
-    let path = format!("{}/tests/data/print_config_defaults/vectors.txt", env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let text = pin_vectors::read_pin_vectors("print_config_defaults/vectors.txt");
     let pin: BTreeMap<String, String> = text
         .lines()
         .filter_map(|l| l.split_once('\t'))

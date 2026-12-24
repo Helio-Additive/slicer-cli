@@ -61,7 +61,7 @@ N 1
 CASE 16
 E bridge_flow	invalid value -1.000000
 E filament_max_volumetric_speed	-1,2 not in range [0.000000,200.000000]
-E nozzle_temperature	-5,220 not in range [0.000000,360.000000]
+E nozzle_temperature	-5,220 not in range [165.000000,360.000000]
 E raft_layers	-1 not in range [0.000000,100.000000]
 E sparse_infill_density	150% not in range [0.000000,100.000000]
 E top_shell_thickness	-0.5 not in range [0.000000,179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.000000]
@@ -79,7 +79,7 @@ N 1
 CASE 19
 N 0
 CASE 20
-E filament_mixed_components	slot 3: duplicate component index 1
+E filament_mixed_sublayer_ratios	slot 3: expected 2 ratio(s), got 1
 N 1
 CASE 21
 E filament_mixed_components	slot 3: component 3 out of range (max physical filament index is 2); slot 4: component 4 out of range (max physical filament index is 2)

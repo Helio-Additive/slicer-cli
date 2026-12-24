@@ -294,7 +294,7 @@ ARCHIVE 12
 ENTRY 3D/3dmodel.model 4304
 <?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">
- <metadata name="Application">BambuStudio-02.09.01.70</metadata>
+ <metadata name="Application">BambuStudio-02.09.02.65</metadata>
  <metadata name="BambuStudio:3mfVersion">1</metadata>
  <metadata name="Copyright"></metadata>
  <metadata name="CreationDate">DATE</metadata>
@@ -527,7 +527,7 @@ ENTRY Metadata/model_settings.config 2851
 </config>
 
 @@END@@
-ENTRY Metadata/project_settings.config 26995
+ENTRY Metadata/project_settings.config 27179
 {
     "accel_to_decel_enable": "0",
     "accel_to_decel_factor": "50%",
@@ -634,6 +634,7 @@ ENTRY Metadata/project_settings.config 26995
         "-0.04"
     ],
     "counterbore_hole_bridging": "none",
+    "cross_part_color_penetration": "1",
     "curr_bed_type": "Cool Plate",
     "default_acceleration": [
         "500"
@@ -657,6 +658,12 @@ ENTRY Metadata/project_settings.config 26995
     "draft_shield": "disabled",
     "during_print_exhaust_fan_speed": [
         "60"
+    ],
+    "effect_plate_temp": [
+        "45"
+    ],
+    "effect_plate_temp_initial_layer": [
+        "45"
     ],
     "elefant_foot_compensation": "0",
     "embedding_wall_into_infill": "0",
@@ -1459,6 +1466,7 @@ ENTRY Metadata/project_settings.config 26995
     "role_base_wipe_speed": "1",
     "scan_first_layer": "0",
     "scarf_angle_threshold": "155",
+    "seam_embedded_headroom": "0",
     "seam_gap": "15%",
     "seam_placement_away_from_overhangs": "0",
     "seam_position": "aligned",
@@ -1647,7 +1655,7 @@ ENTRY Metadata/project_settings.config 26995
     "tree_support_wall_count": "-1",
     "use_firmware_retraction": "0",
     "use_relative_e_distances": "1",
-    "version": "02.09.01.70",
+    "version": "02.09.02.65",
     "vertical_shell_speed": [
         "80%"
     ],
@@ -1697,7 +1705,7 @@ ENTRY Metadata/slice_info.config 1676
 <config>
   <header>
     <header_item key="X-BBL-Client-Type" value="slicer"/>
-    <header_item key="X-BBL-Client-Version" value="02.09.01.70"/>
+    <header_item key="X-BBL-Client-Version" value="02.09.02.65"/>
   </header>
   <plate>
     <metadata key="index" value="1"/>
@@ -1746,19 +1754,19 @@ ENTRY _rels/.rels 673
 </Relationships>
 @@END@@
 FILE store_zip64 reload
-R 1 1 322e392e312e3730
-CFG 602 fcb1b5f729cd02d2
+R 1 1 322e392e322e3635
+CFG 606 9fbc3c79d3a2b3af
 MI 546573742026203c6d6f64656c3e - 61206465736372697074696f6e 42592d5341 - -
-MD 4170706c69636174696f6e 42616d627553747564696f2d30322e30392e30312e3730
+MD 4170706c69636174696f6e 42616d627553747564696f2d30322e30392e30322e3635
 MD 42616d627553747564696f3a336d6656657273696f6e 31
 MD 436f70797269676874 -
-MD 4372656174696f6e44617465 323032362d31312d3136
+MD 4372656174696f6e44617465 323032362d31322d3234
 MD 4465736372697074696f6e 61206465736372697074696f6e
 MD 44657369676e6572 616c696365
 MD 44657369676e6572436f766572 -
 MD 44657369676e6572557365724964 3432
 MD 4c6963656e7365 42592d5341
-MD 4d6f64696669636174696f6e44617465 323032362d31312d3136
+MD 4d6f64696669636174696f6e44617465 323032362d31322d3234
 MD 4f726967696e -
 MD 50726f66696c65436f766572 -
 MD 50726f66696c654465736372697074696f6e -
@@ -1834,7 +1842,7 @@ ARCHIVE 15
 ENTRY 3D/3dmodel.model 2245
 <?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p">
- <metadata name="Application">BambuStudio-02.09.01.70</metadata>
+ <metadata name="Application">BambuStudio-02.09.02.65</metadata>
  <metadata name="BambuStudio:3mfVersion">1</metadata>
  <metadata name="Copyright"></metadata>
  <metadata name="CreationDate">DATE</metadata>
@@ -2094,7 +2102,7 @@ ENTRY Metadata/model_settings.config 2851
 </config>
 
 @@END@@
-ENTRY Metadata/project_settings.config 26995
+ENTRY Metadata/project_settings.config 27179
 {
     "accel_to_decel_enable": "0",
     "accel_to_decel_factor": "50%",
@@ -2201,6 +2209,7 @@ ENTRY Metadata/project_settings.config 26995
         "-0.04"
     ],
     "counterbore_hole_bridging": "none",
+    "cross_part_color_penetration": "1",
     "curr_bed_type": "Cool Plate",
     "default_acceleration": [
         "500"
@@ -2224,6 +2233,12 @@ ENTRY Metadata/project_settings.config 26995
     "draft_shield": "disabled",
     "during_print_exhaust_fan_speed": [
         "60"
+    ],
+    "effect_plate_temp": [
+        "45"
+    ],
+    "effect_plate_temp_initial_layer": [
+        "45"
     ],
     "elefant_foot_compensation": "0",
     "embedding_wall_into_infill": "0",
@@ -3026,6 +3041,7 @@ ENTRY Metadata/project_settings.config 26995
     "role_base_wipe_speed": "1",
     "scan_first_layer": "0",
     "scarf_angle_threshold": "155",
+    "seam_embedded_headroom": "0",
     "seam_gap": "15%",
     "seam_placement_away_from_overhangs": "0",
     "seam_position": "aligned",
@@ -3214,7 +3230,7 @@ ENTRY Metadata/project_settings.config 26995
     "tree_support_wall_count": "-1",
     "use_firmware_retraction": "0",
     "use_relative_e_distances": "1",
-    "version": "02.09.01.70",
+    "version": "02.09.02.65",
     "vertical_shell_speed": [
         "80%"
     ],
@@ -3264,7 +3280,7 @@ ENTRY Metadata/slice_info.config 1676
 <config>
   <header>
     <header_item key="X-BBL-Client-Type" value="slicer"/>
-    <header_item key="X-BBL-Client-Version" value="02.09.01.70"/>
+    <header_item key="X-BBL-Client-Version" value="02.09.02.65"/>
   </header>
   <plate>
     <metadata key="index" value="1"/>
@@ -3313,19 +3329,19 @@ ENTRY _rels/.rels 673
 </Relationships>
 @@END@@
 FILE store_split reload
-R 1 1 322e392e312e3730
-CFG 602 fcb1b5f729cd02d2
+R 1 1 322e392e322e3635
+CFG 606 9fbc3c79d3a2b3af
 MI 546573742026203c6d6f64656c3e - 61206465736372697074696f6e 42592d5341 - -
-MD 4170706c69636174696f6e 42616d627553747564696f2d30322e30392e30312e3730
+MD 4170706c69636174696f6e 42616d627553747564696f2d30322e30392e30322e3635
 MD 42616d627553747564696f3a336d6656657273696f6e 31
 MD 436f70797269676874 -
-MD 4372656174696f6e44617465 323032362d31312d3136
+MD 4372656174696f6e44617465 323032362d31322d3234
 MD 4465736372697074696f6e 61206465736372697074696f6e
 MD 44657369676e6572 616c696365
 MD 44657369676e6572436f766572 -
 MD 44657369676e6572557365724964 3432
 MD 4c6963656e7365 42592d5341
-MD 4d6f64696669636174696f6e44617465 323032362d31312d3136
+MD 4d6f64696669636174696f6e44617465 323032362d31322d3234
 MD 4f726967696e -
 MD 50726f66696c65436f766572 -
 MD 50726f66696c654465736372697074696f6e -

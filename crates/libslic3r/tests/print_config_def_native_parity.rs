@@ -7,10 +7,11 @@
 //! and values that runs through every branch of it. The header of gen.cpp describes the lines.
 //! What the Rust gives has to be the same line, byte for byte.
 
+mod pin_vectors;
+
 use libslic3r::config::*;
 use libslic3r::print_config::config_def::{print_config_def, PrintConfigDef};
 use libslic3r::print_config::enums;
-use std::io::Read;
 
 mod print_config_def_lines;
 use print_config_def_lines::{
@@ -18,11 +19,7 @@ use print_config_def_lines::{
 };
 
 fn read_vectors(name: &str) -> String {
-    let path = format!("{}/tests/data/print_config/{}.txt.gz", env!("CARGO_MANIFEST_DIR"), name);
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors(&format!("print_config/{}.txt.gz", name))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -80,7 +77,7 @@ fn print_config_def_options() {
     let text = read_vectors("print_config_def");
     let expected: Vec<String> = text.lines().map(|l| l.to_string()).collect();
     let got = def_lines(print_config_def(), &Numbers::bambu());
-    assert_eq!(expected.iter().filter(|l| l.starts_with("def ")).count(), 733);
+    assert_eq!(expected.iter().filter(|l| l.starts_with("def ")).count(), pin_vectors::pin_value(741, 733));
     compare("print_config_def", &expected, &got);
 }
 
@@ -191,39 +188,84 @@ mod functions {
                 }
             }
         }
-        // The lookups of pin 7aff212 read the rule set of the config's printer model from
-        // resources/info/multi_nozzle_rules.json (PrintConfig.cpp 227-281). The vectors are the tables the pin before
-        // kept in the code; the rule set of this model holds the same values, and its Direct Drive length (extruder
-        // type 0) is the retraction length that pin had, so the lines stay as they were recorded.
-        let mut rules_config = libslic3r::print_config::config_def::DynamicPrintConfig::new();
-        rules_config.set_key_value("printer_model", Box::new(ConfigOptionString::with_value("Bambu Lab H3C")));
+        // The multi-diameter values: from resources/info/multi_nozzle_rules.json for the config's printer model at
+        // 7aff212 (PrintConfig.cpp 227-416), from tables in the code at 56a57d0.
         libslic3r::utils::set_resources_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../references/BambuStudio/resources"));
-        for d in [0.2, 0.4, 0.6, 0.8, 0.2005, 0.199, 0.401, 0.3, 1.0, 0.0, 0.4009, 0.39901, 0.8010, -0.2] {
+        const RULE_DIAMETERS: [f64; 14] = [0.2, 0.4, 0.6, 0.8, 0.2005, 0.199, 0.401, 0.3, 1.0, 0.0, 0.4009, 0.39901, 0.8010, -0.2];
+        if pin_vectors::pin_7aff212() {
+            for model in ["Bambu Lab H3C", "Bambu Lab P3C", "Bambu Lab H2D", "Bambu Lab H2D Pro", "Bambu Lab X1 Carbon", ""] {
+                let mut c = libslic3r::print_config::config_def::DynamicPrintConfig::new();
+                c.set_key_value("printer_model", Box::new(ConfigOptionString::with_value(model)));
+                emit(vec![
+                    "fn".into(),
+                    "supports_multi_nozzle_diameter_mode".into(),
+                    hex(model),
+                    "=>".into(),
+                    b(supports_multi_nozzle_diameter_mode(&c).unwrap()),
+                ]);
+                let d1 = |r: Result<f64, ConfigurationError>| r.map(dbl).unwrap_or_else(|e| format!("!{}", hex(e.what())));
+                let n1 = |r: Result<i32, ConfigurationError>| r.map(|n| n.to_string()).unwrap_or_else(|e| format!("!{}", hex(e.what())));
+                for d in RULE_DIAMETERS {
+                    emit(vec![
+                        "fn".into(),
+                        "multi_nozzle_double".into(),
+                        hex(model),
+                        dbl(d),
+                        "=>".into(),
+                        d1(multi_nozzle_retraction_length(&c, d, 0, 9.5)),
+                        d1(multi_nozzle_retraction_length(&c, d, 1, 9.5)),
+                        d1(multi_nozzle_ironing_inset(&c, d, 9.5)),
+                        d1(multi_nozzle_top_shell_thickness(&c, d, 9.5)),
+                        d1(multi_nozzle_bottom_shell_thickness(&c, d, 9.5)),
+                        d1(multi_nozzle_support_top_z_distance(&c, d, 9.5)),
+                        d1(multi_nozzle_support_bottom_z_distance(&c, d, 9.5)),
+                        d1(multi_nozzle_prime_tower_line_width(&c, d, 9.5)),
+                        d1(multi_nozzle_prime_tower_ramming_line_width(&c, d, 9.5)),
+                        d1(multi_nozzle_prime_tower_feedrate_factor(&c, d, 9.5)),
+                    ]);
+                    emit(vec![
+                        "fn".into(),
+                        "multi_nozzle_int".into(),
+                        hex(model),
+                        dbl(d),
+                        "=>".into(),
+                        n1(multi_nozzle_wall_loops(&c, d, 99)),
+                        n1(multi_nozzle_top_shell_layers(&c, d, 99)),
+                        n1(multi_nozzle_bottom_shell_layers(&c, d, 99)),
+                        n1(multi_nozzle_top_color_penetration_layers(&c, d, 99)),
+                        n1(multi_nozzle_bottom_color_penetration_layers(&c, d, 99)),
+                    ]);
+                }
+            }
+        } else {
+            let c = libslic3r::print_config::config_def::DynamicPrintConfig::new();
+            for d in RULE_DIAMETERS {
             emit(vec![
-                "fn".into(),
-                "multi_nozzle_double".into(),
-                dbl(d),
-                "=>".into(),
-                dbl(multi_nozzle_retraction_length(&rules_config, d, 0, 9.5).unwrap()),
-                dbl(multi_nozzle_ironing_inset(&rules_config, d, 9.5).unwrap()),
-                dbl(multi_nozzle_top_shell_thickness(&rules_config, d, 9.5).unwrap()),
-                dbl(multi_nozzle_bottom_shell_thickness(&rules_config, d, 9.5).unwrap()),
-                dbl(multi_nozzle_support_z_distance(d, 9.5)),
-                dbl(multi_nozzle_prime_tower_line_width(&rules_config, d, 9.5).unwrap()),
-                dbl(multi_nozzle_prime_tower_ramming_line_width(&rules_config, d, 9.5).unwrap()),
-                dbl(multi_nozzle_prime_tower_feedrate_factor(&rules_config, d, 9.5).unwrap()),
-            ]);
-            emit(vec![
-                "fn".into(),
-                "multi_nozzle_int".into(),
-                dbl(d),
-                "=>".into(),
-                multi_nozzle_wall_loops(&rules_config, d, 99).unwrap().to_string(),
-                multi_nozzle_top_shell_layers(&rules_config, d, 99).unwrap().to_string(),
-                multi_nozzle_bottom_shell_layers(&rules_config, d, 99).unwrap().to_string(),
-                multi_nozzle_top_color_penetration_layers(&rules_config, d, 99).unwrap().to_string(),
-                multi_nozzle_bottom_color_penetration_layers(&rules_config, d, 99).unwrap().to_string(),
-            ]);
+                    "fn".into(),
+                    "multi_nozzle_double".into(),
+                    dbl(d),
+                    "=>".into(),
+                    dbl(multi_nozzle_retraction_length(&c, d, 0, 9.5).unwrap()),
+                    dbl(multi_nozzle_ironing_inset(&c, d, 9.5).unwrap()),
+                    dbl(multi_nozzle_top_shell_thickness(&c, d, 9.5).unwrap()),
+                    dbl(multi_nozzle_bottom_shell_thickness(&c, d, 9.5).unwrap()),
+                    dbl(multi_nozzle_support_z_distance(d, 9.5)),
+                    dbl(multi_nozzle_prime_tower_line_width(&c, d, 9.5).unwrap()),
+                    dbl(multi_nozzle_prime_tower_ramming_line_width(&c, d, 9.5).unwrap()),
+                    dbl(multi_nozzle_prime_tower_feedrate_factor(&c, d, 9.5).unwrap()),
+                ]);
+                emit(vec![
+                    "fn".into(),
+                    "multi_nozzle_int".into(),
+                    dbl(d),
+                    "=>".into(),
+                    multi_nozzle_wall_loops(&c, d, 99).unwrap().to_string(),
+                    multi_nozzle_top_shell_layers(&c, d, 99).unwrap().to_string(),
+                    multi_nozzle_bottom_shell_layers(&c, d, 99).unwrap().to_string(),
+                    multi_nozzle_top_color_penetration_layers(&c, d, 99).unwrap().to_string(),
+                    multi_nozzle_bottom_color_penetration_layers(&c, d, 99).unwrap().to_string(),
+                ]);
+            }
         }
         for k in [
             "retraction_length", "min_layer_height", "max_layer_height", "ironing_inset", "wall_loops", "top_shell_layers",
@@ -722,12 +764,31 @@ mod functions {
                     let src_v: Vec<String> = c.opt::<ConfigOptionStrings>("print_extruder_variant").unwrap().values.clone();
                     let dst_v: Vec<String> = dst.opt::<ConfigOptionStrings>("print_extruder_variant").unwrap().values.clone();
                     let mut l = vec!["fn".to_string(), "update_values_from_multi_to_multi_2".into(), a.to_string(), b2.to_string(), "=>".into()];
-                    match c.update_values_from_multi_to_multi_2(&src_v, &dst_v, &dst, &ks) {
+                    match c.update_values_from_multi_to_multi_2(&src_v, &dst_v, &dst, &ks, &[]) {
                         Ok(r) => l.push(r.to_string()),
                         Err(e) => l.push(format!("!{}", hex(e.what()))),
                     }
                     push_config(&mut l, &c);
                     got.push(l.join(" "));
+                    if pin_vectors::pin_7aff212() {
+                        let ids = |c: DynamicPrintConfig| c.opt::<ConfigOptionInts>("print_extruder_id").map(|o| o.values.clone()).unwrap_or_default();
+                        let (src_id, dst_id) = (ids(make_config(&ps[a])), ids(make_config(&ps[b2])));
+                        got.push(format!("fn update_values_from_multiple_extruder_ids {a} => {}", b(has_multiple_extruder_ids(&src_id))));
+                        for matched in [false, true] {
+                            for preferred in 1..=2 {
+                                let index = compute_variant_index_by_name(&src_v, &src_id, &dst_v, &dst_id, matched, preferred);
+                                let mut d = make_config(&ps[a]);
+                                let mut m = vec![format!(
+                                    "fn update_values_from_variant_index {a} {b2} {} {preferred} => {}",
+                                    b(matched),
+                                    ints_str(&index)
+                                )];
+                                m.push(d.update_values_from_multi_to_multi_2(&src_v, &dst_v, &dst, &ks, &index).unwrap().to_string());
+                                push_config(&mut m, &d);
+                                got.push(m.join(" "));
+                            }
+                        }
+                    }
                 }
                 for v in 0..new_variants.len() {
                     let mut c = make_config(&ps[a]);
@@ -749,7 +810,7 @@ mod functions {
                 }
             }
         }
-        assert_eq!(expected.len(), 96);
+        assert_eq!(expected.len(), pin_vectors::pin_value(176, 96));
         compare("update_values", &expected, &got);
     }
 
@@ -922,16 +983,29 @@ mod functions {
             ("retraction_distances_when_cut", "FloatsNullable", "18,18", "18,18", "10,nil"),
             ("retraction_distances_when_cut", "FloatsNullable", "18,18", "20,18", "nil,nil"),
         ];
-        for longret in ["0", "2"] {
-            for multi in ["0", "1"] {
-                let nfc = make_config(&sc(&[
+        // The machine and the variant of the second filament row, as gen.cpp.
+        let mut machines = vec![("", "Direct Drive High Flow")];
+        if pin_vectors::pin_7aff212() {
+            machines.extend([("Bambu Lab H2D", "Direct Drive High Flow"), ("Bambu Lab H2D", "Bowden Standard"), ("Bambu Lab H2D", "Nozzle")]);
+            libslic3r::utils::set_resources_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../references/BambuStudio/resources"));
+        }
+        for (machine, longret, multi) in
+            machines.iter().flat_map(|m| ["0", "2"].into_iter().flat_map(move |l| ["0", "1"].into_iter().map(move |n| (m, l, n))))
+        {
+            {
+                let variants = format!("\"Direct Drive Standard\";\"{}\"", machine.1);
+                let mut scenario = sc(&[
                     ("enable_long_retraction_when_cut", longret),
                     ("multi_nozzle_diameter_mode", multi),
                     ("filament_self_index", "1,2"),
                     ("filament_diameter_map", "\"0.2\";\"0.6\""),
-                    ("filament_extruder_variant", "\"Direct Drive Standard\";\"Direct Drive High Flow\""),
+                    ("filament_extruder_variant", &variants),
                     ("printer_extruder_variant", "\"Direct Drive Standard\";\"Direct Drive High Flow\""),
-                ]));
+                ]);
+                if !machine.0.is_empty() {
+                    scenario.extend(sc(&[("printer_model", machine.0)]));
+                }
+                let nfc = make_config(&scenario);
                 for (ci, oc) in cases.iter().enumerate() {
                     let mk = || -> Box<dyn ConfigOption> {
                         if oc.1 == "FloatsNullable" {
@@ -959,7 +1033,7 @@ mod functions {
                 }
             }
         }
-        assert_eq!(expected.len(), 266);
+        assert_eq!(expected.len(), pin_vectors::pin_value(374, 266));
         compare("overrides", &expected, &got);
     }
 

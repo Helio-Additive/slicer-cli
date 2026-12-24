@@ -1,2 +1,2 @@
-S BambuStudio 02.09.01.70
-G BambuStudio G-code Viewer 02.09.01.70
+S BambuStudio 02.09.02.65
+G BambuStudio G-code Viewer 02.09.02.65

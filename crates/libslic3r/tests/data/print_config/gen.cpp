@@ -10,12 +10,14 @@
 //   c++ <the build's defines and include directories> -std=c++17 -O3 -DNDEBUG \
 //       -include $REPO/libslic3r/bambustudio/cgal_54_compat.hpp -c $DATA/gen.cpp -o gen.o
 //   c++ gen.o $BUILD/libslic3r_core.a <the libraries libslic3r_core links> -o gen
-//   ./gen <output directory>
+//   ./gen <output directory> $REPO/references/BambuStudio/resources
 //   cd <output directory> && for f in *.txt; do gzip -9 -n -c $f > $DATA/$f.gz; done
 //
 // It writes print_config_def.txt (the definitions), enums.txt (the static key maps) and
 // functions.txt (handle_legacy, the free functions, DynamicPrintConfig and the defaults of the static
-// configuration classes). The vectors in this directory were made on macOS arm64 with Apple clang and
+// configuration classes). The files named *_pin_56a57d0.txt.gz are those of the pin before 7aff212, made by this file
+// compiled with -DPIN_56A57D0 against the engine of that pin (the multi-diameter values came from tables in the code
+// then, and from resources/info/multi_nozzle_rules.json of the second argument since). The vectors in this directory were made on macOS arm64 with Apple clang and
 // libc++. The run is deterministic.
 //
 // Line format: tokens separated by one space. A text token is the hexadecimal of its bytes ("-"
@@ -50,6 +52,7 @@
 //                            of each option (an enum vector without keys map: its values)
 
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Utils.hpp"
 #include "libslic3r/libslic3r.h"
 
 #include <cstdio>
@@ -474,6 +477,8 @@ static std::string nvts(const std::vector<NozzleVolumeType> &v)
     return s;
 }
 
+static std::string ints_str(const std::vector<int> &v);
+
 static void gen_functions()
 {
     // Pure functions.
@@ -486,6 +491,7 @@ static void gen_functions()
                     emit({"fn", "has_authoritative_per_slot_nozzle_diameters", num(h), num(c), num(d), "=>",
                           num(has_authoritative_per_slot_nozzle_diameters(h != 0, counts[c], diams[d]))});
     }
+#ifdef PIN_56A57D0
     for (double d : {0.2, 0.4, 0.6, 0.8, 0.2005, 0.199, 0.401, 0.3, 1.0, 0.0, 0.4009, 0.39901, 0.8010, -0.2}) {
         emit({"fn", "multi_nozzle_double", dbl(d), "=>", dbl(multi_nozzle_retraction_length(d, 9.5)), dbl(multi_nozzle_ironing_inset(d, 9.5)),
               dbl(multi_nozzle_top_shell_thickness(d, 9.5)), dbl(multi_nozzle_bottom_shell_thickness(d, 9.5)),
@@ -495,6 +501,32 @@ static void gen_functions()
               num(multi_nozzle_bottom_shell_layers(d, 99)), num(multi_nozzle_top_color_penetration_layers(d, 99)),
               num(multi_nozzle_bottom_color_penetration_layers(d, 99))});
     }
+#else
+    for (const char *model : {"Bambu Lab H3C", "Bambu Lab P3C", "Bambu Lab H2D", "Bambu Lab H2D Pro", "Bambu Lab X1 Carbon", ""}) {
+        DynamicPrintConfig c;
+        c.set_key_value("printer_model", new ConfigOptionString(model));
+        emit({"fn", "supports_multi_nozzle_diameter_mode", hex(model), "=>", num(supports_multi_nozzle_diameter_mode(c))});
+        // A value, or "!" and the text of what() of the exception.
+        auto d1 = [](auto f) { try { return dbl(f()); } catch (const std::exception &e) { return "!" + hex(e.what()); } };
+        auto n1 = [](auto f) { try { return num(f()); } catch (const std::exception &e) { return "!" + hex(e.what()); } };
+        for (double d : {0.2, 0.4, 0.6, 0.8, 0.2005, 0.199, 0.401, 0.3, 1.0, 0.0, 0.4009, 0.39901, 0.8010, -0.2}) {
+            emit({"fn", "multi_nozzle_double", hex(model), dbl(d), "=>",
+                  d1([&] { return multi_nozzle_retraction_length(c, d, etDirectDrive, 9.5); }),
+                  d1([&] { return multi_nozzle_retraction_length(c, d, etBowden, 9.5); }),
+                  d1([&] { return multi_nozzle_ironing_inset(c, d, 9.5); }), d1([&] { return multi_nozzle_top_shell_thickness(c, d, 9.5); }),
+                  d1([&] { return multi_nozzle_bottom_shell_thickness(c, d, 9.5); }),
+                  d1([&] { return multi_nozzle_support_top_z_distance(c, d, 9.5); }),
+                  d1([&] { return multi_nozzle_support_bottom_z_distance(c, d, 9.5); }),
+                  d1([&] { return multi_nozzle_prime_tower_line_width(c, d, 9.5); }),
+                  d1([&] { return multi_nozzle_prime_tower_ramming_line_width(c, d, 9.5); }),
+                  d1([&] { return multi_nozzle_prime_tower_feedrate_factor(c, d, 9.5); })});
+            emit({"fn", "multi_nozzle_int", hex(model), dbl(d), "=>", n1([&] { return multi_nozzle_wall_loops(c, d, 99); }),
+                  n1([&] { return multi_nozzle_top_shell_layers(c, d, 99); }), n1([&] { return multi_nozzle_bottom_shell_layers(c, d, 99); }),
+                  n1([&] { return multi_nozzle_top_color_penetration_layers(c, d, 99); }),
+                  n1([&] { return multi_nozzle_bottom_color_penetration_layers(c, d, 99); })});
+        }
+    }
+#endif
     for (const char *k : {"retraction_length", "min_layer_height", "max_layer_height", "ironing_inset", "wall_loops", "top_shell_layers",
                           "bottom_shell_layers", "top_shell_thickness", "bottom_shell_thickness", "top_color_penetration_layers",
                           "bottom_color_penetration_layers", "support_top_z_distance", "support_bottom_z_distance",
@@ -858,6 +890,23 @@ static void gen_update_values()
                 }
                 push_config(l, c);
                 emit(l);
+#ifndef PIN_56A57D0
+                // 7aff212: the source variant of each destination variant by name (and extruder), handed over as variant_index.
+                std::vector<int>   src_id, dst_id;
+                DynamicPrintConfig ids_a = make_config(ps[a]), ids_b = make_config(ps[b]);
+                if (ids_a.has("print_extruder_id")) src_id = ids_a.option<ConfigOptionInts>("print_extruder_id")->values;
+                if (ids_b.has("print_extruder_id")) dst_id = ids_b.option<ConfigOptionInts>("print_extruder_id")->values;
+                emit({"fn", "update_values_from_multiple_extruder_ids", num(a), "=>", num(has_multiple_extruder_ids(src_id))});
+                for (int match = 0; match < 2; ++match)
+                    for (int preferred = 1; preferred <= 2; ++preferred) {
+                        const std::vector<int> index = compute_variant_index_by_name(src_v, src_id, dst_v, dst_id, match != 0, preferred);
+                        DynamicPrintConfig     d     = make_config(ps[a]);
+                        Toks m{"fn", "update_values_from_variant_index", num(a), num(b), num(match), num(preferred), "=>", ints_str(index)};
+                        m.push_back(num(d.update_values_from_multi_to_multi_2(src_v, dst_v, dst, ks, index)));
+                        push_config(m, d);
+                        emit(m);
+                    }
+#endif
             }
             for (size_t v = 0; v < new_variants.size(); ++v) {
                 DynamicPrintConfig       c   = make_config(ps[a]);
@@ -1006,12 +1055,22 @@ static void gen_overrides()
         {"retraction_distances_when_cut", "FloatsNullable", "18,18", "18,18", "10,nil"},
         {"retraction_distances_when_cut", "FloatsNullable", "18,18", "20,18", "nil,nil"},
     };
+    // The machine and the variant of the second filament row: at 7aff212 the multi-diameter retraction length depends on
+    // both. The first pair is the configuration without a printer model.
+    const std::vector<std::pair<std::string, std::string>> machines = {
+        {"", "Direct Drive High Flow"},
+#ifndef PIN_56A57D0
+        {"Bambu Lab H2D", "Direct Drive High Flow"}, {"Bambu Lab H2D", "Bowden Standard"}, {"Bambu Lab H2D", "Nozzle"},
+#endif
+    };
+    for (const auto &machine : machines)
     for (const char *longret : {"0", "2"})
         for (const char *multi : {"0", "1"}) {
-            const Scenario sc = {{"enable_long_retraction_when_cut", longret}, {"multi_nozzle_diameter_mode", multi},
+            Scenario sc = {{"enable_long_retraction_when_cut", longret}, {"multi_nozzle_diameter_mode", multi},
                                  {"filament_self_index", "1,2"}, {"filament_diameter_map", "\"0.2\";\"0.6\""},
-                                 {"filament_extruder_variant", "\"Direct Drive Standard\";\"Direct Drive High Flow\""},
+                                 {"filament_extruder_variant", "\"Direct Drive Standard\";\"" + machine.second + "\""},
                                  {"printer_extruder_variant", "\"Direct Drive Standard\";\"Direct Drive High Flow\""}};
+            if (!machine.first.empty()) sc.push_back({"printer_model", machine.first});
             const DynamicPrintConfig nfc = make_config(sc);
             for (size_t ci = 0; ci < cases.size(); ++ci) {
                 const OverrideCase &oc = cases[ci];
@@ -1251,6 +1310,7 @@ int main(int argc, char **argv)
         return 1;
     }
     std::string dir = argv[1];
+    if (argc > 2) set_resources_dir(argv[2]);
     open_out(dir, "enums.txt");
     gen_enums();
     open_out(dir, "print_config_def.txt");

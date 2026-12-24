@@ -942,11 +942,14 @@ pub fn try_parse_mixed_components_strict(str_: &str, components: &mut Vec<u32>, 
         *err = format!("at least 2 components required (got {})", components.len());
         return false;
     }
-    let mut seen: BTreeSet<u32> = BTreeSet::new();
-    for &c in components.iter() {
-        if !seen.insert(c) {
-            *err = format!("duplicate component index {}", c);
-            return false;
+    // FilamentMixer.cpp 631-638 (7aff212): a filament may be mixed with itself; the pin before refused it (631-637).
+    if !crate::pin_7aff212!("FILAMENT_MIXER") {
+        let mut seen: BTreeSet<u32> = BTreeSet::new();
+        for &c in components.iter() {
+            if !seen.insert(c) {
+                *err = format!("duplicate component index {}", c);
+                return false;
+            }
         }
     }
     true

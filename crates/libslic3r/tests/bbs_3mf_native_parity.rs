@@ -14,6 +14,8 @@
 //! compares the load of one more file (a project that is not part of the repository); without
 //! them that test does nothing.
 
+mod pin_vectors;
+
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::Arc;
@@ -740,9 +742,7 @@ fn bbs_3mf_load_and_store_match_the_pin() {
     store_scenario(&mut out, "store_zip64", &dir, SaveStrategy::Zip64);
     store_scenario(&mut out, "store_split", &dir, SaveStrategy::SplitModel | SaveStrategy::Zip64);
 
-    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/bbs_3mf");
-    let vectors = if data.join("vectors.txt.gz").exists() { data.join("vectors.txt.gz") } else { data.join("vectors.txt") };
-    let expected = read_vectors(&vectors);
+    let expected = read_vectors(&pin_vectors::pin_vectors("bbs_3mf/vectors.txt"));
     let (diffs, kinds) = compare(&expected, &out);
     eprintln!("compared lines per kind: {:?}", kinds);
     assert_eq!(diffs, 0, "{} of {} lines differ from the pin", diffs, expected.len());

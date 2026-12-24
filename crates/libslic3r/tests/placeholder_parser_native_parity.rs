@@ -13,18 +13,15 @@
 //! same `what()`; the PlaceholderParser methods (`set`, `apply_config`, `config_diff`, ...) have to
 //! leave the same configuration.
 
+mod pin_vectors;
+
 use libslic3r::config::*;
 use libslic3r::placeholder_parser::*;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use std::collections::BTreeMap;
-use std::io::Read;
 
 fn read_vectors() -> String {
-    let path = format!("{}/tests/data/placeholder_parser/placeholder_parser.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors("placeholder_parser/placeholder_parser.txt.gz")
 }
 
 fn hex(s: &[u8]) -> String {
