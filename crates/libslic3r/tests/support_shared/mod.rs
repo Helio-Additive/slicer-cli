@@ -3,6 +3,9 @@
 //! tests/print_native_parity.rs and tests/tree_support_native_parity.rs assemble it.
 #![allow(dead_code)]
 
+#[path = "../pin_vectors/mod.rs"]
+pub mod pin_vectors;
+
 use libslic3r::config::{ConfigBase, ConfigOptionInts, ConfigOptionResolver, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
 use libslic3r::geometry::{ExPolygon, ExPolygons, Point, Polygon};
 use libslic3r::model::*;
@@ -171,14 +174,9 @@ impl<'a> Tok<'a> {
 impl Run {
     /// The vectors of `data/<unit>/vectors.txt` (or `vectors.txt.gz`).
     pub fn load(unit: &str) -> Run {
-        use std::io::Read;
-        let dir = format!("{}/tests/data/{}", env!("CARGO_MANIFEST_DIR"), unit);
-        let mut text = String::new();
-        if let Ok(f) = std::fs::File::open(format!("{dir}/vectors.txt.gz")) {
-            flate2::read::GzDecoder::new(f).read_to_string(&mut text).expect("vectors.txt.gz");
-        } else {
-            text = std::fs::read_to_string(format!("{dir}/vectors.txt")).expect("vectors.txt");
-        }
+        pin_vectors::use_pin_resources();
+        let packed = format!("{unit}/vectors.txt.gz");
+        let text = pin_vectors::read_pin_vectors(&if pin_vectors::pin_vectors(&packed).exists() { packed } else { format!("{unit}/vectors.txt") });
         Run { expected: text.lines().map(|l| l.to_string()).collect(), pos: 0, lines: Vec::new(), surplus: 0 }
     }
     /// Every line produced against the vectors: the number of lines that differ, the first few printed.

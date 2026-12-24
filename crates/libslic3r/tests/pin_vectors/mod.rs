@@ -15,6 +15,14 @@ pub fn pin_7aff212() -> bool {
     libslic3r::faithful_gate("PIN_7AFF212_VERSION")
 }
 
+/// The resources of the pin `7aff212`, which reads the rule sets of the multi-diameter mode from them
+/// (`info/multi_nozzle_rules.json`); the generators are given the same folder in RESOURCES_DIR.
+pub fn use_pin_resources() {
+    if pin_7aff212() {
+        libslic3r::utils::set_resources_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../references/BambuStudio/resources"));
+    }
+}
+
 /// `new` from the C++ of `7aff212`, `old` from the C++ of `56a57d0`.
 pub fn pin_value<T>(new: T, old: T) -> T {
     if pin_7aff212() {

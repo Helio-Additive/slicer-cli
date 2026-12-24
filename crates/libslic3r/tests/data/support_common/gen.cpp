@@ -118,6 +118,14 @@ void fill_expolygons_with_sheath_generate_paths(ExtrusionEntitiesPtr &, const Po
 
 using namespace Slic3r;
 
+// The multi-diameter mode asks the rule sets of the printer model from 7aff212 on (resources/info/multi_nozzle_rules.json, read
+// from the folder RESOURCES_DIR names); a model without one is refused.
+#ifdef PIN_56A57D0
+#define MULTI_DIAMETER_PRINTER
+#else
+#define MULTI_DIAMETER_PRINTER {"printer_model", "Bambu Lab H3C"},
+#endif
+
 static FILE *g_out = nullptr;
 
 static std::string hD(double v)
@@ -939,7 +947,7 @@ static std::vector<MergeScen> merge_scenarios()
     // One extruder with a rack of two nozzles, 0.4 and 0.8; the second filament prints with the 0.8 one. (The
     // diameters of the three filaments are given: the number of filaments Print::apply clamps the support
     // filaments to is the size of `filament_diameter`.)
-    const Cfg multi = {{"enable_support", "1"}, {"support_type", "normal(auto)"}, {"multi_nozzle_diameter_mode", "1"}, {"extruder_nozzle_count", "2"}, {"extruder_nozzle_diameter", "0.4,0.8"},
+    const Cfg multi = {{"enable_support", "1"}, {"support_type", "normal(auto)"}, MULTI_DIAMETER_PRINTER {"multi_nozzle_diameter_mode", "1"}, {"extruder_nozzle_count", "2"}, {"extruder_nozzle_diameter", "0.4,0.8"},
                        {"filament_diameter", "1.75,1.75,1.75"}, {"filament_diameter_map", "0.4;0.8;0.4"}};
     auto      with  = [&multi](Cfg more) {
         Cfg c = multi;
@@ -1143,6 +1151,7 @@ static void run_merge(int m, const MergeScen &sc)
 
 int main(int argc, char **argv)
 {
+    if (const char *dir = std::getenv("RESOURCES_DIR")) set_resources_dir(dir);
     g_out = std::fopen(argc > 1 ? argv[1] : "vectors.txt", "w");
     tbb::global_control gc(tbb::global_control::max_allowed_parallelism, 1);
     run_helpers();

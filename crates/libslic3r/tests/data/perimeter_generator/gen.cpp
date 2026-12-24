@@ -58,6 +58,14 @@
 
 using namespace Slic3r;
 
+// The multi-diameter mode asks the rule sets of the printer model from 7aff212 on (resources/info/multi_nozzle_rules.json, read
+// from the folder RESOURCES_DIR names); a model without one is refused.
+#ifdef PIN_56A57D0
+#define MULTI_DIAMETER_PRINTER
+#else
+#define MULTI_DIAMETER_PRINTER {"printer_model", "Bambu Lab H3C"},
+#endif
+
 static FILE *g_out = nullptr;
 
 static std::string hD(double v)
@@ -328,12 +336,12 @@ static const std::vector<CfgCase> &cfg_cases()
     static const std::vector<CfgCase> cases = {
         {false, {}},
         {false, {{"wall_filament", "2"}, {"nozzle_diameter", "0.4,0.6"}, {"wall_loops", "3"}}},
-        {true, {{"wall_filament", "2"}, {"nozzle_diameter", "0.4,0.6"}, {"wall_loops", "3"}}},
-        {true, {{"wall_filament", "1"}, {"nozzle_diameter", "0.2"}, {"wall_loops", "3"}}},
-        {true, {{"wall_filament", "3"}, {"nozzle_diameter", "0.2,0.4,0.8"}, {"filament_diameter_map", "0.4;0.2;0.5"}, {"wall_loops", "6"}}},
-        {true, {{"wall_filament", "2"}, {"nozzle_diameter", "0.2,0.4,0.8"}, {"filament_diameter_map", "0.4;0.8;0.2"}, {"wall_loops", "7"}}},
+        {true, {MULTI_DIAMETER_PRINTER {"wall_filament", "2"}, {"nozzle_diameter", "0.4,0.6"}, {"wall_loops", "3"}}},
+        {true, {MULTI_DIAMETER_PRINTER {"wall_filament", "1"}, {"nozzle_diameter", "0.2"}, {"wall_loops", "3"}}},
+        {true, {MULTI_DIAMETER_PRINTER {"wall_filament", "3"}, {"nozzle_diameter", "0.2,0.4,0.8"}, {"filament_diameter_map", "0.4;0.2;0.5"}, {"wall_loops", "6"}}},
+        {true, {MULTI_DIAMETER_PRINTER {"wall_filament", "2"}, {"nozzle_diameter", "0.2,0.4,0.8"}, {"filament_diameter_map", "0.4;0.8;0.2"}, {"wall_loops", "7"}}},
         {false, {{"wall_filament", "2"}, {"nozzle_diameter", "0.4,0.6"}, {"filament_diameter_map", "0.2;;0.8"}}},
-        {true, {{"wall_filament", "0"}, {"nozzle_diameter", "0.6,0.4"}, {"wall_loops", "1"}}},
+        {true, {MULTI_DIAMETER_PRINTER {"wall_filament", "0"}, {"nozzle_diameter", "0.6,0.4"}, {"wall_loops", "1"}}},
         {false, {{"enable_overhang_speed", "0"}}},
         {false,
          {{"wall_filament", "2"}, {"filament_volume_map", "0,1"}, {"printer_extruder_id", "1,1"}, {"printer_extruder_variant", two_variants}, {"enable_overhang_speed", "1,0"}}},
@@ -1540,6 +1548,7 @@ static void run_layer_groups()
 
 int main(int argc, char **argv)
 {
+    if (const char *dir = std::getenv("RESOURCES_DIR")) set_resources_dir(dir);
     if (argc < 2) {
         std::fprintf(stderr, "usage: gen <vectors.txt> [<process_vectors.txt> [full]]\n");
         return 1;

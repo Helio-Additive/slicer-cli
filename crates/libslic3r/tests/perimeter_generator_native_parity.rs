@@ -313,6 +313,7 @@ fn perimeter_regions_s(regions: &[PrintRegionPtr], prs: &[PerimeterRegion]) -> S
 }
 
 fn read_vectors() -> Vec<String> {
+    pin_vectors::use_pin_resources();
     if let Ok(path) = std::env::var("PERIMETER_GENERATOR_PARITY_VECTORS") {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         return text.lines().map(|l| l.to_string()).collect();
@@ -670,6 +671,7 @@ fn pnodes_s(nodes: &[LoopNode]) -> String {
 }
 
 fn read_process_vectors() -> Vec<String> {
+    pin_vectors::use_pin_resources();
     if let Ok(path) = std::env::var("PERIMETER_GENERATOR_PROCESS_VECTORS") {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         return text.lines().map(|l| l.to_string()).collect();
