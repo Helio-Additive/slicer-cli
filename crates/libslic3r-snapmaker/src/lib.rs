@@ -32,13 +32,23 @@ pub const PIN_E8F1AA0_GATES: &[&str] = &[
     // GCode.cpp 8357-8374: overhang_threshold_participating_cooling. GCode/CoolingBuffer.cpp: cooling_slowdown_logic,
     // cooling_perimeter_transition_distance and when a fan speed is written.
     "PIN_E8F1AA0_COOLING",
+    // Fill.cpp 1206-1215, FillBase.cpp 425-429: the lines of a solid layer below a top surface go in the top surface's order;
+    // FillHoneycomb.cpp 34-38: no infill for a honeycomb without a distance between its lines.
     "PIN_E8F1AA0_FILL",
+    // PerimeterGenerator.cpp 575, 1076, 2124: external_infill_margin instead of fixed widths.
     "PIN_E8F1AA0_INFILL_MARGIN",
+    // PrintObject.cpp 2983-2987: a bridge over sparse infill stays inside its own region on a layer of several regions.
     "PIN_E8F1AA0_BRIDGE_REGION",
+    // PrintObjectSlice.cpp 430-484: enable_overlap_area_carving, which part keeps the area two parts share.
     "PIN_E8F1AA0_SLICES_TO_REGIONS",
+    // TreeSupport.cpp 1817-1825: a base pattern spacing of 0 takes the flow's spacing on every layer.
     "PIN_E8F1AA0_SUPPORT",
+    // The presets and tables of Snapmaker's printers come from the submodule Profiles, apart from the program's resources.
     "PIN_E8F1AA0_RESOURCES",
+    // PrintObjectSlice.cpp: the heights of the passes of a mixed layer, and the rows that carry the dominant filament.
     "PIN_E8F1AA0_LOCAL_Z",
+    // PrintObjectSlice.cpp 4381-4395: paint of the same mix keeps its virtual filament. MultiMaterialSegmentation.cpp
+    // 1439-1448: the projected top and bottom areas are joined in the order of the layers they come from.
     "PIN_E8F1AA0_MM_SEGMENTATION",
 ];
 
