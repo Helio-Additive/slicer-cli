@@ -10,13 +10,18 @@ index f6eb6a61e..986258e91 100644
  #include <cstdio>
  #include "Exception.hpp"
  #include "LifecycleEvents.hpp"
-@@ -5628,7 +5629,9 @@ void GCode::_print_first_layer_extruder_temperatures(GCodeOutputStream &file, Pr
+@@ -5628,7 +5629,14 @@ void GCode::_print_first_layer_extruder_temperatures(GCodeOutputStream &file, Pr
          m_writer.set_temperature(temp, wait, first_printing_extruder_id);
      } else {
          // Custom G-code does not set the extruder temperature. Do it now.
 -        if (print.config().single_extruder_multi_material.value) {
-+        if (print.config().single_extruder_multi_material.value && PelletGCode::has_zones(print.config())) {
-+            file.write(PelletGCode::zone_temperatures(print.config(), first_printing_extruder_id, -1, true, wait));
++        if (PelletGCode::has_zones(print.config())) {
++            // The same extruders as below, every zone of each.
++            const bool one_filament = print.config().single_extruder_multi_material.value;
++            const bool one_tool     = ! m_writer.multiple_extruders || one_filament;
++            for (unsigned int tool_id : print.extruders())
++                if (! one_filament || tool_id == first_printing_extruder_id)
++                    file.write(PelletGCode::zone_temperatures(print.config(), tool_id, one_tool ? -1 : int(tool_id), true, wait));
 +        } else if (print.config().single_extruder_multi_material.value) {
              // Set temperature of the first printing extruder only.
              int temp = print.config().nozzle_temperature_initial_layer.get_at(get_filament_config_index((int)first_printing_extruder_id));

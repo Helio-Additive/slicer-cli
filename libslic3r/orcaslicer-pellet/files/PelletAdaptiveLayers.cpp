@@ -88,6 +88,9 @@ std::vector<double> pellet_layer_height_profile_from_overhang(
     as.prepare(object);
 
     std::vector<double> layer_height_profile;
+    // The heights that a height range of the object states, by the index of their z in the profile. Not in
+    // GingerSlicer, whose filter and smoothing below change them.
+    std::vector<size_t> stated;
     layer_height_profile.push_back(0.0);
     layer_height_profile.push_back(slicing_params.first_object_layer_height);
 
@@ -120,8 +123,10 @@ std::vector<double> pellet_layer_height_profile_from_overhang(
         // Respect manual layer config ranges (user overrides)
         for (auto const& [range, options] : object.layer_config_ranges) {
             if (print_z >= range.first && print_z <= range.second) {
-                if (options.has("layer_height"))
+                if (options.has("layer_height")) {
                     height = static_cast<float>(options.opt_float("layer_height"));
+                    stated.push_back(layer_height_profile.size());
+                }
                 break;
             }
         }
@@ -131,6 +136,8 @@ std::vector<double> pellet_layer_height_profile_from_overhang(
         print_z += height;
     }
 
+    const auto is_stated = [&stated](size_t z_index) { return std::binary_search(stated.begin(), stated.end(), z_index); };
+
     // Median filter (window 5) to remove tessellation noise from the raw profile.
     // On coarsely tessellated meshes, the set of active faces changes at triangle
     // z_span boundaries, causing isolated layer height jumps. The median filter
@@ -139,6 +146,8 @@ std::vector<double> pellet_layer_height_profile_from_overhang(
         std::vector<double> filtered = layer_height_profile;
         // Profile format: [z0, h0, z1, h1, ...] — heights at odd indices
         for (size_t i = 5; i < layer_height_profile.size() - 4; i += 2) {
+            if (is_stated(i - 1))
+                continue;
             double vals[5] = {
                 layer_height_profile[i - 4],
                 layer_height_profile[i - 2],
@@ -173,7 +182,7 @@ std::vector<double> pellet_layer_height_profile_from_overhang(
         for (size_t i = 2; i < layer_height_profile.size(); i += 2) {
             double prev_h = layer_height_profile[i - 1];
             double curr_h = layer_height_profile[i + 1];
-            if (curr_h > prev_h + smooth_step)
+            if (curr_h > prev_h + smooth_step && ! is_stated(i))
                 layer_height_profile[i + 1] = prev_h + smooth_step;
         }
         
@@ -181,7 +190,7 @@ std::vector<double> pellet_layer_height_profile_from_overhang(
         for (size_t i = layer_height_profile.size() - 2; i >= 4; i -= 2) {
             double curr_h = layer_height_profile[i - 1];
             double next_h = layer_height_profile[i + 1];
-            if (curr_h > next_h + smooth_step)
+            if (curr_h > next_h + smooth_step && ! is_stated(i - 2))
                 layer_height_profile[i - 1] = next_h + smooth_step;
         }
     }

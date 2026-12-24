@@ -76,6 +76,9 @@ slice zones "${PELLET[@]}" "${ZONES[@]}" "${SCREW[@]}" --machine-start-gcode='HE
 check "the start G-code can use the zones" "$(grep -E '^HEAT' zones.gcode)" "HEAT A=170 B=200"
 slice zones_marlin "${PELLET[@]}" "${ZONES[@]}" --gcode-flavor=marlin --machine-start-gcode=G28
 check "the first layer sets every zone" "$(zones zones_marlin M104 | grep -oE '^M104 S210 Z3 M104 S200 Z2 M104 S170 Z1')" "M104 S210 Z3 M104 S200 Z2 M104 S170 Z1"
+# The same on a printer with a nozzle per filament.
+slice zones_tools "${PELLET[@]}" "${ZONES[@]}" --single-extruder-multi-material=0 --gcode-flavor=marlin --machine-start-gcode=G28
+check "the first layer sets every zone without multi-material" "$(zones zones_tools M104 | grep -oE '^M104 S210 Z3 M104 S200 Z2 M104 S170 Z1')" "M104 S210 Z3 M104 S200 Z2 M104 S170 Z1"
 check "later layers change only the zones that differ" "$(zones zones M104 | grep -oE 'M104 S205 Z3 M104 S195 Z2$')" "M104 S205 Z3 M104 S195 Z2"
 check "the screw and the feeder get their volume" "$(grep -E '^SET_EXTRUDER_ROTATION' zones.gcode | sort -u | tr '\n' ' ')" \
     "SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=extruder DISTANCE=456 SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=feeder DISTANCE=6000 "
@@ -128,6 +131,22 @@ slice box_adaptive "${THICK[@]}" "${ADAPTIVE[@]:0:1}" --adaptive-layer-surface-s
 check "a leaning wall gets thinner layers" "$([ "$(layers cone_adaptive)" -gt "$(layers cone)" ] && echo yes || echo no)" yes
 # From the thinner first layer the layers grow step by step, back to the height of the process.
 check "a straight wall gets back to its layer height" "$(grep '^;HEIGHT:' box_adaptive.gcode | tail -1)" ";HEIGHT:1.5"
+# A height range of the object states its own height: the adaptive layers keep it.
+python3 - tall.stl <<'PY'
+import struct, sys
+v = [(x, y, z) for x in (0, 60.) for y in (0, 60.) for z in (0, 40.)]
+quads = [(0,1,3,2), (4,6,7,5), (0,4,5,1), (2,3,7,6), (0,2,6,4), (1,5,7,3)]
+t = [f for a, b, c, d in quads for f in ((a, b, c), (a, c, d))]
+open(sys.argv[1], 'wb').write(b'\0' * 80 + struct.pack('<I', len(t)) + b''.join(struct.pack('<12fH', 0, 0, 0, *v[a], *v[b], *v[c], 0) for a, b, c in t))
+PY
+cat > range.json <<'JSON'
+{"plates": [{"plate_name": "p", "need_arrange": true, "objects": [{"path": "tall.stl", "count": 1, "filaments": [1],
+  "height_ranges": [{"min_z": 20, "max_z": 21, "range_params": {"layer_height": "0.8"}}]}]}]}
+JSON
+set +e; "$BIN" --load-assemble-list range.json "${THICK[@]}" "${ADAPTIVE[@]}" --slice 0 --outputdir range_out > range.log 2>&1; RC=$?; set -e
+check "adaptive layers slice with a height range" "$RC" 0
+thinnest() { awk -F: '/^;Z:/ {z = $2} /^;HEIGHT:/ && z > 15 && z < 30 && (!m || $2 < m) {m = $2} END {print (m && m < 1.2) ? "kept" : "lost " m}' "$1"; }
+check "adaptive layers keep the height that a range states" "$(thinnest range_out/plate_1.gcode)" kept
 SINGLE=(--single-path-mode=1 --single-path-wall-ribs=1)
 HOLES=("${PELLET[@]}" --process-preset "1.50mm Standard" --sparse-infill-pattern=grid)
 MODEL=holes.stl slice holes "${HOLES[@]}"
