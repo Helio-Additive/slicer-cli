@@ -271,6 +271,7 @@ impl Print<'_> {
 
         // Let the ToolOrdering class know there will be initial priming extrusions at the start of the print.
         let mut tool_ordering = ToolOrdering::new(self, NO_EXTRUDER, use_wipe_tower2);
+        tool_ordering.refuse_support_without_filament()?;
 
         let mut made = MadeTower::default();
         if tool_ordering.has_wipe_tower() {

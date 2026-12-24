@@ -892,6 +892,20 @@ impl ToolOrdering {
         self.m_tool_order_cache.clear();
     }
 
+    /// Not in the C++: a print whose support has filament `0 - 1` is refused before anything is made for each filament up to
+    /// that number, 4,294,967,295. A layer keeps the order of its filaments when one of its mixed filaments has a pattern for
+    /// each wall. The support that takes any filament (0) is only taken out at the start of the list, so it stays where the
+    /// support comes after the walls (ToolOrdering.cpp `reorder_extruders`). The C++ writes 4 GB past the table
+    /// `is_extruder_used` (GCode.cpp) then, or crashes before, where it reads the purge volumes for the number.
+    pub fn refuse_support_without_filament(&self) -> Result<(), String> {
+        if self.all_extruders().contains(&u32::MAX) {
+            return Err("A layer has a mixed filament with a pattern for each wall and a support that prints with any filament, and no filament \
+                        is left for the support. Set support_filament and support_interface_filament to the number of a filament."
+                .to_string());
+        }
+        Ok(())
+    }
+
     /// Get the first extruder printing, including the extruder priming areas, returns -1 if there is no layer printed.
     pub fn first_extruder(&self) -> u32 {
         self.m_first_printing_extruder
@@ -1652,4 +1666,18 @@ fn generate_first_layer_tool_order(print: &Print<'_>, objects: &[usize], target_
     apply_first_layer_order(print.full_print_config(), &mut tool_order);
 
     tool_order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ToolOrdering;
+
+    /// Without the refusal the start G-code's lists had a value for each of 4,294,967,296 filaments, more than 32 GB.
+    #[test]
+    fn a_support_without_filament_is_refused() {
+        let mut ordering = ToolOrdering { m_all_printing_extruders: vec![0, 1], ..ToolOrdering::default() };
+        assert_eq!(ordering.refuse_support_without_filament(), Ok(()));
+        ordering.m_all_printing_extruders.push(0_u32.wrapping_sub(1));
+        assert!(ordering.refuse_support_without_filament().unwrap_err().contains("Set support_filament"));
+    }
 }
