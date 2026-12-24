@@ -293,6 +293,48 @@ install_occt_orca() {
     rm -rf "$workdir"
 }
 
+# macOS, Bambu Studio and Snapmaker Orca: Homebrew's own bottle of OpenCASCADE
+# 7.9.3, the version the packages held before Homebrew moved to 8. The formula
+# comes from its last homebrew-core commit with 7.9.3 and goes in a local tap;
+# Homebrew checks the bottle against the checksum in the formula.
+OCCT79_FORMULA_COMMIT='987295b64bd9ba10b00194d1a5af6bc3c055fda9'
+OCCT79_FORMULA_SHA256='c3ee61861c4fd1d2586b17a942791515d7070ab6762805a4bbda634af7e767a9'
+OCCT79_TAP='slicer-cli/pinned'
+
+install_occt79_bottle() {
+    local installed formula
+    installed="$(brew list --versions opencascade 2>/dev/null || true)"
+    case "$installed" in
+        "opencascade 7.9.3"*) echo "  ✓ $installed"; return 0 ;;
+        '') ;;
+        *)
+            if [ -z "${CI:-}" ]; then
+                echo -e "${RED}$installed is installed; ENGINE=${ENGINE:-bambu} needs 7.9.3${NC}"
+                echo "  Remove it and run this script again: brew uninstall opencascade"
+                exit 1
+            fi
+            brew uninstall --force --ignore-dependencies opencascade
+            ;;
+    esac
+
+    echo "  Installing OpenCASCADE 7.9.3 (Homebrew's bottle)..."
+    formula="$(brew --repository "$OCCT79_TAP")/Formula/opencascade.rb"
+    [ -d "$(dirname "$formula")" ] || brew tap-new --no-git "$OCCT79_TAP"
+    curl -fsSL --retry 3 "https://raw.githubusercontent.com/Homebrew/homebrew-core/$OCCT79_FORMULA_COMMIT/Formula/o/opencascade.rb" -o "$formula"
+    [ "$(sha256_of "$formula")" = "$OCCT79_FORMULA_SHA256" ] || {
+        echo -e "${RED}OpenCASCADE 7.9.3 formula hash mismatch${NC}"
+        rm -f "$formula"
+        exit 1
+    }
+    # A tap's bottles come from its own address by default: name homebrew-core's.
+    # Older Homebrew versions do not know manifest_sha256.
+    sed -i '' -e '/^    manifest_sha256 /d' -e 's|^  bottle do$|&\
+    root_url "https://ghcr.io/v2/homebrew/core"|' "$formula"
+    # Homebrew versions that ask for trust in a tap have this command.
+    brew trust "$OCCT79_TAP" 2>/dev/null || true
+    HOMEBREW_NO_AUTO_UPDATE=1 brew install "$OCCT79_TAP/opencascade"
+}
+
 if [[ "$OSTYPE" == "darwin"* ]]; then
     if ! command -v brew &>/dev/null; then
         echo -e "${RED}Homebrew not found. Install it from https://brew.sh${NC}"
@@ -337,11 +379,14 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
         nlopt
         qhull
         cereal
-        opencascade
         freetype
         jpeg-turbo     # ENGINE=orca: OrcaSlicer's GCode/Thumbnails.cpp needs libjpeg (find_package(JPEG))
         glfw           # the plate pictures' hidden OpenGL window (src/cli_gl_context.cpp)
     )
+    # Bambu Studio and Snapmaker Orca take the pinned 7.9.3 below instead.
+    if [ "${ENGINE:-bambu}" = 'orca' ]; then
+        PACKAGES+=(opencascade)
+    fi
 
     # Purge kegs that brew lists as installed but whose Cellar directory is
     # gone (stale restored cache vs. newer runner image); a plain reinstall
@@ -402,9 +447,12 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
     fi
 
     # OrcaSlicer builds with its pinned OpenCASCADE 8.0.1 and patch, not with
-    # Homebrew's opencascade (another version, without the patch).
+    # Homebrew's opencascade (another version, without the patch). The other two
+    # engines do not compile against OpenCASCADE 8, which Homebrew ships now.
     if [ "${ENGINE:-bambu}" = 'orca' ]; then
         install_occt_orca
+    else
+        install_occt79_bottle
     fi
 
     # Engine-specific pinned libnoise — not in Homebrew, build from source.
