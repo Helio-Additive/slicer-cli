@@ -8,8 +8,10 @@
 #include "../GCodeWriter.hpp"
 #include "../PrintConfig.hpp"
 
+#include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 
 namespace Slic3r { namespace PelletGCode {
 
@@ -56,6 +58,18 @@ inline std::string rotation_volumes(const PrintConfig &config, unsigned int fila
     if (config.use_active_pellet_feeding.value)
         add(config.active_feeder_motor_name.get_at(filament_id), config.mixing_stepper_rotation_volume.get_at(filament_id));
     return gcode.str();
+}
+
+// The settings that PelletPrintConfig.inc adds. GCode::append_full_config leaves them out of the
+// settings block of every other printer, whose G-code must be the one of the engine without them.
+inline bool is_pellet_setting(const std::string &key)
+{
+    static const std::set<std::string_view> keys {
+        "active_feeder_motor_name", "adaptive_layer_min_height", "adaptive_layer_surface_step", "cooling_time_per_cross_section",
+        "extruder_rotation_volume", "mixing_stepper_rotation_volume", "pellet_adaptive_layer_height", "use_active_pellet_feeding",
+        "use_extruder_rotation_volume", "volume_based_cooling"
+    };
+    return keys.count(key) > 0 || key.rfind("multi_zone", 0) == 0 || key.rfind("pellet_ers_", 0) == 0 || key.rfind("single_path_", 0) == 0;
 }
 
 }} // namespace Slic3r::PelletGCode

@@ -290,7 +290,9 @@ the files and applies the patches in order. `references/` is only read. If a pat
 an engine update, the configure step stops and names it: redo that patch against the new source.
 
 Every hook acts only when the printer profile sets `pellet_modded_printer`. For any other printer the
-G-code moves must stay the same; its settings block lists the pellet settings with their defaults.
+G-code must stay byte for byte what it is without the patches, apart from the time in its first lines:
+its settings block does not list the pellet settings (`0007-settings-block.patch`, `is_pellet_setting`
+in `files/GCode/PelletGCode.hpp`; a new pellet setting goes in there too).
 
 What differs from GingerSlicer:
 

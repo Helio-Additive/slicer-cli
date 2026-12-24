@@ -4,6 +4,7 @@
 # Usage: tests/test_pellet_printer.sh BIN
 set -euo pipefail
 [ "$#" = 1 ] || { echo "usage: $0 BIN" >&2; exit 64; }
+FILES="$(cd "$(dirname "$0")/../libslic3r/orcaslicer-pellet/files" && pwd)"
 case "$1" in /*|[A-Za-z]:*) BIN="$1" ;; *) BIN="$PWD/$1" ;; esac
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/pellet.XXXXXX")"
 trap 'rm -rf "$WORKDIR"' EXIT
@@ -138,4 +139,10 @@ slice normal_all "${NORMAL[@]}" "${RAMPS[@]:1}" "${COOLING[@]:4}" "${ZONES[@]}" 
 check "filament printer slices with the pellet settings" "$RC" 0
 moves normal_all > normal_all.moves
 check "a filament printer ignores the pellet settings" "$([ -s normal_all.moves ] && cmp -s normal.moves normal_all.moves && echo same || echo different)" same
+# The G-code of a filament printer states no pellet setting, not even when it is given; a pellet printer states them all.
+ADDED="$(sed -nE 's/.*add\("([a-z_]+)".*/\1/p' "$FILES/PelletPrintConfig.inc" | sed 's/^multi_zone_$/multi_zone_1_temperature/' | sort -u)"
+stated() { grep -oE '^; [a-z0-9_]+ = ' "$1.gcode" | sed -E 's/^; | = $//g' | sort -u | grep -Fxc "$ADDED" || true; }
+check "a filament printer states no pellet setting" "$(stated normal)" 0
+check "a filament printer states no pellet setting it was given" "$(stated normal_all)" 0
+check "a pellet printer states every pellet setting" "$(stated pellet)" "$(wc -l <<<"$ADDED" | tr -d ' ')"
 exit "$fail"

@@ -597,6 +597,24 @@ These older shortcuts set one setting each and keep working:
 | `--temp` | °C | `nozzle_temperature` | all binaries |
 | `--bed-temp` | °C | `bed_temperature` | all binaries |
 
+### Pellet printers (experimental)
+
+`slicer_cli-orcaslicer` has settings for printers that melt pellets. **This support is experimental: no
+part has been printed with it yet.** Look through the G-code, and watch the first print from the start.
+
+The settings act only when the printer profile sets `pellet_modded_printer`, as the Piocreat G5 Ultra
+profiles in the package do. On any other printer they change nothing. Each is off by default:
+
+| Flags | What they do |
+|-|-|
+| `--pellet-flow-coefficient` | How much is extruded; the desktop's own conversion to a filament diameter |
+| `--pellet-ers-*` | Flow ramps before and after travels |
+| `--volume-based-cooling`, `--cooling-time-per-cross-section` | Layer time from the thickest line |
+| `--multi-zone*` | Temperatures of the heating zones |
+| `--use-extruder-rotation-volume`, `--use-active-pellet-feeding` and their values | Commands for the screw and the feeder |
+| `--single-path-mode`, `--single-path-wall-ribs` | Infill as one path, walls joined by ribs |
+| `--pellet-adaptive-layer-height` and `--adaptive-layer-*` | Thinner layers where the part leans |
+
 ### Slicing and plates
 
 | Flag | Value | What it does | Works in |
