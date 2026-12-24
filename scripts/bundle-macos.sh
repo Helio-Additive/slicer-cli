@@ -51,7 +51,7 @@ declare -a SRC_VALUES=("")
 QUEUE=("$OUTPUT/slicer_cli")
 
 record_homebrew_provenance() {
-    local SOURCE_PATH="$1" RELATIVE FORMULA DESTINATION
+    local SOURCE_PATH="$1" RELATIVE FORMULA DESTINATION TAP REF
     case "$SOURCE_PATH" in
         /opt/homebrew/opt/*)
             RELATIVE="${SOURCE_PATH#/opt/homebrew/opt/}"
@@ -73,11 +73,19 @@ record_homebrew_provenance() {
     FORMULA="${RELATIVE%%/*}"
     DESTINATION="$OUTPUT/THIRD_PARTY_LICENSES/homebrew"
     mkdir -p "$DESTINATION"
+    # The record is of the formula the library came from. For one from another tap
+    # (OpenCASCADE 7.9.3, install_deps.sh) the short name is homebrew-core's.
+    REF="$FORMULA"
+    TAP=$(python3 -c 'import json, sys
+print(json.load(open(sys.argv[1]))["source"]["tap"] or "")' "$(brew --prefix)/opt/$FORMULA/INSTALL_RECEIPT.json" 2>/dev/null || true)
+    if [ -n "$TAP" ] && [ "$TAP" != "homebrew/core" ]; then
+        REF="$TAP/$FORMULA"
+    fi
     if [ ! -s "$DESTINATION/$FORMULA.json" ]; then
-        brew info --json=v2 "$FORMULA" > "$DESTINATION/$FORMULA.json"
+        brew info --json=v2 "$REF" > "$DESTINATION/$FORMULA.json"
     fi
     if [ ! -s "$DESTINATION/$FORMULA.rb" ]; then
-        if ! brew cat "$FORMULA" > "$DESTINATION/$FORMULA.rb" 2>/dev/null || [ ! -s "$DESTINATION/$FORMULA.rb" ]; then
+        if ! brew cat "$REF" > "$DESTINATION/$FORMULA.rb" 2>/dev/null || [ ! -s "$DESTINATION/$FORMULA.rb" ]; then
             # A Homebrew that installs from its API can lack the formula's
             # source on disk ("icu4c@79's source doesn't exist on disk").
             # The formula JSON names the file, the tap commit it came from and

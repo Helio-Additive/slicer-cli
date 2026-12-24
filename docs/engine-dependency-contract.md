@@ -32,7 +32,7 @@ The CLI does not yet reproduce each upstream project's complete private
 dependency prefix. Ubuntu, Homebrew, and the pinned Windows vcpkg baseline
 provide non-core dependencies. For BambuStudio and Snapmaker Orca, Windows
 uses vcpkg OpenCASCADE 7.9.3 rather than upstream OpenCASCADE 7.6.0, and macOS
-takes Homebrew's OpenCASCADE. The Windows OrcaSlicer CGAL is the pinned 6.2.1,
+takes Homebrew's bottle of OpenCASCADE 7.9.3, pinned by `install_deps.sh`. The Windows OrcaSlicer CGAL is the pinned 6.2.1,
 through the overlay port `ci/vcpkg-overlays-orca/cgal`.
 Those combinations are compatibility-tested by CI but are not upstream parity.
 
