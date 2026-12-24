@@ -304,22 +304,83 @@ pub(super) fn replaced_file_values(replaced: &[String], file: &DynamicPrintConfi
     values
 }
 
+/// src/cli_load_project_archive.cpp:391-397 (the front end for 7aff212): the lists that index the file's per-variant
+/// values, for the comparison with what printed ([`keep_replaced_printed_differently`]).
+pub(super) fn file_variant_index(file: &DynamicPrintConfig, file_settings: &Value) -> BTreeMap<String, Vec<String>> {
+    VARIANT_INDEX
+        .iter()
+        .filter(|key| file_settings.get(**key).is_some())
+        .filter_map(|key| Some((key.to_string(), file.option(key)?.as_vector_base()?.vserialize().ok()?)))
+        .collect()
+}
+
+/// The keys that index each preset type's per-variant lists (Preset::get_extruder_names_and_keysets, Preset.cpp
+/// 957-980) and filament_self_index.
+const VARIANT_INDEX: [&str; 6] = [
+    "print_extruder_id",
+    "print_extruder_variant",
+    "printer_extruder_id",
+    "printer_extruder_variant",
+    "filament_extruder_variant",
+    "filament_self_index",
+];
+
+/// src/cli_project_load.cpp:71-131 `narrowed_file_value_printed` (the front end for 7aff212): a file's per-variant
+/// value, narrowed to the variants the print used, holds the printed value. The print keeps, for each extruder (each
+/// filament for a filament setting), the value at the position whose variant name and, where the list has one,
+/// extruder or filament number match the extruder's (DynamicPrintConfig::get_index_for_extruder); the printed
+/// configuration states the variant and number of each value it holds, so the file's value is narrowed by the same
+/// match. A `printer_options_with_variant_2` setting holds two values per variant.
+fn narrowed_file_value_printed(
+    key: &str, stated: &dyn ConfigOption, used: &dyn ConfigOption, file_index: &BTreeMap<String, Vec<String>>, printed: &DynamicPrintConfig,
+) -> bool {
+    use crate::print_config::config_def::{
+        filament_options_with_variant, print_options_with_variant, printer_options_with_variant_1, printer_options_with_variant_2,
+    };
+    let (id_key, variant_key) = if print_options_with_variant.contains(key) {
+        ("print_extruder_id", "print_extruder_variant")
+    } else if filament_options_with_variant.contains(key) {
+        ("filament_self_index", "filament_extruder_variant")
+    } else if printer_options_with_variant_1.contains(key) || printer_options_with_variant_2.contains(key) {
+        ("printer_extruder_id", "printer_extruder_variant")
+    } else {
+        return false;
+    };
+    let elements = |o: Option<&dyn ConfigOption>| o?.as_vector_base()?.vserialize().ok();
+    let (Some(file_values), Some(used_values), Some(printed_variant_names)) =
+        (elements(Some(stated)), elements(Some(used)), elements(printed.option(variant_key)))
+    else {
+        return false;
+    };
+    let Some(file_variants) = file_index.get(variant_key).filter(|v| !v.is_empty()) else { return false };
+    if printed_variant_names.is_empty() {
+        return false;
+    }
+    let stride = file_values.len() / file_variants.len();
+    if stride == 0 || file_values.len() != stride * file_variants.len() || used_values.len() != stride * printed_variant_names.len() {
+        return false;
+    }
+    // The numbers, where both lists hold one per variant.
+    let printed_ids = elements(printed.option(id_key)).unwrap_or_default();
+    let ids = file_index.get(id_key).filter(|ids| ids.len() == file_variants.len() && printed_ids.len() == printed_variant_names.len());
+    printed_variant_names.iter().enumerate().all(|(p, name)| {
+        let place = (0..file_variants.len()).find(|&j| file_variants[j] == *name && ids.is_none_or(|ids| ids[j] == printed_ids[p]));
+        place.is_some_and(|j| file_values[j * stride..(j + 1) * stride] == used_values[p * stride..(p + 1) * stride])
+    })
+}
+
 /// src/cli_project_load.cpp:71-134 `keep_replaced_printed_differently`: of the settings the load replaced, those
 /// the print used with another value than the file's. Left out: a setting the command line wrote, the keys that
 /// index the presets' lists per variant, a setting the app does not show (no label, or the developer mode), and
 /// a setting of the project itself (the keys of a new PresetBundle's `project_config`: `s_project_options`,
-/// PresetBundle.cpp 59-95, 428).
+/// PresetBundle.cpp 59-95, 428). A file value with one entry per variant is narrowed to the variants the print used, by
+/// the file's own index lists (`file_variant_index`), before it is compared (196-199 in the front end for 7aff212, gate
+/// PIN_7AFF212_CLI).
 pub(super) fn keep_replaced_printed_differently(
-    replaced: &mut Vec<String>, file_values: &BTreeMap<String, Vec<String>>, printed: &DynamicPrintConfig, command_line: &BTreeSet<String>,
+    replaced: &mut Vec<String>, file_values: &BTreeMap<String, Vec<String>>, file_variant_index: &BTreeMap<String, Vec<String>>,
+    printed: &DynamicPrintConfig, command_line: &BTreeSet<String>,
 ) {
-    const VARIANT_INDEX: [&str; 6] = [
-        "print_extruder_id",
-        "print_extruder_variant",
-        "printer_extruder_id",
-        "printer_extruder_variant",
-        "filament_extruder_variant",
-        "filament_self_index",
-    ];
+    let narrows = crate::faithful_gate("PIN_7AFF212_CLI");
     replaced.retain(|key| {
         if command_line.contains(key) || VARIANT_INDEX.contains(&key.as_str()) {
             return false;
@@ -342,6 +403,9 @@ pub(super) fn keep_replaced_printed_differently(
                 continue;
             }
             if stated.operator_eq(used).unwrap_or(false) || same_value_repeated_options(Some(stated.as_ref()), Some(used)) {
+                return false;
+            }
+            if narrows && narrowed_file_value_printed(key, stated.as_ref(), used, file_variant_index, printed) {
                 return false;
             }
         }

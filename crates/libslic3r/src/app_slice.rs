@@ -156,7 +156,7 @@ mod project_presets;
 mod project_slice;
 pub use cli_model_load::{classify_3mf, other_app_project, ThreeMfKind};
 pub use cli_project_archive::{count_3mf_plates, read_zip_member};
-pub use project::{slice_mode_project_for_cli, SliceModeFailure};
+pub use project::{slice_mode_project_for_cli, ProjectFilamentRefusal, SliceModeFailure};
 pub mod engine_events;
 pub mod plate_checks;
 pub mod plate_report;

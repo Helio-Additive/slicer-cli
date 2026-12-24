@@ -163,6 +163,10 @@ where
             let _ = out.flush();
             return (refusal.stderr_text(), 1);
         }
+        if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::ProjectFilamentRefusal>() {
+            // src/cli_load_project_archive.cpp 1287-1289, 1322-1324: the sentence on stderr, exit 1.
+            return (format!("Error: {refusal}"), 1);
+        }
         if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::ConfigRefusal>() {
             // main.cpp:9583-9590: the config_refused event on stdout, the sentence on stderr, exit 1.
             use std::io::Write;
@@ -527,7 +531,15 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                             .downcast_ref::<libslic3r::app_slice::GcodePathConflictRefusal>()
                             .map(|r| r.error_string())
                             .or_else(|| e.downcast_ref::<libslic3r::app_slice::PostSliceRefusal>().map(|r| r.error_string()));
-                        let (sentence, code) = failed(e);
+                        // A file the load refused ends this mode with its own code, and the outcome's string follows
+                        // the sentence.
+                        let refused = e
+                            .downcast_ref::<libslic3r::app_slice::ProjectFilamentRefusal>()
+                            .map(|r| (format!("Error: {r}\nError: {}", r.error_string()), r.code, r.error_string()));
+                        let (stated, (sentence, code)) = match refused {
+                            Some((sentence, code, string)) => (Some(string), (sentence, code)),
+                            None => (stated, failed(e)),
+                        };
                         // src/cli_slice_run.cpp:344-353: the failed plate's number, code and sentence, and the plates
                         // sliced before it.
                         // FIDELITY-NOTE: the official sentence alone where the engine gives no outcome string.
