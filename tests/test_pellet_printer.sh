@@ -88,6 +88,18 @@ set +e; "$BIN" box.stl box.stl "${PELLET[@]}" --filament-preset "Generic PLA @Gi
 check "two filaments on one screw slice" "$RC" 0
 check "two filaments on one screw name the same motor" "$(grep -E '^SET_EXTRUDER_ROTATION' screws_out/plate_1.gcode | sort -u | tr '\n' ' ')" \
     "SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=extruder DISTANCE=456 SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=extruder DISTANCE=789 "
+plate() { # plate <name> <args...>: one plate through the plate path, G-code in <name>/plate_1.gcode, exit code in RC
+    local name="$1"; shift
+    rm -rf "$name"; set +e; "$BIN" "$@" --slice 1 --outputdir "$name" > "$name.log" 2>&1; RC=$?; set -e
+    cp "$name/plate_1.gcode" "$name.gcode" 2>/dev/null || true
+}
+TWO=("${PELLET[@]}" --filament-preset "Generic PLA @Ginger" --load-filament-ids 1,2 --arrange 1)
+# The second filament goes on at the height of the first one, so no line states a height for it.
+COOL_SECOND=(--process-preset "1.50mm Standard" --slow-down-for-layer-cooling=1,1 --slow-down-min-speed=1,1 --dont-slow-down-outer-wall=0,0
+             --slow-down-layer-time=1,1 --enable-prime-tower=0)
+plate second_plain box.stl box.stl "${TWO[@]}" "${COOL_SECOND[@]}"
+plate second_cooled box.stl box.stl "${TWO[@]}" "${COOL_SECOND[@]}" --volume-based-cooling=0,1 --cooling-time-per-cross-section=100,200
+check "the second filament of a layer gets its time to cool" "$([ "$(seconds second_cooled)" -gt "$(seconds second_plain)" ] && echo yes || echo no)" yes
 # Single path: a plate with two holes, printed with fewer stops, and with fewer still when ribs join its walls.
 python3 - holes.stl <<'PY'
 import struct, sys
@@ -153,6 +165,20 @@ set +e; "$BIN" --load-assemble-list range.json "${THICK[@]}" "${ADAPTIVE[@]}" --
 check "adaptive layers slice with a height range" "$RC" 0
 thinnest() { awk -F: '/^;Z:/ {z = $2} /^;HEIGHT:/ && z > 15 && z < 30 && (!m || $2 < m) {m = $2} END {print (m && m < 1.2) ? "kept" : "lost " m}' "$1"; }
 check "adaptive layers keep the height that a range states" "$(thinnest range_out/plate_1.gcode)" kept
+# A range that starts and ends between two layers is not stepped over.
+ranges() { # ranges <file> <stl> <json ranges>
+    printf '{"plates": [{"plate_name": "p", "need_arrange": true, "objects": [{"path": "%s", "count": 1, "filaments": [1], "height_ranges": [%s]}]}]}' "$2" "$3" > "$1"
+}
+ranges narrow.json tall.stl '{"min_z": 20, "max_z": 20.5, "range_params": {"layer_height": "0.4"}}'
+plate narrow --load-assemble-list narrow.json "${THICK[@]}" --pellet-adaptive-layer-height=1 --adaptive-layer-surface-step=5 --adaptive-layer-min-height=0.4
+check "a range thinner than a layer slices" "$RC" 0
+check "adaptive layers keep a range thinner than a layer" \
+    "$(awk -F: '/^;Z:/ {z = $2} /^;HEIGHT:/ && z > 19.5 && z < 21 && (!m || $2 < m) {m = $2} END {print (m && m < 0.45) ? "kept" : "lost " m}' narrow.gcode)" kept
+# The checks before slicing see the adaptive layers: a tower needs the same layers everywhere, organic supports need even ones.
+plate towers box.stl cone.stl "${TWO[@]}" --process-preset "1.50mm Standard" "${ADAPTIVE[@]}" --enable-prime-tower=1
+check "a prime tower refuses parts with different adaptive layers" "$(grep -qi 'same variable layer height' towers.log && [ "$RC" != 0 ] && echo refused || echo sliced)" refused
+MODEL=cone.stl slice organic "${THICK[@]}" "${ADAPTIVE[@]}" --enable-support=1 --support-type="tree(auto)" --support-style=organic
+check "organic supports refuse adaptive layers" "$(grep -qi 'not supported with Organic' organic.log && [ "$RC" != 0 ] && echo refused || echo sliced)" refused
 SINGLE=(--single-path-mode=1 --single-path-wall-ribs=1)
 HOLES=("${PELLET[@]}" --process-preset "1.50mm Standard" --sparse-infill-pattern=grid)
 MODEL=holes.stl slice holes "${HOLES[@]}"
@@ -160,6 +186,32 @@ MODEL=holes.stl slice holes_single "${HOLES[@]}" "${SINGLE[@]:0:1}"
 MODEL=holes.stl slice holes_ribs "${HOLES[@]}" "${SINGLE[@]}"
 check "single path travels less" "$([ "$(travel holes_single)" -lt "$(travel holes)" ] && echo yes || echo no)" yes
 check "wall ribs travel less still" "$([ "$(travel holes_ribs)" -lt "$(travel holes_single)" ] && echo yes || echo no)" yes
+# Ribs in the upper half only: the lower half prints as it does without them, no stub is planned there and left out.
+RIBS_ABOVE='"layer_height": "1.5", "single_path_mode": "1", "single_path_wall_ribs": "1"'
+ranges upper.json holes.stl '{"min_z": 6, "max_z": 12, "range_params": {'"$RIBS_ABOVE"'}}'
+ranges plain.json holes.stl '{"min_z": 6, "max_z": 12, "range_params": {"layer_height": "1.5", "single_path_mode": "1"}}'
+plate upper --load-assemble-list upper.json "${HOLES[@]}"
+plate plain --load-assemble-list plain.json "${HOLES[@]}"
+below() { awk -v top="$2" -F: '/^;Z:/ {z = $2} z > 0 && z < top && /^G[1-3] .*E[0-9.]/ {split($0, a, "E"); e += a[2]} END {if (e > 0) printf "%.0f\n", e; else print "nothing below in " FILENAME}' "$1.gcode"; }
+check "a height range with ribs slices" "$RC" 0
+check "ribs above leave the walls and the infill below alone" "$(below upper 6)" "$(below plain 6)"
+check "ribs above are printed" "$(moves upper > upper.moves; moves plain > plain.moves; cmp -s upper.moves plain.moves && echo no || echo yes)" yes
+# Single path in the upper half only orders the parts of a layer there too, as it does when it is on everywhere.
+python3 - posts.stl <<'PY'
+import struct, sys
+t = []
+for x0, y0 in ((0, 0), (90, 90), (0, 90), (90, 0), (45, 45), (0, 45), (90, 45), (45, 0), (45, 90)):
+    v = [(x0 + x, y0 + y, z) for x in (0, 20.) for y in (0, 20.) for z in (0, 12.)]
+    t += [(v[a], v[b], v[c]) for q in ((0,1,3,2), (4,6,7,5), (0,4,5,1), (2,3,7,6), (0,2,6,4), (1,5,7,3)) for a, b, c in ((q[0], q[1], q[2]), (q[0], q[2], q[3]))]
+open(sys.argv[1], 'wb').write(b'\0' * 80 + struct.pack('<I', len(t)) + b''.join(struct.pack('<12fH', 0, 0, 0, *a, *b, *c, 0) for a, b, c in t))
+PY
+above() { awk -F: '/^;Z:/ {on = $2 > 6.1} on' "$1.gcode" > "$1_above.gcode"; travel "$1_above"; }
+ranges posts.json posts.stl '{"min_z": 6, "max_z": 12, "range_params": {"layer_height": "1.5", "single_path_mode": "1"}}'
+ranges posts_all.json posts.stl '{"min_z": 6, "max_z": 12, "range_params": {"layer_height": "1.5"}}'
+plate posts --load-assemble-list posts.json "${HOLES[@]}"
+plate posts_all --load-assemble-list posts_all.json "${HOLES[@]}" "${SINGLE[@]:0:1}"
+check "single path in a height range slices" "$RC" 0
+check "single path in a height range travels as little as everywhere" "$([ "$(above posts)" -le "$(($(above posts_all) * 11 / 10))" ] && echo yes || echo "no: $(above posts) mm, $(above posts_all) mm")" yes
 slice normal_all "${NORMAL[@]}" "${RAMPS[@]:1}" "${COOLING[@]:4}" "${ZONES[@]}" "${SCREW[@]}" "${SINGLE[@]}" "${ADAPTIVE[@]}"
 check "filament printer slices with the pellet settings" "$RC" 0
 moves normal_all > normal_all.moves

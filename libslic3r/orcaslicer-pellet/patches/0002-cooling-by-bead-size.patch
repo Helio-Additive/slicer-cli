@@ -1,5 +1,5 @@
 diff --git a/src/libslic3r/GCode/CoolingBuffer.cpp b/src/libslic3r/GCode/CoolingBuffer.cpp
-index 03ef4b344..95d36f864 100644
+index 03ef4b344..96c8052a9 100644
 --- a/src/libslic3r/GCode/CoolingBuffer.cpp
 +++ b/src/libslic3r/GCode/CoolingBuffer.cpp
 @@ -238,7 +238,8 @@ struct PerExtruderAdjustments
@@ -24,7 +24,7 @@ index 03ef4b344..95d36f864 100644
  
      // Parsed lines.
      std::vector<CoolingLine>    lines;
-@@ -372,6 +378,11 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
+@@ -372,11 +378,17 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
          adj.slow_down_min_speed           = float(m_config.slow_down_min_speed.get_at(extruder_id));
          // ORCA: To enable dont slow down external perimeters feature per filament (extruder)
          adj.dont_slow_down_outer_wall   = m_config.dont_slow_down_outer_wall.get_at(extruder_id);
@@ -36,17 +36,29 @@ index 03ef4b344..95d36f864 100644
          map_extruder_to_per_extruder_adjustment[extruder_id] = i;
      }
  
-@@ -397,6 +408,9 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
+     unsigned int      current_extruder  = m_current_extruder;
+     PerExtruderAdjustments *adjustment  = &per_extruder_adjustments[map_extruder_to_per_extruder_adjustment[current_extruder]];
++    float                   bead_height = 0.f; // Pellet printers (GingerSlicer)
+     const char       *line_start = gcode.c_str();
+     const char       *line_end   = line_start;
+     // Index of an existing CoolingLine of the current adjustment, which holds the feedrate setting command
+@@ -397,6 +409,15 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
          if (*line_end == '\n')
              ++ line_end;
          CoolingLine line(0, line_start - gcode.c_str(), line_end - gcode.c_str());
-+        // Every bead states its height, so a layer of varying height is read right.
-+        if (adjustment->volume_based_cooling && boost::starts_with(sline, ";HEIGHT:"))
-+            adjustment->max_layer_height = std::max(adjustment->max_layer_height, float(atof(sline.c_str() + 8)));
++        // Every change of height is stated, so a layer of varying height is read right. A filament that goes on at
++        // the height of the one before it states none.
++        if (adjustment->pellet_printer) {
++            const bool states_height = boost::starts_with(sline, ";HEIGHT:");
++            if (states_height)
++                bead_height = float(atof(sline.c_str() + 8));
++            if (states_height || boost::contains(sline, ";_EXTRUDE_SET_SPEED"))
++                adjustment->max_layer_height = std::max(adjustment->max_layer_height, bead_height);
++        }
          if (boost::starts_with(sline, "G0 "))
              line.type = CoolingLine::TYPE_G0;
          else if (boost::starts_with(sline, "G1 "))
-@@ -410,6 +424,10 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
+@@ -410,6 +431,10 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
          if (line.type) {
              // G0, G1 or G92
              // Parse the G-code line.
@@ -57,7 +69,7 @@ index 03ef4b344..95d36f864 100644
              std::vector<float> new_pos(current_pos);
              const char *c = sline.data() + 3;
              for (;;) {
-@@ -674,6 +692,10 @@ float CoolingBuffer::calculate_layer_slowdown(std::vector<PerExtruderAdjustments
+@@ -674,6 +699,10 @@ float CoolingBuffer::calculate_layer_slowdown(std::vector<PerExtruderAdjustments
      // Collect total print time of non-adjustable extruders.
      float elapsed_time_total0 = 0.f;
      for (PerExtruderAdjustments &adj : per_extruder_adjustments) {
@@ -82,7 +94,7 @@ index 8c31fc7ab..240bfba36 100644
      "filament_max_volumetric_speed", "filament_adaptive_volumetric_speed",
      "filament_flow_ratio", "filament_density", "filament_adhesiveness_category", "filament_cost", "filament_minimal_purge_on_wipe_tower",
 diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
-index 429228c..a62a74f 100644
+index 3a3414a86..3431c2007 100644
 --- a/src/libslic3r/PrintConfig.hpp
 +++ b/src/libslic3r/PrintConfig.hpp
 @@ -1978,6 +1978,8 @@ PRINT_CONFIG_CLASS_DEFINE(

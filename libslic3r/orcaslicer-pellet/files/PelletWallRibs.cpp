@@ -17,6 +17,31 @@
 
 namespace Slic3r {
 
+// The next three are not in GingerSlicer. There every region of an object is taken to print like the rib's own,
+// but a height range or a modifier can set other values for a part of the object.
+static bool prints_wall_ribs(const PrintRegionConfig &cfg) { return cfg.single_path_mode && cfg.single_path_wall_ribs; }
+
+// Whether the walls of this region can carry the stub of a rib: GCode::extrude_perimeters prints the plan of a
+// region only when the region has ribs on, and the two beads of a stub touch only when they are as wide as the rib's.
+static bool can_carry_stub(const PrintRegion &region, const PrintRegion &rib_region)
+{
+    const PrintRegionConfig &cfg = region.config();
+    const PrintRegionConfig &rib = rib_region.config();
+    return prints_wall_ribs(cfg) && cfg.outer_wall_line_width == rib.outer_wall_line_width && cfg.inner_wall_line_width == rib.inner_wall_line_width;
+}
+
+// The walls of a region as obstacles.
+static void append_wall_lines(Lines &out, const LayerRegion &layerm)
+{
+    for (const ExtrusionEntity *island_ee : layerm.perimeters.entities)
+        if (const auto *island = dynamic_cast<const ExtrusionEntityCollection *>(island_ee))
+            for (const ExtrusionEntity *ee : island->entities)
+                if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(ee))
+                    append(out, loop->polygon().lines());
+                else if (! ee->is_collection())
+                    append(out, ee->as_polyline().lines());
+}
+
 // Ginger single_path_wall_ribs: dry-run (materialize=false) or grow (materialize=true) the
 // foundation BUTTRESS of one rib link. The rib at `rib_layer` spans `link_a` (on the walk) to
 // `link_b` (on the spliced loop) but stands on nothing - with a big nozzle the sparse infill
@@ -29,7 +54,7 @@ namespace Slic3r {
 // or reaches the bed. Returns false when neither wall carries the buttress down (wall not
 // continuing, or a stub would cross another wall).
 static bool build_rib_buttress(Layer *rib_layer, const Point &link_a, const Point &link_b,
-                               float width, bool materialize)
+                               float width, const PrintRegion &rib_region, bool materialize)
 {
     const coord_t stagger = coord_t(scale_(width));
 
@@ -58,9 +83,14 @@ static bool build_rib_buttress(Layer *rib_layer, const Point &link_a, const Poin
             Lines                     open_lines;
             WallRibMerge             *ride_merge = nullptr;
             const ExtrusionLoop      *ride_loop  = nullptr;
+            const PrintRegion        *ride_region = nullptr;
             Point                     foot;
             double                    best = std::numeric_limits<double>::max();
             for (WallRibMerge &m : below->wall_ribs) {
+                if (! can_carry_stub(*m.region, rib_region)) {
+                    append(open_lines, m.merged.lines());
+                    continue;
+                }
                 bead_polys.emplace_back(m.merged);
                 bead_tag.emplace_back(&m);
                 const Point  pr = m.merged.point_projection(base);
@@ -90,6 +120,10 @@ static bool build_rib_buttress(Layer *rib_layer, const Point &link_a, const Poin
                                         }
                                 if (consumed)
                                     continue;
+                                if (loop->print_after_infill || ! can_carry_stub(layerm->region(), rib_region)) {
+                                    append(open_lines, loop->polygon().lines());
+                                    continue;
+                                }
                                 bead_polys.emplace_back(loop->polygon());
                                 bead_tag.emplace_back(loop);
                                 const Point  pr = bead_polys.back().point_projection(base);
@@ -99,6 +133,7 @@ static bool build_rib_buttress(Layer *rib_layer, const Point &link_a, const Poin
                                     foot       = pr;
                                     ride_loop  = loop;
                                     ride_merge = nullptr;
+                                    ride_region = &layerm->region();
                                 }
                             } else if (! ee->is_collection())
                                 append(open_lines, ee->as_polyline().lines());
@@ -170,6 +205,7 @@ static bool build_rib_buttress(Layer *rib_layer, const Point &link_a, const Poin
                     stub_merge.loop_keys.emplace_back(ride_loop->polygon().points.front());
                     stub_merge.merged = std::move(spliced);
                     stub_merge.corridors = std::move(stub_corridors);
+                    stub_merge.region    = ride_region;
                     below->wall_ribs.emplace_back(std::move(stub_merge));
                 }
                 // Nothing may be extruded across the stub: carve its footprint out of this
@@ -217,8 +253,7 @@ void PrintObject::generate_wall_ribs()
         layer->wall_ribs.clear();
     bool enabled = false;
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
-        const PrintRegionConfig &cfg = this->printing_region(region_id).config();
-        if (cfg.single_path_mode && cfg.single_path_wall_ribs) {
+        if (prints_wall_ribs(this->printing_region(region_id).config())) {
             enabled = true;
             break;
         }
@@ -266,8 +301,12 @@ void PrintObject::generate_wall_ribs()
         }
         for (LayerRegion *layerm : layer->regions()) {
             const PrintRegionConfig &cfg = layerm->region().config();
-            if (! (cfg.single_path_mode && cfg.single_path_wall_ribs))
+            if (! prints_wall_ribs(cfg))
                 continue;
+            Lines other_walls;
+            for (const LayerRegion *other : layer->regions())
+                if (other != layerm)
+                    append_wall_lines(other_walls, *other);
             // One collection per island inside LayerRegion::perimeters.
             for (const ExtrusionEntity *island_ee : layerm->perimeters.entities) {
                 const auto *island = dynamic_cast<const ExtrusionEntityCollection*>(island_ee);
@@ -295,7 +334,8 @@ void PrintObject::generate_wall_ribs()
                 // beads - Arachne thin-wall multipaths and the like - passed as extra
                 // obstacles: a rib link must neither cross nor ride them.
                 Polygons             loops;
-                Lines                extra_obstacles;
+                // Not in GingerSlicer: the walls of the other regions of this layer are obstacles too.
+                Lines                extra_obstacles = other_walls;
                 const ExtrusionPath *dom     = nullptr;
                 double               dom_len = -1.;
                 for (const ExtrusionEntity *ee : island->entities)
@@ -303,6 +343,11 @@ void PrintObject::generate_wall_ribs()
                         ++ l_loops;
                         if (loop->paths.empty())
                             continue;
+                        if (loop->print_after_infill) {
+                            // OrcaSlicer prints this loop in a second pass, after the infill that holds it.
+                            append(extra_obstacles, loop->polygon().lines());
+                            continue;
+                        }
                         bool mixed = false;
                         for (const ExtrusionPath &p : loop->paths) {
                             const double l = p.polyline.length();
@@ -340,8 +385,8 @@ void PrintObject::generate_wall_ribs()
                 params.stats           = &lstat;
                 // A rib standing on nothing is legal if a foundation buttress can be grown
                 // for it on the layers below (dry-run here, materialized after acceptance).
-                params.can_found       = [layer, w = width](const Point &a, const Point &b) {
-                    return build_rib_buttress(layer, a, b, w, false);
+                params.can_found       = [layer, layerm, w = width](const Point &a, const Point &b) {
+                    return build_rib_buttress(layer, a, b, w, layerm->region(), false);
                 };
                 // Column memory is PER ISLAND: only links near this island's loops feed the
                 // reuse / near-dead logic. Passing the whole layer's links made a corpse on
@@ -372,7 +417,7 @@ void PrintObject::generate_wall_ribs()
                     // bead on pellet.
                     bool founded_ok = true;
                     for (const auto &link : merge.founded_links)
-                        if (! build_rib_buttress(layer, link.first, link.second, width, true)) {
+                        if (! build_rib_buttress(layer, link.first, link.second, width, layerm->region(), true)) {
                             founded_ok = false;
                             break;
                         }
@@ -390,6 +435,7 @@ void PrintObject::generate_wall_ribs()
                             carve.emplace_back(std::move(e));
                         append(layer_anchors, merge.anchors);
                         append(layer_links, merge.links);
+                        merge.region = &layerm->region();
                         layer->wall_ribs.emplace_back(std::move(merge));
                     }
                 }

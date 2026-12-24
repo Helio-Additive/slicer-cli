@@ -143,7 +143,7 @@ index 7a532ff40..8c31fc7ab 100644
      "initial_layer_print_height",
      "wall_loops",
 diff --git a/src/libslic3r/PrintConfig.cpp b/src/libslic3r/PrintConfig.cpp
-index d2c507b..07841ac 100644
+index d2c507b24..07841acc0 100644
 --- a/src/libslic3r/PrintConfig.cpp
 +++ b/src/libslic3r/PrintConfig.cpp
 @@ -389,6 +389,13 @@ static t_config_enum_values s_keys_map_WallDirection{
@@ -188,7 +188,7 @@ index d2c507b..07841ac 100644
  #undef PRINT_CONFIG_APPLY_TO_DEFINITION
  
 diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
-index 71a80bf..429228c 100644
+index 71a80bf90..3a3414a86 100644
 --- a/src/libslic3r/PrintConfig.hpp
 +++ b/src/libslic3r/PrintConfig.hpp
 @@ -250,6 +250,13 @@ enum class WallSequence {

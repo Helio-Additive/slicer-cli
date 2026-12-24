@@ -1,8 +1,8 @@
 diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
-index 4567c6d..750659e 100644
+index e60f20bec..b0487c64f 100644
 --- a/src/libslic3r/GCode.cpp
 +++ b/src/libslic3r/GCode.cpp
-@@ -8423,7 +8423,10 @@ void GCode::append_full_config(const Print &print, std::string &str)
+@@ -8432,7 +8432,10 @@ void GCode::append_full_config(const Print &print, std::string &str)
      });
      // Orca: firmware that scans this block for "bed_temperature" (Anycubic Kobra) shows the enum name as the bed temperature.
      const bool ban_bed_temperature_formula = !print.is_BBL_printer();

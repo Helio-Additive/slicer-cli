@@ -303,6 +303,9 @@ What differs from GingerSlicer:
 | `exclusion_volumes` | not ported: `bed_exclude_volumes` does the same |
 | Multi-line infill | the engine's own, which is newer |
 | Single path | fills every island of a surface, and leaves doubled lines at the wall |
+| Wall ribs | a rib rests only on walls that print ribs with the same line widths, and never crosses the walls of another height range or modifier. A wall that OrcaSlicer prints after the infill gets no rib |
+| Adaptive layers | a height range keeps its own layer height, however thin it is; the checks for the prime tower and for organic supports see the adaptive layers |
+| Cooling by bead size | also counts for a filament that goes on at the layer height of the one before it |
 
 `profiles/orca` holds the printer profiles that we add to OrcaSlicer's. The package copies them into
 `resources/profiles-orca`. A binary run from a checkout reads `references/` and does not see them;

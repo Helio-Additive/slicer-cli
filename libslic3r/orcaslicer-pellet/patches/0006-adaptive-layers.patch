@@ -41,8 +41,59 @@ index 2591e7c75..e0c7af420 100644
      "single_path_mode", "single_path_wall_ribs", "single_path_wall_rib_max_length",
      "fill_multiline",
      "adaptive_infill_mode",
+diff --git a/src/libslic3r/Print.cpp b/src/libslic3r/Print.cpp
+index a02f276f8..513e3506d 100644
+--- a/src/libslic3r/Print.cpp
++++ b/src/libslic3r/Print.cpp
+@@ -1985,12 +1985,12 @@ StringObjectException Print::validate_wipe_tower_layering() const
+     if (m_objects.size() < 2)
+         return {};
+     const bool has_custom_layering = std::any_of(m_objects.begin(), m_objects.end(),
+-        [](const PrintObject *object) { return object->model_object()->has_custom_layering(); });
++        [](const PrintObject *object) { return object->model_object()->has_custom_layering() || object->has_pellet_adaptive_layers(); });
+     std::vector<std::vector<coordf_t>> layer_height_profiles(m_objects.size());
+     auto layer_height_profile = [this, &layer_height_profiles](const size_t print_object_idx) -> const std::vector<coordf_t>& {
+         std::vector<coordf_t> &profile = layer_height_profiles[print_object_idx];
+         if (profile.empty())
+-            PrintObject::update_layer_height_profile(*m_objects[print_object_idx]->model_object(), m_objects[print_object_idx]->slicing_parameters(), profile);
++            m_objects[print_object_idx]->sliced_layer_height_profile(profile);
+         return profile;
+     };
+ 
+@@ -2470,7 +2470,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
+             layer_height_profiles.assign(m_objects.size(), std::vector<coordf_t>());
+         std::vector<coordf_t>   &profile      = layer_height_profiles[print_object_idx];
+         if (profile.empty())
+-            PrintObject::update_layer_height_profile(*print_object.model_object(), print_object.slicing_parameters(), profile);
++            print_object.sliced_layer_height_profile(profile);
+         return profile;
+     };
+ 
+@@ -2539,7 +2539,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
+             print_object.has_support_material() && is_tree(print_object.config().support_type.value) && (print_object.config().support_style.value == smsTreeOrganic || 
+                 // Orca: use organic as default
+                 print_object.config().support_style.value == smsDefault) &&
+-            print_object.model_object()->has_custom_layering()) {
++            (print_object.model_object()->has_custom_layering() || print_object.has_pellet_adaptive_layers())) {
+             if (const std::vector<coordf_t> &layers = layer_height_profile(print_object_idx); ! layers.empty())
+                 if (! check_object_layers_fixed(print_object.slicing_parameters(), layers))
+                     return {_u8L("Variable layer height is not supported with Organic supports.") };
+diff --git a/src/libslic3r/Print.hpp b/src/libslic3r/Print.hpp
+index fff7bde5b..363e219ba 100644
+--- a/src/libslic3r/Print.hpp
++++ b/src/libslic3r/Print.hpp
+@@ -488,6 +488,9 @@ public:
+     // Initialize the layer_height_profile from the model_object's layer_height_profile, from model_object's layer height table, or from slicing parameters.
+     // Returns true, if the layer_height_profile was changed.
+     static bool     update_layer_height_profile(const ModelObject &model_object, const SlicingParameters &slicing_parameters, std::vector<coordf_t> &layer_height_profile);
++    // Pellet printers (GingerSlicer): the same with the adaptive layers of a pellet printer, for slicing and for the checks before it.
++    bool            has_pellet_adaptive_layers() const;
++    void            sliced_layer_height_profile(std::vector<coordf_t> &layer_height_profile) const;
+ 
+     // Collect the slicing parameters, to be used by variable layer thickness algorithm,
+     // by the interactive layer height editor and by the printing process itself.
 diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
-index c450096..cbc98a4 100644
+index ab00b6bb0..cf05d49bb 100644
 --- a/src/libslic3r/PrintConfig.hpp
 +++ b/src/libslic3r/PrintConfig.hpp
 @@ -1400,6 +1400,9 @@ PRINT_CONFIG_CLASS_DEFINE(
@@ -55,20 +106,42 @@ index c450096..cbc98a4 100644
      ((ConfigOptionFloat,              support_bottom_interface_spacing))
      ((ConfigOptionEnum<PerimeterGeneratorType>, wall_generator))
      ((ConfigOptionPercent,            wall_transition_length))
+diff --git a/src/libslic3r/PrintObject.cpp b/src/libslic3r/PrintObject.cpp
+index ee509419b..7cebf2042 100644
+--- a/src/libslic3r/PrintObject.cpp
++++ b/src/libslic3r/PrintObject.cpp
+@@ -4647,6 +4647,21 @@ bool PrintObject::update_layer_height_profile(const ModelObject &model_object, c
+ 
+     return updated;
+ }
++
++bool PrintObject::has_pellet_adaptive_layers() const
++{
++    return m_print->config().pellet_modded_printer.value && m_config.pellet_adaptive_layer_height.value;
++}
++
++void PrintObject::sliced_layer_height_profile(std::vector<coordf_t> &layer_height_profile) const
++{
++    if (this->has_pellet_adaptive_layers())
++        layer_height_profile = pellet_layer_height_profile_from_overhang(m_slicing_params, *this->model_object(),
++            float(m_config.adaptive_layer_surface_step.value), float(m_config.adaptive_layer_min_height.value));
++    else
++        update_layer_height_profile(*this->model_object(), m_slicing_params, layer_height_profile);
++}
++
+ //BBS:
+ void PrintObject::get_certain_layers(float start, float end, std::vector<LayerPtrs> &out, std::vector<BoundingBox> &boundingbox_objects)
+ {
 diff --git a/src/libslic3r/PrintObjectSlice.cpp b/src/libslic3r/PrintObjectSlice.cpp
-index afa4280ff..2bfda42c2 100644
+index afa4280ff..045f7ce74 100644
 --- a/src/libslic3r/PrintObjectSlice.cpp
 +++ b/src/libslic3r/PrintObjectSlice.cpp
-@@ -897,7 +897,11 @@ void PrintObject::slice()
+@@ -897,7 +897,7 @@ void PrintObject::slice()
      //BBS: add flag to reload scene for shell rendering
      m_print->set_status(5, L("Slicing mesh"), PrintBase::SlicingStatus::RELOAD_SCENE);
      std::vector<coordf_t> layer_height_profile;
 -    this->update_layer_height_profile(*this->model_object(), m_slicing_params, layer_height_profile);
-+    if (m_print->config().pellet_modded_printer.value && m_config.pellet_adaptive_layer_height.value)
-+        layer_height_profile = pellet_layer_height_profile_from_overhang(m_slicing_params, *this->model_object(),
-+            float(m_config.adaptive_layer_surface_step.value), float(m_config.adaptive_layer_min_height.value));
-+    else
-+        this->update_layer_height_profile(*this->model_object(), m_slicing_params, layer_height_profile);
++    this->sliced_layer_height_profile(layer_height_profile);
      m_print->throw_if_canceled();
      m_typed_slices = false;
      // The belt state below is only written while belt mode is on (and the min-Z

@@ -300,7 +300,7 @@ index 77d58fbcb..2591e7c75 100644
      "adaptive_infill_mode",
      "adaptive_infill_interior_density",
 diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
-index fd4f89a..c450096 100644
+index a7f4fbc5c..ab00b6bb0 100644
 --- a/src/libslic3r/PrintConfig.hpp
 +++ b/src/libslic3r/PrintConfig.hpp
 @@ -1538,6 +1538,9 @@ PRINT_CONFIG_CLASS_DEFINE(

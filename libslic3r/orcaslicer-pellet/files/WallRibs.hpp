@@ -39,6 +39,8 @@
 
 namespace Slic3r {
 
+class PrintRegion;
+
 // One planned merge of an island's wall loops into a single closed walk.
 struct WallRibMerge
 {
@@ -66,6 +68,8 @@ struct WallRibMerge
     // a lightning-style branch leaning on the wall, so the first rib never prints in the air.
     // After that the rib column carries itself on its own corridors.
     std::vector<std::pair<Point, Point>> founded_links;
+    // Not in GingerSlicer: the region whose walls these are.
+    const PrintRegion *region { nullptr };
 };
 
 // What the previous layer offers to stand on. A rib link is only accepted where every sampled

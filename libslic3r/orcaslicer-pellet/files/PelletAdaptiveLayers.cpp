@@ -6,6 +6,7 @@
 #include "SlicingAdaptive.hpp"
 
 #include <algorithm>
+#include <limits>
 
 namespace Slic3r {
 
@@ -111,7 +112,7 @@ std::vector<double> pellet_layer_height_profile_from_overhang(
     if (min_h > max_h)
         min_h = max_h;
 
-    while (print_z + EPSILON < slicing_params.object_print_z_height()) {
+    while (print_z + EPSILON < slicing_params.object_print_z_uncompensated_height()) {
         // Get adaptive height using overhang-based formula
         float height = as.next_layer_height_overhang(
             static_cast<float>(print_z), 
@@ -120,20 +121,27 @@ std::vector<double> pellet_layer_height_profile_from_overhang(
             max_h, 
             current_facet);
 
-        // Respect manual layer config ranges (user overrides)
+        // Respect manual layer config ranges (user overrides). Not in GingerSlicer: the next z is never past the
+        // start of a range, and where one range ends and the next one starts, the next one counts.
+        double next_start = std::numeric_limits<double>::max();
+        bool   in_range   = false;
         for (auto const& [range, options] : object.layer_config_ranges) {
-            if (print_z >= range.first && print_z <= range.second) {
-                if (options.has("layer_height")) {
-                    height = static_cast<float>(options.opt_float("layer_height"));
-                    stated.push_back(layer_height_profile.size());
-                }
+            if (range.second <= print_z + EPSILON || ! options.has("layer_height") || options.opt_float("layer_height") < EPSILON)
+                continue;
+            if (range.first > print_z + EPSILON) {
+                next_start = range.first;
                 break;
+            }
+            if (! in_range) {
+                height = static_cast<float>(options.opt_float("layer_height"));
+                stated.push_back(layer_height_profile.size());
+                in_range = true;
             }
         }
 
         layer_height_profile.push_back(print_z);
         layer_height_profile.push_back(height);
-        print_z += height;
+        print_z = std::min(print_z + height, next_start);
     }
 
     const auto is_stated = [&stated](size_t z_index) { return std::binary_search(stated.begin(), stated.end(), z_index); };
@@ -196,9 +204,9 @@ std::vector<double> pellet_layer_height_profile_from_overhang(
     }
 
     // Close profile at object top (after smoothing to avoid propagating small closing layer)
-    double z_gap = slicing_params.object_print_z_height() - *(layer_height_profile.end() - 2);
+    double z_gap = slicing_params.object_print_z_uncompensated_height() - *(layer_height_profile.end() - 2);
     if (z_gap > 0.0) {
-        layer_height_profile.push_back(slicing_params.object_print_z_height());
+        layer_height_profile.push_back(slicing_params.object_print_z_uncompensated_height());
         layer_height_profile.push_back(std::clamp(z_gap, static_cast<double>(min_h), static_cast<double>(max_h)));
     }
 
