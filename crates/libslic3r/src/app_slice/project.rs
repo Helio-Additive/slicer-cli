@@ -409,6 +409,8 @@ struct ProjectSettings {
     /// (src/cli_load_project_archive.cpp:362-371).
     replaced: Vec<String>,
     replaced_file_values: std::collections::BTreeMap<String, Vec<String>>,
+    /// The file's lists that index its values per nozzle variant (src/cli_load_project_archive.cpp:391-397).
+    file_variant_index: std::collections::BTreeMap<String, Vec<String>>,
     /// The parent the settings file names, where its values came in (src/cli_named_presets.cpp:119-147).
     file_parent: Option<String>,
 }
@@ -488,6 +490,79 @@ fn config_text(config: &DynamicPrintConfig, key: &str) -> String {
     config.option(key).and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionString>()).map(|o| o.value.clone()).unwrap_or_default()
 }
 
+/// A project whose own filament settings slicer_cli refuses as it reads the file: `Error: <why>` on stderr and exit
+/// status 1; with `--slice` the code's sentence and `why` in result.json, once more on stderr, and the code as the exit
+/// status (src/cli_load_project_archive.cpp:1284-1289, 1319-1324 `set_outcome_failure`).
+#[derive(Debug, Clone)]
+pub struct ProjectFilamentRefusal {
+    pub code: i32,
+    pub why: String,
+}
+
+impl ProjectFilamentRefusal {
+    /// The outcome's string (src/cli_result_json.cpp `set_outcome_failure`).
+    pub fn error_string(&self) -> String {
+        format!("{} {}", super::cli_error_sentence(self.code), self.why)
+    }
+}
+
+impl std::fmt::Display for ProjectFilamentRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+impl std::error::Error for ProjectFilamentRefusal {}
+
+/// CLIUtils.cpp:491-497 (7aff212) `is_hex_colour`: "#RRGGBB" or "#RRGGBBAA".
+fn is_hex_colour(colour: &str) -> bool {
+    let bytes = colour.as_bytes();
+    (bytes.len() == 7 || bytes.len() == 9) && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit)
+}
+
+/// CLIUtils.cpp:499-507 (7aff212) `find_invalid_filament_colour`
+fn find_invalid_filament_colour(colours: &[String], allow_empty: bool) -> Option<usize> {
+    colours.iter().position(|colour| if colour.is_empty() { !allow_empty } else { !is_hex_colour(colour) })
+}
+
+/// src/cli_load_project_archive.cpp:1275-1326 (the front end for 7aff212, gate PIN_7AFF212_CLI), before the presets are
+/// laid under the project: its filament colours must be #RRGGBB or #RRGGBBAA when the file is loaded with every plate
+/// (BambuStudio.cpp 2224-2234), and its filament lists must fit together (2541-2550, the length rule of
+/// PresetBundle::load_config_file_config, on the values the file itself states).
+fn check_project_filaments(file: &DynamicPrintConfig, file_settings: &serde_json::Value, call: PlateCall) -> Result<()> {
+    use crate::config::ConfigOptionStrings;
+    let colours = file.option("filament_colour").and_then(|o| o.as_any().downcast_ref::<ConfigOptionStrings>());
+    if let Some(colours) = colours.filter(|_| call.loaded_plate() == 0) {
+        if let Some(index) = find_invalid_filament_colour(&colours.values, false) {
+            let why = format!(
+                "The project's filament {} has the colour \"{}\"; a filament colour must be #RRGGBB or #RRGGBBAA. Fix it in Bambu Studio, \
+                 or slice one plate",
+                index + 1,
+                colours.values[index]
+            );
+            return Err(ProjectFilamentRefusal { code: crate::utils::CLI_INVALID_VALUES_IN_3MF, why }.into());
+        }
+    }
+    let mut file_lengths = DynamicPrintConfig::new();
+    for key in ["extruder_variant_list", "filament_colour", "filament_extruder_variant", "filament_self_index"] {
+        let Some(values) = file_settings.get(key).and_then(serde_json::Value::as_array) else { continue };
+        let values: Vec<String> = values.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned)).collect();
+        if key == "filament_self_index" {
+            // Only how many there are counts (std::atoi in the C++).
+            let ints = values.iter().map(|v| v.trim().parse().unwrap_or(0)).collect();
+            file_lengths.set_key_value(key, Box::new(crate::config::ConfigOptionInts::from_values(ints)));
+        } else {
+            file_lengths.set_key_value(key, Box::new(ConfigOptionStrings::from_values(values)));
+        }
+    }
+    if !crate::print_config::config_def::filament_variant_lengths_valid(&file_lengths) {
+        let why = "The project's filament settings do not fit together: filament_extruder_variant and filament_self_index do not hold \
+                   one entry per filament. Open and save the project in Bambu Studio";
+        return Err(ProjectFilamentRefusal { code: crate::utils::CLI_DATA_FILE_ERROR, why: why.to_owned() }.into());
+    }
+    Ok(())
+}
+
 /// The steps of the front end on the project's settings, in its order: the flags, the nozzle stats, the plate's
 /// filament map (src/cli_plate_settings.cpp), the legacy placeholders, and what Print::apply does first.
 fn project_settings(
@@ -498,7 +573,11 @@ fn project_settings(
     let mut value: serde_json::Value = serde_json::from_str(embedded).context("Failed to parse 3MF settings JSON")?;
     // src/cli_load_project_archive.cpp:1250-1346: over the presets this engine ships, as the desktop app loads a project.
     let mut file = crate::print::full_print_config_from_settings(&value);
+    if crate::faithful_gate("PIN_7AFF212_CLI") {
+        check_project_filaments(&file, &value, call)?;
+    }
     let (mut replaced, mut replaced_file_values) = (Vec::new(), std::collections::BTreeMap::new());
+    let mut file_variant_index = std::collections::BTreeMap::new();
     let mut rebased_on_presets = false;
     if !job.project_settings_as_saved {
         let loaded = project_presets::load_desktop_project_presets(input, &file, &value, &project.presets, project.file_version.clone())?;
@@ -508,6 +587,7 @@ fn project_settings(
         if let project_presets::DesktopLoad::Rebased(mut rebased) = loaded {
             replaced = project_presets::settings_replaced_by_presets(&file, &rebased)?;
             replaced_file_values = project_presets::replaced_file_values(&replaced, &file, &value);
+            file_variant_index = project_presets::file_variant_index(&file, &value);
             project_presets::keep_file_nozzle_map(&mut rebased, &file);
             file = *rebased;
             rebased_on_presets = true;
@@ -599,7 +679,7 @@ fn project_settings(
             filament_volume_type_given: given("filament_volume_type"),
         },
     )?;
-    Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, flat, replaced, replaced_file_values, file_parent })
+    Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, flat, replaced, replaced_file_values, file_variant_index, file_parent })
 }
 
 /// Slice a project by the call without a plate.
@@ -954,6 +1034,7 @@ fn slice_loaded_plate(
         project_presets::keep_replaced_printed_differently(
             &mut settings_replaced,
             &settings.replaced_file_values,
+            &settings.file_variant_index,
             applied.base.base.full_print_config(),
             &command_line,
         );
