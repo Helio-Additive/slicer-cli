@@ -52,6 +52,8 @@ pub struct ObjectOfLayers {
     /// FIDELITY-NOTE: an object of the shared crate does not know the configuration of its print's default region. These
     /// are the values of its own first region: others only when the object has settings of its own for the two.
     default_shell_layers: (i32, i32),
+    /// Of each layer, whether `regions()[region_id]->fill_surfaces` has a `stTop` one.
+    regions_with_top: Vec<Vec<bool>>,
 }
 
 impl ObjectOfLayers {
@@ -74,6 +76,11 @@ impl ObjectOfLayers {
             height,
             bounding_box,
             trafo_x_axis: object.occlusion_volumes.as_ref().map_or((0., 1.), |(_, trafo)| (trafo[3], trafo[0])),
+            regions_with_top: object
+                .layers
+                .iter()
+                .map(|layer| layer.regions().iter().map(|layerm| layerm.fill_surfaces.surfaces.iter().any(|s| s.surface_type == SurfaceType::Top)).collect())
+                .collect(),
             default_shell_layers: default_region.map_or((0, 0), |config| (config.int("bottom_shell_layers"), config.int("top_shell_layers"))),
         }
     }
@@ -1212,6 +1219,10 @@ pub fn make_fills(layer: &Layer, object: &ObjectOfLayers, octrees: (Option<&Octr
         params.using_internal_flow = !surface_fill.surface.is_solid() && !surface_fill.params.bridge;
         params.no_extrusion_overlap = surface_fill.params.overlap as f32;
         params.config = Some(region_config);
+        // Fill.cpp:1206-1215. Whether the layer above (same region) carries top surfaces, so that
+        // internal solid infill of this layer sits directly below a top surface.
+        f.solid_under_top = crate::pin_e8f1aa0!("FILL")
+            && object.regions_with_top.get(layer.id() + 1).is_some_and(|above| above[surface_fill.region_id]);
         params.pattern = surface_fill.params.pattern;
 
         if surface_fill.params.pattern == LockedZag {

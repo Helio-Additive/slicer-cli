@@ -8,7 +8,10 @@ use crate::clipper_utils::{
 };
 use crate::config_access::ConfigAccess;
 use crate::infill_pattern::InfillPattern;
-use crate::layer_region_surfaces::{prepare_fill_surfaces, process_external_surfaces, slices_to_fill_surfaces_clipped};
+use crate::layer::get_sparse_infill_max_void_area;
+use crate::layer_region_surfaces::{
+    prepare_fill_surfaces, process_external_surfaces, process_external_surfaces_by_offset, slices_to_fill_surfaces_clipped, LowerLayer,
+};
 use crate::libslic3r::{scaled_epsilon, SCALING_FACTOR};
 use crate::perimeter_generator::union_ex_2;
 use crate::print::volume_extruders;
@@ -481,6 +484,24 @@ fn second_external_bridge_layer(this: &mut PrintObject, region_id: usize) -> Res
 /// hands them to `LayerRegion::process_external_surfaces`, whose body in use does not read them. They are not computed
 /// here.
 fn process_external_surfaces_of_object(this: &mut PrintObject) -> Result<()> {
+    if crate::pin_e8f1aa0!("EXTERNAL_SURFACES") {
+        let layers = this.layers();
+        let below = PrintObject::parallel_for(layers.len(), |layer_idx| {
+            Ok(LowerLayer {
+                lslices: to_polygons(&layers[layer_idx].lslices),
+                sparse_infill_max_void_area: get_sparse_infill_max_void_area(&layers[layer_idx])?,
+            })
+        })?;
+        for region_id in 0..this.num_printing_regions() {
+            this.parallel_for_layers(|layer_idx, layer| {
+                let height = layer.height;
+                let lower_layer = layer_idx.checked_sub(1).map(|lower| &below[lower]);
+                process_external_surfaces_by_offset(&mut layer.regions_mut()[region_id], height, lower_layer)
+            })?;
+            throw_if_canceled(this)?;
+        }
+        return Ok(());
+    }
     for region_id in 0..this.num_printing_regions() {
         this.parallel_for_layers(|_, layer| {
             let height = layer.height;

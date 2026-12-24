@@ -7,6 +7,7 @@ use crate::infill_pattern::InfillPattern;
 use crate::libslic3r::{scale_, INSET_OVERLAP_TOLERANCE, SCALING_FACTOR};
 use crate::perimeter_generator::medial_axis;
 use crate::variable_width::variable_width;
+use libslic3r::clipper::libcxx_sort;
 use libslic3r::clipper_utils::cpp::{OffsetPolyline, DEFAULT_END_TYPE, DEFAULT_LINE_JOIN_TYPE, DEFAULT_LINE_MITER_LIMIT};
 use libslic3r::extrusion_entity::{extrusion_entities_append_paths, is_bridge, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionPath, ExtrusionRole};
 use libslic3r::fill::fill_adaptive::Octree;
@@ -166,6 +167,9 @@ pub struct Fill<'a> {
     pub base: SharedFill,
     /// Orca: is_using_template_angle
     pub is_using_template_angle: bool,
+    /// True when the layer above (same print region) has top surfaces, i.e. solid
+    /// infill of this layer sits directly below a top surface.
+    pub solid_under_top: bool,
     /// Octree builds on mesh for usage in the adaptive cubic infill
     pub adapt_fill_octree: Option<&'a Octree>,
     /// FillLightning.hpp:25 `Generator *generator`
@@ -187,6 +191,7 @@ impl<'a> Fill<'a> {
             pattern,
             base: SharedFill::new(),
             is_using_template_angle: false,
+            solid_under_top: false,
             adapt_fill_octree: None,
             generator: None,
             print_config: None,
@@ -337,6 +342,18 @@ impl<'a> Fill<'a> {
             polylines = lines;
         }
 
+        // FillBase.cpp:425-429
+        if crate::pin_e8f1aa0!("FILL") && !polylines.is_empty() {
+            let reorder = if surface.surface_type == SurfaceType::Top {
+                params.config.is_some_and(|config| InfillPattern::from_int(config.int("top_surface_pattern")) != InfillPattern::Lightning)
+            } else {
+                surface.surface_type == SurfaceType::InternalSolid && self.solid_under_top && params.pattern != InfillPattern::Lightning
+            };
+            if reorder {
+                reorder_top_infill_polylines(&mut polylines, self.base.angle, params.flow.width() as f32 / 0.45f32);
+            }
+        }
+
         if !polylines.is_empty() || !thick_polylines.is_empty() {
             // calculate actual flow from spacing (which might have been adjusted by the infill
             // pattern generator)
@@ -464,6 +481,262 @@ impl<'a> Fill<'a> {
 pub(crate) fn remove_short(this: &Fill, polylines: &mut Polylines) {
     let minlength = scale_(0.8 * this.base.spacing);
     polylines.retain(|pl| !(pl.length() < minlength));
+}
+
+/// FillBase.cpp:135-140: scaled units: dy to treat the first line as vertical
+const K_VERTICAL_TOL: f64 = 10.;
+/// x scale_width: dy below which a segment joins a scan row
+const K_ROW_JOIN_TOL: f32 = 10.;
+/// x scale_width: dy within which points belong to one row
+const K_ADJACENT_ROW_TOL: f32 = 20.;
+/// scaled units: x span excess that splits a scan row
+const K_ROW_SPLIT_GAP: i64 = 1800000;
+/// scaled units: end asymmetry that splits a scan row
+const K_ROW_ASYMMETRY_GAP: i64 = 2000000;
+/// scaled units: min x distance to extend the anchor range
+const K_ROW_ENDPOINT_GAP: i64 = 2800 * 1000;
+/// FillBase.cpp:32 `LINE_WIDTH`
+const LINE_WIDTH: f32 = 520.;
+
+/// `Eigen::Rotation2D rotation(angle); rotation * point`: the product of the columns, the second one fused.
+#[derive(Clone, Copy)]
+struct Rotation2D {
+    sin: f64,
+    cos: f64,
+}
+
+impl Rotation2D {
+    fn new(angle: f64) -> Self {
+        Self { sin: angle.sin(), cos: angle.cos() }
+    }
+
+    fn rotate(self, p: Point) -> (f64, f64) {
+        let (x, y) = (p.x as f64, p.y as f64);
+        (y.mul_add(-self.sin, x * self.cos), y.mul_add(self.cos, x * self.sin))
+    }
+
+    /// `Point(rotated[0], rotated[1])`, which rounds
+    fn rotated(self, p: Point) -> Point {
+        let (x, y) = self.rotate(p);
+        Point::new(x.round() as i64, y.round() as i64)
+    }
+}
+
+/// FillBase.cpp:142-155. Keep the fill angle if the first polyline already runs close to vertical in
+/// the rotated frame, otherwise rotate the scan frame by a quarter turn.
+fn top_reorder_scan_angle(polylines: &[Polyline], fill_angle: f32) -> f64 {
+    let fill_angle = fill_angle as f64;
+    let Some([point1, point2, ..]) = polylines.first().map(|polyline| polyline.points.as_slice()) else {
+        return fill_angle;
+    };
+    let rotation = Rotation2D::new(-fill_angle);
+    let (_, y1) = rotation.rotate(*point1);
+    let (_, y2) = rotation.rotate(*point2);
+    if (y1 - y2).abs() < K_VERTICAL_TOL {
+        fill_angle
+    } else if fill_angle < PI / 2. {
+        fill_angle + PI / 2.
+    } else {
+        fill_angle - PI / 2.
+    }
+}
+
+/// The distance between the ends of a segment, along x
+fn x_span(a: Point, b: Point) -> i64 {
+    (a.x - b.x).abs()
+}
+
+/// The first and the last of four, sorted
+fn x_range(xs: [i64; 4]) -> (i64, i64) {
+    xs.iter().fold((i64::MAX, i64::MIN), |(front, back), &x| (front.min(x), back.max(x)))
+}
+
+/// FillBase.cpp:173-221. Split the rotated polylines into near-horizontal scan rows. Segments whose
+/// vertical run is small are joined into the current row; a large x gap between
+/// consecutive segments starts a new row.
+fn top_reorder_split_rows(scan_lines: &[Polyline], scale_width: f32) -> Polylines {
+    let mut rows = Polylines::new();
+    for line in scan_lines {
+        let mut cur = Polyline::new();
+        let points = &line.points;
+        if points.len() >= 2 {
+            cur.points.extend_from_slice(&points[..2]);
+            let mut j = 2;
+            while j < points.len() {
+                if j == points.len() - 1 {
+                    cur.points.push(points[j]);
+                    break;
+                }
+
+                let dist_y = (points[j].y - points[j + 1].y).abs();
+                cur.points.push(points[j]);
+                if (dist_y as f32) < K_ROW_JOIN_TOL * scale_width {
+                    cur.points.push(points[j + 1]);
+                    let [.., before_last, last] = cur.points[..] else { unreachable!("two points were added") };
+                    let d1 = x_span(points[j], points[j + 1]);
+                    let d2 = x_span(last, before_last);
+                    let (front, back) = x_range([points[j].x, points[j + 1].x, last.x, before_last.x]);
+                    let d = (back - front).abs();
+                    if d >= d1 + d2 + K_ROW_SPLIT_GAP || (d1 - d2).abs() > K_ROW_ASYMMETRY_GAP {
+                        cur = Polyline::new(); // gap too wide: start a new row
+                    }
+                    j += 1;
+                }
+                j += 1;
+            }
+        }
+        rows.push(cur);
+    }
+    // A row needs at least one segment; drop point-only leftovers so the
+    // chaining and merging stages below can index points[size() - 2] / points[1] safely.
+    rows.retain(|p| p.points.len() >= 2);
+    rows
+}
+
+/// FillBase.cpp:223-330. Greedy chaining: starting from row 0 (rows must be sorted by y), repeatedly
+/// append the widest unvisited row whose entry point is vertically adjacent to
+/// the current row's exit point and x-overlapping; when stuck, start a new chain.
+fn top_reorder_chain_rows(rows: &[Polyline], scale_width: f32) -> Vec<Vec<usize>> {
+    let row_tol = (LINE_WIDTH * scale_width) as f64 * 1000.;
+    let same_row = |a: Point, b: Point| ((a.y - b.y).abs() as f32) < K_ADJACENT_ROW_TOL * scale_width;
+    // Defensive: rows with fewer than two points cannot be chained; mark them as
+    // consumed so they are never selected as candidates or chain anchors.
+    let mut marked: Vec<bool> = rows.iter().map(|row| row.points.len() < 2).collect();
+    let mut chains: Vec<Vec<usize>> = Vec::new();
+    let Some(mut index_ptr) = marked.iter().position(|marked| !marked) else {
+        return chains;
+    };
+    marked[index_ptr] = true;
+    chains.push(vec![index_ptr]);
+    loop {
+        // Collect unvisited rows whose first flat segment is vertically adjacent to the current row's tail.
+        let points = &rows[index_ptr].points;
+        let p_size = points.len();
+        let tail = points[p_size - 1];
+        let candidates: Vec<(usize, usize)> = (0..rows.len())
+            .filter(|&i| !marked[i])
+            .filter_map(|i| {
+                let row = &rows[i].points;
+                let pi = row.windows(2).position(|segment| same_row(segment[0], segment[1])).unwrap_or(0);
+                (((row[pi].y - tail.y).abs() as f64) < row_tol).then_some((i, pi))
+            })
+            .collect();
+
+        // Anchor x range of the current row's tail, possibly extended by the
+        // previous segment when its endpoints are far apart.
+        let mut left = tail.x;
+        let mut right = points[p_size - 2].x;
+        if p_size >= 4 && same_row(points[p_size - 3], points[p_size - 4]) {
+            let sorted = |a: i64, b: i64| (a.min(b), a.max(b));
+            let x1 = sorted(points[p_size - 1].x, points[p_size - 2].x);
+            let x2 = sorted(points[p_size - 3].x, points[p_size - 4].x);
+            let tail_span = x_span(tail, points[p_size - 2]);
+            for (a, b) in [(x1.0, x2.0), (x1.1, x2.1)] {
+                if (a - b).abs() > K_ROW_ENDPOINT_GAP && (a - b).abs() > tail_span {
+                    left = a.min(b);
+                    right = a.max(b);
+                }
+            }
+        }
+
+        // Keep candidates whose x span overlaps the anchor range, pick the widest one.
+        let mut index = None;
+        let mut max_x_span = i64::MIN;
+        for (i, pi) in candidates {
+            let row = &rows[i].points;
+            let bs = x_span(row[pi], row[pi + 1]);
+            let ts = (left - right).abs();
+            let (front, back) = x_range([row[pi].x, row[pi + 1].x, left, right]);
+            let dd = back - front;
+            if dd < bs + ts && (bs - ts) < ts {
+                let x_span = x_span(row[0], row[1]);
+                if x_span > max_x_span {
+                    index = Some(i);
+                    max_x_span = x_span;
+                }
+            }
+        }
+        if let Some(index) = index {
+            chains.last_mut().expect("the first chain was added").push(index);
+            marked[index] = true;
+            index_ptr = index;
+        }
+
+        // When no row matched, start a new chain at the first unvisited row.
+        let Some(unvisited) = marked.iter().position(|marked| !marked) else {
+            break;
+        };
+        if index.is_none() {
+            index_ptr = unvisited;
+            chains.push(vec![unvisited]);
+            marked[unvisited] = true;
+        }
+    }
+    chains
+}
+
+/// FillBase.cpp:332-377. Splice chains together: when chain i's row n starts right above the tail of
+/// an unconsumed chain j with overlapping x span, insert chain j between the
+/// two halves of chain i.
+fn top_reorder_merge_chains(chains: &[Vec<usize>], rows: &[Polyline], scale_width: f32) -> Vec<Vec<usize>> {
+    let row_tol = (LINE_WIDTH * scale_width) as f64 * 1000.;
+    let mut merged: Vec<Vec<usize>> = Vec::new();
+    let mut consumed = vec![false; chains.len()];
+    for (i, chain) in chains.iter().enumerate() {
+        // Defensive: single-point rows carry no segment to splice on.
+        let splice = (0..chain.len()).filter(|&n| rows[chain[n]].points.len() >= 2).find_map(|n| {
+            let row = &rows[chain[n]].points;
+            let j = (0..chains.len()).find(|&j| {
+                let tail = &chains[j].last().map_or(&[][..], |&last| &rows[last].points[..]);
+                let [.., before_last, last] = tail else { return false };
+                if i == j || consumed[j] {
+                    return false;
+                }
+                let by = row[0].y as f32;
+                let ty = last.y as f32;
+                if !(((by - ty) as f64) < row_tol && (by - ty) > 0.) {
+                    return false;
+                }
+                let bs = x_span(row[0], row[1]);
+                let ts = x_span(*last, *before_last);
+                let (front, back) = x_range([row[0].x, row[1].x, last.x, before_last.x]);
+                back - front < bs + ts
+            })?;
+            Some((n, j))
+        });
+        if let Some((n, j)) = splice {
+            consumed[j] = true;
+            merged.push(chain[..n].to_vec());
+            merged.push(chains[j].clone());
+            merged.push(chain[n..].to_vec());
+        } else if !consumed[i] {
+            merged.push(chain.clone());
+        }
+    }
+    merged
+}
+
+/// FillBase.cpp:379-410 `void reorder_top_infill_polylines(Polylines &polylines, float fill_angle, float scale_width)`
+fn reorder_top_infill_polylines(polylines: &mut Polylines, fill_angle: f32, scale_width: f32) {
+    let turned = |polylines: &[Polyline], rotation: Rotation2D| -> Polylines {
+        polylines.iter().map(|polyline| Polyline::from_points(polyline.points.iter().map(|&p| rotation.rotated(p)).collect())).collect()
+    };
+    let rot_angle = top_reorder_scan_angle(polylines, fill_angle);
+    let mut rows = top_reorder_split_rows(&turned(polylines, Rotation2D::new(-rot_angle)), scale_width);
+    if rows.is_empty() {
+        return;
+    }
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    libcxx_sort(&mut order, |&a, &b| rows[a].points[0].y < rows[b].points[0].y);
+    let rows: Polylines = order.into_iter().map(|i| std::mem::take(&mut rows[i])).collect();
+
+    let chains = top_reorder_chain_rows(&rows, scale_width);
+    let merged = top_reorder_merge_chains(&chains, &rows, scale_width);
+
+    // Rotate the rows back into the original frame and emit them in chained
+    // order, keeping the first occurrence of each row.
+    let mut rows: Vec<Option<Polyline>> = turned(&rows, Rotation2D::new(rot_angle)).into_iter().map(Some).collect();
+    *polylines = merged.iter().flatten().filter_map(|&idx| rows[idx].take()).collect();
 }
 
 /// New paths of a filler that turned its expolygon by `-infill_angle` must be rotated back (FillGyroid.cpp:201-205).

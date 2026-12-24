@@ -159,7 +159,14 @@ impl<'a> GCode<'a> {
                 jerk_to_set = first_layer_travel_jerk;
             }
         } else {
-            if self.process_flow_value("default_acceleration") > 0.0 && self.process_flow_value("travel_acceleration") > 0.0 {
+            // use a lower acceleration for short travel moves near external perimeters to reduce ringing / VFA (vertical fine artifacts).
+            let short_travel_accel = if crate::pin_e8f1aa0!("GCODE") { self.process_flow_value("travel_short_distance_acceleration") } else { 0.0 };
+            let use_short_travel_accel = short_travel_accel > 0.5
+                && matches!(role, ExtrusionRole::ExternalPerimeter | ExtrusionRole::OverhangPerimeter)
+                && travel.length() * scaling_factor() < self.m_config.float_at("retraction_minimum_travel", self.m_writer.extruder_id_or_0() as usize);
+            if use_short_travel_accel {
+                acceleration_to_set = (short_travel_accel + 0.5).floor() as u32;
+            } else if self.process_flow_value("default_acceleration") > 0.0 && self.process_flow_value("travel_acceleration") > 0.0 {
                 acceleration_to_set = (self.process_flow_value("travel_acceleration") + 0.5).floor() as u32;
             }
             if self.process_flow_value("default_jerk") > 0.0 && self.process_flow_value("travel_jerk") > 0.0 {
@@ -419,10 +426,12 @@ impl<'a> GCode<'a> {
         let extruder_id = extruder.id() as usize;
 
         // wipe (if it's enabled for this extruder and we have a stored wipe path and no-zero wipe distance)
+        let mut wipe_performed = false;
         if self.m_config.bool_at("wipe", extruder_id)
             && self.m_wipe.has_path()
             && self.m_config.float_at("wipe_distance", extruder_id) / scaling_factor() > scaled_epsilon() as f64
         {
+            wipe_performed = crate::pin_e8f1aa0!("GCODE");
             let wipe_retractions = self.calculate_wipe_retraction_lengths(toolchange);
             gcode += &if toolchange {
                 self.m_writer.retract_for_toolchange(true, wipe_retractions.retract_length_before_wipe)
@@ -437,8 +446,9 @@ impl<'a> GCode<'a> {
         // methods even if we performed wipe, since this will ensure the entire retraction
         // length is honored in case wipe path was too short.
         let hilbert_curve = InfillPattern::IpHilbertCurve.to_int();
-        if (!self.on_first_layer() || self.m_config.int("bottom_surface_pattern") != hilbert_curve)
-            && (role != ExtrusionRole::TopSolidInfill || self.m_config.int("top_surface_pattern") != hilbert_curve)
+        if wipe_performed
+            || ((!self.on_first_layer() || self.m_config.int("bottom_surface_pattern") != hilbert_curve)
+                && (role != ExtrusionRole::TopSolidInfill || self.m_config.int("top_surface_pattern") != hilbert_curve))
         {
             gcode += &if toolchange { self.m_writer.retract_for_toolchange(false, 0.0) } else { self.m_writer.retract(false, 0.0) };
         }
@@ -612,6 +622,7 @@ impl<'a> GCode<'a> {
 
         let mut dyn_config = DynamicConfig::default();
         let travel_points = self.m_travel_points;
+        let next_wipe = crate::pin_e8f1aa0!("GCODE").then_some(self.m_next_wipe);
         {
             let mut int = |key: &str, value: i32| dyn_config.set_key_value(key, Box::new(ConfigOptionInt::with_value(value)));
             int("previous_extruder", previous_extruder_id);
@@ -643,6 +654,11 @@ impl<'a> GCode<'a> {
             for (i, point) in travel_points.iter().enumerate() {
                 float(&format!("travel_point_{}_x", i + 1), point.x as f32 as f64);
                 float(&format!("travel_point_{}_y", i + 1), point.y as f32 as f64);
+            }
+            // For Snapmaker Artisian
+            if let Some(next_wipe) = next_wipe {
+                float("next_wipe_x", next_wipe.x as f64);
+                float("next_wipe_y", next_wipe.y as f64);
             }
             float("flush_length", wipe_length as f64);
             let flush_count = cpp_min(G_MAX_FLUSH_COUNT, (wipe_volume / G_PURGE_VOLUME_ONE_TIME).round() as i32);

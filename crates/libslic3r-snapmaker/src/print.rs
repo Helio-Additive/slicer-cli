@@ -757,6 +757,13 @@ impl<'a> Print<'a> {
         &self.m_skirt_brim.m_object_skirts[object_idx]
     }
 
+    /// `getObjectExtruderMap(print).find(object->id())` (Print.cpp:2390-2411): the filament, from 1, of the walls of the
+    /// first layer of an object.
+    pub fn object_extruder(&self, object_idx: usize) -> Option<u32> {
+        let filaments = self.live.brim_filaments.as_ref()?;
+        filaments.objects.iter().find(|(object, _)| *object == object_idx).map(|(_, extruder)| *extruder)
+    }
+
     /// `m_brimMap` of an object
     pub fn brim(&self, object_idx: usize) -> &ExtrusionEntityCollection {
         &self.m_skirt_brim.m_brim_map[object_idx]

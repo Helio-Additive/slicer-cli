@@ -317,6 +317,8 @@ pub struct GCode<'a> {
     m_start_gcode_filament: i32,
     /// `travel_point_1..3` of `_do_export`, where the printer travels during a tool change.
     m_travel_points: [Vec2d; 3],
+    /// GCode.hpp:592-593 `m_next_wipe_x`, `m_next_wipe_y`: where the prime tower takes over after a tool change
+    m_next_wipe: crate::gcode::wipe_tower::Vec2f,
     m_initial_layer_extruders: BTreeSet<u32>,
     // Orca: Adaptive PA variables
     /// Used for adaptive PA when extruding paths with multiple, varying flow segments.
@@ -390,6 +392,7 @@ impl<'a> GCode<'a> {
             m_need_change_layer_lift_z: false,
             m_start_gcode_filament: -1,
             m_travel_points: [Vec2d::new(0.0, 0.0); 3],
+            m_next_wipe: crate::gcode::wipe_tower::Vec2f::new(0.0, 0.0),
             m_initial_layer_extruders: BTreeSet::new(),
             m_multi_flow_segment_path_average_mm3_per_mm: 0.0,
             m_multi_flow_segment_path_pa_set: false,

@@ -410,7 +410,7 @@ impl ExtrusionQualityEstimator {
             &path.polyline.points,
             self.prev_layer_boundaries.get(&self.current_object).unwrap_or(&no_boundary),
             path_width,
-            -1.0,
+            if crate::pin_e8f1aa0!("OVERHANG_SPEED") && smallest_distance_with_lower_speed >= 0.0 { 2.0 } else { -1.0 },
             smallest_distance_with_lower_speed,
         );
         let width_inv = 1.0 / path_width;

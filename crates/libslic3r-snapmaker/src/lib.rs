@@ -6,6 +6,52 @@
 //! configuration classes are what is ported. With this engine installed the shared code does what
 //! Bambu Studio does everywhere else, so `slicer_cli-rust --engine snapmaker` refuses to slice.
 
+/// The gates of the move from Snapmaker Orca 2.4.1 (pin `bac6fd5`) to 2.4.2 (pin `e8f1aa0`), every one a
+/// [`faithful_gate`](::libslic3r::faithful_gate): with all of them `0` the port writes the G-code of 2.4.1.
+///
+/// A struct field or a table entry the new pin added is declared without a gate; the gate is on its use.
+pub const PIN_E8F1AA0_GATES: &[&str] = &[
+    // version.inc 13: Snapmaker_VERSION "2.4.2".
+    "PIN_E8F1AA0_VERSION",
+    // PrintConfig.cpp, PrintConfig.hpp: the options, the class members and the flow variants the pin added, the defaults
+    // and the labels it changed, and the check of wipe_tower_filament without nozzle diameters.
+    "PIN_E8F1AA0_CONFIG",
+    // LayerRegion.cpp 710-1042: the top, bottom and bridge surfaces grow by an offset of external_infill_margin instead
+    // of waves; 1073-1082: a small sparse area is made solid before that step. PrintObject.cpp 1685-1694 reads the same
+    // margin for a value no step uses.
+    "PIN_E8F1AA0_EXTERNAL_SURFACES",
+    // GCode.cpp 427-430, 9045-9061: what is left of a retraction after a wipe is retracted then, not before the wipe;
+    // 8784-8790: the acceleration of a short travel to an outer wall; 800-805, 1513-1514, 9262-9264: next_wipe_x and
+    // next_wipe_y in change_filament_gcode; 1602-1611, 1669-1674, 1681-1682: a tool change the prime tower has not
+    // planned is made without it; 1708-1712: no unloading over the tower at the end; 3523-3526: the count of layers
+    // written; 6332-6335, 6773-6793, 7006-7009: a brim is printed by the filament of its object's first walls.
+    "PIN_E8F1AA0_GCODE",
+    // GCode.cpp 8164-8212, GCode/ExtrusionProcessor.cpp: overhang_totally_speed, the overlaps the overhang speeds are
+    // for, none for bridges, and overhanging walls split every 2 mm.
+    "PIN_E8F1AA0_OVERHANG_SPEED",
+    // GCode.cpp 8357-8374: overhang_threshold_participating_cooling. GCode/CoolingBuffer.cpp: cooling_slowdown_logic,
+    // cooling_perimeter_transition_distance and when a fan speed is written.
+    "PIN_E8F1AA0_COOLING",
+    "PIN_E8F1AA0_FILL",
+];
+
+/// Whether the change of Snapmaker Orca 2.4.2 that the gate `PIN_E8F1AA0_<area>` stands for is on. Asked once per call
+/// site.
+#[macro_export]
+macro_rules! pin_e8f1aa0 {
+    ($area:literal) => {{
+        static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *G.get_or_init(|| $crate::pin_e8f1aa0_gate(concat!("PIN_E8F1AA0_", $area)))
+    }};
+}
+
+/// The gate `gate`, which must be one of [`PIN_E8F1AA0_GATES`]. The other changes read options 2.4.2 added, so they are
+/// off where `PIN_E8F1AA0_CONFIG` is.
+pub fn pin_e8f1aa0_gate(gate: &'static str) -> bool {
+    debug_assert!(PIN_E8F1AA0_GATES.contains(&gate), "{gate} is not in PIN_E8F1AA0_GATES");
+    ::libslic3r::faithful_gate(gate) && ::libslic3r::faithful_gate("PIN_E8F1AA0_CONFIG")
+}
+
 pub mod aabb_tree_lines;
 pub mod brim;
 pub mod c_str;
@@ -91,7 +137,7 @@ impl Engine for SnapmakerOrca {
     }
 
     fn app_version(&self) -> &'static str {
-        libslic3r_version::SNAPMAKER_VERSION
+        libslic3r_version::snapmaker_version()
     }
 
     fn slic3r_app_full_name(&self) -> &'static str {
@@ -230,7 +276,7 @@ impl Engine for SnapmakerOrca {
     }
 
     fn static_print_config_classes(&self) -> &'static [StaticPrintConfigClass] {
-        print_config::classes::STATIC_PRINT_CONFIG_CLASSES
+        print_config::static_print_config_classes()
     }
 
     fn new_static_member(&self, cls: &str) -> Option<Box<dyn ConfigOption>> {

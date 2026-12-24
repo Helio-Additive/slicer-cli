@@ -1065,6 +1065,19 @@ impl<'a> GCode<'a> {
             // BBS: emit object brim for the first extruder on the first layer
             if first_layer {
                 for object_idx in self.m_objs_with_brim.clone() {
+                    if crate::pin_e8f1aa0!("GCODE") {
+                        // Sequential (by-object) mode invokes process_layer once per object,
+                        // so only brims of the objects printed in this pass may be consumed
+                        // here; brims of later objects are emitted when their own pass starts.
+                        let printed_in_this_pass = layers.iter().any(|layer_to_print| layer_to_print.object_idx == object_idx);
+                        // Each brim is owned by its object's first-layer wall extruder
+                        // (object_extruder_map, 1-based). Emit a brim only in its owner's
+                        // iteration so every brim is printed with its own filament; brims
+                        // of other extruders are left for their own iteration below.
+                        if !printed_in_this_pass || print.object_extruder(object_idx) != Some(extruder_id + 1) {
+                            continue;
+                        }
+                    }
                     let brim = print.brim(object_idx);
                     if !brim.entities.is_empty() {
                         self.extrude_brim(&mut gcode, brim)?;
@@ -1207,7 +1220,8 @@ impl<'a> GCode<'a> {
                     // BBS: emit object brim before island loop
                     if first_layer && !print_wipe_extrusions && self.m_objs_with_brim.contains(&inst.object_idx) {
                         let brim = print.brim(inst.object_idx);
-                        if !brim.entities.is_empty() {
+                        let owned = !crate::pin_e8f1aa0!("GCODE") || print.object_extruder(inst.object_idx).is_none_or(|owner| owner == extruder_id + 1);
+                        if !brim.entities.is_empty() && owned {
                             self.extrude_brim(&mut gcode, brim)?;
                             self.m_objs_with_brim.remove(&inst.object_idx);
                         }

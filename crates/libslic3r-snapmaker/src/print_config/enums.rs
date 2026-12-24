@@ -426,7 +426,7 @@ pub static s_keys_map_DraftShield: LazyLock<t_config_enum_values> = LazyLock::ne
 config_option_enum_define_static_maps!(DraftShield, s_keys_map_DraftShield, s_keys_names_DraftShield);
 
 cpp_enum! {
-    /// PrintConfig.hpp:282 `enum BedType`
+    /// PrintConfig.hpp:299 `enum BedType`
     BedType {
         BtDefault = 0,
         BtPC = 1,
@@ -440,7 +440,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:386
+/// PrintConfig.cpp:402
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_BedType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -457,7 +457,7 @@ pub static s_keys_map_BedType: LazyLock<t_config_enum_values> = LazyLock::new(||
 config_option_enum_define_static_maps!(BedType, s_keys_map_BedType, s_keys_names_BedType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:301 `enum NozzleType`
+    /// PrintConfig.hpp:318 `enum NozzleType`
     NozzleType {
         NtUndefine = 0,
         NtHardenedSteel = 1,
@@ -467,7 +467,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:419
+/// PrintConfig.cpp:435
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_NozzleType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -480,7 +480,7 @@ pub static s_keys_map_NozzleType: LazyLock<t_config_enum_values> = LazyLock::new
 config_option_enum_define_static_maps!(NozzleType, s_keys_map_NozzleType, s_keys_names_NozzleType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:354 `enum RetractLiftEnforceType`
+    /// PrintConfig.hpp:371 `enum RetractLiftEnforceType`
     RetractLiftEnforceType {
         RletAllSurfaces = 0,
         RletTopOnly = 1,
@@ -489,7 +489,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:450
+/// PrintConfig.cpp:466
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_RetractLiftEnforceType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -502,14 +502,14 @@ pub static s_keys_map_RetractLiftEnforceType: LazyLock<t_config_enum_values> = L
 config_option_enum_define_static_maps!(RetractLiftEnforceType, s_keys_map_RetractLiftEnforceType, s_keys_names_RetractLiftEnforceType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:371 `enum FilamentVolumeType`
+    /// PrintConfig.hpp:388 `enum FilamentVolumeType`
     FilamentVolumeType {
         FvtStandard = 0,
         FvtHighFlow = 1,
     }
 }
 
-/// PrintConfig.cpp:482
+/// PrintConfig.cpp:498
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_FilamentVolumeType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -520,7 +520,7 @@ pub static s_keys_map_FilamentVolumeType: LazyLock<t_config_enum_values> = LazyL
 config_option_enum_define_static_maps!(FilamentVolumeType, s_keys_map_FilamentVolumeType, s_keys_names_FilamentVolumeType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:412 `enum GCodeThumbnailsFormat`
+    /// PrintConfig.hpp:429 `enum GCodeThumbnailsFormat`
     GCodeThumbnailsFormat {
         PNG = 0,
         JPG = 1,
@@ -530,7 +530,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:458
+/// PrintConfig.cpp:474
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_GCodeThumbnailsFormat: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -544,7 +544,7 @@ pub static s_keys_map_GCodeThumbnailsFormat: LazyLock<t_config_enum_values> = La
 config_option_enum_define_static_maps!(GCodeThumbnailsFormat, s_keys_map_GCodeThumbnailsFormat, s_keys_names_GCodeThumbnailsFormat);
 
 cpp_enum! {
-    /// PrintConfig.hpp:420 `enum WipeTowerWallType`
+    /// PrintConfig.hpp:437 `enum WipeTowerWallType`
     WipeTowerWallType {
         WtwRectangle = 0,
         WtwCone = 1,
@@ -552,7 +552,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:474
+/// PrintConfig.cpp:490
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_WipeTowerWallType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[

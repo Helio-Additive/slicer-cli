@@ -591,6 +591,9 @@ impl<'a> WipeTowerIntegration<'a> {
         let wipe_tower_offset = (if tcr.priming { Vec2f::new(0., 0.) } else { self.m_wipe_tower_pos }) + self.m_rib_offset;
         let wipe_tower_rotation = if tcr.priming { 0. } else { alpha };
 
+        // For Snapmaker Artision
+        gcodegen.m_next_wipe = Rotation2Df::new(wipe_tower_rotation).rotate(tcr.start_pos) + wipe_tower_offset;
+
         let tcr_rotated_gcode = self.post_process_wipe_tower_moves(tcr, wipe_tower_offset, wipe_tower_rotation);
 
         let plate_origin_2d = self.plate_origin_2d();
@@ -786,11 +789,23 @@ impl<'a> WipeTowerIntegration<'a> {
         }
     }
 
+    /// GCode.cpp:1606-1609, 1669-1674: the change to a tool the tower has no change to, made without the tower.
+    fn unplanned_tool_change(gcodegen: &mut GCode<'_>, extruder_id: i32) -> String {
+        if !crate::pin_e8f1aa0!("GCODE") || extruder_id < 0 || !gcodegen.m_writer.need_toolchange(extruder_id as u32) {
+            return String::new();
+        }
+        let print_z = gcodegen.m_writer.get_position().z - gcodegen.m_config.float("z_offset");
+        gcodegen.set_extruder(extruder_id as u32, print_z, false)
+    }
+
     /// GCode.cpp:1334-1655
     fn tool_change(&mut self, gcodegen: &mut GCode<'_>, extruder_id: i32, finish_layer: bool) -> ExportResult<String> {
         const FAILED: &str = "Wipe tower generation failed, possibly due to empty first layer.";
         let mut gcode = String::new();
-        let Some(toolchanges) = self.layer_tool_changes() else { return Ok(gcode) };
+        // Local-Z passes may leave a different tool active after the last
+        // planned tower layer. The remaining object still needs its assigned
+        // filament even though there is no tower G-code left to emit.
+        let Some(toolchanges) = self.layer_tool_changes() else { return Ok(Self::unplanned_tool_change(gcodegen, extruder_id)) };
         let is_bbl_printer = gcodegen.is_bbl_printer();
 
         let wanted = gcodegen.m_writer.need_toolchange(extruder_id as u32) || finish_layer;
@@ -840,6 +855,10 @@ impl<'a> WipeTowerIntegration<'a> {
             };
             self.m_last_wipe_tower_print_z = wipe_tower_z;
         }
+
+        // Sparse tower layers may also omit a transition assumed unnecessary by
+        // the preplan. Never let that suppress an actual runtime tool change.
+        gcode += &Self::unplanned_tool_change(gcodegen, extruder_id);
         Ok(gcode)
     }
 
@@ -865,6 +884,9 @@ impl<'a> WipeTowerIntegration<'a> {
 
     /// GCode.cpp:1659-1685
     fn is_empty_wipe_tower_gcode(&self, gcodegen: &GCode<'_>, extruder_id: i32, finish_layer: bool) -> ExportResult<bool> {
+        if crate::pin_e8f1aa0!("GCODE") && extruder_id >= 0 && gcodegen.m_writer.need_toolchange(extruder_id as u32) {
+            return Ok(false);
+        }
         let Some(toolchanges) = self.layer_tool_changes() else { return Ok(true) };
 
         let ignore_sparse = gcodegen.m_config.boolean("wipe_tower_no_sparse_layers")
@@ -888,9 +910,13 @@ impl<'a> WipeTowerIntegration<'a> {
         Ok(true)
     }
 
-    /// GCode.cpp:1687-1702. Print is finished. Now it remains to unload the filament safely with ramming over the wipe tower.
+    /// GCode.cpp:1708-1712, which writes nothing; in 2.4.1 (1687-1702): print is finished. Now it remains to unload the
+    /// filament safely with ramming over the wipe tower.
     fn finalize(&self, gcodegen: &mut GCode<'_>) -> ExportResult<String> {
         let mut gcode = String::new();
+        if crate::pin_e8f1aa0!("GCODE") {
+            return Ok(gcode);
+        }
         // The trailing unload (final purge) is only meaningful for a tower that performed
         // at least one real tool change. For a degenerate tower that never changed tools
         // (e.g. a single raft layer resolving to the object's extruder) m_final_purge is

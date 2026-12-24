@@ -1,22 +1,26 @@
 //! LayerRegion.cpp, the steps of `PrintObject::prepare_infill` that work on one region of one layer: the fill surfaces
 //! are cut out of the typed slices, and the top, bottom and bridge surfaces grow into the infill around them.
 
-use crate::clipper_utils::{closing_ex, diff_ex, diff_pl, expand, intersection, union_ex};
+use crate::clipper_utils::{
+    closing_ex, diff, diff_ex, diff_pl, expand, intersection, intersection_ex, to_polygons, union_ex, union_safety_offset, union_safety_offset_ex,
+};
 use crate::config_access::ConfigAccess;
-use crate::libslic3r::{scale_, scaled_epsilon, std_sort};
+use crate::libslic3r::{scale_, scaled_epsilon, std_sort, unscale_, BRIDGE_INFILL_MARGIN};
 use crate::perimeter_generator::union_ex_2;
+use crate::print_region::nozzle_dmr_avg;
 use crate::region_expansion::{
     lower_by_src_and_boundary, merge_expansions_into_expolygons, propagate_waves, propagate_waves_ex, wave_seeds, RegionExpansion,
     RegionExpansionEx, RegionExpansionParameters, WaveSeed,
 };
-use libslic3r::clipper_utils::cpp::IntersectionEx;
+use libslic3r::clipper::JoinType;
+use libslic3r::clipper_utils::cpp::{offset2, IntersectionEx, Offset, OffsetEx};
 use libslic3r::clipper_utils::ApplySafetyOffset;
 use libslic3r::flow::FlowRole;
-use libslic3r::geometry::{BoundingBox, ExPolygon, ExPolygons, Polygons};
+use libslic3r::geometry::{get_extents_polygons, BoundingBox, ExPolygon, ExPolygons, Polygons};
 use libslic3r::layer::LayerRegion;
 use libslic3r::libslic3r::EPSILON;
 use libslic3r::region_expansion::detect_bridging_direction_from_lines;
-use libslic3r::surface::{Surface, SurfaceType, Surfaces};
+use libslic3r::surface::{surfaces_could_merge, Surface, SurfaceType, Surfaces};
 use libslic3r::Result;
 
 /// Surface.hpp:9-32: the order of `enum SurfaceType`, which is the order `slices_to_fill_surfaces_clipped` stores the
@@ -56,6 +60,7 @@ pub fn prepare_fill_surfaces(this: &mut LayerRegion) {
     let top_shell_layers = config.int("top_shell_layers");
     let bottom_shell_layers = config.int("bottom_shell_layers");
     let sparse_infill_density = config.float("sparse_infill_density");
+    let minimum_sparse_infill_area = config.float("minimum_sparse_infill_area");
 
     // if no solid layers are requested, turn top/bottom surfaces to internal
     if !spiral_mode && top_shell_layers == 0 {
@@ -73,7 +78,22 @@ pub fn prepare_fill_surfaces(this: &mut LayerRegion) {
         }
     }
 
-    if !spiral_mode && (sparse_infill_density - 100.).abs() < EPSILON {
+    if crate::pin_e8f1aa0!("EXTERNAL_SURFACES") {
+        // LayerRegion.cpp:1073-1082
+        if !spiral_mode && sparse_infill_density > 0. {
+            // Turn too small internal regions into solid regions according to the user setting
+            // scaling an area requires two calls!
+            let min_area = scale_(scale_(minimum_sparse_infill_area));
+            // Turn all internal sparse infill into solid infill, if sparse_infill_density is 100%
+            for surface in &mut this.fill_surfaces.surfaces {
+                if surface.surface_type == SurfaceType::Internal
+                    && ((sparse_infill_density - 100.).abs() < EPSILON || surface.expolygon.area() <= min_area)
+                {
+                    surface.surface_type = SurfaceType::InternalSolid;
+                }
+            }
+        }
+    } else if !spiral_mode && (sparse_infill_density - 100.).abs() < EPSILON {
         // Turn all internal sparse infill into solid infill, if sparse_infill_density is 100%
         for surface in &mut this.fill_surfaces.surfaces {
             if surface.surface_type == SurfaceType::Internal {
@@ -329,7 +349,277 @@ fn expand_merge_surfaces(
     expanded.into_iter().map(|expoly| surface_of(surface_type, Some(bridge_angle), expoly)).collect()
 }
 
-/// LayerRegion.cpp:583-703 `process_external_surfaces()`. Its two arguments, the lower layer and the areas of it that are
+/// What `process_external_surfaces()` reads of the layer below.
+pub struct LowerLayer {
+    /// `to_polygons(lower_layer->lslices)`
+    pub lslices: Polygons,
+    /// `lower_layer->get_sparse_infill_max_void_area()`
+    pub sparse_infill_max_void_area: f64,
+}
+
+/// LayerRegion.cpp:708 `EXTERNAL_SURFACES_OFFSET_PARAMETERS`
+const EXTERNAL_SURFACES_JOIN_TYPE: JoinType = JoinType::jtSquare;
+const EXTERNAL_SURFACES_MITER_LIMIT: f64 = 0.;
+
+/// `surfaces_append(dst, src, surfaceTempl)` (Surface.hpp)
+fn surfaces_append(dst: &mut Surfaces, src: ExPolygons, templ: &Surface) {
+    dst.extend(src.into_iter().map(|expolygon| Surface {
+        expolygon,
+        surface_type: templ.surface_type,
+        thickness: templ.thickness,
+        thickness_layers: templ.thickness_layers,
+        bridge_angle: templ.bridge_angle,
+        extra_perimeters: templ.extra_perimeters,
+        ..Default::default()
+    }));
+}
+
+/// The loop over `top` and that over `internal` of `process_external_surfaces()`: the areas of `surfaces[i]` and of every
+/// later surface that could be merged with it, which are left empty.
+fn take_mergeable(surfaces: &mut [Surface], i: usize) -> Polygons {
+    let mut polys = std::mem::take(&mut surfaces[i].expolygon).to_polygons();
+    let (head, tail) = surfaces.split_at_mut(i + 1);
+    for s2 in tail {
+        if !s2.expolygon.is_empty() && surfaces_could_merge(&head[i], s2) {
+            polys.extend(std::mem::take(&mut s2.expolygon).to_polygons());
+        }
+    }
+    polys
+}
+
+/// LayerRegion.cpp:710-1042 `process_external_surfaces()` of 2.4.2: every top, bottom and bridge surface is offset by
+/// `external_infill_margin` and clipped by the fill boundaries, in place of the waves of 2.4.1.
+///
+/// Its argument `lower_layer_covered` is read only where `voids` is not empty, and the line that fills `voids` is
+/// commented out.
+pub fn process_external_surfaces_by_offset(this: &mut LayerRegion, layer_height: f64, lower_layer: Option<&LowerLayer>) -> Result<()> {
+    let config = this.region().config().engine_options.get();
+    let infill_density = config.float("sparse_infill_density");
+    let max_margin: i64;
+    let mut default_margin: i64;
+    let wall_loops = config.int("wall_loops") as i64;
+    if wall_loops > 0 {
+        let external_perimeter_flow = this.flow(FlowRole::ExternalPerimeter, layer_height)?;
+        let perimeter_flow = this.flow(FlowRole::Perimeter, layer_height)?;
+        let shell_width = 0.5f32 * external_perimeter_flow.scaled_width() as f32
+            + external_perimeter_flow.scaled_spacing() as f32
+            + (perimeter_flow.scaled_spacing() * (wall_loops - 1)) as f32;
+        max_margin = (shell_width as f64 * 2f64.sqrt()) as i64;
+        default_margin = max_margin;
+        if (infill_density - 100.).abs() < EPSILON {
+            // A fully solid region has no sparse infill to anchor the external surfaces into. Keep the
+            // smaller legacy default here to avoid reclassifying large internal-solid areas as top surfaces.
+            default_margin = (external_perimeter_flow.scaled_width() + perimeter_flow.scaled_spacing()) / 2
+                + perimeter_flow.scaled_spacing() * (wall_loops - 1);
+        }
+    } else {
+        max_margin = scaled_epsilon() as i64;
+        default_margin = max_margin;
+    }
+    let has_infill = infill_density > 0.;
+    //BBS
+    let nozzle_diameter = nozzle_dmr_avg(this.print_config().engine_options.get(), config);
+    let external_infill_margin = config.float_or_percent("external_infill_margin").get_abs_value(unscale_(max_margin as f64));
+    let mut margin = scale_(external_infill_margin) as f32 as i64;
+    let mut bridge_margin = f32::min(scale_(BRIDGE_INFILL_MARGIN) as f32, scale_(nozzle_diameter * BRIDGE_INFILL_MARGIN / 0.4) as f32) as i64;
+    // if no infill, reduce the margin for everything to only the perimeter
+    if !has_infill {
+        margin = margin.min(max_margin);
+        bridge_margin = bridge_margin.min(max_margin);
+    }
+    let infill_margin = margin;
+    if margin < scaled_epsilon() as i64 {
+        margin = default_margin;
+    }
+    let grown = |expolygon: &ExPolygon, margin: i64| expolygon.offset_ex(margin as f32, EXTERNAL_SURFACES_JOIN_TYPE, EXTERNAL_SURFACES_MITER_LIMIT);
+    // `intersection_ex(offset(surface.expolygon.contour, margin, ...), offset_ex(surface.expolygon, margin, ...))`
+    let grown_inside_contour = |expolygon: &ExPolygon, margin: i64| {
+        let contour = expolygon.contour.offset(margin as f32, EXTERNAL_SURFACES_JOIN_TYPE, EXTERNAL_SURFACES_MITER_LIMIT);
+        intersection_ex(contour.as_slice(), grown(expolygon, margin).as_slice())
+    };
+
+    // 1) Collect bottom and bridge surfaces, each of them grown by a fixed 3mm offset
+    // for better anchoring.
+    // Bottom surfaces, grown.
+    let mut bottom = Surfaces::new();
+    // Bridge surfaces, initialy not grown.
+    let mut bridges = Surfaces::new();
+    // Top surfaces, grown.
+    let mut top = Surfaces::new();
+    // Internal surfaces, not grown.
+    let mut internal = Surfaces::new();
+    // Areas, where an infill of various types (top, bottom, bottom bride, sparse, void) could be placed.
+    let mut fill_boundaries = to_polygons(&this.fill_expolygons);
+
+    // Collect top surfaces and internal surfaces.
+    let max_grid_area = lower_layer.map_or(-1., |lower_layer| lower_layer.sparse_infill_max_void_area);
+    for surface in &this.fill_surfaces.surfaces {
+        match surface.surface_type {
+            SurfaceType::Top => {
+                // Collect the top surfaces, inflate them and trim them by the bottom surfaces.
+                // This gives the priority to bottom surfaces.
+                let expolygons = if max_grid_area < 0. || surface.expolygon.area() < max_grid_area {
+                    grown(&surface.expolygon, margin)
+                } else {
+                    //BBS: Don't need to expand too much in this situation. Expand 3mm to eliminate hole and 1mm for contour
+                    grown_inside_contour(&surface.expolygon, margin)
+                };
+                surfaces_append(&mut top, expolygons, surface);
+            }
+            // Grown by 3mm.
+            SurfaceType::Bottom => surfaces_append(&mut bottom, grown(&surface.expolygon, margin), surface),
+            SurfaceType::BottomBridge if lower_layer.is_none() => surfaces_append(&mut bottom, grown(&surface.expolygon, margin), surface),
+            SurfaceType::BottomBridge => {
+                if !surface.expolygon.is_empty() {
+                    bridges.push(surface.clone());
+                }
+            }
+            SurfaceType::InternalSolid => surfaces_append(&mut internal, grown_inside_contour(&surface.expolygon, infill_margin), surface),
+            _ => internal.push(surface.clone()),
+        }
+    }
+
+    match lower_layer.filter(|_| !bridges.is_empty()) {
+        None => fill_boundaries = union_safety_offset(&fill_boundaries),
+        Some(lower_layer) => {
+            // 1) Calculate the inflated bridge regions, each constrained to its island.
+            let fill_boundaries_ex = union_safety_offset_ex(fill_boundaries.as_slice());
+            let mut bridges_grown: Vec<Polygons> = Vec::with_capacity(bridges.len());
+            let mut bridge_bboxes: Vec<BoundingBox> = Vec::with_capacity(bridges.len());
+            // Bridge expolygons, grown, to be tested for intersection with other bridge regions.
+            let fill_boundaries_ex_bboxes: Vec<BoundingBox> = fill_boundaries_ex.iter().map(|ex| ex.contour.bounding_box()).collect();
+            for bridge in &bridges {
+                // Find the island of this bridge.
+                let pt = bridge.expolygon.contour.points()[0];
+                let island = fill_boundaries_ex.iter().zip(&fill_boundaries_ex_bboxes).find(|(ex, bbox)| bbox.contains_point(&pt) && ex.contains(&pt, true));
+                // Grown by 3mm.
+                //BBS: eliminate too narrow area to avoid generating bridge on top layer when wall loop is 1
+                let mut polys = offset2(
+                    std::slice::from_ref(&bridge.expolygon),
+                    -scale_(nozzle_diameter * 0.1) as f32,
+                    bridge_margin as f32,
+                    EXTERNAL_SURFACES_JOIN_TYPE,
+                    EXTERNAL_SURFACES_MITER_LIMIT,
+                );
+                if let Some((island, _)) = island {
+                    // Found an island, to which this bridge region belongs. Trim it,
+                    polys = intersection(polys.as_slice(), island);
+                }
+                bridge_bboxes.push(get_extents_polygons(&polys));
+                bridges_grown.push(polys);
+            }
+
+            // 2) Group the bridge surfaces by overlaps.
+            let mut bridge_group: Vec<Option<usize>> = vec![None; bridges.len()];
+            let mut n_groups = 0;
+            for i in 0..bridges.len() {
+                // A grup id for this bridge.
+                let mut group_id = bridge_group[i].unwrap_or_else(|| {
+                    n_groups += 1;
+                    n_groups - 1
+                });
+                bridge_group[i] = Some(group_id);
+                // For all possibly overlaping bridges:
+                for j in i + 1..bridges.len() {
+                    if !bridge_bboxes[i].overlap(&bridge_bboxes[j]) || intersection(bridges_grown[i].as_slice(), bridges_grown[j].as_slice()).is_empty() {
+                        continue;
+                    }
+                    // The two bridge regions intersect. Give them the same group id.
+                    if let Some(group_id_new) = bridge_group[j] {
+                        // The j'th bridge has been merged with some other bridge before.
+                        for group in &mut bridge_group[..j] {
+                            if *group == Some(group_id) {
+                                *group = Some(group_id_new);
+                            }
+                        }
+                        group_id = group_id_new;
+                    }
+                    bridge_group[j] = Some(group_id);
+                }
+            }
+
+            // 3) Merge the groups with the same group id, detect bridges.
+            for group_id in 0..n_groups {
+                let members: Vec<usize> = (0..bridges.len()).filter(|&i| bridge_group[i] == Some(group_id)).collect();
+                // This group has no regions assigned as these were moved into another group.
+                let Some(&idx_last) = members.last() else { continue };
+                // Collect the initial ungrown regions and the grown polygons.
+                let mut initial = ExPolygons::new();
+                let mut grown = Polygons::new();
+                for &i in &members {
+                    initial.push(std::mem::take(&mut bridges[i].expolygon));
+                    grown.extend(bridges_grown[i].iter().cloned());
+                }
+                // detect bridge direction before merging grown surfaces otherwise adjacent bridges
+                // would get merged into a single one while they need different directions
+                // also, supply the original expolygon instead of the grown one, because in case
+                // of very thin (but still working) anchors, the grown expolygon would go beyond them
+                let custom_angle = std::f64::consts::PI * config.float("bridge_angle") / 180.;
+                bridges[idx_last].bridge_angle = Some(if custom_angle > 0. {
+                    custom_angle
+                } else {
+                    let (bridging_dir, _unsupported_dist) = detect_bridging_direction(&to_polygons(&initial), &lower_layer.lslices);
+                    std::f64::consts::PI + bridging_dir.y.atan2(bridging_dir.x)
+                });
+                // without safety offset, artifacts are generated (GH #2494)
+                surfaces_append(&mut bottom, union_safety_offset_ex(grown.as_slice()), &bridges[idx_last]);
+            }
+
+            fill_boundaries = to_polygons(&fill_boundaries_ex);
+        }
+    }
+
+    let mut new_surfaces = Surfaces::new();
+    // Intersect the grown surfaces with the actual fill boundaries.
+    let bottom_polygons = surfaces_to_polygons(&bottom);
+    // Merge top and bottom in a single collection.
+    top.append(&mut bottom);
+    for i in 0..top.len() {
+        if top[i].expolygon.is_empty() {
+            continue;
+        }
+        let mut polys = take_mergeable(&mut top, i);
+        if top[i].surface_type == SurfaceType::Top {
+            // Trim the top surfaces by the bottom surfaces. This gives the priority to the bottom surfaces.
+            polys = diff(polys.as_slice(), bottom_polygons.as_slice());
+        }
+        // Don't use a safety offset as fill_boundaries were already united using the safety offset.
+        surfaces_append(&mut new_surfaces, intersection_ex(polys.as_slice(), fill_boundaries.as_slice()), &top[i]);
+    }
+
+    // Subtract the new top surfaces from the other non-top surfaces and re-add them.
+    let mut new_polygons = surfaces_to_polygons(&new_surfaces);
+    if let Some(it) = internal.iter().position(|s| s.surface_type == SurfaceType::InternalSolid) {
+        internal.swap(0, it);
+    }
+    for i in 0..internal.len() {
+        if internal[i].expolygon.is_empty() {
+            continue;
+        }
+        let polys = take_mergeable(&mut internal, i);
+        let new_expolys = diff_ex(polys.as_slice(), new_polygons.as_slice());
+        new_polygons.extend(to_polygons(&new_expolys));
+        surfaces_append(&mut new_surfaces, intersection_ex(new_expolys.as_slice(), fill_boundaries.as_slice()), &internal[i]);
+    }
+
+    this.fill_surfaces.surfaces = new_surfaces;
+    Ok(())
+}
+
+/// `to_polygons(const Surfaces &)` (Surface.hpp)
+fn surfaces_to_polygons(surfaces: &[Surface]) -> Polygons {
+    surfaces.iter().flat_map(|surface| surface.expolygon.to_polygons()).collect()
+}
+
+/// BridgeDetector.hpp:122-127 `detect_bridging_direction(const Polygons &to_cover, const Polygons &anchors_area)`
+fn detect_bridging_direction(to_cover: &Polygons, anchors_area: &Polygons) -> (libslic3r::geometry::PointF, f64) {
+    let overhang_area = diff(to_cover.as_slice(), anchors_area.as_slice());
+    let polylines = libslic3r::geometry::polygon::to_polylines(&overhang_area);
+    let floating = diff_pl(polylines.as_slice(), expand(anchors_area.as_slice(), scaled_epsilon() as f32).as_slice());
+    detect_bridging_direction_from_lines(&libslic3r::geometry::to_lines_polylines(&floating), &overhang_area)
+}
+
+/// LayerRegion.cpp:583-703 `process_external_surfaces()` of 2.4.1. Its two arguments, the lower layer and the areas of it that are
 /// covered, are not read.
 pub fn process_external_surfaces(this: &mut LayerRegion, layer_height: f64) -> Result<()> {
     let config = this.region().config().engine_options.get();

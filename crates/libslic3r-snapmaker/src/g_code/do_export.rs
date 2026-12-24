@@ -978,7 +978,11 @@ impl<'a> GCode<'a> {
             if self.m_print_statistics.total_toolchanges > 0 {
                 file.write(&format!("; total filament change = {}\n", self.m_print_statistics.total_toolchanges));
             }
-            file.write(&format!("; total layers count = {}\n", self.m_layer_count));
+            // m_layer_count is a pre-export estimate that still counts empty layers the exporter
+            // skips (e.g. a cone tip landing exactly on a layer boundary), so it can overshoot;
+            // m_layer_index+1 is the real number of layers written to the file.
+            let layers = if crate::pin_e8f1aa0!("GCODE") { (self.m_layer_index + 1) as i64 } else { self.m_layer_count as i64 };
+            file.write(&format!("; total layers count = {layers}\n"));
             file.write(&self.tag_only(ETags::EstimatedPrintingTimePlaceholder));
             file.write("\n");
             file.write("; CONFIG_BLOCK_START\n");

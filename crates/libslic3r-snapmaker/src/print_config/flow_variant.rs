@@ -109,7 +109,7 @@ pub fn is_filament_flow_variant_option(key: &str) -> bool {
 }
 
 /// PrintConfig.cpp:7472-7532 `process_flow_variant_options()`
-pub const PROCESS_FLOW_VARIANT_OPTIONS: [&str; 46] = [
+pub const PROCESS_FLOW_VARIANT_OPTIONS: [&str; 48] = [
     // speed (region / object / gcode / print)
     "outer_wall_speed",
     "inner_wall_speed",
@@ -133,6 +133,7 @@ pub const PROCESS_FLOW_VARIANT_OPTIONS: [&str; 46] = [
     "overhang_2_4_speed",
     "overhang_3_4_speed",
     "overhang_4_4_speed",
+    "overhang_totally_speed",
     "enable_overhang_speed",
     "slowdown_for_curled_perimeters",
     // acceleration
@@ -143,6 +144,7 @@ pub const PROCESS_FLOW_VARIANT_OPTIONS: [&str; 46] = [
     "initial_layer_acceleration",
     "bridge_acceleration",
     "travel_acceleration",
+    "travel_short_distance_acceleration",
     "sparse_infill_acceleration",
     "internal_solid_infill_acceleration",
     "accel_to_decel_enable",

@@ -769,6 +769,21 @@ impl<'a> GCode<'a> {
         };
         let overhang_4_4 = overhang("overhang_4_4_speed");
         let slowdown_for_curled_perimeters = self.process_flow_bool("slowdown_for_curled_perimeters");
+        if crate::pin_e8f1aa0!("OVERHANG_SPEED") {
+            // GCode.cpp:8182-8212
+            let totally = percent_of(self.process_flow_percent("overhang_totally_speed"), ref_speed);
+            let totally = if totally > 0.5 { totally * 100.0 / ref_speed } else { overhang_4_4 };
+            let dynamic_overhang_speeds =
+                [100.0, overhang("overhang_1_4_speed"), overhang("overhang_2_4_speed"), overhang("overhang_3_4_speed"), overhang_4_4, totally];
+            return self.m_extrusion_quality_estimator.estimate_extrusion_quality(
+                path,
+                &[100.0, 90.0, 75.0, 50.0, 25.0, 0.0],
+                &dynamic_overhang_speeds,
+                ref_speed as f32,
+                speed as f32,
+                slowdown_for_curled_perimeters,
+            );
+        }
         let last = if slowdown_for_curled_perimeters {
             overhang_4_4
         } else {
@@ -958,7 +973,9 @@ impl<'a> GCode<'a> {
         }
 
         let mut new_points: Vec<ProcessedPoint> = Vec::new();
-        if self.process_flow_bool("enable_overhang_speed") && !self.on_first_layer() && (is_bridge(role) || is_perimeter(role)) {
+        if self.process_flow_bool("enable_overhang_speed") && !self.on_first_layer()
+            && (is_perimeter(role) || (is_bridge(role) && !crate::pin_e8f1aa0!("OVERHANG_SPEED")))
+        {
             new_points = self.overhang_speeds(path, sloped.is_some(), speed, filament_max_volumetric_speed, mm3_per_mm);
         }
         // Ignore small speed variations (under 1mm/sec)
@@ -1046,7 +1063,12 @@ impl<'a> GCode<'a> {
 
         let mut comment = String::new();
         if self.m_enable_cooling_markers {
-            comment += ";_EXTRUDE_SET_SPEED";
+            let min_overlap = new_points.iter().fold(f32::MAX, |min_overlap, point| cpp_min(min_overlap, point.overlap));
+            if !crate::pin_e8f1aa0!("COOLING")
+                || participates_in_cooling(self.m_config.int_at("overhang_threshold_participating_cooling", extruder_id as usize), min_overlap, role)
+            {
+                comment += ";_EXTRUDE_SET_SPEED";
+            }
             if role == ExtrusionRole::ExternalPerimeter {
                 comment += ";_EXTERNAL_PERIMETER";
             }
@@ -1256,6 +1278,29 @@ impl<'a> GCode<'a> {
 
         self.set_last_pos(path.last_point());
         Ok(gcode)
+    }
+}
+
+/// GCode.cpp:8357-8372: whether the cooling may slow a path down. `min_overlap` is the smallest overlap of its points with
+/// the layer below, the largest float where it is not known.
+///
+///  { "0%",  Overhang_threshold_participating_cooling_none },
+///  { "10%", Overhang_threshold_participating_cooling_1_4  },
+///  { "25%", Overhang_threshold_participating_cooling_2_4  },
+///  { "50%", Overhang_threshold_participating_cooling_3_4  },
+///  { "75%", Overhang_threshold_participating_cooling_4_4  },
+///  { "95%", Overhang_threshold_participating_cooling_bridge }
+fn participates_in_cooling(overhang_boundary_for_cooling: i32, min_overlap: f32, role: ExtrusionRole) -> bool {
+    if is_bridge(role) {
+        return false;
+    }
+    match overhang_boundary_for_cooling {
+        0 => min_overlap > 0.9,
+        1 => min_overlap > 0.75,
+        2 => min_overlap > 0.5,
+        3 => min_overlap > 0.25,
+        4 => min_overlap > 0.05,
+        _ => true,
     }
 }
 

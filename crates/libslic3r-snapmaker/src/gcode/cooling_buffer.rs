@@ -9,6 +9,7 @@ use crate::g_code_writer::{gcode_flavor, GCodeWriter};
 use crate::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
 use libslic3r::circle::ArcSegment;
 use libslic3r::clipper::libcxx_sort;
+use libslic3r::config::ConfigOptionResolver;
 use libslic3r::geometry::Vec3d;
 use libslic3r::libslic3r::EPSILON;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
@@ -43,6 +44,17 @@ mod cooling_line {
 }
 use cooling_line::*;
 
+/// CoolingBuffer.cpp:21-35 `enum class AdjustableFeatureType`: the features the ConsistentSurface logic slows down
+/// beside those that are no outer walls. `FirstInternalPerimeters` is read nowhere.
+#[derive(Clone, Copy, PartialEq)]
+enum AdjustableFeatureType {
+    None,
+    ExternalPerimeters,
+}
+
+/// PrintConfig.hpp:293-296 `enum CoolingSlowdownLogicType`
+const CSL_CONSISTENT_SURFACE: i32 = 1;
+
 /// CoolingBuffer.cpp:46-105 `struct CoolingLine`
 #[derive(Clone, Copy)]
 struct CoolingLine {
@@ -61,11 +73,31 @@ struct CoolingLine {
     time_max: f32,
     /// If marked with the "slowdown" flag, the line has been slowed down.
     slowdown: bool,
+    // For ConsistentSurface logic - split adjustable vs non-adjustable portions
+    adjustable_length: f32,
+    non_adjustable_length: f32,
+    adjustable_time: f32,
+    non_adjustable_time: f32,
+    adjustable_time_max: f32,
 }
 
 impl CoolingLine {
     fn new(line_start: usize, line_end: usize) -> Self {
-        CoolingLine { ty: 0, line_start, line_end, length: 0.0, feedrate: 0.0, time: 0.0, time_max: 0.0, slowdown: false }
+        CoolingLine {
+            ty: 0,
+            line_start,
+            line_end,
+            length: 0.0,
+            feedrate: 0.0,
+            time: 0.0,
+            time_max: 0.0,
+            slowdown: false,
+            adjustable_length: 0.0,
+            non_adjustable_length: 0.0,
+            adjustable_time: 0.0,
+            non_adjustable_time: 0.0,
+            adjustable_time_max: 0.0,
+        }
     }
 
     fn adjustable_with(&self, slowdown_external_perimeters: bool) -> bool {
@@ -74,6 +106,15 @@ impl CoolingLine {
 
     fn adjustable(&self) -> bool {
         self.ty & TYPE_ADJUSTABLE != 0 && self.time < self.time_max
+    }
+
+    /// CoolingBuffer.cpp:107-115: for ConsistentSurface logic - allows fine-grained control over which features are
+    /// adjustable
+    fn adjustable_features(&self, additional_slowdown_features: AdjustableFeatureType) -> bool {
+        if self.ty & TYPE_ADJUSTABLE == 0 || self.adjustable_time >= self.adjustable_time_max {
+            return false;
+        }
+        self.ty & TYPE_EXTERNAL_PERIMETER == 0 || additional_slowdown_features == AdjustableFeatureType::ExternalPerimeters
     }
 }
 
@@ -87,6 +128,10 @@ struct PerExtruderAdjustments {
     /// Minimum print speed allowed for this extruder.
     slow_down_min_speed: f32,
     dont_slow_down_outer_wall: bool,
+    /// Cooling slowdown logic type for this extruder (Uniform or ConsistentSurface)
+    cooling_slowdown_logic: i32,
+    /// Distance before perimeters where speed transitions back to normal
+    cooling_perimeter_transition_distance: f32,
     /// Parsed lines.
     lines: Vec<CoolingLine>,
     /// Number of adjustable lines, at the start of lines, set by sort_lines_by_decreasing_feedrate().
@@ -195,6 +240,160 @@ impl PerExtruderAdjustments {
         }
         self.time_total = time_total;
     }
+
+    /// CoolingBuffer.cpp:263-271. Calculate the maximum time stretch when slowing down to min_feedrate,
+    /// considering only features allowed by additional_slowdown_features.
+    fn time_stretch_of_features(&self, min_feedrate: f32, additional_slowdown_features: AdjustableFeatureType) -> f32 {
+        let mut time_stretch = 0.0_f32;
+        for line in &self.lines[..self.n_lines_adjustable] {
+            if line.adjustable_features(additional_slowdown_features) && line.feedrate > min_feedrate {
+                time_stretch = line.adjustable_time.mul_add(line.feedrate / min_feedrate - 1.0, time_stretch);
+            }
+        }
+        time_stretch
+    }
+
+    /// CoolingBuffer.cpp:274-289. Slow down all lines matching the feature type to min_feedrate.
+    fn slow_down_features(&mut self, min_feedrate: f32, additional_slowdown_features: AdjustableFeatureType) {
+        let mut time_total = 0.0_f32;
+        for (i, line) in self.lines.iter_mut().enumerate() {
+            if i < self.n_lines_adjustable && line.adjustable_features(additional_slowdown_features) && line.feedrate > min_feedrate {
+                line.adjustable_time = line.adjustable_length / min_feedrate;
+                line.time = line.adjustable_time + line.non_adjustable_time;
+                line.feedrate = min_feedrate;
+                line.slowdown = true;
+            }
+            time_total += line.time;
+        }
+        self.time_total = time_total;
+    }
+
+    /// CoolingBuffer.cpp:293-334. Create non-adjustable segments at the end of perimeter loops for transition smoothing.
+    /// This preserves speed in the last non_adjustable_length mm of each perimeter loop.
+    fn create_non_adjustable_segments(&mut self, non_adjustable_length: f32) {
+        if non_adjustable_length <= 0.0 {
+            return;
+        }
+
+        // Process lines in reverse to accumulate length from the end of each perimeter loop.
+        let mut accumulated_length = 0.0_f32;
+        for line in self.lines.iter_mut().rev() {
+            // Reset accumulator at perimeter boundaries (non-adjustable lines or different feature types).
+            if line.ty & TYPE_ADJUSTABLE == 0 || line.ty & TYPE_EXTRUDE_END != 0 {
+                accumulated_length = 0.0;
+                continue;
+            }
+
+            // Initialize adjustable fields if not set.
+            if line.adjustable_length == 0.0 && line.length > 0.0 {
+                line.adjustable_length = line.length;
+                line.adjustable_time = line.time;
+                line.adjustable_time_max = line.time_max;
+            }
+
+            let remaining_non_adjustable = non_adjustable_length - accumulated_length;
+            if remaining_non_adjustable > 0.0 && line.adjustable_length > 0.0 {
+                let convert_length = line.adjustable_length.min(remaining_non_adjustable);
+                let convert_ratio = convert_length / line.adjustable_length;
+
+                line.non_adjustable_length += convert_length;
+                line.non_adjustable_time = line.adjustable_time.mul_add(convert_ratio, line.non_adjustable_time);
+                line.adjustable_length -= convert_length;
+                line.adjustable_time = (-line.adjustable_time).mul_add(convert_ratio, line.adjustable_time);
+                line.adjustable_time_max =
+                    if line.adjustable_length > 0.0 && self.slow_down_min_speed > 0.0 { line.adjustable_length / self.slow_down_min_speed } else { 0.0 };
+
+                accumulated_length += convert_length;
+            } else {
+                accumulated_length += line.length;
+            }
+        }
+    }
+}
+
+/// CoolingBuffer.cpp:675-752. Slow down an extruder range for ConsistentSurface logic.
+/// This function first tries to slow down only non-visible features (infill, internal perimeters),
+/// and only slows down external perimeters if more time is needed.
+/// Returns the remaining time stretch that couldn't be achieved.
+fn extruder_range_slow_down_consistent_surface(
+    adjustments: &mut [PerExtruderAdjustments],
+    range: &[usize],
+    mut time_stretch: f32,
+    additional_slowdown_features: AdjustableFeatureType,
+) -> f32 {
+    if time_stretch <= 0.0 {
+        return 0.0;
+    }
+
+    // Slow down. Try to equalize the feedrates for the allowed feature types.
+    let mut by_min_print_speed = range.to_vec();
+
+    // Find the highest adjustable feedrate among the extruders for allowed features.
+    let mut feedrate = 0.0_f32;
+    for &idx in &by_min_print_speed {
+        let adj = &mut adjustments[idx];
+        adj.idx_line_begin = 0;
+        adj.idx_line_end = 0;
+        for line in &adj.lines[..adj.n_lines_adjustable] {
+            if line.adjustable_features(additional_slowdown_features) && line.feedrate > feedrate {
+                feedrate = line.feedrate;
+            }
+        }
+    }
+
+    if feedrate == 0.0 {
+        return time_stretch; // No adjustable features found.
+    }
+
+    // Sort by slow_down_min_speed, maximum speed first.
+    libcxx_sort(&mut by_min_print_speed, |&p1: &usize, &p2: &usize| adjustments[p1].slow_down_min_speed > adjustments[p2].slow_down_min_speed);
+
+    // Slow down, fast moves first.
+    let mut adj = 0;
+    while adj < by_min_print_speed.len() {
+        let rest = &by_min_print_speed[adj..];
+        let feedrate_limit = adjustments[rest[0]].slow_down_min_speed;
+        let stretch_at = |adjustments: &[PerExtruderAdjustments], feedrate: f32| {
+            rest.iter().fold(0.0_f32, |time, &idx| time + adjustments[idx].time_stretch_of_features(feedrate, additional_slowdown_features))
+        };
+        let time_stretch_max = stretch_at(adjustments, feedrate_limit);
+
+        if time_stretch_max >= time_stretch {
+            // We can achieve the required time stretch by slowing down to some feedrate above feedrate_limit.
+            // Binary search for the right feedrate.
+            let mut feedrate_high = feedrate;
+            let mut feedrate_low = feedrate_limit;
+            for _ in 0..20 {
+                let feedrate_mid = (feedrate_high + feedrate_low) / 2.0;
+                let stretch = stretch_at(adjustments, feedrate_mid);
+                if stretch < time_stretch {
+                    feedrate_high = feedrate_mid;
+                } else {
+                    feedrate_low = feedrate_mid;
+                }
+                if (stretch - time_stretch).abs() < 0.01 {
+                    break;
+                }
+            }
+            for &idx in rest {
+                adjustments[idx].slow_down_features(feedrate_low, additional_slowdown_features);
+            }
+            return 0.0; // Time stretch achieved.
+        }
+        // Slow down to minimum for these features.
+        time_stretch -= time_stretch_max;
+        for &idx in rest {
+            adjustments[idx].slow_down_features(feedrate_limit, additional_slowdown_features);
+        }
+
+        // Skip extruders with nearly the same slow_down_min_speed.
+        adj += 1;
+        while adj < by_min_print_speed.len() && f64::from(adjustments[by_min_print_speed[adj]].slow_down_min_speed) > f64::from(feedrate_limit) - EPSILON {
+            adj += 1;
+        }
+    }
+
+    time_stretch // Return remaining time stretch that couldn't be achieved.
 }
 
 /// CoolingBuffer.cpp:259-312: a new feedrate when slowing down by time_stretch for segments faster than min_feedrate.
@@ -412,12 +611,19 @@ impl CoolingBuffer {
         let mut map_extruder_to_per_extruder_adjustment = vec![0_usize; self.m_num_extruders as usize];
         for (i, &extruder_id) in self.m_extruder_ids.iter().enumerate() {
             let id = extruder_id as usize;
+            // the value of the extruder, where the option has one
+            let value_of = |value: &dyn Fn(&str) -> f64, key: &str| -> Option<f64> {
+                let size = config.option(key).and_then(|opt| opt.as_vector_base()).map_or(0, |opt| opt.size());
+                (crate::pin_e8f1aa0!("COOLING") && size > id).then(|| value(key))
+            };
             per_extruder_adjustments.push(PerExtruderAdjustments {
                 cooling_slow_down_enabled: config.bool_at("slow_down_for_layer_cooling", id),
                 slow_down_layer_time: config.float_at("slow_down_layer_time", id) as f32,
                 slow_down_min_speed: config.float_at("slow_down_min_speed", id) as f32,
                 // ORCA: To enable dont slow down external perimeters feature per filament (extruder)
                 dont_slow_down_outer_wall: config.bool_at("dont_slow_down_outer_wall", id),
+                cooling_slowdown_logic: value_of(&|key| config.int_at(key, id) as f64, "cooling_slowdown_logic").map_or(0, |logic| logic as i32),
+                cooling_perimeter_transition_distance: value_of(&|key| config.float_at(key, id), "cooling_perimeter_transition_distance").unwrap_or(5.0) as f32,
                 ..Default::default()
             });
             map_extruder_to_per_extruder_adjustment[id] = i;
@@ -687,7 +893,7 @@ impl CoolingBuffer {
             fan_speed_new = 0.0;
             additional_fan_speed_new = 0;
         }
-        if fan_speed_new != self.m_fan_speed as f32 {
+        if fan_speed_new != self.m_fan_speed as f32 || (crate::pin_e8f1aa0!("COOLING") && self.m_current_fan_speed as f32 != fan_speed_new) {
             self.m_fan_speed = fan_speed_new as i32;
             self.m_current_fan_speed = self.m_fan_speed;
             *new_gcode += &GCodeWriter::set_fan_flavor(gcode_flavor(config), self.m_fan_speed as u32);
@@ -766,7 +972,7 @@ impl CoolingBuffer {
                     support_interface_request = true;
                     need_set_fan = true;
                 }
-            } else if line.ty & TYPE_SUPPORT_INTERFACE_FAN_END != 0 && support_interface_request {
+            } else if line.ty & TYPE_SUPPORT_INTERFACE_FAN_END != 0 && (support_interface_request || crate::pin_e8f1aa0!("COOLING")) {
                 if fan.supp_interface_fan_control {
                     support_interface_request = false;
                 }
@@ -776,7 +982,7 @@ impl CoolingBuffer {
                     ironing_request = true;
                     need_set_fan = true;
                 }
-            } else if line.ty & TYPE_IRONING_FAN_END != 0 && ironing_request {
+            } else if line.ty & TYPE_IRONING_FAN_END != 0 && (ironing_request || crate::pin_e8f1aa0!("COOLING")) {
                 if fan.ironing_fan_control {
                     ironing_request = false;
                 }
@@ -894,8 +1100,11 @@ impl CoolingBuffer {
                 } else if force_resume_request && self.m_current_fan_speed != -1 {
                     new_gcode += &GCodeWriter::set_fan_flavor(flavor, self.m_current_fan_speed as u32);
                     force_resume_request = false;
-                } else {
+                } else if !crate::pin_e8f1aa0!("COOLING") {
                     new_gcode += &GCodeWriter::set_fan_flavor(flavor, self.m_fan_speed as u32);
+                } else if self.m_current_fan_speed != self.m_fan_speed {
+                    new_gcode += &GCodeWriter::set_fan_flavor(flavor, self.m_fan_speed as u32);
+                    self.m_current_fan_speed = self.m_fan_speed;
                 }
                 need_set_fan = false;
             }
@@ -923,6 +1132,19 @@ fn calculate_layer_slowdown(per_extruder_adjustments: &mut [PerExtruderAdjustmen
         adj.time_maximum = adj.maximum_time_after_slowdown(true);
         if adj.cooling_slow_down_enabled && !adj.lines.is_empty() {
             by_slowdown_time.push(idx);
+
+            // For ConsistentSurface logic, prepare the non-adjustable segments
+            if adj.cooling_slowdown_logic == CSL_CONSISTENT_SURFACE {
+                // Initialize adjustable fields for all lines
+                for line in adj.lines.iter_mut().filter(|line| line.ty & TYPE_ADJUSTABLE != 0) {
+                    line.adjustable_length = line.length;
+                    line.adjustable_time = line.time;
+                    line.adjustable_time_max = line.time_max;
+                }
+                // Create non-adjustable segments at the end of perimeter loops.
+                adj.create_non_adjustable_segments(adj.cooling_perimeter_transition_distance);
+            }
+
             adj.sort_lines_by_decreasing_feedrate();
         } else {
             elapsed_time_total0 += adj.elapsed_time_total();
@@ -946,7 +1168,18 @@ fn calculate_layer_slowdown(per_extruder_adjustments: &mut [PerExtruderAdjustmen
             // Sum maximum slow down time as if everything was slowed down including the external perimeters.
             let max_time = range.iter().fold(elapsed_time_total0, |total, &i| total + per_extruder_adjustments[i].time_maximum);
             if max_time > slow_down_layer_time {
-                extruder_range_slow_down_non_proportional(per_extruder_adjustments, range, slow_down_layer_time - total);
+                let time_stretch = slow_down_layer_time - total;
+                if per_extruder_adjustments[idx].cooling_slowdown_logic == CSL_CONSISTENT_SURFACE {
+                    // ConsistentSurface: Two-phase slowdown
+                    // Phase 1: Try slowing down only non-external perimeter features (infill, internal perimeters)
+                    let remaining = extruder_range_slow_down_consistent_surface(per_extruder_adjustments, range, time_stretch, AdjustableFeatureType::None);
+                    // Phase 2: if still not enough time, allow external perimeter slowdown.
+                    if remaining > 0.0 {
+                        extruder_range_slow_down_consistent_surface(per_extruder_adjustments, range, remaining, AdjustableFeatureType::ExternalPerimeters);
+                    }
+                } else {
+                    extruder_range_slow_down_non_proportional(per_extruder_adjustments, range, time_stretch);
+                }
             } else {
                 // Slow down to maximum possible.
                 for &i in range {

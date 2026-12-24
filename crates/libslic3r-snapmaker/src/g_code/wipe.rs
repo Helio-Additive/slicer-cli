@@ -138,9 +138,11 @@ impl GCode<'_> {
             return values(retraction_before_wipe, retraction_length_remaining);
         }
 
-        // We will always proceed with incrementing the retraction amount before wiping with the difference
-        // and return the maximum allowed wipe amount to be retracted during the wipe move
-        retraction_before_wipe += retraction_length_remaining - retraction_during_wipe;
+        if !crate::pin_e8f1aa0!("GCODE") {
+            // We will always proceed with incrementing the retraction amount before wiping with the difference
+            // and return the maximum allowed wipe amount to be retracted during the wipe move
+            retraction_before_wipe += retraction_length_remaining - retraction_during_wipe;
+        }
         values(retraction_before_wipe, retraction_during_wipe)
     }
 
