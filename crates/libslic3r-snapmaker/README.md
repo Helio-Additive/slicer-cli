@@ -23,6 +23,10 @@ The other eight jobs have no G-code to compare with:
   four, all with a raft below mixed filaments, where the C++ takes the number of the mixed filament and reads past the
   end of its purge volumes (`get_extruders_order`, ToolOrdering.cpp); two of them crash in some runs only.
 
+Projects are sliced from their model, part by part, as `Print::apply` and PrintObjectSlice.cpp do it: 78 more jobs with
+several parts, modifiers, negative parts, height ranges, instances, painted parts and brims, whose settings come from
+`--config`, are byte-identical too.
+
 Twelve further preset jobs (four processes made for another printer, on three models) are refused by both programs with
 the same sentence.
 
@@ -37,10 +41,6 @@ random numbers of fuzzy skin.
 
 What is left:
 
-- an object with several parts, modifiers or negative parts: its parts are sliced as one mesh, with the settings and the
-  filament of the object. `slices_to_regions()` follows this engine already (`enable_overlap_area_carving`), and no job
-  reaches it before projects are sliced from their model;
-- an object with painted filaments or fuzzy skin that also has several parts, modifiers or height ranges, which is refused;
 - Snapmaker Orca projects (3MF) with their own settings;
 - the command line's reports, compared again with a `slicer_cli-snapmaker` built from today's source.
 
