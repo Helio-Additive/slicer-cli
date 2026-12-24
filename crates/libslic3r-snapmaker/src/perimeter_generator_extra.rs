@@ -199,19 +199,20 @@ fn area(polys: &[Polygon]) -> f64 {
 
 /// PerimeterGenerator.cpp:863-1060 `generate_extra_perimeters_over_overhangs(ExPolygons infill_area, const Polygons
 /// &lower_slices_polygons, int perimeter_count, const Flow &overhang_flow, double scaled_resolution, const
-/// PrintObjectConfig &object_config, const PrintConfig &print_config)`. Function will generate extra perimeters clipped
+/// PrintObjectConfig &object_config, const PrintConfig &print_config, float external_infill_margin)`. Function will generate extra perimeters clipped
 /// over nonbridgeable areas of the provided surface and returns both the new perimeters and Polygons filled by those
-/// clipped perimeters. The last three arguments of the C++ are not read there.
+/// clipped perimeters. `scaled_resolution`, `object_config` and `print_config` of the C++ are not read there.
 fn generate_extra_perimeters_over_overhangs(
     infill_area: &ExPolygons,
     lower_slices_polygons: &Polygons,
     perimeter_count: i32,
     overhang_flow: &Flow,
+    external_infill_margin: f64,
 ) -> (Vec<ExtrusionPaths>, Polygons) {
     let scaled_spacing = overhang_flow.scaled_spacing();
     let spacing = scaled_spacing as f64;
     let scaled_width = overhang_flow.scaled_width() as f64;
-    let anchors_size = i64::min(scale_(EXTERNAL_INFILL_MARGIN) as i64, scaled_spacing * (perimeter_count + 1) as i64);
+    let anchors_size = i64::min(scale_(external_infill_margin) as i64, scaled_spacing * (perimeter_count + 1) as i64);
 
     let mut infill_area_bb = get_extents(infill_area);
     bbox_offset_scaled_epsilon(&mut infill_area_bb);
@@ -376,8 +377,18 @@ impl PerimeterGenerator<'_> {
             && self.above_first_object_layer()
         {
             // Generate extra perimeters on overhang areas, and cut them to these parts only, to save print time and material
+            let wall_loops = self.config.int("wall_loops");
+            let external_infill_margin = if crate::pin_e8f1aa0!("INFILL_MARGIN") {
+                // PerimeterGenerator.cpp:1070-1080
+                let perimeter_spacing = self.perimeter_flow.scaled_spacing();
+                let ext_perimeter_width = self.ext_perimeter_flow.scaled_width();
+                let max_perimeters_width = unscale_((ext_perimeter_width + perimeter_spacing * (wall_loops - 1) as i64) as f64);
+                self.config.float_or_percent("external_infill_margin").get_abs_value(max_perimeters_width) as f32 as f64
+            } else {
+                EXTERNAL_INFILL_MARGIN
+            };
             let (extra_perimeters, filled_area) =
-                generate_extra_perimeters_over_overhangs(infill_area, &self.m_lower_slices_polygons, self.config.int("wall_loops"), &self.overhang_flow);
+                generate_extra_perimeters_over_overhangs(infill_area, &self.m_lower_slices_polygons, wall_loops, &self.overhang_flow, external_infill_margin);
             if !extra_perimeters.is_empty() {
                 let this_islands_perimeters = self.loops.last_mut().expect("an island has walls");
                 let mut new_perimeters: Vec<ExtrusionEntityType> = extra_perimeters.into_iter().flatten().map(ExtrusionEntityType::Path).collect();

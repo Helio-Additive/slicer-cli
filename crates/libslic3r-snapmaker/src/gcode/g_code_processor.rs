@@ -1017,8 +1017,8 @@ impl GCodeProcessor {
                 ("machine_max_speed_e", &mut limits.machine_max_speed_e),
                 ("machine_max_jerk_x", &mut limits.machine_max_jerk_x),
                 ("machine_max_jerk_y", &mut limits.machine_max_jerk_y),
-                // The C++ asks for this key, which no configuration has (cpp:1034).
-                ("machine_max_jerkz", &mut limits.machine_max_jerk_z),
+                // The pin before asked for `machine_max_jerkz`, which no configuration has (cpp:1047).
+                (if crate::pin_e8f1aa0!("GCODE") { "machine_max_jerk_z" } else { "machine_max_jerkz" }, &mut limits.machine_max_jerk_z),
                 ("machine_max_jerk_e", &mut limits.machine_max_jerk_e),
                 ("machine_max_acceleration_extruding", &mut limits.machine_max_acceleration_extruding),
                 ("machine_max_acceleration_retracting", &mut limits.machine_max_acceleration_retracting),

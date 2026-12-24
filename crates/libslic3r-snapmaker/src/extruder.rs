@@ -296,7 +296,11 @@ impl Extruder {
 
     /// Extruder.cpp:196-199
     pub fn retract_length_toolchange(&self) -> f64 {
-        self.m_config.float_at("retract_length_toolchange", self.m_id as usize)
+        if crate::pin_e8f1aa0!("GCODE") {
+            self.m_config.flow_float("retract_length_toolchange", ConfigFlowDomain::Filament, self.m_id)
+        } else {
+            self.m_config.float_at("retract_length_toolchange", self.m_id as usize)
+        }
     }
 
     /// Extruder.cpp:201-204

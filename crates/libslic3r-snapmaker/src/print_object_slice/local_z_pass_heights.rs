@@ -134,6 +134,11 @@ pub fn compute_local_z_gradient_component_heights(mix_b_percent: i32, lower_boun
     let pct_b = mix_b_percent.clamp(0, 100) as f64 / 100.0;
     let pct_a = 1.0 - pct_b;
     let (lo, hi) = bounds(lower_bound, upper_bound);
+    if crate::pin_e8f1aa0!("LOCAL_Z") {
+        // Preserve the requested ratio at the target cycle height. The pass planner
+        // applies the height bounds later; adding lo to each component biases the mix toward 50/50.
+        return (pct_a * (lo + hi), pct_b * (lo + hi));
+    }
     (pct_a.mul_add(hi - lo, lo), pct_b.mul_add(hi - lo, lo))
 }
 
@@ -144,6 +149,16 @@ pub fn choose_local_z_start_with_component_a(pass_heights: &[f64], expected_h_a:
         let (expected_ab, expected_ba) = if pass_i % 2 == 0 { (expected_h_a, expected_h_b) } else { (expected_h_b, expected_h_a) };
         err_ab += (pass_height - expected_ab).abs();
         err_ba += (pass_height - expected_ba).abs();
+    }
+    if crate::pin_e8f1aa0!("LOCAL_Z") {
+        // PrintObjectSlice.cpp:1383-1395. Match component fractions, since fitting to the nominal layer can change
+        // the absolute pass heights. Absolute errors can tie and swap unequal components.
+        let total_height = pass_heights.iter().fold(0.0, |sum, height| sum + height);
+        let even_height = pass_heights.iter().step_by(2).fold(0.0, |sum, height| sum + height);
+        let ratio_a = expected_h_a / f64::max(EPSILON, expected_h_a + expected_h_b);
+        let ratio_even = even_height / f64::max(EPSILON, total_height);
+        err_ab = (ratio_even - ratio_a).abs();
+        err_ba = ((1.0 - ratio_even) - ratio_a).abs();
     }
 
     if err_ab + 1e-6 < err_ba {

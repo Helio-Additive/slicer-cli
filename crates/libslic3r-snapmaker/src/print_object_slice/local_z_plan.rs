@@ -504,7 +504,13 @@ impl Planner<'_> {
             // Keep auto local-Z 2-pass cadence order stable across layers even if the dominant mixed row changes. Per-row phase
             // assignment still controls which filament gets pass-0 vs pass-1. Skip for gradient rows, whose pass[0]/pass[1]
             // assignment is intentional.
-            if !dominant_is_gradient && !self.has_preferred_heights() && pass_heights.len() == 2 && pass_heights[0] > pass_heights[1] {
+            // PrintObjectSlice.cpp:3576-3586. Ordinary two-color rows keep the planner's A/B order, just like isolated
+            // rows. Sorting only single-row layers by height reverses their cadence
+            // when a neighboring mixed region starts or ends.
+            // Retain the existing height ordering for multicolor and pair-cycle rows.
+            let uses_multicolor_order =
+                !crate::pin_e8f1aa0!("LOCAL_Z") || rows[dominant.row_idx].direct.is_some() || rows[dominant.row_idx].uses_pair_cycle();
+            if uses_multicolor_order && !dominant_is_gradient && !self.has_preferred_heights() && pass_heights.len() == 2 && pass_heights[0] > pass_heights[1] {
                 pass_heights.swap(0, 1);
             }
             if pass_heights.len() > 1 {

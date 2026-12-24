@@ -2,7 +2,7 @@
 
 use super::local_z_plan::plan_painted_object;
 use super::mixed_offsets::{apply_mixed_component_surface_offsets, apply_mixed_surface_indentation};
-use crate::clipper_utils::{closing_ex, diff, intersection_ex, opening, to_polygons, union_ex, union_ex_polygons};
+use crate::clipper_utils::{closing_ex, diff, diff_ex, intersection_ex, opening, to_polygons, union_ex, union_ex_polygons};
 use crate::config_access::ConfigAccess;
 use crate::mixed_filament::{mixed_filament_manager, MixedFilament, MixedFilamentManager, SAME_LAYER_POINTILLISME};
 use crate::multi_material_segmentation::multi_material_segmentation_by_painting;
@@ -192,8 +192,28 @@ impl PaintSplit {
             let channel_id = channel_idx as u32;
             let component_local_indices = &self.component_local_layer_index[layer_id][channel_idx];
             let collapse = self.collapse(channel_id);
-            let effective_idx = |local_layer_index: i32| {
-                let effective_filament_id = if collapse {
+            // PrintObjectSlice.cpp:4381-4395. Same-mix painting must retain the parent's virtual filament identity.
+            // Resolving it to a physical tool here would split an otherwise continuous
+            // region and could restart its cadence at the painted zone's first layer.
+            let mut matching_parent_masks = ExPolygons::new();
+            if crate::pin_e8f1aa0!("MM_SEGMENTATION") {
+                if state_masks.is_empty() {
+                    continue;
+                }
+                if collapse && self.mixed_mgr.is_mixed(channel_id, self.num_physical) {
+                    for parent_region in layer.regions() {
+                        let parent_config = region_config(parent_region.region());
+                        if ["wall_filament", "solid_infill_filament", "sparse_infill_filament"].iter().all(|key| parent_config.int(key) == channel_id as i32) {
+                            matching_parent_masks.extend(to_expolygons(&parent_region.slices.surfaces));
+                        }
+                    }
+                    if matching_parent_masks.len() > 1 {
+                        matching_parent_masks = union_ex(&matching_parent_masks[..]);
+                    }
+                }
+            }
+            let effective_filament_id = |local_layer_index: i32| {
+                if collapse {
                     self.mixed_mgr.effective_painted_region_filament_id(
                         channel_id,
                         self.num_physical,
@@ -206,12 +226,17 @@ impl PaintSplit {
                     )
                 } else {
                     channel_id
-                };
-                if (1..=num_extruders).contains(&(effective_filament_id as usize)) {
-                    effective_filament_id as usize - 1
-                } else {
-                    channel_idx - 1
                 }
+            };
+            let mut append_channel_masks = |mut masks: ExPolygons, effective_filament_id: u32| {
+                if effective_filament_id != channel_id && !matching_parent_masks.is_empty() {
+                    by_extruder[channel_idx - 1].append(intersection_ex(&masks[..], &matching_parent_masks[..]));
+                    masks = diff_ex(&masks[..], &matching_parent_masks[..]);
+                }
+                let effective_idx =
+                    if (1..=num_extruders).contains(&(effective_filament_id as usize)) { effective_filament_id as usize - 1 } else { channel_idx - 1 };
+                by_extruder[effective_idx].append(masks);
+                !by_extruder[effective_idx].expolygons.is_empty()
             };
             let has_bias = |local_layer_index: i32| {
                 let offset = self.mixed_mgr.component_surface_offset(
@@ -230,7 +255,7 @@ impl PaintSplit {
             if split_by_zone_phase {
                 for (state_mask, &index) in state_masks.iter().zip(component_local_indices).filter(|(state_mask, _)| !state_mask.is_empty()) {
                     let local_layer_index = if index >= 0 { index } else { layer_id as i32 };
-                    by_extruder[effective_idx(local_layer_index)].append([state_mask.clone()]);
+                    append_channel_masks(vec![state_mask.clone()], effective_filament_id(local_layer_index));
                     layer_has_component_bias |= has_bias(local_layer_index);
                 }
             } else {
@@ -238,10 +263,9 @@ impl PaintSplit {
                     [index] if index >= 0 => index,
                     _ => layer_id as i32,
                 };
-                let region = &mut by_extruder[effective_idx(local_layer_index)];
-                region.append(state_masks.iter().cloned());
+                let filled = append_channel_masks(state_masks.clone(), effective_filament_id(local_layer_index));
                 layer_has_component_bias |=
-                    !region.expolygons.is_empty() && self.mixed_mgr.is_mixed(channel_id, self.num_physical) && has_bias(local_layer_index);
+                    (crate::pin_e8f1aa0!("MM_SEGMENTATION") || filled) && self.mixed_mgr.is_mixed(channel_id, self.num_physical) && has_bias(local_layer_index);
             }
         }
         (by_extruder, layer_has_component_bias)

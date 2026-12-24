@@ -503,6 +503,24 @@ fn next_line(gcode: &str, begin: usize) -> &str {
     &gcode[begin..begin + end]
 }
 
+/// GCodeProcessor.cpp:4625-4653: rewrite the layer total inside machine statistics lines (e.g. Klipper's
+/// "SET_PRINT_STATS_INFO TOTAL_LAYER=...") with the real layer count counted while
+/// processing. The value rendered by the gcode template comes from the [total_layer_count]
+/// placeholder, which is fed with the pre-export layer estimate; that estimate counts empty
+/// layers that the exporter skips, so it can overshoot the number of layers actually present in the file.
+/// A line that still holds a placeholder or other non-numeric token is left untouched on purpose: `None`.
+fn process_total_layer(gcode_line: &str, layer_id: u32) -> Option<String> {
+    // GCodeProcessor.cpp:104-108 `Set_Print_Stats_Info_Tag` and `Total_Layer_Tag`
+    const SET_PRINT_STATS_INFO_TAG: &str = "SET_PRINT_STATS_INFO";
+    const TOTAL_LAYER_TAG: &str = "TOTAL_LAYER=";
+    if !gcode_line.trim_start_matches([' ', '\t']).starts_with(SET_PRINT_STATS_INFO_TAG) {
+        return None;
+    }
+    let pos = gcode_line.find(TOTAL_LAYER_TAG)? + TOTAL_LAYER_TAG.len();
+    let end = pos + gcode_line[pos..].bytes().take_while(u8::is_ascii_digit).count();
+    (end != pos).then(|| format!("{}{layer_id}{}", &gcode_line[..pos], &gcode_line[end..]))
+}
+
 impl GCodeProcessor {
     /// GCodeProcessor.cpp:4030-4769. The C++ rewrites the file it was initialized with; this takes its text and returns
     /// the new one.
@@ -535,6 +553,9 @@ impl GCodeProcessor {
             begin += gcode_line.len();
             line_id += 1;
             post.export_lines.update(gcode_line, line_id, g1_lines_counter);
+            // rewrite machine layer statistics with the real layer count
+            let with_total_layer = if crate::pin_e8f1aa0!("GCODE") { process_total_layer(gcode_line, post.processor.m_layer_id) } else { None };
+            let gcode_line = with_total_layer.as_deref().unwrap_or(gcode_line);
             // replace placeholder lines
             if !post.process_placeholders(gcode_line) {
                 let is = |cmd: &str| GCodeLine::cmd_is_str(gcode_line, cmd);

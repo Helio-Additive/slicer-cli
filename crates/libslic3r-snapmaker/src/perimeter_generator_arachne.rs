@@ -543,8 +543,19 @@ impl PerimeterGenerator<'_> {
                     // ORCA: Expand the polygon with half the perimeter width in addition to the contracted amount,
                     // not the full perimeter width as PS does, to enable thin lettering to print on the top surface without nozzle collisions
                     // due to thin lines being generated
-                    top_expolygons =
-                        offset2_ex(top_expolygons.as_slice(), -top_surface_min_width, top_surface_min_width + (perimeter_width as f64 * 0.85) as f32);
+                    // PerimeterGenerator.cpp:2122-2124: external infill margin
+                    let offset_top_surface = if crate::pin_e8f1aa0!("INFILL_MARGIN") {
+                        let wall_loops = self.config.int("wall_loops") as i64;
+                        let max_perimeters_width = unscale_((ext_perimeter_width + perimeter_spacing * (wall_loops - 1)) as f64);
+                        scale_(self.config.float_or_percent("external_infill_margin").get_abs_value(if wall_loops == 0 { 0. } else { max_perimeters_width })) as i64
+                    } else {
+                        0
+                    };
+                    top_expolygons = offset2_ex(
+                        top_expolygons.as_slice(),
+                        -top_surface_min_width,
+                        offset_top_surface as f32 + top_surface_min_width + (perimeter_width as f64 * 0.85) as f32,
+                    );
 
                     // Get the not-top ExPolygons (including bridges) from current slices and expanded real top ExPolygons (without bridges).
                     let not_top_expolygons = diff_ex(infill_contour.as_slice(), top_expolygons.as_slice());

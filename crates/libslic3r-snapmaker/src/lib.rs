@@ -33,6 +33,11 @@ pub const PIN_E8F1AA0_GATES: &[&str] = &[
     // cooling_perimeter_transition_distance and when a fan speed is written.
     "PIN_E8F1AA0_COOLING",
     "PIN_E8F1AA0_FILL",
+    "PIN_E8F1AA0_INFILL_MARGIN",
+    "PIN_E8F1AA0_BRIDGE_REGION",
+    "PIN_E8F1AA0_SLICES_TO_REGIONS",
+    "PIN_E8F1AA0_LOCAL_Z",
+    "PIN_E8F1AA0_MM_SEGMENTATION",
 ];
 
 /// Whether the change of Snapmaker Orca 2.4.2 that the gate `PIN_E8F1AA0_<area>` stands for is on. Asked once per call

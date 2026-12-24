@@ -200,7 +200,11 @@ fn rotate_extruders_to_start_with(extruders: &[u32], start_extruder: u32) -> Vec
 /// mode.
 fn effective_wipe_tower_volume(config: &DynamicPrintConfig, extruder_id: usize) -> f32 {
     let prime_volume = config.float("prime_volume") as f32;
-    let minimal_purge = config.float_at("filament_minimal_purge_on_wipe_tower", extruder_id) as f32;
+    let minimal_purge = if crate::pin_e8f1aa0!("GCODE") {
+        config.flow_float("filament_minimal_purge_on_wipe_tower", ConfigFlowDomain::Filament, extruder_id as u32) as f32
+    } else {
+        config.float_at("filament_minimal_purge_on_wipe_tower", extruder_id) as f32
+    };
     if prime_volume < minimal_purge {
         minimal_purge
     } else {

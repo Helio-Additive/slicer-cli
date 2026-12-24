@@ -768,6 +768,12 @@ fn expand_candidates_of_cluster(
             bridging_area = closing(bridging_area.as_slice(), flow_spacing as f32);
             bridging_area = intersection(bridging_area.as_slice(), limiting_area.as_slice());
             bridging_area = intersection(bridging_area.as_slice(), total_fill_area.as_slice());
+            // Snapmaker (PrintObject.cpp:2983-2987): on multi-region (multi-material) layers, keep the bridge expansion
+            // inside the candidate's own region, otherwise anchoring onto another region's
+            // walls can produce a bridge printed in the wrong color.
+            if crate::pin_e8f1aa0!("BRIDGE_REGION") && layer.regions().len() > 1 {
+                bridging_area = intersection(bridging_area.as_slice(), to_polygons(&layer.regions()[candidate.region].fill_expolygons).as_slice());
+            }
             bridging_area = diff(bridging_area.as_slice(), total_top_area.as_slice());
             expansion_area = diff(expansion_area.as_slice(), bridging_area.as_slice());
 

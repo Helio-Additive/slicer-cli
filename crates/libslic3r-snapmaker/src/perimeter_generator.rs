@@ -320,8 +320,18 @@ impl<'a> PerimeterGenerator<'a> {
 
         // split the polygons with top/not_top
         // get the offset from solid surface anchor
-        let mut offset_top_surface =
-            scale_(0.9 * (if wall_loops == 0 { 0. } else { unscale_((ext_perimeter_width + perimeter_spacing * (wall_loops - 1)) as f64) })) as i64;
+        let mut offset_top_surface = if crate::pin_e8f1aa0!("INFILL_MARGIN") {
+            // PerimeterGenerator.cpp:573-578
+            let max_perimeters_width = unscale_((ext_perimeter_width + perimeter_spacing * (wall_loops - 1)) as f64);
+            let margin = scale_(self.config.float_or_percent("external_infill_margin").get_abs_value(if wall_loops == 0 { 0. } else { max_perimeters_width })) as i64;
+            if (margin as f64) < crate::libslic3r::scaled_epsilon() {
+                scale_(1.5 * max_perimeters_width) as i64
+            } else {
+                margin
+            }
+        } else {
+            scale_(0.9 * (if wall_loops == 0 { 0. } else { unscale_((ext_perimeter_width + perimeter_spacing * (wall_loops - 1)) as f64) })) as i64
+        };
         // if possible, try to not push the extra perimeters inside the sparse infill
         let inside = 0.9 * (if wall_loops <= 1 { 0. } else { (perimeter_spacing * (wall_loops - 1)) as f64 });
         if offset_top_surface as f64 > inside {

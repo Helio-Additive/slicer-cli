@@ -459,7 +459,8 @@ fn segmentation_top_and_bottom_layers(print_object: &PrintObject, input_expolygo
     })?;
     for (idx, propagated) in propagated.into_iter().enumerate() {
         let (layer_idx, color_idx) = (idx / num_facets_states, idx % num_facets_states);
-        let half = (layer_idx / granularity) & 1;
+        // MultiMaterialSegmentation.cpp:1439-1448: the pin before kept the groups apart; this one goes through the layers in order.
+        let half = if crate::pin_e8f1aa0!("MM_SEGMENTATION") { 0 } else { (layer_idx / granularity) & 1 };
         triangles[color_idx][layer_idx] = [propagated.bottom, propagated.top];
         for (last_idx, last) in propagated.shell_top {
             shell_top[color_idx][last_idx][half].extend(last);

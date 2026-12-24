@@ -36,7 +36,7 @@ pub mod applied_plate;
 
 /// Preset.cpp:996-1039 `s_Preset_filament_options`
 #[rustfmt::skip]
-const PRESET_FILAMENT_OPTIONS: [&str; 110] = [
+const PRESET_FILAMENT_OPTIONS: [&str; 113] = [
     "default_filament_colour", "required_nozzle_HRC", "filament_diameter", "pellet_flow_coefficient", "filament_type", "filament_soluble",
     "filament_is_support", "filament_max_volumetric_speed", "filament_flow_ratio", "filament_density", "filament_adhesiveness_category",
     "filament_cost", "filament_minimal_purge_on_wipe_tower", "nozzle_temperature", "nozzle_temperature_initial_layer", "cool_plate_temp",
@@ -44,8 +44,8 @@ const PRESET_FILAMENT_OPTIONS: [&str; 110] = [
     "textured_cool_plate_temp_initial_layer", "eng_plate_temp_initial_layer", "hot_plate_temp_initial_layer", "textured_plate_temp_initial_layer",
     "supertack_plate_temp_initial_layer", "supertack_plate_temp", "graphic_effect_plate_temp", "graphic_effect_plate_temp_initial_layer",
     "temperature_vitrification", "filament_is_high_temperature", "reduce_fan_stop_start_freq", "dont_slow_down_outer_wall",
-    "slow_down_for_layer_cooling", "fan_min_speed", "fan_max_speed", "enable_overhang_bridge_fan", "overhang_fan_speed", "overhang_fan_threshold",
-    "close_fan_the_first_x_layers", "full_fan_speed_layer", "fan_cooling_layer_time", "slow_down_layer_time", "slow_down_min_speed",
+    "slow_down_for_layer_cooling", "cooling_slowdown_logic", "cooling_perimeter_transition_distance", "fan_min_speed", "fan_max_speed", "enable_overhang_bridge_fan", "overhang_fan_speed", "overhang_fan_threshold",
+    "overhang_threshold_participating_cooling", "close_fan_the_first_x_layers", "full_fan_speed_layer", "fan_cooling_layer_time", "slow_down_layer_time", "slow_down_min_speed",
     "filament_start_gcode", "filament_end_gcode", "activate_air_filtration", "during_print_exhaust_fan_speed", "complete_print_exhaust_fan_speed",
     "filament_retraction_length", "filament_z_hop", "filament_z_hop_types", "filament_retract_lift_above", "filament_retract_lift_below",
     "filament_retract_lift_enforce", "filament_retraction_speed", "filament_deretraction_speed", "filament_retract_restart_extra",
