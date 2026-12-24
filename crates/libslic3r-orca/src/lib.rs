@@ -445,6 +445,11 @@ impl Engine for OrcaSlicer {
         let _ = (painting_extruders, num_extruders, config);
     }
 
+    /// PrintObjectSlice.cpp:503-516
+    fn overlap_carving(&self, _config: &DynamicPrintConfig) -> ::libslic3r::print_object_slice::OverlapCarving {
+        ::libslic3r::print_object_slice::OverlapCarving::LastListed
+    }
+
     fn painted_regions_of_every_filament(&self) -> bool {
         false
     }

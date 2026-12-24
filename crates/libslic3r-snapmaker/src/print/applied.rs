@@ -118,7 +118,8 @@ pub fn enable_timelapse_print(config: &DynamicPrintConfig) -> bool {
     config.int("timelapse_type") == TL_SMOOTH
 }
 
-/// Print.cpp:515-522 `static float effective_max_wipe_tower_volume(const PrintConfig& config)`
+/// Print.cpp:516-524 `static float effective_max_wipe_tower_volume(const PrintConfig& config)`. Without a filament it is the
+/// prime volume, as an empty maximum gives.
 fn effective_max_wipe_tower_volume(config: &DynamicPrintConfig) -> f32 {
     let minimal = config.floats("filament_minimal_purge_on_wipe_tower").iter().copied().fold(f64::NEG_INFINITY, f64::max);
     (config.float("prime_volume") as f32).max(minimal as f32)

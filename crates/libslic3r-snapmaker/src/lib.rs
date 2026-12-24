@@ -36,6 +36,8 @@ pub const PIN_E8F1AA0_GATES: &[&str] = &[
     "PIN_E8F1AA0_INFILL_MARGIN",
     "PIN_E8F1AA0_BRIDGE_REGION",
     "PIN_E8F1AA0_SLICES_TO_REGIONS",
+    "PIN_E8F1AA0_SUPPORT",
+    "PIN_E8F1AA0_RESOURCES",
     "PIN_E8F1AA0_LOCAL_Z",
     "PIN_E8F1AA0_MM_SEGMENTATION",
 ];
@@ -530,6 +532,15 @@ impl Engine for SnapmakerOrca {
         config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
     ) {
         print_apply::append_mixed_component_extruders(painting_extruders, num_extruders, config)
+    }
+
+    /// PrintObjectSlice.cpp:430-484, with the setting `enable_overlap_area_carving`; 2.4.1 always took the smaller area.
+    fn overlap_carving(&self, config: &DynamicPrintConfig) -> ::libslic3r::print_object_slice::OverlapCarving {
+        if !pin_e8f1aa0!("SLICES_TO_REGIONS") || config.opt_bool("enable_overlap_area_carving") {
+            ::libslic3r::print_object_slice::OverlapCarving::SmallerArea
+        } else {
+            ::libslic3r::print_object_slice::OverlapCarving::LastListed
+        }
     }
 
     fn painted_regions_of_every_filament(&self) -> bool {

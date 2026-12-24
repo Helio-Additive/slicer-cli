@@ -100,8 +100,10 @@ mod tests {
             HighFlowResult::Unsupported(what) => format!("unsupported: {what}"),
         };
         assert_eq!(level("PLA", "Snapmaker PLA SnapSpeed @U1"), "compatible");
+        // 2.4.2 lists every TPU as unavailable; 2.4.1 named TPU 85A there and TPU 90A as not recommended.
         assert_eq!(level("TPU", "Snapmaker  TPU  85A @U1"), "unsupported: TPU  85A");
-        assert_eq!(level("TPU", "Snapmaker TPU 90A @U1"), "not recommended: TPU 90A");
+        assert_eq!(level("TPU", "Snapmaker TPU 90A @U1"), "unsupported: TPU 90A");
+        assert_eq!(level("PLA", "Snapmaker PLA Wood @U1"), "not recommended: PLA Wood");
         assert_eq!(level("PETG-CF", "Generic"), "not recommended: CF/GF filaments");
         assert_eq!(level("PLA", "ABCF"), "compatible");
     }

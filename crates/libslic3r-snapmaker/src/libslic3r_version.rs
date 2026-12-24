@@ -13,7 +13,7 @@ pub const SLIC3R_APP_FULL_NAME: &str = "Snapmaker Orca";
 pub const GCODEVIEWER_APP_NAME: &str = "Snapmaker_Orca G-code Viewer";
 // libslic3r.h:7  #define GCODEVIEWER_APP_KEY  "Snapmaker_OrcaGcodeViewer"
 pub const GCODEVIEWER_APP_KEY: &str = "Snapmaker_OrcaGcodeViewer";
-// version.inc:13  set(Snapmaker_VERSION "2.4.1"); src/common_func/common_func.hpp
+// version.inc:13  set(Snapmaker_VERSION "2.4.2"); src/common_func/common_func.hpp
 pub const SNAPMAKER_VERSION: &str = "2.4.2";
 /// The same at the pin before, bac6fd5.
 pub const SNAPMAKER_VERSION_PIN_BAC6FD5: &str = "2.4.1";
@@ -27,15 +27,28 @@ pub fn snapmaker_version() -> &'static str {
     }
 }
 
-/// The resources of the engine's source, for the tests that read its tables: `None` where the source is not checked out
-/// or is another version than the one this crate follows (`Snapmaker_VERSION` in version.inc).
+/// A resources folder with the filament tables of the engine's source (`profiles/Snapmaker/filament/*.json`), for the tests
+/// that read them: `None` where the source, with its submodule submodules/Profiles, is not checked out or is another version
+/// than the one this crate follows (`Snapmaker_VERSION` in version.inc). The tables are copied: the engine reads them under
+/// `profiles/`, and its source keeps them in the submodule.
 #[cfg(test)]
 pub(crate) fn resources_of_the_pin() -> Option<std::path::PathBuf> {
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../references/SnapmakerOrca");
-    let version = std::fs::read_to_string(source.join("version.inc")).unwrap_or_default();
-    if version.contains(&format!("set(Snapmaker_VERSION \"{SNAPMAKER_VERSION}\")")) {
-        return Some(source.join("resources"));
-    }
-    eprintln!("skipped: references/SnapmakerOrca is not Snapmaker Orca {SNAPMAKER_VERSION}");
-    None
+    static ROOT: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../references/SnapmakerOrca");
+        let version = std::fs::read_to_string(source.join("version.inc")).unwrap_or_default();
+        let tables = source.join("submodules/Profiles/Snapmaker/filament");
+        if !version.contains(&format!("set(Snapmaker_VERSION \"{SNAPMAKER_VERSION}\")")) || !tables.is_dir() {
+            eprintln!("skipped: references/SnapmakerOrca is not Snapmaker Orca {SNAPMAKER_VERSION} with its submodules");
+            return None;
+        }
+        let root = std::env::temp_dir().join(format!("libslic3r-snapmaker-tests-{}", std::process::id()));
+        let to = root.join("profiles/Snapmaker/filament");
+        std::fs::create_dir_all(&to).expect("a folder for the tables");
+        for name in ["filament_allow_list.json", "filament_compatibility.json", "filament_hot_bed_nozzles.json"] {
+            std::fs::copy(tables.join(name), to.join(name)).expect(name);
+        }
+        Some(root)
+    })
+    .clone()
 }

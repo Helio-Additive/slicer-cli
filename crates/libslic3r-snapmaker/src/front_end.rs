@@ -170,30 +170,28 @@ fn bed_temperature_detail(config: &DynamicPrintConfig, used_extruders: &[usize])
     format!("The bed reaches {bed_max} C on this plate; {}. ", softened.join("; "))
 }
 
-/// cli_snapmaker.cpp:1338-1354 `snapmaker_profiles_dir`
+/// cli_snapmaker.cpp:1392-1411 `snapmaker_profiles_dir`. From 2.4.2 the engine's source has no Snapmaker presets among its
+/// resources: they are in its submodule submodules/Profiles, and `cmake/snapmaker_resources.cmake` makes the whole tree in
+/// `resources/snapmaker`. The source's own folder is read for 2.4.1 only.
 pub fn snapmaker_profiles_dir(exe_dir: &Path) -> Option<PathBuf> {
-    first_directory(
-        exe_dir,
-        &[
-            "../resources/snapmaker/profiles",
-            "resources/snapmaker/profiles",
-            "../references/SnapmakerOrca/resources/profiles",
-            "../../references/SnapmakerOrca/resources/profiles",
-        ],
-    )
+    const PLACES: [&str; 4] = [
+        "../resources/snapmaker/profiles",
+        "resources/snapmaker/profiles",
+        "../references/SnapmakerOrca/resources/profiles",
+        "../../references/SnapmakerOrca/resources/profiles",
+    ];
+    first_directory(exe_dir, if crate::pin_e8f1aa0!("RESOURCES") { &PLACES[..2] } else { &PLACES })
 }
 
-/// cli_snapmaker.cpp:1297-1311 `snapmaker_resources_root`
+/// cli_snapmaker.cpp:1299-1315 `snapmaker_resources_root`; the engine's source holds all of them for 2.4.1 only.
 pub fn snapmaker_resources_root(exe_dir: &Path) -> Option<PathBuf> {
-    let info = first_directory(
-        exe_dir,
-        &[
-            "../references/SnapmakerOrca/resources/info",
-            "../../references/SnapmakerOrca/resources/info",
-            "../resources/snapmaker/info",
-            "resources/snapmaker/info",
-        ],
-    );
+    const PLACES: [&str; 4] = [
+        "../references/SnapmakerOrca/resources/info",
+        "../../references/SnapmakerOrca/resources/info",
+        "../resources/snapmaker/info",
+        "resources/snapmaker/info",
+    ];
+    let info = first_directory(exe_dir, if crate::pin_e8f1aa0!("RESOURCES") { &PLACES[2..] } else { &PLACES });
     info?.parent().map(Path::to_path_buf)
 }
 

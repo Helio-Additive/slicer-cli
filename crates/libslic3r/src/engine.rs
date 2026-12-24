@@ -371,6 +371,9 @@ pub trait Engine: Send + Sync {
     /// whose G-code is compared with them.
     fn painted_objects_read_the_model(&self) -> bool;
 
+    /// `slices_to_regions()` (PrintObjectSlice.cpp): which of two overlapping parts of an object keeps the overlap.
+    fn overlap_carving(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> crate::print_object_slice::OverlapCarving;
+
     /// `Print::apply()` (PrintApply.cpp): whether an object painted with several filaments gets a region for every filament of
     /// the job. `false`: for the filaments it is painted with only.
     fn painted_regions_of_every_filament(&self) -> bool;
@@ -1185,6 +1188,10 @@ mod bambu_pin {
             _num_extruders: usize,
             _config: &crate::print_config::config_def::DynamicPrintConfig,
         ) {
+        }
+
+        fn overlap_carving(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> crate::print_object_slice::OverlapCarving {
+            crate::print_object_slice::OverlapCarving::Volumes { order_independent: config.opt_bool("enable_order_independent_overlap_carving") }
         }
 
         fn painted_regions_of_every_filament(&self) -> bool {

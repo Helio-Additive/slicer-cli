@@ -264,7 +264,7 @@ impl ModelGeometryRegions {
                 &zs,
                 sliced,
                 clip_multipart_objects.load(Ordering::Relaxed),
-                self.full.opt_bool("enable_order_independent_overlap_carving"),
+                crate::engine::engine().overlap_carving(&self.full),
                 cancel,
             )?;
             for (by_layer, &id) in regions.into_iter().zip(&instance.live_indices) {
@@ -1158,6 +1158,18 @@ fn volume_region_id(layer_range: &LayerRangeRegions, idx_region: usize) -> i32 {
     }
 }
 
+/// Which of two overlapping parts of an object keeps the overlap in [`slices_to_regions`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlapCarving {
+    /// Bambu Studio: the part listed last carves those before it; with `order_independent`
+    /// (`enable_order_independent_overlap_carving`) the part with the smaller bounding box carves the other.
+    Volumes { order_independent: bool },
+    /// The forks: the part listed last carves those before it.
+    LastListed,
+    /// Snapmaker Orca with `enable_overlap_area_carving`: the region with the smaller area on the layer carves the other.
+    SmallerArea,
+}
+
 /// PrintObjectSlice.cpp:330-642 `static std::vector<std::vector<ExPolygons>> slices_to_regions(ModelVolumePtrs
 /// model_volumes, const PrintObjectRegions &print_object_regions, const std::vector<float> &zs,
 /// std::vector<VolumeSlices> &&volume_slices, const bool clip_multipart_objects, const bool
@@ -1166,6 +1178,10 @@ fn volume_region_id(layer_range: &LayerRangeRegions, idx_region: usize) -> i32 {
 /// `clip_multipart_objects`: if clipping is disabled, then ExPolygons produced by different volumes will
 /// never be merged, thus they will be allowed to overlap. It is up to the model designer to handle these
 /// overlaps.
+///
+/// `overlap_carving`: which of two overlapping parts loses the overlap. The forks (OrcaSlicer PrintObjectSlice.cpp 338-560,
+/// Snapmaker Orca PrintObjectSlice.cpp 265-520) clip every pair of volumes and have none of Bambu Studio's shortcuts, which
+/// leave the points of a polygon as they were where the forks' Boolean operation orders them anew.
 #[allow(clippy::too_many_arguments)]
 pub fn slices_to_regions(
     model_volumes: &[ModelVolume],
@@ -1173,9 +1189,11 @@ pub fn slices_to_regions(
     zs: &[f32],
     volume_slices: Vec<VolumeSlices>,
     clip_multipart_objects_: bool,
-    order_independent_overlap_carving: bool,
+    overlap_carving: OverlapCarving,
     throw_on_cancel_callback: ThrowOnCancel,
 ) -> Result<Vec<Vec<ExPolygons>>, CanceledException> {
+    let order_independent_overlap_carving = overlap_carving == OverlapCarving::Volumes { order_independent: true };
+    let bambu_shortcuts = matches!(overlap_carving, OverlapCarving::Volumes { .. });
     // model_volumes_sort_by_id(model_volumes): the volumes are reached through the regions below.
     let mut volume_slices = volume_slices;
     let mv = |layer_range: &LayerRangeRegions, idx_region: usize| -> &ModelVolume {
@@ -1334,7 +1352,7 @@ pub fn slices_to_regions(
                 // have to be subtracted. Restricted to one region on purpose: across regions a
                 // later volume carves the earlier ones, and merging by region would replace that
                 // per-volume order with the order the regions happen to appear in.
-                if !has_modifier && clip_multipart_objects_ && n_model_parts >= 2 && single_region && single_region_id >= 0 {
+                if bambu_shortcuts && !has_modifier && clip_multipart_objects_ && n_model_parts >= 2 && single_region && single_region_id >= 0 {
                     let mut parts = ExPolygons::new();
                     let mut n_appended: i32 = 0;
                     for idx_region in 0..layer_range.volume_regions.len() {
@@ -1391,12 +1409,12 @@ pub fn slices_to_regions(
                             let parent = region.parent as usize;
                             let source = std::mem::take(&mut temp_slices[idx_region].expolygons);
                             let skip_periodic = match &region.region {
-                                Some(r) => {
+                                Some(r) if bambu_shortcuts => {
                                     let r = r.borrow();
                                     cfg_bool(r.config(), "periodic_modifier")
                                         && !crate::print_object::faithful::periodic_modifier_active(r.config(), z_idx as i32)
                                 }
-                                None => false,
+                                _ => false,
                             };
                             if skip_periodic || temp_slices[parent].expolygons.is_empty() {
                                 temp_slices[idx_region].expolygons.clear();
@@ -1411,6 +1429,52 @@ pub fn slices_to_regions(
                         } else if (model_volume.is_model_part() && clip_multipart_objects_) || model_volume.is_negative_volume() {
                             // Clip every non-zero region preceding it.
                             let current_is_negative = model_volume.is_negative_volume();
+                            if !bambu_shortcuts {
+                                // The area of each region on this layer, before this region's carvings start. It is not brought up
+                                // to date while they change the slices (Snapmaker Orca PrintObjectSlice.cpp:439-448).
+                                let mut region_area_map: std::collections::HashMap<i32, f64> = std::collections::HashMap::new();
+                                if overlap_carving == OverlapCarving::SmallerArea {
+                                    for ts in &temp_slices {
+                                        if ts.region_id >= 0 && !ts.expolygons.is_empty() {
+                                            *region_area_map.entry(ts.region_id).or_insert(0.) += ts.expolygons.iter().map(|e| e.area()).sum::<f64>();
+                                        }
+                                    }
+                                }
+                                for idx_region2 in 0..idx_region {
+                                    if temp_slices[idx_region2].expolygons.is_empty()
+                                        || mv(layer_range, idx_region2).is_negative_volume()
+                                        || !overlap_in_xy(volume_region_bbox(layer_range, idx_region), volume_region_bbox(layer_range, idx_region2))
+                                    {
+                                        continue;
+                                    }
+                                    let pid_current = volume_region_id(layer_range, idx_region);
+                                    let pid_other = volume_region_id(layer_range, idx_region2);
+                                    // Same-region pairs, pairs without a region and negative volumes take the plain difference.
+                                    let current_carves = if overlap_carving != OverlapCarving::SmallerArea
+                                        || current_is_negative
+                                        || pid_current == -1
+                                        || pid_other == -1
+                                        || pid_current == pid_other
+                                    {
+                                        true
+                                    } else {
+                                        // Snapmaker Orca PrintObjectSlice.cpp:459-473: the smaller area of the layer carves the larger;
+                                        // while the two stay within 1.5x the region listed first does.
+                                        let area_current = region_area_map.get(&pid_current).copied().unwrap_or(0.);
+                                        let area_other = region_area_map.get(&pid_other).copied().unwrap_or(0.);
+                                        let max = if area_current < area_other { area_other } else { area_current };
+                                        let min = if area_other < area_current { area_other } else { area_current };
+                                        if max / min < 1.5 {
+                                            pid_current <= pid_other
+                                        } else {
+                                            area_current <= area_other
+                                        }
+                                    };
+                                    let (carved, carving) = if current_carves { (idx_region2, idx_region) } else { (idx_region, idx_region2) };
+                                    temp_slices[carved].expolygons = diff_ex(&temp_slices[carved].expolygons, &temp_slices[carving].expolygons);
+                                }
+                                continue;
+                            }
                             let current_vol = if current_is_negative { 0.0 } else { bbox_volume(volume_region_bbox(layer_range, idx_region)) };
                             for idx_region2 in 0..idx_region {
                                 if !temp_slices[idx_region2].expolygons.is_empty() {
@@ -2470,7 +2534,7 @@ impl PrintObject {
             &slice_zs,
             obj_slice_by_volume,
             clip_multipart_objects.load(Ordering::Relaxed),
-            cfg_bool(print.config(), "enable_order_independent_overlap_carving"),
+            crate::engine::engine().overlap_carving(print.config()),
             &throw_on_cancel_callback,
         )?;
 

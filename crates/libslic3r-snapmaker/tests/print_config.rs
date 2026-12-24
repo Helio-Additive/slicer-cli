@@ -4,7 +4,9 @@
 //! when it is linked with the engine at the pin; its header describes the lines.
 
 use libslic3r::print_config::config_def::print_config_def;
-use std::io::Read;
+
+#[path = "pin_vectors/mod.rs"]
+mod pin_vectors;
 
 #[path = "../../libslic3r/tests/print_config_def_lines/mod.rs"]
 mod print_config_def_lines;
@@ -13,12 +15,10 @@ use print_config_def_lines::{compare, def_lines, static_class_lines, Numbers};
 #[test]
 fn every_option_and_static_class_is_the_cpp_engines() {
     libslic3r_snapmaker::install().expect("install");
-    let file = std::fs::File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/print_config_def.txt.gz")).expect("the dump");
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
+    let text = pin_vectors::read_pin_vectors("print_config_def.txt.gz");
     let lines = |of: &dyn Fn(&str) -> bool| -> Vec<String> { text.lines().filter(|l| of(l)).map(str::to_string).collect() };
     let expected = lines(&|l| !l.starts_with("exact ") && !l.starts_with("static "));
-    assert_eq!(expected.iter().filter(|l| l.starts_with("def ")).count(), 699);
+    assert_eq!(expected.iter().filter(|l| l.starts_with("def ")).count(), pin_vectors::pin_value(706, 699));
     compare("print_config_def", &expected, &def_lines(print_config_def(), &Numbers::bambu()));
     let expected = lines(&|l| l.starts_with("static "));
     assert_eq!(expected.len(), 11);

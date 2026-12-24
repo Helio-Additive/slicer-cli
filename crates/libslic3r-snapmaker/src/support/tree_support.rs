@@ -3694,7 +3694,10 @@ pub fn generate_toolpaths(this: &mut TreeSupport<'_>, support_params: &SupportPa
                     let base_fill_pattern = if support_base_on_bed { InfillPattern::Rectilinear } else { this.m_support_params.base_fill_pattern };
                     let mut filler_support = fill_factory.new_from_type(base_fill_pattern);
                     filler_support.fill_mut().bounding_box = bbox_object.clone();
-                    filler_support.fill_mut().spacing = if support_base_on_bed { flow.spacing() } else { support_base_pattern_spacing * support_density };
+                    // TreeSupport.cpp:1817-1825: a base pattern spacing of 0 takes the flow's spacing, as the layer on the bed does.
+                    // It left the filler a step of 0 in 2.4.1.
+                    let flow_spacing = support_base_on_bed || (support_base_pattern_spacing <= 0. && crate::pin_e8f1aa0!("SUPPORT"));
+                    filler_support.fill_mut().spacing = if flow_spacing { flow.spacing() } else { support_base_pattern_spacing * support_density };
                     filler_support.fill_mut().angle = deg2rad(support_angle) as f32;
 
                     let loops: Polygons = to_polygons(std::slice::from_ref(&poly));
