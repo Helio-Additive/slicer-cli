@@ -23,6 +23,8 @@ import sys
 import tempfile
 import zipfile
 
+from pin_vectors import pin_value
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEE = os.path.join(ROOT, "tests/rust-engine/data/single_diameter_map_tee.stl")
 CUBE = os.path.join(ROOT, "tests/rust-engine/fixtures/Cube_25.6.stl")
@@ -33,11 +35,14 @@ BASE = {
 }
 CASES = {
     "tee": (TEE, "tee.stl", {"ironing_type": "solid"},
-            ("a85a1fa7d3fec6577e9403ae1ecce61bd2103fcec144149c08d29e242fc6510c", 9154)),
+            pin_value(("84cac56e49197a4eaa0c3cee45db9f68d2a56d5a738f02d677a39fa3b5944b8a", 9158),
+                      ("a85a1fa7d3fec6577e9403ae1ecce61bd2103fcec144149c08d29e242fc6510c", 9154))),
     "cube": (CUBE, "cube.stl", {"ironing_type": "solid"},
-             ("aaf9bfd0fbf6e4f037366f4aedadf1b9c8854852b76d1cc1128b8a3a6bb64ac6", 17561)),
+             pin_value(("f25b0f58b98b261c17f7e915e8781dae5be10d8a7435b7140e775e0e478550a3", 17565),
+                       ("aaf9bfd0fbf6e4f037366f4aedadf1b9c8854852b76d1cc1128b8a3a6bb64ac6", 17561))),
     "tee-ironing-flow-30": (TEE, "tee.stl", {"ironing_type": "solid", "ironing_flow": "30%"},
-                            ("0d9bad8a6f40b10cea90df72bddb90d081c9a68ed5b5cfcfd87ef75c417b7c89", 9154)),
+                            pin_value(("9f89daf8291a1cf35ec03b53330705fa87aa4de4e2055517f63a88883f2cf022", 9158),
+                                      ("0d9bad8a6f40b10cea90df72bddb90d081c9a68ed5b5cfcfd87ef75c417b7c89", 9154))),
 }
 
 

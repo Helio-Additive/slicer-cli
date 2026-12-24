@@ -39,15 +39,23 @@ import subprocess
 import sys
 import tempfile
 
+from pin_vectors import pin_value
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items")
 CASES = {
-    "two_painted_cubes_by_object.3mf": ("262c15896639f2a9e4f6068cc5874ecf96c4668baa3ce3723ee9bd80c994bcb2", 44420),
-    "two_painted_cubes_by_object_tower.3mf": ("6c87de14fc3a054ee6a0248abc36c14f4511f0e29a707b19a3cbb8b5ddefe2ca", 44420),
-    "one_painted_cube_no_tower.3mf": ("7e20fda8036be5d1eec026acce9c4a2ddcf16c688e84ec83e1e39087b3610a7b", 22123),
-    "two_painted_cubes_no_tower.3mf": ("7f321e942a7db7c01742eb5e3e956debb88ee5997ff1a254ec12e4648c77cafd", 32946),
-    "two_painted_cubes_no_tower_timelapse.3mf": ("92f2f64c3decfeb07894de99ed35d8bc8c26447c4235d9a2250d93558afbce78", 33686),
-    "two_painted_cubes_tower.3mf": ("784ba841f0e25814ca42f2bb74f7bd4ceb838809641b8ea109fecf441ebdd910", 41211),
+    "two_painted_cubes_by_object.3mf": pin_value(("a42b4b350a9375f4cd8a68f36328a0c840d4c3623e9d23b628d52d85ed41a24f", 44296),
+                                                 ("262c15896639f2a9e4f6068cc5874ecf96c4668baa3ce3723ee9bd80c994bcb2", 44420)),
+    "two_painted_cubes_by_object_tower.3mf": pin_value(("25f537725cf6d7ccf1bf8dd46dbe331b90996fd9e959d47a6a8242e77499efb6", 44296),
+                                                       ("6c87de14fc3a054ee6a0248abc36c14f4511f0e29a707b19a3cbb8b5ddefe2ca", 44420)),
+    "one_painted_cube_no_tower.3mf": pin_value(("a23beef45fd40aae4f3d97c16e459dfd7516631b973ea1147ad0f2e4faf8c8de", 22063),
+                                               ("7e20fda8036be5d1eec026acce9c4a2ddcf16c688e84ec83e1e39087b3610a7b", 22123)),
+    "two_painted_cubes_no_tower.3mf": pin_value(("5c565c6c2880ee47c702450f168c4766327a67d3e783181056c2f4e79068e766", 32886),
+                                                ("7f321e942a7db7c01742eb5e3e956debb88ee5997ff1a254ec12e4648c77cafd", 32946)),
+    "two_painted_cubes_no_tower_timelapse.3mf": pin_value(("9de198f99927411dcbe4b495bf342f510e06d210c24a3f607f13d06483c205cb", 33626),
+                                                          ("92f2f64c3decfeb07894de99ed35d8bc8c26447c4235d9a2250d93558afbce78", 33686)),
+    "two_painted_cubes_tower.3mf": pin_value(("5b826efe1cfdb57e5736bed5feedb3808785ffa69a27fc5498fabec6ad5b1ee4", 41150),
+                                             ("784ba841f0e25814ca42f2bb74f7bd4ceb838809641b8ea109fecf441ebdd910", 41211)),
 }
 
 

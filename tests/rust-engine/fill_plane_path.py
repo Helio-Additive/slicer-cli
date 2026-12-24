@@ -24,13 +24,16 @@ import sys
 import tempfile
 import zipfile
 
+from pin_vectors import pin_value
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEE = os.path.join(ROOT, "tests/rust-engine/data/single_diameter_map_tee.stl")
 PROJECT = os.path.join(ROOT, "tests/fixtures/calib_base.3mf")
 BASE = {"skirt_loops": "0", "brim_type": "no_brim"}
 CASES = {
     "octagram": ({"sparse_infill_pattern": "octagramspiral"},
-                 ("sha", ("f696ac176eb9b70fe5611b4257402441e4119ea6489cdd71ffad2c061e7e80b7", 6437))),
+                 ("sha", pin_value(("86662af4c36aabc6e33ad8b12d3334e54a51153daa6e65b213876e1dfba8c842", 6441),
+                                   ("f696ac176eb9b70fe5611b4257402441e4119ea6489cdd71ffad2c061e7e80b7", 6437)))),
     "hilbert": ({"sparse_infill_pattern": "hilbertcurve"}, ("moves", 718)),
 }
 

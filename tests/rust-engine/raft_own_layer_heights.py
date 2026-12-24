@@ -24,8 +24,11 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+from pin_vectors import pin_vectors
+
 ROOT = Path(__file__).resolve().parents[2]
-VECTORS = Path(__file__).with_name("data") / "raft_own_layer_heights.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, raft_own_layer_heights_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "raft_own_layer_heights.json")
 FIXTURE = ROOT / "tests/fixtures/calib_base.3mf"
 CASES = {
     "walls-in-band": {"layer_height": "0.2", "wall_loops": "5"},

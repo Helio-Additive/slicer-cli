@@ -31,11 +31,14 @@ import subprocess
 import sys
 import tempfile
 
+from pin_vectors import pin_vectors
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from published_nozzle_map import BASE, MODEL, on  # noqa: E402
 from plate_filament_routing import PROFILE  # noqa: E402
 
-VECTORS = Path(__file__).with_name("data") / "tower_without_tool_change.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, tower_without_tool_change_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "tower_without_tool_change.json")
 CHANGES = dict(on("1"), enable_prime_tower="1", timelapse_type="1")
 CASES = {"default": CHANGES, "position": dict(CHANGES, wipe_tower_x=["15"], wipe_tower_y=["220"])}
 # The picture slicer_cli writes into the G-code of a printer that is not a Bambu Lab one (the block from

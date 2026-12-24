@@ -1,0 +1,32 @@
+{
+ "honeycomb": {
+  "status": 0,
+  "lines": 6884,
+  "gcode": "9c4ce2fde83ec5d06aea59dee945884fdc1f5072c2d4afdd5cf88f9fed4bf7e3"
+ },
+ "3dhoneycomb": {
+  "status": 0,
+  "lines": 6560,
+  "gcode": "be434f6bc38a215981a3a86cb492aae58433387b9d69134e483d45cb0ae24a1e"
+ },
+ "lightning": {
+  "status": 0,
+  "lines": 6066,
+  "gcode": "3e1c780b412a68f5548de8cd9885036881965e23811f43f1e9f6156ddac6906b"
+ },
+ "lightning-40": {
+  "status": 0,
+  "lines": 6755,
+  "gcode": "717cf7685ea0d87c6819f52e7345273a3fafb57dea66945f46cfdc49b85ec875"
+ },
+ "supportcubic": {
+  "status": 0,
+  "lines": 6140,
+  "gcode": "fed1e1300e28c1e99ddf1dea4a5b531045f7cadcd97fb2d4165382aecadabfe1"
+ },
+ "adaptivecubic": {
+  "status": 0,
+  "lines": 6140,
+  "gcode": "a3bab5b647a66fed43333825492d1833e1ab466d1182851398938afad34148b9"
+ }
+}

@@ -21,10 +21,13 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+from pin_vectors import pin_vectors
+
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "tests/fixtures/calib_base.3mf"
 MODEL = ROOT / "tests/rust-engine/fixtures/Cube_25.6.stl"
-VECTORS = Path(__file__).with_name("data") / "filament_overrides.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, filament_overrides_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "filament_overrides.json")
 # case: (settings changed, keys removed)
 CASES = {
     "without-overrides": ({}, ("filament_wipe", "filament_z_hop", "filament_retraction_speed")),

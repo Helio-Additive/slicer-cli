@@ -6,26 +6,9 @@
     "config": {}
   },
   "calib-foreign": {
-    "status": 0,
-    "events": [
-      {
-        "event": "preset_resolution_failed",
-        "message": "Presets were not resolved; slicing from the flat 3MF config",
-        "tag": "FlatThreeMfConfigFallback"
-      }
-    ],
-    "layers": 128,
-    "config": {
-      "filament_colour": "#00AE42",
-      "printer_model": "",
-      "wall_generator": "arachne",
-      "skirt_loops": "1",
-      "curr_bed_type": "Cool Plate",
-      "layer_height": "0.2",
-      "initial_layer_print_height": "0.2",
-      "sparse_infill_density": "20%",
-      "wall_loops": "2",
-      "nozzle_diameter": "0.4"
-    }
+    "status": 1,
+    "events": [],
+    "layers": 0,
+    "config": {}
   }
 }

@@ -20,12 +20,15 @@ import subprocess
 import sys
 import tempfile
 
+from pin_vectors import pin_vectors
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import painted_cube_two_colours  # noqa: E402
 
-VECTORS = HERE / "data" / "threemf_object_frame.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, threemf_object_frame_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(HERE / "data" / "threemf_object_frame.json")
 
 
 def model(name, directory):

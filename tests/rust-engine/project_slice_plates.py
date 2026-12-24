@@ -28,8 +28,11 @@ import sys
 import tempfile
 import zipfile
 
+from pin_vectors import pin_vectors
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DATA = os.path.join(ROOT, "tests/rust-engine/data/project_slice_plates.json")
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, project_slice_plates_pin_56a57d0.json from 56a57d0.
+DATA = str(pin_vectors(os.path.join(ROOT, "tests/rust-engine/data/project_slice_plates.json")))
 EVENT_TAGS = ("PlateOutOfRange", "SlicingNeedSupportOn", "UnsupportedRegions")
 
 

@@ -18,11 +18,15 @@ import subprocess
 import sys
 import tempfile
 
+from pin_vectors import pin_value
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items")
 CASES = {
-    "cube_modifier_y29.3mf": ("c81424a6dbdcea8fef273ae215b50e691f68c8932841d074c06194d3f403b9b1", 23101),
-    "two_objects_one_with_modifier.3mf": ("7610276aba1c8a2bc9485af0fcd3c79311ca9fb8663a4c0014d7aa581cab13a5", 34855),
+    "cube_modifier_y29.3mf": pin_value(("636979fa6b31ecb1021ceddbb86cc8960ad09c76e29fc415b660aa3bafd4f5b2", 23109),
+                                       ("c81424a6dbdcea8fef273ae215b50e691f68c8932841d074c06194d3f403b9b1", 23101)),
+    "two_objects_one_with_modifier.3mf": pin_value(("31a2e7329a653bb61861da1cd69947a3831056819d63703a93e8b1c94d50a84a", 34862),
+                                                   ("7610276aba1c8a2bc9485af0fcd3c79311ca9fb8663a4c0014d7aa581cab13a5", 34855)),
 }
 
 

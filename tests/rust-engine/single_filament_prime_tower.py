@@ -21,9 +21,12 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+from pin_vectors import pin_vectors
+
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "tests/fixtures/calib_base.3mf"
-VECTORS = Path(__file__).with_name("data") / "single_filament_prime_tower.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, single_filament_prime_tower_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "single_filament_prime_tower.json")
 KEYS = ["enable_prime_tower", "independent_support_layer_height", "filament_nozzle_map"]
 CASES = {
     "one-filament": {},

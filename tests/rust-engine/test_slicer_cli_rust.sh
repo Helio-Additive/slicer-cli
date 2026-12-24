@@ -67,9 +67,16 @@ check_gcode() {
         fail "$name" "no usable G-code in $file"
     fi
 }
-# A 3MF with geometry only names no printer: refused as slicer_cli refuses it (cli_startup.cpp 379-393), exit status 1.
+# A 3MF with geometry only names no printer: refused as slicer_cli refuses it, exit status 1. The cube was saved by an
+# app that does not name itself, and slicer_cli for Bambu Studio 02.09.02.65 says so (src/cli_startup.cpp 389-417,
+# cli_model_load.cpp 208); with PIN_7AFF212_CLI=0 the sentence is the one of 02.09.01.70 (cli_startup.cpp 379-393 there).
 expect_exit geometry-only-3mf-refused 1 -- "$BIN" -o "$TMP/3mf/geometry.gcode" "$DATA/painted_cube.3mf"
-if grep -q 'holds geometry only, with no printer or print settings. Name the printer with --printer-preset' "$TMP/err" && [ ! -e "$TMP/3mf/geometry.gcode" ]; then
+if [ "${PIN_7AFF212_CLI:-1}" = 0 ]; then
+    geometry_only_sentence='holds geometry only, with no printer or print settings. Name the printer with --printer-preset'
+else
+    geometry_only_sentence='is a project saved by an app that does not name itself. This engine reads only its geometry, as Bambu Studio does: name the printer to slice it for with --printer-preset'
+fi
+if grep -q "$geometry_only_sentence" "$TMP/err" && [ ! -e "$TMP/3mf/geometry.gcode" ]; then
     ok geometry-only-3mf-sentence
 else
     fail geometry-only-3mf-sentence "$(cat "$TMP/err")"

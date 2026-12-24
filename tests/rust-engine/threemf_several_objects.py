@@ -24,29 +24,31 @@ import sys
 import tempfile
 import zipfile
 
+from pin_vectors import pin_value
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items")
 CASES = {
-    "cubes.3mf": ("53034efac0b216700e06ab6da00ad516a0f61e10234c0c28c0b975e6ed982862", 26718),
-    "cube_tee.3mf": ("e7a85b93a4ce2544db73faee30295ae0d40312eb8d4aba368450828bfa61e062", 20507),
+    "cubes.3mf": pin_value(("5f3ffb1c0f3744560bcd901101c01063c14faecc507d0b4f929a9ab0a6e24a89", 26725), ("53034efac0b216700e06ab6da00ad516a0f61e10234c0c28c0b975e6ed982862", 26718)),
+    "cube_tee.3mf": pin_value(("e97c403ac6e09f171a1f5d4e0fb718c94442abc94fa7f82b8496cab6167a20a7", 20514), ("e7a85b93a4ce2544db73faee30295ae0d40312eb8d4aba368450828bfa61e062", 20507)),
     # R1044: slicer_cli's export of two cubes on filaments 1 and 2 with one filament_settings_id: the object's extruder 2
     # is past the project's filaments, so bbs_3mf.cpp 2676-2685 makes it filament 1 on load.
-    "two_objects_extruder_past_filaments.3mf": ("0ed222b9e90606519a50b907339129a3917cb3827589a89eda568cb25117ea62", 26457),
+    "two_objects_extruder_past_filaments.3mf": pin_value(("a2f5ab14195fc017642d98d8b9ecdea3d2d0b30c5253fe30fbe7406f71f020c0", 26464), ("0ed222b9e90606519a50b907339129a3917cb3827589a89eda568cb25117ea62", 26457)),
     # R1045: cubes.3mf with `extruder` 2 on the first object's only part: bbs_3mf.cpp 2686-2688 erases a part's extruder
     # when its object has one volume, so slicer_cli slices it as cubes.3mf (THREEMF_PART_EXTRUDER_LOAD).
-    "two_objects_part_extruder_one_volume.3mf": ("53034efac0b216700e06ab6da00ad516a0f61e10234c0c28c0b975e6ed982862", 26718),
+    "two_objects_part_extruder_one_volume.3mf": pin_value(("5f3ffb1c0f3744560bcd901101c01063c14faecc507d0b4f929a9ab0a6e24a89", 26725), ("53034efac0b216700e06ab6da00ad516a0f61e10234c0c28c0b975e6ed982862", 26718)),
     # R1045: slicer_cli's export of one cube with `--clone-objects 2`: the second object's component names the first's
     # mesh (bbs_3mf.cpp `_generate_volumes_new`, 5682-5697 and 5762-5765, a volume on a shared mesh).
-    "two_objects_shared_mesh.3mf": ("27e7532ef363c080fd8f0fdf651e89a9e7049df04e4d4adecc690185dfa27f0e", 26457),
+    "two_objects_shared_mesh.3mf": pin_value(("0c2d32ba25c125c3042407eccd7d9fa162c78dd415eee20e770f0742896a3836", 26464), ("27e7532ef363c080fd8f0fdf651e89a9e7049df04e4d4adecc690185dfa27f0e", 26457)),
     # R1045: cubes.3mf with the first build item `printable="0"`, and slicer_cli's export of three cubes with the middle
     # one so: bbs_3mf.cpp 4535-4537 gives the instance that flag, PrintApply.cpp 147-148 no PrintObject
     # (THREEMF_UNPRINTABLE_ITEMS).
-    "two_objects_first_unprintable.3mf": ("ec7f258b82f9969b365a4396a3f4f0fc7f28133f88378a9beb176f3f3e795bbb", 14906),
-    "three_objects_middle_unprintable.3mf": ("433c0cf3001e8a49a3d6c3cc7b6edc8395099a02ccd313ac0f47b4b90719d79c", 26475),
+    "two_objects_first_unprintable.3mf": pin_value(("1907343e44979715eb3011193a1c2f8356406bd67cedf47ab3d30363892abe10", 14913), ("ec7f258b82f9969b365a4396a3f4f0fc7f28133f88378a9beb176f3f3e795bbb", 14906)),
+    "three_objects_middle_unprintable.3mf": pin_value(("19624153f3e89c5e98e1c7e0bcba6cc544ac2f15c9592ac75aa51d68b008c03c", 26482), ("433c0cf3001e8a49a3d6c3cc7b6edc8395099a02ccd313ac0f47b4b90719d79c", 26475)),
     # R1046: slicer_cli's export of a cube with a modifier part (one object of two volumes): bbs_3mf.cpp 2639-2659 keeps
     # the part's offset in its volume, so the PrintObject's centre is taken in the object's frame
     # (THREEMF_FRAME_ALL_VOLUMES).
-    "cube_modifier.3mf": ("88226186ab2ae19e54d870c875a8de6fea89cac3ca6086af1ad39ad220cd136a", 23102),
+    "cube_modifier.3mf": pin_value(("e3fc9f11ed7929a6a3fefce40573e9ee0f1e121ecb5833b85afd16e443c5db15", 23109), ("88226186ab2ae19e54d870c875a8de6fea89cac3ca6086af1ad39ad220cd136a", 23102)),
 }
 
 
@@ -80,7 +82,7 @@ def main():
         out = os.path.join(tmp, "out.gcode")
         data = open(out, "rb").read() if os.path.exists(out) else b""
         got = (hashlib.sha256(data).hexdigest(), data.count(b"\n"))
-        if run.returncode != 0 or got != ("53034efac0b216700e06ab6da00ad516a0f61e10234c0c28c0b975e6ed982862", 26718):
+        if run.returncode != 0 or got != pin_value(("5f3ffb1c0f3744560bcd901101c01063c14faecc507d0b4f929a9ab0a6e24a89", 26725), ("53034efac0b216700e06ab6da00ad516a0f61e10234c0c28c0b975e6ed982862", 26718)):
             print(f"FAIL cubes.3mf --config: exit {run.returncode}, sha256 / lines {got}")
             failures += 1
     # R1045 THREEMF_UNPRINTABLE_ITEMS: slicer_cli's export of one cube with its only build item `printable="0"`: the pin
@@ -118,9 +120,9 @@ def main():
                 dst.writestr(info, data)
         return name
     own_cases = [
-        ("own-a.3mf", "a.stl", '<metadata key="wall_loops" value="4"/>', ("943c4d215018544517a0535fa25e909f13d89180b16e349bb68b350170c6f1ee", 27159)),
+        ("own-a.3mf", "a.stl", '<metadata key="wall_loops" value="4"/>', pin_value(("26845fcdc27238be80b07569c5bc3dd80ad9f951a3426427847d611e6b9ce90b", 27166), ("943c4d215018544517a0535fa25e909f13d89180b16e349bb68b350170c6f1ee", 27159))),
         ("own-b.3mf", "b.stl", '<metadata key="wall_loops" value="1"/>\n    <metadata key="sparse_infill_density" value="40%"/>',
-         ("5fb42357552c280db7791220c193fd2792f694d67652e572c728e6218fbdcdff", 31809)),
+         pin_value(("424084db96c3c3aef2d2671a6c7d7f992c18269d67214212b7ce3e615dc35a2e", 31816), ("5fb42357552c280db7791220c193fd2792f694d67652e572c728e6218fbdcdff", 31809))),
     ]
     for name, obj, extra, want in own_cases:
         with tempfile.TemporaryDirectory() as tmp:
@@ -142,7 +144,7 @@ def main():
         out = os.path.join(tmp, "out.gcode")
         data = open(out, "rb").read() if os.path.exists(out) else b""
         got = (hashlib.sha256(data).hexdigest(), data.count(b"\n"))
-        if run.returncode != 0 or got != ("943c4d215018544517a0535fa25e909f13d89180b16e349bb68b350170c6f1ee", 27159):
+        if run.returncode != 0 or got != pin_value(("26845fcdc27238be80b07569c5bc3dd80ad9f951a3426427847d611e6b9ce90b", 27166), ("943c4d215018544517a0535fa25e909f13d89180b16e349bb68b350170c6f1ee", 27159)):
             print(f"FAIL part.3mf: exit {run.returncode}, sha256 / lines {got}")
             failures += 1
     print(f"{len(CASES) + 4} projects, {failures} failures")

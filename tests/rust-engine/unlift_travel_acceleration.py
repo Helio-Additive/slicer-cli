@@ -22,6 +22,8 @@ import sys
 import tempfile
 import zipfile
 
+from pin_vectors import pin_value
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEE = os.path.join(ROOT, "tests/rust-engine/data/single_diameter_map_tee.stl")
 PROJECT = os.path.join(ROOT, "tests/fixtures/calib_base.3mf")
@@ -31,7 +33,8 @@ BASE = {
 }
 CASES = {
     "one-wall": ({"wall_loops": "1"},
-                 ("21392b99af07a1545e9bc7f0b8895be289c058ca70ec70803879347b5f45cf60", 6260)),
+                 pin_value(("596a71d149500c168c57e4e3c610b1a23e10a29c08dc454eb63eb5248e2b8d08", 6264),
+                           ("21392b99af07a1545e9bc7f0b8895be289c058ca70ec70803879347b5f45cf60", 6260))),
 }
 
 

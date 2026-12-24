@@ -1,0 +1,38 @@
+{
+  "two-diameters-one-nozzle": {
+    "status": 0,
+    "events": [],
+    "config": [
+      "; filament_diameter_map = ;;;;;;;",
+      "; filament_self_index = 1,2,3,4,5,6,7,8",
+      "; multi_nozzle_diameter_mode = 1",
+      "; retraction_length = 0.8,0.8"
+    ],
+    "gcode": true,
+    "sha256": "c120b419e8d9e29c7e5edbaaa82bb3a1cd43acd689d80a52eb71e6d4dd3e6796"
+  },
+  "short-self-index": {
+    "status": 0,
+    "events": [],
+    "config": [
+      "; filament_diameter_map = ;;;;;;;",
+      "; filament_self_index = 1,2,3,4,5,6,7,8",
+      "; multi_nozzle_diameter_mode = 1",
+      "; retraction_length = 0.8,0.8"
+    ],
+    "gcode": true,
+    "sha256": "c120b419e8d9e29c7e5edbaaa82bb3a1cd43acd689d80a52eb71e6d4dd3e6796"
+  },
+  "self-index-past-map": {
+    "status": 0,
+    "events": [],
+    "config": [
+      "; filament_diameter_map = ;;;;;;;",
+      "; filament_self_index = 1,1,3,4,5,6,7,8",
+      "; multi_nozzle_diameter_mode = 1",
+      "; retraction_length = 0.8,0.8"
+    ],
+    "gcode": true,
+    "sha256": "039a068e1cf59fdeb1f6627d46059dc77ed804257fe996d6c8bf4e2d3b9c375e"
+  }
+}

@@ -33,8 +33,11 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+from pin_vectors import pin_vectors
+
 ROOT = Path(__file__).resolve().parents[2]
-VECTORS = Path(__file__).with_name("data") / "model_files_gcode_class.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, model_files_gcode_class_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "model_files_gcode_class.json")
 TEE = ROOT / "tests/rust-engine/data/single_diameter_map_tee.stl"
 SUPPORTS = {"brim_type": "no_brim", "enable_support": "1", "support_type": "normal(auto)"}
 CASES = {

@@ -15,9 +15,12 @@ import shutil
 import subprocess
 import tempfile
 
+from pin_vectors import pin_vectors
+
 DATA = Path(__file__).with_name("data")
 PROJECT = DATA / "production_parts_cube.3mf"
-VECTORS = DATA / "production_3mf.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, production_3mf_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(DATA / "production_3mf.json")
 
 
 def slice_case(binary, directory):
