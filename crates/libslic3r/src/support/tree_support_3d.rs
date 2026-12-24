@@ -11057,7 +11057,16 @@ pub fn generate_live_tree_support(
     live_layers: &[crate::layer::Layer],
 ) -> Option<crate::Result<Vec<crate::layer::Layer>>> {
     let k = print.m_objects.iter().position(|o| o.m_model_object == model_object_id)?;
-    faithful_layers_from_live(&mut print.m_objects[k], live_layers);
+    generate_live_tree_support_at(print, k, live_layers)
+}
+
+/// [`generate_live_tree_support`] for the print object `k`.
+pub(crate) fn generate_live_tree_support_at(
+    print: &mut pf::Print,
+    k: usize,
+    live_layers: &[crate::layer::Layer],
+) -> Option<crate::Result<Vec<crate::layer::Layer>>> {
+    faithful_layers_from_live(print.m_objects.get_mut(k)?, live_layers);
     // R1037 TREE_VARIABLE_LAYER_HEIGHTS_PIN (faithful): Print::validate sets the flag before the slice (Print.cpp
     // 1519-1532), and SupportParameters then resolves a default tree style to Hybrid instead of Organic
     // (SupportParameters.hpp 199-211), which lays a raft without the organic pipeline's base loop. `=0`: the flag
@@ -11117,11 +11126,10 @@ fn set_live_has_variable_layer_heights(print: &mut pf::Print, k: usize) {
 /// (`live_support_layers_from_faithful`), or None when `print` has no object of that ModelObject.
 pub fn generate_live_normal_support(
     print: &mut pf::Print,
-    model_object_id: usize,
+    k: usize,
     live_layers: &[crate::layer::Layer],
 ) -> Option<crate::Result<Vec<crate::layer::Layer>>> {
-    let k = print.m_objects.iter().position(|o| o.m_model_object == model_object_id)?;
-    faithful_layers_from_live(&mut print.m_objects[k], live_layers);
+    faithful_layers_from_live(print.m_objects.get_mut(k)?, live_layers);
     let mut po = print.m_objects.remove(k);
     let res = crate::engine::engine().print_object_generate_support_material(&mut po, k, print, &EngineSupportFillFactory::new(None));
     if res.is_ok() {

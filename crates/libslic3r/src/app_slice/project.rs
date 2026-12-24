@@ -18,6 +18,7 @@ use crate::format::bbs_3mf::PlateData;
 use crate::geometry::geometry::{Transform3d, Vec3d};
 use crate::model::{Model, ModelObject};
 use crate::print::{faithful as pf, SlicedObject};
+use crate::print_object::PlacedInstance;
 use crate::triangle_mesh::indexed_triangle_set;
 
 /// `PlateScope` (src/cli_plate_scope.cpp) and `read_loaded_plate_layout` (src/cli_load_project_archive.cpp:782-912):
@@ -227,6 +228,7 @@ fn slice_with_steps_of_engine(
     live.layers = std::mem::take(&mut object.m_layers);
     live.finish_model_slices()?;
     object.m_layers = std::mem::take(&mut live.layers);
+    crate::print_object_slice::groupingVolumesForBrim(print, object, live.first_layer_replaced_by);
     Ok(())
 }
 
@@ -239,7 +241,8 @@ fn slice_error(error: crate::print_object_slice::PrintObjectSliceError) -> anyho
 }
 
 /// The print objects of the loaded Model, sliced (PrintObjectSlice.cpp:1098-1200 `PrintObject::slice`), with the
-/// configs of their regions. A print object of several instances gives one live object per instance.
+/// configs of their regions. A print object of several instances gives one live object per instance, or one for all of them to
+/// an engine that finishes the live print itself (`Engine::finishes_applied_print`).
 pub(super) fn sliced_objects(
     print: &mut pf::Print, print_config: &PrintConfig, object_config: &PrintObjectConfig, region_config: &PrintRegionConfig, filaments: usize,
 ) -> Result<Vec<SlicedObject>> {
@@ -298,8 +301,23 @@ pub(super) fn sliced_objects(
             .collect();
         let seam = seam_facets(model_object, &trafo_centered);
         let params = object.slicing_parameters();
-        for instance in object.instances() {
+        let shares_regions = k > 0
+            && match (&print.m_objects[k - 1].m_shared_regions, &object.m_shared_regions) {
+                (Some(previous), Some(own)) => std::rc::Rc::ptr_eq(previous, own),
+                _ => false,
+            };
+        // One live object for each instance, or one for all of them.
+        let one_for_all = !crate::engine::engine().finishes_applied_print();
+        for instance in &object.instances()[..if one_for_all { 1 } else { object.instances().len() }] {
             let mut live = PrintObject::new();
+            live.print_object_id = Some(k);
+            if one_for_all {
+                live.placed_instances = object
+                    .instances()
+                    .iter()
+                    .map(|instance| PlacedInstance { model_instance: instance.model_instance, shift: (instance.shift.x, instance.shift.y) })
+                    .collect();
+            }
             live.config = config.clone();
             live.model_object_id = object.m_model_object;
             live.label_id = model_object.instances[instance.model_instance].get_labeled_id();
@@ -325,6 +343,7 @@ pub(super) fn sliced_objects(
                 applied: k,
                 regions: regions.clone(),
                 layers: layers.clone(),
+                shares_regions,
                 bounding_box: object.bounding_box(),
             });
         }
@@ -672,7 +691,7 @@ fn project_settings(
         settle_extruder_nozzle_stats(&mut config, &mut value, true)?;
     }
     apply_installed_nozzle_diameters(&mut config, &mut value)?;
-    if let Some(data) = project.plates.get(plate_index) {
+    if let Some(data) = project.plates.get(plate_index).filter(|_| crate::engine::engine().front_end_maps_filaments_to_nozzles()) {
         let manual = plate_filament_map::apply_plate_filament_map(data, &mut config)?;
         let count = crate::g_code::front_end_project_filament_count(&config);
         crate::g_code::front_end_align_per_filament_maps(&mut config, count);
@@ -1035,13 +1054,12 @@ fn slice_loaded_plate(
         print.no_check = no_check;
     }
     info!("Running Print::process() pipeline...");
-    let finishes_applied_print = crate::engine::engine().finishes_applied_print();
-    super::process_catching_exception(|| if finishes_applied_print { print.process_applied(&mut applied) } else { print.process(None, false) }).context("Failed to process print")?;
+    super::process_catching_exception(|| print.process_applied(&mut applied)).context("Failed to process print")?;
     info!("Exporting G-code...");
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent).with_context(|| format!("Failed to create output directory {parent:?}"))?;
     }
-    if finishes_applied_print { print.export_applied(&mut applied, output) } else { print.export_gcode(output) }
+    if crate::engine::engine().finishes_applied_print() { print.export_applied(&mut applied, output) } else { print.export_gcode(output) }
         .with_context(|| format!("Failed to export G-code to {output:?}"))?;
     crate::g_code::correct_filament_volume_line(output)?;
     cli_emit_filament_map_limited(&print);

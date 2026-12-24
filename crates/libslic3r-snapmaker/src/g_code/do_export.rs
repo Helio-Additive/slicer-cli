@@ -819,7 +819,7 @@ impl<'a> GCode<'a> {
         // BBS: set that indicates objs with brim
         self.m_object_skirt_done.clear();
         self.m_objs_with_brim = (0..print.objects().len()).filter(|&idx| !print.brim(idx).entities.is_empty()).collect();
-        self.m_obj_supports_with_brim = (0..print.objects().len()).filter(|_| !print.support_brim().entities.is_empty()).collect();
+        self.m_obj_supports_with_brim = (0..print.objects().len()).filter(|&idx| !print.support_brim(idx).entities.is_empty()).collect();
         if self.m_objs_with_brim.is_empty() && self.m_obj_supports_with_brim.is_empty() {
             self.m_brim_done = true;
         }

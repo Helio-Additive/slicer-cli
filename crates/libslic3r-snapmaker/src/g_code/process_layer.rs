@@ -1118,7 +1118,7 @@ impl<'a> GCode<'a> {
                 for instance_to_print in &instances_to_print {
                     let object_idx = instance_to_print.instance.object_idx;
                     if print.object_skirt(object_idx).entities.is_empty()
-                        || (self.m_obj_supports_with_brim.contains(&object_idx) && !print.support_brim().entities.is_empty())
+                        || (self.m_obj_supports_with_brim.contains(&object_idx) && !print.support_brim(object_idx).entities.is_empty())
                         || (self.m_objs_with_brim.contains(&object_idx) && !print.brim(object_idx).entities.is_empty())
                     {
                         continue;
@@ -1191,7 +1191,7 @@ impl<'a> GCode<'a> {
 
                         // BBS: print supports' brims first
                         if !print_wipe_extrusions && self.m_obj_supports_with_brim.contains(&inst.object_idx) {
-                            self.extrude_brim(&mut gcode, print.support_brim())?;
+                            self.extrude_brim(&mut gcode, print.support_brim(inst.object_idx))?;
                             self.m_obj_supports_with_brim.remove(&inst.object_idx);
                         }
                         self.start_object_copy(inst);

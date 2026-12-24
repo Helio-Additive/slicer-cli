@@ -210,6 +210,9 @@ pub struct Print {
     /// frame, by object index (GCode.cpp 5925-5937 prints `m_brimMap[object id]` at the object's pass). Empty
     /// otherwise.
     live_object_brims: Vec<ExtrusionEntityCollection>,
+    /// `m_brimMap` and `m_supportBrimMap` of the objects of [`Print::set_sliced_objects`], in print coordinates, for an engine
+    /// that finishes the live print itself.
+    applied_brims: Option<Vec<(ExtrusionEntityCollection, ExtrusionEntityCollection)>>,
     /// R1034: the export's processor statistics (`GCodeProcessorResult::print_statistics`) and filament
     /// densities, what main.cpp `record_plate_statistics` (5097-5190) reads for the slice mode's result.json.
     export_statistics: std::sync::Mutex<Option<(crate::gcode::g_code_processor::PrintEstimatedStatistics, Vec<f32>)>>,
@@ -362,6 +365,8 @@ pub(crate) struct SlicedObject {
     /// The configs of its regions, in the order of `PrintObjectRegions::all_regions`.
     pub regions: Vec<crate::region_config::PrintRegionConfig>,
     pub layers: Vec<crate::layer::Layer>,
+    /// Whether its regions are those of the object before it: the print objects of one ModelObject share theirs.
+    pub shares_regions: bool,
     /// `PrintObject::bounding_box()` (Print.hpp:442).
     pub bounding_box: crate::geometry::BoundingBox,
 }
@@ -770,6 +775,7 @@ impl Print {
             print_variant_index: vec![0],
             live_support_brim: ExtrusionEntityCollection::new(),
             live_object_brims: Vec::new(),
+            applied_brims: None,
             export_statistics: std::sync::Mutex::new(None),
             export_limit_filament_maps: std::sync::Mutex::new(None),
             export_slice_warnings: std::sync::Mutex::new(None),
@@ -1160,16 +1166,22 @@ impl Print {
     }
 
     /// The PrintObjects of the loaded Model with the configs of their own regions (`PrintObjectRegions::all_regions`),
-    /// numbered over the whole print in the order of the objects (PrintApply.cpp:2283-2286
-    /// `update_print_regions_from_objects`). No region of the print's defaults stands before them.
+    /// numbered over the whole print in the order of the objects (PrintApply.cpp:2273-2291: once for the print objects of one
+    /// ModelObject). No region of the print's defaults stands before them.
     pub(crate) fn set_sliced_objects(&mut self, objects: Vec<SlicedObject>) {
         self.print_regions.clear();
         self.region_filaments_resolved = true;
         self.applied_objects.clear();
-        for SlicedObject { mut object, applied, regions: configs, layers, bounding_box } in objects {
+        for SlicedObject { mut object, applied, regions: configs, layers, shares_regions, bounding_box } in objects {
             self.applied_objects.push(applied);
             object.set_canceled(self.canceled.clone());
             object.set_print_config(Arc::new(self.config.clone()));
+            if let Some(regions) = self.objects.last().filter(|_| shares_regions).and_then(|previous| previous.shared_regions_arc()) {
+                object.set_shared_regions(regions);
+                object.take_sliced_layers(layers, bounding_box);
+                self.objects.push(object);
+                continue;
+            }
             let base = self.print_regions.len();
             let regions: Vec<Arc<PrintRegion>> = configs
                 .into_iter()
@@ -1332,6 +1344,12 @@ impl Print {
     /// Print.hpp:911 `const ExtrusionEntityCollection& skirt() const { return m_skirt; }`
     pub fn skirt(&self) -> &ExtrusionEntityCollection {
         &self.skirt
+    }
+
+    /// The brim of an object and its supports' brim, in print coordinates, where the print has one brim for each print object of a
+    /// loaded Model.
+    pub fn applied_brims(&self) -> Option<&[(ExtrusionEntityCollection, ExtrusionEntityCollection)]> {
+        self.applied_brims.as_deref()
     }
 
     /// `Print::m_brimMap` of the object at `object_idx`, in the object's own frame.
@@ -5920,7 +5938,7 @@ impl Print {
                     }
                     // PrintObject.cpp `SupportNecessaryType sntype = this->is_support_necessary();`
                     if let (false, Some((tell, check)), Some(print)) = (obj.has_support(), support_need, support_need_print.as_mut()) {
-                        if let Some(need) = crate::support::support_need::live_support_need(check, print, obj.model_object_id, obj.layers())? {
+                        if let Some(need) = crate::support::support_need::live_support_need(check, print, obj.place_in(print), obj.layers())? {
                             tell(&need);
                             self.support_needs.push(need);
                         }
@@ -6014,7 +6032,8 @@ impl Print {
         // TODO: Port layer copying from shared objects
 
         // Print.cpp:2037-2098, the step psWipeTower.
-        if let Some(applied) = applied.as_deref_mut() {
+        let finishes_applied_print = crate::engine::engine().finishes_applied_print();
+        if let Some(applied) = applied.as_deref_mut().filter(|_| finishes_applied_print) {
             self.clear_wipe_tower();
             self.plan_tools(applied)?;
             self.feature_tools = self.physical_region_tools();
@@ -6037,7 +6056,9 @@ impl Print {
         // R1035: Print.cpp 2610.
         self.set_status(70, "Generating skirt & brim");
         phase!("skirt+brim", {
-            if let Some(applied) = applied.as_deref_mut().filter(|_| export_applied::class_exports()) {
+            if let Some(applied) = applied.as_deref_mut().filter(|_| !finishes_applied_print) {
+                self.make_brim_of_applied(applied)?;
+            } else if let Some(applied) = applied.as_deref_mut().filter(|_| export_applied::class_exports()) {
                 self.make_applied_skirt_and_brim(applied)?;
             } else if crate::faithful_gate("LIVE_BRIM_PIN") && self.live_brim_model.is_some() {
                 // Print.cpp 2749-2768: the brim first (when the print has one), then the skirt,

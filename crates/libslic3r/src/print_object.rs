@@ -243,6 +243,13 @@ pub struct PaintedLayerRange {
     pub fuzzy_skin_painted_regions: Vec<(usize, usize)>,
 }
 
+/// An instance of a print object (`PrintInstance`, Print.hpp): its place in `ModelObject::instances` and its shift, scaled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlacedInstance {
+    pub model_instance: usize,
+    pub shift: (i64, i64),
+}
+
 /// PrintObject - Individual object to be printed
 /// Print.hpp:378-693 (316 lines)
 pub struct PrintObject {
@@ -348,6 +355,13 @@ pub struct PrintObject {
     /// `PrintObjectRegions::LayerRangeRegions::fuzzy_skin_painted_regions`: the region that prints the painted fuzzy skin of each
     /// region, (parent, region), by parent.
     pub fuzzy_skin_painted_regions: Vec<(usize, usize)>,
+    /// `PrintObject::instances()` of an object sliced on the loaded Model for an engine that finishes the live print itself
+    /// ([`crate::engine::Engine::finishes_applied_print`]). Empty for every other object, which stands for one instance.
+    pub placed_instances: Vec<PlacedInstance>,
+    /// The place of such an object, or of one that stands for one of its instances, in `print::faithful::Print::m_objects`.
+    pub(crate) print_object_id: Option<usize>,
+    /// `firstLayerReplacedBy` (PrintObjectSlice.cpp `fix_slicing_errors`): the layer whose slices the first one has.
+    pub first_layer_replaced_by: i32,
     /// The painted regions of an object sliced on the loaded Model, by height range. Empty for an object of one merged part.
     pub painted_layer_ranges: Vec<PaintedLayerRange>,
     /// The painted parts of such an object for the segmentation of its top and bottom surfaces: a matrix `trafo_centered() *
@@ -471,6 +485,9 @@ impl PrintObject {
             paint_frame_offset: None,
             fuzzy_skin_submesh: None,
             fuzzy_skin_painted_regions: Vec::new(),
+            placed_instances: Vec::new(),
+            print_object_id: None,
+            first_layer_replaced_by: 0,
             painted_layer_ranges: Vec::new(),
             painted_strict_trafos: Vec::new(),
             instance_shift: None,
@@ -523,6 +540,9 @@ impl PrintObject {
             paint_frame_offset: None,
             fuzzy_skin_submesh: None,
             fuzzy_skin_painted_regions: Vec::new(),
+            placed_instances: Vec::new(),
+            print_object_id: None,
+            first_layer_replaced_by: 0,
             painted_layer_ranges: Vec::new(),
             painted_strict_trafos: Vec::new(),
             instance_shift: None,
@@ -546,6 +566,13 @@ impl PrintObject {
         }
     }
 
+    /// The place in `print` of the print object this one stands for: its own, or the first of its model object in a print that
+    /// was made without it.
+    pub(crate) fn place_in(&self, print: &crate::print::faithful::Print) -> Option<usize> {
+        let of_model = |k: &usize| print.m_objects.get(*k).is_some_and(|object| object.m_model_object == self.model_object_id);
+        self.print_object_id.filter(of_model).or_else(|| (0..print.m_objects.len()).find(of_model))
+    }
+
     /// Print.hpp:530 `bool is_mm_painted() const`
     pub fn is_mm_painted(&self) -> bool {
         self.mm_painted || !self.painted_submeshes.is_empty()
@@ -555,6 +582,10 @@ impl PrintObject {
     /// Print.hpp:469-473
     pub fn set_shared_regions(&mut self, regions: Arc<PrintObjectRegions>) {
         self.shared_regions = Some(regions);
+    }
+
+    pub(crate) fn shared_regions_arc(&self) -> Option<Arc<PrintObjectRegions>> {
+        self.shared_regions.clone()
     }
 
     /// Set cancellation flag (called by Print when adding object)
@@ -6423,7 +6454,8 @@ lines={} grown_polys={} grown_verts={}",
         if !do_generate {
             return Ok(false);
         }
-        let Some(res) = crate::support::tree_support_3d::generate_live_normal_support(print, self.model_object_id, &self.layers) else {
+        let Some(place) = self.place_in(print) else { return Ok(false) };
+        let Some(res) = crate::support::tree_support_3d::generate_live_normal_support(print, place, &self.layers) else {
             return Ok(false);
         };
         // PrintObject.cpp:858 `this->clear_support_layers();`
@@ -6460,7 +6492,8 @@ lines={} grown_polys={} grown_verts={}",
         if !do_generate {
             return Ok(false);
         }
-        let Some(res) = crate::support::tree_support_3d::generate_live_tree_support(print, self.model_object_id, &self.layers) else {
+        let Some(place) = self.place_in(print) else { return Ok(false) };
+        let Some(res) = crate::support::tree_support_3d::generate_live_tree_support_at(print, place, &self.layers) else {
             return Ok(false);
         };
         // PrintObject.cpp:858 `this->clear_support_layers();`

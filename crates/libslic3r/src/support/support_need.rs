@@ -22,8 +22,8 @@ pub struct SupportNeed {
 pub type SupportNeedCheck = fn(&mut PrintObject, &Print) -> Result<Option<SupportNeed>>;
 
 /// Runs the check on the object of `print` that stands for the live object with these layers; `None` when there is none.
-pub fn live_support_need(check: SupportNeedCheck, print: &mut Print, model_object_id: usize, live_layers: &[Layer]) -> Result<Option<SupportNeed>> {
-    let Some(k) = print.m_objects.iter().position(|o| o.m_model_object == model_object_id) else { return Ok(None) };
+pub fn live_support_need(check: SupportNeedCheck, print: &mut Print, place: Option<usize>, live_layers: &[Layer]) -> Result<Option<SupportNeed>> {
+    let Some(k) = place else { return Ok(None) };
     faithful_layers_from_live(&mut print.m_objects[k], live_layers);
     let mut object = print.m_objects.remove(k);
     let need = check(&mut object, print);

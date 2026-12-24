@@ -11,6 +11,8 @@ use crate::g_code::do_export::PlannedTools;
 use crate::g_code::gcode_class::{sort_object_instances_by_model_order, GCode};
 use crate::gcode::seam_placer::{SeamPlacer, SeamPlacerConfig, SeamPosition, SeamPositionMode};
 use crate::layer::{Layer, LayerRegion};
+use crate::object_id::ObjectID;
+use std::collections::BTreeMap;
 
 /// GCODE_CLASS_EXPORT (faithful): the class `GCode` (GCode.cpp) writes the G-code of a project. `=0`: the export of the
 /// prints that come from model files.
@@ -103,12 +105,56 @@ impl super::Print {
         let first_of = self.first_live_objects(applied);
         self.lend_layers(applied, &first_of);
         let made = self.place_tower_and_make_brim(applied);
+        self.take_layers_back(applied, &first_of);
+        made
+    }
+
+    /// The brim of the step `psSkirtBrim` on `applied`, for an engine that finishes the live print itself: its
+    /// `print_process_wipe_tower` gave the filaments ([`super::BrimFilaments`]) and the outer wall of the prime tower before.
+    pub(super) fn make_brim_of_applied(&mut self, applied: &mut faithful::Print) -> crate::Result<()> {
+        self.applied_brims = None;
+        self.live_brim_islands_area.clear();
+        let Some(filaments) = self.brim_filaments.as_ref().filter(|_| self.has_brim()) else {
+            return Ok(());
+        };
+        if let Some(outer_wall) = self.fake_wipe_tower_outer_wall.as_deref() {
+            applied.m_fake_wipe_tower.pos =
+                [self.config.wipe_tower_x as f32 + self.wipe_tower_rib_offset.x, self.config.wipe_tower_y as f32 + self.wipe_tower_rib_offset.y];
+            applied.m_fake_wipe_tower.outer_wall =
+                outer_wall.iter().map(|(z, lines)| (ordered_float::OrderedFloat(*z), lines.clone())).collect();
+        }
+        let ids: Vec<ObjectID> = applied.m_objects.iter().map(|object| object.id()).collect();
+        let obj_print_vec: Vec<(ObjectID, u32)> = filaments.objects.iter().map(|&(object, filament)| (ids[object], filament)).collect();
+        let print_extruders = filaments.print_extruders.clone();
+        let first_of = self.first_live_objects(applied);
+        self.lend_layers(applied, &first_of);
+        let (extruder_params, speed_map) = crate::brim::live::brim_parameters(applied.full_print_config(), applied.config());
+        let (mut brims, mut support_brims) = (BTreeMap::new(), BTreeMap::new());
+        let mut islands_area = Vec::new();
+        let made = crate::engine::engine().make_brim(
+            applied,
+            &mut islands_area,
+            &mut brims,
+            &mut support_brims,
+            &obj_print_vec,
+            &print_extruders,
+            &extruder_params,
+            &speed_map,
+        );
+        self.take_layers_back(applied, &first_of);
+        made.map_err(|e| crate::Error::Slicing(format!("brim: {e:?}")))?;
+        self.live_brim_islands_area = islands_area;
+        self.applied_brims =
+            Some(ids.iter().map(|id| (brims.remove(id).unwrap_or_default(), support_brims.remove(id).unwrap_or_default())).collect());
+        Ok(())
+    }
+
+    fn take_layers_back(&mut self, applied: &mut faithful::Print, first_of: &[usize]) {
         for (k, &first) in first_of.iter().enumerate() {
             let (live, object) = (&mut self.objects[first], &mut applied.m_objects[k]);
             live.layers = std::mem::take(&mut object.m_layers);
             live.support_layers = std::mem::take(&mut object.m_support_layers).into_iter().map(live_support_layer).collect();
         }
-        made
     }
 
     fn place_tower_and_make_brim(&self, applied: &mut faithful::Print) -> crate::Result<()> {

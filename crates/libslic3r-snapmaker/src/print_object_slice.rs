@@ -163,7 +163,11 @@ fn fix_slicing_errors(this: &mut PrintObject) -> Result<()> {
             }
         }
     }
-    if layers.is_empty() {
+    // BBS: first layer slices are sorted by volume group, if the first layer is empty and replaced by the 2nd layer
+    if first_good > 0 && layers.len() > 1 {
+        this.first_layer_replaced_by = 1;
+    }
+    if this.layers.is_empty() {
         // PrintObjectSlice.cpp:908-909
         return Err(libslic3r::Error::Slicing(
             "No layers were detected. You might want to repair your STL file(s) or check their size or thickness and retry.\n".into(),
