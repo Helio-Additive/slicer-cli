@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn the_levels_of_the_applications_list() {
-        let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../references/SnapmakerOrca/resources");
+        let Some(resources) = crate::libslic3r_version::resources_of_the_pin() else { return };
         let lists = HighFlowLists::load(Some(&resources));
         let level = |material: &str, name: &str| match lists.check(material, name) {
             HighFlowResult::Compatible => "compatible".to_owned(),

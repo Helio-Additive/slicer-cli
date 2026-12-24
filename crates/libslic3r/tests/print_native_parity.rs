@@ -937,6 +937,11 @@ fn scoped_project_filaments_match_native_export() {
                     profile["filament_settings_id"] = vec![preset; 3].into();
                     profile["filament_diameter"] = serde_json::json!(["1.75", "1.75", "1.75"]);
                     profile["filament_colour"] = serde_json::json!(["#FFFFFF", "#000000", "#777777"]);
+                    // Two nozzle variants for each filament: slicer_cli of 7aff212 refuses a project whose lists do not
+                    // hold every filament (PrintConfig.cpp 10935-10950). Both pins give the vectors with them.
+                    let variants = ["Direct Drive Standard", "Direct Drive High Flow"];
+                    profile["filament_extruder_variant"] = variants.repeat(3).into();
+                    profile["filament_self_index"] = serde_json::json!(["1", "1", "2", "2", "3", "3"]);
                     profile["filament_map"] = serde_json::json!(["1", "1", "1"]);
                     profile["flush_volumes_matrix"] = serde_json::json!(["0","280","280","280","0","280","280","280","0"]);
                     dest.start_file(entry.name(), FileOptions::default()).unwrap();

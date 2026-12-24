@@ -363,7 +363,7 @@ mod tests {
 
     #[test]
     fn the_applications_table_of_materials() {
-        let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../references/SnapmakerOrca/resources");
+        let Some(resources) = crate::libslic3r_version::resources_of_the_pin() else { return };
         let mut table = Some(MixTable::load(Some(&resources)));
         assert_eq!(table.as_ref().unwrap().problem, None);
         let types = ["PLA", "PLA", "PETG", "ABS", "Nylon"].map(str::to_owned);
