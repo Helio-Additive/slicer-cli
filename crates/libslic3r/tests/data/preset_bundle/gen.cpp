@@ -601,6 +601,34 @@ static void gen_more(PresetBundle &pb)
         }
     }
 
+#ifndef PIN_56A57D0
+    // The loader of 7aff212 takes a parent and an include from anywhere in the list, and names the reason of a failure.
+    write_file(D + "/ordp/Ordp.json", R"({"name": "Ordp", "version": "1.0.0.0", "process_list": [
+        {"name": "Child", "sub_path": "child.json"}, {"name": "Other", "sub_path": "other.json"}, {"name": "Parent", "sub_path": "parent.json"},
+        {"name": "Part", "sub_path": "part.json"}]})");
+    write_file(D + "/ordp/Ordp/child.json", R"({"name": "Child", "inherits": "Parent", "include": "Part", "instantiation": "true", "setting_id": "O1", "wall_loops": "4"})");
+    write_file(D + "/ordp/Ordp/other.json", R"({"name": "Other @X", "inherits": "Child", "include": "[\"Part\", \"Nope\"]", "instantiation": "true", "setting_id": "O2"})");
+    write_file(D + "/ordp/Ordp/parent.json", R"({"name": "Parent", "instantiation": "true", "description": "of the parent", "wall_loops": "3", "nozzle_temperature": "3", "top_shell_layers": "7"})");
+    write_file(D + "/ordp/Ordp/part.json", R"({"name": "Part", "instantiation": "false", "bottom_shell_layers": "6", "wall_loops": "5"})");
+    write_file(D + "/cycp/Cycp.json", R"({"name": "Cycp", "version": "1.0.0.0", "process_list": [{"name": "P", "sub_path": "p.json"}]})");
+    write_file(D + "/cycp/Cycp/p.json", R"({"name": "P", "inherits": "P", "instantiation": "true"})");
+    write_file(D + "/dupp/Dupp.json", R"({"name": "Dupp", "version": "1.0.0.0", "process_list": [{"name": "P", "sub_path": "p.json"}, {"name": "Q", "sub_path": "q.json"}]})");
+    write_file(D + "/dupp/Dupp/p.json", R"({"name": "P", "instantiation": "true"})");
+    write_file(D + "/dupp/Dupp/q.json", R"({"name": "P", "instantiation": "true"})");
+    write_file(D + "/nofp/Nofp.json", R"({"name": "Nofp", "version": "1.0.0.0", "filament_list": [{"name": "F", "sub_path": "f.json"}]})");
+    write_file(D + "/nofp/Nofp/f.json", R"({"name": "F", "instantiation": "true"})");
+    for (auto [dir, vendor] : std::vector<std::pair<std::string, std::string>>{{"ordp", "Ordp"}, {"cycp", "Cycp"}, {"dupp", "Dupp"}, {"nofp", "Nofp"}}) {
+        PresetBundle other;
+        try {
+            auto r = other.load_vendor_configs_from_json(D + "/" + dir, vendor, PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent);
+            emit({"vendor_load", hex(vendor), num(r.first.size()), num(r.second)});
+        } catch (const std::exception &e) {
+            err("vendor_load", e);
+        }
+        dump_bundle("vendor_load:" + vendor, other);
+    }
+#endif
+
     // a preset bundle file
     try {
         const std::string zp = D + "/bundle.bbscfg";
@@ -675,6 +703,51 @@ static void gen_more(PresetBundle &pb)
         pb.stamp_printer_nozzle_diameter_mode();
         dump_preset("rack_stamp", pb.printers.get_edited_preset());
         emit({"rack_multi_user", b(pb.is_multi_nozzle_user_printer_preset(pb.printers.get_edited_preset()))});
+#ifndef PIN_56A57D0
+        emit({"rack_compatible_nozzle", b(pb.has_compatible_installed_nozzle(0)), b(pb.has_compatible_installed_nozzle(1)),
+              b(pb.has_compatible_installed_nozzle(5))});
+        dump_cfg("rack_3mf", pb.full_config_for_3mf());
+        // the process values that follow the mode, and the tag of a saved process
+        pb.save_changes_for_preset("Rack Process", Preset::TYPE_PRINT, {});
+        dump_bundle("rack_process", pb);
+        for (bool mode : {false, true}) {
+            pb.project_config.option<ConfigOptionBool>("multi_nozzle_diameter_mode")->value = mode;
+            emit({"rack_other_mode", b(mode), b(pb.is_other_multi_nozzle_mode_process_preset(pb.prints.get_selected_preset())),
+                  b(pb.is_other_multi_nozzle_mode_process_preset(*pb.prints.find_preset("0.20mm Standard @Acme X1", false, true)))});
+            pb.update_multi_nozzle_process_values();
+            dump_bundle("rack_mode", pb);
+        }
+        // a project's own process values, and the names of its presets
+        PresetBundle       project = pb;
+        DynamicPrintConfig saved   = pb.full_config();
+        saved.set_deserialize_strict("initial_layer_line_width", "0.77");
+        saved.option<ConfigOptionStrings>("different_settings_to_system", true)->values = {"initial_layer_line_width", "", "", ""};
+        project.load_config_model("a.3mf", saved);
+        dump_bundle("rack_project", project);
+        project.project_config.option<ConfigOptionBool>("multi_nozzle_diameter_mode")->value = true;
+        project.update_multi_nozzle_process_values();
+        project.forget_loaded_process_keys();
+        dump_bundle("rack_project_mode", project);
+        dump_cfg("rack_project_3mf", project.full_config_for_3mf());
+        emit({"rack_project_reset", b(project.reset_project_embedded_presets()), b(project.reset_project_embedded_presets())});
+        saved.set_deserialize_strict("print_settings_id", "Foreign");
+        saved.option<ConfigOptionStrings>("inherits_group", true)->values = {"", "Acme PLA @Acme X1", "Acme PETG @Acme X1", "Acme X1 0.4 rack"};
+        project.load_config_model("b.3mf", saved);
+        dump_bundle("rack_foreign", project);
+        dump_cfg("rack_foreign_3mf", project.full_config_for_3mf());
+        emit({"rack_foreign_reset", b(project.reset_project_embedded_presets()), b(project.reset_project_embedded_presets())});
+        dump_bundle("rack_foreign_reset", project);
+        // the option sizes of a file's config
+        Toks sizes{"check_project_config", b(check_project_config(DynamicPrintConfig())), b(check_project_config(saved))};
+        saved.set_deserialize_strict("filament_self_index", "1");
+        sizes.push_back(b(check_project_config(saved)));
+        DynamicPrintConfig two;
+        two.set_deserialize_strict("nozzle_diameter", "0.4,0.4");
+        sizes.push_back(b(check_project_config(two)));
+        two.set_deserialize_strict("extruder_type", "Direct Drive,Bowden");
+        sizes.push_back(b(check_project_config(two)));
+        emit(sizes);
+#endif
     } catch (const std::exception &e) {
         err("rack", e);
     }
@@ -730,6 +803,15 @@ static void gen_bundle()
     const std::string res  = D + "/resources";
     set_data_dir(data);
     set_resources_dir(res);
+    // resources/info/multi_nozzle_rules.json, which 7aff212 reads to know the printer models that offer multi-diameter
+    // mode: the "Acme X1" of this scenario is one of them, the default printer is not. The pin before (-DPIN_56A57D0) has no such file.
+#ifndef PIN_56A57D0
+    write_file(res + "/info/multi_nozzle_rules.json", R"({"version": "1.0.0.0", "printer_models": {"Acme X1": {
+        "0.4": {"retraction_length": {"Direct Drive": 0.8}, "ironing_inset": 0.21, "wall_loops": 2, "top_shell_layers": 5,
+            "top_shell_thickness": 1.0, "bottom_shell_layers": 3, "bottom_shell_thickness": 0, "top_color_penetration_layers": 5,
+            "bottom_color_penetration_layers": 3, "support_top_z_distance": 0.2, "support_bottom_z_distance": 0.2,
+            "prime_tower_line_width": 0.8, "prime_tower_ramming_line_width": 0, "prime_tower_feedrate_factor": 1}}}})");
+#endif
     write_file(res + "/profiles/BBL/filament/filament_name_map.json", R"({"Acme X1 0.6 nozzle": {"Old PLA": "Acme PLA @Acme X1", "Old PETG": "Acme PETG @Acme X1"}})");
 
     gen_free_functions();

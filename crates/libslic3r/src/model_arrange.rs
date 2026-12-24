@@ -812,7 +812,8 @@ mod filament_temp_type_tests {
     fn filament_temp_types_match_the_pin_with_and_without_resources() {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let repo = manifest.join("../..");
-        let text = std::fs::read_to_string(manifest.join("tests/data/filament_temp_type/vectors.txt")).unwrap();
+        let vectors = if crate::faithful_gate("PIN_7AFF212_VERSION") { "vectors.txt" } else { "vectors_pin_56a57d0.txt" };
+        let text = std::fs::read_to_string(manifest.join("tests/data/filament_temp_type").join(vectors)).unwrap();
         // An existing directory two levels below the repository, as target/<dir> is for a job-check binary.
         let exe_dir = repo.join("crates").join("libslic3r");
         let found = engine_resources_root(&exe_dir).expect("a resources root two levels below the repository");

@@ -7,20 +7,17 @@
 //! Every operation is repeated here on the Rust port and what it returns has to be the same: floats
 //! and doubles bit for bit, integers and texts equal, unordered maps in the same iteration order.
 
+mod pin_vectors;
+
 use libslic3r::extruder::NozzleVolumeType;
 use libslic3r::filament_group::*;
 use libslic3r::filament_group_utils::*;
 use libslic3r::multi_nozzle_utils::NozzleInfo;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Read;
 use std::rc::Rc;
 
 fn read_vectors() -> String {
-    let path = format!("{}/tests/data/filament_group/vectors.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors("filament_group/vectors.txt.gz")
 }
 
 fn hex(s: &[u8]) -> String {

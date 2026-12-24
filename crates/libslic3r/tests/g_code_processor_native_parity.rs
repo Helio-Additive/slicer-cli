@@ -12,16 +12,13 @@
 //! `TimeProcessor::post_process`. The header of gen.cpp describes the lines. The producer tags are
 //! compared by the unit tests of the module (they are private).
 
+mod pin_vectors;
+
 use libslic3r::config::ConfigOptionFloats;
 use libslic3r::gcode::g_code_processor::*;
-use std::io::Read;
 
 fn read_vectors() -> String {
-    let path = format!("{}/tests/data/g_code_processor/g_code_processor.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors("g_code_processor/g_code_processor.txt.gz")
 }
 
 fn unhex(t: &str) -> String {
@@ -609,7 +606,7 @@ fn hardware_pause_times_match_native() {
 /// two runs when the preview slider has more ticks than the logical layer list.
 #[test]
 fn finalized_preview_layer_times_match_native() {
-    let vectors = include_str!("data/g_code_processor/preview_layer_times.txt");
+    let vectors = pin_vectors::read_pin_vectors("g_code_processor/preview_layer_times.txt");
     let (settings, rows) = vectors.split_once("begin\n").unwrap();
     let profile: Vec<_> = settings.lines().map(|line| {
         let (key, value) = line.split_once(' ').unwrap();

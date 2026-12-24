@@ -483,7 +483,11 @@ mod timing_tests {
     #[test]
     fn timing_scan_matches_each_native_option() {
         crate::engine_choice::install_default();
-        let vectors = include_str!("../tests/rust-engine/data/cli_command_line/timing_options.txt");
+        let vectors = if libslic3r::faithful_gate("PIN_7AFF212_VERSION") {
+            include_str!("../tests/rust-engine/data/cli_command_line/timing_options.txt")
+        } else {
+            include_str!("../tests/rust-engine/data/cli_command_line/timing_options_pin_56a57d0.txt")
+        };
         for row in vectors.lines() {
             let (name, selected) = row.split_once(' ').unwrap();
             let args = [format!("--{name}"), "--gcode-timing".into()];

@@ -13,11 +13,12 @@
 //! print (with a file of full results), `LAYER_REGION_DUMP` prints the whole result of this crate for
 //! each of those lines.
 
+mod pin_vectors;
+
 use libslic3r::flow::{Flow, FlowRole};
 use libslic3r::geometry::{ExPolygon, ExPolygons, Point, Polygon};
 use libslic3r::layer::LayerRegion;
 use libslic3r::surface::{Surface, SurfaceType};
-use std::io::Read;
 
 fn hd(v: f64) -> String {
     format!("{:016x}", v.to_bits())
@@ -139,11 +140,7 @@ fn read_vectors() -> Vec<String> {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         return text.lines().map(|l| l.to_string()).collect();
     }
-    let path = format!("{}/tests/data/layer_region/vectors.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).unwrap_or_else(|e| panic!("{path}: {e}"));
-    text.lines().map(|l| l.to_string()).collect()
+    pin_vectors::read_pin_vectors("layer_region/vectors.txt.gz").lines().map(|l| l.to_string()).collect()
 }
 
 /// The configs of this crate made of the options of an "lcfg" line.

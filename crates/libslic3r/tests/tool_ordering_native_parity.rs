@@ -8,6 +8,8 @@
 //! here on the Rust port, and what it returns has to be the same: floats and doubles bit for bit,
 //! integers and texts equal.
 
+mod pin_vectors;
+
 use libslic3r::config::{ConfigBase, ConfigOptionResolver};
 use libslic3r::custom_g_code;
 use libslic3r::extrusion_entity::{
@@ -17,14 +19,9 @@ use libslic3r::extrusion_entity::{
 use libslic3r::gcode::tool_ordering::*;
 use libslic3r::multi_nozzle_utils::{LayeredNozzleGroupResult, NozzleInfo};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Read;
 
 fn read_vectors() -> String {
-    let path = format!("{}/tests/data/tool_ordering/vectors.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors("tool_ordering/vectors.txt.gz")
 }
 
 fn hex(s: &[u8]) -> String {

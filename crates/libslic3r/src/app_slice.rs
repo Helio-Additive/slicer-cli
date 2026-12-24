@@ -7676,7 +7676,7 @@ mod multi_nozzle_retraction_tests {
     /// R1036: the retraction_length a filament override leaves in multi_nozzle_diameter_mode, against the pin's
     /// compute_filament_override_value (PrintConfig.cpp 10601-10635 with apply_multi_nozzle_retraction_length
     /// 10552-10571): tests/data/multi_nozzle_retraction/gen.cpp linked against the pinned engine printed the
-    /// overridden values for eight configurations (vectors.txt); the port's apply_filament_overrides_in_json on the
+    /// overridden values for eight configurations (vectors.txt, the same at both pins); the port's apply_filament_overrides_in_json on the
     /// same keys gives the same numbers.
     #[test]
     fn retraction_length_rows_match_the_pin() {
@@ -7700,6 +7700,13 @@ mod multi_nozzle_retraction_tests {
             ("set-row", true, &["0.8"], &["0.5", "nil"], &["1", "2"], &["0.8", "0.8"], &["1", "1"]),
             ("two-machines", true, &["0.8", "1.2"], &["nil", "nil"], &["1", "2"], &["0.4", "0.6"], &["1", "2"]),
         ];
+        // The rule sets are read once per process: read them from the pin's resources, and leave the folder as it was.
+        if crate::faithful_gate("PIN_7AFF212_VERSION") {
+            let before = crate::utils::resources_dir();
+            crate::utils::set_resources_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../references/BambuStudio/resources"));
+            assert!(!crate::print_config::config_def::supports_multi_nozzle_diameter_mode(&DynamicPrintConfig::new()).unwrap());
+            crate::utils::set_resources_dir(&before.to_string_lossy());
+        }
         for (name, mode, machine, filament, self_index, dia_map, filament_map) in cases {
             let mut json = serde_json::json!({
                 "multi_nozzle_diameter_mode": if mode { "1" } else { "0" },
@@ -7709,6 +7716,11 @@ mod multi_nozzle_retraction_tests {
                 "filament_diameter_map": dia_map,
                 "filament_map": filament_map,
             });
+            // The lengths of 7aff212 come from the rule set of the printer model, by the extruder type of the row's variant.
+            if crate::faithful_gate("PIN_7AFF212_VERSION") {
+                json["printer_model"] = "Bambu Lab H2D".into();
+                json["filament_extruder_variant"] = vec!["Direct Drive Standard"; self_index.len()].into();
+            }
             apply_filament_overrides_in_json(&mut json);
             let got: Vec<f64> = json["retraction_length"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().parse().unwrap()).collect();
             assert_eq!(&got, &want[name], "{name}");
@@ -8888,7 +8900,11 @@ mod circle_compensation_settings_tests {
             "filament_diameter": ["1.75", "1.75"],
             "filament_map": ["1", "1"]
         });
-        let vectors = include_str!("../tests/data/g_code_processor/ams_times.txt");
+        let vectors = if crate::faithful_gate("PIN_7AFF212_VERSION") {
+            include_str!("../tests/data/g_code_processor/ams_times.txt")
+        } else {
+            include_str!("../tests/data/g_code_processor/ams_times_pin_56a57d0.txt")
+        };
         let mut cases = 0;
         for line in vectors.lines() {
             let fields: Vec<_> = line.split_whitespace().collect();

@@ -57,7 +57,7 @@ fn the_installed_engine_answers_the_shared_code() {
     let refused = libslic3r_orca::install().expect_err("a second engine is refused");
     assert_eq!(
         refused.to_string(),
-        "libslic3r already slices as BambuStudio 02.09.01.70; one process cannot also slice as OrcaSlicer 02.08.01.55."
+        format!("libslic3r already slices as BambuStudio {written}; one process cannot also slice as OrcaSlicer 02.08.01.55.")
     );
     assert_eq!(libslic3r::engine::engine().slic3r_app_name(), "BambuStudio");
 }

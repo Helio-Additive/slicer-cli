@@ -11,6 +11,8 @@
 //! (PrintApply.cpp:2251-2263) and `Print::m_print_regions` (PrintApply.cpp:2275-2292). Every line
 //! has to be equal.
 
+mod pin_vectors;
+
 use libslic3r::config::{
     ConfigBase, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts, ConfigOptionResolver, ConfigOptionStrings, ConfigSubstitutionContext,
     ForwardCompatibilitySubstitutionRule,
@@ -752,8 +754,7 @@ fn dump_wipe_tower(o: &mut Out, print: &mut Print) {
 }
 
 fn read_vectors() -> String {
-    let path = format!("{}/tests/data/print/vectors.txt", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    pin_vectors::read_pin_vectors("print/vectors.txt")
 }
 
 #[test]

@@ -10,6 +10,8 @@
 //! presets, a copy and a reset. This test runs the same scenario on the port; every line has to be
 //! the same, byte for byte. The header of gen.cpp describes the lines.
 
+mod pin_vectors;
+
 use libslic3r::app_config::AppConfig;
 use libslic3r::config::*;
 use libslic3r::preset::*;
@@ -18,14 +20,9 @@ use libslic3r::print_config::config_def::{save_extruder_ams_count_to_string, Dyn
 use libslic3r::print_config::enums::NozzleVolumeType;
 use libslic3r::semver::Semver;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 
 fn read_vectors() -> String {
-    let path = format!("{}/tests/data/preset_bundle/preset_bundle.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors("preset_bundle/preset_bundle.txt.gz")
 }
 
 fn hex(s: &str) -> String {
@@ -784,6 +781,37 @@ fn gen_more(o: &mut Out, pb: &mut PresetBundle) {
         }
     }
 
+    if pin_vectors::pin_7aff212() {
+        // The loader of 7aff212 takes a parent and an include from anywhere in the list, and names the reason of a failure.
+        write_file(&format!("{}/ordp/Ordp.json", d), r#"{"name": "Ordp", "version": "1.0.0.0", "process_list": [
+        {"name": "Child", "sub_path": "child.json"}, {"name": "Other", "sub_path": "other.json"}, {"name": "Parent", "sub_path": "parent.json"},
+        {"name": "Part", "sub_path": "part.json"}]}"#);
+        write_file(&format!("{}/ordp/Ordp/child.json", d), r#"{"name": "Child", "inherits": "Parent", "include": "Part", "instantiation": "true", "setting_id": "O1", "wall_loops": "4"}"#);
+        write_file(&format!("{}/ordp/Ordp/other.json", d), r#"{"name": "Other @X", "inherits": "Child", "include": "[\"Part\", \"Nope\"]", "instantiation": "true", "setting_id": "O2"}"#);
+        write_file(&format!("{}/ordp/Ordp/parent.json", d), r#"{"name": "Parent", "instantiation": "true", "description": "of the parent", "wall_loops": "3", "nozzle_temperature": "3", "top_shell_layers": "7"}"#);
+        write_file(&format!("{}/ordp/Ordp/part.json", d), r#"{"name": "Part", "instantiation": "false", "bottom_shell_layers": "6", "wall_loops": "5"}"#);
+        write_file(&format!("{}/cycp/Cycp.json", d), r#"{"name": "Cycp", "version": "1.0.0.0", "process_list": [{"name": "P", "sub_path": "p.json"}]}"#);
+        write_file(&format!("{}/cycp/Cycp/p.json", d), r#"{"name": "P", "inherits": "P", "instantiation": "true"}"#);
+        write_file(&format!("{}/dupp/Dupp.json", d), r#"{"name": "Dupp", "version": "1.0.0.0", "process_list": [{"name": "P", "sub_path": "p.json"}, {"name": "Q", "sub_path": "q.json"}]}"#);
+        write_file(&format!("{}/dupp/Dupp/p.json", d), r#"{"name": "P", "instantiation": "true"}"#);
+        write_file(&format!("{}/dupp/Dupp/q.json", d), r#"{"name": "P", "instantiation": "true"}"#);
+        write_file(&format!("{}/nofp/Nofp.json", d), r#"{"name": "Nofp", "version": "1.0.0.0", "filament_list": [{"name": "F", "sub_path": "f.json"}]}"#);
+        write_file(&format!("{}/nofp/Nofp/f.json", d), r#"{"name": "F", "instantiation": "true"}"#);
+        for (dir, vendor) in [("ordp", "Ordp"), ("cycp", "Cycp"), ("dupp", "Dupp"), ("nofp", "Nofp")] {
+            let mut other = PresetBundle::new();
+            match other.load_vendor_configs_from_json(
+                &format!("{}/{}", d, dir),
+                vendor,
+                LoadConfigBundleAttributes::new(LoadConfigBundleAttribute::LoadSystem),
+                ForwardCompatibilitySubstitutionRule::EnableSilent,
+            ) {
+                Ok(r) => o.emit(vec![s("vendor_load"), hex(vendor), num(r.0.len() as i64), num(r.1 as i64)]),
+                Err(e) => o.err("vendor_load", &e),
+            }
+            dump_bundle(o, &format!("vendor_load:{}", vendor), &other);
+        }
+    }
+
     // a preset bundle file
     {
         let zp = format!("{}/bundle.bbscfg", d);
@@ -864,7 +892,69 @@ fn gen_more(o: &mut Out, pb: &mut PresetBundle) {
         pb.stamp_printer_nozzle_diameter_mode()?;
         let edited = pb.printers.get_edited_preset().clone();
         dump_preset(o, "rack_stamp", &edited);
-        o.emit(vec![s("rack_multi_user"), b(pb.is_multi_nozzle_user_printer_preset(&edited))]);
+        o.emit(vec![s("rack_multi_user"), b(pb.is_multi_nozzle_user_printer_preset(&edited)?)]);
+        if pin_vectors::pin_7aff212() {
+            o.emit(vec![
+                s("rack_compatible_nozzle"),
+                b(pb.has_compatible_installed_nozzle(0)?),
+                b(pb.has_compatible_installed_nozzle(1)?),
+                b(pb.has_compatible_installed_nozzle(5)?),
+            ]);
+            let c = pb.full_config_for_3mf()?;
+            dump_cfg(o, "rack_3mf", &c);
+            // the process values that follow the mode, and the tag of a saved process
+            pb.save_changes_for_preset("Rack Process", Type::TypePrint, &[], false)?;
+            dump_bundle(o, "rack_process", pb);
+            for mode in [false, true] {
+                pb.project_config.option_typed_mut::<ConfigOptionBool>("multi_nozzle_diameter_mode", false)?.unwrap().value = mode;
+                o.emit(vec![
+                    s("rack_other_mode"),
+                    b(mode),
+                    b(pb.is_other_multi_nozzle_mode_process_preset(pb.prints.get_selected_preset())?),
+                    b(pb.is_other_multi_nozzle_mode_process_preset(pb.prints.find_preset_real("0.20mm Standard @Acme X1", false, true).unwrap())?),
+                ]);
+                pb.update_multi_nozzle_process_values()?;
+                dump_bundle(o, "rack_mode", pb);
+            }
+            // a project's own process values, and the names of its presets
+            let mut project = pb.clone();
+            let mut saved = pb.full_config(true, None, None)?;
+            saved.set_deserialize_strict("initial_layer_line_width", "0.77", false)?;
+            saved.option_typed_mut::<ConfigOptionStrings>("different_settings_to_system", true)?.unwrap().values =
+                strs(&["initial_layer_line_width", "", "", ""]);
+            project.load_config_model("a.3mf", saved.clone(), Semver::new())?;
+            dump_bundle(o, "rack_project", &project);
+            project.project_config.option_typed_mut::<ConfigOptionBool>("multi_nozzle_diameter_mode", false)?.unwrap().value = true;
+            project.update_multi_nozzle_process_values()?;
+            project.forget_loaded_process_keys();
+            dump_bundle(o, "rack_project_mode", &project);
+            let c = project.full_config_for_3mf()?;
+            dump_cfg(o, "rack_project_3mf", &c);
+            let first = project.reset_project_embedded_presets()?;
+            let second = project.reset_project_embedded_presets()?;
+            o.emit(vec![s("rack_project_reset"), b(first), b(second)]);
+            saved.set_deserialize_strict("print_settings_id", "Foreign", false)?;
+            saved.option_typed_mut::<ConfigOptionStrings>("inherits_group", true)?.unwrap().values =
+                strs(&["", "Acme PLA @Acme X1", "Acme PETG @Acme X1", "Acme X1 0.4 rack"]);
+            project.load_config_model("b.3mf", saved.clone(), Semver::new())?;
+            dump_bundle(o, "rack_foreign", &project);
+            let c = project.full_config_for_3mf()?;
+            dump_cfg(o, "rack_foreign_3mf", &c);
+            let first = project.reset_project_embedded_presets()?;
+            let second = project.reset_project_embedded_presets()?;
+            o.emit(vec![s("rack_foreign_reset"), b(first), b(second)]);
+            dump_bundle(o, "rack_foreign_reset", &project);
+            // the option sizes of a file's config
+            let mut sizes = vec![s("check_project_config"), b(check_project_config(&DynamicPrintConfig::new())?), b(check_project_config(&saved)?)];
+            saved.set_deserialize_strict("filament_self_index", "1", false)?;
+            sizes.push(b(check_project_config(&saved)?));
+            let mut two = DynamicPrintConfig::new();
+            two.set_deserialize_strict("nozzle_diameter", "0.4,0.4", false)?;
+            sizes.push(b(check_project_config(&two)?));
+            two.set_deserialize_strict("extruder_type", "Direct Drive,Bowden", false)?;
+            sizes.push(b(check_project_config(&two)?));
+            o.emit(sizes);
+        }
         Ok(())
     })();
     if let Err(e) = r {
@@ -926,6 +1016,13 @@ fn gen_bundle(o: &mut Out) {
     let res = format!("{}/resources", d);
     libslic3r::log_sink::set_data_dir(&data);
     libslic3r::utils::set_resources_dir(&res);
+    if pin_vectors::pin_7aff212() {
+        write_file(&format!("{}/info/multi_nozzle_rules.json", res), r#"{"version": "1.0.0.0", "printer_models": {"Acme X1": {
+        "0.4": {"retraction_length": {"Direct Drive": 0.8}, "ironing_inset": 0.21, "wall_loops": 2, "top_shell_layers": 5,
+            "top_shell_thickness": 1.0, "bottom_shell_layers": 3, "bottom_shell_thickness": 0, "top_color_penetration_layers": 5,
+            "bottom_color_penetration_layers": 3, "support_top_z_distance": 0.2, "support_bottom_z_distance": 0.2,
+            "prime_tower_line_width": 0.8, "prime_tower_ramming_line_width": 0, "prime_tower_feedrate_factor": 1}}}}"#);
+    }
     write_file(
         &format!("{}/profiles/BBL/filament/filament_name_map.json", res),
         r#"{"Acme X1 0.6 nozzle": {"Old PLA": "Acme PLA @Acme X1", "Old PETG": "Acme PETG @Acme X1"}}"#,
@@ -1144,7 +1241,7 @@ fn gen_bundle(o: &mut Out) {
         }
         l.push(hex(&pb.tray_diameter_for_filament_slot(0)));
         push_list(&mut l, &pb.get_extra_compatible_printers_by_full_stat());
-        l.push(b(pb.is_multi_nozzle_user_printer_preset(pb.printers.get_edited_preset())));
+        l.push(b(pb.is_multi_nozzle_user_printer_preset(pb.printers.get_edited_preset()).unwrap()));
         o.emit(l);
     }
     let r: R = (|| {

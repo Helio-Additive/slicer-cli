@@ -47,7 +47,7 @@ use crate::preset::{
 };
 use crate::print_config::config_def::{
     filament_options_with_variant, get_default_nozzle_volume_type, get_extruder_ams_count, is_filament_extruder_override_key,
-    is_single_ext_multi_nozzle, multi_nozzle_diameter_mode_enabled, nozzle_volume_type_from_string, print_options_with_variant,
+    is_single_ext_multi_nozzle, multi_nozzle_diameter_mode_enabled, supports_multi_nozzle_diameter_mode, nozzle_volume_type_from_string, print_options_with_variant,
     printer_options_with_variant_1, printer_options_with_variant_2, save_extruder_ams_count_to_string, static_print_config_defaults,
     DynamicPrintConfig,
 };
@@ -864,6 +864,15 @@ pub struct PresetBundle {
     pub vendors: VendorMap,
 
     pub obsolete_presets: ObsoletePresets,
+
+    /// PresetBundle.hpp 614-616 (pin 7aff212): process values update_multi_nozzle_process_values() replaced, by preset
+    /// name and key: the own value of a system preset, or the system value a user preset follows. `None` marks a user
+    /// preset that keeps a value of its own.
+    m_multi_nozzle_process_values: BTreeMap<String, BTreeMap<String, Option<f64>>>,
+    /// PresetBundle.hpp 617-621 (pin 7aff212): the edited process after the last config load, and the
+    /// multi_nozzle_initial_layer_line_width_keys its different_settings_to_system lists.
+    m_loaded_process_name: String,
+    m_loaded_process_keys: BTreeSet<String>,
 }
 
 /// The index that stands for the edited preset of a collection where an index stands for a
@@ -1248,6 +1257,9 @@ impl PresetBundle {
             nozzle_mirror,
             vendors: VendorMap::new(),
             obsolete_presets: ObsoletePresets::default(),
+            m_multi_nozzle_process_values: BTreeMap::new(),
+            m_loaded_process_name: String::new(),
+            m_loaded_process_keys: BTreeSet::new(),
         };
         // The following keys are handled by the UI, they do not have a counterpart in any StaticPrintConfig derived classes,
         // therefore they need to be handled differently. As they have no counterpart in StaticPrintConfig, they are not being
@@ -1349,6 +1361,9 @@ impl PresetBundle {
         self.extruder_ams_counts = rhs.extruder_ams_counts.clone();
         self.extruder_ams_selections = rhs.extruder_ams_selections.clone();
         self.nozzle_inventory.assign(&rhs.nozzle_inventory);
+        self.m_multi_nozzle_process_values = rhs.m_multi_nozzle_process_values.clone();
+        self.m_loaded_process_name = rhs.m_loaded_process_name.clone();
+        self.m_loaded_process_keys = rhs.m_loaded_process_keys.clone();
 
         // Adjust Preset::vendor pointers to point to the copied vendors map.
         self.prints.update_vendor_ptrs_after_copy(&self.vendors);
@@ -1380,6 +1395,7 @@ impl PresetBundle {
         self.obsolete_presets.sla_materials.clear();
         self.obsolete_presets.printers.clear();
         self.extruder_ams_selections.clear();
+        self.m_multi_nozzle_process_values.clear();
     }
 
     /// PresetBundle.cpp:486-512 `void PresetBundle::setup_directories()`
@@ -1640,7 +1656,10 @@ impl PresetBundle {
 
     /// PresetBundle.cpp:755-815 `void PresetBundle::reset_project_embedded_presets()`:
     /// BBS: reset project embedded presets.
-    pub fn reset_project_embedded_presets(&mut self) -> CfgResult<()> {
+    ///
+    /// Pin 7aff212 (PresetBundle.cpp 963-1027) returns whether any project-embedded preset was removed or a filament
+    /// slot was rewritten onto a preset that still exists.
+    pub fn reset_project_embedded_presets(&mut self) -> CfgResult<bool> {
         let mut prefer_printer = String::new();
         {
             let current_printer = self.printers.get_selected_preset();
@@ -1649,9 +1668,10 @@ impl PresetBundle {
             }
         }
         //first printer, then filament, then print
-        let printer_reselect = self.printers.reset_project_embedded_presets();
-        let filament_reselect = self.filaments.reset_project_embedded_presets();
-        let print_reselect = self.prints.reset_project_embedded_presets();
+        let (mut printer_removed, mut filament_removed, mut print_removed) = (false, false, false);
+        let printer_reselect = self.printers.reset_project_embedded_presets(Some(&mut printer_removed));
+        let filament_reselect = self.filaments.reset_project_embedded_presets(Some(&mut filament_removed));
+        let print_reselect = self.prints.reset_project_embedded_presets(Some(&mut print_removed));
 
         if printer_reselect {
             if !prefer_printer.is_empty() {
@@ -1670,9 +1690,11 @@ impl PresetBundle {
         //this->update_multi_material_filament_presets();
 
         //update filament_presets
+        let mut slots_rewritten = false;
         for i in 0..self.filament_presets.len() {
             let selected_filament = self.filaments.find_preset(&self.filament_presets[i], false);
             if selected_filament.is_none() {
+                slots_rewritten = true;
                 //it should be the project embedded presets
                 let current_printer = self.printers.get_selected_preset();
                 let prefered_filament_profiles = strings_ref(&current_printer.config, "default_filament_profile").expect("default_filament_profile");
@@ -1688,7 +1710,7 @@ impl PresetBundle {
                 settle_filament_slot_flow(self, i)?;
             }
         }
-        Ok(())
+        Ok(printer_removed || filament_removed || print_removed || slots_rewritten)
     }
 
     /// The file of a printer model of a vendor, as PresetBundle.cpp:818-898 find it: the last
@@ -2832,6 +2854,9 @@ impl PresetBundle {
 
         if r#type == Type::TypePrinter {
             self.stamp_printer_nozzle_diameter_mode()?;
+        } else if r#type == Type::TypePrint && crate::pin_7aff212!("PRESET_BUNDLE") {
+            // PresetBundle.cpp 2190-2191 (pin 7aff212)
+            self.stamp_process_nozzle_diameter_mode()?;
         }
 
         // Save the preset into Slic3r::data_dir / presets / section_name / preset_name.ini
@@ -3206,6 +3231,16 @@ impl PresetBundle {
             }
         }
 
+        // PresetBundle.cpp 2379-2382 (pin 7aff212). A process of the other multi-diameter mode is not selectable, so do not
+        // restore it either.
+        if crate::pin_7aff212!("PRESET_BUNDLE") {
+            if let Some(initial_print) = self.prints.find_preset(&initial_print_profile_name, false) {
+                if self.is_other_multi_nozzle_mode_process_preset(initial_print)? {
+                    initial_print_profile_name = opt_string(&self.printers.get_selected_preset().config, "default_print_profile").clone();
+                }
+            }
+        }
+
         // Selects the profile, leaves it to -1 if the initial profile name is empty or if it was not found.
         self.prints.select_preset_by_name_strict(&initial_print_profile_name);
         self.filaments.select_preset_by_name_strict(&initial_filament_profile_name);
@@ -3510,8 +3545,17 @@ impl PresetBundle {
             n = crate::texture_painting::MAX_FILAMENT_COUNT as u32;
         }
         let old_filament_count = self.filament_presets.len() as u32;
+        // PresetBundle.cpp 2696-2701 (pin 7aff212). New slots copy the last physical slot. Mixed slots sit after the
+        // physical ones, so the last one would copy a mixed slot instead of the filament the user sees last in the list.
+        // Read before the resizes below: they grow filament_is_mixed.
+        let mut source_slot = if old_filament_count > 0 { old_filament_count as usize - 1 } else { 0 };
+        if crate::pin_7aff212!("PRESET_BUNDLE") {
+            while source_slot > 0 && self.is_mixed_filament(source_slot) {
+                source_slot -= 1;
+            }
+        }
         if n > old_filament_count && old_filament_count != 0 {
-            let back = self.filament_presets.last().unwrap().clone();
+            let back = self.filament_presets[source_slot].clone();
             self.filament_presets.resize(n as usize, back);
         } else {
             self.filament_presets.resize(n as usize, String::new());
@@ -3525,16 +3569,16 @@ impl PresetBundle {
         // filament_volume_map is a grouping input/result rather than a user choice worth propagating.
         let inherit_nozzle_selection = old_filament_count > 0
             && multi_nozzle_diameter_mode_enabled(&self.project_config)
-            && is_single_ext_multi_nozzle(&self.printers.get_edited_preset().config);
+            && offers_multi_nozzle_diameter_mode(&self.printers.get_edited_preset().config)?;
         let filament_volume_map = ints_ref(&self.project_config, "filament_volume_map").expect("filament_volume_map").clone();
         let selected_nozzle_diameters = strings_ref(&self.project_config, "filament_diameter_map").expect("filament_diameter_map").clone();
-        let inherited_volume = if inherit_nozzle_selection && (old_filament_count as usize) <= filament_volume_map.len() {
-            filament_volume_map[old_filament_count as usize - 1]
+        let inherited_volume = if inherit_nozzle_selection && source_slot < filament_volume_map.len() {
+            filament_volume_map[source_slot]
         } else {
             NozzleVolumeType::NvtStandard as i32
         };
-        let inherited_diameter = if inherit_nozzle_selection && (old_filament_count as usize) <= selected_nozzle_diameters.len() {
-            selected_nozzle_diameters[old_filament_count as usize - 1].clone()
+        let inherited_diameter = if inherit_nozzle_selection && source_slot < selected_nozzle_diameters.len() {
+            selected_nozzle_diameters[source_slot].clone()
         } else {
             String::new()
         };
@@ -4085,9 +4129,14 @@ impl PresetBundle {
             };
             let filament_color_len = strings_ref(&self.project_config, "filament_colour").expect("filament_colour").len();
             check_has_merge_info(maps, merge_info, filament_color_len);
+            let pin_7aff212 = crate::pin_7aff212!("PRESET_BUNDLE");
             let get_map_index = |ams_infos: &mut Vec<AmsInfo>, infos: &[AMSMapInfo], temp: &AMSMapInfo| -> i32 {
                 for i in 0..infos.len() {
-                    let diameter_matches = temp.nozzle_diameter.is_empty()
+                    // PresetBundle.cpp 3240-3243 (pin 7aff212). With a filament switcher every slot feeds every nozzle,
+                    // and the dedupe above keeps one record per slot that holds a single extruder's diameter. The slot
+                    // alone names the tray; the nozzle the user picked travels in the mapping instead.
+                    let diameter_matches = (pin_7aff212 && skip_ext)
+                        || temp.nozzle_diameter.is_empty()
                         || infos[i].nozzle_diameter.is_empty()
                         || (string_to_double_decimal_point(&infos[i].nozzle_diameter).0 - string_to_double_decimal_point(&temp.nozzle_diameter).0).abs()
                             < 1e-6;
@@ -4115,8 +4164,14 @@ impl PresetBundle {
                     if valid_index >= 0 && (valid_index as usize) < ams_filament_presets.len() {
                         let vi = valid_index as usize;
                         let e = maps.get_mut(&ii).unwrap();
-                        e.nozzle_diameter = ams_array_maps[vi].nozzle_diameter.clone();
-                        e.nozzle_volume_type = ams_array_maps[vi].nozzle_volume_type;
+                        // PresetBundle.cpp 3265-3270 (pin 7aff212). A nozzle the user picked in the matching dialog wins;
+                        // the tray record only fills what the mapping left out.
+                        if !pin_7aff212 || e.nozzle_diameter.is_empty() {
+                            e.nozzle_diameter = ams_array_maps[vi].nozzle_diameter.clone();
+                        }
+                        if !pin_7aff212 || e.nozzle_volume_type.is_none() {
+                            e.nozzle_volume_type = ams_array_maps[vi].nozzle_volume_type;
+                        }
                         exist_colors[i] = ams_filament_colors[vi].clone();
                         exist_color_types[i] = ams_filament_color_types[vi].clone();
                         exist_filament_presets[i] = ams_filament_presets[vi].clone();
@@ -4285,8 +4340,10 @@ impl PresetBundle {
         let mut taken: Vec<Option<AmsSyncSubstitution>> = subs.into_iter().map(Some).collect();
         self.ams_sync_substitutions = idx.into_iter().map(|i| taken[i].take().unwrap()).collect();
 
-        // Re-append mixed filament slots that were stripped before AMS sync
-        if !mixed_snapshots.is_empty() {
+        // PresetBundle.cpp 3433-3445 (pin 7aff212). The sync rebuilt the physical slot list, and an overwrite sync can
+        // shorten it. The mixed arrays follow its new length whether or not mixed slots were stripped above. The pin
+        // before resized them with the slots appended below only.
+        if crate::pin_7aff212!("PRESET_BUNDLE") || !mixed_snapshots.is_empty() {
             let new_phys_count = self.filament_presets.len();
             let pc = &mut self.project_config;
             if let Some(v) = bools_mut(pc, "filament_is_mixed", false)? {
@@ -4310,7 +4367,11 @@ impl PresetBundle {
             if let Some(v) = bools_mut(pc, "filament_mixed_gradient_per_part", false)? {
                 v.resize(new_phys_count, 0);
             }
+        }
 
+        // Re-append mixed filament slots that were stripped before AMS sync
+        if !mixed_snapshots.is_empty() {
+            let pc = &mut self.project_config;
             for snap in mixed_snapshots.iter() {
                 self.filament_presets.push(snap.preset.clone());
                 strings_mut(pc, "filament_colour", false)?.unwrap().push(snap.color.clone());
@@ -4338,6 +4399,15 @@ impl PresetBundle {
                 if let Some(v) = bools_mut(pc, "filament_mixed_gradient_per_part", false)? {
                     v.push(snap.mixed_gradient_per_part as u8);
                 }
+            }
+        }
+
+        // PresetBundle.cpp 3466-3468 (pin 7aff212). After the sync the flow map has as many entries as there are
+        // filaments, so that slicing does not read past its end.
+        if crate::pin_7aff212!("PRESET_BUNDLE") {
+            let n = self.filament_presets.len();
+            if let Some(filament_volume_map) = ints_mut(&mut self.project_config, "filament_volume_map", false)? {
+                filament_volume_map.resize(n, NozzleVolumeType::NvtStandard as i32);
             }
         }
 
@@ -4883,6 +4953,16 @@ fn build_printer_name_to_diameter(bundle: &PresetBundle) -> BTreeMap<String, Str
     result
 }
 
+/// Whether the printer offers multi-diameter mode: supports_multi_nozzle_diameter_mode() of pin 7aff212, which asks
+/// the rule sets of resources/info/multi_nozzle_rules.json; is_single_ext_multi_nozzle() of the pin before.
+fn offers_multi_nozzle_diameter_mode(config: &DynamicPrintConfig) -> CfgResult<bool> {
+    if crate::pin_7aff212!("PRESET_BUNDLE") {
+        supports_multi_nozzle_diameter_mode(config)
+    } else {
+        Ok(is_single_ext_multi_nozzle(config))
+    }
+}
+
 /// PresetBundle.cpp:3708-3724 `static bool uses_per_slot_nozzle_diameters(const ConfigBase &config)`
 fn uses_per_slot_nozzle_diameters(config: &DynamicConfig) -> bool {
     if let Some(diameters) = floats_ref(config, "nozzle_diameter") {
@@ -4898,6 +4978,56 @@ fn uses_per_slot_nozzle_diameters(config: &DynamicConfig) -> bool {
     }
 
     config.option_typed::<ConfigOptionBool>("handle_hotend_as_extruder").map_or(false, |o| o.value)
+}
+
+/// PresetBundle.cpp 3945-3982 (pin 7aff212) `void apply_installed_extruder_nozzle_diameters(DynamicPrintConfig &config)`:
+/// the installed nozzle diameter of each extruder, so slicing uses the diameters actually mounted. An extruder whose
+/// installed nozzles all share one diameter takes that diameter. An extruder carrying several diameters, or no installed
+/// nozzle, keeps its value: it has no single real diameter. The array length stays.
+pub fn apply_installed_extruder_nozzle_diameters(config: &mut DynamicPrintConfig) -> CfgResult<()> {
+    if !uses_per_slot_nozzle_diameters(config) {
+        return Ok(());
+    }
+
+    let mut result = match floats_ref(config, "nozzle_diameter") {
+        Some(v) if !v.is_empty() => v.clone(),
+        _ => return Ok(()),
+    };
+    let (count_opt, diam_opt) = match (ints_ref(config, "extruder_nozzle_count"), floats_ref(config, "extruder_nozzle_diameter")) {
+        (Some(c), Some(d)) => (c, d),
+        _ => return Ok(()),
+    };
+
+    let mut expected: usize = 0;
+    for &count in count_opt.iter() {
+        if count < 0 {
+            return Ok(());
+        }
+        expected += count as usize;
+    }
+    // Slot list must line up with the per-extruder counts, same as the inventory export.
+    if expected == 0 || diam_opt.len() != expected {
+        return Ok(());
+    }
+
+    let mut flat = 0usize;
+    let extruders = count_opt.len().min(result.len());
+    for e in 0..extruders {
+        // std::set<double>: the distinct positive diameters.
+        let mut diameters: Vec<f64> = Vec::new();
+        for _ in 0..count_opt[e] {
+            let d = diam_opt[flat];
+            flat += 1;
+            if d > 0.0 && !diameters.contains(&d) {
+                diameters.push(d);
+            }
+        }
+        if diameters.len() == 1 {
+            result[e] = diameters[0];
+        }
+    }
+    *floats_mut(config, "nozzle_diameter", false)?.expect("nozzle_diameter") = result;
+    Ok(())
 }
 
 /// PresetBundle.cpp:3726-3761 `static std::set<std::string> collect_configured_nozzle_diameters(const PresetBundle &bundle)`
@@ -5017,6 +5147,44 @@ fn collect_installed_nozzle_variants(bundle: &PresetBundle) -> BTreeSet<(String,
         fill_from_printer_preset(&mut result);
     }
     result
+}
+
+/// PresetBundle.cpp 4093-4131 (pin 7aff212) `static std::set<std::pair<std::string, NozzleVolumeType>>
+/// collect_printable_installed_nozzle_variants(const PresetBundle &bundle, unsigned int printable_extruders)`: the
+/// valid nozzles (diameter, flow) on the extruders the filament may use. The mode of one diameter keeps the printer's
+/// own diameter only. Whether the filament takes the flow is asked later (get_filament_nozzle_flow_options()).
+fn collect_printable_installed_nozzle_variants(bundle: &PresetBundle, printable_extruders: u32) -> CfgResult<BTreeSet<(String, NozzleVolumeType)>> {
+    let mut groupable_variants: BTreeSet<(String, NozzleVolumeType)> = BTreeSet::new();
+
+    let printer = bundle.printers.get_edited_preset();
+    let multi_diameter_mode =
+        multi_nozzle_diameter_mode_enabled(&bundle.project_config) && supports_multi_nozzle_diameter_mode(&printer.config)?;
+
+    let primary_diameter = format_diameter_to_str(string_to_double_decimal_point(opt_string(&printer.config, "printer_variant")).0);
+
+    const MAX_EXTRUDER_COUNT: i32 = 32;
+    for extruder_id in 0..bundle.nozzle_inventory.extruder_count() {
+        let extruder_is_printable = extruder_id < MAX_EXTRUDER_COUNT && (printable_extruders & (1u32 << extruder_id)) != 0;
+        if !extruder_is_printable {
+            continue;
+        }
+
+        for slot in bundle.nozzle_inventory.slots(extruder_id).iter() {
+            let diameter_value = string_to_double_decimal_point(&slot.diameter).0;
+            let has_valid_nozzle = !slot.empty() && diameter_value > 0.0;
+            if !has_valid_nozzle {
+                continue;
+            }
+
+            let diameter = format_diameter_to_str(diameter_value);
+            let diameter_is_usable = multi_diameter_mode || diameter == primary_diameter;
+            if !diameter_is_usable {
+                continue;
+            }
+            groupable_variants.insert((diameter, nvt_of_inventory(slot.volume_type)));
+        }
+    }
+    Ok(groupable_variants)
 }
 
 /// PresetBundle.cpp:3835-3863 `static std::vector<NozzleVolumeType> get_filament_nozzle_flow_options(const PresetBundle &bundle, size_t filament_index, const std::string &diameter, const std::set<std::pair<std::string, NozzleVolumeType>> &installed)`
@@ -5213,6 +5381,54 @@ impl PresetBundle {
         collect_installed_nozzle_variants(self)
     }
 
+    /// PresetBundle.cpp 4299-4341 (pin 7aff212) `bool PresetBundle::has_compatible_installed_nozzle(size_t
+    /// filament_index) const`: whether an installed nozzle can print this filament after applying its diameter, flow
+    /// and extruder restrictions.
+    pub fn has_compatible_installed_nozzle(&self, filament_index: usize) -> CfgResult<bool> {
+        // 1. The filament slot and its preset have to be valid.
+        if filament_index >= self.filament_presets.len() {
+            return Ok(false);
+        }
+        let filament_preset = match self.filaments.find_preset(&self.filament_presets[filament_index], false) {
+            Some(p) => p,
+            None => return Ok(false),
+        };
+
+        // 2. The extruders the filament may use; all of them without the option.
+        let mut printable_extruders = u32::MAX;
+        if let Some(printable) = ints_ref(&filament_preset.config, "filament_printable") {
+            if !printable.is_empty() && printable[0] >= 0 {
+                printable_extruders = printable[0] as u32;
+            }
+        }
+
+        // 3. The nozzle diameters the filament and the printer both support.
+        let diameter_options = self.get_filament_nozzle_diameter_options(filament_index);
+        let mut allowed_diameters: BTreeSet<String> = diameter_options.into_iter().collect();
+        if allowed_diameters.is_empty() {
+            return Ok(false);
+        }
+
+        // 4. In multi-diameter mode, the diameter the filament has selected only.
+        if multi_nozzle_diameter_mode_enabled(&self.project_config) && supports_multi_nozzle_diameter_mode(&self.printers.get_edited_preset().config)? {
+            if let Some(selected) = strings_ref(&self.project_config, "filament_diameter_map") {
+                if filament_index < selected.len() && !selected[filament_index].is_empty() {
+                    let diameter = format_diameter_to_str(string_to_double_decimal_point(&selected[filament_index]).0);
+                    if !allowed_diameters.contains(&diameter) {
+                        return Ok(false);
+                    }
+                    allowed_diameters = BTreeSet::from([diameter]);
+                }
+            }
+        }
+
+        // 5. The valid nozzles on the extruders the filament may use.
+        let installed = collect_printable_installed_nozzle_variants(self, printable_extruders)?;
+
+        // 6. One nozzle of an allowed diameter with a flow the filament takes is enough: grouping again repairs the plate.
+        Ok(allowed_diameters.iter().any(|diameter| !get_filament_nozzle_flow_options(self, filament_index, diameter, &installed).is_empty()))
+    }
+
     /// PresetBundle.cpp:4001-4008 `bool PresetBundle::is_filament_nozzle_diameter_valid(size_t filament_index, const std::string &diameter) const`
     pub fn is_filament_nozzle_diameter_valid(&self, filament_index: usize, diameter: &str) -> bool {
         if diameter.is_empty() {
@@ -5364,11 +5580,48 @@ impl PresetBundle {
         first_match
     }
 
+    /// PresetBundle.cpp 4469-4477 (pin 7aff212) `void PresetBundle::stamp_process_nozzle_diameter_mode()`
+    pub fn stamp_process_nozzle_diameter_mode(&mut self) -> CfgResult<()> {
+        let mut tag = String::new();
+        if let Some(printer_base) = self.printers.get_preset_base(self.printers.get_edited_preset()) {
+            if printer_base.is_system && offers_multi_nozzle_diameter_mode(&printer_base.config)? {
+                tag = if multi_nozzle_diameter_mode_enabled(&self.project_config) {
+                    crate::print_config::config_def::process_nozzle_diameter_mode_multi().to_string()
+                } else {
+                    crate::print_config::config_def::process_nozzle_diameter_mode_single().to_string()
+                };
+            }
+        }
+        self.prints
+            .get_edited_preset_mut()
+            .config
+            .option_typed_mut::<ConfigOptionString>("process_nozzle_diameter_mode", true)?
+            .expect("process_nozzle_diameter_mode")
+            .value = tag;
+        Ok(())
+    }
+
+    /// PresetBundle.cpp 4479-4489 (pin 7aff212) `bool PresetBundle::is_other_multi_nozzle_mode_process_preset(const
+    /// Preset &preset) const`
+    pub fn is_other_multi_nozzle_mode_process_preset(&self, preset: &Preset) -> CfgResult<bool> {
+        if preset.is_system || preset.is_default {
+            return Ok(false);
+        }
+        match self.printers.get_preset_base(self.printers.get_edited_preset()) {
+            Some(printer_base) if printer_base.is_system && offers_multi_nozzle_diameter_mode(&printer_base.config)? => {}
+            _ => return Ok(false),
+        }
+        // Untagged presets predate the tag, when only single-diameter mode existed in releases.
+        let preset_multi = crate::print_config::config_def::process_nozzle_diameter_mode_tag(&preset.config)
+            == crate::print_config::config_def::process_nozzle_diameter_mode_multi();
+        Ok(preset_multi != multi_nozzle_diameter_mode_enabled(&self.project_config))
+    }
+
     /// PresetBundle.cpp:4127-4135 `void PresetBundle::stamp_printer_nozzle_diameter_mode()`
     pub fn stamp_printer_nozzle_diameter_mode(&mut self) -> CfgResult<()> {
         let mut tag = String::new();
         if let Some(printer_base) = self.printers.get_preset_base(self.printers.get_edited_preset()) {
-            if printer_base.is_system && is_single_ext_multi_nozzle(&printer_base.config) {
+            if printer_base.is_system && offers_multi_nozzle_diameter_mode(&printer_base.config)? {
                 tag = if multi_nozzle_diameter_mode_enabled(&self.project_config) {
                     crate::print_config::config_def::printer_nozzle_diameter_mode_multi().to_string()
                 } else {
@@ -5386,25 +5639,25 @@ impl PresetBundle {
     }
 
     /// PresetBundle.cpp:4137-4151 `bool PresetBundle::is_multi_nozzle_user_printer_preset(const Preset &preset) const`
-    pub fn is_multi_nozzle_user_printer_preset(&self, preset: &Preset) -> bool {
+    pub fn is_multi_nozzle_user_printer_preset(&self, preset: &Preset) -> CfgResult<bool> {
         if preset.is_system || preset.is_default {
-            return false;
+            return Ok(false);
         }
         match self.printers.get_preset_base(preset) {
             Some(base)
                 if base.is_system
-                    && is_single_ext_multi_nozzle(&base.config)
+                    && offers_multi_nozzle_diameter_mode(&base.config)?
                     && *opt_string(&base.config, "printer_variant") == crate::print_config::config_def::canonical_multi_nozzle_printer_variant() => {}
-            _ => return false,
+            _ => return Ok(false),
         }
         let tag = crate::print_config::config_def::printer_nozzle_diameter_mode_tag(&preset.config);
         if tag == crate::print_config::config_def::printer_nozzle_diameter_mode_multi() {
-            return true;
+            return Ok(true);
         }
         if tag == crate::print_config::config_def::printer_nozzle_diameter_mode_single() {
-            return false;
+            return Ok(false);
         }
-        preset.name.contains("Multiple nozzle")
+        Ok(preset.name.contains("Multiple nozzle"))
     }
 
     /// PresetBundle.cpp:4153-4202 `void PresetBundle::seed_filament_nozzles_for_multi_diameter(const std::string &fallback_diameter)`
@@ -5575,7 +5828,7 @@ impl PresetBundle {
     ) -> CfgResult<()> {
         let n = self.filament_presets.len();
         strings_mut(&mut self.project_config, "filament_diameter_map", false)?.expect("filament_diameter_map").resize(n, String::new());
-        let supports_multi_diameter = is_single_ext_multi_nozzle(&self.printers.get_edited_preset().config);
+        let supports_multi_diameter = offers_multi_nozzle_diameter_mode(&self.printers.get_edited_preset().config)?;
         if !supports_multi_diameter {
             if let Some(mode) = self.project_config.option_typed_mut::<ConfigOptionBool>("multi_nozzle_diameter_mode", false)? {
                 mode.value = false;
@@ -5603,7 +5856,9 @@ impl PresetBundle {
         // filament_volume_map is still a grouping result, so repairing it here would clobber the
         // slicer's own assignment. Null pointer means "leave the flow alone".
         let mut volume_map = false;
-        if multi_diameter_mode && is_single_ext_multi_nozzle(&self.printers.get_edited_preset().config) {
+        // Pin 7aff212 tests the mode only, which its `supports_multi_diameter` is part of (PresetBundle.cpp 4652-4656); the
+        // pin before tested the single-extruder multi-nozzle machine twice.
+        if multi_diameter_mode {
             if let Some(vm) = ints_mut(&mut self.project_config, "filament_volume_map", false)? {
                 volume_map = true;
                 vm.resize(n, NozzleVolumeType::NvtStandard as i32);
@@ -5965,6 +6220,20 @@ impl PresetBundle {
         Ok(config)
     }
 
+    /// PresetBundle.cpp 5104-5114 (pin 7aff212) `DynamicPrintConfig PresetBundle::full_config_for_3mf() const`:
+    /// full_config_secure() with the preset names to write into a 3mf file.
+    pub fn full_config_for_3mf(&self) -> CfgResult<DynamicPrintConfig> {
+        let mut config = self.full_config_secure(None)?;
+        *config.opt_string_mut("print_settings_id", true) = self.prints.get_selected_preset().name_for_3mf().clone();
+        *config.opt_string_mut("printer_settings_id", true) = self.printers.get_selected_preset().name_for_3mf().clone();
+        for filament_name in strings_mut(&mut config, "filament_settings_id", true)?.expect("filament_settings_id").iter_mut() {
+            if let Some(filament) = self.filaments.find_preset(filament_name, false) {
+                *filament_name = filament.name_for_3mf().clone();
+            }
+        }
+        Ok(config)
+    }
+
     /// PresetBundle.cpp:4763-5088 `DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optional<std::vector<int>> filament_maps_new, std::optional<std::vector<int>> filament_volume_maps_new) const`
     ///
     /// FIDELITY-NOTE: the C++ reads `compatible_printers_condition()` and the like through the const
@@ -6276,7 +6545,12 @@ impl PresetBundle {
         // the nozzle inventory) rather than the printer preset's fixed nozzle_diameter
         // (PresetBundle.cpp:5063-5071).
         let multi_diameter_mode = multi_nozzle_diameter_mode_enabled(&self.project_config);
-        if multi_diameter_mode && uses_per_slot_nozzle_diameters(&out) && self.nozzle_inventory.extruder_count() > 0 {
+        if crate::pin_7aff212!("PRESET_BUNDLE") {
+            // PresetBundle.cpp 5435-5437 (pin 7aff212)
+            if multi_diameter_mode && self.nozzle_inventory.extruder_count() > 0 {
+                apply_installed_extruder_nozzle_diameters(&mut out)?;
+            }
+        } else if multi_diameter_mode && uses_per_slot_nozzle_diameters(&out) && self.nozzle_inventory.extruder_count() > 0 {
             if let Some(nozzle_diameter_opt) = floats_mut(&mut out, "nozzle_diameter", false)? {
                 *nozzle_diameter_opt = smallest_installed_diameters(&self.nozzle_inventory, nozzle_diameter_opt);
             }
@@ -6339,7 +6613,9 @@ impl PresetBundle {
 impl PresetBundle {
     /// PresetBundle.hpp:367-368 `void load_config_from_wizard(const std::string &name, DynamicPrintConfig config, Semver file_version)`
     pub fn load_config_from_wizard(&mut self, name: &str, config: DynamicPrintConfig, file_version: Semver) -> CfgResult<()> {
-        self.load_config_file_config(name, false, config, file_version, true)
+        self.load_config_file_config(name, false, config, file_version, true)?;
+        self.forget_loaded_process_keys();
+        Ok(())
     }
 
     /// PresetBundle.hpp:370-371 `void load_config_model(const std::string &name, DynamicPrintConfig config, Semver file_version = Semver())`
@@ -6358,6 +6634,8 @@ impl PresetBundle {
             let config_substitutions = config.load_from_gcode_file(path, compatibility_rule)?;
             Preset::normalize(&mut config)?;
             self.load_config_file_config(path, true, config, Semver::new(), false)?;
+            // No project mode is restored after an import.
+            self.forget_loaded_process_keys();
             return Ok(config_substitutions);
         }
 
@@ -6447,6 +6725,37 @@ pub fn convert_filament_preset_name(machine_name: &str, filament_name: &mut Stri
         *filament_name = filament_new_name;
     }
     Ok(())
+}
+
+/// PresetBundle.cpp 5626-5655 (pin 7aff212) `bool check_project_config(const DynamicPrintConfig &config)`: check the
+/// per-extruder and per-filament option sizes of a project config exactly as read from a 3mf, before defaults are
+/// applied.
+pub fn check_project_config(config: &DynamicPrintConfig) -> CfgResult<bool> {
+    if config.empty() {
+        return Ok(true);
+    }
+
+    // The loader gets this config laid over FullPrintConfig defaults. Defaults add extruder_variant_list,
+    // filament_self_index {1} and filament_extruder_variant {1}, so check the variant lengths on the same merged view, or
+    // the loader can still throw.
+    let mut merged = DynamicPrintConfig::new();
+    merged.apply(static_print_config_defaults("FullPrintConfig"), false)?;
+    merged.apply(config, false)?;
+    if !crate::print_config::config_def::filament_variant_lengths_valid(&merged) {
+        return Ok(false);
+    }
+
+    // Check the extruder options on the raw config: a default extruder_type would hide a missing one.
+    let extruder_count = match floats_ref(config, "nozzle_diameter") {
+        None => return Ok(true),
+        Some(nd) => nd.len(),
+    };
+    if extruder_count <= 1 {
+        return Ok(true);
+    }
+
+    let sz = config.option("extruder_type").and_then(|o| o.as_vector_base()).map_or(0, |o| o.size());
+    Ok(sz == extruder_count)
 }
 
 /// The `clear_compatible_printers` lambda of PresetBundle.cpp:5269-5276.
@@ -6670,6 +6979,14 @@ impl PresetBundle {
                     &print_different_keys_set,
                     "",
                 )?;
+                // PresetBundle.cpp 5822-5826 (pin 7aff212)
+                self.m_loaded_process_name = self.prints.get_edited_preset().name.clone();
+                self.m_loaded_process_keys.clear();
+                for opt_key in crate::print_config::config_def::MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH_KEYS {
+                    if print_different_keys_set.contains(opt_key) {
+                        self.m_loaded_process_keys.insert(opt_key.to_string());
+                    }
+                }
 
                 //clear compatible printers
                 clear_compatible_printers(&mut config)?;
@@ -6981,6 +7298,311 @@ struct ParallelPresetLoadData {
     context: crate::config::ConfigSubstitutionContext,
 }
 
+/// PresetBundle.cpp 6772-6794 (pin 7aff212) `struct PresetSlot`
+struct VendorPresetSlot {
+    subfile: (String, String),
+    json_loaded: bool,
+    config_src: DynamicPrintConfig,
+    config: DynamicPrintConfig,
+    key_values: BTreeMap<String, String>,
+    context: crate::config::ConfigSubstitutionContext,
+    reason: String,
+    preset_name: String,
+    alias_name: String,
+    description: String,
+    instantiation: String,
+    setting_id: String,
+    filament_id: String,
+    renamed_from: Vec<String>,
+    skip_load_preset: bool,
+}
+
+impl VendorPresetSlot {
+    fn new(subfile: (String, String), rule: ForwardCompatibilitySubstitutionRule) -> Self {
+        VendorPresetSlot {
+            subfile,
+            json_loaded: false,
+            config_src: DynamicPrintConfig::new(),
+            config: DynamicPrintConfig::new(),
+            key_values: BTreeMap::new(),
+            context: crate::config::ConfigSubstitutionContext::new(rule),
+            reason: String::new(),
+            preset_name: String::new(),
+            alias_name: String::new(),
+            description: String::new(),
+            instantiation: String::new(),
+            setting_id: String::new(),
+            filament_id: String::new(),
+            renamed_from: Vec::new(),
+            skip_load_preset: false,
+        }
+    }
+}
+
+/// `PresetSlot::state`: 0 Empty, 1 Loading, 2 Ready, 3 Failed
+const VENDOR_PRESET_SLOT_EMPTY: i32 = 0;
+const VENDOR_PRESET_SLOT_LOADING: i32 = 1;
+const VENDOR_PRESET_SLOT_READY: i32 = 2;
+const VENDOR_PRESET_SLOT_FAILED: i32 = 3;
+
+/// The two members of `PresetSlot` the C++ guards with the mutex; here beside the slots, so that a slot can be worked
+/// on while the slots it waits for are read.
+#[derive(Clone, Copy)]
+struct VendorPresetSlotState {
+    state: i32,
+    /// Slot index this loader is blocked on. Walked to detect a dependency cycle.
+    waiting_for: Option<usize>,
+}
+
+impl Default for VendorPresetSlotState {
+    fn default() -> Self {
+        VendorPresetSlotState { state: VENDOR_PRESET_SLOT_EMPTY, waiting_for: None }
+    }
+}
+
+/// The captures of the `ensure` lambda of PresetBundle.cpp 6821-7056 (pin 7aff212).
+struct VendorPresetLoader<'a> {
+    presets_collection: &'a PresetCollection,
+    name_to_idx: &'a std::collections::HashMap<String, usize>,
+    flags: LoadConfigBundleAttributes,
+    path: &'a str,
+    vendor_name: &'a str,
+    current_vendor_profile: &'a Arc<VendorProfile>,
+}
+
+impl VendorPresetLoader<'_> {
+    /// Make slot idx Ready or Failed.
+    fn ensure(&self, idx: usize, slots: &mut Vec<VendorPresetSlot>, states: &mut Vec<VendorPresetSlotState>) {
+        if states[idx].state != VENDOR_PRESET_SLOT_EMPTY {
+            return;
+        }
+        // Claim the slot.
+        states[idx].state = VENDOR_PRESET_SLOT_LOADING;
+        let rule = slots[idx].context.rule;
+        let mut slot = std::mem::replace(&mut slots[idx], VendorPresetSlot::new((String::new(), String::new()), rule));
+        // An exception of the C++ block is caught there and fails the slot with its text.
+        let reason = match self.load_slot(idx, &mut slot, slots, states) {
+            Ok(reason) => reason,
+            Err(err) => Some(err.to_string()),
+        };
+        states[idx].waiting_for = None;
+        match reason {
+            None => states[idx].state = VENDOR_PRESET_SLOT_READY,
+            Some(reason) => {
+                slot.reason = reason;
+                states[idx].state = VENDOR_PRESET_SLOT_FAILED;
+            }
+        }
+        slots[idx] = slot;
+    }
+
+    /// The `resolve_dep` lambda: link idx -> dep and load dep. False means the wait chain loops back to idx.
+    fn resolve_dep(&self, idx: usize, dep: usize, slots: &mut Vec<VendorPresetSlot>, states: &mut Vec<VendorPresetSlotState>) -> bool {
+        let mut cyclic = false;
+        states[idx].waiting_for = Some(dep);
+        let mut cursor = dep;
+        let mut step = 0;
+        while step < slots.len() {
+            if cursor == idx {
+                cyclic = true;
+                break;
+            }
+            let node = states[cursor];
+            match node.waiting_for {
+                Some(next) if node.state == VENDOR_PRESET_SLOT_LOADING => cursor = next,
+                _ => break,
+            }
+            step += 1;
+        }
+        if step == slots.len() {
+            cyclic = true;
+        }
+        if cyclic {
+            states[idx].waiting_for = None;
+            return false;
+        }
+        self.ensure(dep, slots, states);
+        if states[idx].waiting_for == Some(dep) {
+            states[idx].waiting_for = None;
+        }
+        true
+    }
+
+    /// The `try` block of the `ensure` lambda: `Some(reason)` where the C++ calls `fail(reason)`, `None` where it calls
+    /// `succeed()`.
+    fn load_slot(
+        &self,
+        idx: usize,
+        slot: &mut VendorPresetSlot,
+        slots: &mut Vec<VendorPresetSlot>,
+        states: &mut Vec<VendorPresetSlotState>,
+    ) -> CfgResult<Option<String>> {
+        let presets_collection = self.presets_collection;
+        let vendor_name = self.vendor_name;
+        let subfile_path = format!("{}/{}/{}", self.path, vendor_name, slot.subfile.1);
+        if !slot.json_loaded {
+            slot.config_src.load_from_json_with_context(&subfile_path, &mut slot.context, false, &mut slot.key_values, &mut slot.reason);
+            slot.json_loaded = true;
+            if !slot.reason.is_empty() {
+                // load config file Failed
+                return Ok(Some(slot.reason.clone()));
+            }
+        }
+
+        slot.preset_name = slot.key_values.entry(BBL_JSON_KEY_NAME.to_string()).or_default().clone();
+        slot.instantiation = slot.key_values.entry(crate::preset::BBL_JSON_KEY_INSTANTIATION.to_string()).or_default().clone();
+        if let Some(s) = slot.key_values.get(BBL_JSON_KEY_SETTING_ID) {
+            slot.setting_id = s.clone();
+        }
+        if let Some(f) = slot.key_values.get(BBL_JSON_KEY_FILAMENT_ID) {
+            slot.filament_id = f.clone();
+        }
+
+        // Copy the parent config first.
+        let parent_idx: Option<usize> = match slot.key_values.get(BBL_JSON_KEY_INHERITS).cloned() {
+            Some(inherits) => {
+                let dep = match self.name_to_idx.get(&inherits) {
+                    Some(dep) => *dep,
+                    // can not find inherits
+                    None => return Ok(Some(format!("Can not find inherits: {}", inherits))),
+                };
+                if !self.resolve_dep(idx, dep, slots, states) {
+                    return Ok(Some(format!("cyclic inherits/include: {}", inherits)));
+                }
+                let parent = &slots[dep];
+                if states[dep].state != VENDOR_PRESET_SLOT_READY {
+                    return Ok(Some(if parent.reason.is_empty() { format!("Can not find inherits: {}", inherits) } else { parent.reason.clone() }));
+                }
+                if slot.filament_id.is_empty() && presets_collection.type_() == Type::TypeFilament && !parent.filament_id.is_empty() {
+                    slot.filament_id = parent.filament_id.clone();
+                }
+                if !parent.description.is_empty() {
+                    slot.description = parent.description.clone();
+                }
+                slot.config = parent.config.clone();
+                Some(dep)
+            }
+            None => {
+                slot.config = if presets_collection.type_() == Type::TypePrinter {
+                    presets_collection.default_preset_for(&slot.config_src).config.clone()
+                } else {
+                    presets_collection.default_preset(0).config.clone()
+                };
+                None
+            }
+        };
+
+        let mut includes: Vec<String> = Vec::new();
+        if let Some(include) = slot.key_values.get(crate::preset::BBL_JSON_KEY_INCLUDES) {
+            if !include.is_empty() {
+                let b = include.as_bytes();
+                if b[0] == b'"' && b[b.len() - 1] == b'"' {
+                    // include.substr(1, include.length() - 2)
+                    includes.push(if include.len() >= 2 { include[1..include.len() - 1].to_string() } else { String::new() });
+                } else if b[0] == b'[' && b[b.len() - 1] == b']' {
+                    if let Ok(serde_json::Value::Array(items)) = crate::config::nlohmann_json::parse(include.as_bytes()) {
+                        for include_item in items {
+                            if let serde_json::Value::String(s) = include_item {
+                                includes.push(s);
+                            }
+                        }
+                    }
+                } else {
+                    // invalid includes format (logged only)
+                }
+            }
+        }
+
+        // Same for includes: each included preset must be Ready, then only its diff is applied.
+        for name in includes.iter() {
+            let dep = match self.name_to_idx.get(name) {
+                Some(dep) => *dep,
+                // can not find include (logged only)
+                None => continue,
+            };
+            if !self.resolve_dep(idx, dep, slots, states) {
+                return Ok(Some(format!("cyclic inherits/include: {}", name)));
+            }
+            if states[dep].state != VENDOR_PRESET_SLOT_READY {
+                // can not find include (logged only)
+                continue;
+            }
+            let include_config = &slots[dep].config;
+            let include_default_config = if presets_collection.type_() == Type::TypePrinter {
+                &presets_collection.default_preset_for(include_config).config
+            } else {
+                &presets_collection.default_preset(0).config
+            };
+            let keys = include_config.diff(include_default_config)?;
+            slot.config.apply_only(include_config, &keys, false)?;
+        }
+
+        if let Some(ds) = slot.key_values.get(crate::preset::BBL_JSON_KEY_DESCRIPTION) {
+            slot.description = ds.clone();
+        }
+
+        slot.config.apply(&slot.config_src, false)?;
+        if slot.instantiation == "false" && vendor_name != "Template" {
+            if slot.preset_name.is_empty() || slot.preset_name.contains("gcode") {
+                //pure included gcode file
+                slot.config = std::mem::take(&mut slot.config_src);
+            }
+            slot.skip_load_preset = true;
+            return Ok(None);
+        } else if slot.instantiation.is_empty() && (slot.preset_name.is_empty() || slot.preset_name.contains("gcode")) {
+            //pure included config
+            slot.config = std::mem::take(&mut slot.config_src);
+            slot.skip_load_preset = true;
+            return Ok(None);
+        }
+
+        if slot.config.has("alias") {
+            slot.alias_name = slot.config.option("alias").and_then(|o| o.as_any().downcast_ref::<ConfigOptionString>()).expect("ConfigOptionString").value.clone();
+        }
+        if slot.config.has("renamed_from") {
+            slot.renamed_from = slot.config.option("renamed_from").and_then(|o| o.as_vector_base()).expect("ConfigOptionVectorBase").vserialize()?;
+        }
+        Preset::normalize(&mut slot.config)?;
+
+        // Report configuration fields, which are misplaced into a wrong group.
+        let default_config = match parent_idx {
+            Some(dep) => &slots[dep].config,
+            None if presets_collection.type_() == Type::TypePrinter => &presets_collection.default_preset_for(&slot.config_src).config,
+            None => &presets_collection.default_preset(0).config,
+        };
+        let _incorrect_keys = Preset::remove_invalid_keys(&mut slot.config, default_config);
+
+        if presets_collection.type_() == Type::TypePrinter {
+            let printer_model = opt_string(&slot.config, "printer_model").clone();
+            if printer_model.is_empty() {
+                return Ok(Some("can not find printer_model".to_string()));
+            }
+            let printer_variant = opt_string(&slot.config, "printer_variant").clone();
+            if printer_variant.is_empty() {
+                return Ok(Some("can not find printer_variant".to_string()));
+            }
+            let it_model = match self.current_vendor_profile.models.iter().find(|m| m.id == printer_model) {
+                None => return Ok(Some("can not find printer model in vendor profile".to_string())),
+                Some(m) => m,
+            };
+            if it_model.variant(&printer_variant).is_none() {
+                return Ok(Some("can not find printer_variant in vendor profile".to_string()));
+            }
+        }
+
+        if self.flags.has(LoadConfigBundleAttribute::LoadSystem)
+            && presets_collection.type_() == Type::TypeFilament
+            && slot.filament_id.is_empty()
+            && vendor_name != "Template"
+        {
+            // can not find filament_id
+            return Ok(Some(format!("Can not find filament_id for {}", slot.preset_name)));
+        }
+
+        Ok(None)
+    }
+}
+
 /// The `get_name_and_subpath` lambda of PresetBundle.cpp:6199-6225.
 fn get_name_and_subpath(value: &serde_json::Value, subfile_map: &mut Vec<(String, String)>) -> CfgResult<()> {
     if let serde_json::Value::Array(items) = value {
@@ -7128,6 +7750,10 @@ impl PresetBundle {
         let lists: [(Type, Vec<(String, String)>, &str); 3] =
             [(Type::TypePrint, process_subfiles, "process"), (Type::TypeFilament, filament_subfiles, "filament"), (Type::TypePrinter, machine_subfiles, "printer")];
         for (collection_type, subfiles, _what) in lists {
+            if crate::pin_7aff212!("PRESET_BUNDLE") {
+                self.load_preset_group(subfiles, collection_type, &mut substitutions, flags, &mut presets_loaded, path, vendor_name, &current_vendor_profile, substitution_context.rule)?;
+                continue;
+            }
             //3.1) paste the process, 3.2) paste the filaments, 3.3) paste the printers
             configs.clear();
             filament_id_maps.clear();
@@ -7172,6 +7798,125 @@ impl PresetBundle {
             }
         }
         Ok((substitutions, presets_loaded))
+    }
+
+    /// The `load_preset_group` lambda of PresetBundle.cpp 6796-7135 (pin 7aff212): one slot per subfile, a parent or an
+    /// include made ready before the preset that names it, wherever it stands in the list; the collection is filled when
+    /// every slot is ready or failed. The C++ makes the slots ready on the workers of a parallel_for, here they are made
+    /// ready in the order of the list.
+    #[allow(clippy::too_many_arguments)]
+    fn load_preset_group(
+        &mut self,
+        subfiles: Vec<(String, String)>,
+        collection_type: Type,
+        substitutions: &mut PresetsConfigSubstitutions,
+        flags: LoadConfigBundleAttributes,
+        presets_loaded: &mut usize,
+        path: &str,
+        vendor_name: &str,
+        current_vendor_profile: &Arc<VendorProfile>,
+        rule: ForwardCompatibilitySubstitutionRule,
+    ) -> CfgResult<()> {
+        if subfiles.is_empty() {
+            return Ok(());
+        }
+
+        // One slot per subfile, indexed by preset name so inherits/includes can find a parent.
+        let mut name_to_idx: std::collections::HashMap<String, usize> = std::collections::HashMap::with_capacity(subfiles.len() * 2);
+        let mut slots: Vec<VendorPresetSlot> = Vec::with_capacity(subfiles.len());
+        for (i, subfile) in subfiles.into_iter().enumerate() {
+            name_to_idx.entry(subfile.0.clone()).or_insert(i);
+            slots.push(VendorPresetSlot::new(subfile, rule));
+        }
+        let mut states: Vec<VendorPresetSlotState> = vec![VendorPresetSlotState::default(); slots.len()];
+
+        let presets_collection: &PresetCollection = match collection_type {
+            Type::TypePrint => &self.prints,
+            Type::TypeFilament => &self.filaments,
+            _ => &self.printers.base,
+        };
+        let loader =
+            VendorPresetLoader { presets_collection, name_to_idx: &name_to_idx, flags, path, vendor_name, current_vendor_profile };
+        for i in 0..slots.len() {
+            loader.ensure(i, &mut slots, &mut states);
+        }
+
+        // PresetCollection is filled after every slot is Ready or Failed.
+        for (slot, state) in slots.into_iter().zip(states) {
+            let subfile_path = format!("{}/{}/{}", path, vendor_name, slot.subfile.1);
+            if state.state != VENDOR_PRESET_SLOT_READY {
+                let reason = if slot.reason.is_empty() { "unknown preset load failure".to_string() } else { slot.reason };
+                return Err(ConfigurationError::new(format!(
+                    "Failed loading configuration file {}: {}\nSuggest closing studio, deleting all files in {}, and restarting studio",
+                    subfile_path, reason, path
+                )));
+            }
+            if slot.skip_load_preset {
+                continue;
+            }
+
+            let presets_collection: &mut PresetCollection = match collection_type {
+                Type::TypePrint => &mut self.prints,
+                Type::TypeFilament => &mut self.filaments,
+                _ => &mut self.printers.base,
+            };
+            if presets_collection.find_preset(&slot.preset_name, false).is_some() {
+                // The printer preset has already been loaded from another Confing Bundle.
+                return Err(ConfigurationError::new(format!(
+                    "Failed loading configuration file {}\nSuggest closing studio, deleting all files in {}, and restarting studio",
+                    subfile_path, path
+                )));
+            }
+
+            let file_path = boost_make_preferred(boost_path_append(
+                &boost_path_append(&boost_path_append(&crate::log_sink::data_dir(), PRESET_SYSTEM_DIR), vendor_name),
+                &slot.subfile.1,
+            ));
+            let loaded = presets_collection.load_preset_move(&file_path, &slot.preset_name, slot.config, false, Semver::new())?;
+            if flags.has(LoadConfigBundleAttribute::LoadSystem) {
+                loaded.is_system = true;
+                loaded.vendor = Some(current_vendor_profile.clone());
+                loaded.version = current_vendor_profile.config_version.clone();
+                loaded.description = slot.description;
+                loaded.setting_id = slot.setting_id;
+                loaded.filament_id = slot.filament_id;
+            }
+
+            let mut alias_name = slot.alias_name;
+            let mut renamed_from = slot.renamed_from;
+            if alias_name.is_empty() {
+                if let Some(end_pos) = slot.preset_name.find('@') {
+                    alias_name = slot.preset_name[..end_pos].to_string();
+                    if renamed_from.is_empty() {
+                        renamed_from.push(format!("{}{}", alias_name, &slot.preset_name[end_pos + 1..]));
+                    }
+                    alias_name = trim_right(&alias_name);
+                }
+            }
+            let hold_alias: Option<(String, Preset)>;
+            if alias_name.is_empty() {
+                loaded.alias = slot.preset_name.clone();
+                hold_alias = None;
+            } else {
+                loaded.alias = alias_name;
+                hold_alias = Some((loaded.alias.clone(), loaded.clone()));
+            }
+            loaded.renamed_from = renamed_from;
+            if let Some((alias, preset)) = hold_alias {
+                self.filaments.set_printer_hold_alias(&alias, &preset, false);
+            }
+            if !slot.context.empty() {
+                substitutions.push(PresetConfigSubstitutions {
+                    preset_name: slot.preset_name,
+                    preset_type: collection_type,
+                    preset_file: String::new(),
+                    preset_source: PresetConfigSubstitutionsSource::ConfigBundle,
+                    substitutions: slot.context.substitutions,
+                });
+            }
+            *presets_loaded += 1;
+        }
+        Ok(())
     }
 
     /// The `parse_config` lambda of PresetBundle.cpp:6348-6598 (the build's PARALLEL_LOAD_PRESET
@@ -7852,6 +8597,114 @@ impl PresetBundle {
         Ok(changed)
     }
 
+    /// PresetBundle.cpp 7791-7867 (pin 7aff212) `void PresetBundle::update_multi_nozzle_process_values()`: while
+    /// uses_multi_nozzle_initial_layer_line_width() holds for the edited printer and the project, the system process
+    /// presets hold multi_nozzle_initial_layer_line_width for its keys, and the user process presets that follow their
+    /// system parent's value follow it there too. Otherwise the replaced values are put back.
+    pub fn update_multi_nozzle_process_values(&mut self) -> CfgResult<()> {
+        use crate::print_config::config_def::{
+            uses_multi_nozzle_initial_layer_line_width, MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH, MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH_KEYS,
+        };
+        let active =
+            uses_multi_nozzle_initial_layer_line_width(&self.printers.get_edited_preset().config, multi_nozzle_diameter_mode_enabled(&self.project_config))?;
+        if !active && self.m_multi_nozzle_process_values.is_empty() {
+            return Ok(());
+        }
+
+        fn float_of(preset: &Preset, opt_key: &str) -> f64 {
+            preset.config.option(opt_key).and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionFloat>()).expect("ConfigOptionFloat").value
+        }
+        // The system preset a user preset inherits from, none for system and default presets.
+        fn system_parent(prints: &PresetCollection, idx: usize) -> Option<&Preset> {
+            let preset = &prints.m_presets[idx];
+            if preset.is_system || preset.is_default {
+                return None;
+            }
+            prints.get_preset_parent(preset).filter(|parent| parent.is_system)
+        }
+        // The loaded project's own values stay on the edited and saved copies of its process.
+        let loaded_process_name = self.m_loaded_process_name.clone();
+        let loaded_process_keys = self.m_loaded_process_keys.clone();
+        let copies_follow = |name: &str, opt_key: &str| name != loaded_process_name || !loaded_process_keys.contains(opt_key);
+
+        if active {
+            // User presets first, while their system parents still hold the values the user presets are compared with.
+            for idx in 0..self.prints.size() {
+                let (parent_name, parent_floats) = match system_parent(&self.prints, idx) {
+                    None => continue,
+                    Some(parent) => (parent.name.clone(), MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH_KEYS.map(|k| float_of(parent, k))),
+                };
+                let name = self.prints.m_presets[idx].name.clone();
+                self.m_multi_nozzle_process_values.entry(name.clone()).or_default();
+                for (k, opt_key) in MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH_KEYS.into_iter().enumerate() {
+                    if self.m_multi_nozzle_process_values[&name].contains_key(opt_key) {
+                        continue;
+                    }
+                    let parent_value = parent_floats[k];
+                    let value = if float_of(&self.prints.m_presets[idx], opt_key) != parent_value {
+                        None
+                    } else {
+                        // A parent replaced by an earlier pass already holds multi_nozzle_initial_layer_line_width.
+                        match self.m_multi_nozzle_process_values.get(&parent_name).and_then(|v| v.get(opt_key)) {
+                            Some(v) => *v,
+                            None => Some(parent_value),
+                        }
+                    };
+                    let own = float_of(&self.prints.m_presets[idx], opt_key) != parent_value;
+                    self.m_multi_nozzle_process_values.get_mut(&name).unwrap().insert(opt_key.to_string(), value);
+                    if !own {
+                        self.prints.set_preset_float(idx, opt_key, MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH, copies_follow(&name, opt_key));
+                    }
+                }
+            }
+            for idx in 0..self.prints.size() {
+                if !self.prints.m_presets[idx].is_system {
+                    continue;
+                }
+                let name = self.prints.m_presets[idx].name.clone();
+                for opt_key in MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH_KEYS {
+                    let value = float_of(&self.prints.m_presets[idx], opt_key);
+                    if value == MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH {
+                        continue;
+                    }
+                    self.m_multi_nozzle_process_values.entry(name.clone()).or_default().insert(opt_key.to_string(), Some(value));
+                    self.prints.set_preset_float(idx, opt_key, MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH, copies_follow(&name, opt_key));
+                }
+            }
+            return Ok(());
+        }
+
+        for idx in 0..self.prints.size() {
+            let name = self.prints.m_presets[idx].name.clone();
+            let values = match self.m_multi_nozzle_process_values.get(&name) {
+                Some(values) => values,
+                None => {
+                    // A user preset saved while the values were replaced follows its system parent when it holds the
+                    // replaced value.
+                    match system_parent(&self.prints, idx).and_then(|parent| self.m_multi_nozzle_process_values.get(&parent.name)) {
+                        Some(values) => values,
+                        None => continue,
+                    }
+                }
+            };
+            for (opt_key, previous) in values.iter() {
+                if let Some(previous) = previous {
+                    if float_of(&self.prints.m_presets[idx], opt_key) == MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH {
+                        self.prints.set_preset_float(idx, opt_key, *previous, copies_follow(&name, opt_key));
+                    }
+                }
+            }
+        }
+        self.m_multi_nozzle_process_values.clear();
+        Ok(())
+    }
+
+    /// PresetBundle.cpp 7869-7873 (pin 7aff212) `void PresetBundle::forget_loaded_process_keys()`
+    pub fn forget_loaded_process_keys(&mut self) {
+        self.m_loaded_process_name.clear();
+        self.m_loaded_process_keys.clear();
+    }
+
     /// PresetBundle.hpp:397 `void update_compatible(PresetSelectCompatibleType select_other_if_incompatible)`
     pub fn update_compatible(&mut self, select_other_if_incompatible: PresetSelectCompatibleType) -> CfgResult<()> {
         self.update_compatible_2(select_other_if_incompatible, select_other_if_incompatible)
@@ -7863,6 +8716,11 @@ impl PresetBundle {
         select_other_print_if_incompatible: PresetSelectCompatibleType,
         select_other_filament_if_incompatible: PresetSelectCompatibleType,
     ) -> CfgResult<()> {
+        // PresetBundle.cpp 7877 (pin 7aff212)
+        if crate::pin_7aff212!("PRESET_BUNDLE") {
+            self.update_multi_nozzle_process_values()?;
+        }
+
         match self.printers.get_edited_preset().printer_technology() {
             PrinterTechnology::PtFFF => {
                 let prefered_filament_profiles: Vec<String> =

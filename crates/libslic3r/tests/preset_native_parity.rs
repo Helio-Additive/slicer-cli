@@ -1307,7 +1307,7 @@ fn gen_collections(o: &mut Out) {
         for p in &project {
             dump_preset(o, "project", p);
         }
-        let r = filaments.reset_project_embedded_presets();
+        let r = filaments.reset_project_embedded_presets(None);
         o.emit(vec![s("reset_project"), b(r), idx(filaments.get_selected_idx())]);
         filaments.select_preset_by_name("Generic ABS", false, false);
         let mut subs: PresetsConfigSubstitutions = Vec::new();

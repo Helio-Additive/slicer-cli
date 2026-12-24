@@ -51,10 +51,12 @@ fn the_installed_engine_answers_the_shared_code() {
     assert_eq!(libslic3r::utils::header_gcodeviewer_generated(), "OrcaSlicer G-code Viewer 2.5.2");
     assert_eq!(libslic3r::semver::slic3r_version(), version::SLIC3R_VERSION);
 
+    // The version the Bambu Studio engine writes about itself: that of the pin the gate PIN_7AFF212_VERSION names.
+    let bambu = if libslic3r::faithful_gate("PIN_7AFF212_VERSION") { "02.09.02.65" } else { "02.09.01.70" };
     let refused = libslic3r_bambu::install().expect_err("a second engine is refused");
     assert_eq!(
         refused.to_string(),
-        "libslic3r already slices as OrcaSlicer 02.08.01.55; one process cannot also slice as BambuStudio 02.09.01.70."
+        format!("libslic3r already slices as OrcaSlicer 02.08.01.55; one process cannot also slice as BambuStudio {bambu}.")
     );
     assert_eq!(libslic3r::engine::engine().slic3r_app_name(), "OrcaSlicer");
 }

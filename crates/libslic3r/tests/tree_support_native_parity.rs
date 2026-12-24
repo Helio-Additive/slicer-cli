@@ -30,6 +30,8 @@
 //! every layer are compared ("lightning_trees"). `rand()`, which picks the branch a polyline goes on with, is
 //! restarted with `srand(1)` on both sides.
 
+mod pin_vectors;
+
 use libslic3r::config::{
     ConfigBase, ConfigOptionInts, ConfigOptionResolver, ConfigOptionStrings, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule,
 };
@@ -52,7 +54,6 @@ use libslic3r::support::support_parameters::SupportParameters;
 use libslic3r::support::tree_support::*;
 use libslic3r::triangle_mesh::{its_make_cube, Vec3f};
 use std::collections::HashMap;
-use std::io::Read;
 
 fn hd(v: f64) -> String {
     format!("{:016x}", v.to_bits())
@@ -1373,10 +1374,7 @@ fn read_vectors() -> Vec<String> {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         return text.lines().map(|l| l.to_string()).collect();
     }
-    let path = format!("{}/tests/data/tree_support/vectors.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let text = pin_vectors::read_pin_vectors("tree_support/vectors.txt.gz");
     text.lines().map(|l| l.to_string()).collect()
 }
 
