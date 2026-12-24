@@ -1,7 +1,7 @@
 //! What Snapmaker Orca's `ExtrusionEntity.cpp` does differently from the shared `libslic3r::extrusion_entity`.
 
-use libslic3r::extrusion_entity::{ExtrusionLoop, ExtrusionLoopRole, ExtrusionLoopSloped, ExtrusionPath, ExtrusionPathSloped, Slope};
-use libslic3r::geometry::{Line, Polyline};
+use libslic3r::extrusion_entity::{ClosestPathPoint, ExtrusionLoop, ExtrusionLoopRole, ExtrusionLoopSloped, ExtrusionPath, ExtrusionPathSloped, Slope};
+use libslic3r::geometry::{Line, Point, Polyline};
 use libslic3r::libslic3r::{lerp, scaling_factor};
 
 /// ExtrusionEntity.cpp:434-525 `ExtrusionLoopSloped::ExtrusionLoopSloped(ExtrusionPaths&, double, double, double, double,
@@ -104,4 +104,51 @@ fn handle_line(slope_max_segment_length: f64, detailed_poly: &mut Polyline, line
         // Then process right half
         handle_line(slope_max_segment_length, detailed_poly, &Line { a: line.midpoint(), b: line.b });
     }
+}
+
+/// Point.cpp:104-127 `Point Point::projection_onto(const Line &line) const`. The shared one has the 32 bit coordinates of
+/// Bambu Studio, and a corner that turns back on itself makes `SeamPlacer::place_seam` ask for a point far outside of them.
+fn projection_onto(this: &Point, line: &Line) -> Point {
+    let (a, b) = (line.a, line.b);
+    if a == b {
+        return a;
+    }
+    let diff = |a: i64, b: i64| a.wrapping_sub(b) as f64;
+    let (lx, ly) = (diff(b.x, a.x), diff(b.y, a.y));
+    let (bx, by) = (diff(b.x, this.x), diff(b.y, this.y));
+    let theta = bx.mul_add(lx, by * ly) / (lx * lx + ly * ly);
+    if (0.0..=1.0).contains(&theta) {
+        let affine = |a: i64, b: i64| (theta * a as f64 + (1.0 - theta) * b as f64) as i64;
+        return Point::new(affine(a.x, b.x), affine(a.y, b.y));
+    }
+    // Else pick closest endpoint.
+    if squared_distance(&a, this) < squared_distance(&b, this) {
+        a
+    } else {
+        b
+    }
+}
+
+/// `(a - b).cast<double>().squaredNorm()`
+fn squared_distance(a: &Point, b: &Point) -> f64 {
+    let (dx, dy) = (a.x.wrapping_sub(b.x) as f64, a.y.wrapping_sub(b.y) as f64);
+    dx * dx + dy * dy
+}
+
+/// ExtrusionEntity.cpp:213-240 `ExtrusionLoop::get_closest_path_and_point(const Point &point, bool prefer_non_overhang)`
+/// without the preference, with `foot_pt` (Polyline.cpp:593-613) of each path.
+pub fn get_closest_path_and_point(this: &ExtrusionLoop, point: &Point) -> ClosestPathPoint {
+    let mut out = ClosestPathPoint { path_idx: 0, segment_idx: 0, foot_pt: Point::new(0, 0) };
+    let mut min2 = f64::MAX;
+    for (path_idx, path) in this.paths.iter().enumerate() {
+        for (segment_idx, segment) in path.polyline.points().windows(2).enumerate() {
+            let foot_pt = projection_onto(point, &Line::new(segment[0], segment[1]));
+            let d2 = squared_distance(&foot_pt, point);
+            if d2 < min2 {
+                min2 = d2;
+                out = ClosestPathPoint { path_idx, segment_idx, foot_pt };
+            }
+        }
+    }
+    out
 }
