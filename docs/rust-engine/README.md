@@ -1204,13 +1204,17 @@ and `56a57d0`:
   the resources of `56a57d0` the port writes what it wrote for that pin: every
   kept job is byte-identical with that pin's `slicer_cli`. With the gates on,
   the kept jobs are byte-identical with the `slicer_cli` of 02.09.02.65, except
-  one that differs by its picture block. The tests still hold the expectations
-  of 02.09.01.70: they pass with the gates off and that pin's sources as
-  `references/BambuStudio`, and with the gates on the ones that compare with
-  that pin's output fail until their expectations are recorded again from the
-  new `slicer_cli`. Not ported from the range: what only a plate printing with
-  two nozzle diameters reaches (`layer_under_fill` in `Fill.cpp`,
-  `pin_first_support_slab` in `TreeSupport.cpp`), `cross_part_color_penetration`
+  one that differs by its picture block. The tests hold the expectations of
+  both pins, each written by that pin's C++: they pass with the gates on and the
+  sources of `7aff212` as `references/BambuStudio`, and with all gates off and
+  the sources of `56a57d0` there. A vector file of the older pin is
+  `<name>_pin_56a57d0.<ext>`, or `<name>_pin_56a57d0.lines.gz` with only the
+  lines that differ; `crates/libslic3r/tests/pin_vectors/mod.rs` picks it by the
+  gate. A generator compiled with `-DPIN_56A57D0` writes the older pin's file;
+  the ones that need the rule sets of the multi-diameter mode read them from the
+  folder `RESOURCES_DIR` names. Not ported from the range: what only a plate
+  printing with two nozzle diameters reaches (`layer_under_fill` in
+  `Fill.cpp`), `cross_part_color_penetration`
   (`PrintObject.cpp`, `Layer.cpp`, `MultiMaterialSegmentation.cpp`), the filament
   remap of `--old-to-new-filament-map`, the mixed filaments of another app's
   project, the cutting tool's new functions, and what only the desktop app's

@@ -13,8 +13,12 @@
 //! (`--project-settings-as-saved`, which is what `slice_3mf_to_gcode` does: no presets are loaded
 //! under the project): 29,820 lines, 616,719 bytes, its FNV-1a 64 hash. The header states the filament
 //! volume in cm3 and the settings block the plate's bed temperatures (src/cli_plate_report.cpp
-//! 237-279, src/cli_plate_print.cpp 355-376), 42 bytes more than the program wrote before.
+//! 237-279, src/cli_plate_print.cpp 355-376), 42 bytes more than the program wrote before. Those numbers are the program's
+//! with Bambu Studio 02.09.01.70; with 02.09.02.65 it writes 29,760 lines, 614,479 bytes.
 
+mod pin_vectors;
+
+use pin_vectors::pin_value;
 use std::path::PathBuf;
 
 fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -36,7 +40,7 @@ fn painted_cube_with_eight_filaments_slices_as_slicer_cli() {
     let gcode = std::fs::read(&out).expect("read gcode");
     let text = String::from_utf8_lossy(&gcode);
     assert!(text.lines().any(|l| l == "; total layer number: 67"), "slicer_cli prints 67 layers");
-    assert_eq!(text.lines().count(), 29_820, "slicer_cli's line count");
-    assert_eq!(gcode.len(), 616_719, "slicer_cli's byte count");
-    assert_eq!(fnv1a64(&gcode), 0x101f_b0c5_b3fd_1f4d, "slicer_cli's G-code");
+    assert_eq!(text.lines().count(), pin_value(29_760, 29_820), "slicer_cli's line count");
+    assert_eq!(gcode.len(), pin_value(614_479, 616_719), "slicer_cli's byte count");
+    assert_eq!(fnv1a64(&gcode), pin_value(0x02f0_3a66_897a_acb1, 0x101f_b0c5_b3fd_1f4d), "slicer_cli's G-code");
 }

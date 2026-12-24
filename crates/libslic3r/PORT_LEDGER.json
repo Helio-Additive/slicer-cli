@@ -2961,7 +2961,7 @@
     "status": "partial",
     "priority": 6,
     "fidelity": "fixed",
-    "notes": "Pin 7aff212: in are the unit circles and node disks, the changes of drop_nodes, generate_contact_points, draw_circles and detect_overhangs (the single union of a cluster), the raft flows (1666-1667, 3303-3412) and init_top_z_by_nozzle 708. Open: pin_first_support_slab (6668-6725) with its uses, for a plate with two nozzle diameters; and what changes speed only: ContourCutTester, move_out_expolys_dilated, remove_duplicate_expolygons, near_any_edge, the iterative get_avoidance."
+    "notes": "Pin 7aff212: in are the unit circles and node disks, the changes of drop_nodes, generate_contact_points, draw_circles and detect_overhangs (the single union of a cluster), the raft flows (1666-1667, 3303-3412) and init_top_z_by_nozzle 708. pin_first_support_slab (6668-6725) with its uses is in too (tests/tree_support_native_parity.rs, the multi-diameter scenarios). Open is what changes speed only: ContourCutTester, move_out_expolys_dilated, remove_duplicate_expolygons, near_any_edge, the iterative get_avoidance."
   },
   {
     "cpp": "Support/TreeSupport3D.cpp",

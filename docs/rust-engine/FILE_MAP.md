@@ -44,25 +44,25 @@ engine's, because it is the one `slicer_cli` compiles: `Fill/FillFloatingConcent
 | Rust files with no C++ file of that name | 108 (plus 25 `mod.rs`/`lib.rs`/`main.rs`) |
 | Rust files that share a C++ unit's name with another Rust file | 6 |
 | C++ functions (named, with a body) | 9232 |
-| matched to a Rust function in the paired file | 7969 (86%) |
-| estimate: faithful | 6876 (86% of matched) |
-| estimate: partial | 659 (8% of matched) |
+| matched to a Rust function in the paired file | 7981 (86%) |
+| estimate: faithful | 6887 (86% of matched) |
+| estimate: partial | 660 (8% of matched) |
 | estimate: divergent | 387 (5% of matched) |
 | estimate: stub | 47 (1% of matched) |
-| missing in the paired Rust file | 1213 |
+| missing in the paired Rust file | 1201 |
 | of those, a function of that name exists in another Rust file | 665 |
 | of the rest, another overload of the name is ported | 222 |
-| of the rest, under 25 tokens (accessors, one-liners) | 77 |
-| of the rest, 25 tokens or more | 249 |
+| of the rest, under 25 tokens (accessors, one-liners) | 76 |
+| of the rest, 25 tokens or more | 238 |
 | in a C++ unit with no Rust file | 50 |
-| Rust functions with no C++ function of that name in the pair | 9589 |
+| Rust functions with no C++ function of that name in the pair | 9598 |
 
 By tier:
 
 | Tier | C++ units | paired | C++ functions | matched | faithful | partial | divergent | stub | missing |
 |-|-|-|-|-|-|-|-|-|-|
-| 1 | 180 | 180 | 6955 | 6130 | 5258 | 526 | 309 | 37 | 825 |
-| 2 | 15 | 15 | 401 | 359 | 307 | 36 | 15 | 1 | 42 |
+| 1 | 180 | 180 | 6955 | 6141 | 5268 | 527 | 309 | 37 | 814 |
+| 2 | 15 | 15 | 401 | 360 | 308 | 36 | 15 | 1 | 41 |
 | 3 | 95 | 89 | 1441 | 1164 | 1025 | 76 | 58 | 5 | 277 |
 | 4 | 23 | 23 | 435 | 316 | 286 | 21 | 5 | 4 | 119 |
 
@@ -78,11 +78,11 @@ Rust file (overloads of a ported name and bodies under 25 tokens left out). *Mis
 | 1 | `TriangleMeshSlicer` | `triangle_mesh_slicer.rs` | 73 | 33 | 7 | 4 | 1 | 28 | 21 |
 | 1 | `PrintObject` | `print_object.rs` | 86 | 40 | 10 | 12 | 0 | 24 | 10 |
 | 1 | `utils` | `utils.rs` | 67 | 30 | 9 | 12 | 3 | 13 | 7 |
-| 1 | `PresetBundle` | `preset_bundle.rs` | 153 | 121 | 11 | 10 | 1 | 10 | 8 |
 | 1 | `GCode` | `g_code.rs` | 152 | 105 | 14 | 14 | 1 | 18 | 3 |
 | 1 | `Point` | `geometry/point.rs` | 103 | 52 | 13 | 15 | 0 | 23 | 0 |
 | 1 | `Polygon` | `geometry/polygon.rs` | 86 | 65 | 8 | 5 | 8 | 0 | 0 |
-| 1 | `PrintConfig` | `print_config.rs` | 157 | 121 | 14 | 8 | 0 | 14 | 5 |
+| 1 | `PresetBundle` | `preset_bundle.rs` | 153 | 130 | 11 | 10 | 1 | 1 | 0 |
+| 1 | `PrintConfig` | `print_config.rs` | 157 | 122 | 15 | 8 | 0 | 12 | 3 |
 | 1 | `Config` | `config.rs` | 328 | 238 | 35 | 8 | 0 | 47 | 2 |
 | 1 | `GCode/GCodeProcessor` | `gcode/g_code_processor.rs` | 215 | 175 | 24 | 4 | 0 | 12 | 6 |
 | 1 | `GCode/ToolOrdering` | `gcode/tool_ordering.rs` | 91 | 62 | 15 | 9 | 0 | 5 | 1 |
@@ -8228,22 +8228,22 @@ Rust only:
 
 ### `Preset` (.cpp+.hpp) and `preset.rs`
 
-Tier 1. C++ functions 108 (plus 8 constructors, 0 destructors, 4 operators), Rust functions 340. Matched 107: faithful 95, partial 7, divergent 3, stub 2.
+Tier 1. C++ functions 108 (plus 8 constructors, 0 destructors, 4 operators), Rust functions 342. Matched 107: faithful 95, partial 7, divergent 3, stub 2.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
 - partial: `type_rank` :99 and `type_rank` :422 (33%, 0.9x)
-- divergent: `VendorProfile::from_ini` :300 and `VendorProfile::from_ini` :6393 (5%, 0.01x)
-- divergent: `Preset::printer_technology` :365 and `Preset::printer_technology` :6418 (20%, 0.24x)
-- partial: `Preset::load_info` :570 and `Preset::load_info` :1273 (46%, 0.59x)
-- partial: `Preset::remove_files` :648 and `Preset::remove_files` :1343 (38%, 0.67x)
-- partial: `Preset::save` :662 and `Preset::save` :1358 (53%, 0.71x)
-- stub: `PresetCollection::first_compatible_idx` :684 and `PresetCollection::first_compatible_idx` :6441 (10%, 0.07x)
-- partial: `PresetCollection::num_visible` :746 and `PresetCollection::num_visible` :4951 (50%, 0.64x)
-- partial: `PresetCollection::find_preset_renamed` :837 and `PresetCollection::find_preset_renamed` :5420 (56%, 0.47x)
-- stub: `is_compatible_with_printer` :850 and `PresetWithVendorProfile::is_compatible_with_printer` :6366 (22%, 0.09x)
-- divergent: `PhysicalPrinter::printer_technology` :971 and `PhysicalPrinter::printer_technology` :6424 (20%, 0.24x)
-- partial: `PhysicalPrinterCollection::get_selected_printer_config` :1056 and `PhysicalPrinterCollection::get_selected_printer_config` :6204 (50%, 1.12x)
+- divergent: `VendorProfile::from_ini` :300 and `VendorProfile::from_ini` :6443 (5%, 0.01x)
+- divergent: `Preset::printer_technology` :365 and `Preset::printer_technology` :6468 (20%, 0.24x)
+- partial: `Preset::load_info` :570 and `Preset::load_info` :1289 (46%, 0.59x)
+- partial: `Preset::remove_files` :648 and `Preset::remove_files` :1359 (38%, 0.67x)
+- partial: `Preset::save` :662 and `Preset::save` :1374 (53%, 0.71x)
+- stub: `PresetCollection::first_compatible_idx` :684 and `PresetCollection::first_compatible_idx` :6491 (10%, 0.07x)
+- partial: `PresetCollection::num_visible` :746 and `PresetCollection::num_visible` :5001 (50%, 0.64x)
+- partial: `PresetCollection::find_preset_renamed` :837 and `PresetCollection::find_preset_renamed` :5470 (56%, 0.47x)
+- stub: `is_compatible_with_printer` :850 and `PresetWithVendorProfile::is_compatible_with_printer` :6416 (22%, 0.09x)
+- divergent: `PhysicalPrinter::printer_technology` :971 and `PhysicalPrinter::printer_technology` :6474 (20%, 0.24x)
+- partial: `PhysicalPrinterCollection::get_selected_printer_config` :1056 and `PhysicalPrinterCollection::get_selected_printer_config` :6254 (50%, 1.12x)
 
 Missing in the Rust file:
 
@@ -8286,245 +8286,238 @@ Rust only:
 - `PresetWithVendorProfile::new` :999
 - `vendor_ptr_eq` :1005
 - `g_suffix_modified_get` :1044
-- `clone_substitutions` :1145
-- `Preset::clone` :1152 — C++ has it in `Config`, `ExtrusionEntity`, `ExtrusionEntityCollection`
-- `Preset::fmt` :1185
-- `Preset::default` :1203
-- `Preset::new` :1221
-- `Preset::get_type_string` :1258
-- `Preset::get_iot_type_string` :1263
-- `Preset::get_type_from_string` :1268
-- `Preset::set_dirty_config` :1462
-- `Preset::string_option_mut` :1476
-- `Preset::string_option` :1484
-- `Preset::inherits_cfg` :1493
-- `Preset::inherits_mut` :1497
-- `Preset::inherits` :1501
-- `Preset::compatible_prints_condition_cfg` :1506
-- `Preset::compatible_prints_condition_mut` :1510
-- `Preset::compatible_prints_condition` :1514
-- `Preset::compatible_printers_condition_cfg` :1519
-- `Preset::compatible_printers_condition_mut` :1523
-- `Preset::compatible_printers_condition` :1527
-- `Preset::printer_technology_cfg` :1533
-- `Preset::printer_technology_ref` :1554
-- `Preset::operator_lt` :1614
-- `Preset::print_options` :1799
-- `Preset::filament_options` :1814
-- `Preset::machine_limits_options` :1827
-- `Preset::nozzle_options` :1834
-- `Preset::sla_print_options` :1839
-- `Preset::sla_material_options` :1845
-- `Preset::sla_printer_options` :1851
-- `Preset::printer_options` :1858
-- `Preset::suffix_modified` :1869
-- `c_atoll` :1956
-- `strings` :1979
-- `insert_after` :1984
-- `set_option_for_save` :1994
-- `set_boolean_expression_evaluator` :2330
-- `placeholder_parser_evaluate_boolean_expression` :2337
-- `evaluate_boolean_expression` :2346 — C++ has it in `PlaceholderParser`
-- `strings_option` :2359
-- `is_compatible_with_printer_2` :2433
-- `add_correct_opts_to_diff` :2517
-- `deep_diff` :2558
-- `profile_print_params_same` :2661
-- `PresetCollection::new` :2733
-- `PresetCollection::assign` :2762 — C++ has it in `Model`, `MutablePolygon`, `PrintApply`
-- `PresetCollection::iter` :2799
-- `PresetCollection::reset` :2817 — C++ has it in `AppConfig`, `BoundingBox`, `Clipper2ZUtils`
-- `PresetCollection::name` :2850
-- `PresetCollection::section_name` :2861
-- `PresetCollection::operator_call` :2871
-- `PresetCollection::add_default_preset` :2877
-- `PresetCollection::sort_presets_from` :2889
-- `PresetCollection::load_presets` :2902 — C++ has it in `PresetBundle`
-- `PresetCollection::load_presets_one` :3001
-- `PresetCollection::get_preset_differed_for_save` :3136 — C++ has it in `PresetBundle`
-- `PresetCollection::get_differed_values_to_update` :3180 — C++ has it in `PresetBundle`
-- `PresetCollection::load_project_embedded_presets` :3246 — C++ has it in `PresetBundle`
-- `PresetCollection::get_project_embedded_presets` :3340
-- `PresetCollection::reset_project_embedded_presets` :3358 — C++ has it in `PresetBundle`
-- `PresetCollection::set_sync_info_and_save` :3391
-- `PresetCollection::need_sync` :3430
-- `PresetCollection::get_user_presets` :3443
-- `PresetCollection::update_user_presets_directory` :3472 — C++ has it in `PresetBundle`
-- `PresetCollection::save_user_presets` :3484 — C++ has it in `PresetBundle`
-- `PresetCollection::load_user_preset` :3537
-- `PresetCollection::update_after_user_presets_loaded` :3737
-- `PresetCollection::validate_preset` :3746
-- `PresetCollection::load_preset` :3773
-- `PresetCollection::load_preset_move` :3781
-- `PresetCollection::load_preset_move_idx` :3786
-- `PresetCollection::clone_presets` :3816
-- `PresetCollection::clone_presets_for_printer` :3874
-- `PresetCollection::clone_presets_for_filament` :3908
-- `PresetCollection::get_filament_presets` :3954
-- `strings_option_mut` :3972
-- `PresetCollection::load_external_preset` :3986
-- `PresetCollection::load_external_preset_idx` :4008
-- `PresetCollection::save_current_preset` :4243
-- `PresetCollection::delete_current_preset` :4388
-- `PresetCollection::delete_preset` :4438
-- `PresetCollection::set_default_suppressed` :4465 — C++ has it in `PresetBundle`
-- `PresetCollection::get_selected_preset_mut` :4481
-- `PresetCollection::get_selected_preset` :4489
-- `PresetCollection::get_selected_preset_parent` :4507
-- `PresetCollection::get_preset_parent` :4545
-- `PresetCollection::get_preset_base` :4567
-- `PresetCollection::is_bbl_brand_filament` :4593
-- `PresetCollection::get_edited_preset` :4605
-- `PresetCollection::get_edited_preset_mut` :4609
-- `PresetCollection::get_preset_with_vendor_profile` :4616
-- `PresetCollection::get_preset_name_by_alias` :4637
-- `PresetCollection::get_preset_name_renamed` :4673
-- `PresetCollection::is_alias_exist` :4678
-- `PresetCollection::get_presets` :4704
-- `PresetCollection::get_suffix_modified` :4712
-- `PresetCollection::default_preset` :4717
-- `PresetCollection::default_preset_mut` :4721
-- `PresetCollection::default_preset_for_idx` :4727
-- `PresetCollection::default_preset_for` :4741
-- `PresetCollection::preset_mut` :4747
-- `PresetCollection::preset` :4758
-- `PresetCollection::preset_real` :4761
-- `PresetCollection::preset_slot` :4767
-- `PresetCollection::find_preset_slot` :4787
-- `PresetCollection::find_preset_mut` :4800
-- `PresetCollection::find_preset_real` :4807
-- `PresetCollection::first_visible_idx` :4820
-- `PresetCollection::first_compatible_idx_with` :4850
-- `PresetCollection::diameters_of_selected_printer` :4885
-- `PresetCollection::first_visible` :4897
-- `PresetCollection::first_compatible` :4901
-- `PresetCollection::update_compatible_with` :4916
-- `PresetCollection::system_preset_names` :4981
-- `PresetCollection::update_dirty` :5001
-- `PresetCollection::path_from_name` :5017
-- `PresetCollection::path_for_preset` :5028
-- `PresetCollection::get_preset_alias` :5034
-- `PresetCollection::update_vendor_ptrs_after_copy` :5062
-- `PresetCollection::select_preset_by_name_strict` :5074
-- `PresetCollection::merge_presets` :5094 — C++ has it in `PresetBundle`
-- `PresetCollection::update_map_alias_to_profile_name` :5119
-- `PresetCollection::update_map_system_profile_renamed` :5129
-- `PresetCollection::set_custom_preset_alias` :5140
-- `PresetCollection::set_printer_hold_alias` :5166
-- `PresetCollection::update_compatible_internal` :5203
-- `PresetCollection::is_dirty` :5273
-- `PresetCollection::dirty_options` :5292
-- `PresetCollection::dirty_options_without_option_list` :5314
-- `PresetCollection::select_preset` :5341
-- `PresetCollection::select_preset_by_name` :5368
-- `trim_c_right` :5429
-- `sync_vendor_ptr` :5438
-- `PrinterPresetCollection::deref` :5460
-- `PrinterPresetCollection::deref_mut` :5466
-- `PrinterPresetCollection::new` :5473
-- `PrinterPresetCollection::default_preset_for` :5480
-- `PrinterPresetCollection::find_system_preset_by_model_and_variant` :5485
-- `PrinterPresetCollection::find_custom_preset_by_model_and_variant` :5502
-- `PrinterPresetCollection::find_all_presets_by_model` :5519
-- `PrinterPresetCollection::only_default_printers` :5538
-- `system_printer_model` :5558
-- `system_printer_file` :5572
-- `system_printer_bed_model` :5587
-- `system_printer_bed_texture` :5592
-- `system_printer_hotend_model` :5597
-- `PhysicalPrinter::fmt` :5630
-- `PhysicalPrinter::default` :5643
-- `update_preset_name_option` :5650
-- `PhysicalPrinter::new` :5662
-- `PhysicalPrinter::with_preset` :5670
-- `PhysicalPrinter::set_name` :5677 — C++ has it in `ProjectTask`
-- `PhysicalPrinter::separator` :5682
-- `PhysicalPrinter::printer_options` :5687
-- `PhysicalPrinter::presets_with_print_host_information` :5693
-- `PhysicalPrinter::has_print_host_information` :5705
-- `PhysicalPrinter::get_preset_names` :5710
-- `PhysicalPrinter::update_preset_names_in_config` :5715
-- `PhysicalPrinter::save_2` :5740
-- `PhysicalPrinter::update_from_preset` :5750
-- `PhysicalPrinter::update_from_config` :5759
-- `PhysicalPrinter::add_preset` :5783
-- `PhysicalPrinter::delete_preset` :5788
-- `PhysicalPrinter::reset_presets` :5793
-- `PhysicalPrinter::printer_technology_cfg` :5799
-- `PhysicalPrinter::operator_lt` :5808
-- `PhysicalPrinter::get_full_name` :5814
-- `PhysicalPrinter::get_short_name` :5820
-- `PhysicalPrinter::get_preset_name` :5837
-- `find_bytes` :5853
-- `PhysicalPrinterCollection::new` :5880
-- `PhysicalPrinterCollection::reset` :5910 — C++ has it in `AppConfig`, `BoundingBox`, `Clipper2ZUtils`
-- `PhysicalPrinterCollection::operator_call` :5912
-- `PhysicalPrinterCollection::sort_printers` :5916
-- `PhysicalPrinterCollection::load_printers` :5928
-- `PhysicalPrinterCollection::load_printers_from_presets` :6003
-- `PhysicalPrinterCollection::load_printer` :6007
-- `PhysicalPrinterCollection::save_printer` :6032
-- `PhysicalPrinterCollection::save_printer_at` :6058
-- `PhysicalPrinterCollection::save_printer_self` :6083
-- `PhysicalPrinterCollection::delete_printer` :6100
-- `PhysicalPrinterCollection::delete_selected_printer` :6113
-- `PhysicalPrinterCollection::delete_preset_from_printers` :6130
-- `PhysicalPrinterCollection::get_printers_with_preset` :6155
-- `PhysicalPrinterCollection::get_printers_with_only_preset` :6171
-- `PhysicalPrinterCollection::get_selected_printer` :6184
-- `PhysicalPrinterCollection::get_selected_printer_mut` :6188
-- `PhysicalPrinterCollection::get_selected_full_printer_name` :6221
-- `PhysicalPrinterCollection::select_printer` :6241 — C++ has it in `NozzleInventory`
-- `PhysicalPrinterCollection::select_printer_with_preset` :6262
-- `PhysicalPrinterCollection::select_printer_2` :6270
-- `PhysicalPrinterCollection::has_selection` :6276
-- `PhysicalPrinterCollection::unselect_printer` :6281
-- `PhysicalPrinterCollection::is_selected` :6287
-- `PhysicalPrinterCollection::printer` :6292
-- `PhysicalPrinterCollection::path_from_name` :6316
-- `PhysicalPrinterCollection::default_config` :6323
-- `boost_to_lower` :6353
+- `clone_substitutions` :1149
+- `Preset::clone` :1156 — C++ has it in `Config`, `ExtrusionEntity`, `ExtrusionEntityCollection`
+- `Preset::fmt` :1190
+- `Preset::default` :1208
+- `Preset::new` :1226
+- `Preset::name_for_3mf` :1260
+- `Preset::get_type_string` :1274
+- `Preset::get_iot_type_string` :1279
+- `Preset::get_type_from_string` :1284
+- `Preset::set_dirty_config` :1478
+- `Preset::string_option_mut` :1492
+- `Preset::string_option` :1500
+- `Preset::inherits_cfg` :1509
+- `Preset::inherits_mut` :1513
+- `Preset::inherits` :1517
+- `Preset::compatible_prints_condition_cfg` :1522
+- `Preset::compatible_prints_condition_mut` :1526
+- `Preset::compatible_prints_condition` :1530
+- `Preset::compatible_printers_condition_cfg` :1535
+- `Preset::compatible_printers_condition_mut` :1539
+- `Preset::compatible_printers_condition` :1543
+- `Preset::printer_technology_cfg` :1549
+- `Preset::printer_technology_ref` :1570
+- `Preset::operator_lt` :1630
+- `Preset::print_options` :1815
+- `Preset::filament_options` :1830
+- `Preset::machine_limits_options` :1843
+- `Preset::nozzle_options` :1850
+- `Preset::sla_print_options` :1855
+- `Preset::sla_material_options` :1861
+- `Preset::sla_printer_options` :1867
+- `Preset::printer_options` :1874
+- `Preset::suffix_modified` :1885
+- `c_atoll` :1972
+- `strings` :1995
+- `insert_after` :2000
+- `set_option_for_save` :2010
+- `set_boolean_expression_evaluator` :2346
+- `placeholder_parser_evaluate_boolean_expression` :2353
+- `evaluate_boolean_expression` :2362 — C++ has it in `PlaceholderParser`
+- `strings_option` :2375
+- `is_compatible_with_printer_2` :2449
+- `add_correct_opts_to_diff` :2533
+- `deep_diff` :2574
+- `profile_print_params_same` :2677
+- `PresetCollection::new` :2749
+- `PresetCollection::assign` :2778 — C++ has it in `Model`, `MutablePolygon`, `PrintApply`
+- `PresetCollection::iter` :2815
+- `PresetCollection::reset` :2833 — C++ has it in `AppConfig`, `BoundingBox`, `Clipper2ZUtils`
+- `PresetCollection::name` :2866
+- `PresetCollection::section_name` :2877
+- `PresetCollection::operator_call` :2887
+- `PresetCollection::add_default_preset` :2893
+- `PresetCollection::sort_presets_from` :2905
+- `PresetCollection::load_presets` :2918 — C++ has it in `PresetBundle`
+- `PresetCollection::load_presets_one` :3017
+- `PresetCollection::get_preset_differed_for_save` :3152 — C++ has it in `PresetBundle`
+- `PresetCollection::get_differed_values_to_update` :3196 — C++ has it in `PresetBundle`
+- `PresetCollection::load_project_embedded_presets` :3262 — C++ has it in `PresetBundle`
+- `PresetCollection::get_project_embedded_presets` :3356
+- `PresetCollection::reset_project_embedded_presets` :3375 — C++ has it in `PresetBundle`
+- `PresetCollection::set_sync_info_and_save` :3414
+- `PresetCollection::need_sync` :3453
+- `PresetCollection::get_user_presets` :3466
+- `PresetCollection::update_user_presets_directory` :3495 — C++ has it in `PresetBundle`
+- `PresetCollection::save_user_presets` :3507 — C++ has it in `PresetBundle`
+- `PresetCollection::load_user_preset` :3560
+- `PresetCollection::update_after_user_presets_loaded` :3760
+- `PresetCollection::validate_preset` :3769
+- `PresetCollection::load_preset` :3796
+- `PresetCollection::load_preset_move` :3804
+- `PresetCollection::load_preset_move_idx` :3809
+- `PresetCollection::clone_presets` :3839
+- `PresetCollection::clone_presets_for_printer` :3897
+- `PresetCollection::clone_presets_for_filament` :3931
+- `PresetCollection::get_filament_presets` :3977
+- `strings_option_mut` :3995
+- `PresetCollection::load_external_preset` :4009
+- `PresetCollection::load_external_preset_idx` :4031
+- `PresetCollection::save_current_preset` :4269
+- `PresetCollection::delete_current_preset` :4416
+- `PresetCollection::delete_preset` :4466
+- `PresetCollection::set_default_suppressed` :4493 — C++ has it in `PresetBundle`
+- `PresetCollection::get_selected_preset_mut` :4509
+- `PresetCollection::get_selected_preset` :4517
+- `PresetCollection::get_selected_preset_parent` :4535
+- `PresetCollection::get_preset_parent` :4573
+- `PresetCollection::get_preset_base` :4595
+- `PresetCollection::is_bbl_brand_filament` :4621
+- `PresetCollection::get_edited_preset` :4633
+- `PresetCollection::get_edited_preset_mut` :4637
+- `PresetCollection::get_preset_with_vendor_profile` :4644
+- `PresetCollection::get_preset_name_by_alias` :4665
+- `PresetCollection::get_preset_name_renamed` :4701
+- `PresetCollection::is_alias_exist` :4706
+- `PresetCollection::get_presets` :4732
+- `PresetCollection::get_suffix_modified` :4740
+- `PresetCollection::default_preset` :4745
+- `PresetCollection::default_preset_mut` :4749
+- `PresetCollection::default_preset_for_idx` :4755
+- `PresetCollection::default_preset_for` :4769
+- `PresetCollection::preset_mut` :4775
+- `PresetCollection::set_preset_float` :4789
+- `PresetCollection::preset` :4808
+- `PresetCollection::preset_real` :4811
+- `PresetCollection::preset_slot` :4817
+- `PresetCollection::find_preset_slot` :4837
+- `PresetCollection::find_preset_mut` :4850
+- `PresetCollection::find_preset_real` :4857
+- `PresetCollection::first_visible_idx` :4870
+- `PresetCollection::first_compatible_idx_with` :4900
+- `PresetCollection::diameters_of_selected_printer` :4935
+- `PresetCollection::first_visible` :4947
+- `PresetCollection::first_compatible` :4951
+- `PresetCollection::update_compatible_with` :4966
+- `PresetCollection::system_preset_names` :5031
+- `PresetCollection::update_dirty` :5051
+- `PresetCollection::path_from_name` :5067
+- `PresetCollection::path_for_preset` :5078
+- `PresetCollection::get_preset_alias` :5084
+- `PresetCollection::update_vendor_ptrs_after_copy` :5112
+- `PresetCollection::select_preset_by_name_strict` :5124
+- `PresetCollection::merge_presets` :5144 — C++ has it in `PresetBundle`
+- `PresetCollection::update_map_alias_to_profile_name` :5169
+- `PresetCollection::update_map_system_profile_renamed` :5179
+- `PresetCollection::set_custom_preset_alias` :5190
+- `PresetCollection::set_printer_hold_alias` :5216
+- `PresetCollection::update_compatible_internal` :5253
+- `PresetCollection::is_dirty` :5323
+- `PresetCollection::dirty_options` :5342
+- `PresetCollection::dirty_options_without_option_list` :5364
+- `PresetCollection::select_preset` :5391
+- `PresetCollection::select_preset_by_name` :5418
+- `trim_c_right` :5479
+- `sync_vendor_ptr` :5488
+- `PrinterPresetCollection::deref` :5510
+- `PrinterPresetCollection::deref_mut` :5516
+- `PrinterPresetCollection::new` :5523
+- `PrinterPresetCollection::default_preset_for` :5530
+- `PrinterPresetCollection::find_system_preset_by_model_and_variant` :5535
+- `PrinterPresetCollection::find_custom_preset_by_model_and_variant` :5552
+- `PrinterPresetCollection::find_all_presets_by_model` :5569
+- `PrinterPresetCollection::only_default_printers` :5588
+- `system_printer_model` :5608
+- `system_printer_file` :5622
+- `system_printer_bed_model` :5637
+- `system_printer_bed_texture` :5642
+- `system_printer_hotend_model` :5647
+- `PhysicalPrinter::fmt` :5680
+- `PhysicalPrinter::default` :5693
+- `update_preset_name_option` :5700
+- `PhysicalPrinter::new` :5712
+- `PhysicalPrinter::with_preset` :5720
+- `PhysicalPrinter::set_name` :5727 — C++ has it in `ProjectTask`
+- `PhysicalPrinter::separator` :5732
+- `PhysicalPrinter::printer_options` :5737
+- `PhysicalPrinter::presets_with_print_host_information` :5743
+- `PhysicalPrinter::has_print_host_information` :5755
+- `PhysicalPrinter::get_preset_names` :5760
+- `PhysicalPrinter::update_preset_names_in_config` :5765
+- `PhysicalPrinter::save_2` :5790
+- `PhysicalPrinter::update_from_preset` :5800
+- `PhysicalPrinter::update_from_config` :5809
+- `PhysicalPrinter::add_preset` :5833
+- `PhysicalPrinter::delete_preset` :5838
+- `PhysicalPrinter::reset_presets` :5843
+- `PhysicalPrinter::printer_technology_cfg` :5849
+- `PhysicalPrinter::operator_lt` :5858
+- `PhysicalPrinter::get_full_name` :5864
+- `PhysicalPrinter::get_short_name` :5870
+- `PhysicalPrinter::get_preset_name` :5887
+- `find_bytes` :5903
+- `PhysicalPrinterCollection::new` :5930
+- `PhysicalPrinterCollection::reset` :5960 — C++ has it in `AppConfig`, `BoundingBox`, `Clipper2ZUtils`
+- `PhysicalPrinterCollection::operator_call` :5962
+- `PhysicalPrinterCollection::sort_printers` :5966
+- `PhysicalPrinterCollection::load_printers` :5978
+- `PhysicalPrinterCollection::load_printers_from_presets` :6053
+- `PhysicalPrinterCollection::load_printer` :6057
+- `PhysicalPrinterCollection::save_printer` :6082
+- `PhysicalPrinterCollection::save_printer_at` :6108
+- `PhysicalPrinterCollection::save_printer_self` :6133
+- `PhysicalPrinterCollection::delete_printer` :6150
+- `PhysicalPrinterCollection::delete_selected_printer` :6163
+- `PhysicalPrinterCollection::delete_preset_from_printers` :6180
+- `PhysicalPrinterCollection::get_printers_with_preset` :6205
+- `PhysicalPrinterCollection::get_printers_with_only_preset` :6221
+- `PhysicalPrinterCollection::get_selected_printer` :6234
+- `PhysicalPrinterCollection::get_selected_printer_mut` :6238
+- `PhysicalPrinterCollection::get_selected_full_printer_name` :6271
+- `PhysicalPrinterCollection::select_printer` :6291 — C++ has it in `NozzleInventory`
+- `PhysicalPrinterCollection::select_printer_with_preset` :6312
+- `PhysicalPrinterCollection::select_printer_2` :6320
+- `PhysicalPrinterCollection::has_selection` :6326
+- `PhysicalPrinterCollection::unselect_printer` :6331
+- `PhysicalPrinterCollection::is_selected` :6337
+- `PhysicalPrinterCollection::printer` :6342
+- `PhysicalPrinterCollection::path_from_name` :6366
+- `PhysicalPrinterCollection::default_config` :6373
+- `boost_to_lower` :6403
 
 ### `PresetBundle` (.cpp+.hpp) and `preset_bundle.rs`
 
-Tier 1. C++ functions 153 (plus 8 constructors, 0 destructors, 3 operators), Rust functions 245. Matched 143: faithful 121, partial 11, divergent 10, stub 1.
+Tier 1. C++ functions 153 (plus 8 constructors, 0 destructors, 3 operators), Rust functions 261. Matched 152: faithful 130, partial 11, divergent 10, stub 1.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
 - partial: `parse_filament_dev_value_counts` :97 and `parse_filament_dev_value_counts` :610 (38%, 1.52x)
-- partial: `copy_dir` :712 and `copy_dir` :1413 (50%, 0.78x)
-- divergent: `PresetBundle::get_preset_differed_for_save` :802 and `PresetBundle::get_preset_differed_for_save` :1505 (15%, 0.34x)
-- divergent: `PresetBundle::get_differed_values_to_update` :824 and `PresetBundle::get_differed_values_to_update` :1514 (20%, 0.37x)
-- divergent: `PresetBundle::get_texture_for_printer_model` :1030 and `PresetBundle::get_texture_for_printer_model` :1723 (14%, 0.12x)
-- divergent: `PresetBundle::get_stl_model_for_printer_model` :1058 and `PresetBundle::get_stl_model_for_printer_model` :1729 (14%, 0.12x)
-- divergent: `PresetBundle::get_hotend_model_for_printer_model` :1085 and `PresetBundle::get_hotend_model_for_printer_model` :1734 (14%, 0.12x)
-- divergent: `PresetBundle::load_user_presets` :1157 and `PresetBundle::load_user_presets` :8206 (8%, 0.02x)
-- partial: `PresetBundle::import_presets` :1236 and `PresetBundle::import_presets` :1859 (46%, 0.86x)
-- divergent: `PresetBundle::import_json_presets` :1323 and `PresetBundle::import_json_presets` :1941 (8%, 0.05x)
-- partial: `PresetBundle::remove_user_presets_directory` :1483 and `PresetBundle::remove_user_presets_directory` :2139 (50%, 0.88x)
-- divergent: `PresetBundle::load_system_presets_from_json` :1816 and `PresetBundle::load_system_presets_from_json` :2476 (28%, 0.28x)
-- partial: `PresetBundle::load_system_models_from_json` :1879 and `PresetBundle::load_system_models_from_json` :2502 (46%, 0.72x)
-- divergent: `PresetBundle::load_system_filaments_json` :1913 and `PresetBundle::load_system_filaments_json` :2534 (25%, 0.26x)
-- partial: `per_slot_nozzle_options_consistent` :2034 and `per_slot_nozzle_options_consistent` :2644 (50%, 0.7x)
-- partial: `PresetBundle::load_selections` :2338 and `PresetBundle::load_selections` :3162 (77%, 1.03x)
-- partial: `PresetBundle::update_num_filaments` :2771 and `PresetBundle::update_num_filaments` :3588 (50%, 1.13x)
-- partial: `PresetBundle::is_mixed_filament` :2851 and `PresetBundle::is_mixed_filament` :3657 (40%, 0.95x)
-- partial: `PresetBundle::update_filament_multi_color` :3477 and `PresetBundle::update_filament_multi_color` :4351 (55%, 1.19x)
-- partial: `PresetBundle::get_printer_names_by_printer_type_and_nozzle` :3562 and `PresetBundle::get_printer_names_by_printer_type_and_nozzle` :4449 (55%, 0.8x)
-- divergent: `PresetBundle::load_vendor_configs_from_json` :6605 and `PresetBundle::load_vendor_configs_from_json` :7023 (32%, 0.15x)
-- stub: `PresetBundle::load_vendor_configs_from_json` :7443 and `PresetBundle::load_vendor_configs_from_json` :8225 (1%, 0.01x)
+- partial: `copy_dir` :712 and `copy_dir` :1429 (50%, 0.78x)
+- divergent: `PresetBundle::get_preset_differed_for_save` :802 and `PresetBundle::get_preset_differed_for_save` :1521 (15%, 0.34x)
+- divergent: `PresetBundle::get_differed_values_to_update` :824 and `PresetBundle::get_differed_values_to_update` :1530 (20%, 0.37x)
+- divergent: `PresetBundle::get_texture_for_printer_model` :1030 and `PresetBundle::get_texture_for_printer_model` :1745 (14%, 0.12x)
+- divergent: `PresetBundle::get_stl_model_for_printer_model` :1058 and `PresetBundle::get_stl_model_for_printer_model` :1751 (14%, 0.12x)
+- divergent: `PresetBundle::get_hotend_model_for_printer_model` :1085 and `PresetBundle::get_hotend_model_for_printer_model` :1756 (14%, 0.12x)
+- divergent: `PresetBundle::load_user_presets` :1157 and `PresetBundle::load_user_presets` :9064 (8%, 0.02x)
+- partial: `PresetBundle::import_presets` :1236 and `PresetBundle::import_presets` :1881 (46%, 0.86x)
+- divergent: `PresetBundle::import_json_presets` :1323 and `PresetBundle::import_json_presets` :1963 (8%, 0.05x)
+- partial: `PresetBundle::remove_user_presets_directory` :1483 and `PresetBundle::remove_user_presets_directory` :2161 (50%, 0.88x)
+- divergent: `PresetBundle::load_system_presets_from_json` :1816 and `PresetBundle::load_system_presets_from_json` :2498 (28%, 0.28x)
+- partial: `PresetBundle::load_system_models_from_json` :1879 and `PresetBundle::load_system_models_from_json` :2524 (46%, 0.72x)
+- divergent: `PresetBundle::load_system_filaments_json` :1913 and `PresetBundle::load_system_filaments_json` :2556 (25%, 0.26x)
+- partial: `per_slot_nozzle_options_consistent` :2034 and `per_slot_nozzle_options_consistent` :2666 (50%, 0.7x)
+- partial: `PresetBundle::load_selections` :2338 and `PresetBundle::load_selections` :3187 (80%, 1.06x)
+- partial: `PresetBundle::update_num_filaments` :2771 and `PresetBundle::update_num_filaments` :3632 (50%, 1.13x)
+- partial: `PresetBundle::is_mixed_filament` :2851 and `PresetBundle::is_mixed_filament` :3701 (40%, 0.95x)
+- partial: `PresetBundle::update_filament_multi_color` :3477 and `PresetBundle::update_filament_multi_color` :4421 (55%, 1.19x)
+- partial: `PresetBundle::get_printer_names_by_printer_type_and_nozzle` :3562 and `PresetBundle::get_printer_names_by_printer_type_and_nozzle` :4519 (55%, 0.8x)
+- divergent: `PresetBundle::load_vendor_configs_from_json` :6605 and `PresetBundle::load_vendor_configs_from_json` :7645 (32%, 0.16x)
+- stub: `PresetBundle::load_vendor_configs_from_json` :7443 and `PresetBundle::load_vendor_configs_from_json` :9083 (1%, 0.01x)
 
 Missing in the Rust file:
 
-- `apply_installed_extruder_nozzle_diameters` :3945 (284 tokens)
-- `collect_printable_installed_nozzle_variants` :4096 (244 tokens)
-- `PresetBundle::has_compatible_installed_nozzle` :4299 (336 tokens)
-- `PresetBundle::stamp_process_nozzle_diameter_mode` :4469 (79 tokens)
-- `PresetBundle::is_other_multi_nozzle_mode_process_preset` :4479 (76 tokens)
-- `PresetBundle::full_config_for_3mf` :5104 (122 tokens)
-- `check_project_config` :5626 (174 tokens)
-- `PresetBundle::update_multi_nozzle_process_values` :7791 (663 tokens)
-- `PresetBundle::forget_loaded_process_keys` :7869 (14 tokens)
 - `PresetBundle::update_compatible` :7875 (1070 tokens, overload) — in `preset.rs`
 
 Rust only:
@@ -8568,69 +8561,76 @@ Rust only:
 - `write_nozzle_keys` :778
 - `printer_selection` :818
 - `nvt_of_inventory` :828
-- `PresetBundle::materials` :880
-- `PresetBundle::materials_mut` :888
-- `PresetBundle::sync_nozzle_mirror` :903
-- `PresetBundle::nozzle_call` :910
-- `PresetBundle::nozzle_select_printer` :919
-- `PresetBundle::nozzle_open_project` :928
-- `set_printer_technology_fff` :1143
-- `PresetBundle::default` :1203
-- `PresetBundle::clone` :1214 — C++ has it in `Config`, `ExtrusionEntity`, `ExtrusionEntityCollection`
-- `PresetBundle::new` :1223
-- `PresetBundle::assign` :1331 — C++ has it in `Model`, `MutablePolygon`, `PrintApply`
-- `PresetBundle::collection_of_type_mut` :1494
-- `PresetBundle::vendor_file_for_printer_model` :1696
-- `PresetBundle::load_user_presets_2` :1795
-- `PresetBundle::import_json_presets_inner` :1959
-- `PresetBundle::system_compatibility_rule` :2413
-- `PresetBundle::load_vendor_jsons_merged` :2427
-- `get_flush_volumes_matrix` :2587
-- `smallest_installed_diameters` :2694
-- `append` :2760 — C++ has it in `Config`, `CutSurface`, `ExPolygonCollection`
-- `PresetBundle::get_preset_name_by_alias` :2794
-- `PresetBundle::collection_for_type` :2854
-- `PresetBundle::filaments_preset_at` :2931
-- `find_preset_index` :3042
-- `gradient_curve_is_empty` :3056
-- `sanitize_mixed_gradient_curve_array` :3087 — C++ has it in `FilamentMixer`
-- `std_stoi` :3102
-- `option_resize` :3131
-- `erase_or_resize` :3138
-- `join_bools` :3147
-- `PresetBundle::find_base_filament_by_id` :3677
-- `PresetBundle::find_filament_if` :3689
-- `PresetBundle::tray_diameter` :5517
-- `PresetBundle::tray_volume_type` :5537
-- `PresetBundle::selected_diameter_at` :5554
-- `PresetBundle::set_selected_diameter_at` :5557
-- `PresetBundle::volume_map_at` :5561
-- `ignore_settings_list` :5846
-- `add_if_some_non_empty` :5851
-- `set_printer_technology` :5859
-- `json_items` :6374
-- `clear_compatible_printers` :6453
-- `different_keys_set` :6466
-- `PresetBundle::load_config_file_config_preset` :6479
-- `iequals` :6909
-- `json_string` :6914 — C++ has it in `SupportRecommendedParams`
-- `read_json_file` :6933
-- `json_range_starts_with` :6947
-- `sort_remove_duplicates` :6965 — C++ has it in `libslic3r`
-- `trim_right` :6971
-- `get_name_and_subpath` :6985
-- `PresetBundle::parse_config` :7181
-- `PresetBundle::load_vendor_configs_from_json_2` :7441
-- `PreferedProfileMatch::new` :7646
-- `PreferedProfileMatch::call` :7651
-- `PreferedPrintProfileMatch::new` :7673
-- `PreferedPrintProfileMatch::call` :7681
-- `PreferedFilamentProfileMatch::new` :7708
-- `PreferedFilamentProfileMatch::call` :7716
-- `PreferedFilamentsProfileMatch::new` :7743
-- `PreferedFilamentsProfileMatch::call` :7753
-- `PresetBundle::update_compatible_2` :7861
-- `PresetBundle::view` :8058 — C++ has it in `MeshBooleanOpenMeshCraft`
+- `PresetBundle::materials` :889
+- `PresetBundle::materials_mut` :897
+- `PresetBundle::sync_nozzle_mirror` :912
+- `PresetBundle::nozzle_call` :919
+- `PresetBundle::nozzle_select_printer` :928
+- `PresetBundle::nozzle_open_project` :937
+- `set_printer_technology_fff` :1152
+- `PresetBundle::default` :1212
+- `PresetBundle::clone` :1223 — C++ has it in `Config`, `ExtrusionEntity`, `ExtrusionEntityCollection`
+- `PresetBundle::new` :1232
+- `PresetBundle::assign` :1343 — C++ has it in `Model`, `MutablePolygon`, `PrintApply`
+- `PresetBundle::collection_of_type_mut` :1510
+- `PresetBundle::vendor_file_for_printer_model` :1718
+- `PresetBundle::load_user_presets_2` :1817
+- `PresetBundle::import_json_presets_inner` :1981
+- `PresetBundle::system_compatibility_rule` :2435
+- `PresetBundle::load_vendor_jsons_merged` :2449
+- `get_flush_volumes_matrix` :2609
+- `smallest_installed_diameters` :2716
+- `append` :2782 — C++ has it in `Config`, `CutSurface`, `ExPolygonCollection`
+- `PresetBundle::get_preset_name_by_alias` :2816
+- `PresetBundle::collection_for_type` :2879
+- `PresetBundle::filaments_preset_at` :2956
+- `find_preset_index` :3067
+- `gradient_curve_is_empty` :3081
+- `sanitize_mixed_gradient_curve_array` :3112 — C++ has it in `FilamentMixer`
+- `std_stoi` :3127
+- `option_resize` :3156
+- `erase_or_resize` :3163
+- `join_bools` :3172
+- `PresetBundle::find_base_filament_by_id` :3721
+- `PresetBundle::find_filament_if` :3733
+- `offers_multi_nozzle_diameter_mode` :4958
+- `PresetBundle::tray_diameter` :5770
+- `PresetBundle::tray_volume_type` :5790
+- `PresetBundle::selected_diameter_at` :5807
+- `PresetBundle::set_selected_diameter_at` :5810
+- `PresetBundle::volume_map_at` :5814
+- `ignore_settings_list` :6101
+- `add_if_some_non_empty` :6106
+- `set_printer_technology` :6114
+- `json_items` :6652
+- `clear_compatible_printers` :6762
+- `different_keys_set` :6775
+- `PresetBundle::load_config_file_config_preset` :6788
+- `iequals` :7226
+- `json_string` :7231 — C++ has it in `SupportRecommendedParams`
+- `read_json_file` :7250
+- `json_range_starts_with` :7264
+- `sort_remove_duplicates` :7282 — C++ has it in `libslic3r`
+- `trim_right` :7288
+- `VendorPresetSlot::new` :7321
+- `VendorPresetSlotState::default` :7358
+- `VendorPresetLoader::ensure` :7375
+- `VendorPresetLoader::resolve_dep` :7400
+- `VendorPresetLoader::load_slot` :7433
+- `get_name_and_subpath` :7607
+- `PresetBundle::load_preset_group` :7808
+- `PresetBundle::parse_config` :7926
+- `PresetBundle::load_vendor_configs_from_json_2` :8186
+- `PreferedProfileMatch::new` :8391
+- `PreferedProfileMatch::call` :8396
+- `PreferedPrintProfileMatch::new` :8418
+- `PreferedPrintProfileMatch::call` :8426
+- `PreferedFilamentProfileMatch::new` :8453
+- `PreferedFilamentProfileMatch::call` :8461
+- `PreferedFilamentsProfileMatch::new` :8488
+- `PreferedFilamentsProfileMatch::call` :8498
+- `PresetBundle::update_compatible_2` :8714
+- `PresetBundle::view` :8916 — C++ has it in `MeshBooleanOpenMeshCraft`
 
 ### `PrincipalComponents2D` (.cpp+.hpp) and `principal_components2_d.rs`
 
@@ -9110,7 +9110,7 @@ Rust only:
 
 ### `PrintConfig` (.cpp+.hpp) and `print_config.rs`
 
-Tier 1. C++ functions 157 (plus 11 constructors, 1 destructors, 1 operators), Rust functions 354. Matched 143: faithful 121, partial 14, divergent 8, stub 0.
+Tier 1. C++ functions 157 (plus 11 constructors, 1 destructors, 1 operators), Rust functions 356. Matched 145: faithful 122, partial 15, divergent 8, stub 0.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
@@ -9128,14 +9128,15 @@ Not estimated faithful (shared identifiers and constants, Rust size over C++ siz
 - divergent: `DynamicPrintConfig::normalize_fdm_2` :9118 and `DynamicPrintConfig::normalize_fdm_2` :18587 (14%, 0.06x)
 - divergent: `DynamicPrintConfig::set_num_extruders` :9240 and `DynamicPrintConfig::set_num_extruders` :20090 (9%, 0.15x)
 - divergent: `DynamicPrintConfig::set_num_filaments` :9258 and `DynamicPrintConfig::set_num_filaments` :20095 (10%, 0.16x)
-- divergent: `DynamicPrintConfig::validate` :9275 and `DynamicPrintConfig::validate` :22234 (9%, 0.06x)
+- divergent: `DynamicPrintConfig::validate` :9275 and `DynamicPrintConfig::validate` :22313 (9%, 0.06x)
+- partial: `has_multiple_extruder_ids` :9947 and `has_multiple_extruder_ids` :20602 (33%, 0.69x)
 - partial: `DynamicPrintConfig::get_filament_vendor` :10077 and `DynamicPrintConfig::get_filament_vendor` :18948 (40%, 1.27x)
 - partial: `DynamicPrintConfig::get_filament_type` :10090 and `DynamicPrintConfig::get_filament_type` :18960 (40%, 1.27x)
-- partial: `DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filaments` :10360 and `DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filaments` :21234 (69%, 0.74x)
-- partial: `DynamicPrintConfig::normalize_legacy_print_extruder_id` :10871 and `DynamicPrintConfig::normalize_legacy_print_extruder_id` :20851 (53%, 1.02x)
-- partial: `validate` :11088 and `validate` :21982 (53%, 1.04x)
-- divergent: `DynamicPrintAndCLIConfig::handle_legacy` :11904 and `handle_legacy` :22277 (25%, 0.15x)
-- partial: `get_bed_shape` :11973 and `get_bed_shape` :21642 (30%, 0.35x)
+- partial: `DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filaments` :10360 and `DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filaments` :21313 (69%, 0.74x)
+- partial: `DynamicPrintConfig::normalize_legacy_print_extruder_id` :10871 and `DynamicPrintConfig::normalize_legacy_print_extruder_id` :20930 (53%, 1.02x)
+- partial: `validate` :11088 and `validate` :22061 (53%, 1.04x)
+- divergent: `DynamicPrintAndCLIConfig::handle_legacy` :11904 and `handle_legacy` :22356 (25%, 0.15x)
+- partial: `get_bed_shape` :11973 and `get_bed_shape` :21721 (30%, 0.35x)
 
 Missing in the Rust file:
 
@@ -9151,8 +9152,6 @@ Missing in the Rust file:
 - `save` :2426 (96 tokens) — in `app_config.rs`, `config.rs`, `format/assembly_steps_json.rs`
 - `PrintConfigDef::handle_legacy` :8609 (1480 tokens, overload) — in `config.rs`, `engine.rs`
 - `DynamicPrintConfig::get_filament_type` :9314 (402 tokens, overload) — in `preset.rs`
-- `has_multiple_extruder_ids` :9947 (35 tokens)
-- `compute_variant_index_by_name` :9952 (184 tokens)
 
 Rust only:
 
@@ -9345,28 +9344,28 @@ Rust only:
 - `DynamicPrintConfig::set_num_filaments_bambu` :20120
 - `float_or_percent_lt` :20137
 - `values_mut` :20143
-- `ids_and_variants` :20897
-- `typed_values_mut` :21052
-- `get_at_wrapped` :21062
-- `select_variant_rows` :21073
-- `canonical_multi_nozzle_printer_variant` :21510
-- `default_single_nozzle_printer_variant` :21516
-- `nozzle_variant_exists` :21523
-- `printer_nozzle_diameter_mode_single` :21534
-- `printer_nozzle_diameter_mode_multi` :21539
-- `skirt_get_int` :21690
-- `skirt_opt_values` :21733
-- `skirt_opt_value` :21741
-- `skirt_get_at` :21749
-- `skirt_nozzle_diameter_for_filament` :21760
-- `std_to_string_f64` :21931
-- `validate_emplace` :21942
-- `validate_single` :21947
-- `validate_vector` :21956
-- `validate_serialize` :21965
-- `full_print_config_of` :21972
-- `DynamicPrintConfig::validate_bambu` :22239
-- `validate_dynamic_print_config` :22282
+- `ids_and_variants` :20976
+- `typed_values_mut` :21131
+- `get_at_wrapped` :21141
+- `select_variant_rows` :21152
+- `canonical_multi_nozzle_printer_variant` :21589
+- `default_single_nozzle_printer_variant` :21595
+- `nozzle_variant_exists` :21602
+- `printer_nozzle_diameter_mode_single` :21613
+- `printer_nozzle_diameter_mode_multi` :21618
+- `skirt_get_int` :21769
+- `skirt_opt_values` :21812
+- `skirt_opt_value` :21820
+- `skirt_get_at` :21828
+- `skirt_nozzle_diameter_for_filament` :21839
+- `std_to_string_f64` :22010
+- `validate_emplace` :22021
+- `validate_single` :22026
+- `validate_vector` :22035
+- `validate_serialize` :22044
+- `full_print_config_of` :22051
+- `DynamicPrintConfig::validate_bambu` :22318
+- `validate_dynamic_print_config` :22361
 
 ### `PrintObject` (.cpp) and `print_object.rs`
 
@@ -11691,17 +11690,17 @@ Rust only:
 
 ### `Support/TreeSupport` (.cpp+.hpp) and `support/tree_support.rs`
 
-Tier 2. C++ functions 80 (plus 7 constructors, 2 destructors, 4 operators), Rust functions 282. Matched 68: faithful 61, partial 5, divergent 2, stub 0.
+Tier 2. C++ functions 80 (plus 7 constructors, 2 destructors, 4 operators), Rust functions 283. Matched 69: faithful 62, partial 5, divergent 2, stub 0.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
-- partial: `TreeSupport::generate_toolpaths` :3212 and `TreeSupport::generate_toolpaths` :7422 (39%, 0.58x)
-- partial: `TreeSupport::generate` :3781 and `TreeSupport::generate` :11549 (32%, 0.44x)
-- partial: `TreeSupport::calc_branch_radius` :3950 and `TreeSupport::calc_branch_radius` :3247 (44%, 0.68x)
-- divergent: `TreeSupport::get_avoidance` :4005 and `TreeSupport::get_avoidance` :3278 (27%, 0.16x)
-- divergent: `TreeSupport::get_collision` :4022 and `TreeSupport::get_collision` :3283 (28%, 0.15x)
-- partial: `TreeSupport::get_collision_polys` :4039 and `TreeSupport::get_collision_polys` :3288 (53%, 0.63x)
-- partial: `TreeSupport::resolve_material_covered_by_folded_interfaces` :4902 and `TreeSupport::resolve_material_covered_by_folded_interfaces` :6837 (52%, 0.66x)
+- partial: `TreeSupport::generate_toolpaths` :3212 and `TreeSupport::generate_toolpaths` :7433 (39%, 0.58x)
+- partial: `TreeSupport::generate` :3781 and `TreeSupport::generate` :11685 (32%, 0.47x)
+- partial: `TreeSupport::calc_branch_radius` :3950 and `TreeSupport::calc_branch_radius` :3248 (44%, 0.68x)
+- divergent: `TreeSupport::get_avoidance` :4005 and `TreeSupport::get_avoidance` :3279 (27%, 0.16x)
+- divergent: `TreeSupport::get_collision` :4022 and `TreeSupport::get_collision` :3284 (28%, 0.15x)
+- partial: `TreeSupport::get_collision_polys` :4039 and `TreeSupport::get_collision_polys` :3289 (53%, 0.63x)
+- partial: `TreeSupport::resolve_material_covered_by_folded_interfaces` :4902 and `TreeSupport::resolve_material_covered_by_folded_interfaces` :6848 (52%, 0.66x)
 
 Missing in the Rust file:
 
@@ -11716,7 +11715,6 @@ Missing in the Rust file:
 - `TreeSupport::move_bounds_to_contact_nodes` :3752 (281 tokens)
 - `TreeSupport::calc_branch_radius` :3970 (99 tokens, overload)
 - `TreeSupport::smooth_nodes` :6547 (946 tokens, overload)
-- `TreeSupport::pin_first_support_slab` :6668 (608 tokens)
 
 Rust only:
 
@@ -11828,112 +11826,112 @@ Rust only:
 - `support_nozzle_diameter` :2189 — C++ has it in `Flow`
 - `MapKeyF64::partial_cmp` :2204
 - `MapKeyF64::cmp` :2209
-- `TreeSupport::object_config` :2372
-- `TreeSupport::new` :2380
-- `TreeSupport::ramp_node_collision` :2557
-- `TreeSupport::ramp_collision` :2563
-- `TreeSupport::ramp_draw_collision` :2578
-- `TreeSupport::node_collision` :2592
-- `support_type_from_i32` :2806
-- `support_style_from_i32` :2815
-- `polygon_centroid` :2830
-- `expolygon_split_expoly_with_holes` :2856
-- `point_rotate` :2906
-- `TreeSupportUnitCircles::new` :2932
-- `TreeSupportUnitCircles::single` :2950
-- `TreeSupportUnitCircles::get` :2965 — C++ has it in `AnyPtr`, `AppConfig`, `Arachne/utils/PolygonsSegmentIndex`
-- `bbox_overlap` :3073
-- `TreeSupport::calc_branch_radius_layers` :3228
-- `std_clamp` :3571
-- `EdgeCache::length` :3604 — C++ has it in `ExtrusionEntity`, `ExtrusionEntityCollection`, `Line`
-- `EdgeCache::create_contour_cache` :3611
-- `EdgeCache::new` :3631
-- `EdgeCache::coords_cache` :3640
-- `EdgeCache::coords` :3671
-- `EdgeCache::coords_hole` :3675
-- `EdgeCache::circumference` :3679
-- `EdgeCache::circumference_hole` :3683
-- `EdgeCache::hole_count` :3687
-- `diff_clipped` :3693 — C++ has it in `ClipperUtils`
-- `intersection_ln` :3705 — C++ has it in `ClipperUtils`
-- `shrink_ex` :3718 — C++ has it in `ClipperUtils`
-- `safe_union` :3724 — C++ has it in `Support/SupportCommon`
-- `safe_offset_inc` :3763 — C++ has it in `Support/SupportCommon`
-- `offset_ex_expolygon` :3870
-- `TreeSupport::contact_points_set_overhang_top_z` :3889
-- `TreeSupport::contact_points_insert_point` :3912
-- `vec2d_normalized` :4348
-- `is_line_cut_by_contour` :4362
-- `TreeSupport::get_max_move_dist` :4384
-- `DrawCirclesCollision::get` :5621 — C++ has it in `AnyPtr`, `AppConfig`, `Arachne/utils/PolygonsSegmentIndex`
-- `FillLightningSupportGenerator::generate` :5645 — C++ has it in `Fill/FillPlanePath`, `Fill/FillRadialZigZag`, `GCode/WipeTower`
-- `f64_key` :5654
-- `cfg_floats` :5663
-- `TreeSupport::draw_circles_get_collision` :5681
-- `TreeSupport::draw_circles_get_node_collision` :5713
-- `TreeSupport::draw_circles_effective_base` :6671
-- `get_extents_expolygon` :6706
-- `sync_support_islands` :6711
-- `trim_layer` :6727
-- `default_fill_params` :7035
-- `multipoint_bounding_box` :7046
-- `extrusion_entities_append_paths` :7057 — C++ has it in `ExtrusionEntity`
-- `extrusion_entities_append_loops` :7063 — C++ has it in `ExtrusionEntity`
-- `extrusion_entity_first_point` :7077
-- `extrusion_entity_empty_as_collection` :7092
-- `set_overhang_degree_impl` :7276
-- `bridge_angle_on` :7296
-- `get_layer_at_bottomz` :7314 — C++ has it in `PrintObject`
-- `TreeSupport::bridge_angle_above` :7329
-- `TreeSupport::generate_support_ironing_entity` :7354
-- `TreeSupport::generate_toolpaths_layer` :7719
-- `BBoxCpp::new` :8169
-- `BBoxCpp::from_points` :8173
-- `BBoxCpp::merge` :8187 — C++ has it in `BoundingBox`, `Format/bbs_3mf`, `MeshBoolean`
-- `BBoxCpp::size` :8200 — C++ has it in `Arachne/utils/ExtrusionLine`, `BoundingBox`, `ClipperUtils`
-- `BBoxCpp::area` :8204 — C++ has it in `Arachne/utils/ExtrusionLine`, `Arrange`, `BoundingBox`
-- `BBoxCpp::overlap` :8208 — C++ has it in `BoundingBox`, `Line`
-- `BBoxCpp::contains` :8212 — C++ has it in `AdaptiveLayerMerge`, `BoundingBox`, `ExPolygon`
-- `BBoxCpp::of_expolygon` :8216
-- `BBoxCpp::of_expolygons` :8220
-- `area_of_expolygons` :8232
-- `to_expolygons_of_polygons` :8241
-- `multipoint_distance_to` :8247
-- `OverhangCluster::new` :8277
-- `OverhangCluster::is_cantilever` :8293
-- `OverhangCluster::is_sharp_tail` :8297
-- `OverhangCluster::is_type` :8300
-- `OverhangCluster::set_type` :8304 — C++ has it in `Model`, `SurfaceCollection`
-- `OverhangCluster::push_back` :8312
-- `OverhangCluster::finalize_merged_poly` :8328
-- `OverhangCluster::height` :8333 — C++ has it in `Arrange`, `Flow`, `MinAreaBoundingBox`
-- `OverhangCluster::intersects` :8338 — C++ has it in `BoundingBox`, `Frustum`, `SLA/Pad`
-- `OverhangCluster::push_back_if_intersects` :8355
-- `OverhangCluster::check_small_overhang` :8399
-- `OverhangCluster::check_polygon_node` :8450
-- `find_and_insert_cluster` :8467
-- `extrusion_entities_collect_polylines` :8480
-- `print_object_remove_bridges_from_contacts` :8528
-- `print_object_remove_bridges_from_contacts_with_flow` :8556
-- `std_max3` :9808
-- `FoldCarrierColumn::default` :9855
-- `fold_foldable` :9884
-- `fold_parents` :9890
-- `fold_move_target` :9899
-- `fold_refuse_shared_carriers` :9928
-- `fold_refuse_carriers` :9964
-- `fold_evaluate_folded_radius` :9996
-- `fold_evaluate_roof_layers` :10052
-- `fold_footprints_overlap` :10126
-- `fold_contains_span` :10131
-- `FoldProbe::probe_of` :10150
-- `FoldProbe::cached_probe_of` :10177
-- `print_region_flow` :11323
-- `layer_region_bridging_flow` :11378
-- `layer_region_config` :11415
-- `LayerRegionConfig::bridging_height_avg` :11430 — C++ has it in `PrintRegion`
-- `TreeSupport::make_support_merge_plan_of_object` :11455
-- `_keep_unused` :11631
+- `TreeSupport::object_config` :2373
+- `TreeSupport::new` :2381
+- `TreeSupport::ramp_node_collision` :2558
+- `TreeSupport::ramp_collision` :2564
+- `TreeSupport::ramp_draw_collision` :2579
+- `TreeSupport::node_collision` :2593
+- `support_type_from_i32` :2807
+- `support_style_from_i32` :2816
+- `polygon_centroid` :2831
+- `expolygon_split_expoly_with_holes` :2857
+- `point_rotate` :2907
+- `TreeSupportUnitCircles::new` :2933
+- `TreeSupportUnitCircles::single` :2951
+- `TreeSupportUnitCircles::get` :2966 — C++ has it in `AnyPtr`, `AppConfig`, `Arachne/utils/PolygonsSegmentIndex`
+- `bbox_overlap` :3074
+- `TreeSupport::calc_branch_radius_layers` :3229
+- `std_clamp` :3582
+- `EdgeCache::length` :3615 — C++ has it in `ExtrusionEntity`, `ExtrusionEntityCollection`, `Line`
+- `EdgeCache::create_contour_cache` :3622
+- `EdgeCache::new` :3642
+- `EdgeCache::coords_cache` :3651
+- `EdgeCache::coords` :3682
+- `EdgeCache::coords_hole` :3686
+- `EdgeCache::circumference` :3690
+- `EdgeCache::circumference_hole` :3694
+- `EdgeCache::hole_count` :3698
+- `diff_clipped` :3704 — C++ has it in `ClipperUtils`
+- `intersection_ln` :3716 — C++ has it in `ClipperUtils`
+- `shrink_ex` :3729 — C++ has it in `ClipperUtils`
+- `safe_union` :3735 — C++ has it in `Support/SupportCommon`
+- `safe_offset_inc` :3774 — C++ has it in `Support/SupportCommon`
+- `offset_ex_expolygon` :3881
+- `TreeSupport::contact_points_set_overhang_top_z` :3900
+- `TreeSupport::contact_points_insert_point` :3923
+- `vec2d_normalized` :4359
+- `is_line_cut_by_contour` :4373
+- `TreeSupport::get_max_move_dist` :4395
+- `DrawCirclesCollision::get` :5632 — C++ has it in `AnyPtr`, `AppConfig`, `Arachne/utils/PolygonsSegmentIndex`
+- `FillLightningSupportGenerator::generate` :5656 — C++ has it in `Fill/FillPlanePath`, `Fill/FillRadialZigZag`, `GCode/WipeTower`
+- `f64_key` :5665
+- `cfg_floats` :5674
+- `TreeSupport::draw_circles_get_collision` :5692
+- `TreeSupport::draw_circles_get_node_collision` :5724
+- `TreeSupport::draw_circles_effective_base` :6682
+- `get_extents_expolygon` :6717
+- `sync_support_islands` :6722
+- `trim_layer` :6738
+- `default_fill_params` :7046
+- `multipoint_bounding_box` :7057
+- `extrusion_entities_append_paths` :7068 — C++ has it in `ExtrusionEntity`
+- `extrusion_entities_append_loops` :7074 — C++ has it in `ExtrusionEntity`
+- `extrusion_entity_first_point` :7088
+- `extrusion_entity_empty_as_collection` :7103
+- `set_overhang_degree_impl` :7287
+- `bridge_angle_on` :7307
+- `get_layer_at_bottomz` :7325 — C++ has it in `PrintObject`
+- `TreeSupport::bridge_angle_above` :7340
+- `TreeSupport::generate_support_ironing_entity` :7365
+- `TreeSupport::generate_toolpaths_layer` :7730
+- `BBoxCpp::new` :8183
+- `BBoxCpp::from_points` :8187
+- `BBoxCpp::merge` :8201 — C++ has it in `BoundingBox`, `Format/bbs_3mf`, `MeshBoolean`
+- `BBoxCpp::size` :8214 — C++ has it in `Arachne/utils/ExtrusionLine`, `BoundingBox`, `ClipperUtils`
+- `BBoxCpp::area` :8218 — C++ has it in `Arachne/utils/ExtrusionLine`, `Arrange`, `BoundingBox`
+- `BBoxCpp::overlap` :8222 — C++ has it in `BoundingBox`, `Line`
+- `BBoxCpp::contains` :8226 — C++ has it in `AdaptiveLayerMerge`, `BoundingBox`, `ExPolygon`
+- `BBoxCpp::of_expolygon` :8230
+- `BBoxCpp::of_expolygons` :8234
+- `area_of_expolygons` :8246
+- `to_expolygons_of_polygons` :8255
+- `multipoint_distance_to` :8261
+- `OverhangCluster::new` :8291
+- `OverhangCluster::is_cantilever` :8307
+- `OverhangCluster::is_sharp_tail` :8311
+- `OverhangCluster::is_type` :8314
+- `OverhangCluster::set_type` :8318 — C++ has it in `Model`, `SurfaceCollection`
+- `OverhangCluster::push_back` :8326
+- `OverhangCluster::finalize_merged_poly` :8342
+- `OverhangCluster::height` :8347 — C++ has it in `Arrange`, `Flow`, `MinAreaBoundingBox`
+- `OverhangCluster::intersects` :8352 — C++ has it in `BoundingBox`, `Frustum`, `SLA/Pad`
+- `OverhangCluster::push_back_if_intersects` :8369
+- `OverhangCluster::check_small_overhang` :8413
+- `OverhangCluster::check_polygon_node` :8464
+- `find_and_insert_cluster` :8481
+- `extrusion_entities_collect_polylines` :8494
+- `print_object_remove_bridges_from_contacts` :8542
+- `print_object_remove_bridges_from_contacts_with_flow` :8570
+- `std_max3` :9822
+- `FoldCarrierColumn::default` :9872
+- `fold_foldable` :9902
+- `fold_parents` :9908
+- `fold_move_target` :9917
+- `fold_refuse_shared_carriers` :9946
+- `fold_refuse_carriers` :9982
+- `fold_evaluate_folded_radius` :10014
+- `fold_evaluate_roof_layers` :10070
+- `fold_footprints_overlap` :10144
+- `fold_contains_span` :10149
+- `FoldProbe::probe_of` :10168
+- `FoldProbe::cached_probe_of` :10195
+- `print_region_flow` :11380
+- `layer_region_bridging_flow` :11435
+- `layer_region_config` :11472
+- `LayerRegionConfig::bridging_height_avg` :11487 — C++ has it in `PrintRegion`
+- `TreeSupport::make_support_merge_plan_of_object` :11512
+- `_keep_unused` :11776
 
 ### `Support/TreeSupport3D` (.cpp+.hpp) and `support/tree_support_3d.rs`
 
@@ -12777,7 +12775,7 @@ Tier 3. C++ functions 37, Rust functions 46. Matched 35: faithful 33, partial 2,
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
 - partial: `parse_tangent_token` :185 and `parse_tangent_token` :531 (45%, 0.54x)
-- partial: `validate_gradient_range_strict` :678 and `validate_gradient_range_strict` :989 (50%, 2.16x)
+- partial: `validate_gradient_range_strict` :678 and `validate_gradient_range_strict` :992 (50%, 2.16x)
 
 Missing in the Rust file:
 

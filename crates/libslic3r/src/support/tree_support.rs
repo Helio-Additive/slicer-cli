@@ -2329,7 +2329,8 @@ pub struct TreeSupport<'a> {
     pub m_ramp_collision_cache: RefCell<HashMap<i64, Arc<ExPolygons>>>,
     pub m_ramp_draw_collision_cache: RefCell<HashMap<i64, Arc<ExPolygons>>>,
     /// TreeSupport.hpp:617-618 (pin 7aff212) `coordf_t m_first_support_layer_z { 0. };`: the height of the top of
-    /// the pinned first support layer, 0 when none is pinned (one diameter, a raft, or nothing to pin).
+    /// the pinned first support layer, 0 when none is pinned (one diameter, a raft, or nothing to pin). Set by
+    /// pin_first_support_slab().
     pub m_first_support_layer_z: CoordF,
 }
 
@@ -3414,6 +3415,11 @@ impl<'a> TreeSupport<'a> {
             let layer0_print_z = self.m_object.get_layer(0).print_z;
             let layer0_height = self.m_object.get_layer(0).height;
             bounds.insert(MapKeyF64(layer0_print_z), layer0_height);
+            // TreeSupport.cpp:6743-6745 (pin 7aff212): the top of the fixed first layer has to fall on a support layer, for the
+            // fold on the bed to have a carrier.
+            if self.m_first_support_layer_z > EPSILON {
+                bounds.entry(MapKeyF64(self.m_first_support_layer_z)).or_insert(0.);
+            }
             let mut obj_layer_zs: Vec<f32> = Vec::with_capacity(self.m_object.layer_count());
             for l in self.m_object.layers() {
                 obj_layer_zs.push(l.print_z as f32);
@@ -3521,6 +3527,11 @@ impl<'a> TreeSupport<'a> {
             }
             if (self.top_z_distance as f64) < EPSILON && node1_height < EPSILON {
                 continue; // top_z_distance==0, this is soluable interface
+            }
+            // TreeSupport.cpp:6836-6837 (pin 7aff212): the fixed first layer is thick on purpose: its nodes are not renumbered
+            // as a top gap, the fold on the bed takes them.
+            if self.m_first_support_layer_z > 0. && layer_heights[layer_nr].print_z <= self.m_first_support_layer_z + EPSILON {
+                continue;
             }
             let mut accum_height: CoordF = 0.0;
             let mut num_layers: i32 = 0;
@@ -7768,6 +7779,8 @@ impl<'a> TreeSupport<'a> {
         let bed_height: CoordF = if interface_only_bed { interface_slab_height } else { base_height };
         let bed_nozzle: f64 = if interface_only_bed { planned_interface_nozzle_diameter } else { planned_nozzle_diameter };
         let base_starts_on_bed = self.m_raft_layers == 0 && ts_print_z - bed_height <= EPSILON;
+        // TreeSupport.cpp:3449-3450 (pin 7aff212)
+        let fixed_first_support_layer = self.m_first_support_layer_z > EPSILON && (ts_print_z - self.m_first_support_layer_z).abs() <= EPSILON;
         let support_flow: Flow = if planned_nozzle_diameter > EPSILON {
             self.m_support_params.support_material_flow_for_nozzle(planned_nozzle_diameter, base_height as f32)?
         } else {
@@ -7834,7 +7847,8 @@ impl<'a> TreeSupport<'a> {
                 // interface
                 // BBS multi-diameter: the bed band is emitted on its top layer once folded, so the
                 // brim belongs to whichever layer's material actually reaches the bed.
-                if base_starts_on_bed {
+                // The interface of the fixed first layer prints with its own pattern: a brim would extrude it twice.
+                if base_starts_on_bed && !fixed_first_support_layer {
                     // This brim belongs to the tree support, so its flow must follow support_filament.
                     // Print::brim_flow() is derived from a model wall filament and may use a different
                     // nozzle diameter in multi-diameter mode.
@@ -9847,6 +9861,9 @@ pub struct FoldCarrierColumn {
     partial_heads: Vec<usize>,
     lower_carrier: Option<FoldCarrierKey>,
     folds: bool,
+    /// TreeSupport.cpp:2070-2071 (pin 7aff212) `bool forced { false };`: the carrier of the fixed first slab: [0, H] is always
+    /// made one layer, without the refusals below.
+    forced: bool,
 }
 
 type FoldCarrierKey = (usize, usize);
@@ -9874,6 +9891,7 @@ impl Default for FoldCarrierColumn {
             partial_heads: Vec::new(),
             lower_carrier: None,
             folds: false,
+            forced: false,
         }
     }
 }
@@ -9939,7 +9957,7 @@ pub fn fold_refuse_shared_carriers(
             let tops = &column_top[slab_idx];
             let carrier_layers: Vec<usize> = carriers[slab_idx].keys().copied().collect();
             for carrier_layer in carrier_layers {
-                if !carriers[slab_idx][&carrier_layer].folds {
+                if !carriers[slab_idx][&carrier_layer].folds || carriers[slab_idx][&carrier_layer].forced {
                     continue;
                 }
                 let shared = contact_nodes[carrier_layer].iter().any(|&node| {
@@ -10291,7 +10309,42 @@ impl<'a> TreeSupport<'a> {
             // outside the slab - or one that does not move - is absent from the map and ends the column there.
             // When differently aligned columns merge, start a new carrier at the merge layer. This leaves their
             // partial heads on the fine grid without carrying that refusal into the common trunk below.
-            for &layer in layers.iter().rev() {
+            // TreeSupport.cpp:2128-2151 (pin 7aff212). m_first_support_layer_z is 0 with the gate off.
+            let forced_slab = slab_idx == 0 && self.m_first_support_layer_z > EPSILON && m_raft_layers == 0;
+            if forced_slab {
+                // The fixed first slab: the columns that reach the bed through the body are merged onto the top of the slab as
+                // a whole. An interface that does not fold with the slab stays on the fine layers together with the column
+                // below it; gap nodes take no part in the decision.
+                let mut under_fine: HashSet<NodeId> = HashSet::new();
+                let mut reaches: HashSet<NodeId> = HashSet::new();
+                for &layer in layers.iter().rev() {
+                    for &node in &self.contact_nodes[layer] {
+                        if nodes[node].distance_to_top < 0 {
+                            continue;
+                        }
+                        let fine = !fold_foldable(&nodes[node], fold_interface) || fold_parents(&nodes[node]).iter().any(|parent| under_fine.contains(parent));
+                        if fine {
+                            under_fine.insert(node);
+                        }
+                    }
+                }
+                let back: usize = layers[layers.len() - 1];
+                for &layer_nr in layers {
+                    for &node in &self.contact_nodes[layer_nr] {
+                        if fold_foldable(&nodes[node], fold_interface)
+                            && !under_fine.contains(&node)
+                            && (layer_nr == layers[0] || nodes[node].child.is_some_and(|child| reaches.contains(&child)))
+                        {
+                            reaches.insert(node);
+                            column_top[slab_idx].insert(node, back);
+                        }
+                    }
+                }
+                if !column_top[slab_idx].is_empty() {
+                    carriers[slab_idx].entry(back).or_default();
+                }
+            }
+            for &layer in layers.iter().rev().filter(|_| !forced_slab) {
                 for &node in &self.contact_nodes[layer] {
                     if !fold_foldable(&nodes[node], fold_interface) {
                         continue;
@@ -10348,6 +10401,7 @@ impl<'a> TreeSupport<'a> {
             for carrier_layer in carrier_layers {
                 let carrier = carriers[slab_idx].get_mut(&carrier_layer).unwrap();
                 carrier.slab_idx = slab_idx;
+                carrier.forced = forced_slab;
                 carrier.top_layer = carrier_layer;
                 carrier.obj_layer = layer_heights[carrier_layer].obj_layer_nr;
                 carrier.bottom_obj_layer = slab_bottom_obj_layer;
@@ -10809,6 +10863,9 @@ impl<'a> TreeSupport<'a> {
                     }
                 }
             }
+            // TreeSupport.cpp:2788-2790 (pin 7aff212): the fixed first slab is always merged; what overlaps is left to the
+            // trimming of the final areas.
+            newly_misaligned.retain(|key| !carriers[key.0][&key.1].forced);
             if newly_misaligned.is_empty() {
                 moves_to = tentative_moves;
                 final_counters = future_counters;
@@ -11540,6 +11597,85 @@ impl<'a> TreeSupport<'a> {
         make_support_merge_plan(&object)
     }
 
+    /// TreeSupport.cpp:6666-6725 (pin 7aff212) `void TreeSupport::pin_first_support_slab()`
+    ///
+    /// Several nozzle diameters: without a support filament the bed slab of the model is taken as it is, when there is one;
+    /// else the set first layer height is scaled to the nozzle (0.2 of a 0.4 preset is 0.3 of a 0.6 nozzle) and made the slab
+    /// from layer 0 on, so that the fold on the bed makes [0, H] one layer.
+    pub fn pin_first_support_slab(&mut self) {
+        use crate::adaptive_layer_merge::adaptive_layer_height_range;
+        use crate::support_merge_plan::{Candidate, Slab};
+        self.m_first_support_layer_z = 0.;
+        let support_filament = cfg_int(self.object_config(), "support_filament");
+        let interface_filament = cfg_int(self.object_config(), "support_interface_filament");
+        let object_layer_height: CoordF = cfg_float(self.object_config(), "layer_height");
+        let print = self.m_print;
+        let print_config = print.config();
+        let plan = &mut self.m_support_merge_plan;
+        if !plan.enabled || self.m_raft_layers > 0 || plan.layer_print_z.len() < 2 {
+            return;
+        }
+        let model_bed_slab = !plan.slabs.is_empty() && plan.slabs[0].bottom_idx == 0;
+        if support_filament <= 0 && model_bed_slab {
+            self.m_first_support_layer_z = plan.slabs[0].top_z;
+            return;
+        }
+
+        // The support filament when it is set, else the coarsest nozzle of the first layer of the model.
+        let mut bed = Candidate::default();
+        for candidate in &plan.candidates_per_layer[0] {
+            if !bed.valid() || candidate.nozzle_diameter > bed.nozzle_diameter {
+                bed = candidate.clone();
+            }
+        }
+        let preset_nozzle: f64 = crate::print_config::config_def::primary_nozzle_diameter(print.full_print_config());
+        if !bed.valid() || preset_nozzle <= EPSILON {
+            return;
+        }
+        let initial_layer_print_height: CoordF = cfg_float(print_config, "initial_layer_print_height");
+        let initial: CoordF = if initial_layer_print_height > 0. { initial_layer_print_height } else { object_layer_height };
+
+        // Up to an object layer, so as not to go below the set first layer, and down again above the greatest height of the
+        // nozzle. One object layer alone needs no fixing.
+        let range = adaptive_layer_height_range(bed.nozzle_diameter);
+        let zs: &[f64] = &plan.layer_print_z;
+        let wanted: f64 = initial * bed.nozzle_diameter / preset_nozzle - EPSILON;
+        let mut top: usize = zs.partition_point(|&z| z < wanted).min(zs.len() - 1);
+        while top > 0 && zs[top] > range.max_height + EPSILON {
+            top -= 1;
+        }
+        if top == 0 || !range.contains(zs[top]) {
+            return;
+        }
+
+        let slab = Slab {
+            bottom_idx: 0,
+            top_idx: top,
+            top_z: zs[top],
+            height: zs[top],
+            filament_id: bed.filament_id,
+            nozzle_diameter: bed.nozzle_diameter,
+            bottom_anchor: true,
+        };
+        // The slabs that overlap the first one give way; what is left of a cut one stays on the fine layers.
+        let kept = plan.slabs.iter().position(|other| other.bottom_idx > top).unwrap_or(plan.slabs.len());
+        plan.slabs.drain(..kept);
+        plan.slabs.insert(0, slab);
+        plan.slab_index_per_layer.fill(-1);
+        for slab_idx in 0..plan.slabs.len() {
+            for idx in plan.slabs[slab_idx].bottom_idx..=plan.slabs[slab_idx].top_idx {
+                plan.slab_index_per_layer[idx] = slab_idx as i32;
+            }
+        }
+        // The nozzle of the first slab changed: whether a set interface filament folds with the slabs is decided again.
+        if interface_filament > 0 {
+            let interface_nozzle: f64 = crate::print::faithful::nozzle_diameter_for_filament(print_config, interface_filament as u32) as f64;
+            plan.interface_fold_enabled =
+                interface_nozzle > EPSILON && plan.slabs.iter().all(|other| (other.nozzle_diameter - interface_nozzle).abs() <= EPSILON);
+        }
+        self.m_first_support_layer_z = slab.top_z;
+    }
+
     /// TreeSupport.cpp:3534-3700 `void TreeSupport::generate()`
     ///
     /// `fill_factory` makes the fillers of generate_toolpaths(); `tree_support_3d` is
@@ -11570,6 +11706,13 @@ impl<'a> TreeSupport<'a> {
         self.create_tree_support_layers();
         //m_ts_data = m_object->alloc_tree_support_preview_cache();
         self.m_ts_data.is_slim = self.is_slim;
+        // TreeSupport.cpp:3804-3808 (pin 7aff212): the plan is made before the support layers are planned, so that the pinned
+        // bed slab and the growth of the nodes both follow what will be emitted.
+        let plan_before_contacts = crate::pin_7aff212!("TREE_SUPPORT");
+        if plan_before_contacts {
+            self.m_support_merge_plan = self.make_support_merge_plan_of_object();
+            self.pin_first_support_slab();
+        }
 
         self.generate_contact_points();
         profiler().stage_finish(TreeSupportStage::StageGenerateContactNodes);
@@ -11579,7 +11722,9 @@ impl<'a> TreeSupport<'a> {
         // The tree geometry is generated on the fine support-node grid, while a coarse support nozzle prints
         // several of those nodes as one fixed-grid slab. Cache the plan before dropping nodes so per-node growth
         // can be normalized to the slab that will eventually be emitted.
-        self.m_support_merge_plan = self.make_support_merge_plan_of_object();
+        if !plan_before_contacts {
+            self.m_support_merge_plan = self.make_support_merge_plan_of_object();
+        }
 
         //Drop nodes to lower layers.
         profiler().stage_start(TreeSupportStage::StageDropDownNodes);
