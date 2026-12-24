@@ -83,10 +83,10 @@ check "later layers change only the zones that differ" "$(zones zones M104 | gre
 check "the screw and the feeder get their volume" "$(grep -E '^SET_EXTRUDER_ROTATION' zones.gcode | sort -u | tr '\n' ' ')" \
     "SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=extruder DISTANCE=456 SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=feeder DISTANCE=6000 "
 # Two filaments on one screw: the motor stays the same, the volume is each filament's.
-slice screws "${PELLET[@]}" box.stl --filament-preset "Generic PLA @Ginger" --load-filament-ids 1,2 --arrange 1 --enable-prime-tower=0 \
-    --use-extruder-rotation-volume=1 --extruder-rotation-volume=456,789
+set +e; "$BIN" box.stl box.stl "${PELLET[@]}" --filament-preset "Generic PLA @Ginger" --load-filament-ids 1,2 --arrange 1 --enable-prime-tower=0 \
+    --use-extruder-rotation-volume=1 --extruder-rotation-volume=456,789 --slice 1 --outputdir screws_out > screws.log 2>&1; RC=$?; set -e
 check "two filaments on one screw slice" "$RC" 0
-check "two filaments on one screw name the same motor" "$(grep -E '^SET_EXTRUDER_ROTATION' screws.gcode | sort -u | tr '\n' ' ')" \
+check "two filaments on one screw name the same motor" "$(grep -E '^SET_EXTRUDER_ROTATION' screws_out/plate_1.gcode | sort -u | tr '\n' ' ')" \
     "SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=extruder DISTANCE=456 SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=extruder DISTANCE=789 "
 # Single path: a plate with two holes, printed with fewer stops, and with fewer still when ribs join its walls.
 python3 - holes.stl <<'PY'
