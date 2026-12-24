@@ -371,7 +371,15 @@ fn filament_group_matches_the_pin() {
                 let r = t.i() as i32;
                 let lf = t.i() as i32;
                 let cap = t.i() as i32;
-                o.u(fnv_hash_nozzle(&d, vt, r, lf, cap));
+                if pin_vectors::pin_7aff212() {
+                    let prefer = t.b();
+                    let master = t.b();
+                    let n = t.i();
+                    let times: Vec<f64> = (0..n).map(|_| t.d()).collect();
+                    o.u(fnv_hash_nozzle_pin_7aff212(&d, vt, r, lf, cap, prefer, master, &times));
+                } else {
+                    o.u(fnv_hash_nozzle(&d, vt, r, lf, cap));
+                }
             }
             "evs" => {
                 let f = t.d();
@@ -413,6 +421,46 @@ fn filament_group_matches_the_pin() {
                 let k = t.i() as i32;
                 let n = t.i() as i32;
                 o.i(estimate_dedup_enum_count(k, n, &ctx));
+            }
+            "dnh" => {
+                let hashes = build_nozzle_dedup_hashes(&ctx);
+                o.i(hashes.len() as i64);
+                for h in hashes {
+                    o.u(h);
+                }
+            }
+            "bec" | "cde" => {
+                let mut full_ids = Vec::new();
+                let actx = ctx.available_only(&mut full_ids);
+                let mut fg = FilamentGroup::new(&actx);
+                let lim = extract_hash(&actx, &used);
+                let ul = fg.rebuild_nozzle_unprintables(&used, &lim, &actx.group_info.filament_volume_map);
+                let candidates = build_enum_candidates(actx.nozzle_info.nozzle_list.len() as i32, &used, &ul);
+                let assignment_num = count_enum_assignments(&candidates);
+                if op == "bec" {
+                    o.i(candidates.len() as i64);
+                    for c in &candidates {
+                        o.list(c);
+                    }
+                    o.i(assignment_num.unwrap_or(-1));
+                } else {
+                    let max_group_num = t.i();
+                    let assignment_num = assignment_num.expect("cde follows a bec with a count");
+                    match collect_dedup_enum_groups(&candidates, &build_nozzle_dedup_hashes(&actx), assignment_num, max_group_num) {
+                        None => o.i(-1),
+                        Some(groups) => {
+                            o.i(groups.len() as i64);
+                            let mut h: u64 = 14695981039346656037;
+                            for &label in groups.iter().flatten() {
+                                h = (h ^ label as u64).wrapping_mul(1099511628211);
+                            }
+                            for g in groups.iter().take(8) {
+                                o.list(g);
+                            }
+                            o.u(h);
+                        }
+                    }
+                }
             }
             "ocb" => {
                 let fg = FilamentGroup::new(&ctx);

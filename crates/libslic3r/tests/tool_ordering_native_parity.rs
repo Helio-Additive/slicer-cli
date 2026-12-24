@@ -1102,6 +1102,11 @@ fn dump_sorted(o: &mut Out, print: &GroupPrint, to: &ToolOrdering, orig: &ToolOr
     }
 }
 
+/// names_no_filament() of gen.cpp: a layer left with the filament -1, which the C++ sort reads settings out of bounds for.
+fn names_no_filament(to: &ToolOrdering) -> bool {
+    pin_vectors::pin_7aff212() && to.layer_tools().iter().any(|lt| lt.extruders.contains(&u32::MAX))
+}
+
 /// Runs one line; `Some((got, want))` when they differ.
 fn run_line(line: &str) -> Option<(String, String)> {
     let (inp, want) = line.split_once(" => ").expect("=>");
@@ -1647,28 +1652,38 @@ fn run_line(line: &str) -> Option<(String, String)> {
             let prime = t.b();
             {
                 let (mut to, _) = ToolOrdering::from_print(&print, ToolOrderingConfigPtr(Arc::new(cfg.clone())), first, prime);
-                match SortAndBuildData::<&dyn ToolOrderingPrintObjects>::sort_and_build_data(&mut to, &print, first, prime) {
-                    Ok(()) => {
-                        o.s("ok");
-                        dump_sorted(&mut o, &print, &to, &cfg);
-                    }
-                    Err(e) => {
-                        o.s("ERR");
-                        o.text(&e.to_string());
+                if names_no_filament(&to) {
+                    o.s("none");
+                    dump_build(&mut o, &to);
+                } else {
+                    match SortAndBuildData::<&dyn ToolOrderingPrintObjects>::sort_and_build_data(&mut to, &print, first, prime) {
+                        Ok(()) => {
+                            o.s("ok");
+                            dump_sorted(&mut o, &print, &to, &cfg);
+                        }
+                        Err(e) => {
+                            o.s("ERR");
+                            o.text(&e.to_string());
+                        }
                     }
                 }
             }
             {
                 let object = &print2.objects[0];
                 let (mut to, _) = ToolOrdering::from_object(object, &print2, first, prime);
-                match SortAndBuildData::<(&ToolOrderingObject, &dyn ToolOrderingPrintObjects)>::sort_and_build_data(&mut to, (object, &print2), first, prime) {
-                    Ok(()) => {
-                        o.s("ok");
-                        dump_sorted(&mut o, &print2, &to, &cfg);
-                    }
-                    Err(e) => {
-                        o.s("ERR");
-                        o.text(&e.to_string());
+                if names_no_filament(&to) {
+                    o.s("none");
+                    dump_build(&mut o, &to);
+                } else {
+                    match SortAndBuildData::<(&ToolOrderingObject, &dyn ToolOrderingPrintObjects)>::sort_and_build_data(&mut to, (object, &print2), first, prime) {
+                        Ok(()) => {
+                            o.s("ok");
+                            dump_sorted(&mut o, &print2, &to, &cfg);
+                        }
+                        Err(e) => {
+                            o.s("ERR");
+                            o.text(&e.to_string());
+                        }
                     }
                 }
             }

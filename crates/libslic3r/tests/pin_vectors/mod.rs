@@ -41,10 +41,31 @@ pub fn pin_vectors(file: &str) -> PathBuf {
     }
 }
 
-/// The text of [`pin_vectors`], unpacked when the file is a `.gz`.
+/// The text of [`pin_vectors`], unpacked when the file is a `.gz`. Where few lines of a big file differ, the file of
+/// `56a57d0` is `<stem>_pin_56a57d0.lines.gz` instead of a second copy: `<line number from 1> <the line>` for each line that
+/// takes the place of the one in `<file>`.
 pub fn read_pin_vectors(file: &str) -> String {
     let path = pin_vectors(file);
-    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let text = read_text(&path);
+    if pin_7aff212() {
+        return text;
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).expect("a file name");
+    let lines_path = path.with_file_name(format!("{}_pin_56a57d0.lines.gz", name.split_once('.').expect("an extension").0));
+    if !lines_path.exists() {
+        return text;
+    }
+    let old_lines = read_text(&lines_path);
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    for old in old_lines.lines() {
+        let (number, line) = old.split_once(' ').expect("a line number");
+        lines[number.parse::<usize>().expect("a line number") - 1] = line;
+    }
+    lines.join("\n")
+}
+
+fn read_text(path: &Path) -> String {
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     if path.extension().is_some_and(|e| e == "gz") {
         let mut text = String::new();
         flate2::read::GzDecoder::new(&bytes[..]).read_to_string(&mut text).expect("gzip");
