@@ -559,7 +559,7 @@ impl Print<'_> {
                 //Orca: offset the wipe tower to the plate origin
                 let x = x + (config.float_at("wipe_tower_x", plate_index) + origin.x);
                 let y = y + (config.float_at("wipe_tower_y", plate_index) + origin.y);
-                Point::new(scale_(x).round_ties_even() as i64, scale_(y).round_ties_even() as i64)
+                Point::new(scale_(x).round() as i64, scale_(y).round() as i64)
             })
             .collect()
     }

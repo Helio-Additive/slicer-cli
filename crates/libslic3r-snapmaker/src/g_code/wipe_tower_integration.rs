@@ -997,12 +997,12 @@ impl<'a> GCode<'a> {
         Ok(())
     }
 
-    /// GCode.cpp:503-506
+    /// GCode.cpp:500-503; `Point(double, double)` rounds halves away from zero (Point.hpp:186).
     fn wipe_tower_point_to_object_point(&self, wipe_tower_pt: Vec2f) -> Point {
         let origin = self.origin();
         Point::new(
-            scale_(wipe_tower_pt.x as f64 - origin.x).round_ties_even() as i64,
-            scale_(wipe_tower_pt.y as f64 - origin.y).round_ties_even() as i64,
+            scale_(wipe_tower_pt.x as f64 - origin.x).round() as i64,
+            scale_(wipe_tower_pt.y as f64 - origin.y).round() as i64,
         )
     }
 
