@@ -174,7 +174,7 @@ their function names come from, when there is one.
 |-|-|-|-|
 | `algorithm/line_segmentation/mod.rs` | module | 0 |  |
 | `algorithm/mod.rs` | module | 0 |  |
-| `app_slice.rs` | no C++ file of this name | 231 |  |
+| `app_slice.rs` | no C++ file of this name | 232 |  |
 | `app_slice/cli_model_load.rs` | no C++ file of this name | 2 |  |
 | `app_slice/cli_plate_arrange.rs` | no C++ file of this name | 5 |  |
 | `app_slice/cli_plate_scope.rs` | no C++ file of this name | 2 |  |
@@ -183,8 +183,8 @@ their function names come from, when there is one.
 | `app_slice/plate_checks.rs` | no C++ file of this name | 6 |  |
 | `app_slice/plate_filament_map.rs` | no C++ file of this name | 7 |  |
 | `app_slice/plate_report.rs` | no C++ file of this name | 5 |  |
-| `app_slice/project.rs` | no C++ file of this name | 32 |  |
-| `app_slice/project_presets.rs` | no C++ file of this name | 20 |  |
+| `app_slice/project.rs` | no C++ file of this name | 37 |  |
+| `app_slice/project_presets.rs` | no C++ file of this name | 22 |  |
 | `app_slice/project_slice.rs` | no C++ file of this name | 34 |  |
 | `app_slice/settings_file.rs` | no C++ file of this name | 6 |  |
 | `arachne/beading_strategy/mod.rs` | module | 0 |  |
