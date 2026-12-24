@@ -474,6 +474,9 @@ fn timing_option_takes_value(name: &str) -> bool {
         | "calib-start" | "calib-end" | "calib-step" | "calib-extruder-id" | "layout"
         | "printer-preset" | "process-preset" | "filament-preset" | "printer" | "engine-info"
         | "simplify" | "simplify-ratio" | "simplify-triangles" | "simplify-objects")
+        // PrintConfig.cpp 11698 and 11745 of 7aff212, and `--user-presets` of legacy_flags() (cli_command_line.cpp 107)
+        || (libslic3r::faithful_gate("PIN_7AFF212_CLI")
+            && matches!(name, "import-positions" | "old-to-new-filament-map" | "user-presets"))
 }
 
 #[cfg(test)]

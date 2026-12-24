@@ -457,6 +457,7 @@ mtcpp 0
 multi-nozzle-diameter-mode 1
 no-check 1
 no-normalize-legacy-gcode 1
+no-plate-pictures 1
 no-slow-down-for-cooling-on-outwalls 1
 normative-check 1
 nozzle 0
@@ -773,6 +774,7 @@ uptodate-filaments 0
 uptodate-settings 0
 use-firmware-retraction 1
 use-relative-e-distances 1
+user-presets 0
 v 1
 verbose 1
 vertical-shell-speed 0
