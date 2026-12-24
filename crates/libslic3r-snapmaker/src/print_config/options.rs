@@ -1,4 +1,4 @@
-//! Snapmaker Orca's options where they are not Bambu Studio's: 250 of Bambu Studio's 733 are
+//! Snapmaker Orca's options where they are not Bambu Studio's: 258 of Bambu Studio's 741 are
 //! gone, 408 changed, 216 added. Written by scripts/parity/engine_options.py from the table the
 //! C++ engine builds (tests/data/print_config_def.txt.gz); do not edit. Line numbers are those of the
 //! engine's PrintConfig.cpp at the pin.
@@ -13,7 +13,7 @@ fn strings(v: &[&str]) -> Vec<String> {
 }
 
 /// Bambu Studio's options Snapmaker Orca does not have.
-pub const GONE: [&str; 250] = [
+pub const GONE: [&str; 258] = [
     "additional_fan_full_speed_layer", "ams_filament_load_time_ams", "ams_filament_load_time_ams_lite",
     "ams_filament_load_time_n3f_s", "ams_filament_unload_time_ams", "ams_filament_unload_time_ams_lite",
     "ams_filament_unload_time_n3f_s", "ams_nozzle_idx", "apply_scarf_seam_on_circles",
@@ -23,8 +23,9 @@ pub const GONE: [&str; 250] = [
     "conformal_hub_radius", "conformal_infill", "conformal_link_flip_layers", "conformal_link_keep_layers",
     "conformal_pole", "conformal_ray_count", "conformal_stagger", "cooling_filter_enabled",
     "cooling_perimeter_transition_distance", "cooling_slowdown_logic", "counter_coef_1", "counter_coef_2",
-    "counter_coef_3", "counter_limit_max", "counter_limit_min", "default_ams_type", "default_nozzle_volume_type",
-    "default_wipe_tower_pos", "detect_floating_vertical_shell", "diameter_limit", "embedding_wall_into_infill",
+    "counter_coef_3", "counter_limit_max", "counter_limit_min", "cross_part_color_penetration", "default_ams_type",
+    "default_nozzle_volume_type", "default_wipe_tower_pos", "detect_floating_vertical_shell", "diameter_limit",
+    "effect_plate_temp", "effect_plate_temp_initial_layer", "embedding_wall_into_infill",
     "enable_circle_compensation", "enable_filament_dynamic_map", "enable_height_slowdown",
     "enable_mixed_color_sublayer", "enable_order_independent_overlap_carving", "enable_pre_heating",
     "enable_support_ironing", "enable_wrapping_detection", "extruder_ams_count", "extruder_clearance_dist_to_rod",
@@ -37,17 +38,17 @@ pub const GONE: [&str; 250] = [
     "filament_dev_ams_drying_heat_distortion_temperature", "filament_dev_ams_drying_temperature",
     "filament_dev_ams_drying_time", "filament_dev_chamber_drying_bed_temperature",
     "filament_dev_chamber_drying_time", "filament_dev_drying_cooling_temperature",
-    "filament_dev_drying_softening_temperature", "filament_diameter_map", "filament_enable_overhang_speed",
-    "filament_extruder_compatibility", "filament_extruder_variant", "filament_flush_temp",
-    "filament_flush_temp_fast", "filament_flush_volumetric_speed", "filament_idle_travel_cooling_enabled",
-    "filament_is_mixed", "filament_map", "filament_map_2", "filament_map_mode", "filament_metal_stickiness",
-    "filament_mixed_components", "filament_mixed_gradient", "filament_mixed_gradient_curve",
-    "filament_mixed_gradient_per_part", "filament_mixed_gradient_range", "filament_mixed_sublayer_ratios",
-    "filament_multi_colour", "filament_nozzle_map", "filament_overhang_1_4_speed", "filament_overhang_2_4_speed",
-    "filament_overhang_3_4_speed", "filament_overhang_4_4_speed", "filament_overhang_totally_speed",
-    "filament_pre_cooling_temperature", "filament_pre_cooling_temperature_nc", "filament_pre_heating_enabled",
-    "filament_preheat_temperature_delta", "filament_prime_tower_speed_factor_curve", "filament_prime_volume",
-    "filament_prime_volume_nc", "filament_printable", "filament_ramming_travel_time",
+    "filament_dev_drying_softening_temperature", "filament_dev_value_count", "filament_diameter_map",
+    "filament_enable_overhang_speed", "filament_extruder_compatibility", "filament_extruder_variant",
+    "filament_flush_temp", "filament_flush_temp_fast", "filament_flush_volumetric_speed",
+    "filament_idle_travel_cooling_enabled", "filament_is_mixed", "filament_map", "filament_map_2",
+    "filament_map_mode", "filament_metal_stickiness", "filament_mixed_components", "filament_mixed_gradient",
+    "filament_mixed_gradient_curve", "filament_mixed_gradient_per_part", "filament_mixed_gradient_range",
+    "filament_mixed_sublayer_ratios", "filament_multi_colour", "filament_nozzle_map", "filament_overhang_1_4_speed",
+    "filament_overhang_2_4_speed", "filament_overhang_3_4_speed", "filament_overhang_4_4_speed",
+    "filament_overhang_totally_speed", "filament_pre_cooling_temperature", "filament_pre_cooling_temperature_nc",
+    "filament_pre_heating_enabled", "filament_preheat_temperature_delta", "filament_prime_tower_speed_factor_curve",
+    "filament_prime_volume", "filament_prime_volume_nc", "filament_printable", "filament_ramming_travel_time",
     "filament_ramming_travel_time_nc", "filament_ramming_volumetric_speed", "filament_ramming_volumetric_speed_nc",
     "filament_retract_length_nc", "filament_scarf_gap", "filament_scarf_height", "filament_scarf_length",
     "filament_scarf_seam_type", "filament_self_index", "filament_tower_interface_purge_volume",
@@ -76,13 +77,14 @@ pub const GONE: [&str; 250] = [
     "prime_tower_tail_slowdown_volume", "prime_tower_tail_speed_factor", "prime_tower_wipe_distance",
     "prime_tower_wipe_speed", "prime_volume_mode", "print_extruder_id", "print_extruder_variant",
     "print_in_clockwise", "printer_extruder_id", "printer_extruder_variant", "printer_nozzle_diameter_mode",
-    "process_notes", "reduce_infill_retraction_mode", "retraction_distances_when_ec", "role_base_wipe_speed",
-    "seam_placement_away_from_overhangs", "seam_slope_gap", "skirt_per_object", "slowdown_end_acc",
-    "slowdown_end_height", "slowdown_end_speed", "slowdown_start_acc", "slowdown_start_height",
-    "slowdown_start_speed", "smooth_coefficient", "smooth_speed_discontinuity_area", "sparse_infill_anchor",
-    "sparse_infill_anchor_max", "sparse_infill_lattice_angle_1", "sparse_infill_lattice_angle_2",
-    "sub_top_surface_pattern", "support_cooling_filter", "support_fast_purge_mode", "support_ironing_direction",
-    "support_ironing_inset", "support_ironing_speed", "support_object_skip_flush",
+    "process_notes", "process_nozzle_diameter_mode", "project_support_bottom_z_distance",
+    "project_support_top_z_distance", "reduce_infill_retraction_mode", "retraction_distances_when_ec",
+    "role_base_wipe_speed", "seam_embedded_headroom", "seam_placement_away_from_overhangs", "seam_slope_gap",
+    "skirt_per_object", "slowdown_end_acc", "slowdown_end_height", "slowdown_end_speed", "slowdown_start_acc",
+    "slowdown_start_height", "slowdown_start_speed", "smooth_coefficient", "smooth_speed_discontinuity_area",
+    "sparse_infill_anchor", "sparse_infill_anchor_max", "sparse_infill_lattice_angle_1",
+    "sparse_infill_lattice_angle_2", "sub_top_surface_pattern", "support_cooling_filter", "support_fast_purge_mode",
+    "support_ironing_direction", "support_ironing_inset", "support_ironing_speed", "support_object_skip_flush",
     "sync_auxiliary_fan_to_second_fan", "thumbnail_size", "top_area_threshold", "top_one_wall_type",
     "top_z_overrides_xy_distance", "travel_short_distance_acceleration", "vertical_shell_speed",
     "volumetric_speed_coefficients", "wrapping_detection_gcode", "wrapping_detection_layers",
@@ -840,6 +842,7 @@ pub fn changed(this: &mut PrintConfigDef) {
     def.nullable = false;
     def.tooltip = "Nozzle temperature for printing initial layer when using this filament.".to_string();
     def.sidetext = "℃".to_string();
+    def.min = 0.0;
     def.max = 1500.0;
     def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
     // PrintConfig.cpp:2930
@@ -1570,15 +1573,18 @@ pub fn changed(this: &mut PrintConfigDef) {
     def.nullable = false;
     def.tooltip = "Nozzle temperature for layers after the initial one.".to_string();
     def.sidetext = "℃".to_string();
+    def.min = 0.0;
     def.max = 1500.0;
     def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
     // PrintConfig.cpp:5976
     def = this.options.get_mut("nozzle_temperature_range_low").expect("nozzle_temperature_range_low");
     def.sidetext = "℃".to_string();
+    def.readonly = false;
     def.max = 1500.0;
     // PrintConfig.cpp:5984
     def = this.options.get_mut("nozzle_temperature_range_high").expect("nozzle_temperature_range_high");
     def.sidetext = "℃".to_string();
+    def.readonly = false;
     def.max = 1500.0;
     // PrintConfig.cpp:5997
     def = this.options.get_mut("detect_thin_wall").expect("detect_thin_wall");
@@ -1655,6 +1661,7 @@ pub fn changed(this: &mut PrintConfigDef) {
     def.label = "Wipe tower rotation angle".to_string();
     def.tooltip = "Wipe tower rotation angle with respect to X axis.".to_string();
     def.sidetext = "°".to_string();
+    def.cli = "".to_string();
     def.mode = ConfigOptionMode::ComAdvanced;
     // PrintConfig.cpp:6221
     def = this.options.get_mut("prime_tower_brim_width").expect("prime_tower_brim_width");
