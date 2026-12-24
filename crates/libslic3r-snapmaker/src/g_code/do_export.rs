@@ -1142,7 +1142,16 @@ impl<'a> GCode<'a> {
         // Orca: support max MAXIMUM_EXTRUDER_NUMBER extruders/filaments
         let mut is_extruder_used = vec![0_u8; MAXIMUM_EXTRUDER_NUMBER.max(config.floats("filament_diameter").len())];
         for &extruder in tool_ordering.all_extruders() {
-            is_extruder_used[extruder as usize] = 1;
+            // A layer keeps the order of its filaments when one of its mixed filaments has a pattern for each wall. The support
+            // that takes any filament (0) is only taken out at the start of the list, so it stays where the support comes after
+            // the walls (ToolOrdering.cpp `reorder_extruders`), and 0 - 1 is no filament. The C++ writes 4 GB past this table,
+            // or crashes before, where it reads the purge volumes for the number.
+            let Some(used) = is_extruder_used.get_mut(extruder as usize) else {
+                return Err("A layer has a mixed filament with a pattern for each wall and a support that prints with any filament, and no filament \
+                            is left for the support. Set support_filament and support_interface_filament to the number of a filament."
+                    .into());
+            };
+            *used = 1;
         }
         self.set_placeholder("is_extruder_used", bools(&is_extruder_used));
 
