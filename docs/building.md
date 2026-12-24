@@ -54,7 +54,7 @@ platform allows it:
 | Dependency | Bambu Studio engine | OrcaSlicer engine | Snapmaker Orca engine |
 |-|-|-|-|
 | CGAL | 5.4, commit `c58ac97e`, with Bambu's `0001-clang19.patch` | 6.2.1 on Linux and in macOS CI (the archive OrcaSlicer 2.5.4 pins); Homebrew's CGAL on a local macOS build (6.2 or newer); 6.2.1 from the overlay port `ci/vcpkg-overlays-orca/cgal` on Windows | as Bambu Studio |
-| OpenCASCADE | 7.6.0 static on Linux; vcpkg 7.9.3 on Windows | 8.0.1 static on Linux, macOS and Windows, with OrcaSlicer's `0001-BRepMesh-seam-pcurve-selection.patch` (Windows: the overlay port `ci/vcpkg-overlays-orca/opencascade` with the triplet in `ci/vcpkg-triplets-orca`) | as Bambu Studio |
+| OpenCASCADE | 7.6.0 static on Linux; Homebrew's 7.9.3 bottle on macOS; vcpkg 7.9.3 on Windows | 8.0.1 static on Linux, macOS and Windows, with OrcaSlicer's `0001-BRepMesh-seam-pcurve-selection.patch` (Windows: the overlay port `ci/vcpkg-overlays-orca/opencascade` with the triplet in `ci/vcpkg-triplets-orca`) | as Bambu Studio |
 | libnoise | bambulab/libnoise `7e7c98c0` | SoftFever/Orca-deps-libnoise `f25d5331` | as OrcaSlicer |
 | Boost | 1.84.0 static on Linux, with Bambu's process patch | the same | the same |
 | Assimp | required (model import) | not used | not used |
@@ -106,6 +106,12 @@ For `ENGINE=orca` the script also builds OpenCASCADE 8.0.1 with OrcaSlicer's
 patch into `/opt/slicer-cli/occt-8.0` on macOS, as on Linux, and the configure
 step takes that prefix by itself. The build stops when the OpenCASCADE it finds
 for the OrcaSlicer engine is not 8.0.1.
+
+For the Bambu Studio and Snapmaker Orca engines on macOS it installs Homebrew's
+bottle of OpenCASCADE 7.9.3 from a local tap (`slicer-cli/pinned`): Homebrew's
+current formula is OpenCASCADE 8, which these two engines do not compile
+against. With another version installed the script stops and names the command
+that removes it; the build stops when it finds OpenCASCADE 8 for them.
 
 On Linux the release build also links a static Boost 1.84.0; the
 `linux-boost` job of the workflow shows how it is built (the Boost source,
