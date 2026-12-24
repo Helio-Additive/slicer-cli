@@ -25,7 +25,7 @@ class PelletPressureEqualizer
 {
 public:
     PelletPressureEqualizer() = delete;
-    explicit PelletPressureEqualizer(const Slic3r::GCodeConfig &config, const Calib_Params *calib_params = nullptr);
+    explicit PelletPressureEqualizer(const Slic3r::PrintConfig &config, const Calib_Params *calib_params = nullptr);
     ~PelletPressureEqualizer() = default;
 
     // Process a next batch of G-code lines.

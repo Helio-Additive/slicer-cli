@@ -82,15 +82,15 @@ index 8c31fc7ab..240bfba36 100644
      "filament_max_volumetric_speed", "filament_adaptive_volumetric_speed",
      "filament_flow_ratio", "filament_density", "filament_adhesiveness_category", "filament_cost", "filament_minimal_purge_on_wipe_tower",
 diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
-index 11a162742..c01308a9f 100644
+index 429228c..a62a74f 100644
 --- a/src/libslic3r/PrintConfig.hpp
 +++ b/src/libslic3r/PrintConfig.hpp
-@@ -2103,6 +2103,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
-     ((ConfigOptionBool,               single_loop_draft_shield))
-     ((ConfigOptionFloat,              min_skirt_length))
-     ((ConfigOptionFloats,             slow_down_layer_time))
-+    ((ConfigOptionBools,              volume_based_cooling))
-+    ((ConfigOptionFloats,             cooling_time_per_cross_section))
-     ((ConfigOptionBool,               spiral_mode))
-     ((ConfigOptionBool,               spiral_mode_smooth))
-     ((ConfigOptionFloatOrPercent,     spiral_mode_max_xy_smoothing))
+@@ -1978,6 +1978,8 @@ PRINT_CONFIG_CLASS_DEFINE(
+     ((ConfigOptionPercent,               pellet_ers_rampup_flow))
+     ((ConfigOptionPercent,               pellet_ers_rampdown_flow))
+     ((ConfigOptionFloat,                 pellet_ers_pressure_tau))
++    ((ConfigOptionBools,                 volume_based_cooling))
++    ((ConfigOptionFloats,                cooling_time_per_cross_section))
+ )
+ 
+ // This object is mapped to Perl as Slic3r::Config::Print.

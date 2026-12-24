@@ -42,7 +42,7 @@ index 2591e7c75..e0c7af420 100644
      "fill_multiline",
      "adaptive_infill_mode",
 diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
-index 57b5240bb..4ce66c843 100644
+index c450096..cbc98a4 100644
 --- a/src/libslic3r/PrintConfig.hpp
 +++ b/src/libslic3r/PrintConfig.hpp
 @@ -1400,6 +1400,9 @@ PRINT_CONFIG_CLASS_DEFINE(

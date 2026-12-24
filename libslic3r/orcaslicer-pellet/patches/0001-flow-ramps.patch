@@ -143,7 +143,7 @@ index 7a532ff40..8c31fc7ab 100644
      "initial_layer_print_height",
      "wall_loops",
 diff --git a/src/libslic3r/PrintConfig.cpp b/src/libslic3r/PrintConfig.cpp
-index d2c507b24..884cfbb6b 100644
+index d2c507b..07841ac 100644
 --- a/src/libslic3r/PrintConfig.cpp
 +++ b/src/libslic3r/PrintConfig.cpp
 @@ -389,6 +389,13 @@ static t_config_enum_values s_keys_map_WallDirection{
@@ -169,8 +169,26 @@ index d2c507b24..884cfbb6b 100644
  }
  
  void PrintConfigDef::init_extruder_option_keys()
+@@ -12744,7 +12753,7 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
+ #define PRINT_CONFIG_CACHE_ELEMENT_INITIALIZATION(r, data, CLASS_NAME) Slic3r::CLASS_NAME::initialize_cache();
+ #define PRINT_CONFIG_CACHE_INITIALIZE(CLASSES_SEQ)     BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CACHE_ELEMENT_DEFINITION, _, BOOST_PP_TUPLE_TO_SEQ(CLASSES_SEQ))     int print_config_static_initializer() {         /* For some reason it's important this function doesn't get optimized out, so this should work. */         static volatile int ret = 1;         BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CACHE_ELEMENT_INITIALIZATION, _, BOOST_PP_TUPLE_TO_SEQ(CLASSES_SEQ))         return ret;     }
+ PRINT_CONFIG_CACHE_INITIALIZE((
+-    PrintObjectConfig, PrintRegionConfig, MachineEnvelopeConfig, GCodeConfig, PrintConfig, FullPrintConfig,
++    PrintObjectConfig, PrintRegionConfig, MachineEnvelopeConfig, GCodeConfig, PelletConfig, PrintConfig, FullPrintConfig,
+     SLAMaterialConfig, SLAPrintConfig, SLAPrintObjectConfig, SLAPrinterConfig, SLAFullPrintConfig))
+ static int print_config_static_initialized = print_config_static_initializer();
+ 
+@@ -12759,7 +12768,7 @@ static int print_config_static_initialized = print_config_static_initializer();
+         visit_option_pairs(*dst, *this, [](const char*, ConfigOption &a, const ConfigOption &b) { a.set(&b); return true; }); \
+         return true; \
+     }
+-BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectConfig)(PrintRegionConfig)(MachineEnvelopeConfig)(GCodeConfig)
++BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectConfig)(PrintRegionConfig)(MachineEnvelopeConfig)(GCodeConfig)(PelletConfig)
+     (SLAMaterialConfig)(SLAPrintConfig)(SLAPrintObjectConfig)(SLAPrinterConfig))
+ #undef PRINT_CONFIG_APPLY_TO_DEFINITION
+ 
 diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
-index 71a80bf90..11a162742 100644
+index 71a80bf..429228c 100644
 --- a/src/libslic3r/PrintConfig.hpp
 +++ b/src/libslic3r/PrintConfig.hpp
 @@ -250,6 +250,13 @@ enum class WallSequence {
@@ -187,22 +205,33 @@ index 71a80bf90..11a162742 100644
  enum class WallDirection
  {
      CounterClockwise,
-@@ -1797,6 +1804,15 @@ PRINT_CONFIG_CLASS_DEFINE(
-     ((ConfigOptionString,              wrapping_detection_gcode))
+@@ -1958,10 +1965,25 @@ PRINT_CONFIG_CLASS_DEFINE(
+     ((ConfigOptionFloats,   filament_dev_drying_cooling_temperature))
+ )
  
-     ((ConfigOptionFloat,               max_volumetric_extrusion_rate_slope))
-+    ((ConfigOptionBool,                pellet_modded_printer))
-+    ((ConfigOptionBool,                pellet_ers_mode))
-+    ((ConfigOptionFloat,               pellet_ers_travel_threshold_mm))
++// Pellet printers (GingerSlicer). A class of its own: GCodeConfig is close to the length MSVC can expand (C1009).
++PRINT_CONFIG_CLASS_DEFINE(
++    PelletConfig,
++
++    ((ConfigOptionBool,                  pellet_modded_printer))
++    ((ConfigOptionBool,                  pellet_ers_mode))
++    ((ConfigOptionFloat,                 pellet_ers_travel_threshold_mm))
 +    ((ConfigOptionEnum<PelletERSRampProfile>, pellet_ers_ramp_profile))
-+    ((ConfigOptionFloat,               pellet_ers_deceleration_slope))
-+    ((ConfigOptionFloat,               pellet_ers_min_rate))
-+    ((ConfigOptionPercent,             pellet_ers_rampup_flow))
-+    ((ConfigOptionPercent,             pellet_ers_rampdown_flow))
-+    ((ConfigOptionFloat,               pellet_ers_pressure_tau))
-     ((ConfigOptionFloat,               max_volumetric_extrusion_rate_slope_segment_length))
-     ((ConfigOptionBool,                extrusion_rate_smoothing_external_perimeter_only))
++    ((ConfigOptionFloat,                 pellet_ers_deceleration_slope))
++    ((ConfigOptionFloat,                 pellet_ers_min_rate))
++    ((ConfigOptionPercent,               pellet_ers_rampup_flow))
++    ((ConfigOptionPercent,               pellet_ers_rampdown_flow))
++    ((ConfigOptionFloat,                 pellet_ers_pressure_tau))
++)
++
+ // This object is mapped to Perl as Slic3r::Config::Print.
+ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
+     PrintConfig,
+-    (MachineEnvelopeConfig, GCodeConfig),
++    (MachineEnvelopeConfig, GCodeConfig, PelletConfig),
  
+     // Build plate tilt for off-axis gravity support generation (printer-level setting).
+     ((ConfigOptionFloat,               build_plate_tilt_x))
 diff --git a/src/libslic3r/calib.hpp b/src/libslic3r/calib.hpp
 index 6a63a243b..487e375a9 100644
 --- a/src/libslic3r/calib.hpp
