@@ -17,7 +17,7 @@ pub struct NozzleFilamentRuleMismatch {
     pub filament_preset_name: String,
 }
 
-/// What `Print::filament_rule_mismatch_flags` (Print.cpp:1014-1032) finds.
+/// What `Print::filament_rule_mismatch_flags` (Print.cpp:1023-1041) finds.
 #[derive(Debug, Default, PartialEq)]
 pub struct FilamentRuleMismatch {
     pub nozzle: Option<NozzleFilamentRuleMismatch>,
@@ -45,7 +45,7 @@ pub struct FilamentHotBedNozzleRules {
 const BED_KEY_PEI: &str = "btPEI";
 const BED_KEY_GESP: &str = "btGESP";
 
-/// PrintConfig.hpp:309-314 `NozzleTypeEumnToStr`
+/// PrintConfig.hpp:326-331 `NozzleTypeEumnToStr`
 fn nozzle_type_key(nozzle_type: i32) -> &'static str {
     const NAMES: [(NozzleType, &str); 4] = [
         (NozzleType::NtUndefine, "undefine"),

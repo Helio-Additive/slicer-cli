@@ -14,7 +14,7 @@ use libslic3r::libslic3r::sort_remove_duplicates;
 use libslic3r::print::faithful::Print;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 
-/// Print.cpp:908-943 `std::vector<unsigned int> Print::object_extruders() const`. Returns 0-based indices of used extruders.
+/// Print.cpp:917-952 `std::vector<unsigned int> Print::object_extruders() const`. Returns 0-based indices of used extruders.
 pub fn object_extruders(print: &Print) -> Vec<u32> {
     let mut extruders: Vec<u32> = Vec::new();
     if print.m_objects.is_empty() {
@@ -33,7 +33,7 @@ pub fn object_extruders(print: &Print) -> Vec<u32> {
     extruders
 }
 
-/// Print.cpp:945-981 `std::vector<unsigned int> Print::support_material_extruders() const`. Returns 0-based indices of used
+/// Print.cpp:954-990 `std::vector<unsigned int> Print::support_material_extruders() const`. Returns 0-based indices of used
 /// extruders.
 pub fn support_material_extruders(print: &Print) -> Vec<u32> {
     let supported = print.objects().iter().filter(|object| object.has_support_material()).map(|object| object.config());
@@ -69,7 +69,7 @@ pub fn support_extruders_of<'c>(
     extruders
 }
 
-/// Print.cpp:983-1026 `std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const`. Returns 0-based indices
+/// Print.cpp:992-1035 `std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const`. Returns 0-based indices
 /// of used extruders.
 pub fn extruders(print: &Print, conside_custom_gcode: bool) -> Vec<u32> {
     let mut extruders = object_extruders(print);
@@ -79,7 +79,7 @@ pub fn extruders(print: &Print, conside_custom_gcode: bool) -> Vec<u32> {
     extruders
 }
 
-/// Print.cpp:990-1025: the extruders of the custom G-code (`model` is given where they count) and of the wipe tower.
+/// Print.cpp:999-1034: the extruders of the custom G-code (`model` is given where they count) and of the wipe tower.
 pub fn add_print_extruders(extruders: &mut Vec<u32>, config: &DynamicPrintConfig, model: Option<&libslic3r::model::Model>, has_wipe_tower: bool) {
     if let Some(model) = model {
         let num_filaments = mixed_filament_manager(config).total_filaments(config.strings("filament_colour").len()) as i32;
@@ -102,7 +102,7 @@ pub fn add_print_extruders(extruders: &mut Vec<u32>, config: &DynamicPrintConfig
     sort_remove_duplicates(extruders);
 }
 
-/// Print.cpp:3157-3166 `bool Print::has_wipe_tower() const`
+/// Print.cpp:3166-3175 `bool Print::has_wipe_tower() const`
 pub fn has_wipe_tower(config: &DynamicPrintConfig) -> bool {
     if config.boolean("enable_prime_tower") {
         if enable_timelapse_print(config) {
@@ -113,7 +113,7 @@ pub fn has_wipe_tower(config: &DynamicPrintConfig) -> bool {
     false
 }
 
-/// Print.cpp:3202-3205 `bool Print::enable_timelapse_print() const`
+/// Print.cpp:3211-3214 `bool Print::enable_timelapse_print() const`
 pub fn enable_timelapse_print(config: &DynamicPrintConfig) -> bool {
     config.int("timelapse_type") == TL_SMOOTH
 }
@@ -125,7 +125,7 @@ fn effective_max_wipe_tower_volume(config: &DynamicPrintConfig) -> f32 {
     (config.float("prime_volume") as f32).max(minimal as f32)
 }
 
-/// Print.cpp:3168-3200 `const WipeTowerData &Print::wipe_tower_data(size_t filaments_cnt) const`: the depth it takes for the
+/// Print.cpp:3177-3209 `const WipeTowerData &Print::wipe_tower_data(size_t filaments_cnt) const`: the depth it takes for the
 /// tower before the step `psWipeTower` is done.
 pub fn estimated_wipe_tower_depth(config: &DynamicPrintConfig, filaments_cnt: usize) -> f32 {
     if filaments_cnt == 0 {
@@ -161,7 +161,7 @@ fn is_all_objects_are_short(print: &Print) -> bool {
     print.objects().iter().all(|object| (object.height() as f64) < nozzle_height)
 }
 
-/// Print.cpp:3583-3604 `std::tuple<float, float> Print::object_skirt_offset(double margin_height) const`: how far the skirt of
+/// Print.cpp:3592-3613 `std::tuple<float, float> Print::object_skirt_offset(double margin_height) const`: how far the skirt of
 /// an object reaches beyond the clearance of the extruder, and how wide the skirt is.
 pub fn object_skirt_offset(print: &Print, margin_height: f64) -> Result<(f32, f32), String> {
     let config = print.config();
@@ -193,7 +193,7 @@ pub fn object_skirt_offset(print: &Print, margin_height: f64) -> Result<(f32, f3
     Ok((object_skirt_offset, object_skirt_witdh))
 }
 
-/// `obj_distance` of `sequential_print_clearance_valid()` (Print.cpp:1133-1135). Shrink the extruder_clearance_radius a tiny
+/// `obj_distance` of `sequential_print_clearance_valid()` (Print.cpp:1142-1144). Shrink the extruder_clearance_radius a tiny
 /// bit, so that if the object arrangement algorithm placed the objects exactly by satisfying the extruder_clearance_radius,
 /// this test will not trigger collision.
 pub fn sequential_object_distance(print: &Print, object_skirt_offset: f32) -> f32 {
@@ -205,7 +205,7 @@ pub fn sequential_object_distance(print: &Print, object_skirt_offset: f32) -> f3
     }
 }
 
-/// Print.cpp:3654-3671 `bool Print::has_same_shrinkage_compensations() const`. Orca: Implement prusa's filament shrink
+/// Print.cpp:3663-3680 `bool Print::has_same_shrinkage_compensations() const`. Orca: Implement prusa's filament shrink
 /// compensation approach. Returns if all used filaments have same shrinkage compensations.
 pub fn has_same_shrinkage_compensations(config: &DynamicPrintConfig, extruders: &[u32]) -> bool {
     let Some(&front) = extruders.first() else { return false };
@@ -219,7 +219,7 @@ pub fn filaments_compensate_shrinkage(config: &DynamicPrintConfig) -> bool {
     ["filament_shrink", "filament_shrinkage_compensation_z"].iter().any(|key| config.floats(key).iter().any(|&percent| percent != 100.))
 }
 
-/// Print.cpp:3674-3688 `Vec3d Print::shrinkage_compensation() const`. Orca: Implement prusa's filament shrink compensation
+/// Print.cpp:3683-3697 `Vec3d Print::shrinkage_compensation() const`. Orca: Implement prusa's filament shrink compensation
 /// approach, but amended so 100% from the user is the equivalent to 0 in orca. Returns scaling for each axis representing
 /// shrinkage compensations in each axis.
 pub fn shrinkage_compensation(config: &DynamicPrintConfig, extruders: &[u32]) -> Vec3d {

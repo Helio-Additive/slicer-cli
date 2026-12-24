@@ -1,4 +1,4 @@
-//! PrintObject.cpp:3386-3858 and 3865-3943: the layer heights that mixed filaments ask for. A zone painted with a mixed
+//! PrintObject.cpp:3399-3871 and 3878-3956: the layer heights that mixed filaments ask for. A zone painted with a mixed
 //! filament gets layers as high as its components print (`mixed_filament_gradient_mode`), or layers of one fixed height
 //! (`dithering_z_step_size`).
 //!
@@ -21,27 +21,27 @@ type LayerHeightRange = (f64, f64);
 /// `0.01f`, the smallest height and the height of a flat painted face
 const THIN: f64 = 0.01f32 as f64;
 
-/// PrintObject.cpp:3388-3392 `struct LayerHeightRangeOverride`
+/// PrintObject.cpp:3401-3405 `struct LayerHeightRangeOverride`
 struct LayerHeightRangeOverride {
     lo: f64,
     hi: f64,
     height: f64,
 }
 
-/// PrintObject.cpp:3394-3397 `struct MixedStateZRanges`
+/// PrintObject.cpp:3407-3410 `struct MixedStateZRanges`
 struct MixedStateZRanges {
     state_id: usize,
     ranges: Vec<LayerHeightRange>,
 }
 
-/// PrintObject.cpp:3399-3404 `struct MixedStateCadence`
+/// PrintObject.cpp:3412-3417 `struct MixedStateCadence`
 struct MixedStateCadence {
     height_a: f64,
     height_b: f64,
     ranges: Vec<LayerHeightRange>,
 }
 
-/// PrintObject.cpp:3406-3428 `sort_and_merge_layer_ranges`
+/// PrintObject.cpp:3419-3441 `sort_and_merge_layer_ranges`
 fn sort_and_merge_layer_ranges(ranges: &mut Vec<LayerHeightRange>) {
     ranges.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
 
@@ -58,7 +58,7 @@ fn sort_and_merge_layer_ranges(ranges: &mut Vec<LayerHeightRange>) {
     *ranges = merged;
 }
 
-/// PrintObject.cpp:3503-3577 `collect_mixed_painted_z_ranges_by_state`
+/// PrintObject.cpp:3516-3590 `collect_mixed_painted_z_ranges_by_state`
 fn collect_mixed_painted_z_ranges_by_state(print: &pf::Print, print_object: &pf::PrintObject, object_height: f64) -> Vec<MixedStateZRanges> {
     let mut out = Vec::new();
     if object_height <= EPSILON {
@@ -118,7 +118,7 @@ fn collect_mixed_painted_z_ranges_by_state(print: &pf::Print, print_object: &pf:
     out
 }
 
-/// PrintObject.cpp:3430-3501 `collect_mixed_painted_z_ranges`, which repeats the function above and joins the states
+/// PrintObject.cpp:3443-3514 `collect_mixed_painted_z_ranges`, which repeats the function above and joins the states
 fn collect_mixed_painted_z_ranges(print: &pf::Print, print_object: &pf::PrintObject, object_height: f64) -> Vec<LayerHeightRange> {
     let by_state = collect_mixed_painted_z_ranges_by_state(print, print_object, object_height);
     let mut mixed_ranges = by_state.into_iter().flat_map(|state| state.ranges).collect();
@@ -126,7 +126,7 @@ fn collect_mixed_painted_z_ranges(print: &pf::Print, print_object: &pf::PrintObj
     mixed_ranges
 }
 
-/// PrintObject.cpp:3579-3599 `base_layer_height_overrides`
+/// PrintObject.cpp:3592-3612 `base_layer_height_overrides`
 fn base_layer_height_overrides(ranges: &TLayerConfigRanges, object_height: f64) -> Vec<LayerHeightRangeOverride> {
     let mut out = Vec::with_capacity(ranges.len());
     let mut last_hi = 0.;
@@ -143,12 +143,12 @@ fn base_layer_height_overrides(ranges: &TLayerConfigRanges, object_height: f64) 
     out
 }
 
-/// PrintObject.cpp:3601-3610
+/// PrintObject.cpp:3614-3623
 fn contains_z(ranges: &[LayerHeightRange], z: f64) -> bool {
     ranges.iter().take_while(|range| z + EPSILON >= range.0).any(|range| z < range.1 - EPSILON)
 }
 
-/// PrintObject.cpp:3612-3623
+/// PrintObject.cpp:3625-3636
 fn get_override_height(ranges: &[LayerHeightRangeOverride], z: f64) -> Option<f64> {
     ranges.iter().take_while(|range| z + EPSILON >= range.lo).find(|range| z < range.hi - EPSILON).map(|range| range.height)
 }
@@ -194,7 +194,7 @@ fn base_boundaries(base_ranges: &[LayerHeightRangeOverride], object_height: f64)
     boundaries
 }
 
-/// PrintObject.cpp:3625-3694 `layer_ranges_with_dithering`
+/// PrintObject.cpp:3638-3707 `layer_ranges_with_dithering`
 fn layer_ranges_with_dithering(
     base_ranges_map: &TLayerConfigRanges,
     object_height: f64,
@@ -217,7 +217,7 @@ fn layer_ranges_with_dithering(
     })
 }
 
-/// PrintObject.cpp:3696-3721 `mixed_state_heights`: the heights of the layers of component A and of component B.
+/// PrintObject.cpp:3709-3734 `mixed_state_heights`: the heights of the layers of component A and of component B.
 ///
 /// The C++ takes the row of the list by the number of the filament, disabled rows counted, unlike
 /// `mixed_index_from_filament_id`. Followed as it is.
@@ -231,7 +231,7 @@ fn mixed_state_heights(mixed_mgr: &MixedFilamentManager, num_physical: usize, st
     Some((pct_a.mul_add(hi - lo, lo).max(THIN), pct_b.mul_add(hi - lo, lo).max(THIN)))
 }
 
-/// PrintObject.cpp:3723-3730
+/// PrintObject.cpp:3736-3743
 fn mixed_state_height_at_z(state: &MixedStateCadence, z: f64) -> f64 {
     let cycle = (state.height_a + state.height_b).max(THIN);
     let mut phase = z.max(0.) % cycle;
@@ -245,7 +245,7 @@ fn mixed_state_height_at_z(state: &MixedStateCadence, z: f64) -> f64 {
     }
 }
 
-/// PrintObject.cpp:3732-3753
+/// PrintObject.cpp:3745-3766
 fn append_state_cadence_boundaries(boundaries: &mut Vec<f64>, range: LayerHeightRange, height_a: f64, height_b: f64) {
     let cycle = height_a + height_b;
     if cycle <= EPSILON || range.1 <= range.0 + EPSILON {
@@ -268,7 +268,7 @@ fn append_state_cadence_boundaries(boundaries: &mut Vec<f64>, range: LayerHeight
     }
 }
 
-/// PrintObject.cpp:3755-3856 `layer_ranges_with_height_weighted_mixed`
+/// PrintObject.cpp:3768-3869 `layer_ranges_with_height_weighted_mixed`
 #[allow(clippy::too_many_arguments)]
 fn layer_ranges_with_height_weighted_mixed(
     base_ranges_map: &TLayerConfigRanges,
@@ -319,7 +319,7 @@ pub fn may_change_layer_heights(config: &DynamicPrintConfig) -> bool {
     config.boolean("mixed_filament_gradient_mode") || dithering_step(config).is_some()
 }
 
-/// PrintObject.cpp:3867-3943, the height ranges that replace those of the object, None where they stay.
+/// PrintObject.cpp:3880-3956, the height ranges that replace those of the object, None where they stay.
 pub(super) fn layer_config_ranges(print: &pf::Print, print_object: &pf::PrintObject, slicing_parameters: &SlicingParams) -> Option<TLayerConfigRanges> {
     let config = print.full_print_config();
     let own_ranges = &print_object.model_object(print).layer_config_ranges;

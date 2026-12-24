@@ -15,7 +15,7 @@ use libslic3r::libslic3r::EPSILON;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::triangle_mesh::Vec3f;
 
-/// CoolingBuffer.cpp:48-74 `enum CoolingLine::Type`
+/// CoolingBuffer.cpp:64-90 `enum CoolingLine::Type`
 mod cooling_line {
     pub const TYPE_SET_TOOL: u32 = 1 << 0;
     pub const TYPE_EXTRUDE_END: u32 = 1 << 1;
@@ -55,7 +55,7 @@ enum AdjustableFeatureType {
 /// PrintConfig.hpp:293-296 `enum CoolingSlowdownLogicType`
 const CSL_CONSISTENT_SURFACE: i32 = 1;
 
-/// CoolingBuffer.cpp:46-105 `struct CoolingLine`
+/// CoolingBuffer.cpp:62-138 `struct CoolingLine`
 #[derive(Clone, Copy)]
 struct CoolingLine {
     ty: u32,
@@ -118,7 +118,7 @@ impl CoolingLine {
     }
 }
 
-/// CoolingBuffer.cpp:108-255 `struct PerExtruderAdjustments`: the required per extruder time stretches.
+/// CoolingBuffer.cpp:141-367 `struct PerExtruderAdjustments`: the required per extruder time stretches.
 #[derive(Default)]
 struct PerExtruderAdjustments {
     /// Is the cooling slow down logic enabled for this extruder's material?
@@ -396,7 +396,7 @@ fn extruder_range_slow_down_consistent_surface(
     time_stretch // Return remaining time stretch that couldn't be achieved.
 }
 
-/// CoolingBuffer.cpp:259-312: a new feedrate when slowing down by time_stretch for segments faster than min_feedrate.
+/// CoolingBuffer.cpp:371-424: a new feedrate when slowing down by time_stretch for segments faster than min_feedrate.
 fn new_feedrate_to_reach_time_stretch(adjustments: &[PerExtruderAdjustments], range: &[usize], mut min_feedrate: f32, time_stretch: f32, max_iter: usize) -> f32 {
     let lines = || range.iter().flat_map(|&idx| &adjustments[idx].lines[..adjustments[idx].n_lines_adjustable]);
     let mut new_feedrate = min_feedrate;
@@ -426,7 +426,7 @@ fn new_feedrate_to_reach_time_stretch(adjustments: &[PerExtruderAdjustments], ra
     new_feedrate
 }
 
-/// CoolingBuffer.cpp:558-634: slow down an extruder range to slow_down_layer_time.
+/// CoolingBuffer.cpp:754-830: slow down an extruder range to slow_down_layer_time.
 fn extruder_range_slow_down_non_proportional(adjustments: &mut [PerExtruderAdjustments], range: &[usize], mut time_stretch: f32) {
     // Slow down. Try to equalize the feedrates.
     let mut by_min_print_speed = range.to_vec();
@@ -515,7 +515,7 @@ fn from_chars(text: &str) -> Option<u32> {
     (len > 0).then(|| text[..len].parse().unwrap_or(0))
 }
 
-/// What `change_extruder_set_fan` of CoolingBuffer.cpp:728-815 sets for the current extruder.
+/// What `change_extruder_set_fan` of CoolingBuffer.cpp:954-1041 sets for the current extruder.
 #[derive(Default)]
 struct FanControl {
     overhang_fan_control: bool,
@@ -551,7 +551,7 @@ pub struct CoolingBuffer {
 }
 
 impl CoolingBuffer {
-    /// CoolingBuffer.cpp:21-44
+    /// CoolingBuffer.cpp:37-60
     pub fn new(writer: &GCodeWriter, config: &DynamicPrintConfig) -> Self {
         let m_extruder_ids = writer.extruder_ids();
         let mut this = CoolingBuffer {
@@ -569,7 +569,7 @@ impl CoolingBuffer {
         this
     }
 
-    /// CoolingBuffer.cpp:33-44
+    /// CoolingBuffer.cpp:49-60
     pub fn reset(&mut self, position: Vec3d, config: &DynamicPrintConfig) {
         // BBS: add I and J axis to store center of arc
         let travel_speed = config.flow_float("travel_speed", ConfigFlowDomain::Process, 0) as f32;
@@ -583,7 +583,7 @@ impl CoolingBuffer {
         self.m_current_extruder = extruder_id;
     }
 
-    /// CoolingBuffer.cpp:314-332
+    /// CoolingBuffer.cpp:426-444
     pub fn process_layer(&mut self, gcode: String, layer_id: usize, flush: bool, config: &DynamicPrintConfig) -> String {
         // Cache the input G-code.
         if self.m_gcode.is_empty() {
@@ -603,7 +603,7 @@ impl CoolingBuffer {
         self.apply_layer_cooldown(&gcode, layer_id, layer_time_stretched, &per_extruder_adjustments, config)
     }
 
-    /// CoolingBuffer.cpp:334-556. Parse the layer G-code for the moves, which could be adjusted.
+    /// CoolingBuffer.cpp:446-673. Parse the layer G-code for the moves, which could be adjusted.
     /// Return the list of parsed lines, bucketed by an extruder.
     fn parse_layer_gcode(&mut self, gcode: &str, config: &DynamicPrintConfig) -> Vec<PerExtruderAdjustments> {
         let use_relative_e_distances = config.boolean("use_relative_e_distances");
@@ -833,7 +833,7 @@ impl CoolingBuffer {
         per_extruder_adjustments
     }
 
-    /// CoolingBuffer.cpp:728-815, the lambda `change_extruder_set_fan`
+    /// CoolingBuffer.cpp:954-1041, the lambda `change_extruder_set_fan`
     fn change_extruder_set_fan(&mut self, fan: &mut FanControl, new_gcode: &mut String, layer_id: usize, layer_time: f32, config: &DynamicPrintConfig) {
         let id = self.m_current_extruder as usize;
         let fan_min_speed = config.flow_float("fan_min_speed", ConfigFlowDomain::Filament, self.m_current_extruder) as f32;
@@ -906,7 +906,7 @@ impl CoolingBuffer {
         }
     }
 
-    /// CoolingBuffer.cpp:693-1010. Apply slow down over G-code lines stored in per_extruder_adjustments, enable fan if needed.
+    /// CoolingBuffer.cpp:919-1238. Apply slow down over G-code lines stored in per_extruder_adjustments, enable fan if needed.
     /// Returns the adjusted G-code.
     ///
     /// `layer_id` is used to disable the fan for the first n layers, `layer_time` is the total time of this layer after
@@ -1116,7 +1116,7 @@ impl CoolingBuffer {
     }
 }
 
-/// CoolingBuffer.cpp:636-691. Calculate slow down for all the extruders; the time of the layer after it.
+/// CoolingBuffer.cpp:832-917. Calculate slow down for all the extruders; the time of the layer after it.
 fn calculate_layer_slowdown(per_extruder_adjustments: &mut [PerExtruderAdjustments]) -> f32 {
     // Sort the extruders by an increasing slow_down_layer_time.
     // The layers with a lower slow_down_layer_time are slowed down

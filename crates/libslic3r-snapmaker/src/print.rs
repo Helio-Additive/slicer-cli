@@ -38,7 +38,7 @@ pub use wipe_tower::{process_wipe_tower, WipeTowerData, WipeTowerStep};
 /// `tlSmooth` (PrintConfig.hpp:249-252 `enum TimelapseType`)
 pub const TL_SMOOTH: i32 = 1;
 
-/// Print.cpp:2780-2809 `Print::export_gcode`. The output path is the command line's, not a template.
+/// Print.cpp:2789-2818 `Print::export_gcode`. The output path is the command line's, not a template.
 pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Path) -> libslic3r::Result<()> {
     live.set_status(80, "Generating G-code");
     let model = model_with_convex_hulls(live).map_err(libslic3r::Error::Slicing)?;
@@ -56,8 +56,8 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
     Ok(())
 }
 
-/// Print.cpp:2637-2718, the step `psSkirtBrim` of `Print::process()`. The brim itself is the live print's. The toolpaths of
-/// the supports are not simplified yet (Print.cpp:2728): the skirt goes around all their points.
+/// Print.cpp:2646-2727, the step `psSkirtBrim` of `Print::process()`. The brim itself is the live print's. The toolpaths of
+/// the supports are not simplified yet (Print.cpp:2737): the skirt goes around all their points.
 pub fn process_skirt_brim(live: &mut libslic3r::print::Print) -> libslic3r::Result<()> {
     let step = make_skirt_brim_step(live).map_err(libslic3r::Error::Slicing)?;
     live.engine_skirt_brim = Some(Arc::new(step));
@@ -106,7 +106,7 @@ pub struct PrintInstance<'a> {
 }
 
 impl PrintInstance<'_> {
-    /// Model.hpp:1281-1287 `ModelInstance::get_labeled_id()`: the number the project gives the instance, which the live
+    /// Model.hpp:1294-1300 `ModelInstance::get_labeled_id()`: the number the project gives the instance, which the live
     /// object keeps, else the one that the objects of the process are counted with.
     pub fn get_labeled_id(&self) -> usize {
         if self.print_object.label_id > 0 {
@@ -116,12 +116,12 @@ impl PrintInstance<'_> {
         }
     }
 
-    /// Print.cpp:4938-4940
+    /// Print.cpp:4947-4949
     pub fn get_bounding_box(&self) -> BoundingBoxf3 {
         self.model_object.instance_bounding_box_of(self.model_instance, false)
     }
 
-    /// Print.cpp:4942-4950
+    /// Print.cpp:4951-4959
     pub fn get_convex_hull_2d(&self) -> Polygon {
         let mut poly = self.model_object.convex_hull_2d(&self.model_instance.get_matrix(false, false, false, false));
         // Change the distance threshold of the Douglas-Peucker algorithm to 0.5 millimeter and reduce the number of points
@@ -215,7 +215,7 @@ impl<'a> Print<'a> {
         }
         let mut m_config = live.config().engine_options.get().clone();
         let mut m_filament_overrides = DynamicPrintConfig::default();
-        // PrintApply.cpp:1329-1376: `m_config` gets the values that changed, then the filaments' retraction values.
+        // PrintApply.cpp:1333-1380: `m_config` gets the values that changed, then the filaments' retraction values.
         let plate_index = usize::try_from(model.curr_plate_index).unwrap_or(0);
         let print_diff = print_config_diffs(&m_config, &m_full_print_config, &mut m_filament_overrides, plate_index).map_err(|e| e.to_string())?;
         m_config.apply_only(&m_full_print_config, &print_diff, true).map_err(|e| e.to_string())?;
@@ -333,7 +333,7 @@ impl<'a> Print<'a> {
         self.live.is_bbl_printer()
     }
 
-    /// Print.cpp:908-943. Returns 0-based indices of used extruders.
+    /// Print.cpp:917-952. Returns 0-based indices of used extruders.
     pub fn object_extruders(&self) -> Vec<u32> {
         let mut extruders: Vec<u32> = Vec::new();
         if self.objects().is_empty() {
@@ -352,7 +352,7 @@ impl<'a> Print<'a> {
         extruders
     }
 
-    /// PrintObject.cpp:3365-3384 `PrintObject::object_extruders()`
+    /// PrintObject.cpp:3378-3397 `PrintObject::object_extruders()`
     pub fn object_extruders_of(&self, object_idx: usize) -> Vec<u32> {
         let mut extruders: Vec<u32> = Vec::new();
         let has_brim = self.has_brim();
@@ -375,13 +375,13 @@ impl<'a> Print<'a> {
         extruders
     }
 
-    /// Print.cpp:945-981. Returns 0-based indices of used extruders.
+    /// Print.cpp:954-990. Returns 0-based indices of used extruders.
     pub fn support_material_extruders(&self) -> Vec<u32> {
         let supported = self.objects().iter().filter(|object| object_has_support_material(object)).map(object_config);
         applied::support_extruders_of(supported, self.m_config.floats("filament_diameter").len() as u32, || self.object_extruders())
     }
 
-    /// Print.cpp:983-1026. Returns 0-based indices of used extruders.
+    /// Print.cpp:992-1035. Returns 0-based indices of used extruders.
     pub fn extruders(&self, conside_custom_gcode: bool) -> Vec<u32> {
         let mut extruders = self.object_extruders();
         extruders.extend(self.support_material_extruders());
@@ -390,13 +390,13 @@ impl<'a> Print<'a> {
         extruders
     }
 
-    /// Print.cpp:1077-1094: the objects by the area their overhangs take between `start` and `end`, the layers of each
+    /// Print.cpp:1086-1103: the objects by the area their overhangs take between `start` and `end`, the layers of each
     /// object in there and the boxes around their overhangs.
     pub fn layers_sorted_for_object(&self, start: f32, end: f32) -> (Vec<usize>, Vec<Vec<&'a Layer>>, Vec<libslic3r::geometry::BoundingBox>) {
         let mut layers_of_objects = Vec::new();
         let mut bounding_box_for_objects = Vec::new();
         for object in self.objects() {
-            // PrintObject.cpp:3972-3985 `PrintObject::get_certain_layers`
+            // PrintObject.cpp:3985-3998 `PrintObject::get_certain_layers`
             let mut temp = libslic3r::geometry::BoundingBox::new();
             let mut out_temp = Vec::new();
             for layer in &object.layers {
@@ -420,17 +420,17 @@ impl<'a> Print<'a> {
         (idx_of_object_sorted, layers_of_objects, bounding_box_for_objects)
     }
 
-    /// Print.cpp:1058-1064
+    /// Print.cpp:1067-1073
     pub fn has_infinite_skirt(&self) -> bool {
         self.m_config.int("draft_shield") == DraftShield::DsEnabled.to_int() && self.m_config.int("skirt_loops") > 0
     }
 
-    /// Print.cpp:1066-1069
+    /// Print.cpp:1075-1078
     pub fn has_skirt(&self) -> bool {
         self.m_config.int("skirt_height") > 0
     }
 
-    /// Print.cpp:1071-1074
+    /// Print.cpp:1080-1083
     pub fn has_brim(&self) -> bool {
         (0..self.objects().len()).any(|idx| self.object_has_brim(idx))
     }
@@ -440,17 +440,17 @@ impl<'a> Print<'a> {
         object_has_brim(object_config(&self.objects()[object_idx]), &self.instances[object_idx].model_object)
     }
 
-    /// Print.cpp:2279-2286
+    /// Print.cpp:2288-2295
     pub fn has_support_material(&self) -> bool {
         self.objects().iter().any(object_has_support_material)
     }
 
-    /// Print.cpp:3157-3166
+    /// Print.cpp:3166-3175
     pub fn has_wipe_tower(&self) -> bool {
         applied::has_wipe_tower(&self.m_config)
     }
 
-    /// Print.cpp:3202-3205
+    /// Print.cpp:3211-3214
     pub fn enable_timelapse_print(&self) -> bool {
         applied::enable_timelapse_print(&self.m_config)
     }
@@ -465,13 +465,13 @@ impl<'a> Print<'a> {
         Vec3d::new(0.0, 0.0, 0.0)
     }
 
-    /// Print.cpp:3064-3067
+    /// Print.cpp:3073-3076
     pub fn translate_to_print_space(&self, point: Vec2d) -> Vec2d {
         let origin = self.get_plate_origin();
         Vec2d::new(point.x - origin.x, point.y - origin.y)
     }
 
-    /// Print.cpp:3069-3071
+    /// Print.cpp:3078-3080
     pub fn translate_point_to_print_space(&self, point: &Point) -> Vec2d {
         self.translate_to_print_space(Vec2d::new(point.x as f64 * scaling_factor(), point.y as f64 * scaling_factor()))
     }
@@ -480,7 +480,7 @@ impl<'a> Print<'a> {
         &self.m_skirt_brim.m_first_layer_convex_hull
     }
 
-    /// Print.cpp:2637-2718, the step `psSkirtBrim` of `Print::process()`. The brim itself is the live print's.
+    /// Print.cpp:2646-2727, the step `psSkirtBrim` of `Print::process()`. The brim itself is the live print's.
     fn process_skirt_brim(&self) -> Result<SkirtBrimStep, String> {
         let mut step = SkirtBrimStep { m_object_skirts: vec![ExtrusionEntityCollection::new(); self.objects().len()], ..Default::default() };
         let draft_shield = self.m_config.int("draft_shield") != DraftShield::DsDisabled.to_int();
@@ -524,7 +524,7 @@ impl<'a> Print<'a> {
         Ok(step)
     }
 
-    /// Print.cpp:2797-3001
+    /// Print.cpp:2806-3010
     fn _make_skirt(&self, step: &mut SkirtBrimStep) -> Result<(), String> {
         // First off we need to decide how tall the skirt must be.
         // The skirt_height option from config is expressed in layers, but our
@@ -700,7 +700,7 @@ impl<'a> Print<'a> {
         Ok(())
     }
 
-    /// Print.cpp:3144-3155
+    /// Print.cpp:3153-3164
     fn finalize_first_layer_convex_hull(&self, step: &mut SkirtBrimStep) -> Result<(), String> {
         let mut points = std::mem::take(&mut step.m_first_layer_convex_hull.points);
         points.extend_from_slice(&step.m_skirt_convex_hull);
@@ -713,7 +713,7 @@ impl<'a> Print<'a> {
         Ok(())
     }
 
-    /// Print.cpp:3004-3027
+    /// Print.cpp:3013-3036
     fn first_layer_islands(&self) -> Result<Vec<Polygon>, String> {
         let mut islands = Vec::new();
         for (object_idx, object) in self.objects().iter().enumerate() {
@@ -738,12 +738,12 @@ impl<'a> Print<'a> {
         Ok(islands)
     }
 
-    /// Print.cpp:2234-2237
+    /// Print.cpp:2243-2246
     pub fn skirt_first_layer_height(&self) -> f64 {
         self.m_config.float("initial_layer_print_height")
     }
 
-    /// Print.cpp:2260-2277
+    /// Print.cpp:2269-2286
     pub fn skirt_flow(&self) -> Result<Flow, String> {
         skirt_flow(&self.m_config, object_config(self.objects().first().ok_or("the print has no object")?))
     }
@@ -773,17 +773,17 @@ impl<'a> Print<'a> {
         &self.m_skirt_brim.m_support_brim
     }
 
-    /// Print.cpp:3530-3538
+    /// Print.cpp:3539-3547
     pub fn get_model_name(&self) -> String {
         self.model.model_info.as_ref().map_or_else(String::new, |info| info.model_name.clone())
     }
 
-    /// Print.cpp:3540-3546
+    /// Print.cpp:3549-3555
     pub fn get_plate_number_formatted(&self) -> String {
         format!("{:0>2}", self.get_plate_index() + 1)
     }
 
-    /// PrintApply.cpp:1363-1370 and 1809-1815: the parser `Print::apply()` leaves.
+    /// PrintApply.cpp:1367-1374 and 1813-1819: the parser `Print::apply()` leaves.
     pub fn placeholder_parser(&self) -> CfgResult<PlaceholderParser<'_>> {
         let mut parser = PlaceholderParser::new(Some(&self.m_full_print_config.base));
         parser.clear_config();
@@ -879,7 +879,7 @@ pub fn raft_layers(object: &PrintObject) -> usize {
     object.raft_lift.map_or_else(|| object.slicing_parameters().raft_layers(), |(raft_layers, _)| raft_layers)
 }
 
-/// Print.cpp:2260-2277 `Flow Print::skirt_flow() const`, with the configuration of the first object.
+/// Print.cpp:2269-2286 `Flow Print::skirt_flow() const`, with the configuration of the first object.
 pub(crate) fn skirt_flow(config: &DynamicPrintConfig, object_config: &DynamicPrintConfig) -> Result<Flow, String> {
     let mut width = config.float_or_percent("initial_layer_line_width");
     if width.value <= 0.0 {
@@ -893,7 +893,7 @@ pub(crate) fn skirt_flow(config: &DynamicPrintConfig, object_config: &DynamicPri
     Flow::new_from_config_width(FlowRole::Perimeter, width, nozzle_diameter as f64, first_layer_height as f64).map_err(|e| format!("{e:?}"))
 }
 
-/// Print.cpp:921-937: the 0-based extruders of the volumes and of the height ranges of an object.
+/// Print.cpp:930-946: the 0-based extruders of the volumes and of the height ranges of an object.
 pub(crate) fn model_object_extruders(model_object: &ModelObject, extruders: &mut Vec<u32>) {
     for volume in &model_object.volumes {
         extruders.extend(volume_extruders(volume, model_object).into_iter().map(|extruder| (extruder - 1) as u32));
@@ -912,7 +912,7 @@ pub(crate) fn model_object_extruders(model_object: &ModelObject, extruders: &mut
     }
 }
 
-/// Model.cpp:2699-2737 `std::vector<int> ModelVolume::get_extruders() const`, 1-based.
+/// Model.cpp:2754-2790 `std::vector<int> ModelVolume::get_extruders() const`, 1-based.
 pub(crate) fn volume_extruders(volume: &ModelVolume, object: &ModelObject) -> Vec<i32> {
     if matches!(
         volume.type_(),
@@ -963,7 +963,7 @@ pub fn object_has_support_material(object: &PrintObject) -> bool {
     config.boolean("enable_support") || config.int("enforce_support_layers") > 0 || config.int("raft_layers") > 0
 }
 
-/// Print.cpp:2356-2379 `BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std::string& name)`,
+/// Print.cpp:2365-2388 `BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std::string& name)`,
 /// the box alone, for an object without a brim.
 pub fn get_first_layer_bbox(instance: &PrintInstance<'_>) -> BoundingBox {
     let mut bbox = BoundingBox::new();
@@ -1021,7 +1021,7 @@ pub fn translate_collection(collection: &mut ExtrusionEntityCollection, shift: P
 mod tests {
     use super::*;
 
-    /// The outline of the support jobs' model (Print.cpp:4942-4950): the C++ writes 122.2 for 122.25 and 120.7 for 120.75.
+    /// The outline of the support jobs' model (Print.cpp:4951-4959): the C++ writes 122.2 for 122.25 and 120.7 for 120.75.
     #[test]
     fn round_to_grid_keeps_the_grid_a_double() {
         let mut poly = Polygon { points: vec![Point::new(122_250_000, 120_750_000), Point::new(125_800_000, 146_640_000)] };

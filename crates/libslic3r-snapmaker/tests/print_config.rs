@@ -25,7 +25,7 @@ fn every_option_and_static_class_is_the_cpp_engines() {
     compare("static classes", &expected, &static_class_lines());
 }
 
-/// `DynamicPrintConfig::validate(bool under_cli)` (PrintConfig.cpp:8107-8435) against the engine's own:
+/// `DynamicPrintConfig::validate(bool under_cli)` (PrintConfig.cpp:8224-8552) against the engine's own:
 /// tests/data/print_config_validate/vectors.txt is what
 /// crates/libslic3r/tests/data/print_config_validate/gen.cpp, linked with the engine at the pin, wrote for
 /// scenarios.txt beside it (its log line left out).

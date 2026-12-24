@@ -1,6 +1,6 @@
 //! LocalZOrderOptimizer.hpp, and the order of the Local-Z passes of a layer: which filament comes next and which passes it
 //! prints. The C++ has that order twice, where the prime tower is planned (Print.cpp:281-501) and where the passes are
-//! written (GCode.cpp:6411-6693); both come to the same order, and here they share it.
+//! written (GCode.cpp:6434-6716); both come to the same order, and here they share it.
 //!
 //! The C++ falls back to the order by height when no pass can go on. That cannot be: the first pass of a chain that is not
 //! printed yet waits for nothing, and a pass without a filament is not in the list.
@@ -9,14 +9,14 @@ use crate::libslic3r::std_sort;
 use crate::print_object_slice::local_z_plan::SubLayerPlan;
 use libslic3r::libslic3r::EPSILON;
 
-/// `LocalZWipeTowerPassRef` (Print.cpp:68-73) and `LocalZPassRef` (GCode.cpp:6269-6272)
+/// `LocalZWipeTowerPassRef` (Print.cpp:68-73) and `LocalZPassRef` (GCode.cpp:6287-6290)
 pub struct PassRef<'p> {
     pub layer_to_print_idx: usize,
     pub plan: &'p SubLayerPlan,
     pub extruders: Vec<u32>,
 }
 
-/// GCode.cpp:6571-6574 `struct ScheduledPhase`: the passes one filament prints before the next tool change
+/// GCode.cpp:6594-6597 `struct ScheduledPhase`: the passes one filament prints before the next tool change
 #[derive(Debug, PartialEq)]
 pub struct ScheduledPhase {
     pub extruder_id: u32,
@@ -37,7 +37,7 @@ fn order_bucket_extruders(mut extruders: Vec<u32>, current_extruder: Option<u32>
     extruders
 }
 
-/// The order the passes are listed in (Print.cpp:272-279, GCode.cpp:6314-6322).
+/// The order the passes are listed in (Print.cpp:272-279, GCode.cpp:6337-6345).
 pub fn sort_passes<'p, T>(passes: &mut [T], pass_of: impl Fn(&T) -> &PassRef<'p>) {
     passes.sort_by(|lhs, rhs| {
         let (lhs, rhs) = (pass_of(lhs), pass_of(rhs));
@@ -55,7 +55,7 @@ pub fn schedule(passes: &[PassRef], start_extruder: Option<u32>) -> Vec<Schedule
     }
 }
 
-/// `collect_toolchanges_legacy` (Print.cpp:281-332) and `emit_local_z_legacy` (GCode.cpp:6411-6487): the passes of one height
+/// `collect_toolchanges_legacy` (Print.cpp:281-332) and `emit_local_z_legacy` (GCode.cpp:6434-6510): the passes of one height
 /// together, whatever object they belong to
 fn schedule_by_height(passes: &[PassRef], start_extruder: Option<u32>) -> Vec<ScheduledPhase> {
     let group_end = |first: usize| {
@@ -95,7 +95,7 @@ fn schedule_by_height(passes: &[PassRef], start_extruder: Option<u32>) -> Vec<Sc
 }
 
 /// The passes of one mixed filament of one object are a chain, each printed after the one below it. The chains go on side by
-/// side, with as few tool changes as that allows (Print.cpp:334-501, GCode.cpp:6497-6680).
+/// side, with as few tool changes as that allows (Print.cpp:334-501, GCode.cpp:6520-6703).
 fn schedule_chains(passes: &[PassRef], start_extruder: Option<u32>) -> Vec<ScheduledPhase> {
     let mut chains: Vec<((usize, usize), Vec<usize>)> = Vec::new();
     for (idx, pass) in passes.iter().enumerate() {
@@ -138,7 +138,7 @@ fn schedule_chains(passes: &[PassRef], start_extruder: Option<u32>) -> Vec<Sched
     }
 }
 
-/// GCode.cpp:6562-6607 `choose_ready_extruder`: the active filament if a pass is ready for it, else the one most of the ready
+/// GCode.cpp:6585-6630 `choose_ready_extruder`: the active filament if a pass is ready for it, else the one most of the ready
 /// passes wait for, then the one most of all passes wait for, then the first.
 fn choose_ready_extruder(remaining: &[Vec<u32>], ready: &[usize], active_extruder: Option<u32>) -> Option<u32> {
     let ready_count = |id: u32| ready.iter().filter(|&&idx| remaining[idx].contains(&id)).count();

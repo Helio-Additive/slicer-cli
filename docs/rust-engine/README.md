@@ -32,13 +32,13 @@ Studio's. The C++ has one program per engine, this one carries all three. Cargo 
 read, because the option table is the engine's too.
 
 Only Bambu Studio slices without a switch. A run with `--engine orca` or `--engine snapmaker` is refused (return
-code -2) with the name of the C++ program to use, until the port follows that engine. Snapmaker Orca is close: 478 of 488
+code -2) with the name of the C++ program to use, until the port follows that engine. Snapmaker Orca is close: 480 of 488
 jobs and 1,077 jobs over its shipped presets are byte-identical to its C++ ([its README](../../crates/libslic3r-snapmaker/README.md) has what is
 left). OrcaSlicer's G-code is not that engine's yet. `UNFINISHED_ENGINE=1` lets it run, for work on the port, and `slicer-parity`
 always does, for a job with `"engine": "orca"` or `"snapmaker"`.
 
 What is ported for the two is checked against their own C++: the option tables (881 settings of
-OrcaSlicer, 699 of Snapmaker Orca) and the static configuration classes line by line, written by
+OrcaSlicer, 706 of Snapmaker Orca) and the static configuration classes line by line, written by
 `scripts/parity/engine_options.py` from what the C++ engines dump. What is not is
 [`docs/parity/ENGINE_DIFFERENCES.md`](../parity/ENGINE_DIFFERENCES.md), function by function, written by
 `scripts/parity/engine_functions.py`.

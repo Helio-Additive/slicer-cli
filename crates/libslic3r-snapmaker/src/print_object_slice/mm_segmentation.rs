@@ -1,4 +1,4 @@
-//! PrintObjectSlice.cpp:4147-4690: the slices of an object painted with several filaments go to the regions that print them.
+//! PrintObjectSlice.cpp:4171-4735: the slices of an object painted with several filaments go to the regions that print them.
 
 use super::local_z_plan::plan_painted_object;
 use super::mixed_offsets::{apply_mixed_component_surface_offsets, apply_mixed_surface_indentation};
@@ -22,16 +22,16 @@ fn scaled_epsilons(value: f64) -> f32 {
     (value * EPSILON / scaling_factor()) as f32
 }
 
-/// PrintObjectSlice.cpp:1886-1895 `static bool local_z_eligible_mixed_row(const MixedFilament &mf)`. Local-Z flow-height
+/// PrintObjectSlice.cpp:1911-1920 `static bool local_z_eligible_mixed_row(const MixedFilament &mf)`. Local-Z flow-height
 /// modulation should apply to all mixed rows that are resolved as A/B blends on model surfaces, not only custom rows. Exclude
 /// explicit manual patterns and same-layer pointillism rows, which have their own distribution semantics.
 pub fn local_z_eligible_mixed_row(mf: &MixedFilament) -> bool {
     mf.enabled && mf.manual_pattern.is_empty() && mf.distribution_mode != SAME_LAYER_POINTILLISME
 }
 
-/// PrintObjectSlice.cpp:4148-4690 `template<typename ThrowOnCancel> static inline void apply_mm_segmentation(PrintObject
+/// PrintObjectSlice.cpp:4172-4735 `template<typename ThrowOnCancel> static inline void apply_mm_segmentation(PrintObject
 /// &print_object, std::vector<std::vector<ExPolygons>> segmentation, ThrowOnCancel throw_on_cancel)`, with the steps before it
-/// in `slice_volumes()` (PrintObjectSlice.cpp:5302-5311).
+/// in `slice_volumes()` (PrintObjectSlice.cpp:5347-5356).
 pub fn apply_mm_segmentation(this: &mut PrintObject) -> Result<()> {
     let mut segmentation = multi_material_segmentation_by_painting(this)?;
     apply_mixed_surface_indentation(this, &mut segmentation);
@@ -100,7 +100,7 @@ fn by_surface_type(surfaces: &[Surface]) -> std::collections::BTreeMap<i32, (Sur
     by_surface
 }
 
-/// PrintObjectSlice.cpp:4267-4286 `intersect_surfaces_preserve_types`.
+/// PrintObjectSlice.cpp:4291-4310 `intersect_surfaces_preserve_types`.
 fn intersect_surfaces_preserve_types(src: &SurfaceCollection, mask: &ExPolygons) -> SurfaceCollection {
     let mut out = SurfaceCollection::new();
     if mask.is_empty() {
@@ -112,7 +112,7 @@ fn intersect_surfaces_preserve_types(src: &SurfaceCollection, mask: &ExPolygons)
     out
 }
 
-/// PrintObjectSlice.cpp:4293-4311 `normalize_region_surfaces`.
+/// PrintObjectSlice.cpp:4317-4335 `normalize_region_surfaces`.
 fn normalize_region_surfaces(src: &mut SurfaceCollection) {
     let by_surface = by_surface_type(&src.surfaces);
     src.surfaces.clear();
@@ -304,7 +304,7 @@ impl PaintSplit {
         Some(by_region)
     }
 
-    /// PrintObjectSlice.cpp:4470-4637, the part of a region that is not painted, and what others take from it.
+    /// PrintObjectSlice.cpp:4515-4682, the part of a region that is not painted, and what others take from it.
     fn split_parent(
         &self,
         parent_layer_region: &LayerRegion,
@@ -412,7 +412,7 @@ impl PaintSplit {
     }
 }
 
-/// PrintObjectSlice.cpp:4169-4231 `mixed_zone_component_local_layer_index`: anchor mixed painted cadence to each independent
+/// PrintObjectSlice.cpp:4193-4255 `mixed_zone_component_local_layer_index`: anchor mixed painted cadence to each independent
 /// vertical activation run instead of the object's global layer zero.
 fn mixed_zone_component_local_layer_index(mixed_mgr: &MixedFilamentManager, num_physical: usize, segmentation: &[Vec<ExPolygons>]) -> Vec<Vec<Vec<i32>>> {
     struct TrackedMixedZoneComponent {

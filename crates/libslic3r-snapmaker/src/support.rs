@@ -19,7 +19,7 @@ use libslic3r::support::support_need::SupportNeed;
 use libslic3r::{Error, Result};
 use support_parameters::SupportParameters;
 
-/// PrintObject.cpp:4425-4436 `void PrintObject::_generate_support_material()`. `this` is the object `idx` of `print`,
+/// PrintObject.cpp:4438-4449 `void PrintObject::_generate_support_material()`. `this` is the object `idx` of `print`,
 /// taken out of it.
 pub fn generate_support_material(this: &mut pf::PrintObject, idx: usize, print: &pf::Print, fill_factory: &dyn SupportFillFactory) -> Result<()> {
     if is_tree(SupportType::from_int(this.config().int("support_type"))) {
@@ -46,7 +46,7 @@ pub fn generate_support_material(this: &mut pf::PrintObject, idx: usize, print: 
     support_material::generate(&mut support_material, &support_params, this, fill_factory)
 }
 
-/// PrintObject.cpp:4605-4619 `SupportNecessaryType PrintObject::is_support_necessary()`, with the words of
+/// PrintObject.cpp:4618-4632 `SupportNecessaryType PrintObject::is_support_necessary()`, with the words of
 /// `generate_support_material()` (:660-663) and the layers `add_unsupported_heights` (cli_plate_report.cpp:217-240) reads
 /// before the regions are cleared.
 pub fn is_support_necessary(this: &mut pf::PrintObject, print: &pf::Print) -> Result<Option<SupportNeed>> {

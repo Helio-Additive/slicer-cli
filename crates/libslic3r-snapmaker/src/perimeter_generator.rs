@@ -36,7 +36,7 @@ pub(crate) mod wall_sequence {
     pub const INNER_OUTER_INNER: i32 = 2;
 }
 
-/// PrintConfig.hpp:416 `enum CounterboreHoleBridgingOption`
+/// PrintConfig.hpp:433 `enum CounterboreHoleBridgingOption`
 mod counterbore_hole_bridging {
     pub const CHB_NONE: i32 = 0;
     pub const CHB_BRIDGES: i32 = 1;
@@ -113,7 +113,7 @@ impl PerimeterGeneratorLoop {
         self.depth == 0
     }
 
-    /// PerimeterGenerator.cpp:2543-2552: an island, which may have holes, but it does not have another internal island.
+    /// PerimeterGenerator.cpp:2553-2562: an island, which may have holes, but it does not have another internal island.
     fn is_internal_contour(&self) -> bool {
         // An internal contour is a contour containing no other contours
         self.is_contour && !self.children.iter().any(|l| l.is_contour)
@@ -202,7 +202,7 @@ pub(crate) fn detect_steep_overhang(
     steep
 }
 
-/// PerimeterGenerator.cpp:1095-1121 `static void reorient_perimeters(ExtrusionEntityCollection &entities, bool
+/// PerimeterGenerator.cpp:1101-1127 `static void reorient_perimeters(ExtrusionEntityCollection &entities, bool
 /// steep_overhang_contour, bool steep_overhang_hole, bool reverse_internal_only)`: reorient loop direction.
 pub(crate) fn reorient_perimeters(entities: &mut [Entity], steep_overhang_contour: bool, steep_overhang_hole: bool, reverse_internal_only: bool) {
     if steep_overhang_hole || steep_overhang_contour {
@@ -304,7 +304,7 @@ impl<'a> PerimeterGenerator<'a> {
         }
     }
 
-    /// PerimeterGenerator.cpp:559-655 `void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons,
+    /// PerimeterGenerator.cpp:559-652 `void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons,
     /// ExPolygons &top_fills, ExPolygons &non_top_polygons, ExPolygons &fill_clip) const`. Returns `non_top_polygons`.
     fn split_top_surfaces(&self, orig_polygons: &ExPolygons, top_fills: &mut ExPolygons, fill_clip: &mut ExPolygons) -> ExPolygons {
         // other perimeters
@@ -567,7 +567,7 @@ impl<'a> PerimeterGenerator<'a> {
         out
     }
 
-    /// PerimeterGenerator.cpp:2555-2580 `std::vector<Polygons> PerimeterGenerator::generate_lower_polygons_series(float width)`
+    /// PerimeterGenerator.cpp:2565-2590 `std::vector<Polygons> PerimeterGenerator::generate_lower_polygons_series(float width)`
     pub(crate) fn generate_lower_polygons_series(&self, width: f32) -> Vec<Polygons> {
         let nozzle_diameter = self.wall_nozzle_diameter() as f32;
         let start_offset = (-0.5 * width as f64) as f32;
@@ -584,7 +584,7 @@ impl<'a> PerimeterGenerator<'a> {
         offset_series.iter().map(|o| offset(lower_slices.as_slice(), scale_(*o as f64) as f32)).collect()
     }
 
-    /// `m_lower_slices_polygons` (PerimeterGenerator.cpp:1152-1158, 2116-2122): we consider overhang any part where the
+    /// `m_lower_slices_polygons` (PerimeterGenerator.cpp:1158-1164, 2126-2132): we consider overhang any part where the
     /// entire nozzle diameter is not supported by the lower layer, so we take lower slices and offset them by half the
     /// nozzle diameter used in the current layer.
     pub(crate) fn prepare_lower_slices_polygons(&mut self) {
@@ -604,7 +604,7 @@ impl<'a> PerimeterGenerator<'a> {
         }
     }
 
-    /// PerimeterGenerator.cpp:1123-1672 `void PerimeterGenerator::process_classic()`
+    /// PerimeterGenerator.cpp:1129-1678 `void PerimeterGenerator::process_classic()`
     pub fn process_classic(&mut self) {
         group_region_by_fuzzify(self);
 
@@ -982,7 +982,7 @@ impl<'a> PerimeterGenerator<'a> {
         } // for each island
     }
 
-    /// PerimeterGenerator.cpp:1707-1922 `void PerimeterGenerator::process_no_bridge(Surfaces& all_surfaces, coord_t
+    /// PerimeterGenerator.cpp:1713-1928 `void PerimeterGenerator::process_no_bridge(Surfaces& all_surfaces, coord_t
     /// perimeter_spacing, coord_t ext_perimeter_width)`. Orca: sacrificial bridge layer algorithm ported from SuperSlicer.
     ///
     /// The C++ keeps `Surface* surface = &all_surfaces[surface_idx]` over insertions into the vector; this reads
@@ -1241,7 +1241,7 @@ fn polygons_covered_by_width(entities: &[ExtrusionEntityType], scaled_epsilon: f
     out
 }
 
-/// PerimeterGenerator.cpp:1359-1415, the nesting of the loops of an island: afterwards all loops should be in `contours[0]`.
+/// PerimeterGenerator.cpp:1365-1421, the nesting of the loops of an island: afterwards all loops should be in `contours[0]`.
 fn nest_loops(contours: &mut [PerimeterGeneratorLoops], holes: &mut [PerimeterGeneratorLoops], loop_number: i32) {
     let loops = (loop_number + 1) as usize;
     // Hands the loop to the first of `parents` that contains it, else back.
@@ -1284,7 +1284,7 @@ fn nest_loops(contours: &mut [PerimeterGeneratorLoops], holes: &mut [PerimeterGe
     }
 }
 
-/// PerimeterGenerator.cpp:1452-1550, the inner-outer-inner order of the walls of an island, which come ordered from external
+/// PerimeterGenerator.cpp:1458-1556, the inner-outer-inner order of the walls of an island, which come ordered from external
 /// to internal.
 fn sandwich_order(entities: &mut [Entity]) {
     // Initiate reorder sequence to bring any index 1 (first internal) perimeters ahead of any second internal perimeters

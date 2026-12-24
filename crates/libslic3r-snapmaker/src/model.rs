@@ -5,7 +5,7 @@ use libslic3r::config::ConfigOptionResolver;
 use libslic3r::model::{ExtruderParams, GlobalSpeedMap, ModelObject, ModelVolume};
 use std::collections::BTreeMap;
 
-/// Model.cpp:3412-3450 `double Model::findMaxSpeed(const ModelObject* object)`; `print_speed_map` is `Model::printSpeedMap`.
+/// Model.cpp:3467-3505 `double Model::findMaxSpeed(const ModelObject* object)`; `print_speed_map` is `Model::printSpeedMap`.
 /// Update the maxSpeed of an object if it is different from the global configuration.
 pub fn find_max_speed(object: &ModelObject, print_speed_map: &GlobalSpeedMap) -> f64 {
     let object_keys = object.config.keys();
@@ -60,7 +60,7 @@ pub fn find_max_speed(object: &ModelObject, print_speed_map: &GlobalSpeedMap) ->
     }
 }
 
-/// Model.cpp:3453-3471 `double Model::getThermalLength(const ModelVolume* modelVolumePtr)`; `extruder_params` is
+/// Model.cpp:3508-3526 `double Model::getThermalLength(const ModelVolume* modelVolumePtr)`; `extruder_params` is
 /// `Model::extruderParamsMap`. Thermal length is calculated according to the material of a volume.
 fn get_thermal_length(model_volume: &ModelVolume, object: &ModelObject, extruder_params: &BTreeMap<usize, ExtruderParams>) -> f64 {
     let material = extruder_params.get(&(model_volume.extruder_id(object) as isize as usize)).map(|params| params.material_name.as_str());
@@ -72,7 +72,7 @@ fn get_thermal_length(model_volume: &ModelVolume, object: &ModelObject, extruder
     }
 }
 
-/// Model.cpp:3474-3485 `double Model::getThermalLength(const std::vector<ModelVolume*> modelVolumePtrs)`: the thermal length
+/// Model.cpp:3529-3540 `double Model::getThermalLength(const std::vector<ModelVolume*> modelVolumePtrs)`: the thermal length
 /// of a group is decided by the volume with shortest thermal length.
 pub fn get_thermal_length_of_group(model_volumes: &[&ModelVolume], object: &ModelObject, extruder_params: &BTreeMap<usize, ExtruderParams>) -> f64 {
     model_volumes.iter().map(|volume| get_thermal_length(volume, object, extruder_params)).fold(1250., f64::min)

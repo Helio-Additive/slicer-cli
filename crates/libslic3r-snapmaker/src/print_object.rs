@@ -51,7 +51,7 @@ const EVST_ALL: i32 = 3;
 const EBL_EXTERNAL_BRIDGE_ONLY: i32 = 1;
 pub(crate) const EBL_INTERNAL_BRIDGE_ONLY: i32 = 2;
 pub(crate) const EBL_APPLY_TO_ALL: i32 = 3;
-// PrintConfig.hpp:416-418 `enum CounterboreHoleBridgingOption`
+// PrintConfig.hpp:433-435 `enum CounterboreHoleBridgingOption`
 const CHB_FILLED: i32 = 2;
 
 /// `PrintBase::throw_if_canceled()`
@@ -153,7 +153,7 @@ pub fn prepare_infill(this: &mut PrintObject) -> Result<()> {
 
     // Only active if config->infill_only_where_needed. This step trims the sparse infill,
     // so it acts as an internal support. It maintains all other infill types intact.
-    // `clip_fill_surfaces()`, PrintObject.cpp:4005-4089, returns at once: `PrintObject::infill_only_where_needed` is
+    // `clip_fill_surfaces()`, PrintObject.cpp:4018-4102, returns at once: `PrintObject::infill_only_where_needed` is
     // false and nothing sets it.
     pp_typed("f_clip", &this.layers);
 
@@ -181,7 +181,7 @@ fn num_layers(this: &PrintObject, spiral_mode: bool) -> usize {
     }
 }
 
-/// PrintObject.cpp:1332-1664 `detect_surfaces_type()`.
+/// PrintObject.cpp:1334-1666 `detect_surfaces_type()`.
 ///
 /// This function analyzes slices of a region (SurfaceCollection slices).
 /// Each region slice (instance of Surface) is analyzed, whether it is supported or whether it is the top surface.
@@ -278,7 +278,7 @@ fn detect_surfaces_type(this: &mut PrintObject) -> Result<()> {
     Ok(())
 }
 
-/// The body of the parallel loop of `detect_surfaces_type`, PrintObject.cpp:1364-1506: the typed slices of one region of
+/// The body of the parallel loop of `detect_surfaces_type`, PrintObject.cpp:1366-1508: the typed slices of one region of
 /// one layer.
 fn detect_surfaces_type_of_layer(
     layers: &[Layer],
@@ -422,7 +422,7 @@ fn detect_surfaces_type_of_layer(
     Ok(surfaces_out)
 }
 
-/// The second external bridge layer of `detect_surfaces_type`, PrintObject.cpp:1543-1612. The layers are gone over one
+/// The second external bridge layer of `detect_surfaces_type`, PrintObject.cpp:1545-1614. The layers are gone over one
 /// after the other: a layer reads only the bridges of the layer below, which this loop does not change.
 fn second_external_bridge_layer(this: &mut PrintObject, region_id: usize) -> Result<()> {
     // Only iterate to the second-to-last layer, since we look at layer i+1.
@@ -478,7 +478,7 @@ fn second_external_bridge_layer(this: &mut PrintObject, region_id: usize) -> Res
     Ok(())
 }
 
-/// PrintObject.cpp:1666-1746 `process_external_surfaces()`.
+/// PrintObject.cpp:1668-1754 `process_external_surfaces()`.
 ///
 /// FIDELITY-NOTE: the C++ first collects for each layer the areas covered by the sparse infill of the layer below and
 /// hands them to `LayerRegion::process_external_surfaces`, whose body in use does not read them. They are not computed
@@ -512,7 +512,7 @@ fn process_external_surfaces_of_object(this: &mut PrintObject) -> Result<()> {
     Ok(())
 }
 
-/// PrintObject.cpp:1754-1762 `struct DiscoverVerticalShellsCacheEntry`
+/// PrintObject.cpp:1762-1770 `struct DiscoverVerticalShellsCacheEntry`
 #[derive(Default)]
 struct DiscoverVerticalShellsCacheEntry {
     // Collected polygons, offsetted
@@ -530,7 +530,7 @@ struct NewInternalSurfaces {
     internal_solid: ExPolygons,
 }
 
-/// PrintObject.cpp:1748-2188 `discover_vertical_shells()`
+/// PrintObject.cpp:1756-2196 `discover_vertical_shells()`
 fn discover_vertical_shells(this: &mut PrintObject) -> Result<()> {
     let spiral_mode = this.print_config.engine_options.get().boolean("spiral_mode");
     let num_layers = num_layers(this, spiral_mode);
@@ -658,7 +658,7 @@ fn discover_vertical_shells(this: &mut PrintObject) -> Result<()> {
     Ok(())
 }
 
-/// The body of the parallel loop over the layers of `discover_vertical_shells`, PrintObject.cpp:1877-2174: the surfaces of
+/// The body of the parallel loop over the layers of `discover_vertical_shells`, PrintObject.cpp:1885-2182: the surfaces of
 /// one region of one layer that take the place of its internal ones, none when they stay.
 fn vertical_shell_of_layer(
     layers: &[Layer],
@@ -829,7 +829,7 @@ fn stoi(s: &str) -> Option<i32> {
     i32::try_from(if s.starts_with('-') { -number } else { number }).ok()
 }
 
-/// utils.cpp:1740-1822 `check_layer_id_pattern()`. Pattern strings:
+/// utils.cpp:1768-1850 `check_layer_id_pattern()`. Pattern strings:
 /// 1. "5#1": insert 1 solid layer every 5 layers. This can be simplified to "5".
 /// 2. "1,7,9": explicitly insert a solid layer at the layers 1, 7, 9.
 pub fn check_layer_id_pattern(pattern: &str, layer_id: i32) -> bool {
@@ -887,7 +887,7 @@ pub fn check_layer_id_pattern(pattern: &str, layer_id: i32) -> bool {
     layer_id % interval < count
 }
 
-/// PrintObject.cpp:4091-4298 `discover_horizontal_shells()`
+/// PrintObject.cpp:4104-4311 `discover_horizontal_shells()`
 fn discover_horizontal_shells(this: &mut PrintObject) -> Result<()> {
     for region_id in 0..this.num_printing_regions() {
         for i in 0..this.layers.len() {
@@ -919,7 +919,7 @@ fn discover_horizontal_shells(this: &mut PrintObject) -> Result<()> {
     Ok(())
 }
 
-/// The body of the loop over the surface types of `discover_horizontal_shells`, PrintObject.cpp:4117-4284.
+/// The body of the loop over the surface types of `discover_horizontal_shells`, PrintObject.cpp:4130-4297.
 fn horizontal_shells_of_type(
     this: &mut PrintObject,
     region_id: usize,
@@ -1112,7 +1112,7 @@ fn horizontal_shells_of_type(
     }
 }
 
-/// PrintObject.cpp:4302-4423 `combine_infill()`: combine fill surfaces across layers to honor the "infill every N layers"
+/// PrintObject.cpp:4315-4436 `combine_infill()`: combine fill surfaces across layers to honor the "infill every N layers"
 /// option. Idempotence of this method is guaranteed by the fact that we don't remove things from fill_surfaces but we
 /// only turn them into VOID surfaces, thus preserving the boundaries.
 fn combine_infill(this: &mut PrintObject) -> Result<()> {
@@ -1193,7 +1193,7 @@ fn combine_infill(this: &mut PrintObject) -> Result<()> {
             for i in layerms.clone().skip(1) {
                 intersection = intersection_ex(surfaces_of(i).as_slice(), intersection.as_slice());
             }
-            // `LayerRegion::infill_area_threshold()`, LayerRegion.cpp:1042-1046
+            // `LayerRegion::infill_area_threshold()`, LayerRegion.cpp:1089-1093
             let ss = flow(&this.layers[*layerms.start()], region_id, FlowRole::SolidInfill)?.scaled_spacing() as f64;
             let area_threshold = ss * ss;
             if !intersection.is_empty() && area_threshold > 0. {
@@ -1261,7 +1261,7 @@ pub(crate) fn object_has_brim(config: &DynamicPrintConfig, object: &ModelObject)
         && config.int("raft_layers") <= 0
 }
 
-/// PrintObject.cpp:3365-3384 `std::vector<unsigned int> PrintObject::object_extruders() const`: 0-based indices of extruders
+/// PrintObject.cpp:3378-3397 `std::vector<unsigned int> PrintObject::object_extruders() const`: 0-based indices of extruders
 /// used to print the object (without brim, support and other helper extrusions).
 pub fn object_extruders(this: &pf::PrintObject, print: &pf::Print) -> Vec<u32> {
     let mut extruders = Vec::new();
@@ -1284,7 +1284,7 @@ pub fn object_extruders(this: &pf::PrintObject, print: &pf::Print) -> Vec<u32> {
     extruders
 }
 
-/// PrintObject.cpp:3860-3968 `bool PrintObject::update_layer_height_profile(const ModelObject &model_object, const
+/// PrintObject.cpp:3873-3981 `bool PrintObject::update_layer_height_profile(const ModelObject &model_object, const
 /// SlicingParameters &slicing_parameters, std::vector<coordf_t> &layer_height_profile, const PrintObject *print_object)`
 /// `print_object` is the object with its print; without one, only the settings of the model's object count.
 pub fn update_layer_height_profile(
@@ -1371,7 +1371,7 @@ fn append_vertical_points(mesh: &indexed_triangle_set, trafo: &[f64; 16], vertic
 pub struct PaintedSupports;
 
 impl CustomFacetsProjector for PaintedSupports {
-    /// PrintObject.cpp:4807-4840 `void PrintObject::project_and_append_custom_facets(bool seam, EnforcerBlockerType type,
+    /// PrintObject.cpp:4820-4853 `void PrintObject::project_and_append_custom_facets(bool seam, EnforcerBlockerType type,
     /// std::vector<Polygons>& out, std::vector<std::pair<Vec3f, Vec3f>>* vertical_points) const`
     ///
     /// Every caller passes `seam == false`: the branch for the painted seam (`project_triangles_to_slabs`) is not reached

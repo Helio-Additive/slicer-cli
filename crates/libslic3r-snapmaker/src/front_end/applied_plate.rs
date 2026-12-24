@@ -78,7 +78,7 @@ fn real_filaments(config: &DynamicPrintConfig, used: BTreeSet<i32>) -> BTreeSet<
     real
 }
 
-/// cli_snapmaker.cpp:959-1007 `post_apply_filament_notes` (Plater.cpp:13388-13450, GLCanvas3D.cpp:11061-11080)
+/// cli_snapmaker.cpp:959-1007 `post_apply_filament_notes` (Plater.cpp:13478-13540, GLCanvas3D.cpp:12294-12313)
 fn post_apply_filament_notes(plate: &AppliedPlate<'_>, used: &[u32]) {
     let AppliedPlate { config, plate_id, .. } = *plate;
     let note = |tag: &str, text: &str| {
@@ -121,7 +121,7 @@ fn snapmaker_pre_slice_check(plate: &AppliedPlate<'_>) -> Result<(), PlateRefusa
     Ok(())
 }
 
-/// cli_snapmaker.cpp:11-70 `desktop_used_filament_slots` (Plater.cpp:505-570), from 0
+/// cli_snapmaker.cpp:11-70 `desktop_used_filament_slots` (Plater.cpp:511-582), from 0
 fn desktop_used_filament_slots(plate: &AppliedPlate<'_>, objects: &[&ModelObject], num_filaments: i32) -> BTreeSet<usize> {
     let mut slots = BTreeSet::new();
     let mut insert = |id: i32| {
@@ -157,7 +157,7 @@ fn desktop_used_filament_slots(plate: &AppliedPlate<'_>, objects: &[&ModelObject
     slots
 }
 
-/// cli_snapmaker.cpp:319-530 `desktop_pre_slice_blockers` (Plater.cpp:21485-21530): the code and the sentence of the refusal, or
+/// cli_snapmaker.cpp:319-530 `desktop_pre_slice_blockers` (Plater.cpp:21704-21749): the code and the sentence of the refusal, or
 /// a warning. There is no flag that allows a mix of temperatures in this program.
 fn desktop_pre_slice_blockers(plate: &AppliedPlate<'_>) -> Result<Option<String>, (i32, String)> {
     let AppliedPlate { loaded, config, model, plate_id } = *plate;
@@ -166,7 +166,7 @@ fn desktop_pre_slice_blockers(plate: &AppliedPlate<'_>) -> Result<Option<String>
         return Ok(None);
     }
     let names: &[String] = if loaded.optptr("filament_settings_id").is_some() { config.strings("filament_settings_id") } else { &[] };
-    // "[1] Name", the desktop's `filament_display_label` (Plater.cpp:280-300)
+    // "[1] Name", the desktop's `filament_display_label` (Plater.cpp:282-305)
     let label = |slot: usize| format!("[{}] {}", slot + 1, names.get(slot).map_or("unknown", String::as_str));
     let list = |slots: &[usize]| slots.iter().map(|&slot| label(slot)).collect::<Vec<_>>().join(", ");
 
@@ -180,7 +180,7 @@ fn desktop_pre_slice_blockers(plate: &AppliedPlate<'_>) -> Result<Option<String>
     };
     let used = desktop_used_filament_slots(plate, &objects, filament_types.len() as i32);
 
-    // `check_filament_temp_mixing` (Plater.cpp:22343-22492)
+    // `check_filament_temp_mixing` (Plater.cpp:22567-22722)
     let high_flags = config.booleans("filament_is_high_temperature");
     let (high, low): (Vec<usize>, Vec<usize>) = used.iter().partition(|&&slot| high_flags.get(slot).is_some_and(|&flag| flag != 0));
     if !high.is_empty() && !low.is_empty() {
@@ -194,7 +194,7 @@ fn desktop_pre_slice_blockers(plate: &AppliedPlate<'_>) -> Result<Option<String>
         ));
     }
 
-    // `get_cold_plate_compat_state` (Plater.cpp:22820-22900): the Cool Steel Plate has the plate type of the Supertack one.
+    // `get_cold_plate_compat_state` (Plater.cpp:23064-23144): the Cool Steel Plate has the plate type of the Supertack one.
     let mut warning = None;
     if loaded.optptr("curr_bed_type").is_some() && config.int("curr_bed_type") == BedType::BtSuperTack as i32 {
         let of = |key: &str, slot: usize| config.ints(key).get(slot).copied().unwrap_or(0);
@@ -225,8 +225,8 @@ fn desktop_pre_slice_blockers(plate: &AppliedPlate<'_>) -> Result<Option<String>
 
     check_mixed_filaments(plate, &objects, filament_types, &label)?;
 
-    // `check_flow_ratio_zero` (Plater.cpp:22669-22770): the first value of the filament's group in an option with a value for
-    // each flow (`get_config_idx`, PrintConfig.cpp:7571-7583).
+    // `check_flow_ratio_zero` (Plater.cpp:22907-23014): the first value of the filament's group in an option with a value for
+    // each flow (`get_config_idx`, PrintConfig.cpp:7684-7696).
     let flow_ratios = config.floats("filament_flow_ratio");
     let steps = config.ints("filament_flow_step_size");
     let group_start = |slot: usize| if steps.is_empty() { slot } else { (0..slot).map(|i| steps.get(i).map_or(1, |&step| step.max(1) as usize)).sum() };
@@ -247,7 +247,7 @@ fn desktop_pre_slice_blockers(plate: &AppliedPlate<'_>) -> Result<Option<String>
     Ok(warning)
 }
 
-/// `has_incompatible_mixed_filament_in_use` (Plater.cpp:13466-13517)
+/// `has_incompatible_mixed_filament_in_use` (Plater.cpp:13556-13607)
 fn check_mixed_filaments(plate: &AppliedPlate<'_>, objects: &[&ModelObject], filament_types: &[String], label: &dyn Fn(usize) -> String) -> Result<(), (i32, String)> {
     let AppliedPlate { config, plate_id, .. } = *plate;
     let physical = config.floats("filament_diameter").len().max(1);
@@ -284,14 +284,14 @@ fn check_mixed_filaments(plate: &AppliedPlate<'_>, objects: &[&ModelObject], fil
     Ok(())
 }
 
-/// MixedColorMatchHelpers.cpp:1031-1040: the materials the rule of the mixed filaments knows.
+/// MixedColorMatchHelpers.cpp:1132-1141: the materials the rule of the mixed filaments knows.
 const MIX_CATEGORIES: [&str; 9] = ["PLA", "PETG", "TPU", "PET", "ABS", "ASA", "PC", "PA", "SUPPORT"];
 
 fn mix_category(name: &str) -> Option<usize> {
     MIX_CATEGORIES.iter().position(|&category| category == name)
 }
 
-/// MixedColorMatchHelpers.cpp:1056-1124: which materials go together, from the application's filament_compatibility.json.
+/// MixedColorMatchHelpers.cpp:1157-1225: which materials go together, from the application's filament_compatibility.json.
 struct MixTable {
     compatible: [[bool; MIX_CATEGORIES.len()]; MIX_CATEGORIES.len()],
     /// Why the file was not read
@@ -329,7 +329,7 @@ impl MixTable {
     }
 }
 
-/// MixedColorMatchHelpers.cpp:1258-1318 `is_filament_compatible(MixedFilament)`: whether the materials a mixed filament is made of go
+/// MixedColorMatchHelpers.cpp:1359-1419 `is_filament_compatible(MixedFilament)`: whether the materials a mixed filament is made of go
 /// together.
 fn mixed_filament_compatible(mf: &MixedFilament, num_physical: usize, filament_types: &[String], table: &mut Option<MixTable>) -> bool {
     let mut ids: Vec<u32> = Vec::new();
@@ -348,7 +348,7 @@ fn mixed_filament_compatible(mf: &MixedFilament, num_physical: usize, filament_t
         1 => return true,
         _ => {}
     }
-    // MixedColorMatchHelpers.cpp:1214-1256 `is_filament_compatible(ids)`
+    // MixedColorMatchHelpers.cpp:1315-1357 `is_filament_compatible(ids)`
     let Some(categories) = ids.iter().map(|&id| mix_category(filament_types.get(id as usize - 1)?)).collect::<Option<Vec<usize>>>() else { return false };
     if categories.iter().all(|&category| category == categories[0]) {
         return true;

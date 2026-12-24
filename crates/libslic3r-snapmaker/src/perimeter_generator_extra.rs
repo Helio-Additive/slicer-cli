@@ -22,7 +22,7 @@ fn squared_norm(a: &Point, b: &Point) -> f64 {
     x * x + y * y
 }
 
-/// PerimeterGenerator.cpp:663-674 `bool paths_touch(const ExtrusionPath &path_one, const ExtrusionPath &path_two, double
+/// PerimeterGenerator.cpp:660-671 `bool paths_touch(const ExtrusionPath &path_one, const ExtrusionPath &path_two, double
 /// limit_distance)`: find out if paths touch - at least one point of one path is within limit distance of second path.
 fn paths_touch(path_one: &ExtrusionPath, path_two: &ExtrusionPath, limit_distance: f64) -> bool {
     let lines_two = LinesDistancer::new(path_two.polyline.lines());
@@ -33,7 +33,7 @@ fn paths_touch(path_one: &ExtrusionPath, path_two: &ExtrusionPath, limit_distanc
     path_two.polyline.points.iter().any(|p| lines_one.distance_from_lines::<false>(*p) < limit_distance)
 }
 
-/// PerimeterGenerator.cpp:676-726 `Polylines reconnect_polylines(const Polylines &polylines, double limit_distance)`
+/// PerimeterGenerator.cpp:673-723 `Polylines reconnect_polylines(const Polylines &polylines, double limit_distance)`
 fn reconnect_polylines(polylines: &[Polyline], limit_distance: f64) -> Polylines {
     if polylines.is_empty() {
         return Polylines::new();
@@ -70,7 +70,7 @@ fn reconnect_polylines(polylines: &[Polyline], limit_distance: f64) -> Polylines
     connected.into_iter().rev().flatten().collect()
 }
 
-/// PerimeterGenerator.cpp:728-857 `ExtrusionPaths sort_extra_perimeters(const ExtrusionPaths& extra_perims, int
+/// PerimeterGenerator.cpp:725-854 `ExtrusionPaths sort_extra_perimeters(const ExtrusionPaths& extra_perims, int
 /// index_of_first_unanchored, double extrusion_spacing)`
 fn sort_extra_perimeters(extra_perims: &[ExtrusionPath], index_of_first_unanchored: usize, extrusion_spacing: f64) -> ExtrusionPaths {
     if extra_perims.is_empty() {
@@ -182,7 +182,7 @@ fn sort_extra_perimeters(extra_perims: &[ExtrusionPath], index_of_first_unanchor
     reconnected
 }
 
-/// `expand(x, delta, EXTRA_PERIMETER_OFFSET_PARAMETERS)` (PerimeterGenerator.cpp:859)
+/// `expand(x, delta, EXTRA_PERIMETER_OFFSET_PARAMETERS)` (PerimeterGenerator.cpp:856)
 fn expand_extra(x: &Polygons, delta: f64) -> Polygons {
     x.as_slice().expand(delta as f32, JoinType::jtSquare, 0.)
 }
@@ -197,7 +197,7 @@ fn area(polys: &[Polygon]) -> f64 {
     polys.iter().fold(0., |s, p| s + p.area())
 }
 
-/// PerimeterGenerator.cpp:863-1060 `generate_extra_perimeters_over_overhangs(ExPolygons infill_area, const Polygons
+/// PerimeterGenerator.cpp:860-1059 `generate_extra_perimeters_over_overhangs(ExPolygons infill_area, const Polygons
 /// &lower_slices_polygons, int perimeter_count, const Flow &overhang_flow, double scaled_resolution, const
 /// PrintObjectConfig &object_config, const PrintConfig &print_config, float external_infill_margin)`. Function will generate extra perimeters clipped
 /// over nonbridgeable areas of the provided surface and returns both the new perimeters and Polygons filled by those
@@ -367,7 +367,7 @@ fn generate_extra_perimeters_over_overhangs(
 }
 
 impl PerimeterGenerator<'_> {
-    /// PerimeterGenerator.cpp:1062-1093 `void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area)`
+    /// PerimeterGenerator.cpp:1061-1099 `void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area)`
     pub(crate) fn apply_extra_perimeters(&mut self, infill_area: &ExPolygons) {
         if !self.m_spiral_vase
             && self.lower_slices.is_some()

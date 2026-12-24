@@ -1127,8 +1127,8 @@ fn group_fills(layer: &Layer, object: &ObjectOfLayers, lock_param: &mut LockRegi
     Ok(surface_fills)
 }
 
-/// The filler of a surface fill as `Layer::make_fills` (Fill.cpp:1199-1239) and
-/// `Layer::generate_sparse_infill_polylines_for_anchoring` (Fill.cpp:1391-1422) make it.
+/// The filler of a surface fill as `Layer::make_fills` (Fill.cpp:1199-1249) and
+/// `Layer::generate_sparse_infill_polylines_for_anchoring` (Fill.cpp:1401-1432) make it.
 fn new_filler<'a>(
     layer: &'a Layer,
     object: &ObjectOfLayers,
@@ -1196,7 +1196,7 @@ fn symmetric_y(expolygon: &mut ExPolygon, x_axis: i64) {
     }
 }
 
-/// Fill.cpp:1176-1327 `void Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive::Octree*
+/// Fill.cpp:1176-1337 `void Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive::Octree*
 /// support_fill_octree, FillLightning::Generator* lightning_generator)`: `fills.entities` of every region of the layer.
 pub fn make_fills(layer: &Layer, object: &ObjectOfLayers, octrees: (Option<&Octree>, Option<&Octree>), lightning_generator: Option<&Generator>) -> Result<Vec<Vec<ExtrusionEntityType>>> {
     use InfillPattern::*;
@@ -1286,7 +1286,7 @@ pub fn make_fills(layer: &Layer, object: &ObjectOfLayers, octrees: (Option<&Octr
     Ok(fills)
 }
 
-/// Fill.cpp:1328-1450 `Polylines Layer::generate_sparse_infill_polylines_for_anchoring(FillAdaptive::Octree*
+/// Fill.cpp:1338-1460 `Polylines Layer::generate_sparse_infill_polylines_for_anchoring(FillAdaptive::Octree*
 /// adaptive_fill_octree, FillAdaptive::Octree* support_fill_octree, FillLightning::Generator* lightning_generator) const`.
 ///
 /// This produces the geometric polylines of internal sparse infill for the current layer (using the same infill pattern,
@@ -1331,7 +1331,7 @@ pub fn generate_sparse_infill_polylines_for_anchoring(
     Ok(sparse_infill_polylines)
 }
 
-/// Fill.cpp:1460-1524 `struct IroningParams`
+/// Fill.cpp:1470-1534 `struct IroningParams`
 #[derive(Clone, Copy)]
 struct IroningParams {
     pattern: InfillPattern,
@@ -1353,7 +1353,7 @@ impl IroningParams {
     }
 }
 
-/// Fill.cpp:1452-1677 `void Layer::make_ironing()`. Create ironing extrusions over top surfaces: what each region of the
+/// Fill.cpp:1462-1687 `void Layer::make_ironing()`. Create ironing extrusions over top surfaces: what each region of the
 /// layer gets at the end of its `fills.entities`.
 fn make_ironing(layer: &Layer, object: &ObjectOfLayers) -> Result<Vec<Vec<ExtrusionEntityType>>> {
     // LayerRegion::slices contains surfaces marked with SurfaceType.

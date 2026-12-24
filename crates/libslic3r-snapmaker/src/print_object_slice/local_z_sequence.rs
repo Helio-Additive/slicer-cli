@@ -1,4 +1,4 @@
-//! PrintObjectSlice.cpp:1620-1813 and 1886-2025: which filaments the passes of a mixed filament alternate between. The C++ has
+//! PrintObjectSlice.cpp:1645-1838 and 1911-2050: which filaments the passes of a mixed filament alternate between. The C++ has
 //! these functions beside those of MixedFilament.cpp, and they do not give the same: the weights stay as they were written, and
 //! a cycle that is too long is shortened in another way.
 
@@ -6,7 +6,7 @@ use super::mm_segmentation::local_z_eligible_mixed_row;
 use crate::c_str::atoi;
 use crate::mixed_filament::{decode_gradient_component_ids, gcd, MixedFilament, SIMPLE};
 
-/// PrintObjectSlice.cpp:1620-1651 `static std::vector<int> decode_gradient_component_weights(const MixedFilament &mf, size_t
+/// PrintObjectSlice.cpp:1645-1676 `static std::vector<int> decode_gradient_component_weights(const MixedFilament &mf, size_t
 /// expected_components)`, and 1 for each component where it has no weights.
 fn gradient_component_weights(mf: &MixedFilament, expected_components: usize) -> Vec<i32> {
     let weights: Vec<i32> = mf
@@ -22,7 +22,7 @@ fn gradient_component_weights(mf: &MixedFilament, expected_components: usize) ->
     }
 }
 
-/// PrintObjectSlice.cpp:1653-1737
+/// PrintObjectSlice.cpp:1678-1762
 fn reduce_weight_counts_to_cycle_limit(counts: &mut Vec<i32>, cycle_limit: usize) {
     let total: i32 = counts.iter().sum();
     if cycle_limit == 0 || total <= 0 || total as usize <= cycle_limit {
@@ -84,7 +84,7 @@ fn reduce_weight_counts_to_cycle_limit(counts: &mut Vec<i32>, cycle_limit: usize
     *counts = reduced;
 }
 
-/// PrintObjectSlice.cpp:1739-1813, with `max_cycle_limit` 0 for none
+/// PrintObjectSlice.cpp:1764-1838, with `max_cycle_limit` 0 for none
 fn build_weighted_gradient_sequence(weights: &[i32], max_cycle_limit: usize) -> Vec<usize> {
     let mut counts: Vec<i32> = weights.iter().map(|&weight| weight.max(0)).collect();
     if counts.iter().all(|&count| count == 0) {
@@ -122,7 +122,7 @@ fn build_weighted_gradient_sequence(weights: &[i32], max_cycle_limit: usize) -> 
         .collect()
 }
 
-/// PrintObjectSlice.cpp:1897-1918: the components of a mixed filament of three or more, and their weights
+/// PrintObjectSlice.cpp:1922-1943: the components of a mixed filament of three or more, and their weights
 pub fn local_z_direct_multicolor_row(mf: &MixedFilament, num_physical: usize) -> Option<(Vec<u32>, Vec<i32>)> {
     if !local_z_eligible_mixed_row(mf) {
         return None;
@@ -135,7 +135,7 @@ pub fn local_z_direct_multicolor_row(mf: &MixedFilament, num_physical: usize) ->
     Some((ids, weights))
 }
 
-/// PrintObjectSlice.cpp:1920-1933 `struct LocalZActivePair`: the two filaments the passes of a layer alternate between. It comes
+/// PrintObjectSlice.cpp:1945-1958 `struct LocalZActivePair`: the two filaments the passes of a layer alternate between. It comes
 /// from the cycle of pairs of its row where the row has one.
 #[derive(Clone, Copy)]
 pub struct LocalZActivePair {
@@ -151,14 +151,14 @@ impl LocalZActivePair {
     }
 }
 
-/// PrintObjectSlice.cpp:1954-1975
+/// PrintObjectSlice.cpp:1979-2000
 fn local_z_pair_option(component_a: u32, component_b: u32, weight_a: i32, weight_b: i32) -> LocalZActivePair {
     let pair_total = (weight_a + weight_b).max(1);
     let mix_b_percent = ((100.0 * weight_b as f64 / pair_total as f64).round() as i32).clamp(1, 99);
     LocalZActivePair { component_a, component_b, mix_b_percent }
 }
 
-/// PrintObjectSlice.cpp:1977-2025: the pairs a mixed filament of three or more components goes through, one per layer
+/// PrintObjectSlice.cpp:2002-2050: the pairs a mixed filament of three or more components goes through, one per layer
 pub fn build_local_z_pair_cycle_for_row(mf: &MixedFilament, num_physical: usize) -> Vec<LocalZActivePair> {
     if !mf.enabled || num_physical == 0 || mf.distribution_mode == SIMPLE {
         return Vec::new();

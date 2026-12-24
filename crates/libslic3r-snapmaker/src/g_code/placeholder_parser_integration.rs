@@ -1,4 +1,4 @@
-//! GCode.cpp:1708-1815 `GCode::PlaceholderParserIntegration` and 3752-3880, what processes the custom G-code.
+//! GCode.cpp:1717-1824 `GCode::PlaceholderParserIntegration` and 3752-3880, what processes the custom G-code.
 
 use super::{GCode, MAXIMUM_EXTRUDER_NUMBER};
 use crate::config_access::ConfigAccess;
@@ -48,7 +48,7 @@ impl<'a> PlaceholderParserIntegration<'a> {
         })
     }
 
-    /// GCode.cpp:1708-1726
+    /// GCode.cpp:1717-1735
     fn reset(&mut self) {
         self.failed_templates.clear();
         self.output_config = DynamicConfig::default();
@@ -67,7 +67,7 @@ impl<'a> PlaceholderParserIntegration<'a> {
         self.output_config.option(key).and_then(|opt| opt.vector_values_any()).and_then(|any| any.downcast_ref::<Vec<f64>>()).cloned().unwrap_or_default()
     }
 
-    /// GCode.cpp:1728-1764
+    /// GCode.cpp:1737-1773
     pub fn init(&mut self, writer: &GCodeWriter) {
         self.reset();
         if let Some(last) = writer.extruders().last() {
@@ -95,7 +95,7 @@ impl<'a> PlaceholderParserIntegration<'a> {
         self.parser.set("zhop", writer.get_zhop());
     }
 
-    /// GCode.cpp:1766-1800
+    /// GCode.cpp:1775-1809
     fn update_from_gcodewriter(&mut self, writer: &GCodeWriter) {
         let pos = writer.get_position();
         self.position = vec![pos.x, pos.y, pos.z];
@@ -140,7 +140,7 @@ impl<'a> PlaceholderParserIntegration<'a> {
         }
     }
 
-    /// GCode.cpp:1802-1815. Throw if any of the output vector variables were resized by the script.
+    /// GCode.cpp:1811-1824. Throw if any of the output vector variables were resized by the script.
     fn validate_output_vector_variables(&self) -> Result<(), String> {
         let check = |key: &str, size: usize| {
             if self.output_config.has(key) && self.output(key).len() != size {
@@ -163,7 +163,7 @@ fn floats(values: &[f64]) -> Box<dyn ConfigOption> {
 }
 
 impl GCode<'_> {
-    /// GCode.cpp:3752-3797
+    /// GCode.cpp:3770-3815
     fn build_placeholder_process_config(&self, current_extruder_id: u32, config_override: Option<&DynamicConfig>) -> Result<DynamicConfig, String> {
         let mut process_config_override = DynamicConfig::default();
         let process_config_idx = get_config_idx(&self.m_config, ConfigFlowDomain::Process, current_extruder_id);
@@ -188,7 +188,7 @@ impl GCode<'_> {
         Ok(process_config_override)
     }
 
-    /// GCode.cpp:3799-3880
+    /// GCode.cpp:3817-3898
     pub fn placeholder_parser_process(&mut self, name: &str, templ: &str, current_extruder_id: u32, config_override: Option<&DynamicConfig>) -> String {
         match self.placeholder_parser_process_impl(templ, current_extruder_id, config_override) {
             Ok(output) => output,
@@ -246,7 +246,7 @@ impl GCode<'_> {
         Ok(output)
     }
 
-    /// GCode.cpp:3535-3545
+    /// GCode.cpp:3553-3563
     pub(super) fn check_placeholder_parser_failed(&self) -> Result<(), String> {
         let failed = &self.m_placeholder_parser_integration.failed_templates;
         if failed.is_empty() {

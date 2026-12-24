@@ -321,7 +321,7 @@ impl LayerTools {
         self.region_infill_filament(region, "solid_infill_filament")
     }
 
-    /// ToolOrdering.cpp:102-107 `infill_filament_id_1based` and GCode.cpp:5547-5559 `configured_extruder_id`
+    /// ToolOrdering.cpp:102-107 `infill_filament_id_1based` and GCode.cpp:5565-5577 `configured_extruder_id`
     pub fn infill_filament(&self, extrusions: &ExtrusionEntityCollection, region: &PrintRegion) -> u32 {
         let role = front_role(extrusions);
         if internal_solid_infill_uses_sparse_filament(region, role) {

@@ -1,10 +1,10 @@
-//! PrintConfig.cpp:7375-7610 "Snapmaker: flow-variant support": which value of a vector option belongs to a filament.
+//! PrintConfig.cpp:7486-7723 "Snapmaker: flow-variant support": which value of a vector option belongs to a filament.
 
 use crate::config_access::ConfigAccess;
 use libslic3r::config::{ConfigOption, ConfigOptionResolver, ConfigOptionType, FloatOrPercent};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 
-/// PrintConfig.hpp:362-366
+/// PrintConfig.hpp:379-383
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ConfigFlowDomain {
     /// `filament_flow_support`
@@ -15,25 +15,25 @@ pub enum ConfigFlowDomain {
     Printer,
 }
 
-/// PrintConfig.hpp:368-369
+/// PrintConfig.hpp:385-386
 pub const FLOW_MODE_STANDARD: &str = "standard";
 pub const FLOW_MODE_HIGH_FLOW: &str = "high_flow";
 
-/// PrintConfig.hpp:371-374 `enum FilamentVolumeType`
+/// PrintConfig.hpp:388-391 `enum FilamentVolumeType`
 pub const FVT_STANDARD: i32 = 0;
 pub const FVT_HIGH_FLOW: i32 = 1;
 
-/// PrintConfig.cpp:7377-7384 `strings_option`
+/// PrintConfig.cpp:7488-7495 `strings_option`
 fn strings_option<'a>(config: &'a DynamicPrintConfig, key: &str) -> Option<&'a [String]> {
     option_values::<String>(config, key, ConfigOptionType::CoStrings)
 }
 
-/// PrintConfig.cpp:7386-7393 `ints_option`
+/// PrintConfig.cpp:7497-7504 `ints_option`
 fn ints_option<'a>(config: &'a DynamicPrintConfig, key: &str) -> Option<&'a [i32]> {
     option_values::<i32>(config, key, ConfigOptionType::CoInts)
 }
 
-/// PrintConfig.cpp:7395-7402 `enums_option`
+/// PrintConfig.cpp:7506-7513 `enums_option`
 fn enums_option<'a>(config: &'a DynamicPrintConfig, key: &str) -> Option<&'a [i32]> {
     option_values::<i32>(config, key, ConfigOptionType::CoEnums)
 }
@@ -46,7 +46,7 @@ fn option_values<'a, T: 'static>(config: &'a DynamicPrintConfig, key: &str, ty: 
     opt.vector_values_any()?.downcast_ref::<Vec<T>>().map(Vec::as_slice)
 }
 
-/// PrintConfig.cpp:7404-7410 `const char* to_string(FilamentVolumeType type)`: a value without a name is the standard.
+/// PrintConfig.cpp:7515-7521 `const char* to_string(FilamentVolumeType type)`: a value without a name is the standard.
 pub fn filament_volume_type_to_string(ty: i32) -> &'static str {
     match ty {
         FVT_HIGH_FLOW => FLOW_MODE_HIGH_FLOW,
@@ -54,7 +54,7 @@ pub fn filament_volume_type_to_string(ty: i32) -> &'static str {
     }
 }
 
-/// PrintConfig.cpp:7412-7417 `FilamentVolumeType filament_volume_type_from_string(const std::string &str)`
+/// PrintConfig.cpp:7523-7528 `FilamentVolumeType filament_volume_type_from_string(const std::string &str)`
 pub fn filament_volume_type_from_string(str: &str) -> i32 {
     if str == FLOW_MODE_HIGH_FLOW {
         FVT_HIGH_FLOW
@@ -63,7 +63,7 @@ pub fn filament_volume_type_from_string(str: &str) -> i32 {
     }
 }
 
-/// PrintConfig.cpp:7419-7426 `size_t flow_variant_index(flow_support, mode)`
+/// PrintConfig.cpp:7530-7537 `size_t flow_variant_index(flow_support, mode)`
 pub fn flow_variant_index(flow_support: &[String], mode: &str) -> usize {
     if mode.is_empty() {
         return 0;
@@ -71,7 +71,7 @@ pub fn flow_variant_index(flow_support: &[String], mode: &str) -> usize {
     flow_support.iter().position(|s| s == mode).unwrap_or(0)
 }
 
-/// PrintConfig.cpp:7428-7438
+/// PrintConfig.cpp:7539-7549
 pub fn flow_support_key(domain: ConfigFlowDomain) -> &'static str {
     match domain {
         ConfigFlowDomain::Filament => "filament_flow_support",
@@ -80,7 +80,7 @@ pub fn flow_support_key(domain: ConfigFlowDomain) -> &'static str {
     }
 }
 
-/// PrintConfig.cpp:7440-7464 `filament_flow_variant_options()`
+/// PrintConfig.cpp:7551-7575 `filament_flow_variant_options()`
 pub const FILAMENT_FLOW_VARIANT_OPTIONS: [&str; 19] = [
     "filament_flow_ratio",
     "enable_pressure_advance",
@@ -103,12 +103,12 @@ pub const FILAMENT_FLOW_VARIANT_OPTIONS: [&str; 19] = [
     "filament_minimal_purge_on_wipe_tower",
 ];
 
-/// PrintConfig.cpp:7466-7470
+/// PrintConfig.cpp:7577-7581
 pub fn is_filament_flow_variant_option(key: &str) -> bool {
     FILAMENT_FLOW_VARIANT_OPTIONS.contains(&key)
 }
 
-/// PrintConfig.cpp:7472-7532 `process_flow_variant_options()`
+/// PrintConfig.cpp:7583-7645 `process_flow_variant_options()`
 pub const PROCESS_FLOW_VARIANT_OPTIONS: [&str; 48] = [
     // speed (region / object / gcode / print)
     "outer_wall_speed",
@@ -164,12 +164,12 @@ pub const PROCESS_FLOW_VARIANT_OPTIONS: [&str; 48] = [
     "extrusion_rate_smoothing_external_perimeter_only",
 ];
 
-/// PrintConfig.cpp:7534-7538
+/// PrintConfig.cpp:7647-7651
 pub fn is_process_flow_variant_option(key: &str) -> bool {
     PROCESS_FLOW_VARIANT_OPTIONS.contains(&key)
 }
 
-/// PrintConfig.cpp:7552-7606 `size_t get_config_idx(const ConfigBase &config, ConfigFlowDomain domain, unsigned int filament_id)`
+/// PrintConfig.cpp:7665-7719 `size_t get_config_idx(const ConfigBase &config, ConfigFlowDomain domain, unsigned int filament_id)`
 pub fn get_config_idx(config: &DynamicPrintConfig, domain: ConfigFlowDomain, filament_id: u32) -> usize {
     let filament_id = filament_id as usize;
     let volume_types = enums_option(config, "filament_volume_type").filter(|v| !v.is_empty());
@@ -204,7 +204,7 @@ pub fn get_config_idx(config: &DynamicPrintConfig, domain: ConfigFlowDomain, fil
     }
 }
 
-/// PrintConfig.hpp:403-408 `get_value_at(config, opt, domain, filament_id)`, one method for each class of `opt`.
+/// PrintConfig.hpp:420-425 `get_value_at(config, opt, domain, filament_id)`, one method for each class of `opt`.
 pub trait FlowValue: ConfigAccess {
     fn config_idx(&self, domain: ConfigFlowDomain, filament_id: u32) -> usize;
 

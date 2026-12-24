@@ -1,4 +1,4 @@
-//! GCode.cpp:265-470: `OozePrevention` and `Wipe`.
+//! GCode.cpp:265-466: `OozePrevention` and `Wipe`.
 
 use super::{ETags, GCode};
 use crate::config_access::ConfigAccess;
@@ -89,7 +89,7 @@ impl GCode<'_> {
         libslic3r::config::ConfigBase::get_abs_value(&self.m_config, "wipe_speed").unwrap_or_else(|e| panic!("wipe_speed: {e}"))
     }
 
-    /// GCode.cpp:378-440 `Wipe::calculateWipeRetractionLengths`. Function to calculate the excess retraction length that
+    /// GCode.cpp:378-436 `Wipe::calculateWipeRetractionLengths`. Function to calculate the excess retraction length that
     /// should be retracted either before or after wiping in order for the wipe operation to respect the filament
     /// retraction speed
     pub(super) fn calculate_wipe_retraction_lengths(&self, toolchange: bool) -> RetractionValues {
@@ -146,7 +146,7 @@ impl GCode<'_> {
         values(retraction_before_wipe, retraction_during_wipe)
     }
 
-    /// GCode.cpp:442-515 `Wipe::wipe`
+    /// GCode.cpp:438-511 `Wipe::wipe`
     pub(super) fn wipe(&mut self, length: f64, is_last: bool) -> String {
         let mut gcode = String::new();
 

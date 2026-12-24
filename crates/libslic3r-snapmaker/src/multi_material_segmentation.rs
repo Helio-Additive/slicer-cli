@@ -53,7 +53,7 @@ struct Segmentation<'a> {
     include_top_and_bottom_layers: bool,
 }
 
-/// MultiMaterialSegmentation.cpp:2200-2237 `std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(const
+/// MultiMaterialSegmentation.cpp:2216-2253 `std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(const
 /// PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback)`: `[layer][state]`, state 0 for what is
 /// not painted, state n for filament n.
 pub fn multi_material_segmentation_by_painting(print_object: &PrintObject) -> Result<Vec<Vec<ExPolygons>>> {
@@ -73,7 +73,7 @@ pub fn multi_material_segmentation_by_painting(print_object: &PrintObject) -> Re
     )
 }
 
-/// MultiMaterialSegmentation.cpp:2240-2258 `std::vector<std::vector<ExPolygons>> fuzzy_skin_segmentation_by_painting(const
+/// MultiMaterialSegmentation.cpp:2256-2274 `std::vector<std::vector<ExPolygons>> fuzzy_skin_segmentation_by_painting(const
 /// PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback)`: `[layer][state]`, state 1 for what is
 /// painted with fuzzy skin.
 pub fn fuzzy_skin_segmentation_by_painting(print_object: &PrintObject) -> Result<Vec<Vec<ExPolygons>>> {
@@ -103,7 +103,7 @@ pub fn fuzzy_skin_segmentation_by_painting(print_object: &PrintObject) -> Result
     )
 }
 
-/// MultiMaterialSegmentation.cpp:1958-2197 `segmentation_by_painting()`.
+/// MultiMaterialSegmentation.cpp:1974-2213 `segmentation_by_painting()`.
 fn segmentation_by_painting(print_object: &PrintObject, segmentation: &Segmentation<'_>) -> Result<Vec<Vec<ExPolygons>>> {
     let layers = print_object.layers();
     let num_layers = layers.len();
@@ -152,7 +152,7 @@ fn segmentation_by_painting(print_object: &PrintObject, segmentation: &Segmentat
     merge_segmented_layers(&segmented_regions, &top_and_bottom_layers, num_facets_states)
 }
 
-/// MultiMaterialSegmentation.cpp:1985-2017: the slices of all the regions of a layer in one, without small parts and holes.
+/// MultiMaterialSegmentation.cpp:2001-2033: the slices of all the regions of a layer in one, without small parts and holes.
 fn preprocess_slices(layer: &Layer) -> ExPolygons {
     let grow = (10. * scaled_epsilon()) as f32;
     let mut ex_polygons = ExPolygons::new();
@@ -177,7 +177,7 @@ fn preprocess_slices(layer: &Layer) -> ExPolygons {
     remove_duplicates_expolygons(simplified, (0.01 / scaling_factor()) as i64, std::f64::consts::PI / 6.)
 }
 
-/// MultiMaterialSegmentation.cpp:2019-2042.
+/// MultiMaterialSegmentation.cpp:2035-2058.
 fn edge_grids_of(layers: &[Layer], input_expolygons: &[ExPolygons]) -> Vec<EdgeGrid> {
     let num_layers = layers.len();
     let layer_bboxes: Vec<BoundingBox> = layers
@@ -211,7 +211,7 @@ fn edge_grids_of(layers: &[Layer], input_expolygons: &[ExPolygons]) -> Vec<EdgeG
         .collect()
 }
 
-/// MultiMaterialSegmentation.cpp:2044-2143 "Projection of painted triangles": the lines of the contours of each layer that
+/// MultiMaterialSegmentation.cpp:2060-2159 "Projection of painted triangles": the lines of the contours of each layer that
 /// the painted triangles touch. `painted_submeshes` are the facets after `trafo() * get_matrix()`.
 fn project_painted_triangles(
     print_object: &PrintObject,
@@ -299,7 +299,7 @@ fn project_painted_triangles(
     painted_lines
 }
 
-/// MultiMaterialSegmentation.cpp:1145-1169 `cut_segmented_layers()`: the paint goes no deeper than `cut_width` into the
+/// MultiMaterialSegmentation.cpp:1160-1184 `cut_segmented_layers()`: the paint goes no deeper than `cut_width` into the
 /// object, and `interlocking_depth` in every other layer.
 fn cut_segmented_layers(
     input_expolygons: &[ExPolygons],
@@ -341,7 +341,7 @@ struct LayerColorStat {
     extrusion_spacing: f32,
 }
 
-/// MultiMaterialSegmentation.cpp:1307-1336 `layer_color_stat`.
+/// MultiMaterialSegmentation.cpp:1318-1350 `layer_color_stat`.
 fn layer_color_stat(print_object: &PrintObject, layer: &Layer, color_idx: usize) -> Result<LayerColorStat> {
     let mut out = LayerColorStat::default();
     let nozzle_diameter = print_object.print_config.engine_options.get().float_at("nozzle_diameter", 0);
@@ -383,7 +383,7 @@ struct Projection {
     bottom: Vec<Polygons>,
 }
 
-/// MultiMaterialSegmentation.cpp:1205-1246: project upwards pointing painted triangles over top surfaces, project downwards
+/// MultiMaterialSegmentation.cpp:1216-1257: project upwards pointing painted triangles over top surfaces, project downwards
 /// pointing painted triangles over bottom surfaces.
 fn project_on_surfaces(painted: &indexed_triangle_set, zs: &[f32], volume_trafo: &[f64; 16]) -> Projection {
     let slabs = |zs: &[f32]| slice_mesh_slabs_trafo(painted, zs, volume_trafo, true, true, &|| {});
@@ -403,7 +403,7 @@ fn project_on_surfaces(painted: &indexed_triangle_set, zs: &[f32], volume_trafo:
     Projection { top, bottom }
 }
 
-/// MultiMaterialSegmentation.cpp:1182-1476 `segmentation_top_and_bottom_layers()`: the paint on the top and bottom surfaces
+/// MultiMaterialSegmentation.cpp:1197-1492 `segmentation_top_and_bottom_layers()`: the paint on the top and bottom surfaces
 /// and how deep it goes, `[state][layer]`.
 fn segmentation_top_and_bottom_layers(print_object: &PrintObject, input_expolygons: &[ExPolygons], num_facets_states: usize) -> Result<Vec<Vec<ExPolygons>>> {
     let num_layers = input_expolygons.len();
@@ -516,7 +516,7 @@ struct Propagated {
     shell_bottom: Vec<(usize, ExPolygons)>,
 }
 
-/// MultiMaterialSegmentation.cpp:1338-1402, for one layer and one color.
+/// MultiMaterialSegmentation.cpp:1352-1414, for one layer and one color.
 fn propagate(print_object: &PrintObject, layer: &Layer, layer_idx: usize, color_idx: usize, raw: &Projection, input_expolygons: &[ExPolygons]) -> Result<Propagated> {
     let stat = layer_color_stat(print_object, layer, color_idx)?;
     let num_layers = input_expolygons.len();
@@ -559,7 +559,7 @@ fn propagate(print_object: &PrintObject, layer: &Layer, layer_idx: usize, color_
     Ok(out)
 }
 
-/// MultiMaterialSegmentation.cpp:1829-1872 `merge_segmented_layers()`; `top_and_bottom_layers` is `[state][layer]` or empty.
+/// MultiMaterialSegmentation.cpp:1845-1888 `merge_segmented_layers()`; `top_and_bottom_layers` is `[state][layer]` or empty.
 fn merge_segmented_layers(
     segmented_regions: &[Vec<ExPolygons>],
     top_and_bottom_layers: &[Vec<ExPolygons>],

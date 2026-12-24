@@ -1,4 +1,4 @@
-//! PrintObjectSlice.cpp:917-1222 and 2541-2681: the areas of mixed filaments, moved inward or outward.
+//! PrintObjectSlice.cpp:935-1240 and 2566-2706: the areas of mixed filaments, moved inward or outward.
 
 use crate::clipper_utils::{diff, diff_ex_safety, intersection_ex, offset_ex, to_polygons, union_ex, union_ex_polygons};
 use crate::config_access::ConfigAccess;
@@ -22,7 +22,7 @@ pub(super) fn merged(expolygons: ExPolygons) -> ExPolygons {
     }
 }
 
-/// PrintObjectSlice.cpp:924-940 `static float mixed_filament_reference_nozzle_mm(const MixedFilament &mixed_row, const
+/// PrintObjectSlice.cpp:942-958 `static float mixed_filament_reference_nozzle_mm(const MixedFilament &mixed_row, const
 /// ConfigOptionFloats &nozzle_diameters)`
 fn mixed_filament_reference_nozzle_mm(mixed_row: &MixedFilament, nozzle_diameters: &[f64]) -> f32 {
     let samples: Vec<f32> = [mixed_row.component_a, mixed_row.component_b]
@@ -36,7 +36,7 @@ fn mixed_filament_reference_nozzle_mm(mixed_row: &MixedFilament, nozzle_diameter
     samples.iter().fold(0., |sum, sample| sum + sample) / samples.len() as f32
 }
 
-/// PrintObjectSlice.cpp:942-968 `static coordf_t clamped_mixed_component_surface_offset(...)`, with `force_height_weighted`
+/// PrintObjectSlice.cpp:960-986 `static coordf_t clamped_mixed_component_surface_offset(...)`, with `force_height_weighted`
 /// false. `layer` is the index of the layer in the object, its `print_z` and its height.
 fn clamped_mixed_component_surface_offset(
     mixed_mgr: &MixedFilamentManager,
@@ -57,7 +57,7 @@ fn clamped_mixed_component_surface_offset(
     offset_mm.clamp(-limit_mm, limit_mm)
 }
 
-/// PrintObjectSlice.cpp:970-1102 `static bool apply_mixed_surface_indentation(PrintObject &print_object,
+/// PrintObjectSlice.cpp:988-1120 `static bool apply_mixed_surface_indentation(PrintObject &print_object,
 /// std::vector<std::vector<ExPolygons>> &segmentation)`.
 ///
 /// FIDELITY-NOTE: the state of a channel is `channel_idx + 1` here, although channel 0 is what is not painted: the function
@@ -119,7 +119,7 @@ pub fn apply_mixed_surface_indentation(this: &PrintObject, segmentation: &mut [V
     }
 }
 
-/// Whether the steps that move the areas by the bias of a component (PrintObjectSlice.cpp:1104-1222 and 2551-2681) apply.
+/// Whether the steps that move the areas by the bias of a component (PrintObjectSlice.cpp:1122-1240 and 2576-2706) apply.
 fn has_component_offsets(print_cfg: &DynamicPrintConfig, mixed_mgr: &MixedFilamentManager) -> bool {
     !print_cfg.boolean("dithering_local_z_mode")
         && print_cfg.boolean("mixed_filament_component_bias_enabled")
@@ -130,7 +130,7 @@ fn has_component_offsets(print_cfg: &DynamicPrintConfig, mixed_mgr: &MixedFilame
         })
 }
 
-/// PrintObjectSlice.cpp:1104-1222 `static bool apply_mixed_component_surface_offsets(PrintObject &print_object,
+/// PrintObjectSlice.cpp:1122-1240 `static bool apply_mixed_component_surface_offsets(PrintObject &print_object,
 /// std::vector<std::vector<ExPolygons>> &segmentation)`
 pub fn apply_mixed_component_surface_offsets(this: &PrintObject, segmentation: &mut [Vec<ExPolygons>]) {
     let print_cfg = this.print_config.engine_options.get();
@@ -168,7 +168,7 @@ pub fn apply_mixed_component_surface_offsets(this: &PrintObject, segmentation: &
     }
 }
 
-/// PrintObjectSlice.cpp:2551-2681 `static bool apply_mixed_region_surface_offsets(PrintObject &print_object)`: the same for the
+/// PrintObjectSlice.cpp:2576-2706 `static bool apply_mixed_region_surface_offsets(PrintObject &print_object)`: the same for the
 /// regions that print with a mixed filament.
 pub fn apply_mixed_region_surface_offsets(this: &mut PrintObject) -> Result<()> {
     let print_cfg = this.print_config.engine_options.get().clone();

@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 
 pub mod applied_plate;
 
-/// Preset.cpp:996-1039 `s_Preset_filament_options`
+/// Preset.cpp:998-1041 `s_Preset_filament_options`
 #[rustfmt::skip]
 const PRESET_FILAMENT_OPTIONS: [&str; 113] = [
     "default_filament_colour", "required_nozzle_HRC", "filament_diameter", "pellet_flow_coefficient", "filament_type", "filament_soluble",
@@ -66,7 +66,7 @@ const PRESET_FILAMENT_OPTIONS: [&str; 113] = [
 
 /// What the command line does with a plate's settings before it hands them to `Print::apply` (the front end's
 /// cli_load_settings.cpp and `normalize_plate_before_apply` of its cli_plate_print.cpp), and what `Print::apply`
-/// (PrintApply.cpp:1240-1298 and 1788-1821) changes in them.
+/// (PrintApply.cpp:1240-1298 and 1792-1825) changes in them.
 ///
 /// `normalize_fdm`, which puts a `wipe_tower_filament` above the number of nozzles to 0, is for settings files that state both
 /// (`load_config_file`). The settings of `--config` (`load_json_config`) do not go through it.
@@ -130,7 +130,7 @@ pub fn plate_times(stat: &PrintEstimatedStatistics) -> PlateTimes {
     }
 }
 
-/// cli_engine_events.cpp:265-276 `slice_warning_sentence`, Snapmaker Orca's words (Plater.cpp:11305-11317) with the
+/// cli_engine_events.cpp:265-276 `slice_warning_sentence`, Snapmaker Orca's words (Plater.cpp:11377-11389) with the
 /// setting each one is about; a key the application has no sentence for is put in words (292-299).
 pub fn slice_warning_sentence(key: &str, config: &DynamicPrintConfig, used_extruders: &[usize]) -> String {
     match key {
@@ -213,7 +213,7 @@ pub fn desktop_bed_type(printer: &PickedPrinter<'_>) -> (i32, String) {
     (first, format!("the printer does not offer its default plate ({}); the first plate it offers", bed_type_name(wanted)))
 }
 
-/// Preset.cpp:892-917 `BedType Preset::get_default_bed_type(PresetBundle* preset_bundle)`
+/// Preset.cpp:894-919 `BedType Preset::get_default_bed_type(PresetBundle* preset_bundle)`
 fn get_default_bed_type(printer: &PickedPrinter<'_>) -> i32 {
     let bed_type_value = c_atoi_str(printer.default_bed_type);
     if bed_type_value != 0 {
@@ -272,7 +272,7 @@ fn snapmaker_tower_default_applies(config: &DynamicPrintConfig, model_file: bool
     model_file && !tower_given && !arrange_given && at_engine_default("wipe_tower_x") && at_engine_default("wipe_tower_y")
 }
 
-/// cli_snapmaker.cpp `snapmaker_tower_default_corner`, the corner of Snapmaker_Orca.cpp:3948-3962.
+/// cli_snapmaker.cpp `snapmaker_tower_default_corner`, the corner of Snapmaker_Orca.cpp:3952-3966.
 fn snapmaker_tower_default_corner(config: &DynamicPrintConfig) -> (f64, f64) {
     let bed = BoundingBoxf::new_from_points_slice(config.points("printable_area"));
     let plate_depth = if bed.defined { bed.max.y - bed.min.y } else { 0. };
@@ -359,7 +359,7 @@ fn sync_filament_volume_types(config: &mut DynamicPrintConfig, job: &FrontEndJob
 }
 
 /// cli_arrange_geometry.cpp:161-396 `arrange_plate_extruders` with cli_snapmaker.cpp:1159-1186
-/// `snapmaker_object_feature_filaments` (`PartPlate::get_extruders_under_cli`, PartPlate.cpp:1899-1937, 2042-2087): the
+/// `snapmaker_object_feature_filaments` (`PartPlate::get_extruders_under_cli`, PartPlate.cpp:1891-1929, 2034-2079): the
 /// filaments the plate's objects use, from 1. Without a model the plate has one object with no settings of its own.
 fn plate_extruders(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<i32> {
     let global = |key: &str| config.option(key).or_else(|| static_print_config_defaults("FullPrintConfig").option(key)).and_then(|opt| opt.get_int().ok()).unwrap_or(0);
@@ -398,7 +398,7 @@ fn plate_extruders(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<i3
     extruders
 }
 
-/// cli_snapmaker.cpp `force_u1_bed_type` (Plater.cpp:3615, 3790-3802): without `support_multi_bed_types` a Snapmaker U1
+/// cli_snapmaker.cpp `force_u1_bed_type` (Plater.cpp:3646, 3821-3833): without `support_multi_bed_types` a Snapmaker U1
 /// takes three types of plates, and any other becomes the textured one.
 fn force_u1_bed_type(config: &mut DynamicPrintConfig, plate_id: i32) -> CfgResult<()> {
     let printer_model = config.string("printer_model").to_lowercase();
@@ -419,7 +419,7 @@ fn force_u1_bed_type(config: &mut DynamicPrintConfig, plate_id: i32) -> CfgResul
     Ok(())
 }
 
-/// Print.cpp:983-1012 `std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const` at the end of
+/// Print.cpp:992-1021 `std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const` at the end of
 /// `Print::apply`, which knows the objects' regions and has no slices yet. Without a model the print is one object with no
 /// settings of its own.
 fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32> {

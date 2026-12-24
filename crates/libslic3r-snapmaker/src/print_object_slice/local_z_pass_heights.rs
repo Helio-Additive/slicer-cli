@@ -1,4 +1,4 @@
-//! PrintObjectSlice.cpp:1223-1589 and 2027-2189: how a layer that a mixed filament prints is divided into passes of their own
+//! PrintObjectSlice.cpp:1241-1614 and 2052-2214: how a layer that a mixed filament prints is divided into passes of their own
 //! height, and which filament prints each.
 
 use crate::mixed_filament::MixedFilament;
@@ -20,7 +20,7 @@ fn most_passes(base_height: f64, lo: f64, least: f64) -> usize {
     ((base_height + EPSILON) / lo).floor().max(least) as usize
 }
 
-/// PrintObjectSlice.cpp:1223-1262
+/// PrintObjectSlice.cpp:1241-1280
 fn fit_pass_heights_to_interval(passes: &mut [f64], base_height: f64, lo: f64, hi: f64) -> bool {
     let Some(&last) = passes.last().filter(|_| base_height > EPSILON) else { return false };
 
@@ -64,7 +64,7 @@ fn fit_pass_heights_to_interval(passes: &mut [f64], base_height: f64, lo: f64, h
     delta.abs() <= 1e-6 && passes.iter().all(|&h| within(h))
 }
 
-/// PrintObjectSlice.cpp:1264-1277
+/// PrintObjectSlice.cpp:1282-1295
 pub fn sanitize_local_z_pass_heights(passes: &mut [f64], base_height: f64, lower_bound: f64, upper_bound: f64) -> bool {
     if passes.is_empty() || base_height <= EPSILON {
         return false;
@@ -76,7 +76,7 @@ pub fn sanitize_local_z_pass_heights(passes: &mut [f64], base_height: f64, lower
     fit_pass_heights_to_interval(passes, base_height, lo, hi)
 }
 
-/// PrintObjectSlice.cpp:1279-1322, with `max_passes_limit` 0 for none
+/// PrintObjectSlice.cpp:1297-1340, with `max_passes_limit` 0 for none
 pub fn build_uniform_local_z_pass_heights(base_height: f64, lo: f64, hi: f64, max_passes_limit: usize) -> Vec<f64> {
     if base_height <= EPSILON {
         return Vec::new();
@@ -108,7 +108,7 @@ pub fn build_uniform_local_z_pass_heights(base_height: f64, lo: f64, hi: f64, ma
     out
 }
 
-/// PrintObjectSlice.cpp:1324-1344
+/// PrintObjectSlice.cpp:1342-1362
 fn build_uniform_local_z_pass_heights_exact(base_height: f64, lower_bound: f64, upper_bound: f64, pass_count: usize) -> Vec<f64> {
     if base_height <= EPSILON || pass_count == 0 {
         return Vec::new();
@@ -129,7 +129,7 @@ fn build_uniform_local_z_pass_heights_exact(base_height: f64, lower_bound: f64, 
     }
 }
 
-/// PrintObjectSlice.cpp:1346-1356: the heights of component a and b
+/// PrintObjectSlice.cpp:1364-1376: the heights of component a and b
 pub fn compute_local_z_gradient_component_heights(mix_b_percent: i32, lower_bound: f64, upper_bound: f64) -> (f64, f64) {
     let pct_b = mix_b_percent.clamp(0, 100) as f64 / 100.0;
     let pct_a = 1.0 - pct_b;
@@ -142,7 +142,7 @@ pub fn compute_local_z_gradient_component_heights(mix_b_percent: i32, lower_boun
     (pct_a.mul_add(hi - lo, lo), pct_b.mul_add(hi - lo, lo))
 }
 
-/// PrintObjectSlice.cpp:1358-1386
+/// PrintObjectSlice.cpp:1378-1411
 pub fn choose_local_z_start_with_component_a(pass_heights: &[f64], expected_h_a: f64, expected_h_b: f64, cadence_index: i32) -> bool {
     let (mut err_ab, mut err_ba) = (0.0, 0.0);
     for (pass_i, &pass_height) in pass_heights.iter().enumerate() {
@@ -177,7 +177,7 @@ pub fn choose_local_z_start_with_component_a(pass_heights: &[f64], expected_h_a:
     expected_h_a >= expected_h_b
 }
 
-/// PrintObjectSlice.cpp:1388-1506
+/// PrintObjectSlice.cpp:1413-1531
 pub fn build_local_z_alternating_pass_heights(
     base_height: f64,
     lower_bound: f64,
@@ -299,7 +299,7 @@ fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
     }
 }
 
-/// PrintObjectSlice.cpp:1508-1537
+/// PrintObjectSlice.cpp:1533-1562
 pub fn build_local_z_two_pass_heights(base_height: f64, lower_bound: f64, upper_bound: f64, gradient_h_a: f64, gradient_h_b: f64) -> Vec<f64> {
     if base_height <= EPSILON {
         return Vec::new();
@@ -326,7 +326,7 @@ pub fn build_local_z_two_pass_heights(base_height: f64, lower_bound: f64, upper_
     out
 }
 
-/// PrintObjectSlice.cpp:1539-1589, with `max_passes_limit` 0: its callers set none
+/// PrintObjectSlice.cpp:1564-1614, with `max_passes_limit` 0: its callers set none
 pub fn build_local_z_pass_heights(base_height: f64, lower_bound: f64, upper_bound: f64, preferred_a: f64, preferred_b: f64) -> Vec<f64> {
     if base_height <= EPSILON {
         return Vec::new();
@@ -355,7 +355,7 @@ pub fn build_local_z_pass_heights(base_height: f64, lower_bound: f64, upper_boun
     build_uniform_local_z_pass_heights(base_height, lo, hi, 0)
 }
 
-/// PrintObjectSlice.cpp:2027-2110
+/// PrintObjectSlice.cpp:2052-2135
 pub fn build_local_z_direct_multicolor_pass_heights(
     mf: &MixedFilament,
     component_weights: &[i32],
@@ -431,7 +431,7 @@ pub fn build_local_z_direct_multicolor_pass_heights(
         .unwrap_or_else(|| build_uniform_local_z_pass_heights(base_height, lo, hi, desired_passes))
 }
 
-/// PrintObjectSlice.cpp:2112-2189: the filament of each pass. `carry_error_mm` is what each component is short of after the
+/// PrintObjectSlice.cpp:2137-2214: the filament of each pass. `carry_error_mm` is what each component is short of after the
 /// layers before.
 pub fn build_local_z_direct_multicolor_sequence(
     component_ids: &[u32],

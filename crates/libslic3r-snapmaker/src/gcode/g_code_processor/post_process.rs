@@ -1,4 +1,4 @@
-//! `GCodeProcessor::run_post_process` (GCodeProcessor.cpp:4030-4769): the second pass over the finished G-code, which
+//! `GCodeProcessor::run_post_process` (GCodeProcessor.cpp:4147-4918): the second pass over the finished G-code, which
 //! writes the remaining time (`M73`), the estimated times, the filament used and the preheating of the next tool.
 
 use super::kinematics::TimeMachine;
@@ -12,7 +12,7 @@ use libslic3r::utils::get_time_dhms;
 use std::collections::VecDeque;
 use std::f64::consts::PI;
 
-/// What sets the lines of one time machine apart: GCodeProcessor.cpp:688-694 and 4444-4461.
+/// What sets the lines of one time machine apart: GCodeProcessor.cpp:696-702 and 4561-4461.
 struct ModeText {
     /// `line_m73_main_mask`, the letters of the percentage and the remaining time
     main: [char; 2],
@@ -61,7 +61,7 @@ struct LineData {
     times: [f32; ETimeMode::COUNT],
 }
 
-/// GCodeProcessor.cpp:4115-4402 `class ExportLines`: helper class to modify and export gcode. The lines leave its cache
+/// GCodeProcessor.cpp:4232-4519 `class ExportLines`: helper class to modify and export gcode. The lines leave its cache
 /// for the text that is returned in the end, not for a file.
 struct ExportLines<'a> {
     m_write_type: EWriteType,
@@ -240,9 +240,9 @@ impl<'a> ExportLines<'a> {
     }
 }
 
-/// The filament used, as the comments of the G-code list it (GCodeProcessor.cpp:4042-4057).
+/// The filament used, as the comments of the G-code list it (GCodeProcessor.cpp:4159-4174).
 struct UsedFilament {
-    /// The text a comment begins with (`PrintStatistics::FilamentUsedMmMask` and so on, Print.cpp:3390-3401), and the
+    /// The text a comment begins with (`PrintStatistics::FilamentUsedMmMask` and so on, Print.cpp:3399-3410), and the
     /// numbers it is to hold.
     comments: [(&'static str, Vec<f64>); 6],
 }
@@ -272,7 +272,7 @@ impl UsedFilament {
         }
     }
 
-    /// The function `process_used_filament` (GCodeProcessor.cpp:4479-4506)
+    /// The function `process_used_filament` (GCodeProcessor.cpp:4596-4623)
     fn comment_for(&self, gcode_line: &str) -> Option<String> {
         let (tag, values) = self.comments.iter().find(|(tag, _)| gcode_line.starts_with(tag))?;
         let mut line = tag.to_string();
@@ -284,7 +284,7 @@ impl UsedFilament {
     }
 }
 
-/// What the `M73` lines last said (GCodeProcessor.cpp:4103-4113) and where the search for the next one goes on.
+/// What the `M73` lines last said (GCodeProcessor.cpp:4220-4230) and where the search for the next one goes on.
 struct Exported {
     /// percent, remaining time
     main: (i32, i32),
@@ -321,7 +321,7 @@ impl PostProcessor<'_> {
         format!("M73 {}{}\n", MODE_TEXTS[mode].stop, format_time_float(time))
     }
 
-    /// GCodeProcessor.cpp:4407-4477: replace placeholder lines with the proper final value
+    /// GCodeProcessor.cpp:4524-4594: replace placeholder lines with the proper final value
     fn process_placeholders(&mut self, gcode_line: &str) -> bool {
         let processor = self.processor;
         // remove trailing '\n' and the ';' the line begins with
@@ -378,7 +378,7 @@ impl PostProcessor<'_> {
         }
     }
 
-    /// GCodeProcessor.cpp:4527-4594: add lines M73 to exported gcode
+    /// GCodeProcessor.cpp:4674-4741: add lines M73 to exported gcode
     fn process_line_g1(&mut self, g1_lines_counter: usize) {
         let processor = self.processor;
         for (i, machine) in processor.m_time_processor.machines.iter().enumerate().filter(|(_, machine)| machine.enabled) {
@@ -428,7 +428,7 @@ impl PostProcessor<'_> {
         }
     }
 
-    /// GCodeProcessor.cpp:4596-4671: add lines M104 to exported gcode
+    /// GCodeProcessor.cpp:4743-4818: add lines M104 to exported gcode
     fn process_line_t(&mut self, gcode_line: &str, backtrace: Backtrace) {
         let processor = self.processor;
         let cmd = GCodeLine::extract_cmd(gcode_line);
@@ -522,7 +522,7 @@ fn process_total_layer(gcode_line: &str, layer_id: u32) -> Option<String> {
 }
 
 impl GCodeProcessor {
-    /// GCodeProcessor.cpp:4030-4769. The C++ rewrites the file it was initialized with; this takes its text and returns
+    /// GCodeProcessor.cpp:4147-4918. The C++ rewrites the file it was initialized with; this takes its text and returns
     /// the new one.
     pub(super) fn run_post_process(&mut self, gcode: &str) -> String {
         let used_filament = UsedFilament::new(&self.m_result);

@@ -434,7 +434,7 @@ impl<'a> GCode<'a> {
         self.m_origin
     }
 
-    /// GCode.cpp:2146-2151
+    /// GCode.cpp:2155-2160
     pub fn is_bbl_printer(&self) -> bool {
         self.print.is_bbl_printer()
     }
@@ -474,7 +474,7 @@ impl<'a> GCode<'a> {
         gcode
     }
 
-    /// GCode.cpp:1819-1960, for the object at `object_idx`.
+    /// GCode.cpp:1828-1969, for the object at `object_idx`.
     pub fn collect_layers_to_print(print: &Print<'a>, object_idx: usize) -> ExportResult<Vec<LayerToPrint<'a>>> {
         let object = &print.objects()[object_idx];
         let config = object_config(object);
@@ -567,7 +567,7 @@ impl<'a> GCode<'a> {
         Ok(layers_to_print)
     }
 
-    /// GCode.cpp:1962-2014. Prepare for non-sequential printing of multiple objects: Support resp. object layers with
+    /// GCode.cpp:1971-2023. Prepare for non-sequential printing of multiple objects: Support resp. object layers with
     /// nearly identical print_z will be printed for all objects at once.
     /// Return a list of <print_z, per object LayerToPrint> items.
     pub fn collect_all_layers_to_print(print: &Print<'a>) -> ExportResult<Vec<(f64, Vec<LayerToPrint<'a>>)>> {
@@ -666,7 +666,7 @@ pub(crate) fn unscale_point(point: Point) -> Vec2d {
     Vec2d::new(point.x as f64 * scaling_factor(), point.y as f64 * scaling_factor())
 }
 
-/// GCode.cpp:2478-2532. Produce a vector of PrintObjects in the order of their respective ModelObjects in print.model().
+/// GCode.cpp:2487-2541. Produce a vector of PrintObjects in the order of their respective ModelObjects in print.model().
 pub fn sort_object_instances_by_model_order<'a>(print: &Print<'a>) -> Vec<PrintInstance<'a>> {
     let mut instances = print.instances().to_vec();
     instances.sort_by_key(|instance| instance.model_instance.arrange_order);

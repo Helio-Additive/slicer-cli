@@ -289,7 +289,7 @@ impl SupportParameters {
     }
 }
 
-/// The shared crate's name of an ironing pattern; `support_ironing_pattern` offers these two (PrintConfig.cpp:5903-5913).
+/// The shared crate's name of an ironing pattern; `support_ironing_pattern` offers these two (PrintConfig.cpp:6014-6024).
 fn shared_infill_pattern(pattern: OwnInfillPattern) -> InfillPattern {
     match pattern {
         OwnInfillPattern::Rectilinear => InfillPattern::Rectilinear,

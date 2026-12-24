@@ -26,7 +26,7 @@ use libslic3r::surface::{to_expolygons, SurfaceType};
 use libslic3r::surface_collection::SurfaceCollection;
 use libslic3r::Result;
 
-/// PrintObjectSlice.cpp:5333-5477, the end of `void PrintObject::slice_volumes()` ("Slicing volumes - make_slices in
+/// PrintObjectSlice.cpp:5378-5522, the end of `void PrintObject::slice_volumes()` ("Slicing volumes - make_slices in
 /// parallel"): the XY contour and hole size compensation, the Elephant foot compensation of the first
 /// `elefant_foot_compensation_layers` layers, and `Layer::make_slices()`. `mm_painted` is
 /// `num_extruders > 1 && this->is_mm_painted()`.
@@ -79,7 +79,7 @@ fn make_slices_compensated(this: &mut PrintObject, mm_painted: bool) -> Result<(
     Ok(())
 }
 
-/// PrintObjectSlice.cpp:5305-5312: the surface offsets of the regions that print with mixed filaments, then the Local-Z plan of
+/// PrintObjectSlice.cpp:5350-5357: the surface offsets of the regions that print with mixed filaments, then the Local-Z plan of
 /// an object that has none from its paint.
 pub fn apply_mixed_region_surface_offsets(this: &mut PrintObject) -> Result<()> {
     mixed_offsets::apply_mixed_region_surface_offsets(this)?;
@@ -87,8 +87,8 @@ pub fn apply_mixed_region_surface_offsets(this: &mut PrintObject) -> Result<()> 
     Ok(())
 }
 
-/// PrintObjectSlice.cpp:854-871, the steps of `void PrintObject::slice()` after the slices are assigned to the regions: the
-/// end of `slice_volumes()` (PrintObjectSlice.cpp:5331-5477), then `fix_slicing_errors()`
+/// PrintObjectSlice.cpp:872-889, the steps of `void PrintObject::slice()` after the slices are assigned to the regions: the
+/// end of `slice_volumes()` (PrintObjectSlice.cpp:5376-5522), then `fix_slicing_errors()`
 /// and the polyholes.
 pub fn finish_slices(this: &mut PrintObject, mm_painted: bool) -> Result<()> {
     crate::interlocking_generator::generate_interlocking_structure(this)?;
@@ -99,9 +99,9 @@ pub fn finish_slices(this: &mut PrintObject, mm_painted: bool) -> Result<()> {
     Ok(())
 }
 
-/// PrintObjectSlice.cpp:696-815 `std::string fix_slicing_errors(PrintObject* object, LayerPtrs &layers, const
+/// PrintObjectSlice.cpp:714-833 `std::string fix_slicing_errors(PrintObject* object, LayerPtrs &layers, const
 /// std::function<void()> &throw_if_canceled, int &firstLayerReplacedBy)` for the layers of the live print. The text it
-/// returns is not shown by the C++ (PrintObjectSlice.cpp:863-868), and the groups of the brim, which need the layer the
+/// returns is not shown by the C++ (PrintObjectSlice.cpp:881-886), and the groups of the brim, which need the layer the
 /// first one is replaced by, are made by the print beside this one.
 fn fix_slicing_errors(this: &mut PrintObject) -> Result<()> {
     // BBS: get largest external perimenter width of all layers
@@ -164,7 +164,7 @@ fn fix_slicing_errors(this: &mut PrintObject) -> Result<()> {
         }
     }
     if layers.is_empty() {
-        // PrintObjectSlice.cpp:890-891
+        // PrintObjectSlice.cpp:908-909
         return Err(libslic3r::Error::Slicing(
             "No layers were detected. You might want to repair your STL file(s) or check their size or thickness and retry.\n".into(),
         ));
@@ -172,7 +172,7 @@ fn fix_slicing_errors(this: &mut PrintObject) -> Result<()> {
     Ok(())
 }
 
-/// PrintObjectSlice.cpp:5364-5398: optimized version for a single region layer, growing or shrinking.
+/// PrintObjectSlice.cpp:5409-5443: optimized version for a single region layer, growing or shrinking.
 fn compensate_single_region(layer: &mut Layer, xy_contour_scaled: f32, xy_hole_scaled: f32, elfoot: f32) -> Result<Option<ExPolygons>> {
     let xy_compensation = |mut expolygons: ExPolygons| {
         if xy_contour_scaled > 0. || xy_hole_scaled > 0. {
@@ -202,7 +202,7 @@ fn compensate_single_region(layer: &mut Layer, xy_contour_scaled: f32, xy_hole_s
     Ok(None)
 }
 
-/// PrintObjectSlice.cpp:5399-5452: a layer of several regions.
+/// PrintObjectSlice.cpp:5444-5497: a layer of several regions.
 fn compensate_regions(layer: &mut Layer, xy_contour_scaled: f32, xy_hole_scaled: f32, elfoot: f32, eps: f32) -> Result<Option<ExPolygons>> {
     let mut uncompensated = None;
     let max_growth = xy_hole_scaled.max(xy_contour_scaled);
@@ -258,7 +258,7 @@ fn compensate_regions(layer: &mut Layer, xy_contour_scaled: f32, xy_hole_scaled:
     Ok(uncompensated)
 }
 
-/// PrintObjectSlice.cpp:5100-5204 `template<typename ThrowOnCancel> void apply_fuzzy_skin_segmentation(PrintObject
+/// PrintObjectSlice.cpp:5145-5249 `template<typename ThrowOnCancel> void apply_fuzzy_skin_segmentation(PrintObject
 /// &print_object, ThrowOnCancel throw_on_cancel)`: the slices of each region that are painted with fuzzy skin go to the region
 /// that prints it.
 pub fn apply_fuzzy_skin_segmentation(this: &mut PrintObject) -> Result<()> {

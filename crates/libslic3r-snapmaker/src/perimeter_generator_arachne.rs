@@ -110,7 +110,7 @@ fn to_points(line: &ExtrusionLine) -> Vec<Point> {
     line.junctions.iter().map(|j| j.p).collect()
 }
 
-/// PerimeterGenerator.cpp:1950-1981 `findAllTouchingPerimeters(entities, referenceIndices, threshold_external,
+/// PerimeterGenerator.cpp:1956-1987 `findAllTouchingPerimeters(entities, referenceIndices, threshold_external,
 /// threshold_internal, considered_inset_idx)`: finds all perimeters touching a given set of reference lines, given as
 /// indexes.
 fn find_all_touching_perimeters(
@@ -150,7 +150,7 @@ fn find_all_touching_perimeters(
     touching_indices.in_order()
 }
 
-/// PerimeterGenerator.cpp:1994-2077 `reorderPerimetersByProximity(entities, threshold_external, threshold_internal)`.
+/// PerimeterGenerator.cpp:2000-2083 `reorderPerimetersByProximity(entities, threshold_external, threshold_internal)`.
 /// This approach finds all perimeters touching the external perimeter first and then finds all perimeters touching these
 /// new ones until none are left. It ensures a level-by-level traversal, similar to BFS in graph theory.
 fn reorder_perimeters_by_proximity(
@@ -233,7 +233,7 @@ fn reorder_perimeters_by_proximity(
     reordered
 }
 
-/// PerimeterGenerator.cpp:2087-2091 `void bringContoursToFront(ordered_extrusions)`: moves all external perimeter contour
+/// PerimeterGenerator.cpp:2093-2097 `void bringContoursToFront(ordered_extrusions)`: moves all external perimeter contour
 /// elements to the front of the vector, while maintaining the relative order of non-contour elements.
 fn bring_contours_to_front(lines: &[ExtrusionLine], ordered_extrusions: &mut Vec<PerimeterGeneratorArachneExtrusion>) {
     let (front, back): (Vec<_>, Vec<_>) =
@@ -421,7 +421,7 @@ impl PerimeterGenerator<'_> {
         extrusion_coll
     }
 
-    /// PerimeterGenerator.cpp:2097-2542 `void PerimeterGenerator::process_arachne()`. Thanks, Cura developers, for
+    /// PerimeterGenerator.cpp:2103-2552 `void PerimeterGenerator::process_arachne()`. Thanks, Cura developers, for
     /// implementing an algorithm for generating perimeters with variable width (Arachne) that is based on the paper "A
     /// framework for adaptive width control of dense contour-parallel toolpaths in fused deposition modeling".
     pub fn process_arachne(&mut self) {
@@ -683,7 +683,7 @@ impl PerimeterGenerator<'_> {
         }
     }
 
-    /// PerimeterGenerator.cpp:2376-2466: the inner-outer-inner order of the walls of an island.
+    /// PerimeterGenerator.cpp:2386-2476: the inner-outer-inner order of the walls of an island.
     fn sandwich_order_arachne(&self, lines: &[ExtrusionLine], ordered_extrusions: &mut Vec<PerimeterGeneratorArachneExtrusion>, apply_precise_outer_wall: bool) {
         // To address any remaining scenarios where the outer perimeter contour is not first on the list as arachne sometimes reorders the perimeters when clustering
         // for OI mode that is used the basis for IOI
@@ -757,7 +757,7 @@ impl PerimeterGenerator<'_> {
     }
 }
 
-/// PerimeterGenerator.cpp:2290-2374: the order of the extrusions of an island, by their constraints and by the distance.
+/// PerimeterGenerator.cpp:2300-2384: the order of the extrusions of an island, by their constraints and by the distance.
 fn order_extrusions(all_extrusions: &[ExtrusionLine], is_outer_wall_first: bool) -> Vec<PerimeterGeneratorArachneExtrusion> {
     // Find topological order with constraints from extrusions_constrains.
     let mut blocked = vec![0usize; all_extrusions.len()]; // Value indicating how many extrusions it is blocking (preceding extrusions) an extrusion.

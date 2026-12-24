@@ -24,7 +24,7 @@ pub fn merged(expolygons: ExPolygons) -> ExPolygons {
     }
 }
 
-/// Print.cpp:75-89 `local_z_compensate_masks_for_wipe_tower` and GCode.cpp:4230-4244 `local_z_compensate_masks`
+/// Print.cpp:75-89 `local_z_compensate_masks_for_wipe_tower` and GCode.cpp:4248-4262 `local_z_compensate_masks`
 pub fn local_z_compensate_masks(src_masks: &ExPolygons, delta_scaled: f32) -> ExPolygons {
     let compensated = merged(offset_ex(&src_masks[..], delta_scaled));
     if compensated.is_empty() {
@@ -34,7 +34,7 @@ pub fn local_z_compensate_masks(src_masks: &ExPolygons, delta_scaled: f32) -> Ex
     }
 }
 
-/// `compensated_masks_by_extruder` of a pass (Print.cpp:213-248, GCode.cpp:5682-5725)
+/// `compensated_masks_by_extruder` of a pass (Print.cpp:213-248, GCode.cpp:5700-5743)
 pub fn compensated_masks_by_extruder(plan: &SubLayerPlan) -> Vec<ExPolygons> {
     plan.painted_masks_by_extruder
         .iter()

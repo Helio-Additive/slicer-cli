@@ -472,12 +472,12 @@ impl Engine for SnapmakerOrca {
         true
     }
 
-    /// GCodeProcessor.cpp:1867-1870: none.
+    /// GCodeProcessor.cpp:1967-1970: none.
     fn g_code_processor_last_z_commands(&self) -> &'static [&'static str] {
         &[]
     }
 
-    /// Model.cpp:1664-1677: it does not.
+    /// Model.cpp:1719-1732: it does not.
     fn raw_indexed_triangle_set_offsets_volumes(&self) -> bool {
         false
     }
@@ -672,7 +672,7 @@ impl Engine for SnapmakerOrca {
         fill::print_object_ironing(this)
     }
 
-    /// Print.cpp:1597-2175.
+    /// Print.cpp:1606-2184.
     fn print_validate(
         &self,
         this: &::libslic3r::print::Print,
@@ -687,7 +687,7 @@ impl Engine for SnapmakerOrca {
         error
     }
 
-    /// Print.cpp:1608-1618. A single object is checked too.
+    /// Print.cpp:1617-1627. A single object is checked too.
     fn print_by_object_collisions(
         &self,
         model: &::libslic3r::model::Model,
@@ -699,22 +699,22 @@ impl Engine for SnapmakerOrca {
         (collisions.polygons, collisions.height_polygons)
     }
 
-    /// Print.cpp:983-1026.
+    /// Print.cpp:992-1035.
     fn print_extruders(&self, print: &::libslic3r::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {
         print::applied::extruders(print, conside_custom_gcode)
     }
 
-    /// Print.cpp:2529-2537
+    /// Print.cpp:2538-2546
     fn print_estimate_curled_extrusions(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         support::support_spots_generator::estimate_curled_extrusions(this)
     }
 
-    /// Print.cpp:2621-2636
+    /// Print.cpp:2630-2645
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         print::process_wipe_tower(this)
     }
 
-    /// Print.cpp:2637-2718
+    /// Print.cpp:2646-2727
     fn print_process_skirt_brim(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         print::process_skirt_brim(this)
     }
@@ -768,7 +768,7 @@ impl Engine for SnapmakerOrca {
         print::applied::filaments_compensate_shrinkage(full_config)
     }
 
-    /// Print.cpp:3674-3688.
+    /// Print.cpp:3683-3697.
     fn print_shrinkage_compensation(&self, print: &::libslic3r::print::faithful::Print) -> ::libslic3r::geometry::geometry::Vec3d {
         print::applied::shrinkage_compensation(print.config(), &print::applied::extruders(print, false))
     }
@@ -783,7 +783,7 @@ impl Engine for SnapmakerOrca {
         slicing::generate_object_layers(slicing_params, layer_height_profile, is_precise_z_height)
     }
 
-    /// PrintObject.cpp:3860-3968.
+    /// PrintObject.cpp:3873-3981.
     fn update_layer_height_profile(
         &self,
         model_object: &::libslic3r::model::ModelObject,
@@ -800,7 +800,7 @@ impl Engine for SnapmakerOrca {
         print_object::may_change_layer_heights(config)
     }
 
-    /// PrintObject.cpp:4425-4436.
+    /// PrintObject.cpp:4438-4449.
     fn print_object_generate_support_material(
         &self,
         this: &mut ::libslic3r::print::faithful::PrintObject,
@@ -808,7 +808,7 @@ impl Engine for SnapmakerOrca {
         print: &::libslic3r::print::faithful::Print,
         fill_factory: &dyn ::libslic3r::support::support_common::SupportFillFactory,
     ) -> ::libslic3r::Result<()> {
-        // The support code makes Snapmaker Orca's own fillers (FillBase.cpp:39-77), not the ones it is handed.
+        // The support code makes Snapmaker Orca's own fillers (FillBase.cpp:41-79), not the ones it is handed.
         let _ = fill_factory;
         support::generate_support_material(this, idx, print, &support::support_common::FillFactory)
     }
@@ -827,7 +827,7 @@ impl Engine for SnapmakerOrca {
         support::support_material::trim_support_layers_by_object(this, object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage)
     }
 
-    /// GCode.cpp:8954-8968: a support travel inside one of `support_islands`, or inside one of `base_areas` of a tree support
+    /// GCode.cpp:9004-9018: a support travel inside one of `support_islands`, or inside one of `base_areas` of a tree support
     /// layer (`support_type == stInnerTree`), is not retracted. Only TreeSupport.cpp's draw_circles() writes `base_areas`,
     /// and only on the layers of `add_tree_support_layer()` (stInnerTree), so the base areas of every layer are the ones
     /// the C++ reads.
@@ -848,7 +848,7 @@ impl Engine for SnapmakerOrca {
         clipper_utils::offset2_ex(clipper_utils::union_ex_polygons(current_overhang).as_slice(), (-cell_size / 2) as f32, (cell_size / 2) as f32)
     }
 
-    /// Print.cpp:2736-2779.
+    /// Print.cpp:2745-2788.
         fn export_gcode(&self, print: &::libslic3r::print::Print, output_path: &std::path::Path) -> ::libslic3r::Result<()> {
         print::export_gcode(print, output_path)
     }

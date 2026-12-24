@@ -279,7 +279,7 @@ impl CurledExtrusions {
         }
     }
 
-    /// ExtrusionProcessor.hpp:375-425: what the curled lines around the middle of a piece of `path` add to its distance.
+    /// ExtrusionProcessor.cpp:68-117: what the curled lines around the middle of a piece of `path` add to its distance.
     fn artificial_distance(&self, curr: Vec2d, next: Vec2d, path: &ExtrusionPath) -> f32 {
         let path_width = path.width as f32;
         let dist_limit = 10.0 * path_width as f64;
@@ -322,7 +322,7 @@ impl CurledExtrusions {
     }
 }
 
-/// ExtrusionProcessor.hpp:283-461. Objects are known by their place in `Print::objects()`.
+/// ExtrusionProcessor.hpp:283-319. Objects are known by their place in `Print::objects()`.
 #[derive(Default)]
 pub struct ExtrusionQualityEstimator {
     prev_layer_boundaries: HashMap<usize, LinesDistancer>,
@@ -361,7 +361,7 @@ impl ExtrusionQualityEstimator {
         self.prev_curled_extrusions.insert(object_idx, prev);
     }
 
-    /// ExtrusionProcessor.hpp:314-460. `speeds` are percents of `ext_perimeter_speed`.
+    /// ExtrusionProcessor.hpp:314-318 and ExtrusionProcessor.cpp:7-162. `speeds` are percents of `ext_perimeter_speed`.
     pub fn estimate_extrusion_quality(
         &self,
         path: &ExtrusionPath,

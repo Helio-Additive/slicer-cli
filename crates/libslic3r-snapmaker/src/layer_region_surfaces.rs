@@ -53,7 +53,7 @@ pub fn slices_to_fill_surfaces_clipped(this: &mut LayerRegion) {
     }
 }
 
-/// LayerRegion.cpp:1002-1040 `prepare_fill_surfaces()`. `PrintObject::infill_only_where_needed` is always false.
+/// LayerRegion.cpp:1046-1087 `prepare_fill_surfaces()`. `PrintObject::infill_only_where_needed` is always false.
 pub fn prepare_fill_surfaces(this: &mut LayerRegion) {
     let spiral_mode = this.print_config().engine_options.get().boolean("spiral_mode");
     let config = this.region().config().engine_options.get();

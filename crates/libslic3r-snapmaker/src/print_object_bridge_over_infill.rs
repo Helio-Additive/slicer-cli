@@ -1,4 +1,4 @@
-//! PrintObject.cpp:2208-3211 `PrintObject::bridge_over_infill()`.
+//! PrintObject.cpp:2216-3224 `PrintObject::bridge_over_infill()`.
 
 use crate::clipper_utils::{
     closing, closing_ex, diff, diff_ex, diff_ex_safety, expand, intersection, intersection_ex, intersection_ex_safety, intersection_pl,
@@ -30,7 +30,7 @@ use std::f64::consts::PI;
 const IBF_DISABLED: i32 = 0;
 const IBF_NOFILTER: i32 = 2;
 
-/// PrintObject.cpp:2211-2230 `struct CandidateSurface`. The layer is the key of the map the candidate is in.
+/// PrintObject.cpp:2219-2238 `struct CandidateSurface`. The layer is the key of the map the candidate is in.
 #[derive(Clone)]
 struct CandidateSurface {
     /// Index of the surface in the fill surfaces of the region.
@@ -123,7 +123,7 @@ pub(crate) fn bridge_over_infill(this: &mut PrintObject) -> Result<()> {
     Ok(())
 }
 
-/// PrintObject.cpp:2243-2331: the parts of the internal solid surfaces of a layer that are worth bridging.
+/// PrintObject.cpp:2251-2339: the parts of the internal solid surfaces of a layer that are worth bridging.
 fn gather_candidates(layers: &[Layer], lidx: usize, dont_filter_internal_bridges: i32) -> Result<Vec<CandidateSurface>> {
     let mut candidate_surfaces = Vec::new();
     if lidx == 0 {
@@ -197,7 +197,7 @@ fn gather_candidates(layers: &[Layer], lidx: usize, dont_filter_internal_bridges
     Ok(candidate_surfaces)
 }
 
-/// PrintObject.cpp:2334-2425, the section for lightning infill: the generator of the lightning infill built on solid
+/// PrintObject.cpp:2342-2433, the section for lightning infill: the generator of the lightning infill built on solid
 /// areas grown around the bridges. The fill surfaces are given back as they were.
 fn lightning_infill_section(this: &mut PrintObject, surfaces_by_layer: &SurfacesByLayer) -> Result<Option<Generator>> {
     let mut backup_surfaces = Vec::new();
@@ -253,7 +253,7 @@ fn lightning_infill_section(this: &mut PrintObject, surfaces_by_layer: &Surfaces
     Ok(lightning_generator)
 }
 
-/// PrintObject.cpp:2439-2464: the lines of the sparse infill of the layers below the candidates. The trees of a lightning
+/// PrintObject.cpp:2447-2472: the lines of the sparse infill of the layers below the candidates. The trees of a lightning
 /// generator are not shared between threads, so with one the layers are gone over one after the other.
 fn generate_infill_lines(
     this: &PrintObject,
@@ -273,10 +273,10 @@ fn generate_infill_lines(
     Ok(layers_to_generate_infill.into_iter().zip(lines).collect())
 }
 
-/// PrintObject.cpp:2475 `target_flow_height_factor`
+/// PrintObject.cpp:2483 `target_flow_height_factor`
 const TARGET_FLOW_HEIGHT_FACTOR: f32 = 0.9;
 
-/// PrintObject.cpp:2473-2530: layers are put into one cluster if they are close to each other (z-axis-wise) and if the
+/// PrintObject.cpp:2481-2538: layers are put into one cluster if they are close to each other (z-axis-wise) and if the
 /// inflated boxes of their candidates overlap somewhere.
 fn cluster_layers(layers: &[Layer], surfaces_by_layer: &SurfacesByLayer) -> Result<Vec<Vec<usize>>> {
     // prepare inflated filter for each candidate on each layer.
@@ -309,7 +309,7 @@ fn cluster_layers(layers: &[Layer], surfaces_by_layer: &SurfacesByLayer) -> Resu
     Ok(clustered_layers_for_threads)
 }
 
-/// PrintObject.cpp:2533-2565 `gather_areas_w_depth`: areas with sparse infill deep enough that we can fit thick bridges
+/// PrintObject.cpp:2541-2573 `gather_areas_w_depth`: areas with sparse infill deep enough that we can fit thick bridges
 /// there.
 fn gather_areas_w_depth(layers: &[Layer], lidx: usize, target_flow_height: f32) -> Polygons {
     // Gather layers sparse infill areas, to depth defined by used bridge flow
@@ -341,7 +341,7 @@ fn gather_areas_w_depth(layers: &[Layer], lidx: usize, target_flow_height: f32) 
     diff(layers_sparse_infill.as_slice(), not_sparse_infill.as_slice())
 }
 
-/// PrintObject.cpp:2542-2627 `determine_bridging_angle`. A direction that the window reaches past the end of the span counts
+/// PrintObject.cpp:2550-2635 `determine_bridging_angle`. A direction that the window reaches past the end of the span counts
 /// with half a turn taken off or added, which Bambu Studio's does not do.
 fn determine_bridging_angle(bridged_area: &Polygons, anchors: &[Line], dominant_pattern: InfillPattern, infill_direction: f64) -> f64 {
     let lines_tree = LinesDistancer::new(anchors.to_vec());
@@ -466,12 +466,12 @@ fn polygons_rotate(polys: &mut Polygons, angle: f64) {
     }
 }
 
-/// PrintObject.cpp:2678-2681 `segments_overlap`
+/// PrintObject.cpp:2686-2689 `segments_overlap`
 fn segments_overlap(alow: i64, ahigh: i64, blow: i64, bhigh: i64) -> bool {
     (alow >= blow && alow <= bhigh) || (ahigh >= blow && ahigh <= bhigh) || (blow >= alow && blow <= ahigh) || (bhigh >= alow && bhigh <= ahigh)
 }
 
-/// PrintObject.cpp:2752-2756 `struct TracedPoly`
+/// PrintObject.cpp:2760-2764 `struct TracedPoly`
 #[derive(Default)]
 struct TracedPoly {
     lows: Points,
@@ -487,7 +487,7 @@ impl TracedPoly {
     }
 }
 
-/// PrintObject.cpp:2662-2833 `construct_anchored_polygon`: fills given polygons with lines, expands the lines to the
+/// PrintObject.cpp:2670-2841 `construct_anchored_polygon`: fills given polygons with lines, expands the lines to the
 /// nearest anchor, and reconstructs polygons from the newly generated lines.
 fn construct_anchored_polygon(mut bridged_area: Polygons, mut anchors: Vec<Line>, bridging_flow: &Flow, bridging_angle: f64) -> Polygons {
     let spacing = bridging_flow.scaled_spacing();
@@ -585,7 +585,7 @@ fn construct_anchored_polygon(mut bridged_area: Polygons, mut anchors: Vec<Line>
     expanded_bridged_area
 }
 
-/// PrintObject.cpp:2705-2748: the parts of a vertical line inside the bridged area, grown to the nearest anchors.
+/// PrintObject.cpp:2713-2756: the parts of a vertical line inside the bridged area, grown to the nearest anchors.
 fn sections_of_line(vertical_line: &Line, bridged_area_tree: &LinesDistancer, anchors_and_walls_tree: &LinesDistancer, width: f64) -> Vec<Line> {
     let mut sections: Vec<Line> = Vec::new();
     let area_intersections = bridged_area_tree.intersections_with_line::<true>(vertical_line);
@@ -633,7 +633,7 @@ fn sections_of_line(vertical_line: &Line, bridged_area_tree: &LinesDistancer, an
     sections
 }
 
-/// PrintObject.cpp:2843-3018, the body of the parallel loop over the clusters: the candidates of the layers of a cluster
+/// PrintObject.cpp:2851-3031, the body of the parallel loop over the clusters: the candidates of the layers of a cluster
 /// grown to their anchors.
 fn expand_candidates_of_cluster(
     layers: &[Layer],
@@ -784,7 +784,7 @@ fn expand_candidates_of_cluster(
     Ok(done)
 }
 
-/// PrintObject.cpp:3036-3045: for each layer the edges of the bridges of the layer above, which get solid infill below.
+/// PrintObject.cpp:3049-3058: for each layer the edges of the bridges of the layer above, which get solid infill below.
 fn additional_ensuring_areas(layers: &[Layer], surfaces_by_layer: &SurfacesByLayer) -> Result<Vec<Polygons>> {
     PrintObject::parallel_for(layers.len(), |lidx| {
         let mut additional_ensuring_areas = Polygons::new();
@@ -796,7 +796,7 @@ fn additional_ensuring_areas(layers: &[Layer], surfaces_by_layer: &SurfacesByLay
     })
 }
 
-/// PrintObject.cpp:3022-3107, the body of the parallel loop over the layers: cuts the bridges of a layer, and the solid
+/// PrintObject.cpp:3035-3120, the body of the parallel loop over the layers: cuts the bridges of a layer, and the solid
 /// areas under the edges of the bridges of the layer above, out of its internal surfaces.
 fn put_bridges_in_layer(layer: &mut Layer, surfaces: &[CandidateSurface], additional_ensuring_areas: &Polygons) -> Result<()> {
     let cut_from_infill: Polygons = surfaces.iter().flat_map(|surface| surface.new_polys.iter().cloned()).collect();
@@ -835,7 +835,7 @@ fn put_bridges_in_layer(layer: &mut Layer, surfaces: &[CandidateSurface], additi
     Ok(())
 }
 
-/// PrintObject.cpp:3118-3191: the second internal bridge layer above the first one. The layers are gone over one after the
+/// PrintObject.cpp:3131-3204: the second internal bridge layer above the first one. The layers are gone over one after the
 /// other: a layer reads the first bridges of the layer below, which this loop does not change.
 fn second_internal_bridge_layer(this: &mut PrintObject) -> Result<()> {
     // Process layers up to second-to-last

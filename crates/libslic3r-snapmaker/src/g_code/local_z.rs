@@ -1,4 +1,4 @@
-//! The Local-Z passes of a layer (GCode.cpp:4112-4415, 5602-5815, 5981-6078 and 6254-6708): the walls, and on demand the
+//! The Local-Z passes of a layer (GCode.cpp:4130-4433, 5620-5833, 5999-6096 and 6272-6731): the walls, and on demand the
 //! fills, inside the masks of a mixed filament are cut out of the layer and printed before it, in passes of their own height
 //! with one filament each.
 
@@ -39,7 +39,7 @@ struct PassPart {
     entity: ExtrusionEntityType,
 }
 
-/// GCode.cpp:5613-5617 `struct LocalZPassBucket`
+/// GCode.cpp:5631-5635 `struct LocalZPassBucket`
 struct Pass<'a> {
     layer_to_print_idx: usize,
     plan: &'a SubLayerPlan,
@@ -63,7 +63,7 @@ enum Cut<'m> {
 }
 
 impl Cut<'_> {
-    /// GCode.cpp:4112-4145 `append_clipped_path`
+    /// GCode.cpp:4130-4163 `append_clipped_path`
     fn clip(&self, src_path: &ExtrusionPath) -> Vec<ExtrusionPath> {
         let subject = std::slice::from_ref(&src_path.polyline);
         let segments = match self {
@@ -74,7 +74,7 @@ impl Cut<'_> {
         valid.map(|segment| self.with_flow_height(ExtrusionPath::from_polyline_and(segment, src_path))).collect()
     }
 
-    /// GCode.cpp:4112-4122 `apply_local_z_flow_height_override`
+    /// GCode.cpp:4130-4140 `apply_local_z_flow_height_override`
     fn with_flow_height(&self, mut path: ExtrusionPath) -> ExtrusionPath {
         if let &Cut::Pass { flow_height, .. } = self {
             if flow_height > EPSILON {
@@ -99,7 +99,7 @@ fn nearest(distances: impl Iterator<Item = f64>) -> Option<(usize, f64)> {
     distances.enumerate().min_by(|(_, lhs), (_, rhs)| lhs.total_cmp(rhs))
 }
 
-/// GCode.cpp:4147-4157 `local_z_polyline_distance2_to_point`. A clipped path has two points or more.
+/// GCode.cpp:4165-4175 `local_z_polyline_distance2_to_point`. A clipped path has two points or more.
 fn polyline_distance2_to_point(polyline: &Polyline, point: &Point) -> f64 {
     let (index, projected) = foot_pt(&polyline.points, point);
     if index >= 0 {
@@ -109,7 +109,7 @@ fn polyline_distance2_to_point(polyline: &Polyline, point: &Point) -> f64 {
     }
 }
 
-/// GCode.cpp:4159-4243 `local_z_order_clipped_paths_for_seam`. Local-Z turns closed loops into open clipped fragments. Start
+/// GCode.cpp:4177-4261 `local_z_order_clipped_paths_for_seam`. Local-Z turns closed loops into open clipped fragments. Start
 /// the fragment batch at the original seam anchor when possible so previewed restarts stay aligned.
 fn order_clipped_paths_for_seam(mut paths: Vec<ExtrusionPath>, seam_anchor: Point) -> Vec<ExtrusionPath> {
     let anchor_eps = 0.02 / scaling_factor();
@@ -163,7 +163,7 @@ impl Pass<'_> {
 }
 
 impl<'a> GCode<'a> {
-    /// GCode.cpp:4330-4415 `clip_extrusion_collection_for_local_z`, with `local_z_loop_seam_placer` (5943-5956)
+    /// GCode.cpp:4348-4433 `clip_extrusion_collection_for_local_z`, with `local_z_loop_seam_placer` (5943-5956)
     fn clip_extrusion_collection_for_local_z(&self, source: &ExtrusionEntityCollection, cut: &Cut<'_>, layer_to_print: &LayerToPrint<'a>) -> Option<Clipped> {
         let object = &self.print.objects()[layer_to_print.object_idx];
         // The paths of the Arachne generator know the number of their wall (PerimeterGenerator.cpp:512-546), those of the
@@ -202,13 +202,13 @@ impl<'a> GCode<'a> {
         order_clipped_paths_for_seam(clip_paths(&seam_loop.paths), seam_loop.first_point())
     }
 
-    /// Whether a layer has passes (GCode.cpp:5775-5793).
+    /// Whether a layer has passes (GCode.cpp:5793-5811).
     pub(super) fn has_local_z_passes(&self, layers: &[LayerToPrint<'a>]) -> bool {
         let objects = self.print.objects();
         layers.iter().any(|l| l.object_layer.is_some_and(|layer| !LocalZPlan::passes(&objects[l.object_idx], layer).is_empty()))
     }
 
-    /// GCode.cpp:5638-5774 and 5981-6078
+    /// GCode.cpp:5656-5792 and 5999-6096
     pub(super) fn collect_local_z_passes(&self, layers: &[LayerToPrint<'a>]) -> LocalZPasses<'a> {
         let print = self.print;
         let with_infill = print.full_print_config().boolean("dithering_local_z_infill");
@@ -271,7 +271,7 @@ impl<'a> GCode<'a> {
         all
     }
 
-    /// GCode.cpp:6254-6708
+    /// GCode.cpp:6272-6731
     #[allow(clippy::too_many_arguments)]
     pub(super) fn extrude_local_z_passes(
         &mut self,

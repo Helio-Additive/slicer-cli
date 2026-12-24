@@ -218,7 +218,7 @@ their function names come from, when there is one.
 | `debug/topdbg.rs` | no C++ file of this name | 7 |  |
 | `debug/validation.rs` | no C++ file of this name | 34 |  |
 | `desktop_presets.rs` | no C++ file of this name | 3 |  |
-| `engine.rs` | no C++ file of this name | 140 |  |
+| `engine.rs` | no C++ file of this name | 141 |  |
 | `engine_options.rs` | no C++ file of this name | 7 | `Config` |
 | `execution/mod.rs` | module | 0 |  |
 | `fill/lightning/mod.rs` | module | 0 |  |
@@ -9577,9 +9577,9 @@ Rust only:
 - `volume_slices_find_by_id` :1106
 - `volume_region_bbox` :1149
 - `volume_region_id` :1154
-- `PrintObject::_shrink_contour_holes` :2751
-- `xy_contour_hole_compensation_live` :2800
-- `xy_compensation_trimming` :2870
+- `PrintObject::_shrink_contour_holes` :2815
+- `xy_contour_hole_compensation_live` :2864
+- `xy_compensation_trimming` :2934
 
 ### `PrintRegion` (.cpp) and `print_region.rs`
 

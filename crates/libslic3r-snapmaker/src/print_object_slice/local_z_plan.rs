@@ -1,4 +1,4 @@
-//! PrintObjectSlice.cpp:2213-2219 and 2771-4145: the Local-Z plan of an object. A layer that a mixed filament prints is divided
+//! PrintObjectSlice.cpp:2238-2244 and 2796-4169: the Local-Z plan of an object. A layer that a mixed filament prints is divided
 //! into passes of their own height, and each pass is printed with one physical filament per mixed filament.
 //!
 //! The C++ also gives a pass the areas painted with a physical filament (`fixed_painted_masks_by_extruder`) and what is left of
@@ -59,7 +59,7 @@ impl LocalZPlan {
     }
 }
 
-/// PrintObjectSlice.cpp:2771-2829: the areas of the regions whose wall filament is a mixed one, `[layer][filament]`. Empty: there
+/// PrintObjectSlice.cpp:2796-2854: the areas of the regions whose wall filament is a mixed one, `[layer][filament]`. Empty: there
 /// are none.
 fn whole_object_local_z_segmentation_by_mixed_wall(object: &PrintObject) -> Vec<Vec<ExPolygons>> {
     let print_cfg = object.print_config.engine_options.get();
@@ -95,7 +95,7 @@ fn merge_mixed_channels(channels: &mut [ExPolygons], num_physical: usize) {
     }
 }
 
-/// PrintObjectSlice.cpp:2831-2912: the same, where the paint of the object comes before the filament of its regions
+/// PrintObjectSlice.cpp:2856-2937: the same, where the paint of the object comes before the filament of its regions
 fn local_z_planner_segmentation_with_whole_object_mixed_wall(object: &PrintObject, paint_segmentation: &[Vec<ExPolygons>]) -> Vec<Vec<ExPolygons>> {
     let mut augmented = whole_object_local_z_segmentation_by_mixed_wall(object);
     if augmented.is_empty() {
@@ -145,7 +145,7 @@ struct Row<'a> {
 }
 
 impl Row<'_> {
-    /// `effective_gradient_heights_for_row` (PrintObjectSlice.cpp:3231-3261): the heights of component a and b
+    /// `effective_gradient_heights_for_row` (PrintObjectSlice.cpp:3256-3286): the heights of component a and b
     fn gradient_heights(&self, layer_id: usize, base_height: f64) -> Option<(f64, f64)> {
         let (first, last) = self.gradient_layers.filter(|_| base_height > EPSILON)?;
         if !(first..=last).contains(&layer_id) {
@@ -159,7 +159,7 @@ impl Row<'_> {
         Some((r_a * base_height, (1.0 - r_a) * base_height))
     }
 
-    /// PrintObjectSlice.cpp:2191-2209 `derive_local_z_active_pair`
+    /// PrintObjectSlice.cpp:2216-2234 `derive_local_z_active_pair`
     fn active_pair(&self) -> LocalZActivePair {
         if self.pair_cycle.is_empty() {
             let mf = self.mf;
@@ -226,7 +226,7 @@ impl Planner<'_> {
         self.mixed_mgr.resolve(row.state_id, self.num_physical, cadence_index, print_z as f32, flow_height as f32, true)
     }
 
-    /// The pass heights that go with one row (PrintObjectSlice.cpp:3465-3511 and 3527-3579)
+    /// The pass heights that go with one row (PrintObjectSlice.cpp:3490-3536 and 3552-3603)
     fn pass_heights(&self, row: &Row, active: &ActiveRow, base_height: f64) -> Vec<f64> {
         let (lower, upper) = (self.mixed_lower, self.mixed_upper);
         let mut passes = if self.has_preferred_heights() {
@@ -283,7 +283,7 @@ impl Planner<'_> {
         physical
     }
 
-    /// Several mixed filaments on a layer, each with pass heights of its own (PrintObjectSlice.cpp:3631-3802)
+    /// Several mixed filaments on a layer, each with pass heights of its own (PrintObjectSlice.cpp:3655-3826)
     fn isolated_plans(&self, rows: &mut [Row], active_rows: &[ActiveRow], pass_heights: Vec<Vec<f64>>, interval: Interval) -> Vec<SubLayerPlan> {
         let mut plans: Vec<SubLayerPlan> = Vec::new();
         for (active, mut passes) in active_rows.iter().zip(pass_heights).filter(|(active, _)| !active.state_masks.is_empty()) {
@@ -359,7 +359,7 @@ impl Planner<'_> {
         }
     }
 
-    /// All mixed filaments of a layer with the same pass heights (PrintObjectSlice.cpp:3803-3999)
+    /// All mixed filaments of a layer with the same pass heights (PrintObjectSlice.cpp:3827-4023)
     fn shared_plans(
         &self,
         rows: &mut [Row],
@@ -458,7 +458,7 @@ impl Planner<'_> {
         plans
     }
 
-    /// The loop over the layers (PrintObjectSlice.cpp:3263-4112): the passes of a layer, none if it is not divided.
+    /// The loop over the layers (PrintObjectSlice.cpp:3288-4136): the passes of a layer, none if it is not divided.
     fn plan_layer(&self, rows: &mut [Row], layer: &Layer, layer_id: usize, segmentation: &[ExPolygons]) -> Vec<SubLayerPlan> {
         let interval = Interval { z_lo: layer.print_z - layer.height, z_hi: layer.print_z, base_height: layer.height };
 
@@ -537,7 +537,7 @@ fn merge_all(masks_by_extruder: &mut [ExPolygons]) {
     }
 }
 
-/// PrintObjectSlice.cpp:3029-4145 `template<typename ThrowOnCancel> static void build_local_z_plan(PrintObject &print_object,
+/// PrintObjectSlice.cpp:3054-4169 `template<typename ThrowOnCancel> static void build_local_z_plan(PrintObject &print_object,
 /// const std::vector<std::vector<ExPolygons>> &segmentation, ThrowOnCancel throw_on_cancel)`
 fn build_local_z_plan(object: &PrintObject, segmentation: &[Vec<ExPolygons>]) -> Option<LocalZPlan> {
     if object.layers().is_empty() || segmentation.len() != object.layers().len() {
@@ -611,7 +611,7 @@ fn whole_objects(object: &PrintObject) -> bool {
     object.print_config.engine_options.get().boolean("dithering_local_z_whole_objects")
 }
 
-/// PrintObjectSlice.cpp:5297-5301: the plan of a painted object, from the areas of its filaments
+/// PrintObjectSlice.cpp:5342-5346: the plan of a painted object, from the areas of its filaments
 pub fn plan_painted_object(object: &mut PrintObject, segmentation: &[Vec<ExPolygons>]) {
     let plan = if whole_objects(object) {
         build_local_z_plan(object, &local_z_planner_segmentation_with_whole_object_mixed_wall(object, segmentation))
@@ -621,7 +621,7 @@ pub fn plan_painted_object(object: &mut PrintObject, segmentation: &[Vec<ExPolyg
     object.engine_plan = plan.map(|plan| Arc::new(plan) as _);
 }
 
-/// PrintObjectSlice.cpp:5307-5312: the plan of an object whose regions print with mixed filaments, if it has none from its paint
+/// PrintObjectSlice.cpp:5352-5357: the plan of an object whose regions print with mixed filaments, if it has none from its paint
 pub fn plan_whole_object(object: &mut PrintObject) {
     if !whole_objects(object) || LocalZPlan::of(object).is_some() {
         return;

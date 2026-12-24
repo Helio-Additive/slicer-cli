@@ -6,7 +6,7 @@ use crate::libslic3r::scale_;
 use libslic3r::fill::fill_honeycomb::FillHoneycomb;
 use libslic3r::geometry::{ExPolygon, Point, Polylines};
 
-/// FillHoneycomb.cpp:9-80 `FillHoneycomb::_fill_surface_single`
+/// FillHoneycomb.cpp:9-85 `FillHoneycomb::_fill_surface_single`
 pub(crate) fn fill_surface_single(this: &Fill, params: &FillParams, direction: (f32, Point), expolygon: ExPolygon, polylines_out: &mut Polylines) {
     // FillHoneycomb.cpp:34-38. Degenerate pattern (zero filler spacing): every step below collapses to zero,
     // the generation loops would never advance / align_to_grid() would divide by

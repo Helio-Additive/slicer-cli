@@ -1,8 +1,8 @@
-//! GCode.cpp:4815-5149 and 5156-7117: one layer of the print, its extrusions grouped by extruder, object and island.
+//! GCode.cpp:4833-5167 and 5174-7163: one layer of the print, its extrusions grouped by extruder, object and island.
 //!
 //! FIDELITY-NOTE: the parts of `process_layer` for the calibration prints are left out. The export refuses a print that uses
 //! them (do_export.rs). The pointillism of mixed filaments is switched off in the C++ itself:
-//! `pointillism_sequence_for_row_for_gcode` (GCode.cpp:4535-4600) returns nothing, its body is in `#if 0`.
+//! `pointillism_sequence_for_row_for_gcode` (GCode.cpp:4553-4618) returns nothing, its body is in `#if 0`.
 
 use super::extrude::{entity_role, Region};
 use super::local_z::LocalZPasses;
@@ -88,7 +88,7 @@ impl InstanceToPrint<'_> {
     }
 }
 
-/// GCode.cpp:4791-4800 `object_by_extruder`
+/// GCode.cpp:4809-4818 `object_by_extruder`
 fn object_by_extruder<'m, 'a>(by_extruder: &'m mut ByExtruder<'a>, extruder_id: u32, object_idx: usize, num_objects: usize) -> &'m mut ObjectByExtruder<'a> {
     let objects = by_extruder.entry(extruder_id).or_default();
     if objects.is_empty() {
@@ -97,7 +97,7 @@ fn object_by_extruder<'m, 'a>(by_extruder: &'m mut ByExtruder<'a>, extruder_id: 
     &mut objects[object_idx]
 }
 
-/// GCode.cpp:4802-4813 `object_islands_by_extruder`
+/// GCode.cpp:4820-4831 `object_islands_by_extruder`
 pub(super) fn object_islands_by_extruder<'m, 'a>(
     by_extruder: &'m mut ByExtruder<'a>,
     extruder_id: u32,
@@ -169,7 +169,7 @@ impl<'a> IslandFinder<'a> {
     }
 }
 
-/// GCode.cpp:4745-4789 `split_extrusion_collection_for_multi_perimeter_pattern`, with the filament that 5580-5600
+/// GCode.cpp:4763-4807 `split_extrusion_collection_for_multi_perimeter_pattern`, with the filament that 5580-5600
 /// `grouped_manual_pattern_mixed_filament_id` finds: the walls of an island by their zero based extruder, when the pattern
 /// of the mixed filament has a group for each wall. Empty otherwise.
 ///
@@ -211,7 +211,7 @@ fn split_for_multi_perimeter_pattern<'a>(
 }
 
 impl<'a> Region<'a> {
-    /// GCode.cpp:9433-9478. This function takes the eec and appends its entities to either perimeters or infills of this
+    /// GCode.cpp:9490-9535. This function takes the eec and appends its entities to either perimeters or infills of this
     /// Region (depending on the first parameter). It also saves the ExtruderPerCopy struct (for each entity), that holds
     /// information about which extruders should be used for which copy.
     pub(super) fn append(&mut self, infill: bool, ee: &'a ExtrusionEntityType, eec: &'a ExtrusionEntityCollection, copies_extruder: Option<&Rc<Vec<i32>>>) {
@@ -237,7 +237,7 @@ impl<'a> Region<'a> {
 }
 
 impl<'a> Island<'a> {
-    /// GCode.cpp:9377-9431. Goes through by_region and returns the entities that are to be printed during
+    /// GCode.cpp:9434-9488. Goes through by_region and returns the entities that are to be printed during
     /// infill/perimeter wiping, or normally (depends on wiping_entities parameter)
     fn by_region_per_copy(&self, copy: usize, extruder: u32, wiping_entities: bool) -> Vec<Region<'a>> {
         let has_overrides = self.by_region.iter().any(|reg| !reg.infills_overrides.is_empty() || !reg.perimeters_overrides.is_empty());
@@ -279,7 +279,7 @@ impl<'a> Island<'a> {
     }
 }
 
-/// GCode.cpp:5032-5058 `Skirt::find_start_point`
+/// GCode.cpp:5050-5076 `Skirt::find_start_point`
 fn find_start_point(extrusion_loop: &ExtrusionLoop, start_angle: f32) -> Point {
     // `std::numeric_limits<coord_t>::min()` of the C++ is the smallest integer.
     let (mut min_x, mut max_x) = (i64::MAX, i64::MIN);
@@ -313,7 +313,7 @@ pub(crate) fn chain_print_object_instances<'a>(instances: &[PrintInstance<'a>], 
     ordered.iter().map(|segment_and_reversal| instances[segment_and_reversal.0]).collect()
 }
 
-/// GCode.cpp:8676-8688: the eight bytes of `value`, the lowest first, in base64 (`boost::beast::detail::base64::encode`).
+/// GCode.cpp:8720-8732: the eight bytes of `value`, the lowest first, in base64 (`boost::beast::detail::base64::encode`).
 fn encode_base64(value: u64) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut dest = String::new();
@@ -327,7 +327,7 @@ fn encode_base64(value: u64) -> String {
 }
 
 impl<'a> GCode<'a> {
-    /// GCode.cpp:8690-8708
+    /// GCode.cpp:8734-8752
     pub(super) fn _encode_label_ids_to_base64(&self, ids: &[usize]) -> ExportResult<String> {
         let mut bitset = 0_u64;
         for id in ids {
@@ -342,7 +342,7 @@ impl<'a> GCode<'a> {
         Ok(encode_base64(bitset))
     }
 
-    /// GCode.cpp:4815-4868
+    /// GCode.cpp:4833-4886
     pub(super) fn sort_print_object_instances(
         &self,
         num_objects: usize,
@@ -372,7 +372,7 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:4872-4953 `ProcessLayer::emit_custom_gcode_per_print_z`
+    /// GCode.cpp:4890-4971 `ProcessLayer::emit_custom_gcode_per_print_z`
     fn emit_custom_gcode_per_print_z(&mut self, custom_gcode: Option<&Item>, current_extruder_id: u32) -> String {
         let mut gcode = String::new();
         // Extruder switches are processed by LayerTools, they should be filtered out.
@@ -398,7 +398,7 @@ impl<'a> GCode<'a> {
         gcode
     }
 
-    /// GCode.cpp:4956-5030 and 5087-5149. The skirt is extruded with the first extruder of the layer.
+    /// GCode.cpp:4974-5048 and 5105-5149. The skirt is extruded with the first extruder of the layer.
     #[allow(clippy::too_many_arguments)]
     fn generate_skirt(
         &mut self,
@@ -479,7 +479,7 @@ impl<'a> GCode<'a> {
         Ok(gcode)
     }
 
-    /// The skirt of one object instance (GCode.cpp:6815-6826 and 6845-6857).
+    /// The skirt of one object instance (GCode.cpp:6858-6869 and 6888-6900).
     fn generate_object_skirt(&mut self, instance: &PrintInstance<'a>, layer_tools: &LayerTools, layer: &Layer, extruder_id: u32, first_layer: bool) -> ExportResult<String> {
         let print = self.print;
         let key = (instance.object_idx, instance.id);
@@ -504,7 +504,7 @@ impl<'a> GCode<'a> {
         gcode
     }
 
-    /// GCode.cpp:5268-5280, the lambda `insert_timelapse_gcode`
+    /// GCode.cpp:5286-5298, the lambda `insert_timelapse_gcode`
     fn insert_timelapse_gcode(&mut self, print_z: f64) -> String {
         if self.m_config.string("time_lapse_gcode").is_empty() {
             return String::new();
@@ -518,7 +518,7 @@ impl<'a> GCode<'a> {
         self.placeholder_parser_process("timelapse_gcode", templ, extruder_id, Some(&config)) + "\n"
     }
 
-    /// GCode.cpp:5289-5300, 6717-6728, 7007-7018, 7089-7100
+    /// GCode.cpp:5307-5318, 6740-6751, 7053-7064, 7135-7146
     fn append_timelapse_gcode(&mut self, gcode: &mut String, print_z: f64) {
         let timelapse_gcode = self.insert_timelapse_gcode(print_z);
         if !timelapse_gcode.is_empty() {
@@ -529,7 +529,7 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// The brim loops of an object or its support (GCode.cpp:6753-6759, 6914-6921, 6964-6971).
+    /// The brim loops of an object or its support (GCode.cpp:6796-6802, 6957-6964, 7010-7017).
     fn extrude_brim(&mut self, gcode: &mut String, brim: &ExtrusionEntityCollection) -> ExportResult<()> {
         self.set_origin_to(Point::new(0, 0));
         self.m_avoid_crossing_perimeters.use_external_mp(true);
@@ -543,7 +543,7 @@ impl<'a> GCode<'a> {
         Ok(())
     }
 
-    /// When starting a new object, use the external motion planner for the first travel move. (GCode.cpp:6900-6906)
+    /// When starting a new object, use the external motion planner for the first travel move. (GCode.cpp:6943-6949)
     pub(super) fn start_object_copy(&mut self, instance: &PrintInstance<'a>) {
         let this_object_copy = (Some(instance.object_idx), instance.shift);
         if self.m_last_obj_copy != this_object_copy {
@@ -553,7 +553,7 @@ impl<'a> GCode<'a> {
         self.set_origin_to(instance.shift);
     }
 
-    /// GCode.cpp:5397-5472: the settings that change with the first and the second layer.
+    /// GCode.cpp:5415-5490: the settings that change with the first and the second layer.
     fn first_and_second_layer_settings(&mut self, gcode: &mut String, first_layer: bool) {
         let print = self.print;
         let round = |v: f64| (v + 0.5).floor() as u32;
@@ -638,7 +638,7 @@ impl<'a> GCode<'a> {
         self.m_second_layer_things_done = true;
     }
 
-    /// GCode.cpp:5817-5908: the extruders of an object's support.
+    /// GCode.cpp:5835-5926: the extruders of an object's support.
     fn group_support<'b>(
         &self,
         by_extruder: &mut ByExtruder<'b>,
@@ -719,7 +719,7 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:5910-6230: the extrusions of an object layer, grouped by extruder, island and region.
+    /// GCode.cpp:5928-6248: the extrusions of an object layer, grouped by extruder, island and region.
     fn group_object_layer<'b>(
         &self,
         by_extruder: &mut ByExtruder<'b>,
@@ -831,7 +831,7 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:5151-7117.
+    /// GCode.cpp:5169-7163.
     /// In sequential mode, process_layer is called once per each object and its copy,
     /// therefore layers will contain a single entry and single_object_instance_idx will point to the copy of the object.
     /// In non-sequential mode, process_layer is called per each print_z height with all object and support layers accumulated.

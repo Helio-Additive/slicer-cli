@@ -102,7 +102,7 @@ pub fn static_print_config_classes() -> &'static [StaticPrintConfigClass] {
     })
 }
 
-/// PrintConfig.cpp:7609-7771 `void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &value)`:
+/// PrintConfig.cpp:7722-7884 `void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &value)`:
 /// verify whether the opt_key has not been obsoleted or renamed. Both opt_key and value may be modified; an
 /// opt_key that is no more valid in this version is cleared.
 pub fn handle_legacy(opt_key: &mut String, value: &mut String) {
@@ -231,7 +231,7 @@ pub fn handle_legacy(opt_key: &mut String, value: &mut String) {
     }
 }
 
-/// PrintConfig.cpp:7738-7757 `ignore`
+/// PrintConfig.cpp:7851-7870 `ignore`
 const IGNORED_KEYS: [&str; 43] = [
     "acceleration", "scale", "rotate", "duplicate", "duplicate_grid", "bed_size", "print_center", "g0",
     "wipe_tower_per_color_wipe", "support_sharp_tails", "support_remove_small_overhangs", "support_with_sheath",
@@ -245,7 +245,7 @@ const IGNORED_KEYS: [&str; 43] = [
     "overhang_totally_speed", "silent_mode",
 ];
 
-/// PrintConfig.cpp:7773-7825 `void PrintConfigDef::handle_legacy_composite(DynamicPrintConfig &config)`: called after a
+/// PrintConfig.cpp:7886-7938 `void PrintConfigDef::handle_legacy_composite(DynamicPrintConfig &config)`: called after a
 /// config is loaded as a whole, to perform composite conversions, for example merging multiple keys into one key. Single
 /// options are converted in [`handle_legacy`].
 pub fn handle_legacy_composite(config: &mut DynamicPrintConfig) -> CfgResult<()> {
@@ -390,7 +390,7 @@ fn normalize_prime_tower(this: &mut DynamicPrintConfig, used_filaments: i32, by_
     Ok(changed_keys)
 }
 
-/// PrintConfig.cpp:7872-7950 `void DynamicPrintConfig::normalize_fdm(int used_filaments)`
+/// PrintConfig.cpp:7988-8067 `void DynamicPrintConfig::normalize_fdm(int used_filaments)`
 pub fn normalize_fdm(this: &mut DynamicPrintConfig, used_filaments: i32) -> CfgResult<()> {
     normalize_extruder(this)?;
 
@@ -415,19 +415,19 @@ pub fn normalize_fdm(this: &mut DynamicPrintConfig, used_filaments: i32) -> CfgR
     Ok(())
 }
 
-/// PrintConfig.cpp:7953-7998 `void DynamicPrintConfig::normalize_fdm_1()`
+/// PrintConfig.cpp:8070-8115 `void DynamicPrintConfig::normalize_fdm_1()`
 //BBS:divide normalize_fdm to 2 steps and call them one by one in Print::Apply
 pub fn normalize_fdm_1(this: &mut DynamicPrintConfig) -> CfgResult<()> {
     normalize_extruder(this)?;
     normalize_infill_spiral_resolution(this)
 }
 
-/// PrintConfig.cpp:8000-8049 `t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int used_filaments)`
+/// PrintConfig.cpp:8117-8166 `t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int used_filaments)`
 pub fn normalize_fdm_2(this: &mut DynamicPrintConfig, num_objects: i32, used_filaments: i32) -> CfgResult<Vec<String>> {
     normalize_prime_tower(this, used_filaments, num_objects > 1)
 }
 
-/// PrintConfig.cpp:8073-8087 `void DynamicPrintConfig::set_num_extruders(unsigned int num_extruders)`
+/// PrintConfig.cpp:8190-8204 `void DynamicPrintConfig::set_num_extruders(unsigned int num_extruders)`
 pub fn set_num_extruders(this: &mut DynamicPrintConfig, num_extruders: u32) -> CfgResult<()> {
     let defaults = config_def::static_print_config_defaults("FullPrintConfig");
     for key in config_def::print_config_def().extruder_option_keys() {
@@ -443,7 +443,7 @@ pub fn set_num_extruders(this: &mut DynamicPrintConfig, num_extruders: u32) -> C
     Ok(())
 }
 
-/// PrintConfig.cpp:8090-8105 `void DynamicPrintConfig::set_num_filaments(unsigned int num_filaments)`
+/// PrintConfig.cpp:8207-8222 `void DynamicPrintConfig::set_num_filaments(unsigned int num_filaments)`
 pub fn set_num_filaments(this: &mut DynamicPrintConfig, num_filaments: u32) -> CfgResult<()> {
     let defaults = config_def::static_print_config_defaults("FullPrintConfig");
     for key in config_def::print_config_def().filament_option_keys() {
@@ -461,7 +461,7 @@ pub fn set_num_filaments(this: &mut DynamicPrintConfig, num_filaments: u32) -> C
     Ok(())
 }
 
-/// PrintConfig.cpp:8107-8125 `std::map<std::string, std::string> DynamicPrintConfig::validate(bool under_cli)`
+/// PrintConfig.cpp:8224-8242 `std::map<std::string, std::string> DynamicPrintConfig::validate(bool under_cli)`
 pub fn validate_dynamic_print_config(config: &DynamicPrintConfig, under_cli: bool) -> CfgResult<BTreeMap<String, String>> {
     // Full print config is initialized from the defaults.
     let printer_technology = match config.option("printer_technology") {
@@ -476,7 +476,7 @@ pub fn validate_dynamic_print_config(config: &DynamicPrintConfig, under_cli: boo
     }
 }
 
-/// PrintConfig.cpp:8204-8435 `std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool under_cli)`.
+/// PrintConfig.cpp:8321-8552 `std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool under_cli)`.
 /// `cfg` holds the options of a FullPrintConfig; returns every invalid value by option key, the first finding of a
 /// key kept (`std::map::emplace`).
 fn validate(cfg: &DynamicPrintConfig, under_cli: bool) -> BTreeMap<String, String> {

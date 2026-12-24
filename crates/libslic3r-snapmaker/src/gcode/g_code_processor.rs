@@ -65,7 +65,7 @@ const FLUSH_END_TAG: &str = " FLUSH_END";
 /// Orca: External device purge tag
 const EXTERNAL_PURGE_TAG: &str = " EXTERNAL_PURGE";
 
-/// GCodeProcessor.cpp:103-104 `Wipe_Width`, `Wipe_Height`
+/// GCodeProcessor.cpp:103-110 `Wipe_Width`, `Wipe_Height`
 pub const WIPE_WIDTH: f32 = 0.05;
 pub const WIPE_HEIGHT: f32 = 0.05;
 
@@ -80,7 +80,7 @@ const AXES: [Axis; 4] = [Axis::X, Axis::Y, Axis::Z, Axis::E];
 const NORMAL: usize = ETimeMode::Normal as usize;
 const STEALTH: usize = ETimeMode::Stealth as usize;
 
-/// GCodeProcessor.hpp:278-298 `enum class ETags`
+/// GCodeProcessor.hpp:290-310 `enum class ETags`
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ETags {
     Role,
@@ -155,19 +155,19 @@ fn reserved_tags(is_bbl_printer: bool) -> &'static [&'static str; 18] {
     }
 }
 
-/// GCodeProcessor.hpp:300. The C++ keeps the kind of the printer in the static `s_IsBBLPrinter`.
+/// GCodeProcessor.hpp:312. The C++ keeps the kind of the printer in the static `s_IsBBLPrinter`.
 pub fn reserved_tag(tag: ETags, is_bbl_printer: bool) -> &'static str {
     reserved_tags(is_bbl_printer)[tag as usize]
 }
 
-/// GCodeProcessor.cpp:627-650: the first comment of `gcode` that begins with a reserved tag.
+/// GCodeProcessor.cpp:635-658: the first comment of `gcode` that begins with a reserved tag.
 pub fn contains_reserved_tag(gcode: &str, is_bbl_printer: bool) -> Option<String> {
     let mut found_tag = Vec::new();
     contains_reserved_tags(gcode, 1, &mut found_tag, is_bbl_printer);
     found_tag.pop()
 }
 
-/// GCodeProcessor.cpp:652-684: whether `gcode` holds comments that begin with a reserved tag; the first `max_count` of
+/// GCodeProcessor.cpp:660-692: whether `gcode` holds comments that begin with a reserved tag; the first `max_count` of
 /// them are added to `found_tag`.
 pub fn contains_reserved_tags(gcode: &str, max_count: usize, found_tag: &mut Vec<String>, is_bbl_printer: bool) -> bool {
     let max_count = max_count.max(1);
@@ -261,14 +261,14 @@ impl ExtrusionRole {
     }
 }
 
-/// GCodeProcessor.cpp:110-114
+/// GCodeProcessor.cpp:116-120
 fn set_option_value(option: &mut [f32], id: usize, value: f32) {
     if let Some(option) = option.get_mut(id) {
         *option = value;
     }
 }
 
-/// GCodeProcessor.cpp:116-120
+/// GCodeProcessor.cpp:122-126
 fn get_option_value(option: &[f32], id: usize) -> f32 {
     option.get(id).or(option.last()).copied().unwrap_or(0.0)
 }
@@ -310,7 +310,7 @@ fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
-/// GCodeProcessor.hpp:504-526 `struct TimeProcessor`
+/// GCodeProcessor.hpp:516-538 `struct TimeProcessor`
 pub struct TimeProcessor {
     /// extruder_id is currently used to correctly calculate filament load / unload times into the total print time.
     /// This is currently only really used by the MK3 MMU2:
@@ -329,7 +329,7 @@ pub struct TimeProcessor {
 }
 
 impl TimeProcessor {
-    /// GCodeProcessor.cpp:402-417 `TimeProcessor::reset()`
+    /// GCodeProcessor.cpp:408-423 `TimeProcessor::reset()`
     fn new() -> Self {
         let mut machines: [TimeMachine; ETimeMode::COUNT] = Default::default();
         machines[NORMAL].enabled = true;
@@ -369,7 +369,7 @@ fn machine_envelope_config(config: &DynamicPrintConfig) -> MachineLimits {
     }
 }
 
-/// The limits of one time mode (GCodeProcessor.cpp:4834-4889).
+/// The limits of one time mode (GCodeProcessor.cpp:4983-5038).
 #[derive(Clone, Copy)]
 struct Limits<'a> {
     machine_limits: &'a MachineLimits,
@@ -414,7 +414,7 @@ impl Limits<'_> {
     }
 }
 
-/// GCodeProcessor.hpp:528-568 `struct UsedFilaments`: filaments per ColorChange
+/// GCodeProcessor.hpp:540-580 `struct UsedFilaments`: filaments per ColorChange
 #[derive(Default)]
 struct UsedFilaments {
     color_change_cache: f64,
@@ -440,7 +440,7 @@ struct UsedFilaments {
 }
 
 impl UsedFilaments {
-    // GCodeProcessor.cpp:441-461
+    // GCodeProcessor.cpp:447-467
     fn increase_support_caches(&mut self, extruded_volume: f64) {
         self.support_volume_cache += extruded_volume;
         self.role_cache += extruded_volume;
@@ -460,7 +460,7 @@ impl UsedFilaments {
         self.total_volume_cache += extruded_volume;
     }
 
-    /// GCodeProcessor.cpp:463-469
+    /// GCodeProcessor.cpp:469-475
     fn process_color_change_cache(&mut self) {
         if self.color_change_cache != 0.0 {
             self.volumes_per_color_change.push(self.color_change_cache);
@@ -469,7 +469,7 @@ impl UsedFilaments {
     }
 
     /// The common body of `process_total_volume_cache`, `process_model_cache`, `process_wipe_tower_cache` and
-    /// `process_support_cache` (GCodeProcessor.cpp:472-521).
+    /// `process_support_cache` (GCodeProcessor.cpp:478-527).
     fn process_cache(cache: &mut f64, volumes_per_extruder: &mut BTreeMap<usize, f64>, active_extruder_id: usize) {
         if *cache != 0.0 {
             add_volume(volumes_per_extruder, active_extruder_id, *cache);
@@ -493,7 +493,7 @@ impl UsedFilaments {
         Self::process_cache(&mut self.support_volume_cache, &mut self.support_volumes_per_extruder, active_extruder_id);
     }
 
-    /// GCodeProcessor.cpp:523-536
+    /// GCodeProcessor.cpp:529-542
     fn update_flush_per_filament(&mut self, extrude_id: usize, flush_volume: f32) {
         if flush_volume != 0.0 {
             add_volume(&mut self.flush_per_filament, extrude_id, flush_volume as f64);
@@ -501,7 +501,7 @@ impl UsedFilaments {
         }
     }
 
-    /// GCodeProcessor.cpp:538-557
+    /// GCodeProcessor.cpp:544-563
     fn process_role_cache(&mut self, active_role: ExtrusionRole, filament_diameter: f32, filament_density: f32) {
         if self.role_cache != 0.0 {
             let s = PI * sqr_f64(0.5 * filament_diameter as f64);
@@ -522,7 +522,7 @@ fn add_volume(volumes: &mut BTreeMap<usize, f64>, id: usize, volume: f64) {
     volumes.entry(id).and_modify(|v| *v += volume).or_insert(volume);
 }
 
-/// GCodeProcessor.hpp:594-631 `class OptionsZCorrector`: helper class used to fix the z for color change, pause print and
+/// GCodeProcessor.hpp:606-643 `class OptionsZCorrector`: helper class used to fix the z for color change, pause print and
 /// custom gcode markes
 #[derive(Default)]
 struct OptionsZCorrector {
@@ -548,7 +548,7 @@ impl OptionsZCorrector {
     }
 }
 
-/// GCodeProcessor.hpp:150-269 `struct GCodeProcessorResult`: the shared result and the members only this engine has.
+/// GCodeProcessor.hpp:150-277 `struct GCodeProcessorResult`: the shared result and the members only this engine has.
 pub struct GCodeProcessorResult {
     pub shared: shared::GCodeProcessorResult,
     pub backtrace_enabled: bool,
@@ -590,7 +590,7 @@ impl GCodeProcessorResult {
         }
     }
 
-    /// GCodeProcessor.cpp:602-638 `void GCodeProcessorResult::reset()`
+    /// GCodeProcessor.cpp:609-646 `void GCodeProcessorResult::reset()`
     fn reset(&mut self) {
         self.shared.reset();
         self.backtrace_enabled = false;
@@ -599,14 +599,14 @@ impl GCodeProcessorResult {
     }
 }
 
-/// GCodeProcessor.hpp:730-741 `enum class EProducer`, the two a G-code file can be recognized as.
+/// GCodeProcessor.hpp:746-757 `enum class EProducer`, the two a G-code file can be recognized as.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EProducer {
     Unknown,
     SnapmakerOrca,
 }
 
-/// GCodeProcessor.cpp:640-665 `Producers`
+/// GCodeProcessor.cpp:648-673 `Producers`
 const PRODUCERS: [&str; 6] = [
     crate::libslic3r_version::SLIC3R_APP_NAME,
     "generated by Snapmaker Orca",
@@ -616,7 +616,7 @@ const PRODUCERS: [&str; 6] = [
     "BambuStudio",
 ];
 
-/// GCodeProcessor.hpp:279-1000 `class GCodeProcessor`
+/// GCodeProcessor.hpp:291-1016 `class GCodeProcessor`
 pub struct GCodeProcessor {
     m_parser: GCodeReader,
     /// `m_parser.config()`: the `GCodeConfig` of the reader
@@ -693,7 +693,7 @@ pub struct GCodeProcessor {
 }
 
 impl GCodeProcessor {
-    /// GCodeProcessor.cpp:686-695. `is_bbl_printer` is the static `s_IsBBLPrinter`, which `GCode::do_export` sets.
+    /// GCodeProcessor.cpp:694-703. `is_bbl_printer` is the static `s_IsBBLPrinter`, which `GCode::do_export` sets.
     pub fn new(is_bbl_printer: bool) -> Self {
         let mut this = GCodeProcessor {
             m_parser: GCodeReader::new(),
@@ -766,7 +766,7 @@ impl GCodeProcessor {
         this
     }
 
-    /// GCodeProcessor.cpp:697-807 `void GCodeProcessor::apply_config(const PrintConfig& config)`
+    /// GCodeProcessor.cpp:705-815 `void GCodeProcessor::apply_config(const PrintConfig& config)`
     pub fn apply_config(&mut self, config: &DynamicPrintConfig) {
         self.apply_parser_config(config);
 
@@ -870,7 +870,7 @@ impl GCodeProcessor {
         self.m_parser_config.apply_only(config, &keys, true).expect("a value of the same option");
     }
 
-    /// GCodeProcessor.cpp:770-787 and 1078-1091: the accelerations each time machine starts with.
+    /// GCodeProcessor.cpp:778-795 and 1086-1099: the accelerations each time machine starts with.
     fn apply_machine_accelerations(&mut self, separate_travel_acceleration: bool) {
         let TimeProcessor { machine_limits, machines, .. } = &mut self.m_time_processor;
         let or_default = |max: f32, default: f32| if max > 0.0 { max } else { default };
@@ -891,7 +891,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:809-1134 `void GCodeProcessor::apply_config(const DynamicPrintConfig& config)`, for the settings
+    /// GCodeProcessor.cpp:817-1142 `void GCodeProcessor::apply_config(const DynamicPrintConfig& config)`, for the settings
     /// read from a G-code file.
     pub fn apply_config_dynamic(&mut self, config: &DynamicPrintConfig) {
         self.m_current_config = config.clone();
@@ -1061,12 +1061,12 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:1136-1139
+    /// GCodeProcessor.cpp:1144-1147
     pub fn enable_stealth_time_estimator(&mut self, enabled: bool) {
         self.m_time_processor.machines[STEALTH].enabled = enabled;
     }
 
-    // GCodeProcessor.hpp:761-806
+    // GCodeProcessor.hpp:777-822
     pub fn is_stealth_time_estimator_enabled(&self) -> bool {
         self.m_time_processor.machines[STEALTH].enabled
     }
@@ -1108,7 +1108,7 @@ impl GCodeProcessor {
         self.m_detect_layer_based_on_tag = enabled;
     }
 
-    /// GCodeProcessor.cpp:1141-1225
+    /// GCodeProcessor.cpp:1149-1234
     pub fn reset(&mut self) {
         self.m_units = EUnits::Millimeters;
         self.m_global_positioning_type = EPositioningType::Absolute;
@@ -1175,7 +1175,7 @@ impl GCodeProcessor {
         self.m_preheat_steps = 1;
     }
 
-    /// GCodeProcessor.cpp:1239-1311: reads a G-code file with the settings it carries, as the stand-alone viewer does.
+    /// GCodeProcessor.cpp:1248-1320: reads a G-code file with the settings it carries, as the stand-alone viewer does.
     pub fn process_file(&mut self, filename: &str) -> std::io::Result<()> {
         // pre-processing
         // parse the gcode file to detect its producer
@@ -1227,7 +1227,7 @@ impl GCodeProcessor {
         Ok(())
     }
 
-    /// GCodeProcessor.cpp:1313-1326: the streaming interface, for processing G-codes just generated.
+    /// GCodeProcessor.cpp:1322-1335: the streaming interface, for processing G-codes just generated.
     pub fn initialize(&mut self, filename: &str) {
         self.m_result.filename = filename.to_string();
         self.s_result_id += 1;
@@ -1236,14 +1236,14 @@ impl GCodeProcessor {
         self.m_result.moves.push(MoveVertex::default());
     }
 
-    /// GCodeProcessor.cpp:1328-1334
+    /// GCodeProcessor.cpp:1337-1343
     pub fn process_buffer(&mut self, buffer: &str) {
         let mut parser = std::mem::take(&mut self.m_parser);
         parser.parse_buffer(buffer, |_, line| self.process_gcode_line(line, false));
         self.m_parser = parser;
     }
 
-    /// GCodeProcessor.cpp:1336-1395. The C++ is told whether to post-process the file it was initialized with; here the
+    /// GCodeProcessor.cpp:1345-1495. The C++ is told whether to post-process the file it was initialized with; here the
     /// text of that file is given, and the finished one returned.
     pub fn finalize(&mut self, post_process: Option<&str>) -> Option<String> {
         // update width/height of wipe moves
@@ -1260,7 +1260,7 @@ impl GCodeProcessor {
             }
         }
 
-        // UsedFilaments::process_caches (GCodeProcessor.cpp:559-567)
+        // UsedFilaments::process_caches (GCodeProcessor.cpp:565-573)
         let extruder_id = self.m_extruder_id as usize;
         self.m_used_filaments.process_color_change_cache();
         self.m_used_filaments.process_model_cache(extruder_id);
@@ -1305,7 +1305,7 @@ impl GCodeProcessor {
         }
     }
 
-    // GCodeProcessor.cpp:1397-1469
+    // GCodeProcessor.cpp:1497-1569
     pub fn get_time(&self, mode: ETimeMode) -> f32 {
         self.m_time_processor.machines[mode as usize].time
     }
@@ -1346,7 +1346,7 @@ impl GCodeProcessor {
         self.m_time_processor.machines[mode as usize].layers_time.clone()
     }
 
-    /// GCodeProcessor.cpp:1553-1747
+    /// GCodeProcessor.cpp:1653-1847
     fn process_gcode_line(&mut self, line: &GCodeLine, producers_enabled: bool) {
         self.m_line_id += 1;
 
@@ -1424,7 +1424,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:1900-2116
+    /// GCodeProcessor.cpp:2000-2233
     fn process_tags(&mut self, comment: &str, producers_enabled: bool) {
         // The tags a producer adds to its own: none of those this engine knows has any (cpp:2118-2140).
 
@@ -1551,7 +1551,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:1990-2068, the color change tag
+    /// GCodeProcessor.cpp:2090-2168, the color change tag
     fn process_color_change(&mut self, comment: &str) {
         const DEFAULT_COLORS: [&str; 6] = [
             "#0B2C7A", // bluish
@@ -1647,7 +1647,7 @@ impl GCodeProcessor {
         self.process_g1(line);
     }
 
-    /// GCodeProcessor.cpp:2590-3012
+    /// GCodeProcessor.cpp:2707-3129
     fn process_g1(&mut self, line: &GCodeLine) {
         let area_filament_cross_section = self.area_filament_cross_section();
 
@@ -1830,7 +1830,7 @@ impl GCodeProcessor {
         self.store_move_vertex(move_type, EMovePathType::NoopMove);
     }
 
-    /// GCodeProcessor.cpp:2651-2718 and 3136-3203: the volume and the cross section of an extrusion of the length
+    /// GCodeProcessor.cpp:2768-2835 and 3253-3320: the volume and the cross section of an extrusion of the length
     /// `delta_xyz`.
     fn process_extrusion(&mut self, delta_e: f64, delta_xyz: f32, area_filament_cross_section: f32) {
         use ExtrusionRole::*;
@@ -1893,7 +1893,7 @@ impl GCodeProcessor {
         self.m_width = self.m_width.min((4.0 * self.m_height).max(2.0));
     }
 
-    /// GCodeProcessor.cpp:2960-2998 and 3395-3436: where the outer walls begin and end.
+    /// GCodeProcessor.cpp:3077-3115 and 3512-3553: where the outer walls begin and end.
     fn process_seams(&mut self, move_type: EMoveType, z_offset: f32) {
         // BBS: m_result.moves.back().position has plate offset, must minus plate offset before calculate the real seam position
         let new_pos = |this: &Self| {
@@ -1948,7 +1948,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3000-3011 and 3438-3452
+    /// GCodeProcessor.cpp:3117-3128 and 3555-3569
     fn process_spiral_vase_layers(&mut self, move_type: EMoveType, delta_z: f64) {
         if !self.m_detect_layer_based_on_tag {
             return;
@@ -1966,7 +1966,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3015-3456. BBS: this function is absolutely new for G2 and G3 gcode
+    /// GCodeProcessor.cpp:3132-3573. BBS: this function is absolutely new for G2 and G3 gcode
     fn process_g2_g3(&mut self, line: &GCodeLine) {
         let area_filament_cross_section = self.area_filament_cross_section();
 
@@ -2153,19 +2153,19 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3470-3477. BBS: hardcode 260 seconds for G29
+    /// GCodeProcessor.cpp:3587-3594. BBS: hardcode 260 seconds for G29
     fn process_g29(&mut self) {
         self.simulate_st_synchronize(260.0);
     }
 
-    /// GCodeProcessor.cpp:3479-3485
+    /// GCodeProcessor.cpp:3596-3602
     fn process_g10(&mut self, _line: &GCodeLine) {
         let value = |key: &str| self.m_parser_config.flow_float(key, ConfigFlowDomain::Filament, self.m_extruder_id as u32);
         let (e, f) = (-value("retraction_length"), value("retraction_speed") * 60.0);
         self.process_retract_line(e, f);
     }
 
-    /// GCodeProcessor.cpp:3487-3493
+    /// GCodeProcessor.cpp:3604-3610
     fn process_g11(&mut self, _line: &GCodeLine) {
         let value = |key: &str| self.m_parser_config.flow_float(key, ConfigFlowDomain::Filament, self.m_extruder_id as u32);
         let restart_extra = self.m_parser_config.float_at("retract_restart_extra", self.m_extruder_id as usize);
@@ -2180,7 +2180,7 @@ impl GCodeProcessor {
         self.process_g1(&line);
     }
 
-    /// GCodeProcessor.cpp:3517-3543
+    /// GCodeProcessor.cpp:3634-3660
     fn process_g28(&mut self, line: &GCodeLine) {
         let mut new_line_raw = line.cmd().to_string();
         let mut found = false;
@@ -2199,7 +2199,7 @@ impl GCodeProcessor {
         self.process_g1(&new_gline);
     }
 
-    /// GCodeProcessor.cpp:3555-3592
+    /// GCodeProcessor.cpp:3672-3709
     fn process_g92(&mut self, line: &GCodeLine) {
         let lengths_scale_factor = self.lengths_scale_factor();
         let mut any_found = false;
@@ -2227,14 +2227,14 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3609-3614
+    /// GCodeProcessor.cpp:3726-3731
     fn process_m104(&mut self, line: &GCodeLine) {
         if let Some(new_temp) = line.has_value(b'S') {
             self.m_extruder_temps[self.m_extruder_id as usize] = new_temp;
         }
     }
 
-    /// GCodeProcessor.cpp:3616-3628
+    /// GCodeProcessor.cpp:3733-3745
     fn process_m106(&mut self, line: &GCodeLine) {
         // BBS: for Bambu machine ,we both use M106 P1 and M106 to indicate the part cooling fan
         // So we must not ignore M106 P1
@@ -2244,7 +2244,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// `process_M108` and `process_M135` (GCodeProcessor.cpp:3635-3647, 3684-3696): these M-codes are used by Sailfish and by
+    /// `process_M108` and `process_M135` (GCodeProcessor.cpp:3752-3764, 3801-3813): these M-codes are used by Sailfish and by
     /// MakerWare to change active tool. They have to be processed otherwise toolchanges will be unrecognised
     fn process_tool_change_line(&mut self, line: &GCodeLine, flavor: GCodeFlavor) {
         if self.m_flavor != flavor {
@@ -2255,7 +2255,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3649-3664
+    /// GCodeProcessor.cpp:3766-3781
     fn process_m109(&mut self, line: &GCodeLine) {
         if let Some(new_temp) = line.has_value(b'R') {
             let eid = line.has_value(b'T').map_or(self.m_extruder_id as usize, |val| val as usize);
@@ -2267,7 +2267,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3666-3682. This command is used by Makerbot to load the current home position from EEPROM
+    /// GCodeProcessor.cpp:3783-3799. This command is used by Makerbot to load the current home position from EEPROM
     /// see: https://github.com/makerbot/s3g/blob/master/doc/GCodeProtocol.md
     fn process_m132(&mut self, line: &GCodeLine) {
         for (a, axis) in b"XYZE".iter().enumerate() {
@@ -2277,14 +2277,14 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3698-3710 `process_M140` and `process_M190`
+    /// GCodeProcessor.cpp:3815-3827 `process_M140` and `process_M190`
     fn process_m190(&mut self, line: &GCodeLine) {
         if let Some(new_temp) = line.has_value(b'S') {
             self.m_highest_bed_temp = self.m_highest_bed_temp.max(new_temp as i32);
         }
     }
 
-    /// GCodeProcessor.cpp:3712-3719. BBS: when chamber_temp>40,caculate time required for heating
+    /// GCodeProcessor.cpp:3829-3836. BBS: when chamber_temp>40,caculate time required for heating
     fn process_m191(&mut self, line: &GCodeLine) {
         if line.has_value(b'S').is_some_and(|chamber_temp| chamber_temp > 40.0) {
             self.simulate_st_synchronize(720.0);
@@ -2302,7 +2302,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3722-3744
+    /// GCodeProcessor.cpp:3839-3861
     fn process_m201(&mut self, line: &GCodeLine) {
         // see http://reprap.org/wiki/G-code#M201:_Set_max_printing_acceleration
         let inches = !matches!(self.m_flavor, GCodeFlavor::GcfRepRapSprinter | GCodeFlavor::GcfRepRapFirmware) && self.m_units == EUnits::Inches;
@@ -2322,7 +2322,7 @@ impl GCodeProcessor {
         });
     }
 
-    /// GCodeProcessor.cpp:3746-3773
+    /// GCodeProcessor.cpp:3863-3890
     fn process_m203(&mut self, line: &GCodeLine) {
         // see http://reprap.org/wiki/G-code#M203:_Set_maximum_feedrate
         if self.m_flavor == GCodeFlavor::GcfRepetier {
@@ -2343,7 +2343,7 @@ impl GCodeProcessor {
         });
     }
 
-    /// GCodeProcessor.cpp:3775-3806
+    /// GCodeProcessor.cpp:3892-3923
     fn process_m204(&mut self, line: &GCodeLine) {
         for i in 0..ETimeMode::COUNT {
             if i != NORMAL && !self.m_time_processor.machine_envelope_processing_enabled {
@@ -2375,7 +2375,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3808-3836
+    /// GCodeProcessor.cpp:3925-3953
     fn process_m205(&mut self, line: &GCodeLine) {
         self.for_each_envelope(|limits, i| {
             if line.has_x() {
@@ -2391,7 +2391,7 @@ impl GCodeProcessor {
         });
     }
 
-    /// GCodeProcessor.cpp:3838-3890
+    /// GCodeProcessor.cpp:3955-4007
     fn process_set_velocity_limit(&mut self, line: &GCodeLine) {
         let TimeProcessor { machine_limits, machines, .. } = &mut self.m_time_processor;
         // handle SQUARE_CORNER_VELOCITY
@@ -2415,7 +2415,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3892-3902
+    /// GCodeProcessor.cpp:4009-4019
     fn process_m221(&mut self, line: &GCodeLine) {
         if let (Some(value_s), None) = (line.has_value(b'S'), line.has_value(b'T')) {
             for machine in &mut self.m_time_processor.machines {
@@ -2424,7 +2424,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3904-3912
+    /// GCodeProcessor.cpp:4021-4029
     fn process_m400(&mut self, line: &GCodeLine) {
         if let Some(value_s) = line.has_value(b'S') {
             self.simulate_st_synchronize(value_s);
@@ -2433,7 +2433,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3914-3923
+    /// GCodeProcessor.cpp:4031-4040
     fn process_m401(&mut self) {
         if self.m_flavor != GCodeFlavor::GcfRepetier {
             return;
@@ -2442,7 +2442,7 @@ impl GCodeProcessor {
         self.m_cached_position.feedrate = self.m_feedrate;
     }
 
-    /// GCodeProcessor.cpp:3925-3957
+    /// GCodeProcessor.cpp:4042-4074
     fn process_m402(&mut self, line: &GCodeLine) {
         if self.m_flavor != GCodeFlavor::GcfRepetier {
             return;
@@ -2469,14 +2469,14 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3959-3974
+    /// GCodeProcessor.cpp:4076-4091
     fn process_m566(&mut self, line: &GCodeLine) {
         for i in 0..ETimeMode::COUNT {
             set_jerk_values(line, MMMIN_TO_MMSEC, i, &mut self.m_time_processor.machine_limits);
         }
     }
 
-    /// GCodeProcessor.cpp:3976-3985
+    /// GCodeProcessor.cpp:4093-4102
     fn process_m702(&mut self, line: &GCodeLine) {
         if line.has_char(b'C') {
             // MK3 MMU2 specific M code:
@@ -2487,7 +2487,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:3987-4046
+    /// GCodeProcessor.cpp:4104-4163
     fn process_t(&mut self, command: &str) {
         // std::from_chars: the leading digits; a number that does not fit leaves the 0 it was set to.
         let digits = command[1..].bytes().take_while(u8::is_ascii_digit).count();
@@ -2533,7 +2533,7 @@ impl GCodeProcessor {
         self.store_move_vertex(EMoveType::ToolChange, EMovePathType::NoopMove);
     }
 
-    /// GCodeProcessor.cpp:4770-4827
+    /// GCodeProcessor.cpp:4919-4976
     fn store_move_vertex(&mut self, move_type: EMoveType, path_type: EMovePathType) {
         use EMoveType::{ColorChange, CustomGCode, PausePrint, Seam};
         self.m_last_line_id = match move_type {
@@ -2599,7 +2599,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:4829-4833
+    /// GCodeProcessor.cpp:4978-4982
     fn set_extrusion_role(&mut self, role: ExtrusionRole) {
         self.process_role_cache();
         self.m_extrusion_role = role;
@@ -2611,7 +2611,7 @@ impl GCodeProcessor {
         self.m_used_filaments.process_role_cache(self.m_extrusion_role, diameter, density);
     }
 
-    /// GCodeProcessor.cpp:4950-4954
+    /// GCodeProcessor.cpp:5099-5103
     fn get_filament_load_time(&self) -> f32 {
         // BBS: change load time to machine config and all extruder has same value
         if self.m_time_processor.extruder_unloaded {
@@ -2621,7 +2621,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:4956-4960
+    /// GCodeProcessor.cpp:5105-5109
     fn get_filament_unload_time(&self) -> f32 {
         // BBS: change unload time to machine config and all extruder has same value
         if self.m_time_processor.extruder_unloaded {
@@ -2631,7 +2631,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:4971-4989
+    /// GCodeProcessor.cpp:5120-5138
     fn process_custom_gcode_time(&mut self, code: CustomGCodeType) {
         for machine in self.m_time_processor.machines.iter_mut().filter(|m| m.enabled) {
             machine.gcode_time.needed = true;
@@ -2642,7 +2642,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:4991-5004
+    /// GCodeProcessor.cpp:5140-5153
     fn process_filaments(&mut self, code: CustomGCodeType) {
         if code == CustomGCodeType::ColorChange {
             self.m_used_filaments.process_color_change_cache();
@@ -2658,14 +2658,14 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:5006-5011: simulates firmware st_synchronize() call
+    /// GCodeProcessor.cpp:5155-5160: simulates firmware st_synchronize() call
     fn simulate_st_synchronize(&mut self, additional_time: f32) {
         for machine in &mut self.m_time_processor.machines {
             machine.simulate_st_synchronize(additional_time);
         }
     }
 
-    /// GCodeProcessor.cpp:5013-5038
+    /// GCodeProcessor.cpp:5162-5187
     fn update_estimated_times_stats(&mut self) {
         let mode_times = |mode: ETimeMode| Mode {
             time: self.get_time(mode),
@@ -2698,7 +2698,7 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:5041-5108. BBS: ugly code...
+    /// GCodeProcessor.cpp:5190-5257. BBS: ugly code...
     fn update_slice_warnings(&mut self) {
         let used_extruders: Vec<usize> = self.m_used_filaments.total_volumes_per_extruder.keys().copied().collect();
         let warning = |msg: &str, error_code: &str, params: Vec<String>| SliceWarning {
@@ -2756,7 +2756,7 @@ impl GCodeProcessor {
     }
 }
 
-/// Print.cpp:3112-3142 `Print::get_hrc_by_nozzle_type`: the hardness of `resources/info/nozzle_info.json`, which holds what
+/// Print.cpp:3121-3151 `Print::get_hrc_by_nozzle_type`: the hardness of `resources/info/nozzle_info.json`, which holds what
 /// the C++ falls back to without the file.
 pub fn get_hrc_by_nozzle_type(nozzle_type: i32) -> i32 {
     use crate::print_config::enums::NozzleType;
@@ -2768,7 +2768,7 @@ pub fn get_hrc_by_nozzle_type(nozzle_type: i32) -> i32 {
     }
 }
 
-/// PrintConfig.cpp:9390-9405 `is_XL_printer`
+/// PrintConfig.cpp:9507-9522 `is_XL_printer`
 pub fn is_xl_printer(config: &DynamicPrintConfig) -> bool {
     single::<String>(config, "printer_notes")
         .is_some_and(|notes| notes.contains("PRINTER_VENDOR_PRUSA3D") && notes.contains("PRINTER_MODEL_XL"))
@@ -2798,10 +2798,10 @@ fn apply_feedrate_factor(curr: &mut shared::State, block: &mut TimeBlock, min_fe
     }
 }
 
-/// GCodeProcessor.cpp:2848-2957 and 3290-3393: the speeds at the two ends of the block, from its jerk limits and from the
+/// GCodeProcessor.cpp:2965-3074 and 3407-3510: the speeds at the two ends of the block, from its jerk limits and from the
 /// move before it, then the block joins the planner.
 fn plan_block(machine: &mut TimeMachine, limits: &Limits, mut block: TimeBlock, acceleration: f32) {
-    /// GCodeProcessor.cpp:2861
+    /// GCodeProcessor.cpp:2978
     const PREVIOUS_FEEDRATE_THRESHOLD: f32 = 0.0001;
 
     let curr = &mut machine.curr;
@@ -2940,7 +2940,7 @@ fn values<'a, T: 'static>(config: &'a DynamicPrintConfig, key: &str) -> Option<&
     config.option(key)?.vector_values_any()?.downcast_ref::<Vec<T>>().map(Vec::as_slice)
 }
 
-/// GCodeProcessor.cpp:2577-2588 `GCodeProcessor::detect_producer`
+/// GCodeProcessor.cpp:2694-2705 `GCodeProcessor::detect_producer`
 fn detect_producer(comment: &str) -> Option<EProducer> {
     PRODUCERS.iter().any(|producer| comment.contains(producer)).then_some(EProducer::SnapmakerOrca)
 }

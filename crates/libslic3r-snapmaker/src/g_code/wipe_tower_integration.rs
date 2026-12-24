@@ -1,6 +1,6 @@
-//! `class WipeTowerIntegration` (GCode.hpp:73-174, GCode.cpp:302-1702): the prime tower's G-code among the print's.
+//! `class WipeTowerIntegration` (GCode.hpp:73-174, GCode.cpp:302-1711): the prime tower's G-code among the print's.
 //!
-//! Dead C++ functions are left out: `generate_path_to_wipe_tower` (GCode.cpp:1102-1220) has no caller, and nothing calls
+//! Dead C++ functions are left out: `generate_path_to_wipe_tower` (GCode.cpp:1106-1224) has no caller, and nothing calls
 //! `WipeTower2::plan_local_z_reserve`, so that the tower never has a reserve for the tool changes of the Local-Z passes
 //! (1413-1592).
 
@@ -190,7 +190,7 @@ fn intersection(a1: Vec2d, b1: Vec2d, a2: Vec2d, b2: Vec2d) -> Option<Vec2d> {
     ((0. ..=1.).contains(&t1) && (0. ..=1.).contains(&t2)).then(|| Vec2d::new(a1.x + t1 * v1.x, a1.y + t1 * v1.y))
 }
 
-/// The function `ray_line_isect` of `detour_around_wipe_tower` (GCode.cpp:1025-1036)
+/// The function `ray_line_isect` of `detour_around_wipe_tower` (GCode.cpp:1029-1040)
 fn ray_line_isect(ro: Vec2d, rd: Vec2d, a: Vec2d, b: Vec2d) -> Option<Vec2d> {
     let sd = b - a;
     let denom = cross2f(rd, sd);
@@ -203,7 +203,7 @@ fn ray_line_isect(ro: Vec2d, rd: Vec2d, a: Vec2d, b: Vec2d) -> Option<Vec2d> {
     (t >= 0. && (0. ..=1.).contains(&u)).then(|| Vec2d::new(ro.x + t * rd.x, ro.y + t * rd.y))
 }
 
-/// GCode.cpp:1007-1100 `WipeTowerIntegration::detour_around_wipe_tower`.
+/// GCode.cpp:1011-1104 `WipeTowerIntegration::detour_around_wipe_tower`.
 /// Compute a detour path around the wipe tower bounding box.
 /// Returns a polyline whose last point is target_pos, with intermediate waypoints that route around the tower rectangle to
 /// avoid crossing through the tower body.
@@ -340,7 +340,7 @@ impl<'a> WipeTowerIntegration<'a> {
         self.m_wipe_tower_rotation / 180. * std::f64::consts::PI as f32
     }
 
-    /// GCode.cpp:1309-1320
+    /// GCode.cpp:1313-1324
     fn extruder_offset_at(&self, extruder_id: usize) -> Vec2f {
         // If the extruder_id is out of range, we return the offset of the first extruder.
         let offset = match self.m_extruder_offsets.get(extruder_id) {
@@ -350,7 +350,7 @@ impl<'a> WipeTowerIntegration<'a> {
         Vec2f::new(offset.x as f32, offset.y as f32)
     }
 
-    /// GCode.cpp:1224-1307. This function postprocesses gcode_original, rotates and moves all G1 extrusions and returns
+    /// GCode.cpp:1228-1311. This function postprocesses gcode_original, rotates and moves all G1 extrusions and returns
     /// resulting gcode. Starting position has to be supplied explicitely (otherwise it would fail in case first G1 command
     /// only contained one coordinate)
     fn post_process_wipe_tower_moves(&self, tcr: &ToolChangeResult, translation: Vec2f, angle: f32) -> String {
@@ -565,7 +565,7 @@ impl<'a> WipeTowerIntegration<'a> {
         Vec2f::new(self.m_plate_origin.x as f32, self.m_plate_origin.y as f32)
     }
 
-    /// GCode.cpp:770-1001
+    /// GCode.cpp:766-1005
     fn append_tcr2(&self, gcodegen: &mut GCode<'_>, tcr: &ToolChangeResult, new_extruder_id: i32, z: f64) -> ExportResult<String> {
         self.check_new_tool("append_tcr2", tcr, new_extruder_id)?;
         let filament = ConfigFlowDomain::Filament;
@@ -764,7 +764,7 @@ impl<'a> WipeTowerIntegration<'a> {
         bed_bbx
     }
 
-    /// GCode.cpp:1322-1332
+    /// GCode.cpp:1326-1336
     fn prime(&self, gcodegen: &mut GCode<'_>) -> ExportResult<String> {
         let mut gcode = String::new();
         if !gcodegen.is_bbl_printer() {
@@ -775,7 +775,7 @@ impl<'a> WipeTowerIntegration<'a> {
         Ok(gcode)
     }
 
-    /// The function `realign_nominal_toolchange_idx` of `tool_change` (GCode.cpp:1338-1370)
+    /// The function `realign_nominal_toolchange_idx` of `tool_change` (GCode.cpp:1342-1374)
     fn realign_nominal_toolchange_idx(&mut self, toolchanges: &[ToolChangeResult], requested_extruder_id: i32) {
         if requested_extruder_id < 0 || toolchanges.get(self.m_tool_change_idx).is_some_and(|tcr| tcr.new_tool == requested_extruder_id) {
             return;
@@ -798,7 +798,7 @@ impl<'a> WipeTowerIntegration<'a> {
         gcodegen.set_extruder(extruder_id as u32, print_z, false)
     }
 
-    /// GCode.cpp:1334-1655
+    /// GCode.cpp:1338-1676
     fn tool_change(&mut self, gcodegen: &mut GCode<'_>, extruder_id: i32, finish_layer: bool) -> ExportResult<String> {
         const FAILED: &str = "Wipe tower generation failed, possibly due to empty first layer.";
         let mut gcode = String::new();
@@ -862,7 +862,7 @@ impl<'a> WipeTowerIntegration<'a> {
         Ok(gcode)
     }
 
-    /// GCode.cpp:1372-1427, the tool change of a Local-Z pass (`local_z_unplanned`): the next one the tower has planned for
+    /// GCode.cpp:1376-1431, the tool change of a Local-Z pass (`local_z_unplanned`): the next one the tower has planned for
     /// the passes of the layer if it is the one asked for, else one beside the tower.
     fn local_z_tool_change(&mut self, gcodegen: &mut GCode<'_>, extruder_id: u32, tower_z: f64) -> ExportResult<String> {
         if !gcodegen.m_writer.need_toolchange(extruder_id) {
@@ -882,7 +882,7 @@ impl<'a> WipeTowerIntegration<'a> {
         }
     }
 
-    /// GCode.cpp:1659-1685
+    /// GCode.cpp:1677-1706
     fn is_empty_wipe_tower_gcode(&self, gcodegen: &GCode<'_>, extruder_id: i32, finish_layer: bool) -> ExportResult<bool> {
         if crate::pin_e8f1aa0!("GCODE") && extruder_id >= 0 && gcodegen.m_writer.need_toolchange(extruder_id as u32) {
             return Ok(false);
@@ -959,7 +959,7 @@ impl<'a> GCode<'a> {
         self.with_wipe_tower(|wipe_tower, gcodegen| wipe_tower.finalize(gcodegen))
     }
 
-    /// GCode.cpp:3370-3404, the priming of `_do_export`
+    /// GCode.cpp:3385-3419, the priming of `_do_export`
     pub(super) fn prime_extruders(&mut self, file: &mut GCodeOutputStream, layers_to_print: &[(f64, Vec<LayerToPrint<'a>>)]) -> ExportResult<()> {
         let primed = self.with_wipe_tower(|wipe_tower, gcodegen| wipe_tower.prime(gcodegen))?;
         file.write(&primed);
@@ -1015,7 +1015,7 @@ impl<'a> GCode<'a> {
         gcode
     }
 
-    /// The tool change's code put into the tower's, whose own text is escaped (GCode.cpp:735-738, 969-972).
+    /// The tool change's code put into the tower's, whose own text is escaped (GCode.cpp:731-734, 973-976).
     fn process_tcr_gcode(&mut self, tcr_rotated_gcode: &str, new_extruder_id: u32, config: &DynamicConfig) -> String {
         let tcr_escaped_gcode = self.placeholder_parser_process("tcr_rotated_gcode", tcr_rotated_gcode, new_extruder_id, Some(config));
         let mut tcr_gcode = String::new();
@@ -1023,7 +1023,7 @@ impl<'a> GCode<'a> {
         tcr_gcode
     }
 
-    /// The pressure advance of a new filament (GCode.cpp:743-746, 976-979).
+    /// The pressure advance of a new filament (GCode.cpp:739-742, 980-983).
     fn set_pressure_advance_of(&mut self, extruder_id: u32) -> String {
         let pressure_advance = self.m_config.flow_float("pressure_advance", ConfigFlowDomain::Filament, extruder_id);
         // Orca: Adaptive PA

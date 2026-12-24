@@ -160,7 +160,7 @@ impl FillParams<'_> {
     }
 }
 
-/// FillBase.hpp:113-238 `class Fill` and the classes made from it: `pattern` says which one this is.
+/// FillBase.hpp:113-241 `class Fill` and the classes made from it: `pattern` says which one this is.
 pub struct Fill<'a> {
     pub pattern: InfillPattern,
     /// `layer_id`, `z`, `spacing`, `overlap`, `angle`, `link_max_length`, `loop_clipping`, `bounding_box`
@@ -185,7 +185,7 @@ pub struct Fill<'a> {
 }
 
 impl<'a> Fill<'a> {
-    /// FillBase.cpp:39-77 `Fill::new_from_type(const InfillPattern type)`
+    /// FillBase.cpp:41-79 `Fill::new_from_type(const InfillPattern type)`
     pub fn new_from_type(pattern: InfillPattern) -> Self {
         Self {
             pattern,
@@ -201,24 +201,24 @@ impl<'a> Fill<'a> {
         }
     }
 
-    /// FillBase.hpp:162 and 157 `use_bridge_flow()`: no pattern returns true.
+    /// FillBase.hpp:165 and 160 `use_bridge_flow()`: no pattern returns true.
     pub fn use_bridge_flow(_pattern: InfillPattern) -> bool {
         false
     }
 
-    /// FillBase.hpp:165 and its overrides. Do not sort the fill lines to optimize the print head path?
+    /// FillBase.hpp:168 and its overrides. Do not sort the fill lines to optimize the print head path?
     pub fn no_sort(&self) -> bool {
         use InfillPattern::*;
         matches!(self.pattern, Monotonic | MonotonicLine | Concentric | ConcentricInternal)
     }
 
-    /// FillBase.hpp:170 and its overrides. Return true if infill has a consistent pattern between layers.
+    /// FillBase.hpp:173 and its overrides. Return true if infill has a consistent pattern between layers.
     pub fn has_consistent_pattern(&self) -> bool {
         use InfillPattern::*;
         matches!(self.pattern, ZigZag | CrossZag | LockedZag)
     }
 
-    /// FillBase.hpp:210 and its overrides
+    /// FillBase.hpp:213 and its overrides
     fn _layer_angle(&self, idx: usize) -> f32 {
         use InfillPattern::*;
         match self.pattern {
@@ -235,7 +235,7 @@ impl<'a> Fill<'a> {
         }
     }
 
-    /// FillBase.cpp:272-317 `Fill::_infill_direction(const Surface *surface) const`. Returns orientation of the infill and
+    /// FillBase.cpp:557-602 `Fill::_infill_direction(const Surface *surface) const`. Returns orientation of the infill and
     /// the reference point of the infill pattern.
     pub fn _infill_direction(&self, surface: &Surface) -> (f32, Point) {
         //Orca: if template angle is not empty, don't apply layer angle
@@ -265,7 +265,7 @@ impl<'a> Fill<'a> {
             Rectilinear | AlignedRectilinear | ZigZag | CrossZag | LockedZag | Monotonic | MonotonicLine | Grid | LateralLattice | Triangles
             | Stars | Cubic | QuarterCubic | LateralHoneycomb | SupportBase => self.fill_surface_rectilinear(surface, params),
             _ => {
-                // FillBase.cpp:104-118 Perform offset.
+                // FillBase.cpp:106-120 Perform offset.
                 let expp = offset_ex(&surface.expolygon, self.overlap_less_spacing(0.5));
                 // Create the infills for each of the regions.
                 let mut polylines_out = Polylines::new();
@@ -311,7 +311,7 @@ impl<'a> Fill<'a> {
         Ok(())
     }
 
-    /// FillBase.cpp:120-129 `Fill::fill_surface_arachne`
+    /// FillBase.cpp:122-131 `Fill::fill_surface_arachne`
     pub fn fill_surface_arachne(&mut self, surface: &Surface, params: &FillParams) -> Result<ThickPolylines> {
         // Perform offset.
         let expp = offset_ex(&surface.expolygon, self.overlap_less_spacing(0.5));
@@ -326,7 +326,7 @@ impl<'a> Fill<'a> {
         Ok(thick_polylines_out)
     }
 
-    /// FillBase.cpp:131-190 `Fill::fill_surface_extrusion`. BBS: this method is used to fill the ExtrusionEntityCollection.
+    /// FillBase.cpp:412-475 `Fill::fill_surface_extrusion`. BBS: this method is used to fill the ExtrusionEntityCollection.
     /// It call fill_surface by default
     pub fn fill_surface_extrusion(&mut self, surface: &Surface, params: &FillParams, out: &mut Vec<ExtrusionEntityType>) -> Result<()> {
         match self.pattern {
@@ -384,7 +384,7 @@ impl<'a> Fill<'a> {
         Ok(())
     }
 
-    /// FillBase.cpp:145-160, FillRectilinear.cpp:3623-3636: `flow_mm3_per_mm` and `flow_width`.
+    /// FillBase.cpp:432-447, FillRectilinear.cpp:3623-3636: `flow_mm3_per_mm` and `flow_width`.
     pub(crate) fn actual_flow(&self, flow: &Flow, params: &FillParams) -> Result<(f64, f64)> {
         if params.using_internal_flow {
             // if we used the internal flow we're not doing a solid infill
@@ -402,7 +402,7 @@ impl<'a> Fill<'a> {
         self.print_object_config.is_some_and(|config| config.boolean("calib_flowrate_topinfill_special_order"))
     }
 
-    /// FillBase.cpp:192-247 `Fill::_create_gap_fill`. Orca: Dedicated function to calculate gap fill lines for the provided
+    /// FillBase.cpp:477-532 `Fill::_create_gap_fill`. Orca: Dedicated function to calculate gap fill lines for the provided
     /// surface, according to the print object parameters and append them to the out ExtrusionEntityCollection.
     fn _create_gap_fill(&self, surface: &Surface, params: &FillParams, out: &mut ExtrusionEntityCollection) -> Result<()> {
         //Orca: just to be safe, check against null pointer for the print object config and if NULL return.
@@ -460,7 +460,7 @@ impl<'a> Fill<'a> {
         Ok(())
     }
 
-    /// FillBase.cpp:1812-1822 `Fill::chain_or_connect_infill`
+    /// FillBase.cpp:2097-2107 `Fill::chain_or_connect_infill`
     pub(crate) fn chain_or_connect_infill(infill_ordered: Polylines, boundary: &ExPolygon, polylines_out: &mut Polylines, spacing: f64, params: &FillParams) {
         if !infill_ordered.is_empty() {
             if params.dont_connect() {

@@ -26,7 +26,7 @@ const MAX_CURLED_HEIGHT_FACTOR: f32 = 10.0;
 const CURLED_DISTANCE_EXPANSION: f32 = 1.0;
 const CURLING_TOLERANCE_LIMIT: f32 = 0.1;
 
-/// PrintObject.cpp:684-707 `void PrintObject::estimate_curled_extrusions()` of every object (Print.cpp:2529-2537).
+/// PrintObject.cpp:684-707 `void PrintObject::estimate_curled_extrusions()` of every object (Print.cpp:2538-2546).
 pub fn estimate_curled_extrusions(print: &mut Print) -> Result<()> {
     let process_idx = get_config_idx(print.config().engine_options.get(), ConfigFlowDomain::Process, 0);
     if !(0..print.num_print_regions()).any(|i| region_config(print.get_print_region(i)).bool_at("enable_overhang_speed", process_idx)) {

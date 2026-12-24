@@ -1,4 +1,4 @@
-//! PrintObjectSlice.cpp:5483-5602 `void PrintObject::apply_conical_overhang()`: `make_overhang_printable`.
+//! PrintObjectSlice.cpp:5528-5647 `void PrintObject::apply_conical_overhang()`: `make_overhang_printable`.
 
 use crate::clipper_utils::{diff_ex, diff_ex_safety, intersection_ex, offset_ex, union_ex, xor_ex};
 use crate::config_access::ConfigAccess;

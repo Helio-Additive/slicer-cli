@@ -1,4 +1,4 @@
-//! GCode.cpp:7226-7782 and 7845-8646: layer changes and the extrusion of loops, paths, infill and support.
+//! GCode.cpp:7272-7828 and 7891-8690: layer changes and the extrusion of loops, paths, infill and support.
 
 use super::{role_number, role_to_string, ETags, ExportResult, GCode, Thrown};
 use crate::config_access::ConfigAccess;
@@ -74,7 +74,7 @@ fn percent_of(fop: FloatOrPercent, base: f64) -> f64 {
 }
 
 impl<'a> GCode<'a> {
-    /// GCode.cpp:7226-7237
+    /// GCode.cpp:7272-7283
     pub(super) fn set_extruders(&mut self, extruder_ids: &[u32]) {
         self.m_writer.set_extruders(extruder_ids.to_vec());
 
@@ -82,7 +82,7 @@ impl<'a> GCode<'a> {
         self.m_wipe.enable = extruder_ids.iter().any(|&id| self.m_config.bool_at("wipe", id as usize));
     }
 
-    /// GCode.cpp:7248-7259
+    /// GCode.cpp:7294-7305
     pub(super) fn preamble(&mut self) -> String {
         let gcode = self.m_writer.preamble();
 
@@ -95,7 +95,7 @@ impl<'a> GCode<'a> {
         gcode
     }
 
-    /// GCode.cpp:7262-7295. called by GCode::process_layer()
+    /// GCode.cpp:7308-7341. called by GCode::process_layer()
     pub(super) fn change_layer(&mut self, print_z: f64) -> String {
         let mut gcode = String::new();
         if self.m_layer_count > 0 {
@@ -162,7 +162,7 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:7319-7597
+    /// GCode.cpp:7365-7643
     pub(super) fn extrude_loop(
         &mut self,
         mut extrusion_loop: ExtrusionLoop,
@@ -386,7 +386,7 @@ impl<'a> GCode<'a> {
         Ok(gcode)
     }
 
-    /// GCode.cpp:7395-7460
+    /// GCode.cpp:7441-7506
     fn wipe_inside_before_external_loop(
         &mut self,
         extrusion_loop: &ExtrusionLoop,
@@ -464,7 +464,7 @@ impl<'a> GCode<'a> {
         self.extrude_path(fake_path_wipe, "move inwards before retraction/seam", speed)
     }
 
-    /// GCode.cpp:7599-7643
+    /// GCode.cpp:7645-7689
     pub(super) fn extrude_multi_path(&mut self, multipath: &ExtrusionMultiPath, description: &str, speed: f64) -> ExportResult<String> {
         // extrude along the path
         let mut gcode = String::new();
@@ -488,7 +488,7 @@ impl<'a> GCode<'a> {
         Ok(gcode)
     }
 
-    /// GCode.cpp:7645-7659
+    /// GCode.cpp:7691-7705
     pub(super) fn extrude_entity(
         &mut self,
         entity: &ExtrusionEntityType,
@@ -504,7 +504,7 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:7661-7674
+    /// GCode.cpp:7707-7720
     pub(super) fn extrude_path(&mut self, path: ExtrusionPath, description: &str, speed: f64) -> ExportResult<String> {
         // Orca: Reset average multipath flow as this is a single line, single extrude volumetric speed path
         self.m_multi_flow_segment_path_pa_set = false;
@@ -518,7 +518,7 @@ impl<'a> GCode<'a> {
         Ok(gcode)
     }
 
-    /// GCode.cpp:7677-7696. Extrude perimeters: Decide where to put seams (hide or align seams).
+    /// GCode.cpp:7723-7742. Extrude perimeters: Decide where to put seams (hide or align seams).
     pub(super) fn extrude_perimeters(&mut self, by_region: &[Region<'_>], is_first_layer: bool, is_infill_first: bool) -> ExportResult<String> {
         let mut gcode = String::new();
         for (region_id, region) in by_region.iter().enumerate() {
@@ -540,7 +540,7 @@ impl<'a> GCode<'a> {
         Ok(gcode)
     }
 
-    /// GCode.cpp:7699-7725. Chain the paths hierarchically by a greedy algorithm to minimize a travel distance.
+    /// GCode.cpp:7745-7771. Chain the paths hierarchically by a greedy algorithm to minimize a travel distance.
     pub(super) fn extrude_infill(&mut self, by_region: &[Region<'_>], ironing: bool) -> ExportResult<String> {
         let mut gcode = String::new();
         let extrusion_name = if ironing { "ironing" } else { "infill" };
@@ -565,7 +565,7 @@ impl<'a> GCode<'a> {
         Ok(gcode)
     }
 
-    /// GCode.cpp:7727-7782
+    /// GCode.cpp:7773-7828
     pub(super) fn extrude_support(&mut self, support_fills: &ExtrusionEntityCollection, support_extrusion_role: ExtrusionRole) -> ExportResult<String> {
         let mut gcode = String::new();
         let mut extrusions: Vec<ExtrusionEntityType> = support_fills
@@ -604,7 +604,7 @@ impl<'a> GCode<'a> {
         Ok(gcode)
     }
 
-    /// GCode.cpp:7845-7862
+    /// GCode.cpp:7891-7908
     fn need_safc(&self, path: &ExtrusionPath) -> bool {
         if self.m_small_area_infill_flow_compensator.is_none() || !self.m_config.boolean("small_area_infill_flow_compensation") {
             return false;
@@ -652,7 +652,7 @@ impl<'a> GCode<'a> {
         )
     }
 
-    /// GCode.cpp:7915-7970: the acceleration and the jerk of a path.
+    /// GCode.cpp:7961-8016: the acceleration and the jerk of a path.
     fn acceleration_and_jerk(&self, role: ExtrusionRole) -> (u32, f64) {
         let mut acceleration_i = 0;
         let mut jerk = 0.0;
@@ -713,7 +713,7 @@ impl<'a> GCode<'a> {
         (acceleration_i, jerk)
     }
 
-    /// GCode.cpp:8007-8047: the speed of a path when the caller gives none.
+    /// GCode.cpp:8053-8093: the speed of a path when the caller gives none.
     fn speed_of_role(&self, role: ExtrusionRole, sloped: bool) -> ExportResult<f64> {
         let scarf = |speed: f64| {
             if sloped {
@@ -744,7 +744,7 @@ impl<'a> GCode<'a> {
         })
     }
 
-    /// GCode.cpp:8118-8189: the points of a wall or bridge with the speed of each of its segments.
+    /// GCode.cpp:8164-8216: the points of a wall or bridge with the speed of each of its segments.
     fn overhang_speeds(&self, path: &ExtrusionPath, sloped: bool, speed: f64, filament_max_volumetric_speed: f64, mm3_per_mm: f64) -> Vec<ProcessedPoint> {
         let is_external = path.role == ExtrusionRole::ExternalPerimeter;
         let mut ref_speed = self.process_flow_value(if is_external { "outer_wall_speed" } else { "inner_wall_speed" });
@@ -802,7 +802,7 @@ impl<'a> GCode<'a> {
         )
     }
 
-    /// GCode.cpp:8336-8354, the function `append_role_based_fan_marker` of `_extrude`. The role is known by its marker.
+    /// GCode.cpp:8380-8398, the function `append_role_based_fan_marker` of `_extrude`. The role is known by its marker.
     fn append_role_based_fan_marker(&mut self, gcode: &mut String, marker_prefix: &'static str, fan_on: bool) {
         if fan_on {
             if self.m_is_role_based_fan_on.insert(marker_prefix) {
@@ -813,7 +813,7 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:8355-8361, the function `apply_role_based_fan_speed` of `_extrude`.
+    /// GCode.cpp:8399-8405, the function `apply_role_based_fan_speed` of `_extrude`.
     fn apply_role_based_fan_speed(&mut self, gcode: &mut String, role: ExtrusionRole) {
         let extruder_id = self.m_writer.extruder_id_or_0() as usize;
         let supp_interface_fan_speed = self.m_config.int_at("support_material_interface_fan_speed", extruder_id);
@@ -837,7 +837,7 @@ impl<'a> GCode<'a> {
         (d_e, comment)
     }
 
-    /// GCode.cpp:7864-8646. `sloped` is the path itself when it is an `ExtrusionPathSloped`.
+    /// GCode.cpp:7910-8690. `sloped` is the path itself when it is an `ExtrusionPathSloped`.
     ///
     /// FIDELITY-NOTE: `m_config.apply(m_calib_config)` is left out, the calibration prints are refused; so is the
     /// acceleration rule of the pointillism paths, which the shared layers do not have.
@@ -1304,7 +1304,7 @@ fn participates_in_cooling(overhang_boundary_for_cooling: i32, min_overlap: f32,
     }
 }
 
-/// GCode.cpp:8306-8326, the function `check_overhang_fan` of `_extrude`.
+/// GCode.cpp:8333-8353, the function `check_overhang_fan` of `_extrude`.
 ///
 ///  { "0%", Overhang_threshold_none },
 ///  { "10%", Overhang_threshold_1_4 },
