@@ -82,6 +82,12 @@ check "the first layer sets every zone without multi-material" "$(zones zones_to
 check "later layers change only the zones that differ" "$(zones zones M104 | grep -oE 'M104 S205 Z3 M104 S195 Z2$')" "M104 S205 Z3 M104 S195 Z2"
 check "the screw and the feeder get their volume" "$(grep -E '^SET_EXTRUDER_ROTATION' zones.gcode | sort -u | tr '\n' ' ')" \
     "SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=extruder DISTANCE=456 SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=feeder DISTANCE=6000 "
+# Two filaments on one screw: the motor stays the same, the volume is each filament's.
+slice screws "${PELLET[@]}" box.stl --filament-preset "Generic PLA @Ginger" --load-filament-ids 1,2 --arrange 1 --enable-prime-tower=0 \
+    --use-extruder-rotation-volume=1 --extruder-rotation-volume=456,789
+check "two filaments on one screw slice" "$RC" 0
+check "two filaments on one screw name the same motor" "$(grep -E '^SET_EXTRUDER_ROTATION' screws.gcode | sort -u | tr '\n' ' ')" \
+    "SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=extruder DISTANCE=456 SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=extruder DISTANCE=789 "
 # Single path: a plate with two holes, printed with fewer stops, and with fewer still when ribs join its walls.
 python3 - holes.stl <<'PY'
 import struct, sys

@@ -52,8 +52,11 @@ inline std::string rotation_volumes(const PrintConfig &config, unsigned int fila
     auto add = [&gcode](const std::string &name, double value) {
         gcode << "SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=" << name << " DISTANCE=" << value << "\n";
     };
+    // The screw is the printer's: several filaments can share it. Its volume is the filament's.
+    const bool         one_screw = config.single_extruder_multi_material.value || config.nozzle_diameter.values.size() < 2;
+    const unsigned int screw     = one_screw ? 0 : filament_id;
     if (config.gcode_flavor.value == gcfKlipper)
-        add(filament_id > 0 ? "extruder" + std::to_string(filament_id) : std::string("extruder"),
+        add(screw > 0 ? "extruder" + std::to_string(screw) : std::string("extruder"),
             config.extruder_rotation_volume.get_at(filament_id));
     if (config.use_active_pellet_feeding.value)
         add(config.active_feeder_motor_name.get_at(filament_id), config.mixing_stepper_rotation_volume.get_at(filament_id));
