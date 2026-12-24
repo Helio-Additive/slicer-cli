@@ -320,7 +320,7 @@ install_occt79_bottle() {
     echo "  Installing OpenCASCADE 7.9.3 (Homebrew's bottle)..."
     formula="$(brew --repository "$OCCT79_TAP")/Formula/opencascade.rb"
     [ -d "$(dirname "$formula")" ] || brew tap-new --no-git "$OCCT79_TAP"
-    curl -fsSL --retry 3 "https://raw.githubusercontent.com/Homebrew/homebrew-core/$OCCT79_FORMULA_COMMIT/Formula/o/opencascade.rb" -o "$formula"
+    curl -fsSL --retry 8 --retry-delay 20 --retry-all-errors "https://raw.githubusercontent.com/Homebrew/homebrew-core/$OCCT79_FORMULA_COMMIT/Formula/o/opencascade.rb" -o "$formula"
     [ "$(sha256_of "$formula")" = "$OCCT79_FORMULA_SHA256" ] || {
         echo -e "${RED}OpenCASCADE 7.9.3 formula hash mismatch${NC}"
         rm -f "$formula"
