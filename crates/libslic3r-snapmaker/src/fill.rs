@@ -49,7 +49,7 @@ pub struct ObjectOfLayers {
     trafo_x_axis: (f64, f64),
     /// `print()->default_region_config()`: `bottom_shell_layers` and `top_shell_layers`.
     ///
-    /// FIDELITY-NOTE: an object of the shared crate does not know the configuration of its print's default region. These
+    /// FIDELITY-NOTE: an object of one merged part does not know the configuration of its print's default region. These
     /// are the values of its own first region: others only when the object has settings of its own for the two.
     default_shell_layers: (i32, i32),
     /// Of each layer, whether `regions()[region_id]->fill_surfaces` has a `stTop` one.
@@ -60,14 +60,22 @@ impl ObjectOfLayers {
     pub fn new(object: &PrintObject) -> Self {
         let mut bounding_box = BoundingBox::empty();
         let mut height = 0;
-        if let Some(mesh) = object.mesh() {
+        let mut of_size = |[x, y, z]: [i64; 3]| {
+            height = z;
+            bounding_box.merge_point(Point::new(-x / 2, -y / 2));
+            bounding_box.merge_point(Point::new(x / 2, y / 2));
+        };
+        if let Some(size) = object.object_size {
+            of_size(size);
+        } else if let Some(mesh) = object.mesh() {
             // PrintObject.cpp:94-104 `m_size = (bbox.size() * (1. / SCALING_FACTOR)).cast<coord_t>();`, Print.hpp:403
             let bbox = mesh.compute_bounding_box();
             let scaled = |max: f64, min: f64| ((max - min) * (1. / SCALING_FACTOR)) as i64;
-            let (x, y) = (scaled(bbox.max.x as f64, bbox.min.x as f64), scaled(bbox.max.y as f64, bbox.min.y as f64));
-            height = scaled(bbox.max.z as f64, bbox.min.z as f64);
-            bounding_box.merge_point(Point::new(-x / 2, -y / 2));
-            bounding_box.merge_point(Point::new(x / 2, y / 2));
+            of_size([
+                scaled(bbox.max.x as f64, bbox.min.x as f64),
+                scaled(bbox.max.y as f64, bbox.min.y as f64),
+                scaled(bbox.max.z as f64, bbox.min.z as f64),
+            ]);
         }
         let default_region = object.all_regions().first().map(|region| region.config().engine_options.get());
         Self {
@@ -81,7 +89,9 @@ impl ObjectOfLayers {
                 .iter()
                 .map(|layer| layer.regions().iter().map(|layerm| layerm.fill_surfaces.surfaces.iter().any(|s| s.surface_type == SurfaceType::Top)).collect())
                 .collect(),
-            default_shell_layers: default_region.map_or((0, 0), |config| (config.int("bottom_shell_layers"), config.int("top_shell_layers"))),
+            default_shell_layers: object.default_shell_layers.unwrap_or_else(|| {
+                default_region.map_or((0, 0), |config| (config.int("bottom_shell_layers"), config.int("top_shell_layers")))
+            }),
         }
     }
 

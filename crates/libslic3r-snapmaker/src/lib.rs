@@ -593,7 +593,12 @@ impl Engine for SnapmakerOrca {
         false
     }
 
+    /// Gate SNAPMAKER_PROJECT_MODEL_PATH (`=0`: a project's parts are joined into one mesh and sliced as one part, as before).
     fn slices_project_from_model(&self) -> bool {
+        ::libslic3r::faithful_gate("SNAPMAKER_PROJECT_MODEL_PATH")
+    }
+
+    fn finishes_applied_print(&self) -> bool {
         false
     }
 

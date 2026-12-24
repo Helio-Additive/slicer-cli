@@ -11,7 +11,7 @@ use libslic3r::ex_polygon::get_extents;
 use libslic3r::geometry::{BoundingBox, ExPolygon, ExPolygons};
 use libslic3r::layer::{Layer, LayerRegion};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
-use libslic3r::print_object::PrintObject;
+use libslic3r::print_object::{PaintedLayerRange, PrintObject};
 use libslic3r::surface::{to_expolygons, Surface, SurfaceType};
 use libslic3r::surface_collection::SurfaceCollection;
 use libslic3r::Result;
@@ -57,10 +57,13 @@ pub fn apply_mm_segmentation(this: &mut PrintObject) -> Result<()> {
     Ok(())
 }
 
-/// The painted regions of `PrintObjectRegions::LayerRangeRegions`, (filament, region), by filament. The regions of the print
-/// are one that is not painted, the first, and those `Print::install_painted_regions()` added for the paint; a filament
-/// whose region would be equal to the first has that one.
-fn painted_regions(this: &PrintObject) -> Vec<(usize, usize)> {
+/// The painted regions of `PrintObjectRegions::layer_ranges`. An object of one merged part has one range, and its regions are one
+/// that is not painted, the first, and those `Print::install_painted_regions()` added for the paint; a filament whose region
+/// would be equal to the first has that one.
+fn painted_layer_ranges(this: &PrintObject) -> Vec<PaintedLayerRange> {
+    if !this.painted_layer_ranges.is_empty() {
+        return this.painted_layer_ranges.clone();
+    }
     let mut painted: Vec<(usize, usize)> = (0..this.num_printing_regions())
         .filter_map(|region_id| {
             let config = region_config(this.printing_region(region_id)?);
@@ -70,7 +73,14 @@ fn painted_regions(this: &PrintObject) -> Vec<(usize, usize)> {
         .collect();
     painted.sort_unstable();
     painted.dedup_by_key(|(filament, _)| *filament);
-    painted
+    let painted_regions = painted.into_iter().map(|(filament, region_id)| (filament, 0, region_id)).collect();
+    vec![PaintedLayerRange { layer_height_range: (0., f64::MAX), painted_regions, ..Default::default() }]
+}
+
+/// PrintObjectSlice.cpp:228-253 `layer_range_first()` and `layer_range_next()`: the range of a layer.
+pub(super) fn layer_range_at(layer_ranges: &[PaintedLayerRange], slice_z: f64) -> &PaintedLayerRange {
+    let range = layer_ranges.iter().find(|range| range.layer_height_range.1 > slice_z + EPSILON);
+    range.expect("the height ranges cover every layer")
 }
 
 #[derive(Clone, Default)]
@@ -148,8 +158,7 @@ struct PaintSplit {
     local_z_mode: bool,
     collapse_mixed_regions: bool,
     bias_mode_enabled: bool,
-    /// `layer_range.painted_regions` of the one region that is not painted: the filament and the region.
-    painted_regions: Vec<(usize, usize)>,
+    layer_ranges: Vec<PaintedLayerRange>,
     /// `[layer][channel]`: for each area of a mixed filament, how many layers it is above the first layer of its zone.
     component_local_layer_index: Vec<Vec<Vec<i32>>>,
 }
@@ -169,7 +178,7 @@ impl PaintSplit {
             local_z_mode: print_cfg.boolean("dithering_local_z_mode"),
             collapse_mixed_regions: print_cfg.boolean("mixed_filament_region_collapse"),
             bias_mode_enabled: print_cfg.boolean("mixed_filament_component_bias_enabled"),
-            painted_regions: painted_regions(this),
+            layer_ranges: painted_layer_ranges(this),
             component_local_layer_index,
         }
     }
@@ -290,25 +299,33 @@ impl PaintSplit {
             layer_geometry.append(mask);
         }
 
-        // Split LayerRegions by by_extruder regions. The first region is the parent of the painted ones, which have no slices yet.
+        // Split LayerRegions by by_extruder regions.
+        // layer_range.painted_regions are sorted by extruder ID and parent PrintObject region ID.
+        let mut painted_regions = &layer_range_at(&self.layer_ranges, layer.slice_z).painted_regions[..];
         let mut by_region = vec![ByRegion::default(); layer.regions().len()];
-        let parent_region_id = 0;
-        let parent = &layer.regions()[parent_region_id];
-        if !parent.slices.surfaces.is_empty() {
-            if self.painted_regions.is_empty() {
-                by_region[parent_region_id].append(parent.slices.clone());
-            } else {
-                self.split_parent(parent, parent_region_id, &by_extruder, default_segmentation, &layer_geometry, &mut by_region);
+        for (parent_region_id, parent) in layer.regions().iter().enumerate() {
+            if parent.slices.surfaces.is_empty() {
+                continue;
             }
+            // Find the first PaintedRegion, which overrides the parent PrintRegion.
+            let Some(first) = painted_regions.iter().position(|&(_, parent, _)| parent == parent_region_id) else {
+                by_region[parent_region_id].append(parent.slices.clone());
+                continue;
+            };
+            // Update the beginning PaintedRegion iterator for the next iteration.
+            painted_regions = &painted_regions[first..];
+            self.split_parent(parent, parent_region_id, &mut painted_regions, &by_extruder, default_segmentation, &layer_geometry, &mut by_region);
         }
         Some(by_region)
     }
 
     /// PrintObjectSlice.cpp:4515-4682, the part of a region that is not painted, and what others take from it.
+    #[allow(clippy::too_many_arguments)]
     fn split_parent(
         &self,
         parent_layer_region: &LayerRegion,
         parent_region_id: usize,
+        painted_regions: &mut &[(usize, usize, usize)],
         by_extruder: &[ByExtruder],
         default_segmentation: &ExPolygons,
         layer_geometry: &ByExtruder,
@@ -334,7 +351,11 @@ impl PaintSplit {
                 continue;
             }
             // Find the matching target region for this parent and extruder ID.
-            let Some(&(_, target_region_id)) = self.painted_regions.iter().find(|(filament, _)| *filament == extruder_id) else { continue };
+            let target = painted_regions.iter().position(|&(filament, parent, _)| parent == parent_region_id && filament == extruder_id);
+            let Some(target) = target else { continue };
+            // Update the beginning PaintedRegion iterator for the next iteration.
+            *painted_regions = &painted_regions[target..];
+            let target_region_id = painted_regions[0].2;
             if target_region_id == parent_region_id {
                 self_extruder_id.get_or_insert(extruder_id);
                 if clamp_parent_to_geometry {

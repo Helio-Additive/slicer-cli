@@ -232,6 +232,17 @@ impl<'a> ObjectRef<'a> {
     }
 }
 
+/// What the two segmentations by painting read of a `PrintObjectRegions::LayerRangeRegions` (Print.hpp), in the order of its
+/// lists. A region is its place in `all_regions`.
+#[derive(Clone, Debug, Default)]
+pub struct PaintedLayerRange {
+    pub layer_height_range: (f64, f64),
+    /// `painted_regions`: the filament (from 1), the region that is painted and the one that prints the paint.
+    pub painted_regions: Vec<(usize, usize, usize)>,
+    /// `fuzzy_skin_painted_regions`: the region that is painted and the one that prints the paint.
+    pub fuzzy_skin_painted_regions: Vec<(usize, usize)>,
+}
+
 /// PrintObject - Individual object to be printed
 /// Print.hpp:378-693 (316 lines)
 pub struct PrintObject {
@@ -337,6 +348,11 @@ pub struct PrintObject {
     /// `PrintObjectRegions::LayerRangeRegions::fuzzy_skin_painted_regions`: the region that prints the painted fuzzy skin of each
     /// region, (parent, region), by parent.
     pub fuzzy_skin_painted_regions: Vec<(usize, usize)>,
+    /// The painted regions of an object sliced on the loaded Model, by height range. Empty for an object of one merged part.
+    pub painted_layer_ranges: Vec<PaintedLayerRange>,
+    /// The painted parts of such an object for the segmentation of its top and bottom surfaces: a matrix `trafo_centered() *
+    /// get_matrix()` for each entry of `painted_submeshes_strict`.
+    pub painted_strict_trafos: Vec<[f64; 16]>,
     /// C++ `PrintInstance::shift` of the object's instance (scaled): the
     /// instance translation `Point::new_scale`d plus `m_center_offset`
     /// (PrintApply.cpp:150, PrintObject.cpp:114); `unscale` of it is the G-code
@@ -378,6 +394,10 @@ pub struct PrintObject {
     /// `PrintObject::bounding_box()` (Print.hpp:442) where the object has no merged `mesh`: an object sliced on the
     /// loaded Model ([`PrintObject::take_sliced_layers`]).
     pub(crate) object_bounding_box: Option<crate::geometry::BoundingBox>,
+    /// `PrintObject::m_size` (Print.hpp) of such an object.
+    pub object_size: Option<[i64; 3]>,
+    /// `bottom_shell_layers` and `top_shell_layers` of `Print::default_region_config()`, for such an object.
+    pub default_shell_layers: Option<(i32, i32)>,
     /// The painted seam facets (`ModelVolume::seam_facets`), ENFORCER then
     /// BLOCKER, already through `trafo_centered() * volume matrix`
     /// (SeamPlacer.cpp:652-663).
@@ -451,6 +471,8 @@ impl PrintObject {
             paint_frame_offset: None,
             fuzzy_skin_submesh: None,
             fuzzy_skin_painted_regions: Vec::new(),
+            painted_layer_ranges: Vec::new(),
+            painted_strict_trafos: Vec::new(),
             instance_shift: None,
             paint_tb_trafo: None,
             raw_local_mesh: None,
@@ -461,6 +483,8 @@ impl PrintObject {
             occlusion_place: None,
             occlusion_volumes: None,
             object_bounding_box: None,
+            object_size: None,
+            default_shell_layers: None,
             seam_facets: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
@@ -499,6 +523,8 @@ impl PrintObject {
             paint_frame_offset: None,
             fuzzy_skin_submesh: None,
             fuzzy_skin_painted_regions: Vec::new(),
+            painted_layer_ranges: Vec::new(),
+            painted_strict_trafos: Vec::new(),
             instance_shift: None,
             paint_tb_trafo: None,
             raw_local_mesh: None,
@@ -509,6 +535,8 @@ impl PrintObject {
             occlusion_place: None,
             occlusion_volumes: None,
             object_bounding_box: None,
+            object_size: None,
+            default_shell_layers: None,
             seam_facets: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
@@ -633,6 +661,38 @@ impl PrintObject {
         self.l0_efc_done_in_slice = true;
         self.wire_layer_hierarchy();
         self.set_step_done(PrintObjectStep::Slice);
+    }
+
+    /// The steps of `PrintObject::slice_volumes()` and `PrintObject::slice()` after the slices are assigned to the regions, for an
+    /// engine that has its own ([`crate::engine::Engine::make_slices_compensated`]), on the layers of the loaded Model. The
+    /// regions, the layers and what is painted have to be set before.
+    pub(crate) fn finish_model_slices(&mut self) -> Result<()> {
+        let engine = crate::engine::engine();
+        self.wire_layer_hierarchy();
+        if let Some(apply_conical_overhang) = engine.apply_conical_overhang() {
+            apply_conical_overhang(self)?;
+        }
+        let mm_painted = self.mm_painted;
+        if mm_painted {
+            if let Some(apply_mm_segmentation) = engine.apply_mm_segmentation() {
+                apply_mm_segmentation(self)?;
+            }
+        }
+        if let Some(apply_mixed_region_surface_offsets) = engine.apply_mixed_region_surface_offsets() {
+            apply_mixed_region_surface_offsets(self)?;
+        }
+        if self.fuzzy_skin_submesh.is_some() {
+            if let Some(apply_fuzzy_skin_segmentation) = engine.apply_fuzzy_skin_segmentation() {
+                apply_fuzzy_skin_segmentation(self)?;
+            }
+        }
+        if let Some(make_slices_compensated) = engine.make_slices_compensated() {
+            make_slices_compensated(self, mm_painted)?;
+        }
+        for layer in &mut self.layers {
+            layer.backup_untyped_slices();
+        }
+        Ok(())
     }
 
     pub(crate) fn slice_with_model_regions(&mut self, model_regions: Option<&crate::print_object_slice::ModelGeometryRegions>) -> Result<()> {

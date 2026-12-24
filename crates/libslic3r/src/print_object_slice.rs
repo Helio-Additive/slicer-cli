@@ -2415,25 +2415,7 @@ impl PrintObject {
 
         //BBS: add flag to reload scene for shell rendering
         print.base.base.set_status(5, "Slicing mesh", SlicingStatus::RELOAD_SCENE, -1);
-        let mut layer_height_profile: Vec<f64> = Vec::new();
-        let mut nozzle_range_reset = false;
-        PrintObject::update_layer_height_profile(self.model_object(print), &self.m_slicing_params, &mut layer_height_profile, &mut nozzle_range_reset, Some((print, self)));
-        if nozzle_range_reset {
-            active_step_add_warning(
-                print,
-                self,
-                WarningLevel::NonCritical,
-                "The variable layer height profile has been reset because some layer heights exceed the allowed range of the current nozzle.",
-            );
-        }
-        throw_if_canceled()?;
-        self.m_typed_slices = false;
-        // this->clear_layers();
-        self.m_layers.clear();
-        self.m_layers = new_layers(
-            self,
-            &crate::slicing::generate_object_layers(&self.m_slicing_params, &layer_height_profile, cfg_bool(&self.m_config, "precise_z_height")),
-        );
+        self.lay_layers(print)?;
         self.slice_volumes(print, cores)?;
         throw_if_canceled()?;
         let mut first_layer_replaced_by: i32 = 0;
@@ -2480,19 +2462,41 @@ impl PrintObject {
         Ok(())
     }
 
-    /// PrintObjectSlice.cpp:2100-2413 `void PrintObject::slice_volumes(long long *region_split_ms_out, long long
-    /// *mm_segment_ms_out)` (the two timers have no counterpart).
-    ///
-    /// 1) Decides Z positions of the layers,
-    /// 2) Initializes layers and their regions
-    /// 3) Slices the object meshes
-    /// 4) Slices the modifier meshes and reclassifies the slices of the object meshes by the slices of the modifier meshes
-    /// 5) Applies size compensation (offsets the slices in XY plane)
-    /// 6) Replaces bad slices by the slices reconstructed from the upper/lower layer
-    /// Resulting expolygons of layer regions are marked as Internal.
-    ///
-    /// this should be idempotent
-    pub fn slice_volumes(&mut self, print: &Print, cores: &mut dyn SliceVolumesCores) -> Result<(), PrintObjectSliceError> {
+    /// The steps of [`Self::slice`] up to the slices of each region (PrintObjectSlice.cpp:1078-1109, 2100-2196), for an engine whose
+    /// steps after them are its own ([`crate::engine::Engine::make_slices_compensated`]). The layers are in `m_layers`.
+    pub fn slice_to_regions(&mut self, print: &Print) -> Result<(), PrintObjectSliceError> {
+        self.lay_layers(print)?;
+        self.assign_volume_slices(print)
+    }
+
+    /// PrintObjectSlice.cpp:1086-1109: the layers of the object, without regions.
+    fn lay_layers(&mut self, print: &Print) -> Result<(), PrintObjectSliceError> {
+        let throw_if_canceled = || print.base.base.throw_if_canceled();
+        let mut layer_height_profile: Vec<f64> = Vec::new();
+        let mut nozzle_range_reset = false;
+        PrintObject::update_layer_height_profile(self.model_object(print), &self.m_slicing_params, &mut layer_height_profile, &mut nozzle_range_reset, Some((print, self)));
+        if nozzle_range_reset {
+            active_step_add_warning(
+                print,
+                self,
+                WarningLevel::NonCritical,
+                "The variable layer height profile has been reset because some layer heights exceed the allowed range of the current nozzle.",
+            );
+        }
+        throw_if_canceled()?;
+        self.m_typed_slices = false;
+        // this->clear_layers();
+        self.m_layers.clear();
+        self.m_layers = new_layers(
+            self,
+            &crate::slicing::generate_object_layers(&self.m_slicing_params, &layer_height_profile, cfg_bool(&self.m_config, "precise_z_height")),
+        );
+        Ok(())
+    }
+
+    /// PrintObjectSlice.cpp:2100-2196, the start of `slice_volumes()`: the slices of every part and modifier, assigned to the
+    /// regions of the layers.
+    fn assign_volume_slices(&mut self, print: &Print) -> Result<(), PrintObjectSliceError> {
         let throw_on_cancel_callback = || print.base.base.throw_if_canceled();
         let shared = self.m_shared_regions.clone().expect("the shared regions of the object");
 
@@ -2558,6 +2562,25 @@ impl PrintObject {
             back.upper_layer_id = None;
         }
         throw_on_cancel_callback()?;
+        Ok(())
+    }
+
+    /// PrintObjectSlice.cpp:2100-2413 `void PrintObject::slice_volumes(long long *region_split_ms_out, long long
+    /// *mm_segment_ms_out)` (the two timers have no counterpart).
+    ///
+    /// 1) Decides Z positions of the layers,
+    /// 2) Initializes layers and their regions
+    /// 3) Slices the object meshes
+    /// 4) Slices the modifier meshes and reclassifies the slices of the object meshes by the slices of the modifier meshes
+    /// 5) Applies size compensation (offsets the slices in XY plane)
+    /// 6) Replaces bad slices by the slices reconstructed from the upper/lower layer
+    /// Resulting expolygons of layer regions are marked as Internal.
+    ///
+    /// this should be idempotent
+    pub fn slice_volumes(&mut self, print: &Print, cores: &mut dyn SliceVolumesCores) -> Result<(), PrintObjectSliceError> {
+        let throw_on_cancel_callback = || print.base.base.throw_if_canceled();
+        let shared = self.m_shared_regions.clone().expect("the shared regions of the object");
+        self.assign_volume_slices(print)?;
 
         let skip_filament_shrink = should_skip_filament_shrink(print, self);
 

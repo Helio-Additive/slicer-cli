@@ -266,8 +266,15 @@ pub fn apply_fuzzy_skin_segmentation(this: &mut PrintObject) -> Result<()> {
     let segmentation = fuzzy_skin_segmentation_by_painting(this)?;
     let by_region = {
         let layers = this.layers();
-        let painted_regions = &this.fuzzy_skin_painted_regions;
-        PrintObject::parallel_for(layers.len(), |layer_id| Ok(split_layer_by_fuzzy_skin(&layers[layer_id], &segmentation[layer_id][1], painted_regions)))?
+        PrintObject::parallel_for(layers.len(), |layer_id| {
+            let layer = &layers[layer_id];
+            let painted_regions = if this.painted_layer_ranges.is_empty() {
+                &this.fuzzy_skin_painted_regions
+            } else {
+                &mm_segmentation::layer_range_at(&this.painted_layer_ranges, layer.slice_z).fuzzy_skin_painted_regions
+            };
+            Ok(split_layer_by_fuzzy_skin(layer, &segmentation[layer_id][1], painted_regions))
+        })?
     };
     for (layer, by_region) in this.layers_mut().iter_mut().zip(by_region) {
         let Some(by_region) = by_region else { continue };

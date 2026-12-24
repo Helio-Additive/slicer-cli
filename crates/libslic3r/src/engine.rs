@@ -430,6 +430,11 @@ pub trait Engine: Send + Sync {
     /// `Print::apply` over the plate's objects. An engine that says no merges the project's parts into one mesh first.
     fn slices_project_from_model(&self) -> bool;
 
+    /// Whether the steps of a print after its supports (the prime tower, the skirt, the brim, the export) run on the `Print` that
+    /// `Print::apply` made of a loaded Model. An engine that says no has its own (`print_process_wipe_tower`,
+    /// `print_process_skirt_brim`, `export_gcode`), which read the live print and its model.
+    fn finishes_applied_print(&self) -> bool;
+
     /// `PrintObject::is_support_necessary()` (PrintObject.cpp), which `generate_support_material()` asks for an object
     /// without supports. `None`: the print warns of no object that needs them.
     fn support_need_check(&self) -> Option<crate::support::support_need::SupportNeedCheck>;
@@ -1230,6 +1235,9 @@ mod bambu_pin {
             true
         }
         fn slices_project_from_model(&self) -> bool {
+            true
+        }
+        fn finishes_applied_print(&self) -> bool {
             true
         }
 

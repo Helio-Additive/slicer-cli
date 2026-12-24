@@ -3176,7 +3176,7 @@ fn slice_stl_print_files(
             crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
         }
         print.set_sliced_objects(process_catching_exception(|| {
-            project::sliced_objects(&mut applied, &more_object_config, &region_config, filaments)
+            project::sliced_objects(&mut applied, print.config(), &more_object_config, &region_config, filaments)
         })?);
         if let Some(event) = clearance_event.as_deref() {
             use std::io::Write;

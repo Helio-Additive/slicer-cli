@@ -383,6 +383,22 @@ struct Projection {
     bottom: Vec<Polygons>,
 }
 
+impl Projection {
+    /// MultiMaterialSegmentation.cpp:1259-1276 `merge`: the triangles of one more part.
+    fn merge(&mut self, src: Projection) {
+        for (src, dst) in [(src.top, &mut self.top), (src.bottom, &mut self.bottom)] {
+            if src.iter().all(|polygons| polygons.is_empty()) {
+                continue;
+            }
+            if dst.is_empty() {
+                *dst = src;
+            } else {
+                dst.iter_mut().zip(src).for_each(|(dst, src)| dst.extend(src));
+            }
+        }
+    }
+}
+
 /// MultiMaterialSegmentation.cpp:1216-1257: project upwards pointing painted triangles over top surfaces, project downwards
 /// pointing painted triangles over bottom surfaces.
 fn project_on_surfaces(painted: &indexed_triangle_set, zs: &[f32], volume_trafo: &[f64; 16]) -> Projection {
@@ -421,13 +437,12 @@ fn segmentation_top_and_bottom_layers(print_object: &PrintObject, input_expolygo
     let granularity = granularity as usize;
 
     let zs: Vec<f32> = layers.iter().map(|layer| layer.slice_z as f32).collect();
-    let volume_trafo = print_object.paint_tb_trafo.ok_or_else(|| {
-        Error::Config("MultiMaterialSegmentation.cpp: an object of several parts that is painted is not in the Rust program yet; slicer_cli-snapmaker slices it".to_string())
-    })?;
     let mut raw = vec![Projection::default(); num_facets_states];
-    for (state, painted) in &print_object.painted_submeshes_strict {
+    for (i, (state, painted)) in print_object.painted_submeshes_strict.iter().enumerate() {
+        let volume_trafo = print_object.painted_strict_trafos.get(i).or(print_object.paint_tb_trafo.as_ref());
+        let volume_trafo = volume_trafo.ok_or_else(|| Error::Slicing("a painted part without its place in the object".to_string()))?;
         if (*state as usize) < num_facets_states {
-            raw[*state as usize] = project_on_surfaces(painted, &zs, &volume_trafo);
+            raw[*state as usize].merge(project_on_surfaces(painted, &zs, volume_trafo));
         }
     }
 

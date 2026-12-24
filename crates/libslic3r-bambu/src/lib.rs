@@ -486,6 +486,10 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn finishes_applied_print(&self) -> bool {
+        true
+    }
+
     fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
         // SUPPORT_NEED_CHECK (faithful): PrintObject.cpp 1335-1356, an object printed without supports is checked for
         // regions that nothing holds. `=0`: no check, as before.

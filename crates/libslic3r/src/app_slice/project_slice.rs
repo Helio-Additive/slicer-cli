@@ -233,6 +233,72 @@ fn negative_slices(print: &pf::Print, object: &pf::PrintObject) -> Option<Vec<Ex
     out
 }
 
+/// What the steps of an engine that segments the live object ([`crate::print_object::PrintObject::finish_model_slices`]) read of the
+/// painted facets of `object`: those of every part per filament, projected and strict (MultiMaterialSegmentation.cpp of Snapmaker
+/// Orca 1206-1257, 2060-2090), those painted with fuzzy skin, and the regions of the paint in each height range.
+pub(super) fn set_painted_facets(print: &pf::Print, object: &pf::PrintObject, live: &mut crate::print_object::PrintObject) {
+    let model_object = object.model_object(print);
+    live.paint_frame_offset = Some((object.center_offset().x, object.center_offset().y));
+    live.mm_painted = crate::gcode::wipe_tower::cfg_floats(print.config(), "filament_diameter").len() > 1 && object.is_mm_painted(print);
+    let trafo = rows16(object.trafo());
+    if live.mm_painted {
+        let states = crate::engine::engine().num_total_filaments(filament_count(print), print.config()) + 1;
+        let trafo_centered = object.trafo_centered();
+        for volume in model_object.volumes.iter().filter(|volume| volume.is_model_part()) {
+            let selector = volume.mmu_segmentation_facets.selector_of(volume.mesh());
+            let matrix = volume.get_matrix(false, false, false, false);
+            let strict_trafo = rows16(&crate::geometry::geometry::eigen::transform_mul(&trafo_centered, &matrix));
+            for state in 0..states {
+                let facets = |strict: bool| {
+                    let state = EnforcerBlockerType(state as i8);
+                    if strict { selector.get_facets_strict(state) } else { selector.get_facets(state) }
+                };
+                if state > 0 {
+                    push_projected(&mut live.painted_submeshes, state as u8, facets(false), &trafo, &rows16(&matrix));
+                }
+                let strict = facets(true);
+                if !strict.indices.is_empty() {
+                    live.painted_submeshes_strict.push((state as u8, strict));
+                    live.painted_strict_trafos.push(strict_trafo);
+                }
+            }
+        }
+    }
+    if model_object.is_fuzzy_skin_painted() {
+        let mut painted = Vec::new();
+        for volume in model_object.volumes.iter().filter(|volume| volume.is_model_part()) {
+            let facets = volume.fuzzy_skin_facets.get_facets(volume.mesh(), EnforcerBlockerType(1));
+            push_projected(&mut painted, 1, facets, &trafo, &rows16(&volume.get_matrix(false, false, false, false)));
+        }
+        let mut all = indexed_triangle_set::default();
+        painted.iter().for_each(|(_, its)| crate::triangle_mesh::its_merge(&mut all, its));
+        live.fuzzy_skin_submesh = Some(all);
+    }
+    if let Some(shared) = object.m_shared_regions.as_ref().filter(|_| live.mm_painted || live.fuzzy_skin_submesh.is_some()) {
+        let id = |region: &Option<pf::PrintRegionPtr>| region.as_ref().map(|region| region.borrow().print_object_region_id() as usize);
+        live.painted_layer_ranges = shared
+            .borrow()
+            .layer_ranges
+            .iter()
+            .map(|range| crate::print_object::PaintedLayerRange {
+                layer_height_range: range.layer_height_range,
+                painted_regions: range
+                    .painted_regions
+                    .iter()
+                    .filter_map(|painted| {
+                        Some((painted.extruder_id as usize, id(&range.volume_regions[painted.parent as usize].region)?, id(&painted.region)?))
+                    })
+                    .collect(),
+                fuzzy_skin_painted_regions: range
+                    .fuzzy_skin_painted_regions
+                    .iter()
+                    .filter_map(|painted| Some((usize::try_from(painted.parent_print_object_region_id(range)).ok()?, id(&painted.region)?)))
+                    .collect(),
+            })
+            .collect();
+    }
+}
+
 /// The painting and interlocking of an object of the loaded Model. `regions` and `config` are the live forms of the
 /// object's regions and config, which the interlocking reads.
 pub(super) struct ProjectSliceCores {

@@ -495,6 +495,10 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    fn finishes_applied_print(&self) -> bool {
+        true
+    }
+
     fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
         not_ported("PrintObject.cpp PrintObject::is_support_necessary()")
     }
