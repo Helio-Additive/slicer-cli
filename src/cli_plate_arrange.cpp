@@ -395,7 +395,14 @@ static std::string prime_tower_misfit(CliRunContext& context, const Slic3r::Mode
     for (const ModelObject* object : model.objects)
         objects_box.merge(object_world_bbox(object));
     const Vec2d bed = BoundingBoxf(area->values).size();
-    const Vec3d tower = tower_box.size(), objects = objects_box.size();
+    Vec3d tower = tower_box.size();
+    const Vec3d objects = objects_box.size();
+    // The engines print the tower turned by this angle (append_tcr2, GCode.cpp 778
+    // at e8f1aa0); the official estimate above leaves it out.
+    if (const auto* angle = config.option<ConfigOptionFloat>("wipe_tower_rotation_angle"); angle != nullptr && angle->value != 0.) {
+        const double turn = Geometry::deg2rad(angle->value), cos = std::abs(std::cos(turn)), sin = std::abs(std::sin(turn));
+        tower = Vec3d(tower.x() * cos + tower.y() * sin, tower.x() * sin + tower.y() * cos, tower.z());
+    }
     const auto fits = [&bed](double width, double depth) { return width <= bed.x() + EPSILON && depth <= bed.y() + EPSILON; };
     std::string text = "The prime tower takes " + mm_text(tower.x()) + " x " + mm_text(tower.y()) + " mm with its brim; ";
     const bool exceeds = !fits(tower.x(), tower.y());

@@ -331,6 +331,10 @@ tower_case() {   # NAME BINARY ARGS...
         run $e-bigtower-on "$bin" cube.stl cube.stl --load-filament-ids 1,2 "$@" --prime-tower-width 400
         check $e-bigtower-on 'rc == 0 and "The prime tower takes 4" in ev["PrimeTowerDoesNotFit"][0]["message"] and any(w["tag"] == "PrimeTowerDoesNotFit" for w in r["sliced_plates"][0]["warnings"])' \
             "$e: a prime tower wider than the bed was sliced without a word"
+        # A tower wider than the bed that fits across it, turned.
+        run $e-turned "$bin" cube.stl cube.stl --load-filament-ids 1,2 "$@" --prime-tower-width 300 --wipe-tower-rotation-angle 45
+        check $e-turned 'r is not None and "PrimeTowerDoesNotFit" not in tags and "The prime tower takes" not in r["error_string"]' \
+            "$e: a prime tower that fits across the bed was called too big"
         # A tower with its place inside a hollow object fits.
         run $e-frame "$bin" frame.stl "$@" --sparse-infill-filament 2 --wipe-tower-x 110 --wipe-tower-y 110
         check $e-frame 'rc == 0 and used() == [1, 2] and g.get("enable_prime_tower") == "1" and "PrimeTowerDoesNotFit" not in tags' \
