@@ -637,6 +637,7 @@ fn project_settings(
     if !printer_change {
         settle_extruder_nozzle_stats(&mut config, &mut value, true)?;
     }
+    apply_installed_nozzle_diameters(&mut config, &mut value)?;
     if let Some(data) = project.plates.get(plate_index) {
         let manual = plate_filament_map::apply_plate_filament_map(data, &mut config)?;
         let count = crate::g_code::front_end_project_filament_count(&config);
@@ -795,7 +796,7 @@ fn plate_objects(plate: &Model, scene_boxes: &[(usize, BoundingBoxf3)], origin: 
 /// src/cli_plate_report.cpp:152-183: on a printer with more than one nozzle the nozzle each filament printed with
 /// (`Print::get_filament_maps`, 1 the left one), and on one with a nozzle rack the rack's nozzle of each
 /// (`Print::get_filament_nozzle_maps`), with the mode that chose them. `config` is the plate's configuration.
-fn record_plate_nozzle_maps(config: &DynamicPrintConfig, filament_maps: Vec<i32>, filament_nozzle_maps: Vec<i32>, report: &mut SliceModePlate) {
+pub(super) fn record_plate_nozzle_maps(config: &DynamicPrintConfig, filament_maps: Vec<i32>, filament_nozzle_maps: Vec<i32>, report: &mut SliceModePlate) {
     use crate::config::ConfigOptionIntsNullable;
     let mode = || config.option("filament_map_mode").and_then(|o| o.serialize().ok());
     if config.option("nozzle_diameter").and_then(|o| o.as_vector_base()).is_some_and(|nozzles| nozzles.size() > 1) {

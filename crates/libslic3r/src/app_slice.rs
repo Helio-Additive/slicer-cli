@@ -954,6 +954,26 @@ fn apply_printer_default_plate(job: &CliJobSettings<'_>, file_states_plate: bool
     }
 }
 
+/// src/cli_plate_settings.cpp:524-530 (the front end for 7aff212, gate PIN_7AFF212_CLI): in multi-diameter mode an
+/// extruder whose installed nozzles share one diameter takes it on nozzle_diameter, as full_fff_config does
+/// (BambuStudio.cpp 7892-7900). `--nozzle` is laid over it, so a run with that flag keeps the flag's values.
+fn apply_installed_nozzle_diameters(config: &mut DynamicPrintConfig, settings: &mut serde_json::Value) -> Result<()> {
+    if !crate::faithful_gate("PIN_7AFF212_CLI")
+        || !crate::engine::engine().front_end_maps_filaments_to_nozzles()
+        || !crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(&*config)
+    {
+        return Ok(());
+    }
+    use crate::config::ConfigBase;
+    let before = config.opt_serialize("nozzle_diameter")?;
+    crate::preset_bundle::apply_installed_extruder_nozzle_diameters(config).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let after = config.opt_serialize("nozzle_diameter")?;
+    if after != before {
+        settings["nozzle_diameter"] = after.split(',').collect::<Vec<_>>().into();
+    }
+    Ok(())
+}
+
 /// main.cpp 10069-10187 (BambuStudio.cpp 3804-3825, 4496-4559, 7088,
 /// 7170-7191): extruder_nozzle_stats, how many nozzles of each flow type each
 /// extruder holds, which automatic grouping reads. Stats the input carries are
@@ -1624,6 +1644,8 @@ pub struct SliceModePlate {
     pub unknown_settings: Vec<String>,
     /// Settings of the project file that the presets replaced (src/cli_load_project_archive.cpp:362).
     pub settings_replaced_by_presets: Vec<String>,
+    /// The slice used a TPU285 nozzle (src/cli_plate_print.cpp:1271-1278, the front end for 7aff212).
+    pub uses_tpu285: bool,
 }
 
 /// R1034: main.cpp 3301-3497 `write_result_json` for the slice mode of model files: `<outputdir>/result.json`,
@@ -1659,6 +1681,11 @@ pub fn write_result_json(
     };
     j.insert("unknown_settings".into(), json!(of_plates(|p| &p.unknown_settings)));
     j.insert("settings_replaced_by_presets".into(), json!(of_plates(|p| &p.settings_replaced_by_presets)));
+    // src/cli_result_json.cpp:400-409 (the front end for 7aff212; BambuStudio.cpp 8491-8496). The two other notes belong
+    // to --downward-check, which this program does not take.
+    if plates.iter().any(|p| p.uses_tpu285) && crate::faithful_gate("PIN_7AFF212_CLI") {
+        j.insert("upward_compatibility_taint".into(), json!(["TPU285Filament"]));
+    }
     let mut sliced = Vec::new();
     for p in plates {
         let mut plate = Map::new();
@@ -1734,6 +1761,11 @@ fn record_plate_statistics(print: &Print, plate: &mut SliceModePlate) {
     // The run keeps every warning of the print and names the last one (cli_plate_print.cpp:565-601).
     plate.warnings = print.support_needs.iter().map(plate_report::support_need_warning).collect();
     plate.warning_message = plate.warnings.last().and_then(|warning| warning["message"].as_str()).unwrap_or_default().to_owned();
+    // src/cli_plate_print.cpp:1271-1278 `sliced_plates_use_tpu285` (BambuStudio.cpp 1568-1584 at 7aff212): the nozzles the
+    // slice used, as the filament's own figures hide TPU285 as Hybrid.
+    plate.uses_tpu285 = print.get_layered_nozzle_group_result().is_some_and(|group| {
+        group.get_used_nozzles_in_extruder_layer(-1, -1).iter().any(|nozzle| nozzle.volume_type == crate::extruder::NozzleVolumeType::NvtTPU285)
+    });
     // main.cpp 5098-5130: the processor's normal-mode figures.
     if let Some((stat, densities)) = print.export_statistics() {
         let mode = &stat.modes[crate::gcode::g_code_processor::ETimeMode::Normal as usize];
@@ -1830,6 +1862,15 @@ pub fn slice_mode_files_for_cli(
         ..Default::default()
     };
     record_plate_statistics(&print, &mut plate);
+    // src/cli_plate_report.cpp:152-183: a plate of model files names the nozzle of each filament as a project's does.
+    // Gate CLI_MODEL_FILES_NOZZLE_MAPS (`=0`: without it, as before).
+    if crate::engine::engine().front_end_maps_filaments_to_nozzles() && crate::faithful_gate("CLI_MODEL_FILES_NOZZLE_MAPS") {
+        if let Some(config) = print.full_print_config_from_raw_settings() {
+            use crate::gcode::wipe_tower::cfg_ints;
+            let (maps, nozzle_maps) = (cfg_ints(config, "filament_map"), cfg_ints(config, "filament_nozzle_map"));
+            project::record_plate_nozzle_maps(config, maps, nozzle_maps, &mut plate);
+        }
+    }
     // main.cpp 5174-5186: every object on the plate.
     plate.triangle_count = objects.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
     plate.objects = objects;
@@ -2751,6 +2792,9 @@ fn slice_stl_print_files(
     let mut config = checked_job_config(&mut settings_value, overrides, nozzle)?;
     if crate::faithful_gate("CLI_SETTINGS_NOZZLE_STATS") {
         settle_extruder_nozzle_stats(&mut config, &mut settings_value, false)?;
+    }
+    if nozzle.is_none() {
+        apply_installed_nozzle_diameters(&mut config, &mut settings_value)?;
     }
     if map_gate {
         if supplied {
@@ -4417,6 +4461,9 @@ pub fn slice_3mf_to_gcode_for_cli(
     if !printer_change && crate::faithful_gate("CLI_SETTINGS_NOZZLE_STATS") {
         // A geometry-only 3MF has no project facts, as an STL.
         settle_extruder_nozzle_stats(&mut config, &mut settings_value, embedded_settings.is_some())?;
+    }
+    if nozzle.is_none() {
+        apply_installed_nozzle_diameters(&mut config, &mut settings_value)?;
     }
     // main.cpp 10430-10518. Until slicing selects individual plates, only a
     // single imported plate gives the merged model a unique physical map.

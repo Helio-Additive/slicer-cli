@@ -401,6 +401,8 @@ expect_exit project-slice-plates 0 -- python3 "$ROOT/tests/rust-engine/project_s
 expect_exit project-preset-saved-in-file 0 -- python3 "$ROOT/tests/rust-engine/project_preset_saved_in_file.py" "$BIN"
 # A project's own filament colours and lists, and the settings the presets replaced narrowed to the variants printed.
 expect_exit project-settings-of-file 0 -- python3 "$ROOT/tests/rust-engine/project_settings_of_file.py" "$BIN"
+# A model file on a printer with two nozzles: each type of nozzle, and result.json's nozzle of each filament.
+expect_exit nozzle-types-of-model-file 0 -- python3 "$ROOT/tests/rust-engine/nozzle_types_of_model_file.py" "$BIN"
 
 # A model file through the port of the GCode class (MODEL_FILES_GCODE_CLASS=1) and through the first exporter:
 # supports with reduce_crossing_wall (a support layer has no slices, AvoidCrossingPerimeters.cpp 1111-1130), a raft

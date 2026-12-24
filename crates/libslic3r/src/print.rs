@@ -10827,7 +10827,7 @@ impl Print {
         obj.raft_gap_object = params.gap_raft_object;
     }
 
-    fn full_print_config_from_raw_settings(&mut self) -> Option<&crate::print_config::config_def::DynamicPrintConfig> {
+    pub(crate) fn full_print_config_from_raw_settings(&mut self) -> Option<&crate::print_config::config_def::DynamicPrintConfig> {
         if self.full_print_config.is_none() {
             let settings = self.raw_settings.as_ref()?;
             self.full_print_config = Some(full_print_config_from_settings(settings));

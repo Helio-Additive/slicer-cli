@@ -13253,7 +13253,7 @@ impl ExportPlaceholderInputs {
         let nozzle_list: Vec<crate::multi_nozzle_utils::NozzleInfo> = (0..num_nozzles)
             .map(|id| crate::multi_nozzle_utils::NozzleInfo {
                 diameter: crate::utils::format_diameter_to_str_default(pp_get_at(&nozzle_diameter, id)),
-                volume_type: crate::extruder::NozzleVolumeType::from_i32(pp_get_at(&volume_types, id).clamp(0, 3)),
+                volume_type: crate::extruder::NozzleVolumeType::from_i32(pp_get_at(&volume_types, id).max(0)),
                 installed: true,
                 extruder_id: id as i32,
                 group_id: id as i32,

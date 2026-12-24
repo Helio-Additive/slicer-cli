@@ -122,6 +122,9 @@ and writes `DIR/result.json`; `--slice 0` slices every plate, one file per
 plate, as `run_slice_mode` does (`src/cli_slice_run.cpp`). The project is
 read once for all plates (`CLI_PROJECT_PLATES_ONE_LOAD=0` reads it again for
 each). `CLI_PROJECT_PLATES=0` refuses `--slice` with a 3MF, as before.
+A plate of model files names the nozzle of each filament in result.json, as
+a project's does (`src/cli_plate_report.cpp` 152-183;
+`CLI_MODEL_FILES_NOZZLE_MAPS=0` leaves it out, as before).
 
 The files follow today's `slicer_cli` in what its front end adds to the
 engine's G-code: the header states the filament volume in cm³
