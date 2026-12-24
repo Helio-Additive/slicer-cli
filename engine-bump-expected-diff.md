@@ -42,3 +42,26 @@ the copies' headers changed.
 - The G-code and `Application` of an exported project name Snapmaker Orca
   2.4.3. The file version check compares major and minor only, so projects
   saved by 2.4.3 were read before and still are.
+
+## Old against new
+
+Generated models on the Snapmaker U1 (0.4 nozzle) with its generic PLA: the
+released Linux arm64 program (2.4.2) and this branch's CI build, in the same
+Ubuntu 22.04 container on 4 cores. Each cube was sliced twice per build; both
+builds give the same G-code every time.
+
+| Input | G-code difference |
+|-|-|
+| One 20 mm cube | none but the version line |
+| Two cubes, one filament each, prime tower, 100 tool changes | none but the version line |
+| The same with `wipe_tower_wall_gap` off | 100 travel moves added, one per tool change, before the nozzle goes down; the `F30000` of 99 Z moves is now on that travel. Everything else is the same text; some progress, preheat and extrusion lines trade places with their neighbours. Same estimated time |
+| Star-shaped tower, 45.2 MB of G-code, 37,409 `SET_VELOCITY_LIMIT` lines | none but the version line |
+
+| Time | 2.4.2 | 2.4.3 |
+|-|-|-|
+| `--gcode-timing` on two copies of the 45.2 MB file, three runs | 31.6 to 34.8 s | 1.4 to 1.5 s |
+| Slicing that model, one run | 32.3 s | 15.4 s |
+
+The two programs report the same print time for the file, 21,618.6 s. The
+tower at the bed edge (1472d55d) was read, not measured: these cubes make no
+detour.
