@@ -746,6 +746,32 @@ fn active_step_add_warning(print: &Print, object: &mut PrintObject, warning_leve
     }
 }
 
+/// The warnings of `PrintObject::slice_volumes()` in OrcaSlicer (PrintObjectSlice.cpp:1418-1443) and Snapmaker Orca (5322-5369):
+/// a painted object is sliced without its XY compensation.
+pub(crate) fn warn_of_unused_xy_compensation(print: &Print, object: &mut PrintObject) {
+    if cfg_float(&object.m_config, "xy_hole_compensation") == 0. && cfg_float(&object.m_config, "xy_contour_compensation") == 0. {
+        return;
+    }
+    let model_object = object.model_object(print);
+    let mm_painted = cfg_floats(print.config(), "filament_diameter").len() > 1 && model_object.volumes.iter().any(|v| !v.mmu_segmentation_facets.is_empty());
+    let fuzzy_painted = model_object.is_fuzzy_skin_painted();
+    let name = model_object.name.clone();
+    if mm_painted {
+        active_step_add_warning(
+            print,
+            object,
+            WarningLevel::Critical,
+            "An object's XY size compensation will not be used because it is also color-painted.\nXY Size compensation cannot be combined with color-painting.",
+        );
+    }
+    if fuzzy_painted {
+        let message = format!(
+            "An object has enabled XY Size compensation which will not be used because it is also fuzzy skin painted.\nXY Size compensation cannot be combined with fuzzy skin painting.\nObject name: {name}"
+        );
+        active_step_add_warning(print, object, WarningLevel::Critical, &message);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // PrintObjectSlice.cpp
 // ---------------------------------------------------------------------------------------------
@@ -2465,6 +2491,8 @@ impl PrintObject {
     /// The steps of [`Self::slice`] up to the slices of each region (PrintObjectSlice.cpp:1078-1109, 2100-2196), for an engine whose
     /// steps after them are its own ([`crate::engine::Engine::make_slices_compensated`]). The layers are in `m_layers`.
     pub fn slice_to_regions(&mut self, print: &Print) -> Result<(), PrintObjectSliceError> {
+        // As in `slice()`: the step's warnings are kept on it.
+        self.m_state.set_started(PrintObjectStep::posSlice, print.base.base.state_mutex(), || print.base.base.throw_if_canceled())?;
         self.lay_layers(print)?;
         self.assign_volume_slices(print)
     }

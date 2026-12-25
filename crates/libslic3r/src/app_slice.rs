@@ -1828,7 +1828,7 @@ fn record_plate_statistics(print: &Print, plate: &mut SliceModePlate) {
     // The run keeps every warning of the print and names the last one (cli_plate_print.cpp:565-601).
     plate.warnings = print.support_needs.iter().map(plate_report::support_need_warning).collect();
     if plate_report::says_step_warnings() {
-        plate.warnings.extend(print.step_warnings.all().iter().map(plate_report::step_warning));
+        plate.warnings.extend(print.step_warnings.all().iter().filter(|warning| plate_report::is_kept(warning)).map(plate_report::step_warning));
     }
     plate.warning_message = plate.warnings.last().and_then(|warning| warning["message"].as_str()).unwrap_or_default().to_owned();
     // src/cli_plate_print.cpp:1271-1278 `sliced_plates_use_tpu285` (BambuStudio.cpp 1568-1584 at 7aff212): the nozzles the
@@ -3230,9 +3230,14 @@ fn slice_stl_print_files(
             // Print.cpp:1126, in Print::validate: the order of the instances, which is kept on them.
             crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
         }
-        print.set_sliced_objects(process_catching_exception(|| {
-            project::sliced_objects(&mut applied, print.config(), &more_object_config, &region_config, filaments)
-        })?);
+        let told = project::ToldSlicing::default();
+        let sliced = process_catching_exception(|| {
+            project::sliced_objects(&mut applied, print.config(), &more_object_config, &region_config, filaments, &told)
+        });
+        if sliced.as_ref().is_err_and(is_thrown_by_process) {
+            print.tell_failed_slicing(told.take());
+        }
+        print.set_sliced_objects(sliced?, told.take());
         if let Some(event) = clearance_event.as_deref() {
             engine_events::write_record(event);
         }
@@ -3570,29 +3575,62 @@ pub(crate) fn cli_model_files_arrange_params(
 /// The port slices a project's objects (`project::sliced_objects`, the posSlice step of `Print::process`) before it
 /// validates the plate, so an exception thrown there is taken here too and leaves before the validation's warnings,
 /// which the C++ prints first.
-pub(crate) fn process_catching_exception<T, E: From<crate::Error>>(
+pub(crate) fn process_catching_exception<T, E: ProcessError>(
     process: impl FnOnce() -> std::result::Result<T, E>,
 ) -> std::result::Result<T, E> {
-    if !crate::pin_7aff212!("CONFIG") {
+    let flow_errors = crate::flow::throws_flow_errors();
+    let catches_flow_errors = |result: std::result::Result<T, E>| if flow_errors { result.map_err(ProcessError::thrown) } else { result };
+    if !crate::pin_7aff212!("CONFIG") && !flow_errors {
         return process();
     }
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            if info.payload().is::<crate::config::ConfigurationError>() {
+            if info.payload().is::<crate::config::ConfigurationError>() || info.payload().is::<crate::flow::FlowError>() {
                 return;
             }
             previous(info);
         }));
     });
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(process)) {
-        Ok(result) => result,
+        Ok(result) => catches_flow_errors(result),
         Err(payload) => match payload.downcast::<crate::config::ConfigurationError>() {
             Ok(error) => Err(crate::Error::ProcessRuntime(crate::exception::RuntimeError::new(error.message.clone())).into()),
-            Err(payload) => std::panic::resume_unwind(payload),
+            Err(payload) => match payload.downcast::<crate::flow::FlowError>() {
+                Ok(error) => catches_flow_errors(Err(crate::Error::Flow(*error).into())),
+                Err(payload) => std::panic::resume_unwind(payload),
+            },
         },
     }
+}
+
+/// An error of the process step, which a [`crate::flow::FlowError`] leaves as the exception the C++ throws.
+pub(crate) trait ProcessError: From<crate::Error> {
+    fn thrown(self) -> Self;
+}
+
+impl ProcessError for crate::Error {
+    fn thrown(self) -> Self {
+        match self {
+            crate::Error::Flow(error) => error.thrown_by_process(),
+            other => other,
+        }
+    }
+}
+
+impl ProcessError for anyhow::Error {
+    fn thrown(self) -> Self {
+        match self.downcast::<crate::Error>() {
+            Ok(error) => error.thrown().into(),
+            Err(other) => other,
+        }
+    }
+}
+
+/// Whether the C++ throws `error` out of `Print::process()`.
+fn is_thrown_by_process(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(crate::Error::Process(_) | crate::Error::ProcessRuntime(_)))
 }
 
 /// R1030 (gate PLATE_SINGLE_NOZZLE_DIAMETER_REFUSAL): the front end's mixed-nozzle-diameter check (Bambu

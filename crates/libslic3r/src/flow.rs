@@ -66,6 +66,54 @@ pub enum FlowError {
     /// Slic3r::RuntimeError (opt_key_to_flow_role, Flow.cpp:58)
     #[error("{0}")]
     Runtime(String),
+
+    /// What `Flow::with_spacing()` throws: the engines throw different exceptions
+    /// ([`crate::engine::Engine::with_spacing_exception`]).
+    #[error("{message}")]
+    WithSpacing { kind: &'static str, message: &'static str },
+}
+
+impl FlowError {
+    fn with_spacing() -> Self {
+        let (kind, message) = crate::engine::engine().with_spacing_exception();
+        FlowError::WithSpacing { kind, message }
+    }
+
+    /// The error as `Print::process()` throws it (src/cli_plate_print.cpp:1594-1612): `typeid(e).name()` and `what()` of its
+    /// exception. The exceptions of Flow.hpp:25-47 are `Slic3r::InvalidArgument`s, not `Slic3r::RuntimeError`s.
+    pub(crate) fn thrown_by_process(self) -> crate::Error {
+        use crate::app_slice::ExportSlicingError;
+        let (kind, message) = match self {
+            FlowError::Runtime(message) => return crate::Error::ProcessRuntime(crate::exception::RuntimeError::new(message)),
+            FlowError::NegativeSpacing => (
+                "N6Slic3r24FlowErrorNegativeSpacingE",
+                "Flow::spacing() produced negative spacing. Did you set some extrusion width too small?".to_owned(),
+            ),
+            FlowError::NegativeFlow => (
+                "N6Slic3r21FlowErrorNegativeFlowE",
+                "Flow::mm3_per_mm() produced negative flow. Did you set some extrusion width too small?".to_owned(),
+            ),
+            FlowError::InvalidArgument(message) => (ExportSlicingError::INVALID_ARGUMENT, message),
+            FlowError::MissingVariable(message) => ("N6Slic3r24FlowErrorMissingVariableE", message),
+            FlowError::WithSpacing { kind, message } => (kind, message.to_owned()),
+        };
+        crate::Error::Process(ExportSlicingError { kind, message })
+    }
+}
+
+/// Gate PROCESS_FLOW_EXCEPTIONS (faithful): a flow that cannot be made ends the plate as the exception of the C++ does. `=0`: some
+/// of the fills go on with the flow they had, and the plate ends with a sentence of the port's own.
+pub(crate) fn throws_flow_errors() -> bool {
+    crate::faithful_gate("PROCESS_FLOW_EXCEPTIONS")
+}
+
+/// Flow.cpp:172-175 of Bambu Studio, at both pins.
+pub fn with_spacing_exception_bambu() -> (&'static str, &'static str) {
+    (
+        crate::app_slice::ExportSlicingError::SLICING_ERROR,
+        "Slicing failed because the extrusion line width is too small or the layer height is too large.\n\nPlease increase the line \
+         width or reduce the layer height, then slice again.",
+    )
 }
 
 /// Result type for flow calculations.
@@ -549,9 +597,7 @@ impl Flow {
                 let out_width: f32 = width + (new_spacing - spacing);
                 out.width = out_width as f64;
                 if out_width < height {
-                    return Err(FlowError::InvalidArgument(
-                        "Invalid spacing supplied to Flow::with_spacing()".to_string(),
-                    ));
+                    return Err(FlowError::with_spacing());
                 }
             }
             // Flow.cpp:176  out.m_spacing = new_spacing;
@@ -578,9 +624,7 @@ impl Flow {
             out.width += new_spacing - self.spacing;
             // Flow.cpp:150-151
             if out.width < out.height {
-                return Err(FlowError::InvalidArgument(
-                    "Invalid spacing supplied to Flow::with_spacing()".to_string(),
-                ));
+                return Err(FlowError::with_spacing());
             }
         }
         // Flow.cpp:153
@@ -589,6 +633,12 @@ impl Flow {
         out.height = q32(out.height);
         out.spacing = q32(out.spacing);
         Ok(out)
+    }
+
+    /// [`Self::with_spacing`] for the fills the port keeps infallible: the exception travels as a panic that carries the error
+    /// (`app_slice::process_catching_exception`).
+    pub fn with_spacing_thrown(&self, new_spacing: f64) -> Self {
+        self.with_spacing(new_spacing).unwrap_or_else(|error| std::panic::panic_any(error))
     }
 
     /// Create a new Flow with adjusted width/height to reach a target cross-section area

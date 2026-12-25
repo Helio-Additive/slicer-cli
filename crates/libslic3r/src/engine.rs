@@ -240,6 +240,10 @@ pub trait Engine: Send + Sync {
     /// The percentages `PrintObject::slice()` reports (PrintObjectSlice.cpp).
     fn slicing_status_percents(&self) -> &'static [usize];
 
+    /// The exception of `Flow::with_spacing()` (Flow.cpp) for a line narrower than its layer is high: `typeid(e).name()` and
+    /// `what()`.
+    fn with_spacing_exception(&self) -> (&'static str, &'static str);
+
     /// Whether the front end lays a run's settings over the filament options of cli_filament_config.cpp
     /// `set_default_config` as well as over `FullPrintConfig::defaults()` (cli_load_slice_inputs.cpp:1243-1253).
     fn front_end_sets_filament_defaults(&self) -> bool;
@@ -1113,6 +1117,9 @@ mod bambu_pin {
         }
         fn slicing_status_percents(&self) -> &'static [usize] {
             &[5, 10, 10, 12, 14]
+        }
+        fn with_spacing_exception(&self) -> (&'static str, &'static str) {
+            crate::flow::with_spacing_exception_bambu()
         }
         fn front_end_sets_filament_defaults(&self) -> bool {
             true

@@ -659,8 +659,17 @@ pub struct StepWarning {
     pub message: String,
     pub message_type: SlicingNotificationType,
     pub warning_level: WarningLevel,
-    /// `PrintStep`
+    /// `PrintStep`, or `PrintObjectStep` where `object` is given.
     pub step: i32,
+    /// The print object whose step added it (`PrintObjectBaseWithState::active_step_add_warning`).
+    pub object: Option<ObjectID>,
+}
+
+/// What the slicing step of a print object told, in its order (`PrintObject::slice()`, PrintObjectSlice.cpp).
+#[derive(Debug, Clone)]
+pub enum SlicingLine {
+    Status(usize, String),
+    Warning(StepWarning),
 }
 
 /// The warnings of a print's steps, in the order they came, and who is told of each. The live print and the one
@@ -677,7 +686,7 @@ impl StepWarnings {
     pub fn add(&self, warning: StepWarning) {
         {
             let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
-            let last = told.iter().rev().find(|w| w.step == warning.step && w.message_type == warning.message_type);
+            let last = told.iter().rev().find(|w| (w.step, w.message_type, w.object) == (warning.step, warning.message_type, warning.object));
             if last == Some(&warning) {
                 return;
             }

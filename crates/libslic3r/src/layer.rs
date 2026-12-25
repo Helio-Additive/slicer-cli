@@ -4435,9 +4435,13 @@ impl Layer {
                             if !_using_internal_flow {
                                 // FillRectilinear.cpp:4033-4035 — `this->spacing` is
                                 // the locked zag's own, which no nested filler adjusts.
-                                if let Ok(new_flow) = flow.with_spacing(surface_fill.params.spacing) {
-                                    flow_mm3_per_mm = new_flow.mm3_per_mm()?;
-                                    flow_width = new_flow.width();
+                                match flow.with_spacing(surface_fill.params.spacing) {
+                                    Ok(new_flow) => {
+                                        flow_mm3_per_mm = new_flow.mm3_per_mm()?;
+                                        flow_width = new_flow.width();
+                                    }
+                                    Err(error) if crate::flow::throws_flow_errors() => return Err(error.into()),
+                                    Err(_) => {}
                                 }
                             }
                             extrusion_entities_append_paths(
@@ -5296,11 +5300,11 @@ impl Layer {
                                 && !using_internal_flow
                                 && bridge_ok =>
                         {
-                            let nf = surface_fill
-                                .params
-                                .flow
-                                .with_spacing(sp_mm)
-                                .unwrap_or_else(|_| surface_fill.params.flow.clone());
+                            let nf = match surface_fill.params.flow.with_spacing(sp_mm) {
+                                Ok(nf) => nf,
+                                Err(error) if crate::flow::throws_flow_errors() => return Err(error.into()),
+                                Err(_) => surface_fill.params.flow.clone(),
+                            };
                             let m = nf.mm3_per_mm().unwrap_or(0.0);
                             (nf, m)
                         }

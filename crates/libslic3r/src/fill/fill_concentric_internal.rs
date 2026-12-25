@@ -337,8 +337,7 @@ impl<'a> FillConcentricInternal<'a> {
             // FillConcentricInternal.cpp:88
             let new_flow: Flow = params
                 .flow
-                .with_spacing(self.spacing as f32 as f64)
-                .expect("with_spacing");
+                .with_spacing_thrown(self.spacing as f32 as f64);
             // FillConcentricInternal.cpp:89
             let mut gap_fill = ExtrusionEntityCollection::new();
             // FillConcentricInternal.cpp:90

@@ -19,6 +19,7 @@ use crate::format::bbs_3mf::PlateData;
 use crate::geometry::geometry::{Transform3d, Vec3d};
 use crate::model::{Model, ModelObject};
 use crate::print::{faithful as pf, SlicedObject};
+use crate::print_base::{SlicingLine, SlicingStatus, StepWarning};
 use crate::print_object::PlacedInstance;
 use crate::triangle_mesh::indexed_triangle_set;
 
@@ -223,6 +224,7 @@ fn slice_with_steps_of_engine(
     print_config: &PrintConfig,
 ) -> Result<()> {
     object.slice_to_regions(print).map_err(slice_error)?;
+    crate::print_object_slice::warn_of_unused_xy_compensation(print, object);
     live.set_print_config(Arc::new(print_config.clone()));
     live.set_shared_regions(Arc::new(crate::print_object::PrintObjectRegions::with_regions(regions)));
     super::project_slice::set_painted_facets(print, object, live);
@@ -247,12 +249,16 @@ fn slice_error(error: crate::print_object_slice::PrintObjectSliceError) -> anyho
 /// an engine that finishes the live print itself (`Engine::finishes_applied_print`).
 pub(super) fn sliced_objects(
     print: &mut pf::Print, print_config: &PrintConfig, object_config: &PrintObjectConfig, region_config: &PrintRegionConfig, filaments: usize,
+    told: &ToldSlicing,
 ) -> Result<Vec<SlicedObject>> {
     let mut out = Vec::new();
+    let status_callback = print.base.base.m_status_callback.clone();
+    told.listen(print);
     let shell_layers = |key: &str| print.m_default_region_config.option(key).and_then(|o| o.get_int().ok());
     let default_shell_layers = shell_layers("bottom_shell_layers").zip(shell_layers("top_shell_layers"));
     for k in 0..print.m_objects.len() {
         let mut object = print.m_objects.remove(k);
+        told.start_object();
         let regions: Vec<PrintRegionConfig> = object
             .all_regions()
             .iter()
@@ -351,7 +357,53 @@ pub(super) fn sliced_objects(
         }
         print.m_objects.insert(k, object);
     }
+    print.base.base.m_status_callback = status_callback;
     Ok(out)
+}
+
+/// What the slicing of each print object told (cli_plate_print.cpp:577-612, the callback of the front end). The port slices the
+/// objects before it validates the plate; the live print tells the lines where `Print::process()` slices.
+#[derive(Default)]
+pub(super) struct ToldSlicing(Arc<std::sync::Mutex<Vec<Vec<SlicingLine>>>>);
+
+impl ToldSlicing {
+    fn listen(&self, print: &mut pf::Print) {
+        let lines = self.0.clone();
+        // An engine with steps of its own after the slices (`Engine::make_slices_compensated`) tells the percentages it gives;
+        // the port's shared start of the slicing tells Bambu Studio's.
+        let own_steps = crate::engine::engine().make_slices_compensated().is_some();
+        print.base.base.set_status_callback(Arc::new(move |line: &SlicingStatus| {
+            let told = if line.flags & SlicingStatus::UPDATE_PRINT_OBJECT_STEP_WARNINGS != 0 {
+                SlicingLine::Warning(StepWarning {
+                    message: line.text.clone(),
+                    message_type: line.message_type,
+                    warning_level: line.warning_level,
+                    step: line.warning_step,
+                    object: Some(line.warning_object_id),
+                })
+            } else {
+                match usize::try_from(line.percent) {
+                    Ok(percent) if !own_steps => SlicingLine::Status(percent, line.text.clone()),
+                    _ => return,
+                }
+            };
+            if let Some(object) = lines.lock().unwrap_or_else(|e| e.into_inner()).last_mut() {
+                object.push(told);
+            }
+        }));
+    }
+
+    /// The lines that follow are those of the next print object.
+    fn start_object(&self) {
+        let engine = crate::engine::engine();
+        let first = if engine.make_slices_compensated().is_some() { engine.slicing_status_percents() } else { &[] };
+        let lines = first.iter().map(|&percent| SlicingLine::Status(percent, "Slicing mesh".to_owned())).collect();
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).push(lines);
+    }
+
+    pub(super) fn take(&self) -> Vec<Vec<SlicingLine>> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
 }
 
 /// The project's own settings as the file states them.
@@ -1260,18 +1312,17 @@ fn slice_loaded_plate(
         // prints of their own.
         crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
     }
-    let sliced = super::process_catching_exception(|| sliced_objects(&mut applied, print.config(), &object_config, &region_config, filaments));
-    if let Some(crate::Error::Process(_)) = sliced.as_ref().err().and_then(|error| error.downcast_ref::<crate::Error>()) {
-        // The plate's check does not slice; the slice tells its steps up to the exception, which comes after the last of
-        // them (PrintObjectSlice.cpp 1098-1148 of Bambu Studio, 896-909 of Snapmaker Orca).
+    let told = ToldSlicing::default();
+    let sliced =
+        super::process_catching_exception(|| sliced_objects(&mut applied, print.config(), &object_config, &region_config, filaments, &told));
+    if sliced.as_ref().is_err_and(super::is_thrown_by_process) {
+        // The plate's check does not slice; the slice tells its steps up to the exception.
         if call.pre_check {
             return Ok(None);
         }
-        for &percent in crate::engine::engine().slicing_status_percents() {
-            print.set_status(percent, "Slicing mesh");
-        }
+        print.tell_failed_slicing(told.take());
     }
-    print.set_sliced_objects(sliced?);
+    print.set_sliced_objects(sliced?, told.take());
 
     if let Some(event) = clearance_event.as_deref() {
         engine_events::write_record(event);

@@ -302,6 +302,8 @@ pub struct Print {
     /// For the objects of [`Print::set_sliced_objects`]: the print object of `Print::apply` each live object is an
     /// instance of. Empty for every other print.
     applied_objects: Vec<usize>,
+    /// What the slicing of those print objects told, for [`Print::process`] to tell.
+    slicing_lines: Vec<Vec<crate::print_base::SlicingLine>>,
     /// Those objects' tool orderings (`m_tool_ordering` and `m_wipe_tower_data.tool_ordering`, or one per object of
     /// `ByObjectPrintData::object_tool_ordering_map`).
     planned_tools: Vec<crate::gcode::tool_ordering::ToolOrdering>,
@@ -356,6 +358,17 @@ pub struct Print {
     /// Print.hpp `std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase>
     /// m_nozzle_group_result` (the layered result, the only kind made here).
     nozzle_group_result: Option<Arc<crate::multi_nozzle_utils::LayeredNozzleGroupResult>>,
+}
+
+/// The lines of a print object's slicing: a status line goes to `status`, a warning to `warnings`.
+fn tell_slicing_lines(lines: &[crate::print_base::SlicingLine], status: &dyn Fn(usize, &str), warnings: &crate::print_base::StepWarnings) {
+    use crate::print_base::SlicingLine;
+    for line in lines {
+        match line {
+            SlicingLine::Status(percent, text) => status(*percent, text),
+            SlicingLine::Warning(warning) => warnings.add(warning.clone()),
+        }
+    }
 }
 
 /// A print object `print::faithful::PrintObject::slice` has sliced, for [`Print::set_sliced_objects`].
@@ -804,6 +817,7 @@ impl Print {
             optimized_layer_tools: Vec::new(),
             by_object_layer_tools: Vec::new(),
             applied_objects: Vec::new(),
+            slicing_lines: Vec::new(),
             planned_tools: Vec::new(),
             planned_tower: None,
             feature_tools: Vec::new(),
@@ -1171,7 +1185,9 @@ impl Print {
     /// The PrintObjects of the loaded Model with the configs of their own regions (`PrintObjectRegions::all_regions`),
     /// numbered over the whole print in the order of the objects (PrintApply.cpp:2273-2291: once for the print objects of one
     /// ModelObject). No region of the print's defaults stands before them.
-    pub(crate) fn set_sliced_objects(&mut self, objects: Vec<SlicedObject>) {
+    /// `slicing_lines`: what the slicing of each print object told.
+    pub(crate) fn set_sliced_objects(&mut self, objects: Vec<SlicedObject>, slicing_lines: Vec<Vec<crate::print_base::SlicingLine>>) {
+        self.slicing_lines = slicing_lines;
         self.print_regions.clear();
         self.region_filaments_resolved = true;
         self.applied_objects.clear();
@@ -1199,6 +1215,18 @@ impl Print {
             object.set_shared_regions(Arc::new(crate::print_object::PrintObjectRegions::with_regions(regions)));
             object.take_sliced_layers(layers, bounding_box);
             self.objects.push(object);
+        }
+    }
+
+    /// What `Print::process()` tells before the slicing of the last object of `slicing_lines` throws: the objects before it are
+    /// sliced and have their walls (Print.cpp:1920-1931).
+    pub(crate) fn tell_failed_slicing(&self, slicing_lines: Vec<Vec<crate::print_base::SlicingLine>>) {
+        let status = |percent: usize, message: &str| self.set_status(percent, message);
+        for (at, lines) in slicing_lines.iter().enumerate() {
+            if at > 0 {
+                status(15, "Generating walls");
+            }
+            tell_slicing_lines(lines, &status, &self.step_warnings);
         }
     }
 
@@ -5811,12 +5839,21 @@ impl Print {
                 // TODO: Port make_perimeters with caching logic
                 // R1035: the slicing's and the walls' status lines (PrintObjectSlice.cpp 1098, 277 with one slicing
                 // job: min(5 + 5 * 1 / 1, 10), 2143, 1128, 1130; PrintObject.cpp 482).
-                if let Some(status) = status.as_ref() {
-                    for &percent in crate::engine::engine().slicing_status_percents() {
-                        status(percent, "Slicing mesh");
+                let status_of_object = |percent: usize, message: &str| {
+                    if let Some(status) = status.as_ref() {
+                        status(percent, message);
                     }
-                    status(15, "Generating walls");
+                };
+                match self.applied_objects.get(at).and_then(|&applied| self.slicing_lines.get(applied)) {
+                    Some(lines) if tells[at] => tell_slicing_lines(lines, &status_of_object, &self.step_warnings),
+                    Some(_) => {}
+                    None => {
+                        for &percent in crate::engine::engine().slicing_status_percents() {
+                            status_of_object(percent, "Slicing mesh");
+                        }
+                    }
                 }
+                status_of_object(15, "Generating walls");
                 phase!("perimeters(+slice)", {
                     obj.make_perimeters()?;
                     crate::stage_dump::pp_perimeters(obj.layers());

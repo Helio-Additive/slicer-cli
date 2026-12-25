@@ -70,10 +70,15 @@ pub(super) fn step_warning(warning: &StepWarning) -> Value {
     json!({"message": warning.message, "level": warning_level_tag(warning.warning_level), "tag": slicing_notification_tag(warning.message_type)})
 }
 
+/// cli_plate_print.cpp:588-589: whether the run keeps a warning of the print's steps. It tells the others only.
+pub(super) fn is_kept(warning: &StepWarning) -> bool {
+    !warning.message.is_empty() && warning.message_type != SlicingNotificationType::SlicingDefaultNotification
+}
+
 /// cli_engine_events.cpp:494-507 `emit_status_warning`
 pub(super) fn emit_step_warning(warning: &StepWarning) {
     emit_event(&json!({"event": "warning", "tag": slicing_notification_tag(warning.message_type), "level": warning_level_tag(warning.warning_level),
-        "message": warning.message, "step": warning.step, "scope": "print"}));
+        "message": warning.message, "step": warning.step, "scope": if warning.object.is_some() { "object" } else { "print" }}));
 }
 
 /// cli_engine_events.cpp:75-77

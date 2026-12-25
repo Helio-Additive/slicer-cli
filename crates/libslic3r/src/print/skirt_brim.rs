@@ -28,13 +28,6 @@ fn scale_f(v: f64) -> f32 {
     (v / scaling_factor()) as f32
 }
 
-fn flow_error(error: FlowError) -> crate::Error {
-    crate::Error::Slicing(match error {
-        FlowError::InvalidArgument(text) => text,
-        other => format!("{other:?}"),
-    })
-}
-
 /// The skirt line `distance` around `hull`: the first polygon of the simplified offset (Print.cpp:2971-2978).
 fn skirt_loop(hull: &Polygon, distance: f32) -> Option<Polygon> {
     let mut loops = hull.offset(distance, JoinType::jtRound, scale_f(0.1) as f64);
@@ -106,7 +99,7 @@ fn make_skirt(print: &mut Print) -> crate::Result<()> {
     // Skirt may be printed on several layers, having distinct layer heights,
     // but loops must be aligned so can't vary width/spacing
     let initial_layer_print_height = print.skirt_first_layer_height();
-    let flow = print.skirt_flow().map_err(flow_error)?;
+    let flow = print.skirt_flow().map_err(crate::Error::Flow)?;
     let spacing = flow.spacing() as f32;
 
     // Number of skirt loops per skirt layer.
@@ -126,7 +119,7 @@ fn make_skirt(print: &mut Print) -> crate::Result<()> {
         distance += scale_f(spacing as f64);
         // Generate the skirt centerline.
         let Some(line) = skirt_loop(&convex_hull, distance) else { break };
-        print.m_skirt.entities.push(skirt_extrusion(&line, &flow, initial_layer_print_height).map_err(flow_error)?);
+        print.m_skirt.entities.push(skirt_extrusion(&line, &flow, initial_layer_print_height).map_err(crate::Error::Flow)?);
     }
     // Brims were generated inside out, reverse to print the outmost contour first.
     print.m_skirt.reverse();
@@ -154,7 +147,7 @@ fn make_skirt(print: &mut Print) -> crate::Result<()> {
         } else {
             print.skirt_flow_for_object(object, filament_id)
         }
-        .map_err(flow_error)?;
+        .map_err(crate::Error::Flow)?;
         let spacing = flow.spacing() as f32;
         let mut distance = if by_object { scale_f(skirt_distance - (spacing / 2.) as f64) } else { scale_f(1.0) };
         let mut skirt = ExtrusionEntityCollection::new();
@@ -163,7 +156,7 @@ fn make_skirt(print: &mut Print) -> crate::Result<()> {
                 distance += scale_f(spacing as f64);
             }
             let Some(line) = skirt_loop(hull, distance) else { break };
-            skirt.entities.push(skirt_extrusion(&line, &flow, initial_layer_print_height).map_err(flow_error)?);
+            skirt.entities.push(skirt_extrusion(&line, &flow, initial_layer_print_height).map_err(crate::Error::Flow)?);
         }
         print.m_objects[object_idx].m_skirt.entities.extend(skirt.entities);
     }
@@ -288,7 +281,7 @@ pub(super) fn make_skirt_and_brim(print: &mut Print, orderings: &[ToolOrdering])
                 &extruder_params,
                 &speed_map,
             )
-            .map_err(flow_error)?;
+            .map_err(crate::Error::Flow)?;
         let index_of: HashMap<ObjectID, usize> = print.m_objects.iter().enumerate().map(|(idx, object)| (object.id(), idx)).collect();
         let by_index = |brims: BTreeMap<ObjectID, ExtrusionEntityCollection>| {
             brims.into_iter().filter_map(|(id, brim)| index_of.get(&id).map(|idx| (*idx, brim))).collect()

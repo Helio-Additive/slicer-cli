@@ -13,6 +13,9 @@ plates    two plates, the first with a bed type and a print order of its own, th
           278-291 sees no change of a value neither list has).
 newer     a project of a later version of the app (Snapmaker_Orca.cpp 1431-1437).
 printer   a printer the engine has no profile for: refused by name (src/cli_printer_catalog.cpp 209-219).
+heights   variable layer heights, of one object beyond what the nozzle prints: those are taken back.
+painted   a colour-painted and a fuzzy-skin-painted object with an XY compensation, which the slicing leaves out with a
+          warning (PrintObjectSlice.cpp 5322-5369). The fuzzy skin is on the top only, as its walls are random.
 wide...   an object wider than the bed: the refusal names the turn that fits it at full size (src/cli_bed_fit.cpp).
 
 Each call must give what slicer_cli-snapmaker gave (data/snapmaker_projects.json): the exit status, every G-code
@@ -23,7 +26,9 @@ its own, with Snapmaker Orca's profiles beside it as a package has them (cmake/s
 the submodules of references/SnapmakerOrca). The expectations are those of
 2.4.2 (e8f1aa0).
 
-Without the work it checks the test fails: SNAPMAKER_PROJECT_LOAD=0 loads the projects as Bambu Studio's are.
+Without the work it checks the test fails: SNAPMAKER_PROJECT_LOAD=0 loads the projects as Bambu Studio's are,
+PROCESS_FLOW_EXCEPTIONS=0 names a flow that cannot be made in the port's own words, SLICING_STEP_WARNINGS=0 drops the warnings of
+the slicing.
 
 Usage: python3 snapmaker_projects.py <slicer_cli-rust>
        python3 snapmaker_projects.py <slicer_cli-snapmaker> --record
@@ -75,7 +80,8 @@ def metadata(values):
 
 
 def write_project(path, objects, changed=None, stale=None, plates=None, app="Snapmaker_Orca-2.4.2", settings=None):
-    """objects: {settings, parts: [(mesh, subtype, settings)], at: [(x, y, rotation)], ranges: [(z0, z1, settings)]}.
+    """objects: {settings, parts: [(mesh, subtype, settings)], at: [(x, y, rotation)], ranges: [(z0, z1, settings)],
+    profile: [z, height, ...] of a variable layer height, paint: {(part, triangle): the painting's attribute}}.
     changed: what the maker changed, listed as such in the file; stale: what an older preset had.
     plates: [(settings, [(object, instance)])], without it one plate with everything.
     app: the program that saved the file, with its version; settings: the file's, without them the U1's."""
@@ -83,14 +89,16 @@ def write_project(path, objects, changed=None, stale=None, plates=None, app="Sna
     settings.update(stale or {})
     settings.update(changed or {})
     settings["different_settings_to_system"] = [";".join(changed or {})] + [""] * (len(settings["filament_colour"]) + 1)
-    model, items, config, ranges, ids, next_id = "", "", "", "", {}, 0
+    model, items, config, ranges, profiles, ids, next_id = "", "", "", "", "", {}, 0
     for o, obj in enumerate(objects):
         components, parts = "", ""
-        for (vertices, faces), subtype, own in obj["parts"]:
+        for p, ((vertices, faces), subtype, own) in enumerate(obj["parts"]):
             next_id += 1
             model += f'<object id="{next_id}" type="model"><mesh><vertices>'
             model += "".join('<vertex x="%.9g" y="%.9g" z="%.9g"/>' % v for v in vertices) + "</vertices><triangles>"
-            model += "".join('<triangle v1="%d" v2="%d" v3="%d"/>' % f for f in faces) + "</triangles></mesh></object>"
+            paint = [obj.get("paint", {}).get((p, i), "") for i in range(len(faces))]
+            model += "".join('<triangle v1="%d" v2="%d" v3="%d"%s/>' % (*f, a) for f, a in zip(faces, paint))
+            model += "</triangles></mesh></object>"
             components += f'<component objectid="{next_id}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
             parts += f'<part id="{next_id}" subtype="{subtype}">' + metadata(
                 {"name": f"part {next_id}", "matrix": "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1", **own}) + "</part>"
@@ -103,6 +111,8 @@ def write_project(path, objects, changed=None, stale=None, plates=None, app="Sna
             ids[o, i] = (next_id, i, 50 + 7 * len(ids))
             items += (f'<item objectid="{next_id}" transform="{cos:.9g} {sin:.9g} 0 {-sin:.9g} {cos:.9g} 0 0 0 1 '
                       f'{x} {y} 0" printable="1"/>')
+        if obj.get("profile"):
+            profiles += f"object_id={o + 1}|" + ";".join("%f" % value for value in obj["profile"]) + "\n"
         if obj.get("ranges"):
             ranges += f'<object id="{o + 1}">' + "".join(
                 f'<range min_z="{z0}" max_z="{z1}">'
@@ -128,6 +138,8 @@ def write_project(path, objects, changed=None, stale=None, plates=None, app="Sna
         "Metadata/project_settings.config": json.dumps(settings, indent=1),
         "Metadata/model_settings.config": f"{head}<config>{config}</config>",
     }
+    if profiles:
+        files["Metadata/layer_heights_profile.txt"] = profiles
     if ranges:
         files["Metadata/layer_config_ranges.xml"] = f"{head}<objects>{ranges}</objects>"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as out:
@@ -161,6 +173,14 @@ def projects():
             plates=[({"curr_bed_type": "Cool Plate", "print_sequence": "by object"}, [(0, 0)]), ({}, [(0, 1), (1, 0)])]),
         "newer": dict(objects=one, app="Snapmaker_Orca-2.5.0"),
         "printer": dict(objects=two, stale={"printer_model": "No Such Printer"}),
+        "heights": dict(objects=[
+            {"parts": [(right, part, first)], "at": [(100, 130, 0.0)], "profile": [0, 0.2, 0.2, 0.2, 3, 0.12, 5, 0.28, 8, 0.28]},
+            {"parts": [(left, part, first)], "at": [(170, 130, 0.0)], "profile": [0, 0.2, 0.2, 0.2, 4, 0.5, 8, 0.5]}]),
+        "painted": dict(objects=[
+            {"parts": [(left, part, first)], "at": [(100, 130, 0.0)], "settings": {"xy_contour_compensation": "0.1"},
+             "paint": {(0, 4): ' paint_color="8"', (0, 5): ' paint_color="8"'}},
+            {"parts": [(left, part, first)], "at": [(170, 130, 0.0)], "settings": {"xy_hole_compensation": "0.1"},
+             "paint": {(0, 2): ' paint_fuzzy_skin="4"', (0, 3): ' paint_fuzzy_skin="4"'}}]),
         "wide": dict(objects=[{"parts": [(box(300, 20, 0, 1), part, first)], "at": [(135, 135, 0.0)]}]),
         "wide-two": dict(objects=[{"parts": [(box(300, 20, 0, 1), part, first), (box(20, 20, 1, 2), part, second)],
                                    "at": [(135, 135, 0.0)]}]),
@@ -177,6 +197,8 @@ CALLS = {
     "plates": [["--slice", "0", "--outputdir", "out"], ["--slice", "2", "--outputdir", "out", AS_SAVED]],
     "newer": [[], ["--slice", "1", "--outputdir", "out"]],
     "printer": [[], ["--slice", "1", "--outputdir", "out"]],
+    "heights": [["--slice", "1", "--outputdir", "out"]],
+    "painted": [["--slice", "1", "--outputdir", "out"]],
     "wide": [["--slice", "1", "--outputdir", "out"]],
     "wide-two": [["--slice", "1", "--outputdir", "out"]],
     "wide-and-more": [["--slice", "1", "--outputdir", "out"]],

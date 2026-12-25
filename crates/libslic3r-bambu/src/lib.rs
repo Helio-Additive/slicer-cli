@@ -233,6 +233,10 @@ impl Engine for BambuStudio {
         &[5, 10, 10, 12, 14]
     }
 
+    fn with_spacing_exception(&self) -> (&'static str, &'static str) {
+        ::libslic3r::flow::with_spacing_exception_bambu()
+    }
+
     fn front_end_sets_filament_defaults(&self) -> bool {
         true
     }

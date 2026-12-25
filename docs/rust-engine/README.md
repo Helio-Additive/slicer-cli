@@ -176,6 +176,10 @@ progress events `PROGRESS_OF_PRINT_OBJECTS`, `EXPORT_LAYER_STATUS` and
 `TREE_SUPPORT_STATUS`; `tests/rust-engine/project_edge_cases.py` checks them.
 `CLI_BED_FIT_ADVICE` (src/cli_bed_fit.cpp) lets an object wider than the bed go
 through the arrangement and names the turn that fits it in the refusal.
+`PROCESS_FLOW_EXCEPTIONS` ends a plate whose line cannot be made (Flow.cpp
+160-176) with the exception the engine throws; the warnings the slicing of an
+object tells (PrintObjectSlice.cpp 1103, 2191-2232) are behind
+`SLICING_STEP_WARNINGS`.
 `PROJECT_SETTINGS_PROBE=1` is a diagnostic and prints the settings of a
 project that the typed configs do not hold.
 

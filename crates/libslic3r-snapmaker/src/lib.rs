@@ -351,6 +351,14 @@ impl Engine for SnapmakerOrca {
         &[5]
     }
 
+    fn with_spacing_exception(&self) -> (&'static str, &'static str) {
+        // Flow.cpp:141-142
+        (
+            ::libslic3r::app_slice::ExportSlicingError::INVALID_ARGUMENT,
+            "Invalid spacing supplied to Flow::with_spacing(), check your layer height and extrusion width",
+        )
+    }
+
     fn front_end_sets_filament_defaults(&self) -> bool {
         false
     }

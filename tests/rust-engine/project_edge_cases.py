@@ -12,6 +12,11 @@ copies    an object with three instances: a print object tells its steps once (P
 supports  two instances with normal supports, which start without the ones of the instance before
           (PrintObject.cpp 1334).
 flat      an object too flat for one layer: the slicing tells its steps and fails (PrintObjectSlice.cpp 1098-1148).
+heights   variable layer heights, of one object beyond what the nozzle prints: those are taken back, with a warning of the
+          slicing step (PrintObjectSlice.cpp 1099-1105).
+painted   a colour-painted and a fuzzy-skin-painted object with an XY compensation and a filament that shrinks, which the
+          slicing leaves out with warnings (PrintObjectSlice.cpp 2187-2233). The fuzzy skin is on the top only, as its walls
+          are random.
 wide...   an object wider than the bed over its edge: the refusal names the turn about Z that fits it at full size, and
           the flags that turn it when a run with them passes (src/cli_bed_fit.cpp): --rotate for one object with one part
           and one copy, --arrange 1 --allow-rotations when the arrangement places the whole plate. A long one fits with
@@ -22,7 +27,7 @@ every G-code (SHA-256 and line count), the error lines, the events in their orde
 presets replaced, which name for a plate that fails only what it would have printed with (cli_plate_print.cpp 461-485).
 
 Without the work it checks the test fails: SEAM_ISLAND_WITHOUT_OUTER_WALL=0, PROCESSOR_UNCOUNTED_LINES=0,
-PROGRESS_OF_PRINT_OBJECTS=0, EXPORT_LAYER_STATUS=0, REPLACED_SETTINGS_OF_FAILED_PLATE=0 or CLI_BED_FIT_ADVICE=0.
+PROGRESS_OF_PRINT_OBJECTS=0, EXPORT_LAYER_STATUS=0, REPLACED_SETTINGS_OF_FAILED_PLATE=0, CLI_BED_FIT_ADVICE=0 or SLICING_STEP_WARNINGS=0.
 
 Usage: python3 project_edge_cases.py <slicer_cli-rust>
        python3 project_edge_cases.py <slicer_cli> --record
@@ -48,6 +53,8 @@ CALLS = {
     "copies": [SLICE],
     "supports": [SLICE, SLICE + [AS_SAVED]],
     "flat": [SLICE],
+    "heights": [SLICE],
+    "painted": [SLICE + [AS_SAVED]],
     "wide": [SLICE],
     "wide-turned": [SLICE],
     "wide-parts": [SLICE],
@@ -75,6 +82,14 @@ def projects():
             {"parts": [(box(8, 8, 0, 8), part, first), (box(24, 10, 8, 10), part, first)],
              "at": [(70, 70, 0.0), (190, 190, 0.0)]}]),
         "flat": dict(objects=[{"parts": [(box(20, 20, 0, 0.05), part, first)], "at": middle}]),
+        "heights": dict(objects=[
+            {"parts": [(box(12, 12, 0, 4), part, first)], "at": [(100, 128, 0.0)], "profile": [0, 0.2, 0.2, 0.2, 2, 0.12, 3, 0.28, 4, 0.28]},
+            {"parts": [(box(12, 12, 0, 4), part, first)], "at": [(150, 128, 0.0)], "profile": [0, 0.2, 0.2, 0.2, 2, 0.5, 4, 0.5]}]),
+        "painted": dict(stale={**two_filaments, "filament_shrink": ["98%", "100%"]}, objects=[
+            {"parts": [(box(12, 12, 0, 4), part, first)], "at": [(100, 128, 0.0)], "settings": {"xy_contour_compensation": "0.1"},
+             "paint": {(0, 4): ' paint_color="8"', (0, 5): ' paint_color="8"'}},
+            {"parts": [(box(12, 12, 0, 4), part, first)], "at": [(150, 128, 0.0)], "settings": {"xy_hole_compensation": "0.1"},
+             "paint": {(0, 2): ' paint_fuzzy_skin="4"', (0, 3): ' paint_fuzzy_skin="4"'}}]),
         "wide": dict(objects=[{"parts": [(box(290, 20, 0, 1), part, first)], "at": middle}]),
         "wide-turned": dict(objects=[{"parts": [(box(300, 16, 0, 1), part, first)], "at": [(120, 130, 0.123)]}]),
         "wide-parts": dict(objects=[

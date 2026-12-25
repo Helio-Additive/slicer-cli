@@ -301,7 +301,7 @@ impl<'a> FillConcentric<'a> {
             if params.using_internal_flow {
                 // not a solid infill: the slight variation of the spacing is ignored
             } else {
-                let new_flow = params.flow.with_spacing(self.spacing).expect("with_spacing");
+                let new_flow = params.flow.with_spacing_thrown(self.spacing);
                 flow_mm3_per_mm = new_flow.mm3_per_mm().unwrap_or(0.0);
                 flow_width = new_flow.width();
             }
@@ -313,8 +313,7 @@ impl<'a> FillConcentric<'a> {
             if params.use_arachne {
                 let new_flow = params
                     .flow
-                    .with_spacing(self.spacing as f32 as f64)
-                    .expect("with_spacing");
+                    .with_spacing_thrown(self.spacing as f32 as f64);
                 crate::variable_width::variable_width(
                     &thick_polylines,
                     params.extrusion_role,

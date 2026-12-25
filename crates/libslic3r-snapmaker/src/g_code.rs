@@ -567,6 +567,7 @@ impl<'a> GCode<'a> {
                 message_type: SlicingNotificationType::SlicingEmptyGcodeLayers,
                 warning_level: WarningLevel::Critical,
                 step: print.active_step(),
+                object: None,
             });
         }
 

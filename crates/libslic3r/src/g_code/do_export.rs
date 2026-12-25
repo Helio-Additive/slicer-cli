@@ -268,6 +268,7 @@ pub(crate) fn collect_layers_to_print<'a>(
             message_type: crate::print_base::SlicingNotificationType::SlicingEmptyGcodeLayers,
             warning_level: crate::print_base::WarningLevel::Critical,
             step,
+            object: None,
         });
     }
 
