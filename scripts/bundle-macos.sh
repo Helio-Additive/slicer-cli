@@ -111,7 +111,8 @@ print(f["tap"], f["tap_git_head"], f["ruby_source_path"], f["ruby_source_checksu
     URL="https://raw.githubusercontent.com/Homebrew/homebrew-core/$HEAD/$SOURCE"
     # Fetch beside the target and move it in only once checked: a failed
     # transfer can leave a partial file, and a rerun keeps any nonempty one.
-    curl -fsSL --retry 3 "$URL" -o "$TARGET.part" || {
+    # GitHub answers a busy runner with 429 for longer than a few quick retries.
+    curl -fsSL --retry 8 --retry-delay 20 --retry-all-errors "$URL" -o "$TARGET.part" || {
         echo "ERROR: cannot fetch $URL" >&2
         rm -f "$TARGET.part"
         return 1
