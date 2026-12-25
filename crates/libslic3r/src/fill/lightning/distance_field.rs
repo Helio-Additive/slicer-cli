@@ -391,8 +391,9 @@ impl DistanceField {
         let l2 = v.0 * v.0 + v.1 * v.1;
         // DistanceField.cpp:102 — Vec2d extent = Vec2d(-v.y(), v.x()) * m_supporting_radius / sqrt(l2);
         let extent = {
-            let s = self.m_supporting_radius as f64 / l2.sqrt();
-            (-v.1 * s, v.0 * s)
+            // Eigen multiplies each coordinate by the radius first and divides the product.
+            let (radius, length) = (self.m_supporting_radius as f64, l2.sqrt());
+            (-v.1 * radius / length, v.0 * radius / length)
         };
 
         // DistanceField.cpp:104

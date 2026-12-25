@@ -49,23 +49,33 @@ pub struct ObjectOfLayers {
     pub trafo_x_axis: (f64, f64),
     /// `print()->default_region_config()`: `bottom_shell_layers` and `top_shell_layers`.
     ///
-    /// FIDELITY-NOTE: an object of the shared crate does not know the configuration of its print's default region. These
+    /// FIDELITY-NOTE: an object of one merged part does not know the configuration of its print's default region. These
     /// are the values of its own first region: others only when the object has settings of its own for the two.
     default_shell_layers: (i32, i32),
+    /// Of each layer, whether `regions()[region_id]->fill_surfaces` has a `stTop` one.
+    regions_with_top: Vec<Vec<bool>>,
 }
 
 impl ObjectOfLayers {
     pub fn new(object: &PrintObject) -> Self {
         let mut bounding_box = BoundingBox::empty();
         let mut height = 0;
-        if let Some(mesh) = object.mesh() {
+        let mut of_size = |[x, y, z]: [i64; 3]| {
+            height = z;
+            bounding_box.merge_point(Point::new(-x / 2, -y / 2));
+            bounding_box.merge_point(Point::new(x / 2, y / 2));
+        };
+        if let Some(size) = object.object_size {
+            of_size(size);
+        } else if let Some(mesh) = object.mesh() {
             // PrintObject.cpp:94-104 `m_size = (bbox.size() * (1. / SCALING_FACTOR)).cast<coord_t>();`, Print.hpp:403
             let bbox = mesh.compute_bounding_box();
             let scaled = |max: f64, min: f64| ((max - min) * (1. / SCALING_FACTOR)) as i64;
-            let (x, y) = (scaled(bbox.max.x as f64, bbox.min.x as f64), scaled(bbox.max.y as f64, bbox.min.y as f64));
-            height = scaled(bbox.max.z as f64, bbox.min.z as f64);
-            bounding_box.merge_point(Point::new(-x / 2, -y / 2));
-            bounding_box.merge_point(Point::new(x / 2, y / 2));
+            of_size([
+                scaled(bbox.max.x as f64, bbox.min.x as f64),
+                scaled(bbox.max.y as f64, bbox.min.y as f64),
+                scaled(bbox.max.z as f64, bbox.min.z as f64),
+            ]);
         }
         let default_region = object.all_regions().first().map(|region| region.config().engine_options.get());
         Self {
@@ -74,7 +84,14 @@ impl ObjectOfLayers {
             height,
             bounding_box,
             trafo_x_axis: object.occlusion_volumes.as_ref().map_or((0., 1.), |(_, trafo)| (trafo[3], trafo[0])),
-            default_shell_layers: default_region.map_or((0, 0), |config| (config.int("bottom_shell_layers"), config.int("top_shell_layers"))),
+            regions_with_top: object
+                .layers
+                .iter()
+                .map(|layer| layer.regions().iter().map(|layerm| layerm.fill_surfaces.surfaces.iter().any(|s| s.surface_type == SurfaceType::Top)).collect())
+                .collect(),
+            default_shell_layers: object.default_shell_layers.unwrap_or_else(|| {
+                default_region.map_or((0, 0), |config| (config.int("bottom_shell_layers"), config.int("top_shell_layers")))
+            }),
         }
     }
 
@@ -1160,8 +1177,8 @@ fn group_fills(layer: &Layer, object: &ObjectOfLayers, lock_param: &mut LockRegi
     Ok(surface_fills)
 }
 
-/// The filler of a surface fill as `Layer::make_fills` (Fill.cpp:1199-1239) and
-/// `Layer::generate_sparse_infill_polylines_for_anchoring` (Fill.cpp:1391-1422) make it.
+/// The filler of a surface fill as `Layer::make_fills` (Fill.cpp:1199-1249) and
+/// `Layer::generate_sparse_infill_polylines_for_anchoring` (Fill.cpp:1401-1432) make it.
 fn new_filler<'a>(
     layer: &'a Layer,
     object: &ObjectOfLayers,
@@ -1229,7 +1246,7 @@ pub fn symmetric_y(expolygon: &mut ExPolygon, x_axis: i64) {
     }
 }
 
-/// Fill.cpp:1176-1327 `void Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive::Octree*
+/// Fill.cpp:1176-1337 `void Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive::Octree*
 /// support_fill_octree, FillLightning::Generator* lightning_generator)`: `fills.entities` of every region of the layer.
 pub fn make_fills(layer: &Layer, object: &ObjectOfLayers, octrees: (Option<&Octree>, Option<&Octree>), lightning_generator: Option<&Generator>) -> Result<Vec<Vec<ExtrusionEntityType>>> {
     use InfillPattern::*;
@@ -1252,6 +1269,10 @@ pub fn make_fills(layer: &Layer, object: &ObjectOfLayers, octrees: (Option<&Octr
         params.using_internal_flow = !surface_fill.surface.is_solid() && !surface_fill.params.bridge;
         params.no_extrusion_overlap = surface_fill.params.overlap as f32;
         params.config = Some(region_config);
+        // Fill.cpp:1206-1215. Whether the layer above (same region) carries top surfaces, so that
+        // internal solid infill of this layer sits directly below a top surface.
+        f.solid_under_top = crate::pin_e8f1aa0!("FILL")
+            && object.regions_with_top.get(layer.id() + 1).is_some_and(|above| above[surface_fill.region_id]);
         params.pattern = surface_fill.params.pattern;
 
         if surface_fill.params.pattern == LockedZag {
@@ -1315,7 +1336,7 @@ pub fn make_fills(layer: &Layer, object: &ObjectOfLayers, octrees: (Option<&Octr
     Ok(fills)
 }
 
-/// Fill.cpp:1328-1450 `Polylines Layer::generate_sparse_infill_polylines_for_anchoring(FillAdaptive::Octree*
+/// Fill.cpp:1338-1460 `Polylines Layer::generate_sparse_infill_polylines_for_anchoring(FillAdaptive::Octree*
 /// adaptive_fill_octree, FillAdaptive::Octree* support_fill_octree, FillLightning::Generator* lightning_generator) const`.
 ///
 /// This produces the geometric polylines of internal sparse infill for the current layer (using the same infill pattern,
@@ -1360,7 +1381,7 @@ pub fn generate_sparse_infill_polylines_for_anchoring(
     Ok(sparse_infill_polylines)
 }
 
-/// Fill.cpp:1460-1524 `struct IroningParams`
+/// Fill.cpp:1470-1534 `struct IroningParams`
 #[derive(Clone, Copy)]
 struct IroningParams {
     pattern: InfillPattern,
@@ -1382,7 +1403,7 @@ impl IroningParams {
     }
 }
 
-/// Fill.cpp:1452-1677 `void Layer::make_ironing()`. Create ironing extrusions over top surfaces: what each region of the
+/// Fill.cpp:1462-1687 `void Layer::make_ironing()`. Create ironing extrusions over top surfaces: what each region of the
 /// layer gets at the end of its `fills.entities`.
 fn make_ironing(layer: &Layer, object: &ObjectOfLayers) -> Result<Vec<Vec<ExtrusionEntityType>>> {
     // LayerRegion::slices contains surfaces marked with SurfaceType.

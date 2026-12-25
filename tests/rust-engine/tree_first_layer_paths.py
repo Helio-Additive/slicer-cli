@@ -30,10 +30,13 @@ import sys
 import tempfile
 from zipfile import ZipFile
 
+from pin_vectors import pin_vectors
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tree_support_paths as tee  # noqa: E402
 
-VECTORS = Path(__file__).with_name("data") / "tree_first_layer_paths.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, tree_first_layer_paths_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "tree_first_layer_paths.json")
 CASES = {
     "tree-slim": {"support_style": "tree_slim"},
     "tree-strong": {"support_style": "tree_strong"},

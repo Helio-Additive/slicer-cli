@@ -1588,10 +1588,10 @@ pub fn safe_offset_inc(
     cu::union_ex_expolygons(&ret)
 }
 
-/// FillBase.cpp:39-77 `Fill* Fill::new_from_type(const InfillPattern type)` of Snapmaker Orca for the support code, which
+/// FillBase.cpp:41-79 `Fill* Fill::new_from_type(const InfillPattern type)` of Snapmaker Orca for the support code, which
 /// takes its fillers through `SupportFillFactory` (the FIDELITY-NOTE at `libslic3r::support::support_common::SupportFill`).
 /// The fillers are Snapmaker Orca's own (`crate::fill_base::Fill`); FillHoneycomb, for one, joins its lines with
-/// `chain_or_connect_infill()` (FillHoneycomb.cpp:80, FillBase.cpp:1812-1822), which connects a single line as well.
+/// `chain_or_connect_infill()` (FillHoneycomb.cpp:85, FillBase.cpp:2097-2107), which connects a single line as well.
 pub struct FillFactory;
 
 impl SupportFillFactory for FillFactory {
@@ -1601,7 +1601,7 @@ impl SupportFillFactory for FillFactory {
 }
 
 /// The pattern of Snapmaker Orca's `enum InfillPattern` (PrintConfig.hpp:67-78) of the same name. The two the support code
-/// cannot ask for in Snapmaker Orca, having no such pattern, are the `default:` of FillBase.cpp:75.
+/// cannot ask for in Snapmaker Orca, having no such pattern, are the `default:` of FillBase.cpp:77.
 fn fill_infill_pattern(pattern: InfillPattern) -> crate::infill_pattern::InfillPattern {
     use crate::infill_pattern::InfillPattern as S;
     match pattern {
@@ -1630,8 +1630,8 @@ fn fill_infill_pattern(pattern: InfillPattern) -> crate::infill_pattern::InfillP
         InfillPattern::ZigZag => S::ZigZag,
         InfillPattern::CrossZag => S::CrossZag,
         InfillPattern::LockedZag => S::LockedZag,
-        // FillBase.cpp:75  default: throw Slic3r::InvalidArgument("unknown type");
-        InfillPattern::FloatingConcentric | InfillPattern::Lattice2D => panic!("Fill::new_from_type({pattern:?}): unknown type (FillBase.cpp:75)"),
+        // FillBase.cpp:77  default: throw Slic3r::InvalidArgument("unknown type");
+        InfillPattern::FloatingConcentric | InfillPattern::Lattice2D => panic!("Fill::new_from_type({pattern:?}): unknown type (FillBase.cpp:77)"),
     }
 }
 

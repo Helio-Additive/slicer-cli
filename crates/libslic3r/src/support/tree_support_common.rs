@@ -475,8 +475,9 @@ impl TreeSupportMeshGroupSettings {
         // Multi-diameter: the gap follows the nozzle printing the overhang, as in TreeSupport::init_top_z_by_nozzle().
         // One gap serves the whole object here, so take the largest region gap. It also applies to the fine
         // regions of the object, so it is capped at 0.2 mm instead of the classic tree's 0.4 mm for 0.8 nozzles.
-        // A zero gap is the soluble interface contract and is never replaced.
-        if slicing_params.gap_support_object > EPSILON && print.uses_multiple_nozzle_diameters() {
+        // A zero gap is the soluble interface contract and is never replaced, and neither is a gap the user set
+        // (TreeSupportCommon.hpp 78-80 of 7aff212: `&& ! print_object.support_top_z_fixed()`).
+        if slicing_params.gap_support_object > EPSILON && print.uses_multiple_nozzle_diameters() && !print_object.support_top_z_fixed() {
             const MAX_ORGANIC_TOP_GAP: f64 = 0.2;
             let mut top_gap: f64 = 0.;
             for region_id in 0..print_object.num_printing_regions() {
@@ -889,7 +890,8 @@ impl TreeSupportSettings {
             // TreeSupportCommon.hpp:313-315
             // Fill in raft_layers with the heights of the layers below the first object layer.
             // First layer
-            let mut z = slicing_params.first_print_layer_height;
+            // TreeSupportCommon.hpp 363 (7aff212): `double z = slicing_params.raft_first_layer_height;`
+            let mut z = slicing_params.first_raft_layer_height();
             // TreeSupportCommon.hpp:316  this->raft_layers.emplace_back(z);
             this.raft_layers.push(z);
             // TreeSupportCommon.hpp:317-318  Raft base layers

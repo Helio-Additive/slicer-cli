@@ -26,7 +26,7 @@ use std::ops::Deref;
 
 /// 65-71 the body of `PlaceholderParser::PlaceholderParser(const DynamicConfig *external_config)`
 pub fn placeholder_parser(this: &mut PlaceholderParser<'_>) {
-    this.set("version", crate::libslic3r_version::SNAPMAKER_VERSION.to_string());
+    this.set("version", crate::libslic3r_version::snapmaker_version().to_string());
     this.apply_env_variables();
     this.update_timestamp();
     update_user_name(this.config_writable());

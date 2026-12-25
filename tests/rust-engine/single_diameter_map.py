@@ -20,9 +20,12 @@ import subprocess
 import shutil
 import tempfile
 
+from pin_vectors import pin_vectors
+
 ROOT = Path(__file__).resolve().parents[2]
 SETTINGS = Path(__file__).with_name("data") / "single_diameter_map_settings.json"
-VECTORS = Path(__file__).with_name("data") / "single_diameter_map.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, single_diameter_map_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "single_diameter_map.json")
 TEE = Path(__file__).with_name("data") / "single_diameter_map_tee.stl"
 KEYS = ("; filament_diameter_map =", "; filament_self_index =", "; multi_nozzle_diameter_mode =", "; retraction_length =")
 CASES = {

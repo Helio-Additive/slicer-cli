@@ -8,17 +8,14 @@
 //! header of gen.cpp describes the lines. Every operation is repeated here on the Rust port, and
 //! what it returns has to be the same: floats bit for bit, integers equal.
 
+mod pin_vectors;
+
 use libslic3r::gcode::tool_order_utils::*;
 use libslic3r::multi_nozzle_utils::{CreateFromNozzleMap, LayeredNozzleGroupResult, NozzleInfo, NozzleStatusRecorder};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Read;
 
 fn read_vectors() -> String {
-    let path = format!("{}/tests/data/tool_order_utils/vectors.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors("tool_order_utils/vectors.txt.gz")
 }
 
 fn ff(v: f32) -> String {

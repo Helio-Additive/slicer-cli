@@ -142,7 +142,7 @@ fn validated(input: &[&str], is_bbl_printer: bool) -> Vec<String> {
 }
 
 /// The lines without the order of the objects that are too tall, which the C++ takes from the addresses of their instances
-/// (a map by pointer, Print.cpp:1364), and with the heights as numbers of the same text.
+/// (a map by pointer, Print.cpp:1373), and with the heights as numbers of the same text.
 fn without_address_order<T: AsRef<str>>(lines: &[T]) -> Vec<String> {
     let mut out = Vec::new();
     let mut tall = Vec::new();

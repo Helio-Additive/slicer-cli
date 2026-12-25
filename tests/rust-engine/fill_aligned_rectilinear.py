@@ -21,6 +21,8 @@ import sys
 import tempfile
 import zipfile
 
+from pin_vectors import pin_value
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEE = os.path.join(ROOT, "tests/rust-engine/data/single_diameter_map_tee.stl")
 PROJECT = os.path.join(ROOT, "tests/fixtures/calib_base.3mf")
@@ -30,11 +32,14 @@ BASE = {
 }
 CASES = {
     "top": ({"top_surface_pattern": "alignedrectilinear"},
-            ("2c65377334b76d5d8035b9ab2e385d0fcbcbe27805e34cfaa8627754938650b7", 6639)),
+            pin_value(("0e2fb9ec44fb3dc892f8c6a02a4a34cf2bc8d2390d2995e986f9d22d15617718", 6643),
+                      ("bd72466e55b514c2182f29b23a546479cfe36254b25b3653b173d092763438a3", 6639))),
     "internal-solid": ({"internal_solid_infill_pattern": "alignedrectilinear"},
-                       ("c68d0dcb74941156d968bd91ef8a88122eef091e5fbca067e6a4ecd9144e7f87", 6650)),
+                       pin_value(("bf65e038a70e70b32810db498240d9e1dadfd6a0bf43177d516daf1b0d38eafe", 6654),
+                                 ("410a2f23d663d622579b2ce7b2746b31788cffff87b83a0424a9f7cf6f58242a", 6650))),
     "sparse": ({"sparse_infill_pattern": "alignedrectilinear"},
-               ("b5f943df8229e42779a9cb1f05e1cbebdb7cfde3672069f5342c0a16c9fa7459", 6613)),
+               pin_value(("cafa39c5b08f2a1ed78109bf3ad0d578597d36f94635fb73d740f158a15dd071", 6617),
+                         ("496bbfd3ef737005f13d304287c4f78927c00d544b82a1cbc110824fa5b717cc", 6613))),
 }
 
 

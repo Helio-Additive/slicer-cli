@@ -514,7 +514,16 @@ static void case_free()
     for (int it = 0; it < 200; ++it) {
         std::string d = DIAMS[ri(0, 2)];
         int vt = ri(0, 5), r = ri(0, 1), lf = ri(-2, 8), cap = ri(-2, 5);
+#ifdef PIN_56A57D0
         tok("fnv"); ts(d); ti(vt); ti(r); ti(lf); ti(cap); arrow(); tu(fnv_hash_nozzle(d, vt, r, lf, cap)); endl_();
+#else
+        bool prefer = rb(50), master = rb(50);
+        std::vector<double> times(ri(0, 3));
+        for (double &t : times) t = rb(30) ? 0. : rd(0, 900);
+        tok("fnv"); ts(d); ti(vt); ti(r); ti(lf); ti(cap); ti(prefer); ti(master); ti((long long) times.size());
+        for (double t : times) td(t);
+        arrow(); tu(fnv_hash_nozzle(d, vt, r, lf, cap, prefer, master, times)); endl_();
+#endif
     }
     for (int it = 0; it < 200; ++it) {
         double f = rb(30) ? double(ri(0, 5000)) : rd(0, 9000), t = rd(0, 900);
@@ -580,11 +589,21 @@ static void case_ctx(int iters, int max_fil, int max_noz, int max_layers, bool h
         // With one filament per layer get_extruders_order returns before reading it.
         const bool reorder_ok = single;
 
+#ifdef PIN_56A57D0
         // estimate_dedup_enum_count
         {
             int k = ri(0, 5), n = ri(0, 8);
             tok("ded"); ti(k); ti(n); arrow(); ti(estimate_dedup_enum_count(k, n, ctx)); endl_();
         }
+#else
+        // build_nozzle_dedup_hashes
+        {
+            auto hashes = build_nozzle_dedup_hashes(ctx);
+            tok("dnh"); arrow(); ti((long long) hashes.size());
+            for (uint64_t h : hashes) tu(h);
+            endl_();
+        }
+#endif
         // calc_one_change_budget
         {
             FilamentGroup fg(ctx);
@@ -655,8 +674,43 @@ static void case_ctx(int iters, int max_fil, int max_noz, int max_layers, bool h
         }
         // The enumeration of calc_min_flush_group, not its KMediods (whose 3 s limit is not reached the
         // same way by both builds): the grouping functions below run only when it enumerates.
+#ifdef PIN_56A57D0
         const bool enum_ok = reorder_ok && (full_ids.empty() ||
             estimate_dedup_enum_count((int) actx.nozzle_info.nozzle_list.size(), (int) used.size(), actx) < ENUM_THRESHOLD);
+#else
+        // build_enum_candidates, count_enum_assignments and collect_dedup_enum_groups, which decide it
+        bool enumerates = false;
+        if (!full_ids.empty()) {
+            FilamentGroup fg(actx);
+            std::unordered_map<int, std::vector<int>> lim;
+            extract_unprintable_limit_indices(actx.model_info.unprintable_filaments, used, lim);
+            auto ul = fg.rebuild_nozzle_unprintables(used, lim, actx.group_info.filament_volume_map);
+            auto candidates = build_enum_candidates((int) actx.nozzle_info.nozzle_list.size(), used, ul);
+            auto assignment_num = count_enum_assignments(candidates);
+            tok("bec"); arrow(); ti((long long) candidates.size());
+            for (auto &c : candidates) tlist(c);
+            ti(assignment_num ? *assignment_num : -1);
+            endl_();
+            if (assignment_num) {
+                auto hashes = build_nozzle_dedup_hashes(actx);
+                for (long long max_group_num : {(long long) ENUM_THRESHOLD, (long long) ri(1, 30)}) {
+                    auto groups = collect_dedup_enum_groups(candidates, hashes, *assignment_num, max_group_num);
+                    if (max_group_num == ENUM_THRESHOLD) enumerates = groups.has_value();
+                    // The number of groups, the first eight and an FNV-1a of all their labels
+                    tok("cde"); ti(max_group_num); arrow(); ti(groups ? (long long) groups->size() : -1);
+                    if (groups) {
+                        uint64_t h = 14695981039346656037ull;
+                        for (auto &gr : *groups)
+                            for (int label : gr) { h ^= (uint64_t) label; h *= 1099511628211ull; }
+                        for (size_t i = 0; i < std::min<size_t>(8, groups->size()); ++i) tlist((*groups)[i]);
+                        tu(h);
+                    }
+                    endl_();
+                }
+            }
+        }
+        const bool enum_ok = reorder_ok && (full_ids.empty() || enumerates);
+#endif
         // calc_filament_group (the enum path) and calc_min_flush_group
         if (enum_ok) {
             FilamentGroup fg(ctx);

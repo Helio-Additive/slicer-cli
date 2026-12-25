@@ -107,7 +107,9 @@ def slice_job(binary, base, directory, mode, plate_slot, profile_slot, mask, sco
             settings.update(filament_is_mixed=["1", "0"], filament_mixed_components=["2", ""],
                             filament_mixed_ratios=["100", ""])
     profile.write_text(json.dumps(settings))
-    run = subprocess.run([binary, "--config", profile, "-o", out, model], cwd=directory,
+    # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+    # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+    run = subprocess.run([binary, "--project-settings-as-saved", "--config", profile, "-o", out, model], cwd=directory,
                          capture_output=True, text=True)
     if run.returncode:
         errors = [line for line in run.stderr.splitlines() if line.startswith("Error:")]

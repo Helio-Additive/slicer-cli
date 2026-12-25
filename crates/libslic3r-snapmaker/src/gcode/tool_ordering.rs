@@ -6,6 +6,7 @@ use crate::g_code::entity_role;
 use crate::libslic3r::std_sort;
 use crate::mixed_filament::{normalize_manual_pattern, MixedFilamentManager};
 use crate::print::{object_config, region_config, EntityPlace, Print, TL_SMOOTH};
+use crate::print_object_slice::local_z_plan::LocalZPlan;
 use libslic3r::clipper_utils::{offset_ex_expolygon_clib, OffsetJoinType};
 use libslic3r::custom_g_code::{custom_tool_changes, Item, Mode, Type};
 use libslic3r::extrusion_entity::{is_infill, is_solid_infill, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionRole};
@@ -14,6 +15,7 @@ use libslic3r::layer::Layer;
 use libslic3r::libslic3r::{scaling_factor, sort_remove_duplicates};
 use libslic3r::parameter_utils::get_other_layers_print_sequence;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
+use libslic3r::print_object::PrintObject;
 use libslic3r::print_region::PrintRegion;
 use libslic3r::libslic3r::EPSILON;
 use std::collections::{BTreeMap, HashMap};
@@ -319,7 +321,7 @@ impl LayerTools {
         self.region_infill_filament(region, "solid_infill_filament")
     }
 
-    /// ToolOrdering.cpp:102-107 `infill_filament_id_1based` and GCode.cpp:5547-5559 `configured_extruder_id`
+    /// ToolOrdering.cpp:102-107 `infill_filament_id_1based` and GCode.cpp:5565-5577 `configured_extruder_id`
     pub fn infill_filament(&self, extrusions: &ExtrusionEntityCollection, region: &PrintRegion) -> u32 {
         let role = front_role(extrusions);
         if internal_solid_infill_uses_sparse_filament(region, role) {
@@ -636,6 +638,11 @@ fn get_extruders_order(wipe_volumes: &[Vec<f32>], mut all_extruders: Vec<u32>, s
         None => all_extruders[0],
     };
 
+    // FIDELITY-NOTE: the start can be a mixed filament, the one the layer below was left with (raft layers have the filament of
+    // the object's walls). The C++ checks the layer's own filaments only and reads past the end of the volumes for it. What
+    // it finds there is small or the same for all, so that no filament is preferred.
+    let wipe_volume = |from: u32, to: u32| wipe_volumes.get(from as usize).and_then(|volumes| volumes.get(to as usize)).copied().unwrap_or(0.);
+
     let count = all_extruders.len();
     let iterations = 1_usize << count;
     let final_state = iterations - 1;
@@ -645,7 +652,7 @@ fn get_extruders_order(wipe_volumes: &[Vec<f32>], mut all_extruders: Vec<u32>, s
     for state in (1..iterations).step_by(2) {
         for target in (0..count).filter(|target| state >> target & 1 == 1) {
             for mid_point in (0..count).filter(|mid_point| state >> mid_point & 1 == 1) {
-                let tmp = cache[state - (1 << target)][mid_point] + wipe_volumes[all_extruders[mid_point] as usize][all_extruders[target] as usize];
+                let tmp = cache[state - (1 << target)][mid_point] + wipe_volume(all_extruders[mid_point], all_extruders[target]);
                 if cache[state][target] > tmp {
                     cache[state][target] = tmp;
                     prev[state][target] = mid_point as i32;
@@ -766,6 +773,8 @@ impl ToolOrdering {
         this.initialize_layers(zs);
         let max_layer_height = calc_max_layer_height(print.config(), object_config(object).float("layer_height"));
 
+        this.collect_local_z_layers(object);
+
         // Collect extruders reuqired to print the layers.
         this.collect_extruders(print, object_idx, &[]);
 
@@ -835,6 +844,11 @@ impl ToolOrdering {
             }
         }
 
+        // Mark every object's Local-Z layers before considering any purge overrides.
+        for object in print.objects() {
+            this.collect_local_z_layers(object);
+        }
+
         // Collect extruders reuqired to print the layers.
         for object_idx in 0..print.objects().len() {
             this.collect_extruders(print, object_idx, &per_layer_extruder_switches);
@@ -876,6 +890,20 @@ impl ToolOrdering {
     pub fn clear(&mut self) {
         self.m_layer_tools.clear();
         self.m_tool_order_cache.clear();
+    }
+
+    /// Not in the C++: a print whose support has filament `0 - 1` is refused before anything is made for each filament up to
+    /// that number, 4,294,967,295. A layer keeps the order of its filaments when one of its mixed filaments has a pattern for
+    /// each wall. The support that takes any filament (0) is only taken out at the start of the list, so it stays where the
+    /// support comes after the walls (ToolOrdering.cpp `reorder_extruders`). The C++ writes 4 GB past the table
+    /// `is_extruder_used` (GCode.cpp) then, or crashes before, where it reads the purge volumes for the number.
+    pub fn refuse_support_without_filament(&self) -> Result<(), String> {
+        if self.all_extruders().contains(&u32::MAX) {
+            return Err("A layer has a mixed filament with a pattern for each wall and a support that prints with any filament, and no filament \
+                        is left for the support. Set support_filament and support_interface_filament to the number of a filament."
+                .to_string());
+        }
+        Ok(())
     }
 
     /// Get the first extruder printing, including the extruder priming areas, returns -1 if there is no layer printed.
@@ -948,6 +976,15 @@ impl ToolOrdering {
             // Assign an average print_z to the set of layers with nearly equal print_z.
             self.m_layer_tools.push(LayerTools::new(0.5 * (zs[i] + zs[j - 1])));
             i = j;
+        }
+    }
+
+    /// ToolOrdering.cpp:695-714
+    fn collect_local_z_layers(&mut self, object: &PrintObject) {
+        for layer in &object.layers {
+            if !LocalZPlan::passes(object, layer).is_empty() {
+                self.tools_for_layer_mut(layer.print_z).has_local_z_subdivision = true;
+            }
         }
     }
 
@@ -1629,4 +1666,18 @@ fn generate_first_layer_tool_order(print: &Print<'_>, objects: &[usize], target_
     apply_first_layer_order(print.full_print_config(), &mut tool_order);
 
     tool_order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ToolOrdering;
+
+    /// Without the refusal the start G-code's lists had a value for each of 4,294,967,296 filaments, more than 32 GB.
+    #[test]
+    fn a_support_without_filament_is_refused() {
+        let mut ordering = ToolOrdering { m_all_printing_extruders: vec![0, 1], ..ToolOrdering::default() };
+        assert_eq!(ordering.refuse_support_without_filament(), Ok(()));
+        ordering.m_all_printing_extruders.push(0_u32.wrapping_sub(1));
+        assert!(ordering.refuse_support_without_filament().unwrap_err().contains("Set support_filament"));
+    }
 }

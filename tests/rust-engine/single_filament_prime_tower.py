@@ -21,9 +21,12 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+from pin_vectors import pin_vectors
+
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "tests/fixtures/calib_base.3mf"
-VECTORS = Path(__file__).with_name("data") / "single_filament_prime_tower.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, single_filament_prime_tower_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "single_filament_prime_tower.json")
 KEYS = ["enable_prime_tower", "independent_support_layer_height", "filament_nozzle_map"]
 CASES = {
     "one-filament": {},
@@ -45,7 +48,10 @@ def slice_case(binary, directory, changes):
                 settings.update(changes)
                 data = json.dumps(settings, indent=4).encode()
             dst.writestr(entry, data)
-    run = subprocess.run([binary, "-o", output, model], cwd=directory, capture_output=True, text=True)
+    # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+    # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+    run = subprocess.run([binary, "--project-settings-as-saved", "-o", output, model], cwd=directory,
+                         capture_output=True, text=True)
     text = output.read_text() if run.returncode == 0 and output.exists() else ""
     config = {key: m.group(1) for key in KEYS for m in [re.search(rf"^; {key} = (.*)$", text, re.M)] if m}
     # The start G-code's bed-mesh area (first_layer_print_min/size: the objects and the first layer's

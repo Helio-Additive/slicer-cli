@@ -204,9 +204,10 @@ void Drawer::draw_plate(const PlateRequest& request, PlatePictures& out)
     d.p_opengl_mgr->bind_vao();
     d.p_opengl_mgr->bind_shader(d.shader);
     if (request.main) {
-        // BambuStudio.cpp 8351-8358.
+        // BambuStudio.cpp 8351-8358; MSAA off under the CLI (8866-8867 at 7aff212).
         unsigned int thumbnail_width = 512, thumbnail_height = 512;
-        const ThumbnailsParams thumbnail_params = {{}, false, true, true, true, i};
+        ThumbnailsParams thumbnail_params = {{}, false, true, true, true, i};
+        thumbnail_params.disable_msaa = true;
 
         BOOST_LOG_TRIVIAL(info) << boost::format("plate %1%'s thumbnail, need to regenerate")%(i+1);
         Slic3r::GUI::render_thumbnail_framebuffer(d.p_opengl_mgr, out.main,
@@ -215,9 +216,10 @@ void Drawer::draw_plate(const PlateRequest& request, PlatePictures& out)
             Slic3r::GUI::Camera::ViewAngleType::Iso_3);
     }
     if (request.no_light) {
-        // BambuStudio.cpp 8385-8394.
+        // BambuStudio.cpp 8385-8394; MSAA off under the CLI (8901-8902 at 7aff212).
         unsigned int thumbnail_width = 512, thumbnail_height = 512;
-        const ThumbnailsParams thumbnail_params = { {}, false, true, false, true, i };
+        ThumbnailsParams thumbnail_params = { {}, false, true, false, true, i };
+        thumbnail_params.disable_msaa = true;
 
         BOOST_LOG_TRIVIAL(info) << boost::format("plate %1%'s no_light_thumbnail_file missed, need to regenerate")%(i+1);
         Slic3r::GUI::render_thumbnail_framebuffer(d.p_opengl_mgr, out.no_light,
@@ -227,9 +229,11 @@ void Drawer::draw_plate(const PlateRequest& request, PlatePictures& out)
             false, true);
     }
     if (request.top_pick) {
-        // BambuStudio.cpp 8442-8467 (the skip_useless_pick test at 8446 is the caller's).
+        // BambuStudio.cpp 8442-8467 (the skip_useless_pick test at 8446 is the caller's);
+        // MSAA off under the CLI (8959-8960 at 7aff212).
         unsigned int thumbnail_width = 512, thumbnail_height = 512;
-        const ThumbnailsParams thumbnail_params = { {}, false, true, false, true, i };
+        ThumbnailsParams thumbnail_params = { {}, false, true, false, true, i };
+        thumbnail_params.disable_msaa = true;
         const auto fb_type = Slic3r::GUI::OpenGLManager::get_framebuffers_type();
         BOOST_LOG_TRIVIAL(info) << boost::format("framebuffer_type: %1%") % Slic3r::GUI::OpenGLManager::framebuffer_type_to_string(fb_type).c_str();
         Slic3r::GUI::render_thumbnail_framebuffer(d.p_opengl_mgr, out.top,
@@ -256,12 +260,15 @@ ThumbnailsGeneratorCallback Drawer::gcode_thumbnails()
         ThumbnailsList thumbnails;
         d->p_opengl_mgr->bind_vao();
         d->p_opengl_mgr->bind_shader(d->shader);
+        // MSAA off under the CLI (BambuStudio.cpp 8202-8203 at 7aff212).
+        ThumbnailsParams cli_params = params;
+        cli_params.disable_msaa = true;
         for (const Vec2d& size : params.sizes) {
             thumbnails.push_back(ThumbnailData());
             Point isize(size); // round to ints
             ThumbnailData& thumbnail_data = thumbnails.back();
             Slic3r::GUI::render_thumbnail_framebuffer(d->p_opengl_mgr, thumbnail_data,
-                isize.x(), isize.y(), params,
+                isize.x(), isize.y(), cli_params,
                 d->plate_build_volumes, d->model->objects, d->glvolume_collection, d->colors_out, d->shader, Slic3r::GUI::Camera::EType::Ortho);
             if (!thumbnails.back().is_valid())
                 thumbnails.pop_back();

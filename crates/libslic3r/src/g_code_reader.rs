@@ -376,7 +376,8 @@ impl GCodeLine {
         } else {
             0.0
         };
-        (x * x + y * y).sqrt()
+        // GCodeReader.hpp:46: sqrt(x*x + y*y), which clang contracts into one float multiply-add.
+        x.mul_add(x, y * y).sqrt()
     }
 
     /// GCodeReader.hpp:48: bool cmd_is(const char *cmd_test) const { return cmd_is(m_raw, cmd_test); }

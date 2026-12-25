@@ -15,6 +15,17 @@
 #     stays on; one colour in every slot turns it off, as the official does;
 #   - a maker's "prime tower off" does not carry to a printer with another
 #     number of extruders;
+#   - a prime tower the --import-positions file turns on prints on the plate,
+#     and --slice 1 with it slices plate 1 alone;
+#   - --old-to-new-filament-map remaps the filaments to the colours given;
+#   - a per-variant list that the print only narrowed to the plate's own
+#     variants is not reported as replaced by the presets;
+#   - another app's project is sliced by the BambuStudio engine for the
+#     printer the run names, with its objects' filaments, and the run names
+#     what of the project it does not keep; one with mixed filaments, given
+#     alone, keeps its filaments' colours and materials and its mixes;
+#   - an OrcaSlicer project on the Snapmaker Orca engine and a Snapmaker Orca
+#     project on the OrcaSlicer engine are sliced for the printer the run names;
 #   - no run slices on engine defaults (no preset_resolution_failed event, a
 #     printer name in the G-code).
 # Usage: tests/test-printer-change.sh /path/to/slicer_cli[.exe] [/path/to/slicer_cli-orcaslicer[.exe] [/path/to/slicer_cli-snapmaker[.exe]]]
@@ -82,6 +93,49 @@ if not eval(expr):
     sys.exit(1)
 PYEOF
 check() { python3 check.py "$1" "$2" || { show "$1"; fail "$3"; }; }
+# The flush volumes the official command line works out for the same
+# filaments and colours (calculate_filament_flush_matrix, from
+# --filament-colour), to compare a run's own with: NAME RUN [COUNT]. COUNT
+# physical filaments of RUN's G-code are given again, on a cube.
+flush_reference() {
+    local name=$1 from=$2 count=${3:-0}
+    local args
+    args=$(python3 - "$from/out/plate_1.gcode" "$count" <<'PYEOF'
+import re, shlex, sys
+g = {}
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    m = re.match(r"; ([a-z0-9_]+) = (.*)", line)
+    if m: g[m.group(1)] = m.group(2).strip()
+names = [n.strip('"') for n in g["filament_settings_id"].split(";")]
+colours = g["filament_colour"].split(";")
+n = int(sys.argv[2]) or len(names)
+out = []
+for name in names[:n]: out += ["--filament-preset", name]
+out += ["--filament-colour", ";".join(colours[:n]), "--load-filament-ids", str(n)]
+print(" ".join(shlex.quote(a) for a in out))
+PYEOF
+)
+    eval "run $name \"\$B\" cube.stl --printer-preset \"\$A1M\" $args"
+}
+# flush_matrix RUN: the G-code's flush_volumes_matrix as a list of rows.
+cat > flush.py <<'PYEOF'
+import math, re, sys
+def matrix(run):
+    for line in open(run + "/out/plate_1.gcode", encoding="utf-8", errors="replace"):
+        m = re.match(r"; flush_volumes_matrix = (.*)", line)
+        if m:
+            v = [float(x) for x in m.group(1).split(",")]
+            n = int(math.isqrt(len(v)))
+            return [v[i * n:(i + 1) * n] for i in range(n)]
+    return []
+run, ref = sys.argv[1], sys.argv[2]
+a, b = matrix(run), matrix(ref)
+k = len(b)
+sub = [row[:k] for row in a[:k]]
+print("flush %s=%s %s=%s" % (run, a, ref, b))
+sys.exit(0 if k >= 2 and sub == b and any(x > 0 for row in b for x in row) else 1)
+PYEOF
+
 # Every slice that names a printer: sliced with presets, not on engine defaults.
 with_presets='rc == 0 and "event:preset_resolution_failed" not in tags and g.get("printer_settings_id", "") not in ("", "\"\"")'
 
@@ -215,6 +269,63 @@ check toweroff '"enable_prime_tower" in ev["MakerSettingsKept"][0]["not_kept"] a
 check toweroff "$tower_inside" "the prime tower was left outside the P1S bed after the printer change"
 pass "the prime tower follows the new printer across a change of extruder count"
 
+# --import-positions turns the prime tower on for the run, as the official
+# sets it in the print config every plate is sliced with: with --slice 0 the
+# plate is sliced in its own call after the positions are read, and the
+# tower stays on there.
+printf '%s' '{"type": "bbs_arrange_config", "plates": [{"plate_index": 0, "objects": [], "prime_tower": {"enabled": true}}]}' > tower-on.json
+mkdir -p tower-import
+set +e
+"$B" tower-off.3mf --import-positions tower-on.json --slice 0 --outputdir tower-import/out > tower-import/stdout 2> tower-import/stderr
+echo $? > tower-import/rc
+set -e
+check tower-import 'rc == 0 and g.get("enable_prime_tower") == "1" and "PositionsImported" in tags' \
+    "the prime tower the positions file turned on was off when the plate was sliced"
+# The tower's place the file gives is the project's: --export-settings
+# writes it.
+printf '%s' '{"type": "bbs_arrange_config", "plates": [{"plate_index": 0, "objects": [], "prime_tower": {"position_x": 123.5, "position_y": 98.25}}]}' > tower-place.json
+run tower-place "$B" tower-off.3mf --import-positions tower-place.json --export-settings tower-place-settings.json
+check tower-place 'rc == 0 and [float(json.load(open("tower-place-settings.json"))[k][0]) for k in ("wipe_tower_x", "wipe_tower_y")] == [123.5, 98.25]' \
+    "the prime tower's place from the positions file was not in the exported settings"
+pass "--import-positions turns the prime tower on for every plate it slices"
+
+# --import-positions with --slice 1 on a two-plate project slices plate 1
+# only, as the official slices only the plate it names.
+python3 - <<'PYEOF'
+import zipfile
+with zipfile.ZipFile("base.3mf") as zin, zipfile.ZipFile("two-plates.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/model_settings.config":
+            text = data.decode("utf-8")
+            assert text.count("</plate>") == 1
+            text = text.replace("</plate>", '</plate>\n  <plate>\n    <metadata key="plater_id" value="2"/>\n'
+                                '    <metadata key="plater_name" value=""/>\n    <metadata key="locked" value="false"/>\n  </plate>')
+            data = text.encode("utf-8")
+        zout.writestr(item, data)
+PYEOF
+printf '%s' '{"type": "bbs_arrange_config", "plate_count": 2, "plates": []}' > two-plates-positions.json
+run import-plate1 "$B" two-plates.3mf --import-positions two-plates-positions.json
+check import-plate1 'rc == 0 and "PositionsImported" in tags and [p.get("id") for p in r.get("sliced_plates", [])] == [1]' \
+    "--import-positions with --slice 1 did not slice plate 1 alone"
+pass "--import-positions keeps the plate --slice names"
+
+# --old-to-new-filament-map: the two filaments of the H2D project both go to
+# one new filament, given by its colour, its mixed flag and its preset file.
+run remap-set "$B" cube.stl --printer-preset "$H2D" --export-settings remap-all.json
+python3 - <<'PYEOF'
+import json
+d = json.load(open("remap-all.json", encoding="utf-8"))
+f = {k: (v[:1] if isinstance(v, list) else v) for k, v in d.items() if k.startswith("filament_") and k != "filament_settings_id"}
+f.update({"type": "filament", "from": "system", "name": "Remap Filament", "filament_id": "GFL99"})
+json.dump(f, open("remap-fil.json", "w"), indent=1)
+PYEOF
+run remap "$B" h2d-make/out/h2d.3mf --old-to-new-filament-map 1,1 --filament-colour "#FF0000" --filament-is-mixed=0 \
+    --load-filaments remap-fil.json
+check remap 'rc == 0 and "FilamentRemapRefused" not in tags and g.get("filament_colour") == "#FF0000"' \
+    "--old-to-new-filament-map with its new colour was refused or did not print one filament"
+pass "--old-to-new-filament-map takes the new colours the run gives"
+
 # --- 2b. the old printer's nozzles and plate maps stay with the old printer --
 # An H2C holds seven nozzles: one, and a rack of six. Its project sliced for
 # the two-nozzle H2D takes the H2D's nozzles, as the app does (a project's
@@ -230,6 +341,37 @@ check h2c-h2d 'rc == 0 and g.get("extruder_nozzle_count") == "1,1"' \
     "an H2C project kept its seven nozzles on the two-nozzle H2D"
 check h2c-h2d '"ProjectNozzlesFitToPrinter" in tags' "the change of nozzles was not reported"
 pass "an H2C project takes the H2D's nozzles"
+
+# A project the desktop saved keeps one value per nozzle variant (Standard and
+# High Flow on each extruder), where this engine's H2C preset may hold more
+# variants. The print keeps each extruder's own variant, so a list that only
+# lost the other variants printed the file's value and is not reported as
+# replaced. A value the presets did replace still is.
+python3 - <<'PYEOF'
+import json, zipfile
+with zipfile.ZipFile("h2c-make/out/h2c.3mf") as zin, zipfile.ZipFile("h2c-variants.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/slice_info.config":
+            continue
+        if item.filename == "Metadata/project_settings.config":
+            d = json.loads(data)
+            std = d["outer_wall_speed"][0]
+            d.update({"print_extruder_id": ["1", "1", "2", "2"],
+                      "print_extruder_variant": ["Direct Drive Standard", "Direct Drive High Flow"] * 2,
+                      "outer_wall_speed": [std, "321", std, "321"],
+                      "gap_infill_speed": ["77", "150", "77", "150"]})
+            data = json.dumps(d, indent=4).encode("utf-8")
+        zout.writestr(item, data)
+PYEOF
+run h2c-variants "$B" h2c-variants.3mf
+check h2c-variants 'rc == 0 and g.get("outer_wall_speed") == "200,200" and g.get("gap_infill_speed") != "77,77"' \
+    "the H2C project with per-variant values did not print each extruder's Standard value"
+check h2c-variants '"outer_wall_speed" not in r["settings_replaced_by_presets"]' \
+    "a per-variant list that only lost its other variants was reported as replaced by the presets"
+check h2c-variants '"gap_infill_speed" in r["settings_replaced_by_presets"]' \
+    "a per-variant value the presets replaced was not reported"
+pass "a per-variant list is compared with what printed after it is narrowed to the printed variants"
 
 # A plate saved in Manual with both filaments on extruder 2, sliced for a
 # printer with one extruder: every filament goes to extruder 1 and the plate's
@@ -280,18 +422,144 @@ if [ -n "$S" ]; then
 fi
 
 # The other way round: a Snapmaker Orca project for the U1, sent to the
-# BambuStudio engine for a Bambu Lab printer. The Bambu Studio loader reads the
-# settings of a Bambu Studio project only; of this one it takes the geometry,
-# and the app's geometry import drops the plates too. The run is refused with
-# the binary that reads the project, not sliced in one unnamed filament.
+# BambuStudio engine for a Bambu Lab printer. Bambu Studio reads the settings
+# of a Bambu Studio project only; of another app's project it takes the
+# geometry, the colours and each object's own settings and filament, and slices
+# with the presets selected, as this run does with the presets it names. What
+# the project's settings held is named (ProjectSettingsNotRead). The object
+# prints in filament 2, so the run has a second filament for it. With no
+# printer named the run is refused and names the binary that reads the
+# project.
 if [ -n "$S" ]; then
     run u1-make "$S" cube.stl --printer-preset "$U1" --filament-preset "Snapmaker PLA Basic @U1" \
-        --filament-preset "Snapmaker PLA Basic @U1" --export-3mf u1.3mf
+        --filament-preset "Snapmaker PLA Basic @U1" --load-filament-ids 2 --export-3mf u1.3mf
     [ "$(cat u1-make/rc)" = 0 ] || { show u1-make; fail "the U1 project was not made"; }
     run u1-on-bambu "$B" u1-make/out/u1.3mf --printer-preset "$A1M" --process-preset "0.20mm Standard @BBL A1M"
-    check u1-on-bambu 'rc not in (0, None) and "PrinterModelNotInEngine" in tags and "slicer_cli-orcaslicer" in r["error_string"]' \
-        "a Snapmaker Orca project was sliced by the BambuStudio engine without its settings"
-    pass "bambu refuses a project it cannot read, with the binary that reads it"
+    check u1-on-bambu "$with_presets and g.get(\"printer_settings_id\").strip('\"') == \"$A1M\"" \
+        "a Snapmaker Orca project was not sliced for the A1 mini on the BambuStudio engine"
+    check u1-on-bambu '"ProjectSettingsNotRead" in tags and "PrinterModelNotInEngine" not in tags and ev["ProjectSettingsNotRead"][0]["printer_settings_id"] == "Snapmaker U1 (0.4 nozzle)"' \
+        "the run did not name the U1 project's settings it does not keep"
+    check u1-on-bambu 'used() == [2] and "FilamentsAddedForModel" in tags' \
+        "the U1 project's object did not keep its filament 2 on the BambuStudio engine"
+    # The filament the run added for the object: Bambu Studio works out its
+    # flush volumes from its colour when it adds it (add_custom_filaments,
+    # Plater.cpp 7416-7422 at 7aff212), the same numbers the official command
+    # line gives those two filaments and colours.
+    flush_reference u1-on-bambu-flush u1-on-bambu
+    python3 flush.py u1-on-bambu u1-on-bambu-flush || fail "the added filament's flush volumes are not the ones its colour gives"
+    run u1-on-bambu-default "$B" u1-make/out/u1.3mf --printer-preset "$A1M"
+    check u1-on-bambu-default "$with_presets" "a Snapmaker Orca project with only a printer named was not sliced on the BambuStudio engine"
+    run u1-on-bambu-asis "$B" u1-make/out/u1.3mf
+    check u1-on-bambu-asis 'rc not in (0, None) and "slicer_cli-snapmaker" in r["error_string"] and "--printer-preset" in r["error_string"]' \
+        "a Snapmaker Orca project with no printer named was not refused with the binary that reads it"
+    # The app is read the same when the model is larger than a member is read
+    # whole (64 MiB): here a 65 MiB comment after the meshes.
+    python3 - <<'PYEOF'
+import zipfile
+with zipfile.ZipFile("u1-make/out/u1.3mf") as zin, zipfile.ZipFile("u1-big.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "3D/3dmodel.model":
+            at = data.rindex(b"</model>")
+            data = data[:at] + b"<!--" + b"x" * (65 * 1024 * 1024) + b"-->\n" + data[at:]
+        zout.writestr(item, data)
+PYEOF
+    run u1-big-asis "$B" u1-big.3mf
+    check u1-big-asis 'rc not in (0, None) and "slicer_cli-snapmaker" in r["error_string"]' \
+        "a Snapmaker Orca project with a model over 64 MiB was taken for a Bambu Studio project"
+    # A project with a mixed filament, given alone: as Bambu Studio 2.9.2
+    # opens it, the run takes the project's two filaments in their colours
+    # (filament 2 is PETG: a PETG preset of the A1 mini replaces the run's PLA
+    # there) and makes the mix after them as filament 3, which the object
+    # prints in. A project without one names no mix.
+    python3 - <<'PYEOF'
+import json, re, zipfile
+with zipfile.ZipFile("u1-make/out/u1.3mf") as zin, zipfile.ZipFile("u1-mixed.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/project_settings.config":
+            d = json.loads(data)
+            assert len(d["filament_colour"]) == 2, d["filament_colour"]
+            d["filament_colour"] = ["#ff0000", "#0000FF"]
+            d["filament_type"] = ["PLA", "PETG"]
+            d["mixed_filament_definitions"] = "1,2,1,1,50"
+            data = json.dumps(d, indent=4).encode("utf-8")
+        if item.filename == "Metadata/model_settings.config":
+            data, n = re.subn(rb'(<metadata key="extruder" value=")2(")', rb"\g<1>3\g<2>", data)
+            assert n >= 1, n
+        zout.writestr(item, data)
+PYEOF
+    run u1-mixed "$B" u1-mixed.3mf --printer-preset "$A1M"
+    check u1-mixed "$with_presets and \"MixedFilamentsTakenFromProject\" in tags and \"FilamentsAddedForModel\" not in tags" \
+        "another app's project with a mixed filament did not take its filaments and mix"
+    check u1-mixed 'g.get("filament_colour", "").split(";")[:2] == ["#FF0000", "#0000FF"] and len(g["filament_colour"].split(";")) == 3' \
+        "the project's colours were not the run's two filaments, with the mix as a third"
+    check u1-mixed 'g.get("filament_type", "").split(";") == ["PLA", "PETG", "PLA"]' \
+        "the filaments did not take the project's materials, the mix its first component's"
+    check u1-mixed 'g.get("filament_is_mixed", "").replace(";", ",") == "0,0,1" and g.get("filament_mixed_components", "").split(";")[2] == "1,2"' \
+        "filament 3 was not the project's mix of filaments 1 and 2"
+    check u1-mixed 'used() == [1, 2]' "the object did not print in the mix's two filaments"
+    # The two physical filaments' flush volumes follow their new colours and
+    # materials (Plater.cpp 9921-9930): the numbers the official command line
+    # gives the same two filaments; the mix has none of its own.
+    flush_reference u1-mixed-flush u1-mixed 2
+    python3 flush.py u1-mixed u1-mixed-flush || fail "the project's filaments' flush volumes are not the ones their colours give"
+    check u1-mixed '"1 mixed filament(s)" in ev["ProjectSettingsNotRead"][0]["message"] and "kept" in ev["ProjectSettingsNotRead"][0]["message"]' \
+        "the run did not say it kept the project's mixed filament"
+    # With another file in the run the project is not opened alone: no mix.
+    run u1-mixed-two "$B" u1-mixed.3mf cube.stl --printer-preset "$A1M"
+    check u1-mixed-two '"MixedFilamentsTakenFromProject" not in tags' \
+        "a project given with another file took its mixed filaments"
+    check u1-on-bambu '"MixedFilamentsTakenFromProject" not in tags and "mixed filament" not in ev["ProjectSettingsNotRead"][0]["message"]' \
+        "a project with no mixed filament was said to have one"
+    pass "bambu slices another app's project for the printer the run names, and says what it does not keep"
+fi
+
+# A Bambu Studio project is one by its Application as an XML reader reads it:
+# single quotes and spaces around "=" are the same attribute.
+python3 - <<'PYEOF'
+import re, zipfile
+with zipfile.ZipFile("maker.3mf") as zin, zipfile.ZipFile("quoted.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "3D/3dmodel.model":
+            data, n = re.subn(rb'<metadata name="Application">', rb"<metadata name = 'Application'>", data)
+            assert n == 1
+        zout.writestr(item, data)
+PYEOF
+run quoted "$B" quoted.3mf --printer-preset "$A1M"
+check quoted "$with_presets and \"ProjectSettingsNotRead\" not in tags and $kept" \
+    "a Bambu Studio project with a single-quoted Application was taken for another app's project"
+pass "bambu reads its own project whatever quotes its Application uses"
+
+# The two Orca apps load each other's projects as projects, settings and
+# plates: OrcaSlicer reads a Snapmaker Orca project, and Snapmaker Orca one
+# whose Application is "OrcaSlicer-...". Each loader flags only the
+# Application names it knows, so such a project used to lose the printer
+# change and was refused. (OrcaSlicer itself writes "BambuStudio-...", which
+# both loaders know.) The Snapmaker
+# project states nozzle_volume_type "standard", a value OrcaSlicer does not
+# have, so that run names --allow-substitution, as for any such value.
+if [ -n "$S" ] && [ -n "$O" ]; then
+    run u1-on-orca "$O" u1-make/out/u1.3mf --printer-preset "$A1M" --allow-substitution
+    check u1-on-orca "$with_presets and g.get(\"printer_settings_id\").strip('\"') == \"$A1M\" and used() == [2]" \
+        "a Snapmaker Orca project was not sliced for the A1 mini on the OrcaSlicer engine"
+    K1="Creality K1 (0.4 nozzle)"
+    run k1-make "$O" cube.stl --printer-preset "$K1" --export-3mf k1.3mf
+    [ "$(cat k1-make/rc)" = 0 ] || { show k1-make; fail "the K1 project was not made"; }
+    python3 - <<'PYEOF'
+import re, zipfile
+with zipfile.ZipFile("k1-make/out/k1.3mf") as zin, zipfile.ZipFile("k1-orca.3mf", "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "3D/3dmodel.model":
+            data = re.sub(rb'(<metadata name="Application">)[^<]*', rb"\g<1>OrcaSlicer-2.3.0", data)
+        zout.writestr(item, data)
+PYEOF
+    run k1-on-snap "$S" k1-orca.3mf --printer-preset "$U1"
+    check k1-on-snap "$with_presets and g.get(\"printer_settings_id\").strip('\"') == \"$U1\"" \
+        "an OrcaSlicer project was not sliced for the U1 on the Snapmaker Orca engine"
+    pass "the OrcaSlicer and Snapmaker Orca engines slice each other's projects for the printer the run names"
 fi
 
 [ "$FAILS" = 0 ] || { echo "$FAILS check(s) failed"; exit 1; }

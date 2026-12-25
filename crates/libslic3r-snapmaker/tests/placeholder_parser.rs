@@ -12,14 +12,12 @@ use libslic3r::config::*;
 use libslic3r::placeholder_parser::*;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use std::collections::BTreeMap;
-use std::io::Read;
+
+#[path = "pin_vectors/mod.rs"]
+mod pin_vectors;
 
 fn read_vectors() -> String {
-    let path = format!("{}/tests/data/placeholder_parser/placeholder_parser.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors("placeholder_parser/placeholder_parser.txt.gz")
 }
 
 fn hex(s: &[u8]) -> String {

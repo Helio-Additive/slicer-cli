@@ -1833,6 +1833,11 @@ pub mod material {
     pub struct OverhangCluster {
         pub layer_overhangs: BTreeMap<i32, Vec<(usize, usize)>>,
         pub merged_overhangs_dilated: ExPolygons,
+        // SupportMaterial.cpp:2104-2107 (7aff212): while the clusters are formed only the grown parts and their
+        // boxes are collected; finalize_merged() unions them once.
+        pub dilated_parts: ExPolygons,
+        pub dilated_part_bboxes: Vec<BBox>,
+        pub dilated_bbox: BBox,
         pub min_layer: i32,
         pub max_layer: i32,
         pub offset_scaled: f64,
@@ -1843,11 +1848,21 @@ pub mod material {
 
     impl OverhangCluster {
         /// SupportMaterial.cpp:2094-2097
-        /// C++: `OverhangCluster(ExPolygon* overhang, int layer_nr, coordf_t offset_scaled)`
-        pub fn new(overhang: (usize, usize), overhang_new: &ExPolygon, layer_nr: i32, offset_scaled: f64) -> Self {
+        /// C++: `OverhangCluster(ExPolygon* overhang, int layer_nr, coordf_t offset_scaled)`; at 7aff212
+        /// (2115-2118) with `const ExPolygons &overhang_dilated`, which is `Some` here.
+        pub fn new(
+            overhang: (usize, usize),
+            overhang_new: &ExPolygon,
+            layer_nr: i32,
+            offset_scaled: f64,
+            overhang_dilated: Option<&ExPolygons>,
+        ) -> Self {
             let mut this = OverhangCluster {
                 layer_overhangs: BTreeMap::new(),
                 merged_overhangs_dilated: Vec::new(),
+                dilated_parts: Vec::new(),
+                dilated_part_bboxes: Vec::new(),
+                dilated_bbox: BBox::new(),
                 min_layer: 1e7 as i32,
                 max_layer: 0,
                 offset_scaled,
@@ -1855,24 +1870,51 @@ pub mod material {
                 is_sharp_tail: false,
                 is_small_overhang: false,
             };
-            this.insert(overhang, overhang_new, layer_nr);
+            this.insert(overhang, overhang_new, layer_nr, overhang_dilated);
             this
         }
 
         /// SupportMaterial.cpp:2099-2111
-        /// C++: `void insert(ExPolygon* overhang_new, int layer_nr)`
-        pub fn insert(&mut self, overhang: (usize, usize), overhang_new: &ExPolygon, layer_nr: i32) {
+        /// C++: `void insert(ExPolygon* overhang_new, int layer_nr)`; at 7aff212 (2120-2136)
+        /// `void insert(ExPolygon* overhang_new, int layer_nr, const ExPolygons &overhang_dilated)`, where
+        /// `overhang_dilated` is the caller's `offset_ex(*overhang_new, offset_scaled)`: `Some` here.
+        pub fn insert(&mut self, overhang: (usize, usize), overhang_new: &ExPolygon, layer_nr: i32, overhang_dilated: Option<&ExPolygons>) {
             self.layer_overhangs.entry(layer_nr).or_default().push(overhang);
-            let overhang_dilated: ExPolygons = if self.offset_scaled > EPSILON {
-                cu_expolygon::offset_ex(overhang_new, self.offset_scaled as f32, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT)
+            if let Some(overhang_dilated) = overhang_dilated {
+                // for (const ExPolygon &part : offset_scaled > EPSILON ? overhang_dilated : ExPolygons{ *overhang_new })
+                let own: ExPolygons;
+                let parts: &ExPolygons = if self.offset_scaled > EPSILON {
+                    overhang_dilated
+                } else {
+                    own = vec![overhang_new.clone()];
+                    &own
+                };
+                for part in parts {
+                    self.dilated_parts.push(part.clone());
+                    // ExPolygon.cpp:490-493 `get_extents(const ExPolygon &)`: the box of the contour.
+                    self.dilated_part_bboxes.push(BBox::from_points(&part.contour.points));
+                    let last = *self.dilated_part_bboxes.last().unwrap();
+                    self.dilated_bbox.merge(&last);
+                }
             } else {
-                vec![overhang_new.clone()]
-            };
-            if !overhang_dilated.is_empty() {
-                self.merged_overhangs_dilated = cu_expolygon::union_ex_2(&self.merged_overhangs_dilated, &overhang_dilated);
+                let overhang_dilated: ExPolygons = if self.offset_scaled > EPSILON {
+                    cu_expolygon::offset_ex(overhang_new, self.offset_scaled as f32, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT)
+                } else {
+                    vec![overhang_new.clone()]
+                };
+                if !overhang_dilated.is_empty() {
+                    self.merged_overhangs_dilated = cu_expolygon::union_ex_2(&self.merged_overhangs_dilated, &overhang_dilated);
+                }
             }
             self.min_layer = self.min_layer.min(layer_nr);
             self.max_layer = self.max_layer.max(layer_nr);
+        }
+
+        /// SupportMaterial.cpp:2138-2145 (7aff212) `void finalize_merged()`
+        pub fn finalize_merged(&mut self) {
+            self.merged_overhangs_dilated = cu::union_ex_expolygons(&self.dilated_parts);
+            self.dilated_parts = Vec::new();
+            self.dilated_part_bboxes = Vec::new();
         }
 
         /// SupportMaterial.cpp:2113-2115
@@ -1894,6 +1936,31 @@ pub mod material {
             let overhang_dilated: ExPolygons = cu_expolygon::offset_ex(overhang_new, self.offset_scaled as f32, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT);
             cu_expolygon::overlaps_expolygons(&overhang_dilated, &self.merged_overhangs_dilated)
         }
+
+        /// SupportMaterial.cpp:2151-2168 (7aff212)
+        /// C++: `bool intersects(const ExPolygons &overhang_dilated, const BoundingBox &overhang_bbox, int layer_nr)`:
+        /// meeting the merged region is meeting one of its parts; a part whose box is apart is skipped.
+        pub fn intersects_dilated(&self, overhang_dilated: &ExPolygons, overhang_bbox: &BBox, layer_nr: i32) -> bool {
+            if layer_nr < 1 {
+                return false;
+            }
+
+            if layer_nr < self.min_layer - 1 || layer_nr > self.max_layer + 1 {
+                return false;
+            }
+            if overhang_dilated.is_empty() || !self.dilated_bbox.defined || !self.dilated_bbox.overlap(overhang_bbox) {
+                return false;
+            }
+            for a in overhang_dilated {
+                let a_bbox = BBox::from_points(&a.contour.points);
+                for i in 0..self.dilated_parts.len() {
+                    if self.dilated_part_bboxes[i].overlap(&a_bbox) && cu_expolygon::overlaps(a, &self.dilated_parts[i]) {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
     }
 
     /// SupportMaterial.cpp:2135-2150
@@ -1902,10 +1969,32 @@ pub mod material {
     /// The cluster it returns is its index in `clusters`.
     pub fn add_overhang(clusters: &mut Vec<OverhangCluster>, overhang: (usize, usize), overhang_new: &ExPolygon, layer_nr: i32, offset_scaled: f64) -> usize {
         let mut cluster: Option<usize> = None;
+        if crate::pin_7aff212!("SUPPORT") {
+            // SupportMaterial.cpp:2171-2187 (7aff212): the growth is made once, for the test against every
+            // cluster and for the insertion.
+            let overhang_dilated: ExPolygons =
+                cu_expolygon::offset_ex(overhang_new, offset_scaled as f32, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT);
+            let overhang_bbox = get_extents_expolygons(&overhang_dilated);
+            for i in 0..clusters.len() {
+                let cluster_i = &mut clusters[i];
+                if cluster_i.intersects_dilated(&overhang_dilated, &overhang_bbox, layer_nr) {
+                    cluster_i.insert(overhang, overhang_new, layer_nr, Some(&overhang_dilated));
+                    cluster = Some(i);
+                    break;
+                }
+            }
+            return match cluster {
+                Some(i) => i,
+                None => {
+                    clusters.push(OverhangCluster::new(overhang, overhang_new, layer_nr, offset_scaled, Some(&overhang_dilated)));
+                    clusters.len() - 1
+                }
+            };
+        }
         for i in 0..clusters.len() {
             let cluster_i = &mut clusters[i];
             if cluster_i.intersects(overhang_new, layer_nr) {
-                cluster_i.insert(overhang, overhang_new, layer_nr);
+                cluster_i.insert(overhang, overhang_new, layer_nr, None);
                 cluster = Some(i);
                 break;
             }
@@ -1913,7 +2002,7 @@ pub mod material {
         match cluster {
             Some(i) => i,
             None => {
-                clusters.push(OverhangCluster::new(overhang, overhang_new, layer_nr, offset_scaled));
+                clusters.push(OverhangCluster::new(overhang, overhang_new, layer_nr, offset_scaled, None));
                 clusters.len() - 1
             }
         }
@@ -2234,7 +2323,14 @@ pub mod material {
                     }
                 }
 
+                // SupportMaterial.cpp:2356-2360 (7aff212): tbb::parallel_for over the clusters, every one on its
+                // own; the overhangs to remove are collected after it in the order of the clusters, which is
+                // the order of this one loop.
+                let pin_support = crate::pin_7aff212!("SUPPORT");
                 for cluster in clusters.iter_mut() {
+                    if pin_support {
+                        cluster.finalize_merged();
+                    }
                     // 3. check whether the small overhang is sharp tail
                     cluster.is_sharp_tail = false;
                     // `for (size_t layer_id = cluster.min_layer; layer_id <= cluster.max_layer; layer_id++)`

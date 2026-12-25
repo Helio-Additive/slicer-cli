@@ -52,6 +52,8 @@ import sys
 import tempfile
 import zipfile
 
+from pin_vectors import pin_value
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEE = os.path.join(ROOT, "tests/rust-engine/data/single_diameter_map_tee.stl")
 CUBE = os.path.join(ROOT, "tests/rust-engine/fixtures/Cube_25.6.stl")
@@ -63,31 +65,40 @@ BASE = {
 }
 CASES = {
     "tee": (TEE, "tee.stl", {},
-            ("d67bd49cf25ae55134f60c21d40528dd704469cd68f1ab401988168f5804417b", 6752)),
+            pin_value(("00450e19306d81d0d775995ac1f151a0f94625cfacda9995633feb13db3dd737", 6756),
+                      ("3bab7e23a5683a0e7692c27e523731143b148df660f91701cc075e52384ec6c8", 6752))),
     "cube": (CUBE, "cube.stl", {},
-             ("dfcf0b837791e45e34bfbc635089cf18ac7c716a1ec02f93bd38e8df7fa244fb", 14468)),
+             pin_value(("01bc27529eaab7ec47283ffa7460bb8ae709527349e2aefef1e7bb468061582a", 14472),
+                       ("7b2b737128594c5cd89f5fb4abb2433097c2d145eee26c248376430aa998c113", 14468))),
     "tee-detour-2mm": (TEE, "tee.stl", {"max_travel_detour_distance": "2"},
-                       ("0bca583b15289b1c4356dbe50e13b29091d1478e8334d8e648a2329abd5fd366", 6674)),
+                       pin_value(("8641a8e7130038f3c1282d5c20ecb86a22a4a525df8cd4320033cfeba9ff463d", 6678),
+                                 ("3dfe1b31f7523e750f3f0412764e62a42f8b28b596a5924b9fab27a5b97b2e63", 6674))),
     "tee-detour-50-percent": (TEE, "tee.stl", {"max_travel_detour_distance": "50%"},
-                              ("d8f1dffcfc0fde5bd8e7e705a5ffede7724062b2af556bd1e174e510a51e06d4", 6674)),
+                              pin_value(("ad93f6a4d8e05bcdda00bc1d31100ab32530ab1f2ead841341a23933d00bec79", 6678),
+                                        ("b6d46f333b8039b978afd99e75c7bae196909d118fd782726b76807558165c5a", 6674))),
     "tee-skirt": (TEE, "tee.stl", {"skirt_loops": "2"},
-                  ("026c8a050556aa45deea9c87422a1c3ecef96f98f9fbde05df73db4c97b03fda", 6803)),
+                  pin_value(("02bfdae7c0e06b5786296314999145b6dcf559ce8462666135fb1afdf6fb96e6", 6807),
+                            ("666ab3217c39e760204231d35f4173b1218d43904cafe148f3eed6becaabe824", 6803))),
     "tee-brim": (TEE, "tee.stl", {"brim_type": "outer_only", "brim_width": "3"},
-                 ("e9b9d49111affc6b864d06d7979c459560db34e7149b6ac3b437141de099ca5f", 6971)),
+                 pin_value(("c441d11d63aaea565f4ae1896b72f1103fabc13ec8a6d0b194ed286aaf67fe7b", 6975),
+                           ("5bca8ed24e904b0f313cd40f636ad3b84b7567e6d41de854dab168b4d5316331", 6971))),
     "tee-tower": (TEE, "tee.stl", {"filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"],
                                    "sparse_infill_filament": "2", "wipe_tower_x": ["200"], "wipe_tower_y": ["200"]},
-                  ("f3436e406deed0ef38cd7e8cc1d1ec7d61ae2c52336c690899dbd31dd32cc6ff", 21286)),
+                  pin_value(("61324b6a658cc7b1e0b4d57e01fdb47e6b628333f917ddd0c718234fd94a98aa", 21290),
+                            ("9f48d50ff39f121463d52879af7518bca54078479e92e954bb91bc8e01333a2c", 21286))),
     "tee-tower-supports": (TEE, "tee.stl", {"filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"],
                                             "sparse_infill_filament": "2", "wipe_tower_x": ["200"],
                                             "wipe_tower_y": ["200"], "enable_support": "1",
                                             "support_type": "normal(auto)"},
-                           ("a7fa4f3e09b811045d2d7557dcc4302259639ddfc7337529a1351377571105e0", 24464)),
+                           pin_value(("bd86bb7a2d0739d2d4e9c1dac3c5302a86f1d4eed9ce8ac60de0e7d7adb953b9", 24468),
+                                     ("a0431857aeddff31a340d2584c43b8d03b7539f1ad255a3e918b85dec07bc34b", 24464))),
     "tee-tower-supports-filament-2": (TEE, "tee.stl", {"filament_colour": ["#00AE42", "#E28C00"],
                                                        "filament_map": ["1", "1"], "sparse_infill_filament": "2",
                                                        "wipe_tower_x": ["200"], "wipe_tower_y": ["200"],
                                                        "enable_support": "1", "support_type": "normal(auto)",
                                                        "support_filament": "2"},
-                                      ("1aa6e0b65363df588c8f7e512e66271d5e4a89455c753ecf0ee104b6e03651a4", 25146)),
+                                      pin_value(("ba57ac3eec5fb5963003593aed9935da4924e76604125d9aefc3d12ba75e5a5e", 25150),
+                                                ("c44958598772322861513fc1ad36fa73c60a43810a20d9ba367762859a7233d8", 25146))),
     # a tuple of names: the model once per name, `--slice 1`
     "tees-tower-supports-slice": (TEE, ("tee.stl", "tee2.stl"), {"filament_colour": ["#00AE42", "#E28C00"],
                                                                  "filament_map": ["1", "1"],
@@ -95,14 +106,15 @@ CASES = {
                                                                  "wipe_tower_x": ["200"], "wipe_tower_y": ["200"],
                                                                  "enable_support": "1",
                                                                  "support_type": "normal(auto)"},
-                                  ("225b52ad92dca9c3025142ad826a33eb4a4bd183d6b94c0bd5524ba4ea50ca30", 32909)),
+                                  pin_value(("aaf647b82722e93b9569067816bfd775e79c493cc4e42476c03ccb283d5f094e", 32913),
+                                            ("928dcaa27584d58c656097aefd301431d7d2da14fdbb8d4ed02137043aeaaca3", 32909))),
     "tees-tower-supports-filament-2-slice": (TEE, ("tee.stl", "tee2.stl"),
                                              {"filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"],
                                               "sparse_infill_filament": "2", "wipe_tower_x": ["200"],
                                               "wipe_tower_y": ["200"], "enable_support": "1",
                                               "support_type": "normal(auto)", "support_filament": "2"},
-                                             ("313e2e76c19b21741d7db058ba963065ca859de12dd70d244e9f7e3d9a60e05e",
-                                              33636)),
+                                             pin_value(("392160c72f906ae07471856db2ef1954fed987a7480b689cc2e97e3dfe9b5151", 33640),
+                                                       ("44709551d8c00a845a26603f04e0fdfb685a777154e49d447b53a3f67959fea4", 33636))),
 }
 
 

@@ -1,7 +1,8 @@
-//! PrintObjectSlice.cpp:4147-4690: the slices of an object painted with several filaments go to the regions that print them.
+//! PrintObjectSlice.cpp:4171-4735: the slices of an object painted with several filaments go to the regions that print them.
 
+use super::local_z_plan::plan_painted_object;
 use super::mixed_offsets::{apply_mixed_component_surface_offsets, apply_mixed_surface_indentation};
-use crate::clipper_utils::{closing_ex, diff, intersection_ex, opening, to_polygons, union_ex, union_ex_polygons};
+use crate::clipper_utils::{closing_ex, diff, diff_ex, intersection_ex, opening, to_polygons, union_ex, union_ex_polygons};
 use crate::config_access::ConfigAccess;
 use crate::mixed_filament::{mixed_filament_manager, MixedFilament, MixedFilamentManager, SAME_LAYER_POINTILLISME};
 use crate::multi_material_segmentation::multi_material_segmentation_by_painting;
@@ -10,7 +11,7 @@ use libslic3r::ex_polygon::get_extents;
 use libslic3r::geometry::{BoundingBox, ExPolygon, ExPolygons};
 use libslic3r::layer::{Layer, LayerRegion};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
-use libslic3r::print_object::PrintObject;
+use libslic3r::print_object::{PaintedLayerRange, PrintObject};
 use libslic3r::surface::{to_expolygons, Surface, SurfaceType};
 use libslic3r::surface_collection::SurfaceCollection;
 use libslic3r::Result;
@@ -21,20 +22,21 @@ fn scaled_epsilons(value: f64) -> f32 {
     (value * EPSILON / scaling_factor()) as f32
 }
 
-/// PrintObjectSlice.cpp:1886-1895 `static bool local_z_eligible_mixed_row(const MixedFilament &mf)`. Local-Z flow-height
+/// PrintObjectSlice.cpp:1911-1920 `static bool local_z_eligible_mixed_row(const MixedFilament &mf)`. Local-Z flow-height
 /// modulation should apply to all mixed rows that are resolved as A/B blends on model surfaces, not only custom rows. Exclude
 /// explicit manual patterns and same-layer pointillism rows, which have their own distribution semantics.
 pub fn local_z_eligible_mixed_row(mf: &MixedFilament) -> bool {
     mf.enabled && mf.manual_pattern.is_empty() && mf.distribution_mode != SAME_LAYER_POINTILLISME
 }
 
-/// PrintObjectSlice.cpp:4148-4690 `template<typename ThrowOnCancel> static inline void apply_mm_segmentation(PrintObject
+/// PrintObjectSlice.cpp:4172-4735 `template<typename ThrowOnCancel> static inline void apply_mm_segmentation(PrintObject
 /// &print_object, std::vector<std::vector<ExPolygons>> segmentation, ThrowOnCancel throw_on_cancel)`, with the steps before it
-/// in `slice_volumes()` (PrintObjectSlice.cpp:5302-5311).
+/// in `slice_volumes()` (PrintObjectSlice.cpp:5347-5356).
 pub fn apply_mm_segmentation(this: &mut PrintObject) -> Result<()> {
     let mut segmentation = multi_material_segmentation_by_painting(this)?;
     apply_mixed_surface_indentation(this, &mut segmentation);
     apply_mixed_component_surface_offsets(this, &mut segmentation);
+    plan_painted_object(this, &segmentation);
 
     let split = PaintSplit::new(this, &segmentation);
     let by_region = {
@@ -55,10 +57,13 @@ pub fn apply_mm_segmentation(this: &mut PrintObject) -> Result<()> {
     Ok(())
 }
 
-/// The painted regions of `PrintObjectRegions::LayerRangeRegions`, (filament, region), by filament. The regions of the print
-/// are one that is not painted, the first, and those `Print::install_painted_regions()` added for the paint; a filament
-/// whose region would be equal to the first has that one.
-fn painted_regions(this: &PrintObject) -> Vec<(usize, usize)> {
+/// The painted regions of `PrintObjectRegions::layer_ranges`. An object of one merged part has one range, and its regions are one
+/// that is not painted, the first, and those `Print::install_painted_regions()` added for the paint; a filament whose region
+/// would be equal to the first has that one.
+fn painted_layer_ranges(this: &PrintObject) -> Vec<PaintedLayerRange> {
+    if !this.painted_layer_ranges.is_empty() {
+        return this.painted_layer_ranges.clone();
+    }
     let mut painted: Vec<(usize, usize)> = (0..this.num_printing_regions())
         .filter_map(|region_id| {
             let config = region_config(this.printing_region(region_id)?);
@@ -68,7 +73,14 @@ fn painted_regions(this: &PrintObject) -> Vec<(usize, usize)> {
         .collect();
     painted.sort_unstable();
     painted.dedup_by_key(|(filament, _)| *filament);
-    painted
+    let painted_regions = painted.into_iter().map(|(filament, region_id)| (filament, 0, region_id)).collect();
+    vec![PaintedLayerRange { layer_height_range: (0., f64::MAX), painted_regions, ..Default::default() }]
+}
+
+/// PrintObjectSlice.cpp:228-253 `layer_range_first()` and `layer_range_next()`: the range of a layer.
+pub(super) fn layer_range_at(layer_ranges: &[PaintedLayerRange], slice_z: f64) -> &PaintedLayerRange {
+    let range = layer_ranges.iter().find(|range| range.layer_height_range.1 > slice_z + EPSILON);
+    range.expect("the height ranges cover every layer")
 }
 
 #[derive(Clone, Default)]
@@ -98,7 +110,7 @@ fn by_surface_type(surfaces: &[Surface]) -> std::collections::BTreeMap<i32, (Sur
     by_surface
 }
 
-/// PrintObjectSlice.cpp:4267-4286 `intersect_surfaces_preserve_types`.
+/// PrintObjectSlice.cpp:4291-4310 `intersect_surfaces_preserve_types`.
 fn intersect_surfaces_preserve_types(src: &SurfaceCollection, mask: &ExPolygons) -> SurfaceCollection {
     let mut out = SurfaceCollection::new();
     if mask.is_empty() {
@@ -110,7 +122,7 @@ fn intersect_surfaces_preserve_types(src: &SurfaceCollection, mask: &ExPolygons)
     out
 }
 
-/// PrintObjectSlice.cpp:4293-4311 `normalize_region_surfaces`.
+/// PrintObjectSlice.cpp:4317-4335 `normalize_region_surfaces`.
 fn normalize_region_surfaces(src: &mut SurfaceCollection) {
     let by_surface = by_surface_type(&src.surfaces);
     src.surfaces.clear();
@@ -146,8 +158,7 @@ struct PaintSplit {
     local_z_mode: bool,
     collapse_mixed_regions: bool,
     bias_mode_enabled: bool,
-    /// `layer_range.painted_regions` of the one region that is not painted: the filament and the region.
-    painted_regions: Vec<(usize, usize)>,
+    layer_ranges: Vec<PaintedLayerRange>,
     /// `[layer][channel]`: for each area of a mixed filament, how many layers it is above the first layer of its zone.
     component_local_layer_index: Vec<Vec<Vec<i32>>>,
 }
@@ -167,7 +178,7 @@ impl PaintSplit {
             local_z_mode: print_cfg.boolean("dithering_local_z_mode"),
             collapse_mixed_regions: print_cfg.boolean("mixed_filament_region_collapse"),
             bias_mode_enabled: print_cfg.boolean("mixed_filament_component_bias_enabled"),
-            painted_regions: painted_regions(this),
+            layer_ranges: painted_layer_ranges(this),
             component_local_layer_index,
         }
     }
@@ -190,8 +201,28 @@ impl PaintSplit {
             let channel_id = channel_idx as u32;
             let component_local_indices = &self.component_local_layer_index[layer_id][channel_idx];
             let collapse = self.collapse(channel_id);
-            let effective_idx = |local_layer_index: i32| {
-                let effective_filament_id = if collapse {
+            // PrintObjectSlice.cpp:4381-4395. Same-mix painting must retain the parent's virtual filament identity.
+            // Resolving it to a physical tool here would split an otherwise continuous
+            // region and could restart its cadence at the painted zone's first layer.
+            let mut matching_parent_masks = ExPolygons::new();
+            if crate::pin_e8f1aa0!("MM_SEGMENTATION") {
+                if state_masks.is_empty() {
+                    continue;
+                }
+                if collapse && self.mixed_mgr.is_mixed(channel_id, self.num_physical) {
+                    for parent_region in layer.regions() {
+                        let parent_config = region_config(parent_region.region());
+                        if ["wall_filament", "solid_infill_filament", "sparse_infill_filament"].iter().all(|key| parent_config.int(key) == channel_id as i32) {
+                            matching_parent_masks.extend(to_expolygons(&parent_region.slices.surfaces));
+                        }
+                    }
+                    if matching_parent_masks.len() > 1 {
+                        matching_parent_masks = union_ex(&matching_parent_masks[..]);
+                    }
+                }
+            }
+            let effective_filament_id = |local_layer_index: i32| {
+                if collapse {
                     self.mixed_mgr.effective_painted_region_filament_id(
                         channel_id,
                         self.num_physical,
@@ -204,12 +235,17 @@ impl PaintSplit {
                     )
                 } else {
                     channel_id
-                };
-                if (1..=num_extruders).contains(&(effective_filament_id as usize)) {
-                    effective_filament_id as usize - 1
-                } else {
-                    channel_idx - 1
                 }
+            };
+            let mut append_channel_masks = |mut masks: ExPolygons, effective_filament_id: u32| {
+                if effective_filament_id != channel_id && !matching_parent_masks.is_empty() {
+                    by_extruder[channel_idx - 1].append(intersection_ex(&masks[..], &matching_parent_masks[..]));
+                    masks = diff_ex(&masks[..], &matching_parent_masks[..]);
+                }
+                let effective_idx =
+                    if (1..=num_extruders).contains(&(effective_filament_id as usize)) { effective_filament_id as usize - 1 } else { channel_idx - 1 };
+                by_extruder[effective_idx].append(masks);
+                !by_extruder[effective_idx].expolygons.is_empty()
             };
             let has_bias = |local_layer_index: i32| {
                 let offset = self.mixed_mgr.component_surface_offset(
@@ -228,7 +264,7 @@ impl PaintSplit {
             if split_by_zone_phase {
                 for (state_mask, &index) in state_masks.iter().zip(component_local_indices).filter(|(state_mask, _)| !state_mask.is_empty()) {
                     let local_layer_index = if index >= 0 { index } else { layer_id as i32 };
-                    by_extruder[effective_idx(local_layer_index)].append([state_mask.clone()]);
+                    append_channel_masks(vec![state_mask.clone()], effective_filament_id(local_layer_index));
                     layer_has_component_bias |= has_bias(local_layer_index);
                 }
             } else {
@@ -236,10 +272,9 @@ impl PaintSplit {
                     [index] if index >= 0 => index,
                     _ => layer_id as i32,
                 };
-                let region = &mut by_extruder[effective_idx(local_layer_index)];
-                region.append(state_masks.iter().cloned());
+                let filled = append_channel_masks(state_masks.clone(), effective_filament_id(local_layer_index));
                 layer_has_component_bias |=
-                    !region.expolygons.is_empty() && self.mixed_mgr.is_mixed(channel_id, self.num_physical) && has_bias(local_layer_index);
+                    (crate::pin_e8f1aa0!("MM_SEGMENTATION") || filled) && self.mixed_mgr.is_mixed(channel_id, self.num_physical) && has_bias(local_layer_index);
             }
         }
         (by_extruder, layer_has_component_bias)
@@ -264,25 +299,33 @@ impl PaintSplit {
             layer_geometry.append(mask);
         }
 
-        // Split LayerRegions by by_extruder regions. The first region is the parent of the painted ones, which have no slices yet.
+        // Split LayerRegions by by_extruder regions.
+        // layer_range.painted_regions are sorted by extruder ID and parent PrintObject region ID.
+        let mut painted_regions = &layer_range_at(&self.layer_ranges, layer.slice_z).painted_regions[..];
         let mut by_region = vec![ByRegion::default(); layer.regions().len()];
-        let parent_region_id = 0;
-        let parent = &layer.regions()[parent_region_id];
-        if !parent.slices.surfaces.is_empty() {
-            if self.painted_regions.is_empty() {
-                by_region[parent_region_id].append(parent.slices.clone());
-            } else {
-                self.split_parent(parent, parent_region_id, &by_extruder, default_segmentation, &layer_geometry, &mut by_region);
+        for (parent_region_id, parent) in layer.regions().iter().enumerate() {
+            if parent.slices.surfaces.is_empty() {
+                continue;
             }
+            // Find the first PaintedRegion, which overrides the parent PrintRegion.
+            let Some(first) = painted_regions.iter().position(|&(_, parent, _)| parent == parent_region_id) else {
+                by_region[parent_region_id].append(parent.slices.clone());
+                continue;
+            };
+            // Update the beginning PaintedRegion iterator for the next iteration.
+            painted_regions = &painted_regions[first..];
+            self.split_parent(parent, parent_region_id, &mut painted_regions, &by_extruder, default_segmentation, &layer_geometry, &mut by_region);
         }
         Some(by_region)
     }
 
-    /// PrintObjectSlice.cpp:4470-4637, the part of a region that is not painted, and what others take from it.
+    /// PrintObjectSlice.cpp:4515-4682, the part of a region that is not painted, and what others take from it.
+    #[allow(clippy::too_many_arguments)]
     fn split_parent(
         &self,
         parent_layer_region: &LayerRegion,
         parent_region_id: usize,
+        painted_regions: &mut &[(usize, usize, usize)],
         by_extruder: &[ByExtruder],
         default_segmentation: &ExPolygons,
         layer_geometry: &ByExtruder,
@@ -308,7 +351,11 @@ impl PaintSplit {
                 continue;
             }
             // Find the matching target region for this parent and extruder ID.
-            let Some(&(_, target_region_id)) = self.painted_regions.iter().find(|(filament, _)| *filament == extruder_id) else { continue };
+            let target = painted_regions.iter().position(|&(filament, parent, _)| parent == parent_region_id && filament == extruder_id);
+            let Some(target) = target else { continue };
+            // Update the beginning PaintedRegion iterator for the next iteration.
+            *painted_regions = &painted_regions[target..];
+            let target_region_id = painted_regions[0].2;
             if target_region_id == parent_region_id {
                 self_extruder_id.get_or_insert(extruder_id);
                 if clamp_parent_to_geometry {
@@ -386,7 +433,7 @@ impl PaintSplit {
     }
 }
 
-/// PrintObjectSlice.cpp:4169-4231 `mixed_zone_component_local_layer_index`: anchor mixed painted cadence to each independent
+/// PrintObjectSlice.cpp:4193-4255 `mixed_zone_component_local_layer_index`: anchor mixed painted cadence to each independent
 /// vertical activation run instead of the object's global layer zero.
 fn mixed_zone_component_local_layer_index(mixed_mgr: &MixedFilamentManager, num_physical: usize, segmentation: &[Vec<ExPolygons>]) -> Vec<Vec<Vec<i32>>> {
     struct TrackedMixedZoneComponent {

@@ -102,6 +102,9 @@ impl MinimumSpanningTree {
         }
         // MinimumSpanningTree.cpp:43
         result.reserve(vertices.len());
+        if crate::pin_7aff212!("MST") {
+            return Self::prim_by_index(vertices, result);
+        }
         // MinimumSpanningTree.cpp:44
         let vertices_list: Vec<Point> = vertices.clone();
 
@@ -194,6 +197,66 @@ impl MinimumSpanningTree {
         }
 
         // MinimumSpanningTree.cpp:101
+        result
+    }
+
+    /// MinimumSpanningTree.cpp 44-92 (pin 7aff212), the rest of `prim` after `result.reserve(vertices.size())`: arrays
+    /// by the vertex's index in place of the hash tables keyed by the point's address. Prim's steps and the choice
+    /// among equals (distance, x, y) are the same; two vertices at the same coordinates are two candidates, and the
+    /// lower index wins a full tie.
+    fn prim_by_index(vertices: Vec<Point>, mut result: AdjacencyGraphT) -> AdjacencyGraphT {
+        let vertices_list: &Vec<Point> = &vertices;
+        let num_vertices = vertices_list.len();
+
+        let mut smallest_distance: Vec<f64> = vec![0.; num_vertices]; //The shortest distance to the current tree.
+        let mut smallest_distance_to: Vec<usize> = vec![0; num_vertices]; //Which point the shortest distance goes towards.
+        let mut in_tree: Vec<bool> = vec![false; num_vertices];
+        in_tree[0] = true;
+        for vertex_index in 1..num_vertices {
+            smallest_distance[vertex_index] = vsize2_with_unscale(vertices_list[vertex_index] - vertices_list[0]);
+        }
+
+        for _num_added in 1..num_vertices {
+            //Choose the closest vertex to connect to that is not yet in the tree.
+            let mut closest = usize::MAX;
+            for i in 1..num_vertices {
+                if in_tree[i] {
+                    continue;
+                }
+                if closest == usize::MAX {
+                    closest = i;
+                    continue;
+                }
+                let d = smallest_distance[i];
+                let dc = smallest_distance[closest];
+                let p = vertices_list[i];
+                let pc = vertices_list[closest];
+                if if d != dc { d < dc } else if p.x() != pc.x() { p.x() < pc.x() } else { p.y() < pc.y() } {
+                    closest = i;
+                }
+            }
+
+            //Add this point to the graph and remove it from the candidates.
+            let closest_point = vertices_list[closest];
+            let other_end = vertices_list[smallest_distance_to[closest]];
+            result.entry(closest_point).or_default().push(Edge { start: closest_point, end: other_end });
+            result.entry(other_end).or_default().push(Edge { start: other_end, end: closest_point });
+            in_tree[closest] = true;
+
+            //Update the distances of all points that are not in the graph.
+            for i in 1..num_vertices {
+                if in_tree[i] {
+                    continue;
+                }
+                let new_distance = vsize2_with_unscale(closest_point - vertices_list[i]);
+                if new_distance < smallest_distance[i] {
+                    //New point is closer.
+                    smallest_distance[i] = new_distance;
+                    smallest_distance_to[i] = closest;
+                }
+            }
+        }
+
         result
     }
 

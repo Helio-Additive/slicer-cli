@@ -39,10 +39,13 @@ import sys
 import tempfile
 from zipfile import ZipFile
 
+from pin_vectors import pin_vectors
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tree_support_paths as tee  # noqa: E402
 
-VECTORS = Path(__file__).with_name("data") / "raft_live_slice.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, raft_live_slice_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "raft_live_slice.json")
 CASES = {
     "tree-raft2": {"raft_layers": "2"},
     "tree-raft3": {"raft_layers": "3"},

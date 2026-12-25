@@ -32,6 +32,8 @@ use libslic3r_snapmaker::perimeter_generator_extra::generate_extra_perimeters_ov
 
 /// PrintConfig.hpp:482 `enum class PerimeterGeneratorType`
 const PERIMETER_GENERATOR_TYPE_ARACHNE: i32 = 1;
+/// libslic3r.h:98
+const EXTERNAL_INFILL_MARGIN: f64 = 3.;
 
 /// PerimeterGenerator.cpp:45
 const NARROW_LOOP_LENGTH_THRESHOLD: f64 = 10.;
@@ -1168,7 +1170,7 @@ impl<'a> PerimeterGenerator<'a> {
         {
             // Generate extra perimeters on overhang areas, and cut them to these parts only, to save print time and material
             let (extra_perimeters, filled_area) =
-                generate_extra_perimeters_over_overhangs(infill_area, &self.m_lower_slices_polygons, self.config.int("wall_loops"), &self.overhang_flow);
+                generate_extra_perimeters_over_overhangs(infill_area, &self.m_lower_slices_polygons, self.config.int("wall_loops"), &self.overhang_flow, EXTERNAL_INFILL_MARGIN);
             if !extra_perimeters.is_empty() {
                 let this_islands_perimeters = self.loops.last_mut().expect("an island has walls");
                 let mut new_perimeters: Vec<ExtrusionEntityType> = extra_perimeters.into_iter().flatten().map(ExtrusionEntityType::Path).collect();

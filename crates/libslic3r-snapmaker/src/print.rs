@@ -8,11 +8,12 @@ use crate::extruder::{Extruder, SharedExtrusion};
 use crate::gcode::tool_ordering::ToolOrdering;
 use crate::mixed_filament::{mixed_filament_manager, MixedFilamentManager};
 use crate::print_apply::print_config_diffs;
-use crate::print_config::enums::{BrimType, DraftShield, SkirtType};
+use crate::print_config::enums::{DraftShield, SkirtType};
+use crate::print_object::object_has_brim;
 use crate::print_region::collect_object_printing_extruders;
 use libslic3r::bounding_box::{BoundingBox, BoundingBoxf3};
 use libslic3r::clipper_utils::{self, OffsetJoinType};
-use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionInt, ConfigOptionString, ConfigOptionStrings, DynamicConfig};
+use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionInt, ConfigOptionInts, ConfigOptionPercent, ConfigOptionString, ConfigOptionStrings, DynamicConfig};
 use libslic3r::extrusion_entity::{ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole, ExtrusionPath, ExtrusionRole};
 use libslic3r::extrusion_entity_collection::ExtrusionEntityCollection;
 use libslic3r::flow::{Flow, FlowRole};
@@ -29,6 +30,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub mod applied;
+pub(crate) mod local_z;
 pub mod validate;
 mod wipe_tower;
 pub use wipe_tower::{process_wipe_tower, WipeTowerData, WipeTowerStep};
@@ -36,12 +38,13 @@ pub use wipe_tower::{process_wipe_tower, WipeTowerData, WipeTowerStep};
 /// `tlSmooth` (PrintConfig.hpp:249-252 `enum TimelapseType`)
 pub const TL_SMOOTH: i32 = 1;
 
-/// Print.cpp:2780-2809 `Print::export_gcode`. The output path is the command line's, not a template.
+/// Print.cpp:2789-2818 `Print::export_gcode`. The output path is the command line's, not a template.
 pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Path) -> libslic3r::Result<()> {
     live.set_status(80, "Generating G-code");
     let model = model_with_convex_hulls(live).map_err(libslic3r::Error::Slicing)?;
     let print = Print::new(live, &model).map_err(libslic3r::Error::Slicing)?;
-    let exported = crate::g_code::GCode::do_export(&print).map_err(libslic3r::Error::GCode)?;
+    let exported = crate::g_code::GCode::do_export(&print)
+        .map_err(|thrown| libslic3r::Error::Export(libslic3r::app_slice::ExportSlicingError { kind: thrown.kind, message: thrown.message }))?;
     std::fs::write(output_path, exported.gcode)?;
     let result = &exported.result;
     live.set_export_result(
@@ -51,6 +54,25 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
         result.timelapse_warning_code,
     );
     Ok(())
+}
+
+/// Print.cpp:2646-2727, the step `psSkirtBrim` of `Print::process()`. The brim itself is the live print's. The toolpaths of
+/// the supports are not simplified yet (Print.cpp:2737): the skirt goes around all their points.
+pub fn process_skirt_brim(live: &mut libslic3r::print::Print) -> libslic3r::Result<()> {
+    let step = make_skirt_brim_step(live)?;
+    live.engine_skirt_brim = Some(Arc::new(step));
+    Ok(())
+}
+
+fn make_skirt_brim_step(live: &libslic3r::print::Print) -> libslic3r::Result<SkirtBrimStep> {
+    let print = || -> Result<_, String> {
+        let mut print = Print::view(live, live.extruders_model().ok_or("the print has no model")?)?;
+        let wipe_tower = live.engine_wipe_tower.clone().ok_or("the step psWipeTower of the print is not done")?;
+        print.m_wipe_tower = wipe_tower.downcast::<WipeTowerStep>().map_err(|_| "the prime tower of the print is another engine's")?;
+        print.m_step_active = PrintStep::SkirtBrim;
+        Ok(print)
+    };
+    print().map_err(libslic3r::Error::Slicing)?.process_skirt_brim()
 }
 
 /// The model of the print. The C++ computes the convex hull of a volume when the volume is made (Model.hpp
@@ -88,22 +110,24 @@ pub struct PrintInstance<'a> {
 }
 
 impl PrintInstance<'_> {
-    /// Model.hpp:1281-1287 `ModelInstance::get_labeled_id()`: the number the project gives the instance, which the live
+    /// Model.hpp:1294-1300 `ModelInstance::get_labeled_id()`: the number the project gives the instance, which the live
     /// object keeps, else the one that the objects of the process are counted with.
     pub fn get_labeled_id(&self) -> usize {
-        if self.print_object.label_id > 0 {
+        if !self.print_object.placed_instances.is_empty() {
+            self.model_instance.get_labeled_id()
+        } else if self.print_object.label_id > 0 {
             self.print_object.label_id
         } else {
             self.object_idx + libslic3r::print::stl_instance_object_id()
         }
     }
 
-    /// Print.cpp:4938-4940
+    /// Print.cpp:4947-4949
     pub fn get_bounding_box(&self) -> BoundingBoxf3 {
         self.model_object.instance_bounding_box_of(self.model_instance, false)
     }
 
-    /// Print.cpp:4942-4950
+    /// Print.cpp:4951-4959
     pub fn get_convex_hull_2d(&self) -> Polygon {
         let mut poly = self.model_object.convex_hull_2d(&self.model_instance.get_matrix(false, false, false, false));
         // Change the distance threshold of the Douglas-Peucker algorithm to 0.5 millimeter and reduce the number of points
@@ -140,6 +164,8 @@ pub struct Print<'a> {
     /// What `Print::apply()` puts over the full configuration in the placeholder parser.
     m_filament_overrides: DynamicPrintConfig,
     instances: Vec<PrintInstance<'a>>,
+    /// The places in `instances` of the instances of each object.
+    instances_of: Vec<std::ops::Range<usize>>,
     /// `LayerRegion::perimeters` of every region of every layer, by the address of the region: a collection for each
     /// island. The shared layer keeps the loops of the islands in one flat list.
     m_perimeters: HashMap<usize, ExtrusionEntityCollection>,
@@ -147,13 +173,30 @@ pub struct Print<'a> {
     m_entity_places: HashMap<usize, EntityPlace>,
     /// `Print::m_tool_ordering` and `Print::m_wipe_tower_data`
     m_wipe_tower: Arc<WipeTowerStep>,
+    /// What the step `psSkirtBrim` made.
+    m_skirt_brim: Arc<SkirtBrimStep>,
+    /// `PrintState::m_step_active`
+    m_step_active: PrintStep,
+}
+
+/// Print.hpp:112-125 `enum PrintStep`
+#[derive(Clone, Copy)]
+enum PrintStep {
+    WipeTower,
+    SkirtBrim,
+    GCodeExport,
+}
+
+/// What the step `psSkirtBrim` of `Print::process()` leaves in the print.
+#[derive(Default)]
+struct SkirtBrimStep {
     /// Ordered collections of extrusion paths to build skirt loops, in print coordinates.
     m_skirt: ExtrusionEntityCollection,
     /// `PrintObject::m_skirt` of each object, in the object's frame.
     m_object_skirts: Vec<ExtrusionEntityCollection>,
     /// The brim of each object in print coordinates (`m_brimMap`), and the supports' (`m_supportBrimMap`).
     m_brim_map: Vec<ExtrusionEntityCollection>,
-    m_support_brim: ExtrusionEntityCollection,
+    m_support_brims: Vec<ExtrusionEntityCollection>,
     /// Convex hull of the 1st layer extrusions.
     /// It encompasses the object extrusions, support extrusions, skirt, brim, wipe tower.
     /// It does NOT encompass user extrusions generated by custom G-code, therefore it does NOT encompass the initial
@@ -168,33 +211,57 @@ impl<'a> Print<'a> {
         let mut this = Self::view(live, model)?;
         let step = live.engine_wipe_tower.clone().ok_or("the step psWipeTower of the print is not done")?;
         this.m_wipe_tower = step.downcast::<WipeTowerStep>().map_err(|_| "the prime tower of the print is another engine's")?;
-        this.process_skirt_brim()?;
+        let step = live.engine_skirt_brim.clone().ok_or("the step psSkirtBrim of the print is not done")?;
+        this.m_skirt_brim = step.downcast::<SkirtBrimStep>().map_err(|_| "the skirt of the print is another engine's")?;
+        this.m_step_active = PrintStep::GCodeExport;
         Ok(this)
     }
 
     /// The print before the step `psWipeTower`.
     fn view(live: &'a libslic3r::print::Print, model: &'a Model) -> Result<Self, String> {
         let settings = live.raw_settings.as_ref().ok_or("the print has no settings")?;
-        let m_full_print_config = libslic3r::print::full_print_config_from_settings(settings);
+        let mut m_full_print_config = libslic3r::print::full_print_config_from_settings(settings);
+        // cli_setting_overrides.cpp:47-48 and 80-87: keys of --infill and --bed-temp the engine has no option for.
+        if let Some(density) = live.cli_fill_density {
+            m_full_print_config.set_key_value("fill_density", Box::new(ConfigOptionPercent::with_value(f64::from(density))));
+        }
+        if let Some(temperature) = live.cli_bed_temperature {
+            m_full_print_config.set_key_value("bed_temperature", Box::new(ConfigOptionInts::from_values(vec![temperature])));
+        }
+        // PrintApply.cpp:1240-1242: the names of the presets are there even when the settings have none.
+        for key in ["print_settings_id", "filament_settings_id", "printer_settings_id"] {
+            m_full_print_config.option_mut(key, true).map_err(|e| e.to_string())?;
+        }
         let mut m_config = live.config().engine_options.get().clone();
         let mut m_filament_overrides = DynamicPrintConfig::default();
-        // PrintApply.cpp:1329-1376: `m_config` gets the values that changed, then the filaments' retraction values.
+        // PrintApply.cpp:1333-1380: `m_config` gets the values that changed, then the filaments' retraction values.
         let plate_index = usize::try_from(model.curr_plate_index).unwrap_or(0);
         let print_diff = print_config_diffs(&m_config, &m_full_print_config, &mut m_filament_overrides, plate_index).map_err(|e| e.to_string())?;
         m_config.apply_only(&m_full_print_config, &print_diff, true).map_err(|e| e.to_string())?;
         m_config.apply(&m_filament_overrides, true).map_err(|e| e.to_string())?;
         let class = |name: &str| libslic3r::engine_options::EngineOptions::new(name, &m_full_print_config).get().clone();
 
-        // One live PrintObject stands for one instance.
-        // FIDELITY-NOTE: the C++ has one PrintObject for all instances of a ModelObject with the same trafo
-        // (PrintApply.cpp, print_objects_from_model_object). The names the objects get in the G-code differ then.
+        // An object of a project has all its instances (PrintApply.cpp, print_objects_from_model_object). One of a model file
+        // stands for one instance.
         let mut instances = Vec::with_capacity(live.objects().len());
+        let mut instances_of = Vec::with_capacity(live.objects().len());
         let placed: Vec<(&ModelObject, &ModelInstance)> = model
             .objects
             .iter()
             .flat_map(|object| object.instances.iter().filter(|instance| instance.is_printable(object)).map(move |instance| (object, instance)))
             .collect();
         for (object_idx, print_object) in live.objects().iter().enumerate() {
+            let first = instances.len();
+            if !print_object.placed_instances.is_empty() {
+                let model_object = model.objects.get(print_object.model_object_id).ok_or("an object of the print is not in the model")?;
+                for (id, placed) in print_object.placed_instances.iter().enumerate() {
+                    let model_instance = model_object.instances.get(placed.model_instance).ok_or("an instance of the print is not in the model")?;
+                    let shift = Point::new(placed.shift.0, placed.shift.1);
+                    instances.push(PrintInstance { print_object, object_idx, id, unique_id: first + id, model_object, model_instance, shift });
+                }
+                instances_of.push(first..instances.len());
+                continue;
+            }
             let &(model_object, model_instance) = placed.get(object_idx).ok_or("an object of the print has no instance in the model")?;
             let shift = match print_object.instance_shift {
                 Some((x, y)) => Point::new(x, y),
@@ -204,6 +271,7 @@ impl<'a> Print<'a> {
                 }
             };
             instances.push(PrintInstance { print_object, object_idx, id: 0, unique_id: object_idx, model_object, model_instance, shift });
+            instances_of.push(first..instances.len());
         }
 
         let m_perimeters = region_perimeters(live.objects());
@@ -216,16 +284,18 @@ impl<'a> Print<'a> {
             m_full_print_config,
             m_filament_overrides,
             instances,
+            instances_of,
             m_entity_places: entity_places(live.objects(), &m_perimeters),
             m_perimeters,
             m_wipe_tower: Arc::default(),
-            m_skirt: ExtrusionEntityCollection::new(),
-            m_object_skirts: vec![ExtrusionEntityCollection::new(); live.objects().len()],
-            m_brim_map: Vec::new(),
-            m_support_brim: ExtrusionEntityCollection::new(),
-            m_first_layer_convex_hull: Polygon::default(),
-            m_skirt_convex_hull: Vec::new(),
+            m_skirt_brim: Arc::default(),
+            m_step_active: PrintStep::WipeTower,
         })
+    }
+
+    /// The step that adds a warning now (PrintBase.hpp `active_step_add_warning`).
+    pub(crate) fn active_step(&self) -> i32 {
+        self.m_step_active as i32
     }
 
     pub fn wipe_tower_data(&self) -> &WipeTowerData {
@@ -282,7 +352,7 @@ impl<'a> Print<'a> {
 
     /// `PrintObject::instances()` of the object at `object_idx`.
     pub fn instances_of(&self, object_idx: usize) -> &[PrintInstance<'a>] {
-        &self.instances[object_idx..=object_idx]
+        &self.instances[self.instances_of[object_idx].clone()]
     }
 
     pub fn instances(&self) -> &[PrintInstance<'a>] {
@@ -301,7 +371,7 @@ impl<'a> Print<'a> {
         self.live.is_bbl_printer()
     }
 
-    /// Print.cpp:908-943. Returns 0-based indices of used extruders.
+    /// Print.cpp:917-952. Returns 0-based indices of used extruders.
     pub fn object_extruders(&self) -> Vec<u32> {
         let mut extruders: Vec<u32> = Vec::new();
         if self.objects().is_empty() {
@@ -320,7 +390,7 @@ impl<'a> Print<'a> {
         extruders
     }
 
-    /// PrintObject.cpp:3365-3384 `PrintObject::object_extruders()`
+    /// PrintObject.cpp:3378-3397 `PrintObject::object_extruders()`
     pub fn object_extruders_of(&self, object_idx: usize) -> Vec<u32> {
         let mut extruders: Vec<u32> = Vec::new();
         let has_brim = self.has_brim();
@@ -343,13 +413,13 @@ impl<'a> Print<'a> {
         extruders
     }
 
-    /// Print.cpp:945-981. Returns 0-based indices of used extruders.
+    /// Print.cpp:954-990. Returns 0-based indices of used extruders.
     pub fn support_material_extruders(&self) -> Vec<u32> {
         let supported = self.objects().iter().filter(|object| object_has_support_material(object)).map(object_config);
         applied::support_extruders_of(supported, self.m_config.floats("filament_diameter").len() as u32, || self.object_extruders())
     }
 
-    /// Print.cpp:983-1026. Returns 0-based indices of used extruders.
+    /// Print.cpp:992-1035. Returns 0-based indices of used extruders.
     pub fn extruders(&self, conside_custom_gcode: bool) -> Vec<u32> {
         let mut extruders = self.object_extruders();
         extruders.extend(self.support_material_extruders());
@@ -358,13 +428,13 @@ impl<'a> Print<'a> {
         extruders
     }
 
-    /// Print.cpp:1077-1094: the objects by the area their overhangs take between `start` and `end`, the layers of each
+    /// Print.cpp:1086-1103: the objects by the area their overhangs take between `start` and `end`, the layers of each
     /// object in there and the boxes around their overhangs.
     pub fn layers_sorted_for_object(&self, start: f32, end: f32) -> (Vec<usize>, Vec<Vec<&'a Layer>>, Vec<libslic3r::geometry::BoundingBox>) {
         let mut layers_of_objects = Vec::new();
         let mut bounding_box_for_objects = Vec::new();
         for object in self.objects() {
-            // PrintObject.cpp:3972-3985 `PrintObject::get_certain_layers`
+            // PrintObject.cpp:3985-3998 `PrintObject::get_certain_layers`
             let mut temp = libslic3r::geometry::BoundingBox::new();
             let mut out_temp = Vec::new();
             for layer in &object.layers {
@@ -388,42 +458,37 @@ impl<'a> Print<'a> {
         (idx_of_object_sorted, layers_of_objects, bounding_box_for_objects)
     }
 
-    /// Print.cpp:1058-1064
+    /// Print.cpp:1067-1073
     pub fn has_infinite_skirt(&self) -> bool {
         self.m_config.int("draft_shield") == DraftShield::DsEnabled.to_int() && self.m_config.int("skirt_loops") > 0
     }
 
-    /// Print.cpp:1066-1069
+    /// Print.cpp:1075-1078
     pub fn has_skirt(&self) -> bool {
         self.m_config.int("skirt_height") > 0
     }
 
-    /// Print.cpp:1071-1074
+    /// Print.cpp:1080-1083
     pub fn has_brim(&self) -> bool {
         (0..self.objects().len()).any(|idx| self.object_has_brim(idx))
     }
 
     /// Print.hpp `bool PrintObject::has_brim() const`
     pub fn object_has_brim(&self, object_idx: usize) -> bool {
-        let config = object_config(&self.objects()[object_idx]);
-        let brim_type = config.int("brim_type");
-        ((brim_type != BrimType::BtNoBrim.to_int() && config.float("brim_width") > 0.0)
-            || brim_type == BrimType::BtAutoBrim.to_int()
-            || (brim_type == BrimType::BtPainted.to_int() && !self.instances[object_idx].model_object.brim_points.is_empty()))
-            && config.int("raft_layers") == 0
+        object_has_brim(object_config(&self.objects()[object_idx]), self.instances_of(object_idx)[0].model_object)
     }
 
-    /// Print.cpp:2279-2286
+    /// Print.cpp:2288-2295
     pub fn has_support_material(&self) -> bool {
         self.objects().iter().any(object_has_support_material)
     }
 
-    /// Print.cpp:3157-3166
+    /// Print.cpp:3166-3175
     pub fn has_wipe_tower(&self) -> bool {
         applied::has_wipe_tower(&self.m_config)
     }
 
-    /// Print.cpp:3202-3205
+    /// Print.cpp:3211-3214
     pub fn enable_timelapse_print(&self) -> bool {
         applied::enable_timelapse_print(&self.m_config)
     }
@@ -438,70 +503,78 @@ impl<'a> Print<'a> {
         Vec3d::new(0.0, 0.0, 0.0)
     }
 
-    /// Print.cpp:3064-3067
+    /// Print.cpp:3073-3076
     pub fn translate_to_print_space(&self, point: Vec2d) -> Vec2d {
         let origin = self.get_plate_origin();
         Vec2d::new(point.x - origin.x, point.y - origin.y)
     }
 
-    /// Print.cpp:3069-3071
+    /// Print.cpp:3078-3080
     pub fn translate_point_to_print_space(&self, point: &Point) -> Vec2d {
         self.translate_to_print_space(Vec2d::new(point.x as f64 * scaling_factor(), point.y as f64 * scaling_factor()))
     }
 
     pub fn first_layer_convex_hull(&self) -> &Polygon {
-        &self.m_first_layer_convex_hull
+        &self.m_skirt_brim.m_first_layer_convex_hull
     }
 
-    /// Print.cpp:2637-2718, the step `psSkirtBrim` of `Print::process()`. The brim itself is the live print's.
-    fn process_skirt_brim(&mut self) -> Result<(), String> {
-        self.m_skirt.entities.clear();
-        self.m_skirt_convex_hull.clear();
-        self.m_first_layer_convex_hull.points.clear();
+    /// Print.cpp:2646-2727, the step `psSkirtBrim` of `Print::process()`. The brim itself is the live print's.
+    fn process_skirt_brim(&self) -> libslic3r::Result<SkirtBrimStep> {
+        let error = libslic3r::Error::Slicing;
+        let mut step = SkirtBrimStep { m_object_skirts: vec![ExtrusionEntityCollection::new(); self.objects().len()], ..Default::default() };
         let draft_shield = self.m_config.int("draft_shield") != DraftShield::DsDisabled.to_int();
 
         if self.has_skirt() && draft_shield {
             // In case that draft shield is active, generate skirt first so brim
             // can be trimmed to make room for it.
-            self._make_skirt()?;
+            self._make_skirt(&mut step).map_err(error)?;
         }
 
+        // BBS: get the objects' indices when GCodes are generated. The layers order the brims, which are the live print's; what
+        // collecting them says and refuses is this step's.
+        crate::g_code::GCode::collect_all_layers_to_print(self)
+            .map_err(|thrown| libslic3r::Error::Process(libslic3r::app_slice::ExportSlicingError { kind: thrown.kind, message: thrown.message }))?;
+
         // BBS: m_brimMap and m_supportBrimMap are used instead of m_brim to generate brim of objs and supports seperately
-        self.m_first_layer_convex_hull.points.clear();
-        self.m_brim_map = vec![ExtrusionEntityCollection::new(); self.objects().len()];
+        step.m_first_layer_convex_hull.points.clear();
+        step.m_brim_map = vec![ExtrusionEntityCollection::new(); self.objects().len()];
+        step.m_support_brims = step.m_brim_map.clone();
         if self.has_brim() {
-            for (object_idx, instance) in self.instances.iter().enumerate() {
-                let mut brim = self.live.object_brim(object_idx).clone();
-                translate_collection(&mut brim, instance.shift);
-                self.m_brim_map[object_idx] = brim;
+            if let Some(brims) = self.live.applied_brims() {
+                (step.m_brim_map, step.m_support_brims) = brims.iter().cloned().unzip();
+            } else {
+                for (object_idx, instance) in self.instances.iter().enumerate() {
+                    let mut brim = self.live.object_brim(object_idx).clone();
+                    translate_collection(&mut brim, instance.shift);
+                    step.m_brim_map[object_idx] = brim;
+                }
+                let mut support_brim = self.live.support_brim().clone();
+                if let Some(instance) = self.instances.first() {
+                    translate_collection(&mut support_brim, instance.shift);
+                }
+                step.m_support_brims = vec![support_brim; self.objects().len()];
             }
-            let mut support_brim = self.live.support_brim().clone();
-            if let Some(instance) = self.instances.first() {
-                translate_collection(&mut support_brim, instance.shift);
-            }
-            self.m_support_brim = support_brim;
-            let mut islands = self.first_layer_islands();
-            for poly_ex in self.live.brim_islands_area() {
-                let mut poly_ex = poly_ex.clone();
+            let mut islands_area = self.live.brim_islands_area().to_vec();
+            for poly_ex in &mut islands_area {
                 poly_ex.douglas_peucker(scaled_resolution());
-                islands.push(poly_ex);
             }
-            // Only the hull of the union is read, which is the hull of its parts.
-            self.m_first_layer_convex_hull.points.extend(islands.into_iter().flat_map(|poly| poly.points));
+            for poly in crate::clipper_utils::union_2(&self.first_layer_islands().map_err(error)?, &islands_area) {
+                step.m_first_layer_convex_hull.points.extend(poly.points);
+            }
         }
 
         if self.has_skirt() && !draft_shield {
             // In case that draft shield is NOT active, generate skirt now.
             // It will be placed around the brim, so brim has to be ready.
-            self._make_skirt()?;
+            self._make_skirt(&mut step).map_err(error)?;
         }
 
-        self.finalize_first_layer_convex_hull();
-        Ok(())
+        self.finalize_first_layer_convex_hull(&mut step).map_err(error)?;
+        Ok(step)
     }
 
-    /// Print.cpp:2797-3001
-    fn _make_skirt(&mut self) -> Result<(), String> {
+    /// Print.cpp:2806-3010
+    fn _make_skirt(&self, step: &mut SkirtBrimStep) -> Result<(), String> {
         // First off we need to decide how tall the skirt must be.
         // The skirt_height option from config is expressed in layers, but our
         // object might have different layer heights, so we need to find the print_z
@@ -554,7 +627,7 @@ impl<'a> Print<'a> {
 
         // Unless draft shield is enabled, include all brims as well.
         if self.m_config.int("draft_shield") == DraftShield::DsDisabled.to_int() {
-            points.extend_from_slice(&self.m_first_layer_convex_hull.points);
+            points.extend_from_slice(&step.m_first_layer_convex_hull.points);
         }
 
         if points.len() < 3 {
@@ -615,7 +688,7 @@ impl<'a> Print<'a> {
                 distance += spacing_scaled;
                 // Generate the skirt centerline.
                 let Some((outline, eloop)) = skirt_loop(&convex_hull, distance as f64) else { break };
-                self.m_skirt.entities.push(ExtrusionEntityType::Loop(eloop));
+                step.m_skirt.entities.push(ExtrusionEntityType::Loop(eloop));
                 if min_skirt_length > 0.0 {
                     // The skirt length is limited. Sum the total amount of filament length extruded, in mm.
                     extruded_length[extruder_idx] += outline.length() * scaling_factor() * extruders_e_per_mm[extruder_idx];
@@ -635,15 +708,15 @@ impl<'a> Print<'a> {
                 i -= 1;
             }
         } else {
-            self.m_skirt.entities.clear();
+            step.m_skirt.entities.clear();
         }
         // Brims were generated inside out, reverse to print the outmost contour first.
-        self.m_skirt.reverse();
+        step.m_skirt.reverse();
 
         // Remember the outer edge of the last skirt line extruded as m_skirt_convex_hull.
         let outer = distance + 0.5_f32 * spacing_scaled;
         for poly in clipper_utils::offset_polygons_clib_ml(std::slice::from_ref(&convex_hull), outer as f64, OffsetJoinType::Round, arc_tolerance) {
-            self.m_skirt_convex_hull.extend(poly.points);
+            step.m_skirt_convex_hull.extend(poly.points);
         }
 
         if skirt_type == SkirtType::StPerObject.to_int() {
@@ -670,26 +743,27 @@ impl<'a> Print<'a> {
                     i -= 1;
                 }
                 object_skirt.reverse();
-                self.m_object_skirts[object_idx] = object_skirt;
+                step.m_object_skirts[object_idx] = object_skirt;
             }
         }
         Ok(())
     }
 
-    /// Print.cpp:3144-3155
-    fn finalize_first_layer_convex_hull(&mut self) {
-        let mut points = std::mem::take(&mut self.m_first_layer_convex_hull.points);
-        points.extend_from_slice(&self.m_skirt_convex_hull);
+    /// Print.cpp:3153-3164
+    fn finalize_first_layer_convex_hull(&self, step: &mut SkirtBrimStep) -> Result<(), String> {
+        let mut points = std::mem::take(&mut step.m_first_layer_convex_hull.points);
+        points.extend_from_slice(&step.m_skirt_convex_hull);
         if points.is_empty() {
             // Neither skirt nor brim was extruded. Collect points of printed objects from 1st layer.
-            points.extend(self.first_layer_islands().into_iter().flat_map(|poly| poly.points));
+            points.extend(self.first_layer_islands()?.into_iter().flat_map(|poly| poly.points));
         }
         points.extend(self.first_layer_wipe_tower_corners());
-        self.m_first_layer_convex_hull = convex_hull_points(points);
+        step.m_first_layer_convex_hull = convex_hull_points(points);
+        Ok(())
     }
 
-    /// Print.cpp:3004-3027
-    fn first_layer_islands(&self) -> Vec<Polygon> {
+    /// Print.cpp:3013-3036
+    fn first_layer_islands(&self) -> Result<Vec<Polygon>, String> {
         let mut islands = Vec::new();
         for (object_idx, object) in self.objects().iter().enumerate() {
             let mut object_islands: Vec<Polygon> = Vec::new();
@@ -697,10 +771,11 @@ impl<'a> Print<'a> {
                 object_islands.extend(layer.lslices.iter().map(|expoly| expoly.contour.clone()));
             }
             if let Some(support_layer) = object.support_layers.first() {
-                if is_tree(object_config(object).int("support_type")) {
-                    object_islands.extend(support_layer.lslices.iter().map(|expoly| expoly.contour.clone()));
+                if support_layer.support_inner_tree {
+                    object_islands.extend(support_layer.support_lslices.iter().map(|expoly| expoly.contour.clone()));
                 } else if let Some(support_fills) = &support_layer.support_fills {
-                    support_fills.polygons_covered_by_spacing(&mut object_islands, scaled_epsilon());
+                    let covered = crate::fill_base::polygons_covered_by_spacing(&support_fills.entities, scaled_epsilon());
+                    object_islands.extend(covered.map_err(|e| format!("{e:?}"))?);
                 }
             }
             for instance in self.instances_of(object_idx) {
@@ -709,48 +784,56 @@ impl<'a> Print<'a> {
                 }
             }
         }
-        islands
+        Ok(islands)
     }
 
-    /// Print.cpp:2234-2237
+    /// Print.cpp:2243-2246
     pub fn skirt_first_layer_height(&self) -> f64 {
         self.m_config.float("initial_layer_print_height")
     }
 
-    /// Print.cpp:2260-2277
+    /// Print.cpp:2269-2286
     pub fn skirt_flow(&self) -> Result<Flow, String> {
         skirt_flow(&self.m_config, object_config(self.objects().first().ok_or("the print has no object")?))
     }
 
     pub fn skirt(&self) -> &ExtrusionEntityCollection {
-        &self.m_skirt
+        &self.m_skirt_brim.m_skirt
     }
 
     /// `PrintObject::object_skirt()`
     pub fn object_skirt(&self, object_idx: usize) -> &ExtrusionEntityCollection {
-        &self.m_object_skirts[object_idx]
+        &self.m_skirt_brim.m_object_skirts[object_idx]
+    }
+
+    /// `getObjectExtruderMap(print).find(object->id())` (Print.cpp:2390-2411): the filament, from 1, of the walls of the
+    /// first layer of an object.
+    pub fn object_extruder(&self, object_idx: usize) -> Option<u32> {
+        let filaments = self.live.brim_filaments.as_ref()?;
+        filaments.objects.iter().find(|(object, _)| *object == object_idx).map(|(_, extruder)| *extruder)
     }
 
     /// `m_brimMap` of an object
     pub fn brim(&self, object_idx: usize) -> &ExtrusionEntityCollection {
-        &self.m_brim_map[object_idx]
+        &self.m_skirt_brim.m_brim_map[object_idx]
     }
 
-    pub fn support_brim(&self) -> &ExtrusionEntityCollection {
-        &self.m_support_brim
+    /// `m_supportBrimMap` of an object
+    pub fn support_brim(&self, object_idx: usize) -> &ExtrusionEntityCollection {
+        &self.m_skirt_brim.m_support_brims[object_idx]
     }
 
-    /// Print.cpp:3530-3538
+    /// Print.cpp:3539-3547
     pub fn get_model_name(&self) -> String {
         self.model.model_info.as_ref().map_or_else(String::new, |info| info.model_name.clone())
     }
 
-    /// Print.cpp:3540-3546
+    /// Print.cpp:3549-3555
     pub fn get_plate_number_formatted(&self) -> String {
         format!("{:0>2}", self.get_plate_index() + 1)
     }
 
-    /// PrintApply.cpp:1363-1370 and 1809-1815: the parser `Print::apply()` leaves.
+    /// PrintApply.cpp:1367-1374 and 1813-1819: the parser `Print::apply()` leaves.
     pub fn placeholder_parser(&self) -> CfgResult<PlaceholderParser<'_>> {
         let mut parser = PlaceholderParser::new(Some(&self.m_full_print_config.base));
         parser.clear_config();
@@ -846,7 +929,7 @@ pub fn raft_layers(object: &PrintObject) -> usize {
     object.raft_lift.map_or_else(|| object.slicing_parameters().raft_layers(), |(raft_layers, _)| raft_layers)
 }
 
-/// Print.cpp:2260-2277 `Flow Print::skirt_flow() const`, with the configuration of the first object.
+/// Print.cpp:2269-2286 `Flow Print::skirt_flow() const`, with the configuration of the first object.
 pub(crate) fn skirt_flow(config: &DynamicPrintConfig, object_config: &DynamicPrintConfig) -> Result<Flow, String> {
     let mut width = config.float_or_percent("initial_layer_line_width");
     if width.value <= 0.0 {
@@ -860,7 +943,7 @@ pub(crate) fn skirt_flow(config: &DynamicPrintConfig, object_config: &DynamicPri
     Flow::new_from_config_width(FlowRole::Perimeter, width, nozzle_diameter as f64, first_layer_height as f64).map_err(|e| format!("{e:?}"))
 }
 
-/// Print.cpp:921-937: the 0-based extruders of the volumes and of the height ranges of an object.
+/// Print.cpp:930-946: the 0-based extruders of the volumes and of the height ranges of an object.
 pub(crate) fn model_object_extruders(model_object: &ModelObject, extruders: &mut Vec<u32>) {
     for volume in &model_object.volumes {
         extruders.extend(volume_extruders(volume, model_object).into_iter().map(|extruder| (extruder - 1) as u32));
@@ -879,7 +962,7 @@ pub(crate) fn model_object_extruders(model_object: &ModelObject, extruders: &mut
     }
 }
 
-/// Model.cpp:2699-2737 `std::vector<int> ModelVolume::get_extruders() const`, 1-based.
+/// Model.cpp:2754-2790 `std::vector<int> ModelVolume::get_extruders() const`, 1-based.
 pub(crate) fn volume_extruders(volume: &ModelVolume, object: &ModelObject) -> Vec<i32> {
     if matches!(
         volume.type_(),
@@ -930,7 +1013,7 @@ pub fn object_has_support_material(object: &PrintObject) -> bool {
     config.boolean("enable_support") || config.int("enforce_support_layers") > 0 || config.int("raft_layers") > 0
 }
 
-/// Print.cpp:2356-2379 `BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std::string& name)`,
+/// Print.cpp:2365-2388 `BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std::string& name)`,
 /// the box alone, for an object without a brim.
 pub fn get_first_layer_bbox(instance: &PrintInstance<'_>) -> BoundingBox {
     let mut bbox = BoundingBox::new();
@@ -988,7 +1071,7 @@ pub fn translate_collection(collection: &mut ExtrusionEntityCollection, shift: P
 mod tests {
     use super::*;
 
-    /// The outline of the support jobs' model (Print.cpp:4942-4950): the C++ writes 122.2 for 122.25 and 120.7 for 120.75.
+    /// The outline of the support jobs' model (Print.cpp:4951-4959): the C++ writes 122.2 for 122.25 and 120.7 for 120.75.
     #[test]
     fn round_to_grid_keeps_the_grid_a_double() {
         let mut poly = Polygon { points: vec![Point::new(122_250_000, 120_750_000), Point::new(125_800_000, 146_640_000)] };

@@ -109,6 +109,14 @@ struct RecFill : public Fill
 
 using namespace Slic3r;
 
+// The multi-diameter mode asks the rule sets of the printer model from 7aff212 on (resources/info/multi_nozzle_rules.json, read
+// from the folder RESOURCES_DIR names); a model without one is refused.
+#ifdef PIN_56A57D0
+#define MULTI_DIAMETER_PRINTER
+#else
+#define MULTI_DIAMETER_PRINTER {"printer_model", "Bambu Lab H3C"},
+#endif
+
 static FILE *g_out = nullptr;
 
 static std::string hD(double v)
@@ -501,7 +509,7 @@ static const MultiRandom &multi_random(int scenario)
     MultiRandom &m = cache[scenario];
     Lcg          g{uint64_t(scenario) * 0xD1B54A32D192ED03ULL + 777};
     for (int i = 0; i < 4; ++i) g.next();
-    for (const auto &kv : std::vector<std::pair<std::string, std::string>>{{"multi_nozzle_diameter_mode", "1"}, {"extruder_nozzle_count", "2"},
+    for (const auto &kv : std::vector<std::pair<std::string, std::string>>{MULTI_DIAMETER_PRINTER {"multi_nozzle_diameter_mode", "1"}, {"extruder_nozzle_count", "2"},
                                                                            {"extruder_nozzle_diameter", "0.4,0.8"}, {"filament_diameter", "1.75,1.75,1.75"},
                                                                            {"filament_diameter_map", "0.4;0.8;0.4"}})
         m.config.emplace_back(kv);
@@ -886,7 +894,7 @@ static std::vector<std::pair<std::string, std::string>> scenario_config(int scen
     if (is_multi(scenario)) {
         // (The diameters of the three filaments are given: the number of filaments Print::apply clamps the
         // support filaments to is the size of `filament_diameter`.)
-        for (const auto &kv : std::vector<std::pair<std::string, std::string>>{{"multi_nozzle_diameter_mode", "1"}, {"extruder_nozzle_count", "2"},
+        for (const auto &kv : std::vector<std::pair<std::string, std::string>>{MULTI_DIAMETER_PRINTER {"multi_nozzle_diameter_mode", "1"}, {"extruder_nozzle_count", "2"},
                                                                                {"extruder_nozzle_diameter", "0.4,0.8"}, {"filament_diameter", "1.75,1.75,1.75"},
                                                                                {"filament_diameter_map", "0.4;0.8;0.4"}})
             c.emplace_back(kv);
@@ -1249,15 +1257,25 @@ static void run_scenario(int scenario)
     {
         const coordf_t branch_radius        = obj->config().tree_support_branch_diameter.value / 2;
         const coordf_t branch_radius_scaled = scale_(branch_radius);
+#ifdef PIN_56A57D0
         const Polygon  unit_circle          = make_circle(branch_radius_scaled, SUPPORT_TREE_CIRCLE_RESOLUTION);
+        const Polygon &unit_square          = unit_circle;
         out("in " + S + " disk " + hD(branch_radius) + " " + hD(branch_radius_scaled) + " " + POLY(unit_circle));
+#else
+        // As draw_circles() makes them: the disks of round and of square branches.
+        const TreeSupportUnitCircles unit_circle(branch_radius, PI / 4., false, 2. * ts.MAX_BRANCH_RADIUS);
+        const TreeSupportUnitCircles unit_square(branch_radius, PI / 4., true, 2. * ts.MAX_BRANCH_RADIUS);
+        out("in " + S + " disk " + hD(branch_radius) + " " + hD(branch_radius_scaled));
+        for (double radius : {0., 0.4, 1., 2.7, 6., 10., 40.})
+            out(S + " unit circle " + hD(radius) + " " + POLY(unit_circle.get(radius)) + " " + POLY(unit_square.get(radius)));
+#endif
         size_t done = 0;
         for (size_t layer_nr = 1; layer_nr < ts.contact_nodes.size() && done < 4; layer_nr += 7) {
             if (ts.contact_nodes[layer_nr].empty()) continue;
             std::vector<std::string> lines;
             for (const SupportNode *n : ts.contact_nodes[layer_nr])
                 lines.emplace_back(NODE(*n) + " d " + EXPOLY(tree_support_node_disk(*n, unit_circle, branch_radius, branch_radius_scaled, false)) + " " +
-                                   EXPOLY(tree_support_node_disk(*n, unit_circle, branch_radius, branch_radius_scaled, true, 0.9)));
+                                   EXPOLY(tree_support_node_disk(*n, unit_square, branch_radius, branch_radius_scaled, true, 0.9)));
             std::sort(lines.begin(), lines.end());
             if (H && ! g_full) {
                 std::string all;
@@ -1436,6 +1454,7 @@ static void run_helpers()
 
 int main(int argc, char **argv)
 {
+    if (const char *dir = std::getenv("RESOURCES_DIR")) set_resources_dir(dir);
     g_out  = std::fopen(argc > 1 ? argv[1] : "vectors.txt", "w");
     g_full = argc > 2 && std::string(argv[2]) == "full";
     // Optionally one scenario only (a diagnostic); any number from FIRST_RANDOM on is a random scenario, any

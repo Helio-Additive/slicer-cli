@@ -438,6 +438,15 @@ pub fn take<E: TakeEnds>(pl1: &mut Polyline, pl2: &Polyline, contour: &[Point], 
 impl TakeEnds for (usize, usize) {
     fn take(self, pl1: &mut Polyline, pl2: &Polyline, contour: &[Point], clockwise: bool) {
         let (idx_start, idx_end) = self;
+        // FillBase.cpp:464-470 (7aff212): two infill end points snapped to the same contour point (e.g. a gyroid
+        // crest touching the boundary): the connecting arc has zero length. take_cw_full() / take_ccw_full() would
+        // walk the whole contour around.
+        if idx_start == idx_end && crate::pin_7aff212!("FILL") {
+            debug_assert!(pl1.points.last() == Some(&contour[idx_start]) && pl2.points.first() == Some(&contour[idx_start]));
+            pl1.points.extend_from_slice(&pl2.points[1..]);
+            return;
+        }
+
         {
             // Reserve memory at pl1 for the connecting contour and pl2.
             let mut new_points = idx_end as i64 - idx_start as i64 - 1;
@@ -2169,12 +2178,11 @@ fn base_support_extend_infill_lines(
         }
 
         // FillBase.cpp:1816-1818 — Which side to move the point?
-        if extend_prev_idx >= 0 && extend_next_idx >= 0 {
-            if dist_y_prev < dist_y_next {
-                extend_prev_idx = -1;
-            } else {
-                extend_next_idx = -1;
-            }
+        // `dist_y_prev < dist_y_next ? extend_prev_idx : extend_next_idx = -1;` is
+        // `dist_y_prev < dist_y_next ? extend_prev_idx : (extend_next_idx = -1);` to the compiler, so nothing is cleared when
+        // the previous side is the shorter one, and the previous side is taken either way.
+        if extend_prev_idx >= 0 && extend_next_idx >= 0 && !(dist_y_prev < dist_y_next) {
+            extend_next_idx = -1;
         }
 
         // FillBase.cpp:1822-1851

@@ -12,7 +12,7 @@ first), `enable_prime_tower` 1 and `timelapse_type` 1.
 Compared: the exit status, the number of layers, the number of prime tower
 features and of tower visits, and per layer the order of the tower visits (T)
 and the object id lines (O), counted by pattern; since R1036 also the SHA-256 of
-the whole G-code (key `gcode`). Case `position` writes the tower's position
+the whole G-code less its picture (key `gcode`). Case `position` writes the tower's position
 (`wipe_tower_x` 15, `wipe_tower_y` 220, the pin's defaults, PrintConfig.cpp
 7054-7062) into the settings; case `default` leaves them to the defaults. The
 first layer's tower exits run at the C++ GCode's origin 0 (gate
@@ -26,17 +26,25 @@ import argparse
 import collections
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
+
+from pin_vectors import pin_vectors
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from published_nozzle_map import BASE, MODEL, on  # noqa: E402
 from plate_filament_routing import PROFILE  # noqa: E402
 
-VECTORS = Path(__file__).with_name("data") / "tower_without_tool_change.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, tower_without_tool_change_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "tower_without_tool_change.json")
 CHANGES = dict(on("1"), enable_prime_tower="1", timelapse_type="1")
 CASES = {"default": CHANGES, "position": dict(CHANGES, wipe_tower_x=["15"], wipe_tower_y=["220"])}
+# The picture slicer_cli writes into the G-code of a printer that is not a Bambu Lab one (the block from
+# "; THUMBNAIL_BLOCK_START" to "; THUMBNAIL_BLOCK_END" and the empty line before it) is drawn with OpenGL, so its
+# bytes are the machine's; it is left out of the hash. slicer_cli-rust writes no picture yet.
+THUMBNAIL = re.compile(rb"\n; THUMBNAIL_BLOCK_START\n(?:; [^\n]*\n)*?; THUMBNAIL_BLOCK_END\n")
 
 
 def slice_job(binary, directory, changes):
@@ -60,7 +68,7 @@ def slice_job(binary, directory, changes):
             "prime_tower_features": sum(1 for l in lines if l.strip() == "; FEATURE: Prime tower"),
             "tower_visits": sum(1 for l in lines if l.startswith("; WIPE_TOWER_START")),
             "orders": dict(sorted(orders.items())),
-            "gcode": hashlib.sha256(output.read_bytes()).hexdigest()}
+            "gcode": hashlib.sha256(THUMBNAIL.sub(b"", output.read_bytes())).hexdigest()}
 
 
 def main():

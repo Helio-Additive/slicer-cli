@@ -14,7 +14,8 @@ use libslic3r::print_apply::{generate_print_object_regions, painting_extruders_o
 use libslic3r::print_config::config_def::{static_print_config_defaults, DynamicPrintConfig};
 use libslic3r::print_config::enums::TimelapseType;
 use libslic3r_snapmaker::config_access::ConfigAccess;
-use libslic3r_snapmaker::front_end::{object_has_brim, plain_object, project_filament_count, sort_remove_duplicates};
+use libslic3r_snapmaker::front_end::{plain_object, project_filament_count, sort_remove_duplicates};
+use libslic3r_snapmaker::print_object::object_has_brim;
 
 /// Preset.cpp:1524-1587 `s_Preset_filament_options`
 #[rustfmt::skip]

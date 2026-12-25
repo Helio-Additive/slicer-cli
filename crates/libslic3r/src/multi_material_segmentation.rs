@@ -62,6 +62,32 @@ fn scale_(mm: f64) -> Coord {
     scale(mm)
 }
 
+// `scaled<coord_t>(0.01)` of `remove_duplicates(..., scaled<coord_t>(0.01), PI/6)` on the segmentation's input
+// (MultiMaterialSegmentation.cpp:2205, 2259, 2520): Point.hpp:537-541 divides by the double SCALING_FACTOR and
+// converts by truncation, and 0.01 / 0.00001 is 999.9999999999999 in double, so the length is 999 and a point
+// 999.3 units after its predecessor stays. Gate MMS_DEDUP_EPS_TRUNC (faithful); `=0` keeps the earlier rounded 1000.
+fn pin_dedup_eps_0_01() -> Coord {
+    if crate::faithful_gate("MMS_DEDUP_EPS_TRUNC") {
+        (0.01 / crate::libslic3r::scaling_factor()) as Coord
+    } else {
+        scale_(0.01)
+    }
+}
+
+// `coord_t(scale_(10.))`, the cell size of the edge grids the painted triangles are projected on
+// (MultiMaterialSegmentation.cpp:2288): the macro `scale_(val) = val / SCALING_FACTOR` (libslic3r.h:58, 81) in
+// double, converted by truncation, and 10 / 0.00001 is 999999.9999999999 in double, so a cell is 999999 units
+// wide, not 1000000. The cells decide which contour segments a painted line is tested against
+// (EdgeGrid.hpp:291-366), so one more or one fewer painted line can result. Gate MMS_GRID_RES_TRUNC (faithful);
+// `=0` keeps the earlier rounded 1000000.
+fn pin_edge_grid_resolution() -> Coord {
+    if crate::faithful_gate("MMS_GRID_RES_TRUNC") {
+        (10. / crate::libslic3r::scaling_factor()) as Coord
+    } else {
+        scale_(10.)
+    }
+}
+
 // `Slic3r::sqr(scale_(0.1f))` (MultiMaterialSegmentation.cpp:1436-1437, 2195): the macro
 // `scale_(val) = val / SCALING_FACTOR` (libslic3r.h:58, 81) on the FLOAT 0.1f, in double, not
 // rounded to an integer: 10000.000149011612^2 = 100000002.98.... Gate MMS_MIN_AREA_PIN (faithful;
@@ -3308,8 +3334,7 @@ fn tb_opening_ex(ex: &[ExPolygon], delta_scaled: f32) -> ExPolygons {
 // `trafo_f * vertex` is Eigen's `Transform<float, 3, Affine> * Vector3f`: the translation, plus the
 // product of the linear part and the vertex, whose row is summed as `a0*b0 + (a1*b1 + a2*b2)` (the
 // unrolled reduction of three coefficients) in float.
-#[allow(dead_code)]
-fn is_volume_sinking(its: &indexed_triangle_set, trafo: &crate::geometry::geometry::Transform3d) -> bool {
+pub(crate) fn is_volume_sinking(its: &indexed_triangle_set, trafo: &crate::geometry::geometry::Transform3d) -> bool {
     let trafo_f: [f32; 4] = [trafo[(2, 0)] as f32, trafo[(2, 1)] as f32, trafo[(2, 2)] as f32, trafo[(2, 3)] as f32];
     for vertex in &its.vertices {
         let z: f32 = trafo_f[3] + (trafo_f[0] * vertex.x + (trafo_f[1] * vertex.y + trafo_f[2] * vertex.z));
@@ -3341,7 +3366,7 @@ pub fn effective_color_penetration_layers(
     use crate::config::ConfigOptionResolver;
     use crate::print_config::config_def::{
         layer_grid_nozzle_diameter, multi_nozzle_bottom_color_penetration_layers, multi_nozzle_diameter_mode_enabled,
-        multi_nozzle_top_color_penetration_layers,
+        multi_nozzle_top_color_penetration_layers, throw_configuration_error,
     };
     let cfg_int = |key: &str| -> i32 { config.option(key).and_then(|o| o.get_int().ok()).unwrap_or(0) };
     let mut out = EffectiveColorPenetrationLayers {
@@ -3354,8 +3379,9 @@ pub fn effective_color_penetration_layers(
     }
 
     let nozzle_diameter: f64 = crate::print::faithful::nozzle_diameter_for_filament(print.config(), cfg_int("wall_filament") as u32) as f64;
-    out.top = multi_nozzle_top_color_penetration_layers(nozzle_diameter, out.top);
-    out.bottom = multi_nozzle_bottom_color_penetration_layers(nozzle_diameter, out.bottom);
+    // MultiMaterialSegmentation.cpp 1343-1344 (7aff212): the lookups take `object.print()->full_print_config()`.
+    out.top = throw_configuration_error(multi_nozzle_top_color_penetration_layers(print.full_print_config(), nozzle_diameter, out.top));
+    out.bottom = throw_configuration_error(multi_nozzle_bottom_color_penetration_layers(print.full_print_config(), nozzle_diameter, out.bottom));
     // A plate sliced for a single diameter is already on that nozzle's band height, one layer per extrusion.
     out.band_size = if print.single_diameter_layering_nozzle() > EPSILON {
         1
@@ -4393,6 +4419,13 @@ pub struct TopBottomCtxPrintObject<'a> {
     pub num_filaments: usize,
 }
 
+/// What the segmentation reads the painted tops and bottoms from: the live object's one merged volume, or a print
+/// object with its volumes (MMS.cpp:1356 `const PrintObject &print_object`).
+pub enum TopBottomSource<'a> {
+    Merged(&'a TopBottomCtx<'a>),
+    PrintObject(&'a dyn MmuTopBottomPrintObject),
+}
+
 impl<'a> TopBottomCtxPrintObject<'a> {
     // transform_mesh_vertices_for_slicing(painted, volume_trafo) through the FRAME_UNIFY trafo (XY scaled, Z mm).
     fn vertices_for_slicing(&self, painted: &indexed_triangle_set) -> Vec<Vec3f> {
@@ -4694,7 +4727,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
     center_offset: Point,
     // R768 — inputs for `mmu_segmentation_top_and_bottom_layers` (MMS.cpp:2393);
     // `None` reproduces the pre-R768 empty stub.
-    topbot_ctx: Option<&TopBottomCtx>,
+    topbot_ctx: Option<TopBottomSource<'_>>,
     // R770 — raw per-layer negative-volume slices (cpp `neg_slices`,
     // MMS.cpp:2217): with negative volumes the side chain segments FILLED
     // geometry (holes filled back so painted lines can match all contour
@@ -4786,7 +4819,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
         let simplified_dbg = if mmsin_dbg { Some(simplified.clone()) } else { None };
         let deduped = crate::mutable_polygon::remove_duplicates_expolygons(
             simplified,
-            scale_(0.01),
+            pin_dedup_eps_0_01(),
             std::f64::consts::PI / 6.0,
         );
         if mmsin_dbg {
@@ -4897,7 +4930,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
             }
             filled.push(crate::mutable_polygon::remove_duplicates_expolygons(
                 simplified,
-                scale_(0.01),
+                pin_dedup_eps_0_01(),
                 std::f64::consts::PI / 6.0,
             ));
         }
@@ -4951,7 +4984,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
         let mut grid = EdgeGrid::new();
         grid.set_bbox(bbox);
         let contours = expolygons_to_edge_grid_contours(&input_for_edge_grid[layer_idx]);
-        grid.create_from_polygons(&contours, scale_(10.));
+        grid.create_from_polygons(&contours, pin_edge_grid_resolution());
         edge_grids.push(grid);
     }
 
@@ -5495,12 +5528,15 @@ pub fn multi_material_segmentation_by_painting_tier1(
     let top_and_bottom_layers: Vec<Vec<ExPolygons>> = match topbot_ctx {
         // Gate MMS_TOP_BOTTOM_PIN (faithful): the C++-named port (MMS.cpp:1356-1636) over the
         // context's print-object view; `=0` keeps the Tier-1 function.
-        Some(ctx) if crate::faithful_gate("MMS_TOP_BOTTOM_PIN") => mmu_segmentation_top_and_bottom_layers(
+        Some(TopBottomSource::PrintObject(print_object)) => {
+            mmu_segmentation_top_and_bottom_layers(print_object, &input_expolygons, &|| {})
+        }
+        Some(TopBottomSource::Merged(ctx)) if crate::faithful_gate("MMS_TOP_BOTTOM_PIN") => mmu_segmentation_top_and_bottom_layers(
             &TopBottomCtxPrintObject { ctx, num_filaments: num_extruders },
             &input_expolygons,
             &|| {},
         ),
-        Some(ctx) => {
+        Some(TopBottomSource::Merged(ctx)) => {
             mmu_segmentation_top_and_bottom_layers_tier1(&input_expolygons, ctx, num_extruders)
         }
         None => vec![vec![ExPolygons::new(); num_layers]; num_extruders + 1],

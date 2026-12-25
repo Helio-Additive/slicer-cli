@@ -346,18 +346,12 @@ impl SurfaceFill {
 // BBS: used to judge whether the internal solid infill area is narrow
 // static bool is_narrow_infill_area(const ExPolygon& expolygon)
 pub fn is_narrow_infill_area(expolygon: &ExPolygon) -> bool {
-    // R732 PERF (bit-identical): the offset below is 99% of the narrow
-    // classification's cost — 1,226 calls at ~1.4 ms each, and 5.4x more
-    // expensive on exact coord_t boundaries, which is what parks the +2,905-line
-    // CLIPPER_UNION_GEO gate.
-    //
-    // A shape's inset is contained in its bounding box's inset, so if the bbox
-    // cannot survive a -NARROW_INFILL_AREA_THRESHOLD inset then neither can the
-    // shape: the result is provably empty and the answer is `true` without
-    // running clipper. Strict `<` so the exactly-equal case still takes the real
-    // path — this can only skip offsets whose result is empty by construction.
-    // NARROW_BBOX_EARLYOUT=0 restores the unconditional offset.
-    if crate::faithful_gate("NARROW_BBOX_EARLYOUT") {
+    // A shortcut by the bounding box (R732: a box that does not survive the inset means a shape that does
+    // not either) is not what Fill.cpp does, and it is wrong for a contour that runs back over itself: a
+    // strip with a spike of no width keeps the spike's reversed loop in ClipperLib's offset, grown by the
+    // delta, so `offset_ex` is not empty there and the strip is not narrow. Off unless
+    // NARROW_BBOX_EARLYOUT=1, which gives the earlier result.
+    if crate::opt_in_gate("NARROW_BBOX_EARLYOUT") {
         let bb = expolygon.contour.bounding_box();
         let min_side = std::cmp::min(bb.max.x - bb.min.x, bb.max.y - bb.min.y);
         if (min_side as f64) < 2.0 * NARROW_INFILL_AREA_THRESHOLD * crate::units_per_mm() {
@@ -1574,7 +1568,10 @@ impl Layer {
                 if let Some(full) = full_print_config {
                     if crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(full) {
                         let nozzle_diameter = crate::print::faithful::nozzle_diameter_for_filament(full, config.solid_infill_filament as u32) as f64;
-                        inset = crate::print_config::config_def::multi_nozzle_ironing_inset(nozzle_diameter, inset);
+                        // Fill.cpp 1111 (7aff212): `multi_nozzle_ironing_inset(this->object()->print()->full_print_config(), ...)`
+                        inset = crate::print_config::config_def::throw_configuration_error(
+                            crate::print_config::config_def::multi_nozzle_ironing_inset(full, nozzle_diameter, inset),
+                        );
                     }
                 }
                 by_extruder.push(IroningParams {

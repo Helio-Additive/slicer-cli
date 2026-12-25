@@ -57,6 +57,42 @@ use std::sync::{
     Arc,
 };
 
+mod bridge_over_infill;
+mod vertical_shells;
+
+/// `PrintBase::throw_if_canceled()`
+fn throw_if_canceled(this: &PrintObject) -> Result<()> {
+    if this.canceled.load(Ordering::Relaxed) {
+        return Err(Error::Cancelled);
+    }
+    Ok(())
+}
+
+/// `this->m_layers[layer]->m_regions[region_id]->flow(role)`
+fn flow(layer: &Layer, region_id: usize, role: crate::flow::FlowRole) -> Result<crate::flow::Flow> {
+    layer.regions()[region_id].flow(role, layer.height)
+}
+
+/// `this->printing_region(region_id).config()`
+fn printing_region_config(this: &PrintObject, region_id: usize) -> &crate::region_config::PrintRegionConfig {
+    this.printing_region(region_id).expect("a printing region of the object").config()
+}
+
+/// `to_polygons(const Surfaces &)`, `to_polygons(const SurfacesPtr &)`
+fn surfaces_to_polygons<'a>(surfaces: impl IntoIterator<Item = &'a crate::surface::Surface>) -> Polygons {
+    surfaces.into_iter().flat_map(|s| s.expolygon.to_polygons()).collect()
+}
+
+/// `to_expolygons(const Surfaces &)`, `to_expolygons(const SurfacesPtr &)`
+fn surfaces_to_expolygons<'a>(surfaces: impl IntoIterator<Item = &'a crate::surface::Surface>) -> crate::geometry::ExPolygons {
+    surfaces.into_iter().map(|s| s.expolygon.clone()).collect()
+}
+
+/// `surfaces_append(Surfaces &dst, ExPolygons &&src, SurfaceType surfaceType)`
+fn surfaces_append(dst: &mut crate::surface::Surfaces, src: crate::geometry::ExPolygons, surface_type: crate::surface::SurfaceType) {
+    dst.extend(src.into_iter().map(|expolygon| crate::surface::Surface::new(surface_type, expolygon)));
+}
+
 // PrintObject step IDs
 // Print.hpp:101-106
 /// Print.hpp:101
@@ -196,6 +232,24 @@ impl<'a> ObjectRef<'a> {
     }
 }
 
+/// What the two segmentations by painting read of a `PrintObjectRegions::LayerRangeRegions` (Print.hpp), in the order of its
+/// lists. A region is its place in `all_regions`.
+#[derive(Clone, Debug, Default)]
+pub struct PaintedLayerRange {
+    pub layer_height_range: (f64, f64),
+    /// `painted_regions`: the filament (from 1), the region that is painted and the one that prints the paint.
+    pub painted_regions: Vec<(usize, usize, usize)>,
+    /// `fuzzy_skin_painted_regions`: the region that is painted and the one that prints the paint.
+    pub fuzzy_skin_painted_regions: Vec<(usize, usize)>,
+}
+
+/// An instance of a print object (`PrintInstance`, Print.hpp): its place in `ModelObject::instances` and its shift, scaled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlacedInstance {
+    pub model_instance: usize,
+    pub shift: (i64, i64),
+}
+
 /// PrintObject - Individual object to be printed
 /// Print.hpp:378-693 (316 lines)
 pub struct PrintObject {
@@ -277,6 +331,10 @@ pub struct PrintObject {
     /// index i maps to painted print region `1 + i` (install_painted_regions).
     pub painted_submeshes: Vec<(u8, crate::normal_utils::indexed_triangle_set)>,
 
+    /// `PrintObject::is_mm_painted()` (Print.hpp:530) of an object sliced on the loaded Model, which keeps no painted
+    /// sub-meshes. Read it through [`PrintObject::is_mm_painted`].
+    pub(crate) mm_painted: bool,
+
     /// The first layer took the multi-region Elephant foot branch in `slice()`
     /// (PrintObjectSlice.cpp:2331-2378), so `make_perimeters` must not
     /// compensate it again.
@@ -300,6 +358,18 @@ pub struct PrintObject {
     /// `PrintObjectRegions::LayerRangeRegions::fuzzy_skin_painted_regions`: the region that prints the painted fuzzy skin of each
     /// region, (parent, region), by parent.
     pub fuzzy_skin_painted_regions: Vec<(usize, usize)>,
+    /// `PrintObject::instances()` of an object sliced on the loaded Model for an engine that finishes the live print itself
+    /// ([`crate::engine::Engine::finishes_applied_print`]). Empty for every other object, which stands for one instance.
+    pub placed_instances: Vec<PlacedInstance>,
+    /// The place of such an object, or of one that stands for one of its instances, in `print::faithful::Print::m_objects`.
+    pub(crate) print_object_id: Option<usize>,
+    /// `firstLayerReplacedBy` (PrintObjectSlice.cpp `fix_slicing_errors`): the layer whose slices the first one has.
+    pub first_layer_replaced_by: i32,
+    /// The painted regions of an object sliced on the loaded Model, by height range. Empty for an object of one merged part.
+    pub painted_layer_ranges: Vec<PaintedLayerRange>,
+    /// The painted parts of such an object for the segmentation of its top and bottom surfaces: a matrix `trafo_centered() *
+    /// get_matrix()` for each entry of `painted_submeshes_strict`.
+    pub painted_strict_trafos: Vec<[f64; 16]>,
     /// C++ `PrintInstance::shift` of the object's instance (scaled): the
     /// instance translation `Point::new_scale`d plus `m_center_offset`
     /// (PrintApply.cpp:150, PrintObject.cpp:114); `unscale` of it is the G-code
@@ -338,6 +408,13 @@ pub struct PrintObject {
     /// translation) and whether it is a negative volume; then `trafo_centered()`
     /// in the same layout.
     pub occlusion_volumes: Option<(Vec<(crate::triangle_mesh::TriangleMesh, [f64; 12], bool)>, [f64; 12])>,
+    /// `PrintObject::bounding_box()` (Print.hpp:442) where the object has no merged `mesh`: an object sliced on the
+    /// loaded Model ([`PrintObject::take_sliced_layers`]).
+    pub(crate) object_bounding_box: Option<crate::geometry::BoundingBox>,
+    /// `PrintObject::m_size` (Print.hpp) of such an object.
+    pub object_size: Option<[i64; 3]>,
+    /// `bottom_shell_layers` and `top_shell_layers` of `Print::default_region_config()`, for such an object.
+    pub default_shell_layers: Option<(i32, i32)>,
     /// The painted seam facets (`ModelVolume::seam_facets`), ENFORCER then
     /// BLOCKER, already through `trafo_centered() * volume matrix`
     /// (SeamPlacer.cpp:652-663).
@@ -377,6 +454,9 @@ pub struct PrintObject {
 
     /// Print.hpp of OrcaSlicer, `FillAdaptive::RegionOctrees m_adaptive_fill_octrees`.
     pub region_fill_octrees: Option<std::sync::Arc<crate::fill::fill_adaptive::RegionOctrees>>,
+    /// What only one of the engines keeps of an object after slicing it, for its own later steps. Only that engine's crate
+    /// knows the type.
+    pub engine_plan: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 /// PrintObject.cpp 1444-1457: an internal bridge triangulated at the bottom of its layer and rotated into the frame of the
@@ -421,12 +501,18 @@ impl PrintObject {
             shared_regions: None,
             typed_slices: false,
             painted_submeshes: Vec::new(),
+            mm_painted: false,
             l0_efc_done_in_slice: false,
             painted_submeshes_strict: Vec::new(),
             mm_negative_layer_slices: Vec::new(),
             paint_frame_offset: None,
             fuzzy_skin_submesh: None,
             fuzzy_skin_painted_regions: Vec::new(),
+            placed_instances: Vec::new(),
+            print_object_id: None,
+            first_layer_replaced_by: 0,
+            painted_layer_ranges: Vec::new(),
+            painted_strict_trafos: Vec::new(),
             instance_shift: None,
             paint_tb_trafo: None,
             raw_local_mesh: None,
@@ -437,12 +523,16 @@ impl PrintObject {
             occlusion_place: None,
             occlusion_volumes: None,
             separated_body_bboxes: Vec::new(),
+            object_bounding_box: None,
+            object_size: None,
+            default_shell_layers: None,
             seam_facets: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
             adaptive_fill_octrees: (None, None),
             region_fill_octrees: None,
+            engine_plan: None,
         }
     }
 
@@ -468,12 +558,18 @@ impl PrintObject {
             shared_regions: None,
             typed_slices: false,
             painted_submeshes: Vec::new(),
+            mm_painted: false,
             l0_efc_done_in_slice: false,
             painted_submeshes_strict: Vec::new(),
             mm_negative_layer_slices: Vec::new(),
             paint_frame_offset: None,
             fuzzy_skin_submesh: None,
             fuzzy_skin_painted_regions: Vec::new(),
+            placed_instances: Vec::new(),
+            print_object_id: None,
+            first_layer_replaced_by: 0,
+            painted_layer_ranges: Vec::new(),
+            painted_strict_trafos: Vec::new(),
             instance_shift: None,
             paint_tb_trafo: None,
             raw_local_mesh: None,
@@ -484,19 +580,39 @@ impl PrintObject {
             occlusion_place: None,
             occlusion_volumes: None,
             separated_body_bboxes: Vec::new(),
+            object_bounding_box: None,
+            object_size: None,
+            default_shell_layers: None,
             seam_facets: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
             adaptive_fill_octrees: (None, None),
             region_fill_octrees: None,
+            engine_plan: None,
         }
+    }
+
+    /// The place in `print` of the print object this one stands for: its own, or the first of its model object in a print that
+    /// was made without it.
+    pub(crate) fn place_in(&self, print: &crate::print::faithful::Print) -> Option<usize> {
+        let of_model = |k: &usize| print.m_objects.get(*k).is_some_and(|object| object.m_model_object == self.model_object_id);
+        self.print_object_id.filter(of_model).or_else(|| (0..print.m_objects.len()).find(of_model))
+    }
+
+    /// Print.hpp:530 `bool is_mm_painted() const`
+    pub fn is_mm_painted(&self) -> bool {
+        self.mm_painted || !self.painted_submeshes.is_empty()
     }
 
     /// Set shared regions
     /// Print.hpp:469-473
     pub fn set_shared_regions(&mut self, regions: Arc<PrintObjectRegions>) {
         self.shared_regions = Some(regions);
+    }
+
+    pub(crate) fn shared_regions_arc(&self) -> Option<Arc<PrintObjectRegions>> {
+        self.shared_regions.clone()
     }
 
     /// Set cancellation flag (called by Print when adding object)
@@ -592,6 +708,51 @@ impl PrintObject {
         self.slice_with_model_regions(None)
     }
 
+    /// The layers `PrintObject::slice()` (PrintObjectSlice.cpp:1098-1200) made on the loaded Model
+    /// (`print::faithful::PrintObject::slice`), for the steps that follow it. `bounding_box` is the object's own
+    /// (Print.hpp:442). The regions have to be set before: the layers are wired to them here, as at the end of
+    /// [`PrintObject::slice`].
+    pub(crate) fn take_sliced_layers(&mut self, layers: Vec<Layer>, bounding_box: crate::geometry::BoundingBox) {
+        self.layers = layers;
+        self.object_bounding_box = Some(bounding_box);
+        // The Elephant foot and the circle compensation are part of slice_volumes (PrintObjectSlice.cpp:2280-2408).
+        self.l0_efc_done_in_slice = true;
+        self.wire_layer_hierarchy();
+        self.set_step_done(PrintObjectStep::Slice);
+    }
+
+    /// The steps of `PrintObject::slice_volumes()` and `PrintObject::slice()` after the slices are assigned to the regions, for an
+    /// engine that has its own ([`crate::engine::Engine::make_slices_compensated`]), on the layers of the loaded Model. The
+    /// regions, the layers and what is painted have to be set before.
+    pub(crate) fn finish_model_slices(&mut self) -> Result<()> {
+        let engine = crate::engine::engine();
+        self.wire_layer_hierarchy();
+        if let Some(apply_conical_overhang) = engine.apply_conical_overhang() {
+            apply_conical_overhang(self)?;
+        }
+        let mm_painted = self.mm_painted;
+        if mm_painted {
+            if let Some(apply_mm_segmentation) = engine.apply_mm_segmentation() {
+                apply_mm_segmentation(self)?;
+            }
+        }
+        if let Some(apply_mixed_region_surface_offsets) = engine.apply_mixed_region_surface_offsets() {
+            apply_mixed_region_surface_offsets(self)?;
+        }
+        if self.fuzzy_skin_submesh.is_some() {
+            if let Some(apply_fuzzy_skin_segmentation) = engine.apply_fuzzy_skin_segmentation() {
+                apply_fuzzy_skin_segmentation(self)?;
+            }
+        }
+        if let Some(make_slices_compensated) = engine.make_slices_compensated() {
+            make_slices_compensated(self, mm_painted)?;
+        }
+        for layer in &mut self.layers {
+            layer.backup_untyped_slices();
+        }
+        Ok(())
+    }
+
     pub(crate) fn slice_with_model_regions(&mut self, model_regions: Option<&crate::print_object_slice::ModelGeometryRegions>) -> Result<()> {
         // Check if already sliced - avoid re-slicing
         // PrintObjectSlice.cpp:792-793
@@ -671,6 +832,21 @@ impl PrintObject {
         if use_vol_trafo {
             slicer.set_frame_trafo(self.paint_tb_trafo);
         }
+        // PrintObjectSlice.cpp:167-200: the spiral mode keeps the largest contour above the bottom shell.
+        let slicing_mode = self.config.slicing_mode.of_mesh_slicer();
+        match self.printing_region(0).filter(|_| self.config.spiral_vase) {
+            Some(region) => {
+                let region_config = region.config();
+                let zs = slicer.slice_zs(mesh)?;
+                let mut normal_below_layer = region_config.bottom_solid_layers as usize;
+                // This needs to be in sync with LayerRegion::make_perimeters() spiral_mode!
+                while normal_below_layer < zs.len() && f64::from(zs[normal_below_layer] as f32) < region_config.bottom_solid_min_thickness - crate::libslic3r::EPSILON {
+                    normal_below_layer += 1;
+                }
+                slicer.set_slicing_mode(crate::triangle_mesh_slicer::SlicingMode::PositiveLargestContour, normal_below_layer, slicing_mode);
+            }
+            None => slicer.set_slicing_mode(slicing_mode, 0, slicing_mode),
+        }
         let layers = slicer.slice_with_geometry(
             mesh,
             if use_vol_trafo { self.raw_local_mesh.as_ref() } else { None },
@@ -732,7 +908,7 @@ impl PrintObject {
 
         if let Some(plan) = model_regions {
             let center = if crate::faithful_gate("SLICE_CENTER") { self.slice_center_offset } else { (0., 0.) };
-            // R1046 PLAN_OBJECT_FRAME (faithful; worker B's hunk): on the 3MF object-frame path the plan's volumes are
+            // R1046 PLAN_OBJECT_FRAME (faithful): on the 3MF object-frame path the plan's volumes are
             // sliced through `trafo_centered()` (PrintObjectSlice.cpp 2130-2133, `slice_volumes_inner(.., this->
             // trafo_centered(), model_object()->volumes, ..)`): the instance matrix with its XY translation dropped
             // (PrintApply.cpp 151-152) and `- unscale(m_center_offset)` pretranslated (Print.hpp 421-422), the centre
@@ -807,6 +983,8 @@ impl PrintObject {
                             let mut params = crate::triangle_mesh_slicer::MeshSlicingParamsEx::default();
                             params.resolution = neg_res;
                             params.closing_radius = neg_closing;
+                            params.base.mode = self.config.slicing_mode.of_mesh_slicer();
+                            params.base.mode_below = self.config.slicing_mode.of_mesh_slicer();
                             params.base.frame_trafo = Some(*t16);
                             let mut ls = crate::triangle_mesh_slicer::slice_mesh_ex(m, &[layer.slice_z as f32], &params, &|| {});
                             if !ls.is_empty() {
@@ -993,6 +1171,10 @@ impl PrintObject {
                     .collect();
                 eprintln!("[SLICEPTS] A holes by layer: {}", head.join(" "));
             }
+        }
+        if let Some(apply_conical_overhang) = crate::engine::engine().apply_conical_overhang() {
+            self.wire_layer_hierarchy();
+            apply_conical_overhang(self)?;
         }
         // AUTO_CIRCLE_COMPENSATION_LIVE: without the segmentation below this is each layer's last
         // make_slices, so the compensation goes right before it (PrintObjectSlice.cpp:2385-2388).
@@ -1594,7 +1776,7 @@ impl PrintObject {
             0.0,
             0.0,
             mms_center_offset,
-            tb_ctx.as_ref(),
+            tb_ctx.as_ref().map(crate::multi_material_segmentation::TopBottomSource::Merged),
             if let Some(ns) = mms_neg_pin.as_ref() {
                 Some(ns.as_slice())
             } else if self.mm_negative_layer_slices.is_empty() {
@@ -2136,9 +2318,8 @@ impl PrintObject {
         // Print.hpp:442 — `bounding_box()`, which Layer::make_fills hands its
         // fillers (Fill.cpp:599, 699).
         let object_bounding_box = self
-            .mesh
-            .as_ref()
-            .and_then(crate::layer::print_object_bounding_box);
+            .object_bounding_box
+            .or_else(|| self.mesh.as_ref().and_then(crate::layer::print_object_bounding_box));
         let object_trafo_x_axis = self.occlusion_volumes.as_ref().map_or((0., 1.), |(_, trafo)| (trafo[3], trafo[0]));
         for layer in &mut self.layers {
             layer.wire_config_hierarchy(&object_config, &print_config, &all_regions);
@@ -2543,6 +2724,9 @@ impl PrintObject {
 
         // SLICE_PHASE_TIMING (R392): time prepare_infill's sub-steps to locate the
         // Majora bottleneck (the ~35s is here, not in MMS segmentation).
+        // PREPARE_INFILL_PIN (faithful): discover_vertical_shells and bridge_over_infill on polygons in scaled units, as
+        // PrintObject.cpp 2301-2685 and 3036-3890 have them; =0 gives the earlier bodies.
+        let pin_shells = crate::faithful_gate("PREPARE_INFILL_PIN");
         let __pi_t = crate::probe_enabled("SLICE_PHASE_TIMING");
         let mut __pi: Vec<(&'static str, f64)> = Vec::new();
         macro_rules! pi_phase {
@@ -2596,7 +2780,7 @@ impl PrintObject {
         /// C++: this->discover_vertical_shells();
         /// C++: m_print->throw_if_canceled();
         crate::stage_dump::pp_typed("b_prepfill", &self.layers);
-        pi_phase!("discover_vertical_shells", self.discover_vertical_shells()?);
+        pi_phase!("discover_vertical_shells", if pin_shells { vertical_shells::discover_vertical_shells(self)? } else { self.discover_vertical_shells()? });
         crate::stage_dump::pp_typed("c_vshell", &self.layers);
         // TOPDBG (diagnostics only, env-gated): Top state after discover_vertical_shells.
         if crate::debug::topdbg::enabled() {
@@ -2683,7 +2867,7 @@ impl PrintObject {
         /// PrintObject.cpp:721-723
         /// C++: this->bridge_over_infill();
         /// C++: m_print->throw_if_canceled();
-        pi_phase!("bridge_over_infill", self.bridge_over_infill()?);
+        pi_phase!("bridge_over_infill", if pin_shells { bridge_over_infill::bridge_over_infill(self)? } else { self.bridge_over_infill()? });
         crate::stage_dump::pp_typed("g_bridge", &self.layers);
         if self.canceled.load(std::sync::atomic::Ordering::Relaxed) {
             return Err(crate::Error::Cancelled);
@@ -2934,9 +3118,11 @@ impl PrintObject {
         };
         let mut vertices: Vec<[f32; 3]> = Vec::new();
         let mut indices: Vec<[usize; 3]> = Vec::new();
+        // RAW_MESH_INDICES_PIN (faithful): the engine's own indices; `=0`: each volume's triangles at its own vertices.
+        let offsets = crate::engine::engine().raw_indexed_triangle_set_offsets_volumes() || !crate::faithful_gate("RAW_MESH_INDICES_PIN");
         for (mesh, m) in volumes {
             // Model.cpp 1723-1731
-            let i0 = vertices.len();
+            let i0 = if offsets { vertices.len() } else { 0 };
             for v in mesh.vertices() {
                 let p = eigen::transform_mul_vec(&m, &eigen::Vec3d::new(v.x as f32 as f64, v.y as f32 as f64, v.z as f32 as f64));
                 vertices.push([p.x as f32, p.y as f32, p.z as f32]);
@@ -4934,6 +5120,21 @@ impl PrintObject {
                 /// PrintObject.cpp:1501-1520
                 /// C++: Surfaces top;
                 /// C++: if (detect_top) { ... }
+                // PrintObject.cpp:2011-2017: with counterbore_hole_bridging "Sacrificial Layer", process_no_bridge() may
+                // have added fill surfaces beyond the slices, which take part in the detection.
+                let region_slices = &layers[idx_layer].regions()[region_id].slices.surfaces;
+                let filled_slices: Option<Surfaces> = (region_config.counterbore_hole_bridging
+                    == crate::print_config::enums::CounterboreHoleBridgingOption::ChbFilled as i32)
+                    .then(|| {
+                        let expolygons = |surfaces: &[Surface]| surfaces.iter().map(|surface| surface.expolygon.clone()).collect::<Vec<_>>();
+                        let fill_surfaces = &layers[idx_layer].regions()[region_id].fill_surfaces.surfaces;
+                        crate::support::tree_support::cx::union_ex_2(&expolygons(region_slices), &expolygons(fill_surfaces))
+                            .into_iter()
+                            .map(|expolygon| Surface::new(SurfaceType::Internal, expolygon))
+                            .collect()
+                    });
+                let layerm_slices_surfaces: &Surfaces = filled_slices.as_ref().unwrap_or(region_slices);
+
                 let mut top = Surfaces::new();
                 if detect_top {
                     if has_upper_layer {
@@ -4941,8 +5142,7 @@ impl PrintObject {
                         /// C++: ExPolygons upper_slices = interface_shells ?
                         /// C++:     diff_ex(layerm->slices.surfaces, upper_layer->m_regions[region_id]->slices.surfaces, ApplySafetyOffset::Yes) :
                         /// C++:     diff_ex(layerm->slices.surfaces, upper_layer->lslices, ApplySafetyOffset::Yes);
-                        let current_slices =
-                            &layers[idx_layer].regions()[region_id].slices.surfaces;
+                        let current_slices = layerm_slices_surfaces;
                         let upper_diff = if interface_shells {
                             let upper_slices = &layers[idx_layer + 1].regions()[region_id]
                                 .slices
@@ -5029,8 +5229,7 @@ impl PrintObject {
                         /// C++:         diff_ex(layerm->slices.surfaces, lower_layer->lslices, ApplySafetyOffset::Yes),
                         /// C++:         offset),
                         /// C++:     surface_type_bottom_other);
-                        let current_slices =
-                            &layers[idx_layer].regions()[region_id].slices.surfaces;
+                        let current_slices = layerm_slices_surfaces;
                         let lower_lslices = &layers[idx_layer - 1].lslices;
                         let bottom_diff = diff_ex_surfaces_expolygons(
                             current_slices,
@@ -6282,7 +6481,8 @@ lines={} grown_polys={} grown_verts={}",
         if !do_generate {
             return Ok(false);
         }
-        let Some(res) = crate::support::tree_support_3d::generate_live_normal_support(print, self.model_object_id, &self.layers) else {
+        let Some(place) = self.place_in(print) else { return Ok(false) };
+        let Some(res) = crate::support::tree_support_3d::generate_live_normal_support(print, place, &self.layers) else {
             return Ok(false);
         };
         // PrintObject.cpp:858 `this->clear_support_layers();`
@@ -6319,7 +6519,8 @@ lines={} grown_polys={} grown_verts={}",
         if !do_generate {
             return Ok(false);
         }
-        let Some(res) = crate::support::tree_support_3d::generate_live_tree_support(print, self.model_object_id, &self.layers) else {
+        let Some(place) = self.place_in(print) else { return Ok(false) };
+        let Some(res) = crate::support::tree_support_3d::generate_live_tree_support_at(print, place, &self.layers) else {
             return Ok(false);
         };
         // PrintObject.cpp:858 `this->clear_support_layers();`
@@ -6368,7 +6569,10 @@ lines={} grown_polys={} grown_verts={}",
                     return Err(Error::Cancelled);
                 }
                 // PrintObject.cpp:1259
-                self.layers[layer_idx].make_ironing()?;
+                // Fill.cpp 1105-1112: in multi-diameter mode the inset is that of the rule of the solid infill
+                // filament's nozzle, read from `this->object()->print()->full_print_config()`.
+                let full_print_config = self.print_config.multi_nozzle_diameter_mode_config.0.clone();
+                self.layers[layer_idx].make_ironing_with_full_config(full_print_config.as_deref());
             }
             // PrintObject.cpp:1263  m_print->throw_if_canceled();
             if cancel_checks && self.canceled.load(Ordering::Relaxed) {
@@ -7637,11 +7841,21 @@ lines={} grown_polys={} grown_verts={}",
 
                     /// PrintObject.cpp:3405
                     /// C++: int num_solid_layers = (type == stTop) ? region_config.top_shell_layers.value : region_config.bottom_shell_layers.value;
-                    let num_solid_layers = if surface_type == SurfaceType::Top {
-                        region_config.top_solid_layers as i32
-                    } else {
-                        region_config.bottom_solid_layers as i32
-                    };
+                    // PrintObject.cpp 4244-4247 (7aff212): `effective_top_shell_parameters`,
+                    // `effective_bottom_shell_parameters`; `num_solid_layers = (type == stTop) ? top_shell.layers :
+                    // bottom_shell.layers` (4257).
+                    let multi_diameter_mode = &self.print_config.multi_nozzle_diameter_mode_config;
+                    let top_shell = multi_diameter_mode.effective_top_shell_parameters(
+                        region_config.top_solid_layers as i32,
+                        region_config.top_solid_min_thickness,
+                        region_config.solid_infill_filament as u32,
+                    );
+                    let bottom_shell = multi_diameter_mode.effective_bottom_shell_parameters(
+                        region_config.bottom_solid_layers as i32,
+                        region_config.bottom_solid_min_thickness,
+                        region_config.solid_infill_filament as u32,
+                    );
+                    let num_solid_layers = if surface_type == SurfaceType::Top { top_shell.0 } else { bottom_shell.0 };
 
                     /// PrintObject.cpp:3406-3407
                     /// C++: if (num_solid_layers == 0)
@@ -7697,8 +7911,8 @@ lines={} grown_polys={} grown_verts={}",
                     /// C++:     (type == stTop) ? --n : ++n)
                     // C++: region_config.top_shell_thickness / bottom_shell_thickness
                     // (Rust field names are the legacy top/bottom_solid_min_thickness aliases)
-                    let top_shell_thickness = region_config.top_solid_min_thickness;
-                    let bottom_shell_thickness = region_config.bottom_solid_min_thickness;
+                    let top_shell_thickness = top_shell.1;
+                    let bottom_shell_thickness = bottom_shell.1;
                     let epsilon = 1e-4;
 
                     let mut n: i32 = if surface_type == SurfaceType::Top {
@@ -8801,7 +9015,8 @@ pub mod faithful {
                     cfg_float(&self.m_config, "layer_height") / (1.max(subdivision) as f64),
                 ) as i32;
             }
-            SlicingParams::create_from_config(
+            // PrintObject.cpp 4000-4004 (7aff212): `automatic_raft_filament(*this), primary_nozzle_diameter(full_config)`.
+            SlicingParams::create_from_config_with_raft(
                 print.config(),
                 &self.m_config,
                 self.model_object(print).bounding_box().max.z,
@@ -8810,7 +9025,91 @@ pub mod faithful {
                 multiplier,
                 single_diameter_layering_nozzle,
                 &crate::engine::engine().print_shrinkage_compensation(print),
+                self.automatic_raft_filament(print),
+                crate::print_config::config_def::primary_nozzle_diameter(full_config),
             )
+        }
+
+        /// PrintObject.cpp 3943-3989 (7aff212) `static int automatic_raft_filament(const PrintObject &object)`: the
+        /// filament of the automatic raft of a multi-diameter print, picked among the filaments of the parts that
+        /// stand on the bed: one that is not TPU first, then the wider nozzle. The candidates are filaments of this
+        /// object, so no support material combination is asked. 0: no automatic raft (no raft, a support filament
+        /// that was set, no multi-diameter mode).
+        pub fn automatic_raft_filament(&self, print: &Print) -> i32 {
+            use crate::config::{ConfigOptionBools, ConfigOptionStrings};
+            use crate::print_config::config_def::{layer_grid_subdivision, multi_nozzle_diameter_mode_enabled};
+            let config = &self.m_config;
+            let print_config = print.config();
+            if cfg_int(config, "raft_layers") <= 0
+                || cfg_int(config, "support_filament") != 0
+                || !multi_nozzle_diameter_mode_enabled(print.full_print_config())
+            {
+                return 0;
+            }
+
+            let model_object = self.model_object(print);
+            if model_object.instances.is_empty() {
+                return 0;
+            }
+            // Parts reaching down to the object's bottom, within the first grid step.
+            let inst_matrix = model_object.instances[0].get_transformation().get_matrix(true, false, false, false);
+            let bottom_z = model_object.raw_bounding_box().expect("an object with instances").min.z;
+            let first_step =
+                cfg_float(print_config, "initial_layer_print_height") / (1.max(layer_grid_subdivision(print.full_print_config())) as f64);
+            let filament_types: Vec<String> = print_config
+                .option("filament_type")
+                .and_then(|o| o.as_any().downcast_ref::<ConfigOptionStrings>())
+                .map(|o| o.values.clone())
+                .unwrap_or_default();
+            let filament_diameter_count =
+                print_config.option("filament_diameter").and_then(|o| o.as_vector_base()).map(|v| v.size()).unwrap_or(0);
+            let global_features = crate::model::GlobalFeatureFilaments::from_config(print.default_region_config(), filament_diameter_count);
+            let mut filaments: Vec<i32> = Vec::new();
+            for volume in &model_object.volumes {
+                if !volume.is_model_part() {
+                    continue;
+                }
+                if volume.mesh().transformed_bounding_box(&crate::model::eigen_mul_affine(&inst_matrix, &volume.matrix())).min.z
+                    > bottom_z + first_step + EPSILON
+                {
+                    continue;
+                }
+                filaments.extend(volume.get_extruders(model_object, &global_features));
+            }
+            // sort_remove_duplicates(filaments)
+            filaments.sort();
+            filaments.dedup();
+
+            // `ConfigOptionVector::get_at(i)`: the first value past the end.
+            let bool_at = |key: &str, idx: usize| -> bool {
+                print_config.option(key).and_then(|o| o.as_any().downcast_ref::<ConfigOptionBools>()).is_some_and(|o| {
+                    if idx < o.values.len() {
+                        o.values[idx] != 0
+                    } else {
+                        o.values.first().is_some_and(|&value| value != 0)
+                    }
+                })
+            };
+            let mut best: i32 = 0;
+            let mut best_is_tpu = true;
+            let mut best_nozzle: f64 = 0.;
+            for &filament_id in &filaments {
+                if filament_id <= 0
+                    || filament_id as usize > filament_types.len()
+                    || bool_at("filament_soluble", (filament_id - 1) as usize)
+                    || bool_at("filament_is_support", (filament_id - 1) as usize)
+                {
+                    continue;
+                }
+                let tpu = crate::support_recommended_params::is_tpu_filament_type(&filament_types[(filament_id - 1) as usize]);
+                let nozzle = crate::print::faithful::nozzle_diameter_for_filament(print_config, filament_id as u32) as f64;
+                if best == 0 || (best_is_tpu && !tpu) || (best_is_tpu == tpu && nozzle > best_nozzle + EPSILON) {
+                    best = filament_id;
+                    best_is_tpu = tpu;
+                    best_nozzle = nozzle;
+                }
+            }
+            best
         }
 
         /// PrintObject.cpp:3902-3923 `std::vector<unsigned int> PrintObject::object_extruders() const`:
@@ -9105,23 +9404,28 @@ pub mod faithful {
     /// PrintObject.cpp:2270-2283 `static EffectiveShellParameters effective_top_shell_parameters(const
     /// PrintObject &object, const PrintRegionConfig &config, double base_layer_height)`
     pub fn effective_top_shell_parameters(print: &Print, config: &PrintRegionConfig, base_layer_height: f64) -> EffectiveShellParameters {
-        use crate::print_config::config_def::{multi_nozzle_diameter_mode_enabled, multi_nozzle_top_shell_layers, multi_nozzle_top_shell_thickness};
+        use crate::print_config::config_def::{
+            multi_nozzle_diameter_mode_enabled, multi_nozzle_top_shell_layers, multi_nozzle_top_shell_thickness, throw_configuration_error,
+        };
         let mut out = EffectiveShellParameters { layers: cfg_int(config, "top_shell_layers"), thickness: cfg_float(config, "top_shell_thickness") };
         if !multi_nozzle_diameter_mode_enabled(print.full_print_config()) {
             return out;
         }
         let nozzle_diameter =
             crate::print::faithful::nozzle_diameter_for_filament(print.config(), cfg_int(config, "solid_infill_filament") as u32) as f64;
-        out.layers = multi_nozzle_top_shell_layers(nozzle_diameter, out.layers);
+        // PrintObject.cpp 2376, 2378 (7aff212): the lookups take `object.print()->full_print_config()`.
+        out.layers = throw_configuration_error(multi_nozzle_top_shell_layers(print.full_print_config(), nozzle_diameter, out.layers));
         out.layers *= shell_band_size(print, nozzle_diameter, base_layer_height);
-        out.thickness = multi_nozzle_top_shell_thickness(nozzle_diameter, out.thickness);
+        out.thickness = throw_configuration_error(multi_nozzle_top_shell_thickness(print.full_print_config(), nozzle_diameter, out.thickness));
         out
     }
 
     /// PrintObject.cpp:2285-2298 `static EffectiveShellParameters effective_bottom_shell_parameters(const
     /// PrintObject &object, const PrintRegionConfig &config, double base_layer_height)`
     pub fn effective_bottom_shell_parameters(print: &Print, config: &PrintRegionConfig, base_layer_height: f64) -> EffectiveShellParameters {
-        use crate::print_config::config_def::{multi_nozzle_bottom_shell_layers, multi_nozzle_bottom_shell_thickness, multi_nozzle_diameter_mode_enabled};
+        use crate::print_config::config_def::{
+            multi_nozzle_bottom_shell_layers, multi_nozzle_bottom_shell_thickness, multi_nozzle_diameter_mode_enabled, throw_configuration_error,
+        };
         let mut out =
             EffectiveShellParameters { layers: cfg_int(config, "bottom_shell_layers"), thickness: cfg_float(config, "bottom_shell_thickness") };
         if !multi_nozzle_diameter_mode_enabled(print.full_print_config()) {
@@ -9129,9 +9433,10 @@ pub mod faithful {
         }
         let nozzle_diameter =
             crate::print::faithful::nozzle_diameter_for_filament(print.config(), cfg_int(config, "solid_infill_filament") as u32) as f64;
-        out.layers = multi_nozzle_bottom_shell_layers(nozzle_diameter, out.layers);
+        // PrintObject.cpp 2391, 2393 (7aff212)
+        out.layers = throw_configuration_error(multi_nozzle_bottom_shell_layers(print.full_print_config(), nozzle_diameter, out.layers));
         out.layers *= shell_band_size(print, nozzle_diameter, base_layer_height);
-        out.thickness = multi_nozzle_bottom_shell_thickness(nozzle_diameter, out.thickness);
+        out.thickness = throw_configuration_error(multi_nozzle_bottom_shell_thickness(print.full_print_config(), nozzle_diameter, out.thickness));
         out
     }
 
@@ -9612,7 +9917,9 @@ pub mod faithful {
         pub fn add_tree_support_layer(&mut self, id: i32, height: f64, print_z: f64, slice_z: f64) -> &mut crate::print::faithful::SupportLayer {
             let object_id = self.m_model_object;
             self.m_support_layers.push(crate::print::faithful::SupportLayer::new(id as usize, 0, object_id, height, print_z, slice_z));
-            self.m_support_layers.last_mut().unwrap()
+            let support_layer = self.m_support_layers.last_mut().unwrap();
+            support_layer.layer.support_inner_tree = true;
+            support_layer
         }
 
         /// PrintObject.cpp:1536-1540 `SupportLayer* PrintObject::add_support_layer(int id, int interface_id, coordf_t
@@ -9925,8 +10232,13 @@ pub mod faithful {
                     }
                 }
 
-                let max_volumetric_speed = filament_max_volumetric_speed[idx_for_filament];
-                let flow_ratio = filament_flow_ratio[idx_for_filament];
+                // FIDELITY-NOTE: PrintObject.cpp 357-358 index the two vectors with the row found in the variant
+                // table. A settings file whose variant table has more rows than these lists (four rows of
+                // `filament_self_index` over two values) makes the C++ read past the end, which is undefined; the
+                // port reads such a row as `ConfigOptionVector::get_at` does (Config.hpp 681-685: the first
+                // value), which is what PrintApply.cpp 1480 takes for the same row of the same list.
+                let max_volumetric_speed = crate::gcode::wipe_tower::get_at(&filament_max_volumetric_speed, idx_for_filament);
+                let flow_ratio = crate::gcode::wipe_tower::get_at(&filament_flow_ratio, idx_for_filament);
 
                 // height * (width - height * (1 - PI / 4)) * flow_ratio: the inner difference contracts to an fma.
                 let mm3_per_mm = height * (-height).mul_add(1.0 - std::f64::consts::PI / 4.0, width) * flow_ratio;
@@ -10264,6 +10576,63 @@ pub mod faithful {
                             // Save void surfaces.
                             layerm.fill_surfaces.append(intersection_clib(&internal, &clearance), SurfaceType::InternalVoid);
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    /// `PrintObject::project_and_append_custom_facets` as the supports call it for the painted enforcers and blockers.
+    #[derive(Debug, Clone, Copy)]
+    pub struct PaintedSupports;
+
+    impl crate::support::tree_support::CustomFacetsProjector for PaintedSupports {
+        /// PrintObject.cpp:6726-6765 `void PrintObject::project_and_append_custom_facets(bool seam, EnforcerBlockerType type,
+        /// std::vector<Polygons>& out, std::vector<std::pair<Vec3f, Vec3f>>* vertical_points) const`
+        ///
+        /// Every caller passes `seam == false`: the branch for the painted seam (`project_triangles_to_slabs`) is not
+        /// reached in the C++ either.
+        fn project_and_append_custom_facets(
+            &self,
+            object: &PrintObject,
+            print: &Print,
+            seam: bool,
+            type_: crate::triangle_selector::EnforcerBlockerType,
+            out: &mut Vec<crate::geometry::Polygons>,
+            mut vertical_points: Option<&mut Vec<([f32; 3], [f32; 3])>>,
+        ) {
+            assert!(!seam, "project_and_append_custom_facets() is called for painted supports only");
+            let shrink_scale = object.support_shrinkage_scale(print);
+            for mv in object.model_object(print).volumes.iter().filter(|mv| mv.is_model_part()) {
+                let custom_facets = mv.supported_facets.get_facets_strict(mv.mesh(), type_); //just for support
+                if custom_facets.indices.is_empty() {
+                    continue;
+                }
+                let trafo = crate::geometry::geometry::eigen::transform_mul(&object.trafo_centered(), &mv.get_matrix(false, false, false, false));
+                let trafo: [f64; 16] = std::array::from_fn(|i| trafo[(i / 4, i % 4)]);
+                let vp_begin = vertical_points.as_deref().map_or(0, Vec::len);
+                // Support blockers or enforcers. Project downward facing painted areas upwards to their respective slicing plane.
+                if let Some(vertical_points) = vertical_points.as_deref_mut() {
+                    crate::triangle_mesh_slicer::append_vertical_points(&custom_facets, &trafo, vertical_points);
+                }
+                let zs = crate::layer::zs_from_layers(object.layers());
+                let (_, mut projected) = crate::triangle_mesh_slicer::slice_mesh_slabs_trafo(&custom_facets, &zs, &trafo, false, true, &|| {});
+                if shrink_scale != 1. {
+                    for point in projected.iter_mut().flatten().flat_map(|poly| poly.points.iter_mut()) {
+                        point.x = (point.x as f64 * shrink_scale) as i64;
+                        point.y = (point.y as f64 * shrink_scale) as i64;
+                    }
+                    for (point, _) in vertical_points.as_deref_mut().into_iter().flat_map(|points| points[vp_begin..].iter_mut()) {
+                        point[0] *= shrink_scale as f32;
+                        point[1] *= shrink_scale as f32;
+                    }
+                }
+                // Merge these projections with the output, layer by layer.
+                if out.is_empty() {
+                    *out = projected;
+                } else {
+                    for (out, projected) in out.iter_mut().zip(projected) {
+                        out.extend(projected);
                     }
                 }
             }
@@ -10797,7 +11166,7 @@ impl PrintObject {
     /// object with several filaments. None with the gate off, with both values 0, or for a painted object: the pin
     /// compensates a painted object after its segmentation, which the live slice runs after make_slices (not ported).
     fn xy_compensation_live_scaled(&self) -> Option<(f32, f32)> {
-        if !crate::faithful_gate("XY_CONTOUR_HOLE_COMPENSATION_LIVE") || !self.painted_submeshes.is_empty() {
+        if !crate::faithful_gate("XY_CONTOUR_HOLE_COMPENSATION_LIVE") || self.is_mm_painted() {
             return None;
         }
         let sf = crate::libslic3r::scaling_factor();

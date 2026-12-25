@@ -6,15 +6,79 @@
 //! configuration classes are what is ported. With this engine installed the shared code does what
 //! Bambu Studio does everywhere else, so `slicer_cli-rust --engine snapmaker` refuses to slice.
 
+/// The gates of the move from Snapmaker Orca 2.4.1 (pin `bac6fd5`) to 2.4.2 (pin `e8f1aa0`), every one a
+/// [`faithful_gate`](::libslic3r::faithful_gate): with all of them `0` the port writes the G-code of 2.4.1.
+///
+/// A struct field or a table entry the new pin added is declared without a gate; the gate is on its use.
+pub const PIN_E8F1AA0_GATES: &[&str] = &[
+    // version.inc 13: Snapmaker_VERSION "2.4.2".
+    "PIN_E8F1AA0_VERSION",
+    // PrintConfig.cpp, PrintConfig.hpp: the options, the class members and the flow variants the pin added, the defaults
+    // and the labels it changed, and the check of wipe_tower_filament without nozzle diameters.
+    "PIN_E8F1AA0_CONFIG",
+    // LayerRegion.cpp 710-1042: the top, bottom and bridge surfaces grow by an offset of external_infill_margin instead
+    // of waves; 1073-1082: a small sparse area is made solid before that step. PrintObject.cpp 1685-1694 reads the same
+    // margin for a value no step uses.
+    "PIN_E8F1AA0_EXTERNAL_SURFACES",
+    // GCode.cpp 427-430, 9045-9061: what is left of a retraction after a wipe is retracted then, not before the wipe;
+    // 8784-8790: the acceleration of a short travel to an outer wall; 800-805, 1513-1514, 9262-9264: next_wipe_x and
+    // next_wipe_y in change_filament_gcode; 1602-1611, 1669-1674, 1681-1682: a tool change the prime tower has not
+    // planned is made without it; 1708-1712: no unloading over the tower at the end; 3523-3526: the count of layers
+    // written; 6332-6335, 6773-6793, 7006-7009: a brim is printed by the filament of its object's first walls.
+    "PIN_E8F1AA0_GCODE",
+    // GCode.cpp 8164-8212, GCode/ExtrusionProcessor.cpp: overhang_totally_speed, the overlaps the overhang speeds are
+    // for, none for bridges, and overhanging walls split every 2 mm.
+    "PIN_E8F1AA0_OVERHANG_SPEED",
+    // GCode.cpp 8357-8374: overhang_threshold_participating_cooling. GCode/CoolingBuffer.cpp: cooling_slowdown_logic,
+    // cooling_perimeter_transition_distance and when a fan speed is written.
+    "PIN_E8F1AA0_COOLING",
+    // Fill.cpp 1206-1215, FillBase.cpp 425-429: the lines of a solid layer below a top surface go in the top surface's order;
+    // FillHoneycomb.cpp 34-38: no infill for a honeycomb without a distance between its lines.
+    "PIN_E8F1AA0_FILL",
+    // PerimeterGenerator.cpp 575, 1076, 2124: external_infill_margin instead of fixed widths.
+    "PIN_E8F1AA0_INFILL_MARGIN",
+    // PrintObject.cpp 2983-2987: a bridge over sparse infill stays inside its own region on a layer of several regions.
+    "PIN_E8F1AA0_BRIDGE_REGION",
+    // PrintObjectSlice.cpp 430-484: enable_overlap_area_carving, which part keeps the area two parts share.
+    "PIN_E8F1AA0_SLICES_TO_REGIONS",
+    // TreeSupport.cpp 1817-1825: a base pattern spacing of 0 takes the flow's spacing on every layer.
+    "PIN_E8F1AA0_SUPPORT",
+    // The presets and tables of Snapmaker's printers come from the submodule Profiles, apart from the program's resources.
+    "PIN_E8F1AA0_RESOURCES",
+    // PrintObjectSlice.cpp: the heights of the passes of a mixed layer, and the rows that carry the dominant filament.
+    "PIN_E8F1AA0_LOCAL_Z",
+    // PrintObjectSlice.cpp 4381-4395: paint of the same mix keeps its virtual filament. MultiMaterialSegmentation.cpp
+    // 1439-1448: the projected top and bottom areas are joined in the order of the layers they come from.
+    "PIN_E8F1AA0_MM_SEGMENTATION",
+];
+
+/// Whether the change of Snapmaker Orca 2.4.2 that the gate `PIN_E8F1AA0_<area>` stands for is on. Asked once per call
+/// site.
+#[macro_export]
+macro_rules! pin_e8f1aa0 {
+    ($area:literal) => {{
+        static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *G.get_or_init(|| $crate::pin_e8f1aa0_gate(concat!("PIN_E8F1AA0_", $area)))
+    }};
+}
+
+/// The gate `gate`, which must be one of [`PIN_E8F1AA0_GATES`]. The other changes read options 2.4.2 added, so they are
+/// off where `PIN_E8F1AA0_CONFIG` is.
+pub fn pin_e8f1aa0_gate(gate: &'static str) -> bool {
+    debug_assert!(PIN_E8F1AA0_GATES.contains(&gate), "{gate} is not in PIN_E8F1AA0_GATES");
+    ::libslic3r::faithful_gate(gate) && ::libslic3r::faithful_gate("PIN_E8F1AA0_CONFIG")
+}
+
 pub mod aabb_tree_lines;
 pub mod brim;
 pub mod c_str;
 pub mod clipper_utils;
 pub mod config;
-pub mod config_access;
+pub use ::libslic3r::config_access;
 pub mod extruder;
 pub mod extrusion_entity;
 pub mod extrusion_line;
+pub mod filament_hot_bed_nozzle_rules;
 pub mod fill;
 pub mod fill_3d_honeycomb;
 pub mod fill_adaptive;
@@ -36,6 +100,7 @@ pub mod fuzzy_skin;
 pub mod g_code;
 pub mod g_code_writer;
 pub mod gcode;
+pub mod high_flow_compat;
 pub mod infill_pattern;
 pub mod interlocking_generator;
 pub mod layer;
@@ -44,6 +109,7 @@ pub mod layer_region_surfaces;
 pub mod libslic3r;
 pub mod libslic3r_version;
 pub mod line_split;
+pub mod local_z_order_optimizer;
 pub mod minimum_spanning_tree;
 pub mod mixed_filament;
 pub mod model;
@@ -52,6 +118,8 @@ pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
 pub mod perimeter_generator_extra;
 pub mod placeholder_parser;
+pub mod preset;
+pub mod preset_bundle;
 pub mod print;
 pub mod print_apply;
 pub mod print_config;
@@ -85,6 +153,10 @@ impl Engine for SnapmakerOrca {
 
     fn slic3r_version(&self) -> &'static str {
         libslic3r_version::SLIC3R_VERSION
+    }
+
+    fn app_version(&self) -> &'static str {
+        libslic3r_version::snapmaker_version()
     }
 
     fn slic3r_app_full_name(&self) -> &'static str {
@@ -235,7 +307,7 @@ impl Engine for SnapmakerOrca {
     }
 
     fn static_print_config_classes(&self) -> &'static [StaticPrintConfigClass] {
-        print_config::classes::STATIC_PRINT_CONFIG_CLASSES
+        print_config::static_print_config_classes()
     }
 
     fn new_static_member(&self, cls: &str) -> Option<Box<dyn ConfigOption>> {
@@ -266,9 +338,57 @@ impl Engine for SnapmakerOrca {
         config::load_from_json_key(key)
     }
 
+    fn convert_flow_type_spelling(
+        &self,
+        config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+        context: &mut ::libslic3r::config::ConfigSubstitutionContext,
+    ) -> Vec<::libslic3r::engine::FlowTypeConversion> {
+        front_end::convert_flow_type_spelling(config, context)
+    }
+
     /// Config.cpp:786-803 and 972-1003 do not.
     fn config_base_converts_fan_settings(&self) -> bool {
         false
+    }
+
+    fn front_end_names(&self) -> ::libslic3r::engine::FrontEndNames {
+        ::libslic3r::engine::FrontEndNames { app: "Snapmaker Orca", engine: "snapmaker" }
+    }
+
+    fn plate_times(&self, stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
+        front_end::plate_times(stat)
+    }
+
+    fn slicing_status_percents(&self) -> &'static [usize] {
+        &[5]
+    }
+
+    fn with_spacing_exception(&self) -> (&'static str, &'static str) {
+        // Flow.cpp:141-142
+        (
+            ::libslic3r::app_slice::ExportSlicingError::INVALID_ARGUMENT,
+            "Invalid spacing supplied to Flow::with_spacing(), check your layer height and extrusion width",
+        )
+    }
+
+    fn front_end_sets_filament_defaults(&self) -> bool {
+        false
+    }
+
+    fn engine_profiles_dir(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        front_end::snapmaker_profiles_dir(exe_dir)
+    }
+
+    fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        front_end::snapmaker_resources_root(exe_dir)
+    }
+
+    fn desktop_bed_type(&self, printer: &::libslic3r::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
+        front_end::desktop_bed_type(printer)
+    }
+
+    fn slice_warning_sentence(&self, key: &str, config: &DynamicPrintConfig, used_extruders: &[usize]) -> String {
+        front_end::slice_warning_sentence(key, config, used_extruders)
     }
 
     /// Config.hpp:662-665.
@@ -384,6 +504,16 @@ impl Engine for SnapmakerOrca {
         true
     }
 
+    /// GCodeProcessor.cpp:1967-1970: none.
+    fn g_code_processor_last_z_commands(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Model.cpp:1719-1732: it does not.
+    fn raw_indexed_triangle_set_offsets_volumes(&self) -> bool {
+        false
+    }
+
     fn print_region_flow(
         &self,
         print_config: &::libslic3r::print_config::PrintConfig,
@@ -436,12 +566,25 @@ impl Engine for SnapmakerOrca {
         print_apply::append_mixed_component_extruders(painting_extruders, num_extruders, config)
     }
 
+    /// PrintObjectSlice.cpp:430-484, with the setting `enable_overlap_area_carving`; 2.4.1 always took the smaller area.
+    fn overlap_carving(&self, config: &DynamicPrintConfig) -> ::libslic3r::print_object_slice::OverlapCarving {
+        if !pin_e8f1aa0!("SLICES_TO_REGIONS") || config.opt_bool("enable_overlap_area_carving") {
+            ::libslic3r::print_object_slice::OverlapCarving::SmallerArea
+        } else {
+            ::libslic3r::print_object_slice::OverlapCarving::LastListed
+        }
+    }
+
     fn painted_regions_of_every_filament(&self) -> bool {
         false
     }
 
     fn apply_mm_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
         Some(print_object_slice::apply_mm_segmentation)
+    }
+
+    fn apply_conical_overhang(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        Some(print_object_slice::apply_conical_overhang)
     }
 
     fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
@@ -466,6 +609,51 @@ impl Engine for SnapmakerOrca {
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
         Some(front_end::config_before_print_apply)
+    }
+
+    fn front_end_filament_switcher_off(&self) -> bool {
+        false
+    }
+
+    /// Gate SNAPMAKER_PROJECT_MODEL_PATH (`=0`: a project's parts are joined into one mesh and sliced as one part, as before).
+    fn slices_project_from_model(&self) -> bool {
+        ::libslic3r::faithful_gate("SNAPMAKER_PROJECT_MODEL_PATH")
+    }
+
+    fn finishes_applied_print(&self) -> bool {
+        false
+    }
+
+    /// Format/bbs_3mf.cpp 3827-3837, 1813-1824, 1897-1903, 4243-4305, 2763-2775, 3706, 4849.
+    fn project_reader(&self) -> &'static ::libslic3r::engine::ProjectReader {
+        const READER: ::libslic3r::engine::ProjectReader = ::libslic3r::engine::ProjectReader {
+            applications: &["BambuStudio-", "Snapmaker_Orca-"],
+            settings_of_every_file: true,
+            model_config_error_of_every_file: true,
+            plate_filament_maps: false,
+            other_layers_end_below_int_max: false,
+            layer_heights_format_version: true,
+            fuzzy_skin_attributes: &["paint_fuzzy_skin", "paint_fuzzy"],
+            centers_text_parts: true,
+        };
+        &READER
+    }
+
+    /// Off (`SNAPMAKER_PROJECT_LOAD=0`), a project is loaded as Bambu Studio's are.
+    fn load_project_settings(&self) -> Option<::libslic3r::engine::LoadProjectSettings> {
+        ::libslic3r::faithful_gate("SNAPMAKER_PROJECT_LOAD").then_some(front_end::load_project_archive::load_project_settings)
+    }
+
+    fn front_end_unbound_gcode_placeholders(&self) -> &'static [(&'static str, &'static str)] {
+        &[("nozzle_diameter_at_nozzle_id", "{nozzle_diameter[initial_extruder]}"), ("initial_nozzle_id", "{initial_extruder}")]
+    }
+
+    fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
+        Some(support::is_support_necessary)
+    }
+
+    fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {
+        Some(front_end::applied_plate::check_applied_plate)
     }
 
     fn model_default_filament(&self) -> i32 {
@@ -496,6 +684,28 @@ impl Engine for SnapmakerOrca {
 
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         false
+    }
+
+    fn front_end_states_filament_volume_in_cm3(&self) -> bool {
+        false
+    }
+
+    fn front_end_puts_towers_inside_plate(&self) -> bool {
+        false
+    }
+
+    /// BuildVolume.hpp:36 at bac6fd5: the constructor takes one printable area.
+    fn front_end_checks_extruder_areas(&self) -> bool {
+        false
+    }
+
+    fn volume_print_state(
+        &self,
+        vol: &::libslic3r::model::ModelVolume,
+        matrix: &::libslic3r::geometry::geometry::Transform3d,
+        build_volume: &::libslic3r::build_volume::BuildVolume,
+    ) -> ::libslic3r::build_volume::ObjectState {
+        model::volume_print_state(vol, matrix, build_volume)
     }
 
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
@@ -551,7 +761,7 @@ impl Engine for SnapmakerOrca {
         fill::print_object_ironing(this)
     }
 
-    /// Print.cpp:1597-2175.
+    /// Print.cpp:1606-2184.
     fn print_validate(
         &self,
         this: &::libslic3r::print::Print,
@@ -566,7 +776,7 @@ impl Engine for SnapmakerOrca {
         error
     }
 
-    /// Print.cpp:1608-1618. A single object is checked too.
+    /// Print.cpp:1617-1627. A single object is checked too.
     fn print_by_object_collisions(
         &self,
         model: &::libslic3r::model::Model,
@@ -578,21 +788,31 @@ impl Engine for SnapmakerOrca {
         (collisions.polygons, collisions.height_polygons)
     }
 
-    /// Print.cpp:983-1026.
+    /// Print.cpp:992-1035.
     fn print_extruders(&self, print: &::libslic3r::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {
         print::applied::extruders(print, conside_custom_gcode)
     }
 
-    /// Print.cpp:2621-2636
+    /// Print.cpp:2538-2546
+    fn print_estimate_curled_extrusions(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        support::support_spots_generator::estimate_curled_extrusions(this)
+    }
+
+    /// Print.cpp:2630-2645
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         print::process_wipe_tower(this)
     }
 
-    fn print_process_skirt_brim(&self, _this: &mut ::libslic3r::print::Print) -> Option<::libslic3r::Result<()>> {
-        None
+    /// Print.cpp:2646-2727
+    fn print_process_skirt_brim(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        print::process_skirt_brim(this)
     }
 
     /// Brim.cpp:1707-1771.
+    fn print_object_has_brim(&self, config: &DynamicPrintConfig, object: &::libslic3r::model::ModelObject) -> bool {
+        print_object::object_has_brim(config, object)
+    }
+
     fn make_brim(
         &self,
         print: &mut ::libslic3r::print::faithful::Print,
@@ -641,7 +861,7 @@ impl Engine for SnapmakerOrca {
         print::applied::filaments_compensate_shrinkage(full_config)
     }
 
-    /// Print.cpp:3674-3688.
+    /// Print.cpp:3683-3697.
     fn print_shrinkage_compensation(&self, print: &::libslic3r::print::faithful::Print) -> ::libslic3r::geometry::geometry::Vec3d {
         print::applied::shrinkage_compensation(print.config(), &print::applied::extruders(print, false))
     }
@@ -656,7 +876,7 @@ impl Engine for SnapmakerOrca {
         slicing::generate_object_layers(slicing_params, layer_height_profile, is_precise_z_height)
     }
 
-    /// PrintObject.cpp:3860-3968.
+    /// PrintObject.cpp:3873-3981.
     fn update_layer_height_profile(
         &self,
         model_object: &::libslic3r::model::ModelObject,
@@ -673,7 +893,7 @@ impl Engine for SnapmakerOrca {
         print_object::may_change_layer_heights(config)
     }
 
-    /// PrintObject.cpp:4425-4436.
+    /// PrintObject.cpp:4438-4449.
     fn print_object_generate_support_material(
         &self,
         this: &mut ::libslic3r::print::faithful::PrintObject,
@@ -681,7 +901,7 @@ impl Engine for SnapmakerOrca {
         print: &::libslic3r::print::faithful::Print,
         fill_factory: &dyn ::libslic3r::support::support_common::SupportFillFactory,
     ) -> ::libslic3r::Result<()> {
-        // The support code makes Snapmaker Orca's own fillers (FillBase.cpp:39-77), not the ones it is handed.
+        // The support code makes Snapmaker Orca's own fillers (FillBase.cpp:41-79), not the ones it is handed.
         let _ = fill_factory;
         support::generate_support_material(this, idx, print, &support::support_common::FillFactory)
     }
@@ -700,14 +920,10 @@ impl Engine for SnapmakerOrca {
         support::support_material::trim_support_layers_by_object(this, object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage)
     }
 
-    /// GCode.cpp:8954-8968: a support travel inside one of `support_islands`, or inside one of `base_areas` of a tree support
+    /// GCode.cpp:9004-9018: a support travel inside one of `support_islands`, or inside one of `base_areas` of a tree support
     /// layer (`support_type == stInnerTree`), is not retracted. Only TreeSupport.cpp's draw_circles() writes `base_areas`,
     /// and only on the layers of `add_tree_support_layer()` (stInnerTree), so the base areas of every layer are the ones
     /// the C++ reads.
-    /// FIDELITY-NOTE: the live layer has one list for these and for `SupportLayer::lslices`, which Print.cpp:3014-3017
-    /// (first_layer_islands) reads of a tree support layer: on the first layer every area group of the tree support is
-    /// a base (roofs, gaps and floors need a layer above the first), so the contours differ from `lslices` only in the
-    /// union that `lslices` went through.
     fn support_layer_live_islands(&self, support_layer: &::libslic3r::print::faithful::SupportLayer) -> ::libslic3r::geometry::ExPolygons {
         let mut islands = support_layer.support_islands.clone();
         islands.extend(support_layer.base_areas.iter().cloned());
@@ -733,7 +949,7 @@ impl Engine for SnapmakerOrca {
         clipper_utils::offset2_ex(clipper_utils::union_ex_polygons(current_overhang).as_slice(), (-cell_size / 2) as f32, (cell_size / 2) as f32)
     }
 
-    /// Print.cpp:2736-2779.
+    /// Print.cpp:2745-2788.
         fn export_gcode(&self, print: &::libslic3r::print::Print, output_path: &std::path::Path) -> ::libslic3r::Result<()> {
         print::export_gcode(print, output_path)
     }
@@ -744,6 +960,12 @@ impl Engine for SnapmakerOrca {
 
     fn shared_settings(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
         shared_settings::shared_settings(config)
+    }
+
+    /// This crate follows Snapmaker Orca from before those changes of Bambu Studio: none is in.
+    fn pin_7aff212(&self, gate: &'static str) -> bool {
+        let _ = gate;
+        false
     }
 }
 

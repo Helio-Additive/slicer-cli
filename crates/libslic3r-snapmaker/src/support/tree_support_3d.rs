@@ -259,6 +259,8 @@ pub fn generate_support_areas(
             stage_dump::pp_support_elements("o3_init", &move_bounds);
 
             // ### Propagate the influence areas downwards. This is an inherently serial operation.
+            // TreeSupport3D.cpp 3567
+            print.base.base.set_status(60, "Generating support", 0, -1);
             create_layer_pathing(&volumes, config, &mut move_bounds, throw_on_cancel);
             stage_dump::pp_support_elements("o3_path", &move_bounds);
 
@@ -365,6 +367,8 @@ pub fn generate_support_areas(
 
         // Don't fill in the tree supports, make them hollow with just a single sheath line.
         let object_config = object.config().clone();
+        // TreeSupport3D.cpp 3623
+        print.base.base.set_status(69, "Generating support", 0, -1);
         generate_support_toolpaths(
             &mut object.m_support_layers,
             &object_config,
@@ -401,7 +405,7 @@ pub fn generate_tree_support_3d(
     generate_support_areas(tree_support, &build_volume, &[idx], fill_factory, throw_on_cancel)
 }
 
-/// The organic style of `TreeSupport::generate()` (TreeSupport.cpp:1949-1952): `generate_tree_support_3D(*m_object,
+/// The organic style of `TreeSupport::generate()` (TreeSupport.cpp:1955-1958): `generate_tree_support_3D(*m_object,
 /// this, this->throw_on_cancel)`, with what the C++ reaches through the object.
 pub struct OrganicTreeSupport3D<'f> {
     /// The index of the object in `print.objects()` (TreeSupport3D.cpp:4083-4088).

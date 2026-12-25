@@ -26,8 +26,11 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+from pin_vectors import pin_vectors
+
 ROOT = Path(__file__).resolve().parents[2]
-VECTORS = Path(__file__).with_name("data") / "wipe_tower_rotation.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, wipe_tower_rotation_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "wipe_tower_rotation.json")
 TEE = ROOT / "tests/rust-engine/data/single_diameter_map_tee.stl"
 CUBE = ROOT / "tests/rust-engine/fixtures/Cube_25.6.stl"
 TWO_FILAMENTS = {"filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"], "sparse_infill_filament": "2",

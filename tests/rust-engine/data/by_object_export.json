@@ -1,7 +1,7 @@
 {
  "two-cubes": {
   "status": 0,
-  "lines": 30437,
+  "lines": 30441,
   "layer_count": [
    "; total layer number: 256"
   ],
@@ -14,11 +14,11 @@
   "between": [
    "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X159.618 Y65.119 E-.26977\nG1 X159.618 Y65.652 E-.20264\nG1 X160.153 Y65.117 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-1 J-.693 P1  F30000\nG1 X84 Y175 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
   ],
-  "gcode": "6e1180ffebc446a091c1f9771255793111367ec14cbedde367af43cfcd175002"
+  "gcode": "d06f5995107edc06b184a74578621de4e4c4de04badb14eef8b99014a8cc1691"
  },
  "three-cubes": {
   "status": 0,
-  "lines": 44926,
+  "lines": 44930,
   "layer_count": [
    "; total layer number: 384"
   ],
@@ -33,11 +33,11 @@
    "; stop printing object, unique label id: 78\nM625\n; remaining object ids: 79,80\nM639 BgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X112.817 Y65.119 E-.26977\nG1 X112.817 Y65.652 E-.20264\nG1 X113.352 Y65.117 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-1 J-.693 P1  F30000\nG1 X37.199 Y175 Z26.4 F30000\nM104 S220 ; set nozzle temperature",
    "; stop printing object, unique label id: 79\nM625\n; remaining object ids: 80\nM639 BAAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X24.816 Y163.12 E-.26976\nG1 X24.816 Y163.653 E-.20264\nG1 X25.352 Y163.118 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I.495 J1.112 P1  F30000\nG1 X218.801 Y77 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
   ],
-  "gcode": "632d6d34d2b3b7a5c2909a88d8e8f78c72cb9fc09725f64b8f4e09b3b7083edc"
+  "gcode": "c4ccc718ac9a4bb2c2b0247ff94b832f079e4edb77ba5ccc1fbb288543f229a1"
  },
  "two-cubes-skirt-no-brim": {
   "status": 0,
-  "lines": 29667,
+  "lines": 29671,
   "layer_count": [
    "; total layer number: 256"
   ],
@@ -50,7 +50,24 @@
   "between": [
    "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X162.554 Y62.183 E-.26977\nG1 X162.554 Y62.716 E-.20264\nG1 X163.089 Y62.181 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-.993 J-.704 P1  F30000\nG1 X81.064 Y177.936 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
   ],
-  "gcode": "e839ed392d90395fef97dc6f07d37a94173f3a3b63fabde6d5d65b554e143516"
+  "gcode": "1db964b2ada14fe17a32c23005fc9db227195b50cb84b5dc4c2e264b4811ba95"
+ },
+ "two-cubes-raft": {
+  "status": 0,
+  "lines": 30221,
+  "layer_count": [
+   "; total layer number: 260"
+  ],
+  "layer_nums": "8b602bbb9d58fafeeef4e5d7d4a1170786586a659a8f74656956bff31cb9a7bc",
+  "object_order": [
+   53,
+   54
+  ],
+  "fans": "dc3bb4fc9f40ec7c97e08938e1392c457ab5cd7345925b373986db56165e7844",
+  "between": [
+   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X159.618 Y65.119 E-.26977\nG1 X159.618 Y65.652 E-.20264\nG1 X160.153 Y65.117 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26.6 F30000\nG17\nG3 Z27 I-1 J-.693 P1  F30000\nG1 X84 Y175 Z27 F30000\nM104 S220 ; set nozzle temperature"
+  ],
+  "gcode": "3139c47a3ab1691a9c9d3de8f2f0417bb6baa1635fabd2f77aa96fad8fc477e3"
  },
  "two-cubes-sparse-2": {
   "status": 0,
@@ -67,7 +84,7 @@
   "between": [
    "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X162.554 Y62.183 E-.26977\nG1 X162.554 Y62.716 E-.20264\nG1 X163.089 Y62.181 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-.993 J-.704 P1  F30000\nG1 X81.064 Y177.936 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
   ],
-  "gcode": "4cb4ac0fb466950c4e90bd0c9f8315ed2b7646388348a952e7f85bc43ce6f55b"
+  "gcode": "0f931f8140b8c44cadaadaf3dde1b83e27b749ddaa4a12dc2aad3f916d8ee27b"
  },
  "two-cubes-sparse-2-tower": {
   "status": 0,
@@ -84,11 +101,11 @@
   "between": [
    "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X162.554 Y62.183 E-.26977\nG1 X162.554 Y62.716 E-.20264\nG1 X163.089 Y62.181 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-.993 J-.704 P1  F30000\nG1 X81.064 Y177.936 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
   ],
-  "gcode": "ef9b45df3f6ed83e579622fdb5e64936a17b07e25b0fb25eb6e8979bf292cd8b"
+  "gcode": "d1e153080683de217445d1bc4a066996eaedfb184709a6df1964c2ae3f031b16"
  },
  "two-cubes-sparse-2-tool-change": {
   "status": 0,
-  "lines": 64169,
+  "lines": 64175,
   "layer_count": [
    "; total layer number: 256"
   ],
@@ -99,101 +116,13 @@
   ],
   "fans": "9fd4c1904eaa53b162da98dc5736baa4319ec7be62959e8f453b79448dc92b51",
   "between": [
-   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F5400\nG1 X160.743 Y65.229 E-1.5469\nG1 X160.48 Y65.492 E-.35311\n; WIPE_END\nG1 E-.09999 F1800\n; filament end gcode \n\nG17\nG3 Z26 I1.217 J0 P1  F30000\n;=X1 20251031=\nM620 S0A\nM204 S9000\nG1 Z28.6 F1200\n\nG1 X70 F21000\nG1 Y245\nG1 Y265 F3000\nM400\nM106 P1 S0\nM106 P2 S0\n\nM104 S220\n\n\nM620.11 S1 I1 E-18 F523.843\n\nM400\nG1 X90 F3000\nG1 Y255 F4000\nG1 X100 F5000\nG1 X120 F15000\nG1 X20 Y50 F21000\nG1 Y-3\n\nM620.1 E F523.843 T240\nT0\nM73 E125\nM620.1 E F523.843 T240\n\n\n\nM620.11 S1 I1 E18 F523.843\nM628 S1\nG92 E0\nM73 P50 R213\nG1 E18 F523.843\nM400\nM629 S1\n\nG92 E0\n\nM83\n; FLUSH_START\n; always use highest temperature to flush\nM400\n\nM109 S240\n\n\nG1 E23.7 F523.843 ; do not need pulsatile flushing for start part\nG1 E0.690105 F50\nG1 E7.9362 F523.843\nG1 E0.690105 F50\nG1 E7.9362 F523.843\nG1 E0.690105 F50\nG1 E7.9362 F523.843\nG1 E0.690105 F50\nG1 E7.9362 F523.843\n\n; FLUSH_END\nG1 E-2 F1800\nG1 E2 F300\n\n\n\n\nG91\nG1 X3 F12000; move aside to extrude\nG90\nM83\n\n; FLUSH_START\nG1 E10.4769 F523.843\nG1 E1.1641 F50\nG1 E10.4769 F523.843\nG1 E1.1641 F50\nG1 E10.4769 F523.843\nG1 E1.1641 F50\nG1 E10.4769 F523.843\nG1 E1.1641 F50\nG1 E10.4769 F523.843\nG1 E1.1641 F50\n; FLUSH_END\nM73 P50 R212\nG1 E-2 F1800\nG1 E2 F300\n\n\n\n\n\n; FLUSH_START\nM400\nM109 S220\nG1 E2 F523.843 ;Compensate for filament spillage during waiting temperature\n; FLUSH_END\nM400\nG92 E0\nG1 E-2 F1800\nM106 P1 S255\nM400 S3\n\nG1 X70 F5000\nG1 X90 F3000\nG1 Y255 F4000\nG1 X105 F5000\nG1 Y265 F5000\nG1 X70 F10000\nG1 X100 F5000\nG1 X70 F10000\nG1 X100 F5000\n\nG1 X70 F10000\nG1 X80 F15000\nG1 X60\nG1 X80\nG1 X60\nG1 X80 ; shake to put down garbage\nG1 X100 F5000\nG1 X165 F15000; wipe and shake\nG1 Y256 ; move Y to aside, prevent collision\nM400\nG1 Z28.6 F3000\n\nM204 S500\n\n\nM621 S0A\n;_FORCE_RESUME_FAN_SPEED\nM104 S220 ; set nozzle temperature\n; filament start gcode\nM106 P3 S150\n\nM142 P1 R35 S40\nG1 Z26 F30000\nG1 X84 Y175 F30000\nG1 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
+   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F5400\nG1 X160.743 Y65.229 E-1.5469\nG1 X160.48 Y65.492 E-.35311\n; WIPE_END\nG1 E-.09999 F1800\n; filament end gcode \n\nG17\nG3 Z26 I1.217 J0 P1  F30000\n;=X1 20251031=\nM620 S0A\nM204 S9000\nG1 Z28.6 F1200\n\nG1 X70 F21000\nG1 Y245\nG1 Y265 F3000\nM400\nM106 P1 S0\nM106 P2 S0\n\nM104 S220\n\n\nM620.11 S1 I1 E-18 F523.843\n\nM400\nG1 X90 F3000\nG1 Y255 F4000\nG1 X100 F5000\nG1 X120 F15000\nG1 X20 Y50 F21000\nG1 Y-3\n\nM620.1 E F523.843 T240\nT0\nM73 E125\nM620.1 E F523.843 T240\n\n\n\nM620.11 S1 I1 E18 F523.843\nM628 S1\nG92 E0\nM73 P50 R213\nG1 E18 F523.843\nM400\nM629 S1\n\nG92 E0\n\nM83\n; FLUSH_START\n; always use highest temperature to flush\nM400\n\nM109 S240\n\n\nG1 E23.7 F523.843 ; do not need pulsatile flushing for start part\nG1 E0.690105 F50\nG1 E7.9362 F523.843\nG1 E0.690105 F50\nG1 E7.9362 F523.843\nG1 E0.690105 F50\nG1 E7.9362 F523.843\nG1 E0.690105 F50\nG1 E7.9362 F523.843\n\n; FLUSH_END\nG1 E-2 F1800\nG1 E2 F300\n\n\n\n\nG91\nG1 X3 F12000; move aside to extrude\nG90\nM83\n\n; FLUSH_START\nG1 E10.4769 F523.843\nG1 E1.1641 F50\nG1 E10.4769 F523.843\nG1 E1.1641 F50\nG1 E10.4769 F523.843\nG1 E1.1641 F50\nG1 E10.4769 F523.843\nG1 E1.1641 F50\nM73 P50 R212\nG1 E10.4769 F523.843\nG1 E1.1641 F50\n; FLUSH_END\nG1 E-2 F1800\nG1 E2 F300\n\n\n\n\n\n; FLUSH_START\nM400\nM109 S220\nG1 E2 F523.843 ;Compensate for filament spillage during waiting temperature\n; FLUSH_END\nM400\nG92 E0\nG1 E-2 F1800\nM106 P1 S255\nM400 S3\n\nG1 X70 F5000\nG1 X90 F3000\nG1 Y255 F4000\nG1 X105 F5000\nG1 Y265 F5000\nG1 X70 F10000\nG1 X100 F5000\nG1 X70 F10000\nG1 X100 F5000\n\nG1 X70 F10000\nG1 X80 F15000\nG1 X60\nG1 X80\nG1 X60\nG1 X80 ; shake to put down garbage\nG1 X100 F5000\nG1 X165 F15000; wipe and shake\nG1 Y256 ; move Y to aside, prevent collision\nM400\nG1 Z28.6 F3000\n\nM204 S500\n\n\nM621 S0A\n;_FORCE_RESUME_FAN_SPEED\nM104 S220 ; set nozzle temperature\n; filament start gcode\nM106 P3 S150\n\nM142 P1 R35 S40\nG1 Z26 F30000\nG1 X84 Y175 F30000\nG1 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
   ],
-  "gcode": "ef52c67159f4003917f5ba2c2e3d958822920a4aa03bcf23bbeb432c232917a0"
- },
- "two-cubes-sparse-2-flush-into-infill": {
-  "status": 0,
-  "lines": 30248,
-  "layer_count": [
-   "; total layer number: 256"
-  ],
-  "layer_nums": "5f8e74420c991e5a6663e1766e65ebb2135e7bf232becf311316cf767a1d6ead",
-  "object_order": [
-   53,
-   54
-  ],
-  "fans": "58f5cc5c5f078a7d28f49800461d72ee1f8d968ee82095b9aeaa591a27ebff67",
-  "between": [
-   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X162.554 Y62.183 E-.26977\nG1 X162.554 Y62.716 E-.20264\nG1 X163.089 Y62.181 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-.993 J-.704 P1  F30000\nG1 X81.064 Y177.936 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
-  ],
-  "gcode": "f5fc25779f788d5d5d127d939382c8ca79863b3139408a7b6a171e2d6e6ca764"
- },
- "h2d-two-cubes-sparse-2": {
-  "timelapse": "b741f2eb71e80b9460925610fd29d4114d0f8a7eb0af8e4ec305846d7632d44b",
-  "status": 0,
-  "lines": 40671,
-  "layer_count": [
-   "; total layer number: 256"
-  ],
-  "layer_nums": "5f8e74420c991e5a6663e1766e65ebb2135e7bf232becf311316cf767a1d6ead",
-  "object_order": [
-   53,
-   54
-  ],
-  "fans": "91a029a462c11d5943d505fd88434f264ba093be618b2d7fceed680fa0ea7056",
-  "between": [
-   "; stop printing object, unique label id: 53\nM625\n; object ids of layer 128 start: 53\nM624 AQAAAAAAAAA=\n;======== H2D 20260812========\n; SKIPPABLE_START\n; SKIPTYPE: timelapse\nM622.1 S1 ; for prev firmware, default turned on\n\nM1002 judge_flag timelapse_record_flag\nM622 J1\n    \n        M993 A2 B2 C2\n        M993 A0 B0 C0\n    \n\n    \n        M622.1 S0 ; for prev firmware, default turn off\n        M1002 set_flag smooth_safe_pos_suppoprt_flag=1\n        M1002 judge_flag smooth_safe_pos_suppoprt_flag\n        \n        M622 J0\n            \n\n            \n                M9711 M0 E1 X256 Y100 Z26 S11 C10 O0 T3000\n            \n\n            \n        M623\n\n        M622 J1\n            \n\n            \n                M9711 M0 E1 U256 V100 Z26 S11 C10 O0 T3000\n            \n\n            \n        M623\n    \n    \n    \n        M993 A3 B3 C3\n    \nM623\n; SKIPPABLE_END\n\n; object ids of this layer128 end: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\nG1 X175 Y220.8 F60000\nG1 Z26.4 F60000\nM104 S220 ; set nozzle temperature"
-  ],
-  "gcode": "3c7e849480218a9dc24b0d3dc95f07b17e9bfbfe8659185e5220afa14c935de3"
- },
- "h2d-two-cubes-sparse-2-farthest": {
-  "timelapse": "ab93fc4a7df49f7c66b02f72208af0872a341037a1d5ce22077fda017cb42651",
-  "status": 0,
-  "lines": 34030,
-  "layer_count": [
-   "; total layer number: 256"
-  ],
-  "layer_nums": "5f8e74420c991e5a6663e1766e65ebb2135e7bf232becf311316cf767a1d6ead",
-  "object_order": [
-   53,
-   54
-  ],
-  "fans": "91a029a462c11d5943d505fd88434f264ba093be618b2d7fceed680fa0ea7056",
-  "between": [
-   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F9547.055\nM204 S8000\nG1 X162.617 Y87.319 E-.26976\nG1 X162.484 Y87.452 E-.07182\nG1 X162.484 Y87.986 E-.20264\nG1 X162.617 Y87.852 E-.07182\nG1 X162.885 Y87.584 E-.14396\n; WIPE_END\nG1 E-.04 F1800\nM204 S10000\nG1 Z26 F60000\nG17\nG3 Z26.4 I-1.212 J.11 P1  F60000\nG1 X175 Y220.8 Z26.4 F60000\nM104 S220 ; set nozzle temperature"
-  ],
-  "gcode": "6b5adbcb2c4b5533778b2c3d9ca6e5d99268f37efdacc17d9c89a41a56eee0a1"
- },
- "h2d-two-cubes-sparse-2-smooth": {
-  "timelapse": "ab93fc4a7df49f7c66b02f72208af0872a341037a1d5ce22077fda017cb42651",
-  "status": 0,
-  "lines": 34544,
-  "layer_count": [
-   "; total layer number: 256"
-  ],
-  "layer_nums": "5f8e74420c991e5a6663e1766e65ebb2135e7bf232becf311316cf767a1d6ead",
-  "object_order": [
-   53,
-   54
-  ],
-  "fans": "91a029a462c11d5943d505fd88434f264ba093be618b2d7fceed680fa0ea7056",
-  "between": [
-   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F9547.055\nM204 S8000\nG1 X162.617 Y87.319 E-.26976\nG1 X162.484 Y87.452 E-.07182\nG1 X162.484 Y87.986 E-.20264\nG1 X162.617 Y87.852 E-.07182\nG1 X162.885 Y87.584 E-.14396\n; WIPE_END\nG1 E-.04 F1800\nM204 S10000\nG1 Z26 F60000\nG17\nG3 Z26.4 I-1.212 J.11 P1  F60000\nG1 X175 Y220.8 Z26.4 F60000\nM104 S220 ; set nozzle temperature"
-  ],
-  "gcode": "29af71f53c627f0bb6e7f2f10c2f64c10af38110d192804a8fbace20641ce7e4"
- },
- "two-cubes-raft": {
-  "status": 0,
-  "lines": 30217,
-  "layer_count": [
-   "; total layer number: 260"
-  ],
-  "layer_nums": "8b602bbb9d58fafeeef4e5d7d4a1170786586a659a8f74656956bff31cb9a7bc",
-  "object_order": [
-   53,
-   54
-  ],
-  "fans": "dc3bb4fc9f40ec7c97e08938e1392c457ab5cd7345925b373986db56165e7844",
-  "between": [
-   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X159.618 Y65.119 E-.26977\nG1 X159.618 Y65.652 E-.20264\nG1 X160.153 Y65.117 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26.6 F30000\nG17\nG3 Z27 I-1 J-.693 P1  F30000\nG1 X84 Y175 Z27 F30000\nM104 S220 ; set nozzle temperature"
-  ],
-  "gcode": "eaa2374730fd4f5054a288cf074206a858877ef44a8231d10cfd6efc167df4d5"
+  "gcode": "26231d25343051546503ab8c8ea628741d821142a7aafe4b95b9a83810abc138"
  },
  "two-cubes-sparse-2-first-layer-sequence": {
   "status": 0,
-  "lines": 63893,
+  "lines": 63896,
   "layer_count": [
    "; total layer number: 256"
   ],
@@ -206,11 +135,11 @@
   "between": [
    "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X159.618 Y65.119 E-.26977\nG1 X159.618 Y65.652 E-.20264\nG1 X160.153 Y65.117 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-1 J-.693 P1  F30000\nG1 X84 Y175 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
   ],
-  "gcode": "4647fa05b15f48d1f442c6242a23acf70324e4abd7f647329531f0a439eba43a"
+  "gcode": "a3d273c6173d05e4b4543fd41cd6f745f0103e4dfd0edf06d6ec83747b3779b1"
  },
  "two-cubes-sparse-2-raft": {
   "status": 0,
-  "lines": 64547,
+  "lines": 64552,
   "layer_count": [
    "; total layer number: 260"
   ],
@@ -223,6 +152,77 @@
   "between": [
    "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X159.618 Y65.119 E-.26977\nG1 X159.618 Y65.652 E-.20264\nG1 X160.153 Y65.117 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26.6 F30000\nG17\nG3 Z27 I-1 J-.693 P1  F30000\nG1 X84 Y175 Z27 F30000\nM104 S220 ; set nozzle temperature"
   ],
-  "gcode": "7df2bfec3008b5b1c466f1e1fbc6016197f5be710febf146b5dc150d01b492f6"
+  "gcode": "fa597030e9ff02256884847efbc703e61ad0ef25cee15cc752c950521964cd66"
+ },
+ "two-cubes-sparse-2-flush-into-infill": {
+  "status": 0,
+  "lines": 30252,
+  "layer_count": [
+   "; total layer number: 256"
+  ],
+  "layer_nums": "5f8e74420c991e5a6663e1766e65ebb2135e7bf232becf311316cf767a1d6ead",
+  "object_order": [
+   53,
+   54
+  ],
+  "fans": "58f5cc5c5f078a7d28f49800461d72ee1f8d968ee82095b9aeaa591a27ebff67",
+  "between": [
+   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F12000\nM204 S10000\nG1 X162.554 Y62.183 E-.26977\nG1 X162.554 Y62.716 E-.20264\nG1 X163.089 Y62.181 E-.2876\n; WIPE_END\nG1 E-.04 F1800\nG1 Z26 F30000\nG17\nG3 Z26.4 I-.993 J-.704 P1  F30000\nG1 X81.064 Y177.936 Z26.4 F30000\nM104 S220 ; set nozzle temperature"
+  ],
+  "gcode": "59ded01abd9602a7caeee03420b78bd21994f270e1eb8ddf868ad7f77267a2f4"
+ },
+ "h2d-two-cubes-sparse-2": {
+  "timelapse": "b741f2eb71e80b9460925610fd29d4114d0f8a7eb0af8e4ec305846d7632d44b",
+  "status": 0,
+  "lines": 40424,
+  "layer_count": [
+   "; total layer number: 256"
+  ],
+  "layer_nums": "5f8e74420c991e5a6663e1766e65ebb2135e7bf232becf311316cf767a1d6ead",
+  "object_order": [
+   53,
+   54
+  ],
+  "fans": "91a029a462c11d5943d505fd88434f264ba093be618b2d7fceed680fa0ea7056",
+  "between": [
+   "; stop printing object, unique label id: 53\nM625\n; object ids of layer 128 start: 53\nM624 AQAAAAAAAAA=\n;======== H2D 20260812========\n; SKIPPABLE_START\n; SKIPTYPE: timelapse\nM622.1 S1 ; for prev firmware, default turned on\n\nM1002 judge_flag timelapse_record_flag\nM622 J1\n    \n        M993 A2 B2 C2\n        M993 A0 B0 C0\n    \n\n    \n        M622.1 S0 ; for prev firmware, default turn off\n        M1002 set_flag smooth_safe_pos_suppoprt_flag=1\n        M1002 judge_flag smooth_safe_pos_suppoprt_flag\n        \n        M622 J0\n            \n\n            \n                M9711 M0 E1 X256 Y100 Z26 S11 C10 O0 T3000\n            \n\n            \n        M623\n\n        M622 J1\n            \n\n            \n                M9711 M0 E1 U256 V100 Z26 S11 C10 O0 T3000\n            \n\n            \n        M623\n    \n    \n    \n        M993 A3 B3 C3\n    \nM623\n; SKIPPABLE_END\n\n; object ids of this layer128 end: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\nG1 X175 Y220.8 F60000\nG1 Z26.4 F60000\nM104 S220 ; set nozzle temperature"
+  ],
+  "gcode": "e0cd161c5ca58404a076cf5c64b2afebfd4f7ae99d56bd2445ba3a17b48fc7e0"
+ },
+ "h2d-two-cubes-sparse-2-farthest": {
+  "timelapse": "ab93fc4a7df49f7c66b02f72208af0872a341037a1d5ce22077fda017cb42651",
+  "status": 0,
+  "lines": 33784,
+  "layer_count": [
+   "; total layer number: 256"
+  ],
+  "layer_nums": "5f8e74420c991e5a6663e1766e65ebb2135e7bf232becf311316cf767a1d6ead",
+  "object_order": [
+   53,
+   54
+  ],
+  "fans": "91a029a462c11d5943d505fd88434f264ba093be618b2d7fceed680fa0ea7056",
+  "between": [
+   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F9547.055\nM204 S8000\nG1 X162.617 Y87.319 E-.26976\nG1 X162.484 Y87.452 E-.07182\nG1 X162.484 Y87.986 E-.20264\nG1 X162.617 Y87.852 E-.07182\nG1 X162.885 Y87.584 E-.14396\n; WIPE_END\nG1 E-.04 F1800\nM204 S10000\nG1 Z26 F60000\nG17\nG3 Z26.4 I-1.212 J.11 P1  F60000\nG1 X175 Y220.8 Z26.4 F60000\nM104 S220 ; set nozzle temperature"
+  ],
+  "gcode": "038910d22c30d5e50eefbdc80ba9b7d118ec824f25710635cf9b66d2f56ae229"
+ },
+ "h2d-two-cubes-sparse-2-smooth": {
+  "timelapse": "ab93fc4a7df49f7c66b02f72208af0872a341037a1d5ce22077fda017cb42651",
+  "status": 0,
+  "lines": 34298,
+  "layer_count": [
+   "; total layer number: 256"
+  ],
+  "layer_nums": "5f8e74420c991e5a6663e1766e65ebb2135e7bf232becf311316cf767a1d6ead",
+  "object_order": [
+   53,
+   54
+  ],
+  "fans": "91a029a462c11d5943d505fd88434f264ba093be618b2d7fceed680fa0ea7056",
+  "between": [
+   "; stop printing object, unique label id: 53\nM625\n; remaining object ids: 54\nM639 AgAAAAAAAAA=\n; close powerlost recovery\nM1003 S0\n; WIPE_START\nG1 F9547.055\nM204 S8000\nG1 X162.617 Y87.319 E-.26976\nG1 X162.484 Y87.452 E-.07182\nG1 X162.484 Y87.986 E-.20264\nG1 X162.617 Y87.852 E-.07182\nG1 X162.885 Y87.584 E-.14396\n; WIPE_END\nG1 E-.04 F1800\nM204 S10000\nG1 Z26 F60000\nG17\nG3 Z26.4 I-1.212 J.11 P1  F60000\nG1 X175 Y220.8 Z26.4 F60000\nM104 S220 ; set nozzle temperature"
+  ],
+  "gcode": "821e3ea9a0263e07c012004b2be8c8bd2b7550d10818f79e2eb586b001aadaa0"
  }
 }

@@ -15,7 +15,7 @@ use libslic3r::print_config::enums::FuzzySkinType;
 /// PrintConfig.hpp `LongRectrationLevel::EnableFilament`
 const LONG_RETRACTION_ENABLE_FILAMENT: i32 = 2;
 
-/// PrintApply.cpp:1311-1327, in `Print::apply()`
+/// PrintApply.cpp:1311-1331, in `Print::apply()`
 pub fn model_uses_scarf_seam(model: &Model, config: &DynamicPrintConfig) -> bool {
     let scarf = |opt: Option<&dyn ConfigOption>| opt.and_then(|opt| opt.get_int().ok()).is_some_and(|kind| kind != 0);
     let opt_has_scarf_joint_seam = |c: &ModelConfig| scarf(c.option("seam_slope_type"));
@@ -41,7 +41,7 @@ fn plate_value_differs(opt_new: &dyn ConfigOption, opt_old: &dyn ConfigOption, p
 /// DynamicPrintConfig &new_full_config, DynamicPrintConfig &filament_overrides, int plate_index)`
 ///
 /// Collect changes to print config, account for overrides of extruder retract values by filament presets. The caller
-/// applies `new_full_config` and then `filament_overrides` to `current_config` (PrintApply.cpp:1369-1376).
+/// applies `new_full_config` and then `filament_overrides` to `current_config` (PrintApply.cpp:1373-1380).
 pub fn print_config_diffs(
     current_config: &DynamicPrintConfig,
     new_full_config: &DynamicPrintConfig,
@@ -114,7 +114,7 @@ pub fn full_print_config_diffs(current_full_config: &DynamicPrintConfig, new_ful
     Ok(full_config_diff)
 }
 
-/// PrintObject.cpp:3214-3219 `static void clamp_exturder_to_default(ConfigOptionInt &opt, size_t num_total_filaments)`
+/// PrintObject.cpp:3227-3232 `static void clamp_exturder_to_default(ConfigOptionInt &opt, size_t num_total_filaments)`
 fn clamp_exturder_to_default(config: &mut DynamicPrintConfig, key: &str, num_total_filaments: usize) {
     let opt = config.opt_int_mut(key);
     if *opt > num_total_filaments as i32 {
@@ -123,7 +123,7 @@ fn clamp_exturder_to_default(config: &mut DynamicPrintConfig, key: &str, num_tot
     }
 }
 
-/// PrintObject.cpp:3221-3233 `PrintObjectConfig PrintObject::object_config_from_model_object(const PrintObjectConfig
+/// PrintObject.cpp:3234-3246 `PrintObjectConfig PrintObject::object_config_from_model_object(const PrintObjectConfig
 /// &default_object_config, const ModelObject &object, size_t num_extruders)`
 pub fn object_config_from_model_object(default_object_config: &DynamicPrintConfig, object: &ModelObject, num_extruders: usize) -> DynamicPrintConfig {
     let mut config = default_object_config.clone();
@@ -140,7 +140,7 @@ pub fn object_config_from_model_object(default_object_config: &DynamicPrintConfi
     config
 }
 
-/// PrintObject.cpp:3238-3261 `static void apply_to_print_region_config(PrintRegionConfig &out, const DynamicPrintConfig &in)`
+/// PrintObject.cpp:3251-3274 `static void apply_to_print_region_config(PrintRegionConfig &out, const DynamicPrintConfig &in)`
 fn apply_to_print_region_config(out: &mut PrintRegionConfig, input: &DynamicPrintConfig) {
     let int = |opt: &dyn ConfigOption| opt.get_int().expect("the number of a filament");
     // 1) Copy the "extruder key to sparse_infill_filament and wall_filament.
@@ -168,7 +168,7 @@ fn apply_to_print_region_config(out: &mut PrintRegionConfig, input: &DynamicPrin
     }
 }
 
-/// PrintObject.cpp:3263-3294 `PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig
+/// PrintObject.cpp:3276-3307 `PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig
 /// &default_or_parent_region_config, const DynamicPrintConfig *layer_range_config, const ModelVolume &volume, size_t
 /// num_extruders)`. `object` is `volume.get_object()`, `model` its model, for the volume's material.
 pub fn region_config_from_model_volume(
@@ -218,7 +218,7 @@ pub fn limit_region_config(config: &mut libslic3r::region_config::PrintRegionCon
     }
 }
 
-/// PrintObject.cpp:3284-3292
+/// PrintObject.cpp:3297-3305
 fn limit_values(config: &mut DynamicPrintConfig) {
     let density = config.float("sparse_infill_density");
     // Switch of infill for very low infill rates, also avoid division by zero in infill generator for these very low rates.

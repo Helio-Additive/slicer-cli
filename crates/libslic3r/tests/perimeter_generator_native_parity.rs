@@ -9,6 +9,8 @@
 //! `PERIMETER_GENERATOR_PARITY_VECTORS` names a file of the generator to read instead of the committed
 //! one, `PERIMETER_GENERATOR_PARITY_DUMP` a file the lines of this test are written to.
 
+mod pin_vectors;
+
 use libslic3r::config::{ConfigBase, ConfigOptionEnumsGeneric, ConfigOptionResolver, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
 use libslic3r::arachne::utils::extrusion_junction::ExtrusionJunction;
 use libslic3r::arachne::utils::extrusion_line::ExtrusionLine;
@@ -23,7 +25,6 @@ use libslic3r::print::faithful::{static_config_defaults, Print, PrintRegion, Pri
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::surface::{Surface, SurfaceType};
 use std::cell::RefCell;
-use std::io::Read;
 use std::rc::Rc;
 
 fn hd(v: f64) -> String {
@@ -312,14 +313,12 @@ fn perimeter_regions_s(regions: &[PrintRegionPtr], prs: &[PerimeterRegion]) -> S
 }
 
 fn read_vectors() -> Vec<String> {
+    pin_vectors::use_pin_resources();
     if let Ok(path) = std::env::var("PERIMETER_GENERATOR_PARITY_VECTORS") {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         return text.lines().map(|l| l.to_string()).collect();
     }
-    let path = format!("{}/tests/data/perimeter_generator/vectors.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let text = pin_vectors::read_pin_vectors("perimeter_generator/vectors.txt.gz");
     text.lines().map(|l| l.to_string()).collect()
 }
 
@@ -672,14 +671,12 @@ fn pnodes_s(nodes: &[LoopNode]) -> String {
 }
 
 fn read_process_vectors() -> Vec<String> {
+    pin_vectors::use_pin_resources();
     if let Ok(path) = std::env::var("PERIMETER_GENERATOR_PROCESS_VECTORS") {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         return text.lines().map(|l| l.to_string()).collect();
     }
-    let path = format!("{}/tests/data/perimeter_generator/process_vectors.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let text = pin_vectors::read_pin_vectors("perimeter_generator/process_vectors.txt.gz");
     text.lines().map(|l| l.to_string()).collect()
 }
 
@@ -924,10 +921,7 @@ fn read_layer_groups_vectors() -> Vec<String> {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         return text.lines().map(|l| l.to_string()).collect();
     }
-    let path = format!("{}/tests/data/perimeter_generator/layer_groups_vectors.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let text = pin_vectors::read_pin_vectors("perimeter_generator/layer_groups_vectors.txt.gz");
     text.lines().map(|l| l.to_string()).collect()
 }
 
@@ -1097,10 +1091,7 @@ fn layer_make_perimeters_groups_native_parity() {
 /// whose group top has no slices of its own (has_first_band_source).
 #[test]
 fn layer_make_perimeters_patches_native_parity() {
-    let path = format!("{}/tests/data/perimeter_generator/layer_patches_vectors.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let text = pin_vectors::read_pin_vectors("perimeter_generator/layer_patches_vectors.txt.gz");
     let lines: Vec<&str> = text.lines().collect();
     let show: usize = std::env::var("LAYER_PATCHES_SHOW").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     const PARTS: [&str; 5] = ["counts", "perimeters", "thin_fills", "fill_expolygons", "fill_no_overlap"];

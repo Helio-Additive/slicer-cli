@@ -1,4 +1,4 @@
-// Copied from references/OrcaSlicer/src/slic3r/GUI/GLModel.cpp at f92a7c0 for
+// Copied from references/OrcaSlicer/src/slic3r/GUI/GLModel.cpp at 74449c7 for
 // the plate pictures. Edits, marked "slicer-cli:": with no app the smooth
 // normals are off and no current shader is asked for, as the upstream does
 // when wxApp::GetInstance() is null (the CLI); render_instanced, which only the

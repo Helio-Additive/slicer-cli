@@ -20,8 +20,11 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+from pin_vectors import pin_vectors
+
 ROOT = Path(__file__).resolve().parents[2]
-VECTORS = Path(__file__).with_name("data") / "foreign_3mf_defaults.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, foreign_3mf_defaults_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "foreign_3mf_defaults.json")
 PAINTED = ROOT / "crates/libslic3r/tests/data/painted_cube.3mf"
 CALIB = ROOT / "tests/fixtures/calib_base.3mf"
 KEYS = ["filament_colour", "printer_model", "wall_generator", "skirt_loops", "curr_bed_type", "layer_height",
@@ -45,7 +48,10 @@ def job(name, directory):
 def slice_job(binary, directory, name):
     directory.mkdir()
     output = directory / "out.gcode"
-    run = subprocess.run([binary, "-o", output, job(name, directory)], cwd=directory, capture_output=True, text=True)
+    # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+    # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+    run = subprocess.run([binary, "--project-settings-as-saved", "-o", output, job(name, directory)], cwd=directory,
+                         capture_output=True, text=True)
     events = []
     for line in run.stdout.splitlines():
         if line.startswith("[[SLICER_EVENT]] ") and '"FlatThreeMfConfigFallback"' in line:

@@ -11,6 +11,8 @@
 //! (PrintApply.cpp:2251-2263) and `Print::m_print_regions` (PrintApply.cpp:2275-2292). Every line
 //! has to be equal.
 
+mod pin_vectors;
+
 use libslic3r::config::{
     ConfigBase, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts, ConfigOptionResolver, ConfigOptionStrings, ConfigSubstitutionContext,
     ForwardCompatibilitySubstitutionRule,
@@ -752,8 +754,7 @@ fn dump_wipe_tower(o: &mut Out, print: &mut Print) {
 }
 
 fn read_vectors() -> String {
-    let path = format!("{}/tests/data/print/vectors.txt", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    pin_vectors::read_pin_vectors("print/vectors.txt")
 }
 
 #[test]
@@ -936,6 +937,11 @@ fn scoped_project_filaments_match_native_export() {
                     profile["filament_settings_id"] = vec![preset; 3].into();
                     profile["filament_diameter"] = serde_json::json!(["1.75", "1.75", "1.75"]);
                     profile["filament_colour"] = serde_json::json!(["#FFFFFF", "#000000", "#777777"]);
+                    // Two nozzle variants for each filament: slicer_cli of 7aff212 refuses a project whose lists do not
+                    // hold every filament (PrintConfig.cpp 10935-10950). Both pins give the vectors with them.
+                    let variants = ["Direct Drive Standard", "Direct Drive High Flow"];
+                    profile["filament_extruder_variant"] = variants.repeat(3).into();
+                    profile["filament_self_index"] = serde_json::json!(["1", "1", "2", "2", "3", "3"]);
                     profile["filament_map"] = serde_json::json!(["1", "1", "1"]);
                     profile["flush_volumes_matrix"] = serde_json::json!(["0","280","280","280","0","280","280","280","0"]);
                     dest.start_file(entry.name(), FileOptions::default()).unwrap();

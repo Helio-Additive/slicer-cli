@@ -1,9 +1,14 @@
 //! PrintObjectSlice.cpp.
 
+mod conical_overhang;
+mod local_z_pass_heights;
+pub mod local_z_plan;
+mod local_z_sequence;
 mod mixed_offsets;
 mod mm_segmentation;
+mod polyholes;
 
-pub use mixed_offsets::apply_mixed_region_surface_offsets;
+pub use conical_overhang::apply_conical_overhang;
 pub use mm_segmentation::apply_mm_segmentation;
 
 use crate::clipper_utils::{closing_ex, diff, diff_ex, intersection_ex, offset_ex, opening, to_polygons, union_ex, union_ex_polygons};
@@ -25,7 +30,7 @@ use libslic3r::Result;
 /// &external_perimeter_flow, const double compensation)`
 pub type ElephantFootCompensation = fn(&ExPolygons, &Flow, f64) -> ExPolygons;
 
-/// PrintObjectSlice.cpp:5333-5477, the end of `void PrintObject::slice_volumes()` ("Slicing volumes - make_slices in
+/// PrintObjectSlice.cpp:5378-5522, the end of `void PrintObject::slice_volumes()` ("Slicing volumes - make_slices in
 /// parallel"): the XY contour and hole size compensation, the Elephant foot compensation of the first
 /// `elefant_foot_compensation_layers` layers, and `Layer::make_slices()`. `mm_painted` is
 /// `num_extruders > 1 && this->is_mm_painted()`, `elephant_foot_compensation` the function of that name for expolygons and a
@@ -79,17 +84,29 @@ pub fn make_slices_compensated(this: &mut PrintObject, mm_painted: bool, elephan
     Ok(())
 }
 
-/// PrintObjectSlice.cpp:854-862, the steps of `void PrintObject::slice()` after the slices are assigned to the regions: the
-/// end of `slice_volumes()` (PrintObjectSlice.cpp:5331-5477), then `fix_slicing_errors()`.
+/// PrintObjectSlice.cpp:5350-5357: the surface offsets of the regions that print with mixed filaments, then the Local-Z plan of
+/// an object that has none from its paint.
+pub fn apply_mixed_region_surface_offsets(this: &mut PrintObject) -> Result<()> {
+    mixed_offsets::apply_mixed_region_surface_offsets(this)?;
+    local_z_plan::plan_whole_object(this);
+    Ok(())
+}
+
+/// PrintObjectSlice.cpp:872-889, the steps of `void PrintObject::slice()` after the slices are assigned to the regions: the
+/// end of `slice_volumes()` (PrintObjectSlice.cpp:5376-5522), then `fix_slicing_errors()`
+/// and the polyholes.
 pub fn finish_slices(this: &mut PrintObject, mm_painted: bool) -> Result<()> {
     crate::interlocking_generator::generate_interlocking_structure(this)?;
     make_slices_compensated(this, mm_painted, elephant_foot_compensation_expolygons_with_flow)?;
-    fix_slicing_errors(this)
+    fix_slicing_errors(this)?;
+    // Detect and process holes that should be converted to polyholes
+    polyholes::_transform_hole_to_polyholes(this);
+    Ok(())
 }
 
-/// PrintObjectSlice.cpp:696-815 `std::string fix_slicing_errors(PrintObject* object, LayerPtrs &layers, const
+/// PrintObjectSlice.cpp:714-833 `std::string fix_slicing_errors(PrintObject* object, LayerPtrs &layers, const
 /// std::function<void()> &throw_if_canceled, int &firstLayerReplacedBy)` for the layers of the live print. The text it
-/// returns is not shown by the C++ (PrintObjectSlice.cpp:863-868), and the groups of the brim, which need the layer the
+/// returns is not shown by the C++ (PrintObjectSlice.cpp:881-886), and the groups of the brim, which need the layer the
 /// first one is replaced by, are made by the print beside this one.
 fn fix_slicing_errors(this: &mut PrintObject) -> Result<()> {
     // BBS: get largest external perimenter width of all layers
@@ -151,16 +168,21 @@ fn fix_slicing_errors(this: &mut PrintObject) -> Result<()> {
             }
         }
     }
-    if layers.is_empty() {
-        // PrintObjectSlice.cpp:890-891
-        return Err(libslic3r::Error::Slicing(
-            "No layers were detected. You might want to repair your STL file(s) or check their size or thickness and retry.\n".into(),
-        ));
+    // BBS: first layer slices are sorted by volume group, if the first layer is empty and replaced by the 2nd layer
+    if first_good > 0 && layers.len() > 1 {
+        this.first_layer_replaced_by = 1;
+    }
+    if this.layers.is_empty() {
+        // PrintObjectSlice.cpp:908-909
+        return Err(libslic3r::Error::Process(libslic3r::app_slice::ExportSlicingError {
+            kind: libslic3r::app_slice::ExportSlicingError::SLICING_ERROR,
+            message: "No layers were detected. You might want to repair your STL file(s) or check their size or thickness and retry.\n".into(),
+        }));
     }
     Ok(())
 }
 
-/// PrintObjectSlice.cpp:5364-5398: optimized version for a single region layer, growing or shrinking.
+/// PrintObjectSlice.cpp:5409-5443: optimized version for a single region layer, growing or shrinking.
 fn compensate_single_region(
     layer: &mut Layer,
     xy_contour_scaled: f32,
@@ -196,7 +218,7 @@ fn compensate_single_region(
     Ok(None)
 }
 
-/// PrintObjectSlice.cpp:5399-5452: a layer of several regions.
+/// PrintObjectSlice.cpp:5444-5497: a layer of several regions.
 fn compensate_regions(
     layer: &mut Layer,
     xy_contour_scaled: f32,
@@ -259,7 +281,7 @@ fn compensate_regions(
     Ok(uncompensated)
 }
 
-/// PrintObjectSlice.cpp:5100-5204 `template<typename ThrowOnCancel> void apply_fuzzy_skin_segmentation(PrintObject
+/// PrintObjectSlice.cpp:5145-5249 `template<typename ThrowOnCancel> void apply_fuzzy_skin_segmentation(PrintObject
 /// &print_object, ThrowOnCancel throw_on_cancel)`: the slices of each region that are painted with fuzzy skin go to the region
 /// that prints it.
 pub fn apply_fuzzy_skin_segmentation(this: &mut PrintObject) -> Result<()> {
@@ -267,8 +289,15 @@ pub fn apply_fuzzy_skin_segmentation(this: &mut PrintObject) -> Result<()> {
     let segmentation = fuzzy_skin_segmentation_by_painting(this)?;
     let by_region = {
         let layers = this.layers();
-        let painted_regions = &this.fuzzy_skin_painted_regions;
-        PrintObject::parallel_for(layers.len(), |layer_id| Ok(split_layer_by_fuzzy_skin(&layers[layer_id], &segmentation[layer_id][1], painted_regions)))?
+        PrintObject::parallel_for(layers.len(), |layer_id| {
+            let layer = &layers[layer_id];
+            let painted_regions = if this.painted_layer_ranges.is_empty() {
+                &this.fuzzy_skin_painted_regions
+            } else {
+                &mm_segmentation::layer_range_at(&this.painted_layer_ranges, layer.slice_z).fuzzy_skin_painted_regions
+            };
+            Ok(split_layer_by_fuzzy_skin(layer, &segmentation[layer_id][1], painted_regions))
+        })?
     };
     for (layer, by_region) in this.layers_mut().iter_mut().zip(by_region) {
         let Some(by_region) = by_region else { continue };

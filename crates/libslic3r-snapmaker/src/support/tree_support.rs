@@ -156,10 +156,16 @@ pub fn tree_support_new<'a>(
         support_base_width,
         preset_nozzle_diameter: 0.,
         multi_nozzle_diameter_mode: false,
+        // Members of Bambu Studio's TreeSupport at pin 7aff212, which Snapmaker Orca's tree supports do not have.
+        m_raft_only_overhangs: Vec::new(),
+        m_xy_ramp: false,
+        m_ramp_collision_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+        m_ramp_draw_collision_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+        m_first_support_layer_z: 0.,
     }
 }
 
-/// TreeSupport.cpp:3899-3943 `TreeSupportData::TreeSupportData(const PrintObject &object, coordf_t xy_distance, coordf_t
+/// TreeSupport.cpp:3905-3949 `TreeSupportData::TreeSupportData(const PrintObject &object, coordf_t xy_distance, coordf_t
 /// radius_sample_resolution)`
 pub fn tree_support_data_new(object: &pf::PrintObject, xy_distance: CoordF, radius_sample_resolution: CoordF) -> TreeSupportData {
     let mut this = TreeSupportData { m_xy_distance: xy_distance, m_radius_sample_resolution: radius_sample_resolution, ..TreeSupportData::default() };
@@ -192,7 +198,7 @@ fn alloc_tree_support_preview_cache(object: &pf::PrintObject) -> TreeSupportData
     tree_support_data_new(object, xy_distance, G_CONFIG_TREE_SUPPORT_COLLISION_RESOLUTION as f64)
 }
 
-/// TreeSupport.cpp:1945-2000 `void TreeSupport::generate()`. `support_params` is the object's SupportParameters (the
+/// TreeSupport.cpp:1951-2006 `void TreeSupport::generate()`. `support_params` is the object's SupportParameters (the
 /// constructor's changes are in `this.m_support_params`), `fill_factory` makes the fillers of generate_toolpaths(),
 /// `tree_support_3d` is `generate_tree_support_3D()` of the organic style.
 pub fn generate(
@@ -291,7 +297,7 @@ pub fn create_tree_support_layers(this: &mut TreeSupport<'_>) {
     }
 }
 
-/// TreeSupport.cpp:2002-2020 `coordf_t TreeSupport::calc_branch_radius(coordf_t base_radius, size_t layers_to_top, size_t
+/// TreeSupport.cpp:2008-2026 `coordf_t TreeSupport::calc_branch_radius(coordf_t base_radius, size_t layers_to_top, size_t
 /// tip_layers, double diameter_angle_scale_factor)`
 pub fn calc_branch_radius_layers(this: &TreeSupport<'_>, base_radius: CoordF, layers_to_top: usize, tip_layers: usize, diameter_angle_scale_factor: f64) -> CoordF {
     let mut radius: f64;
@@ -310,7 +316,7 @@ pub fn calc_branch_radius_layers(this: &TreeSupport<'_>, base_radius: CoordF, la
     radius
 }
 
-/// TreeSupport.cpp:2022-2039 `coordf_t TreeSupport::calc_branch_radius(coordf_t base_radius, coordf_t mm_to_top, double
+/// TreeSupport.cpp:2028-2045 `coordf_t TreeSupport::calc_branch_radius(coordf_t base_radius, coordf_t mm_to_top, double
 /// diameter_angle_scale_factor, bool use_min_distance)`
 pub fn calc_branch_radius(this: &TreeSupport<'_>, base_radius: CoordF, mm_to_top: CoordF, diameter_angle_scale_factor: f64) -> CoordF {
     let mut radius: f64;
@@ -328,12 +334,12 @@ pub fn calc_branch_radius(this: &TreeSupport<'_>, base_radius: CoordF, mm_to_top
     radius
 }
 
-/// TreeSupport.cpp:2041-2044 `coordf_t TreeSupport::calc_radius(coordf_t mm_to_top)`
+/// TreeSupport.cpp:2047-2050 `coordf_t TreeSupport::calc_radius(coordf_t mm_to_top)`
 pub fn calc_radius(this: &TreeSupport<'_>, mm_to_top: CoordF) -> CoordF {
     calc_branch_radius(this, this.base_radius, mm_to_top, this.diameter_angle_scale_factor)
 }
 
-/// TreeSupport.cpp:2046-2051 `coordf_t TreeSupport::get_radius(const SupportNode* node)`
+/// TreeSupport.cpp:2052-2057 `coordf_t TreeSupport::get_radius(const SupportNode* node)`
 pub fn get_radius(this: &mut TreeSupport<'_>, node: NodeId) -> CoordF {
     if this.m_ts_data.contact_nodes[node].radius == 0. {
         let r = calc_radius(this, this.m_ts_data.contact_nodes[node].dist_mm_to_top);
@@ -946,7 +952,7 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
     Ok(())
 }
 
-/// The locals the lambda `insert_point` of generate_contact_points() captures, per layer (TreeSupport.cpp:3690-3720).
+/// The locals the lambda `insert_point` of generate_contact_points() captures, per layer (TreeSupport.cpp:3696-3726).
 struct ContactPointsLayer {
     layer_nr: usize,
     curr_nodes: Vec<NodeId>,
@@ -956,7 +962,7 @@ struct ContactPointsLayer {
     is_sharp_tail: bool,
 }
 
-/// TreeSupport.cpp:3701-3720 the lambda `insert_point` of generate_contact_points()
+/// TreeSupport.cpp:3707-3726 the lambda `insert_point` of generate_contact_points()
 #[allow(clippy::too_many_arguments)]
 fn contact_points_insert_point(
     this: &mut TreeSupport<'_>,
@@ -1095,7 +1101,7 @@ impl EdgeCache {
     }
 }
 
-/// TreeSupport.cpp:3607-3883 `void TreeSupport::generate_contact_points()`
+/// TreeSupport.cpp:3613-3889 `void TreeSupport::generate_contact_points()`
 ///
 /// FIDELITY-NOTE: the tbb::parallel_for over the layers runs in order; every layer fills its own
 /// `contact_nodes[layer_nr - 1]`, and `all_nodes` (a concurrent vector whose order the threads decide) is filled in
@@ -1463,7 +1469,7 @@ pub fn generate_contact_points(this: &mut TreeSupport<'_>) {
     }
 }
 
-/// TreeSupport.cpp:3476-3605 `std::vector<LayerHeightData> TreeSupport::plan_layer_heights()`
+/// TreeSupport.cpp:3482-3611 `std::vector<LayerHeightData> TreeSupport::plan_layer_heights()`
 ///
 /// The support layers are added with `add_tree_support_layer(support_layer_nr, print_z, height, print_z)`: the second
 /// argument is the height and the third the print_z (PrintObject.cpp:867), so a layer is made with them swapped, and
@@ -1616,7 +1622,7 @@ pub fn plan_layer_heights(this: &mut TreeSupport<'_>) -> Vec<LayerHeightData> {
     layer_heights
 }
 
-/// TreeSupport.cpp:3397-3474 `void TreeSupport::smooth_nodes()`
+/// TreeSupport.cpp:3403-3480 `void TreeSupport::smooth_nodes()`
 pub fn smooth_nodes(this: &mut TreeSupport<'_>) {
     use ts::{point_div, TreeNodeType};
     for layer_nr in 0..this.contact_nodes.len() {
@@ -1907,7 +1913,7 @@ fn normal(pt: Point, scale: f64) -> Point {
     ts::point_mul(pt, scale / length)
 }
 
-/// TreeSupport.cpp:2776-2784 the lambda `get_max_move_dist` of drop_nodes()
+/// TreeSupport.cpp:2782-2790 the lambda `get_max_move_dist` of drop_nodes()
 fn get_max_move_dist(this: &mut TreeSupport<'_>, node: NodeId, tan_angle: f64, support_extrusion_width: CoordF, power: i32) -> f64 {
     if this.m_ts_data.contact_nodes[node].max_move_dist == 0. {
         let radius = get_radius(this, node);
@@ -1922,7 +1928,7 @@ fn get_max_move_dist(this: &mut TreeSupport<'_>, node: NodeId, tan_angle: f64, s
     move_dist
 }
 
-/// TreeSupport.cpp:2754-3395 `void TreeSupport::drop_nodes()`
+/// TreeSupport.cpp:2760-3401 `void TreeSupport::drop_nodes()`
 ///
 /// FIDELITY-NOTE: the two passes over the nodes of a part are `tbb::parallel_for_each`, which append the nodes of the
 /// layer below under a mutex in the order the threads reach them; here the nodes are taken in order, the schedule
@@ -2648,25 +2654,13 @@ fn erase_small_area_group_holes(ts_layer: &mut pf::SupportLayer, group: usize) {
     }
 }
 
-/// Print.hpp:418-422 `bool PrintObject::has_brim() const` of Snapmaker Orca: a painted brim counts when the object has
-/// brim points, the ear brim does not count.
-fn print_object_has_brim(object: &pf::PrintObject, print: &pf::Print) -> bool {
-    use crate::print_config::enums::BrimType;
-    let config = object.config();
-    let brim_type = config.int("brim_type");
-    ((brim_type != BrimType::BtNoBrim.to_int() && config.float("brim_width") > 0.)
-        || brim_type == BrimType::BtAutoBrim.to_int()
-        || (brim_type == BrimType::BtPainted.to_int() && !object.model_object(print).brim_points.is_empty()))
-        && !object.has_raft()
-}
-
-/// Print.cpp:1058-1064 `bool Print::has_infinite_skirt() const` of Snapmaker Orca (no ooze prevention term).
+/// Print.cpp:1067-1073 `bool Print::has_infinite_skirt() const` of Snapmaker Orca (no ooze prevention term).
 fn print_has_infinite_skirt(print: &pf::Print) -> bool {
     use crate::print_config::enums::DraftShield;
     print.config().int("draft_shield") == DraftShield::DsEnabled as i32 && print.config().int("skirt_loops") > 0
 }
 
-/// TreeSupport.cpp:2307-2329 the circle of a node in draw_circles(). Snapmaker Orca's ellipse matrix is
+/// TreeSupport.cpp:2313-2335 the circle of a node in draw_circles(). Snapmaker Orca's ellipse matrix is
 /// `scale * (0 + moveX * moveY * vsize_inv)` off the diagonal, where Bambu Studio has `scale * move_x * move_y * vsize_inv`.
 fn draw_circles_node_circle(node: &SupportNode, branch_circle: &Polygon, branch_radius: CoordF, branch_radius_scaled: CoordF, square_support: bool) -> Polygon {
     let mut circle = branch_circle.clone();
@@ -2698,7 +2692,7 @@ fn draw_circles_node_circle(node: &SupportNode, branch_circle: &Polygon, branch_
     circle
 }
 
-/// TreeSupport.cpp:2261-2281 the lambda `get_collision` of draw_circles(): the outline of the object layer, offset by the
+/// TreeSupport.cpp:2267-2287 the lambda `get_collision` of draw_circles(): the outline of the object layer, offset by the
 /// top Z distance for a sharp tail and by the XY distance (the first layer gap on the first layer) otherwise, with the
 /// outlines of the layers within the top Z distance above. `cache` is the area of the kind asked for, filled when empty.
 fn draw_circles_get_collision<'c>(this: &TreeSupport<'_>, cache: &'c mut ExPolygons, obj_layer_nr: usize, sharp_tail: bool) -> &'c ExPolygons {
@@ -2731,7 +2725,7 @@ fn draw_circles_get_collision<'c>(this: &TreeSupport<'_>, cache: &'c mut ExPolyg
     cache
 }
 
-/// TreeSupport.cpp:2199-2747 `void TreeSupport::draw_circles()`
+/// TreeSupport.cpp:2205-2753 `void TreeSupport::draw_circles()`
 ///
 /// FIDELITY-NOTE: the `tbb::parallel_for` over the layers writes per layer state only; here the layers are taken in order.
 /// `print->objects()` is `m_print.objects()` and the object under work, which the caller holds apart from the Print (the
@@ -2744,7 +2738,7 @@ pub fn draw_circles(this: &mut TreeSupport<'_>) -> libslic3r::Result<()> {
     use pf::{SupportLayerAreaGroup, SupportLayerAreaType};
     use ts::{get_extents_expolygons, polygon_closest_vertex, vsize2_with_unscale};
 
-    let has_brim = this.m_print.objects().iter().chain(std::iter::once(&*this.m_object)).any(|object| print_object_has_brim(object, this.m_print));
+    let has_brim = this.m_print.objects().iter().chain(std::iter::once(&*this.m_object)).any(|object| crate::print_object::has_brim(object, this.m_print));
     let bottom_gap_layers: i32 = (this.m_slicing_params.gap_object_support / this.m_slicing_params.layer_height).round() as i32;
     let branch_radius: CoordF = this.m_object.config().float("tree_support_branch_diameter") / 2.;
     let branch_radius_scaled: CoordF = scale_(branch_radius);
@@ -3117,7 +3111,7 @@ pub fn draw_circles(this: &mut TreeSupport<'_>) -> libslic3r::Result<()> {
         // move the holes to contour so they can be well supported
 
         // check if poly's contour intersects with expoly's contour
-        // the lambda `intersects_contour` (TreeSupport.cpp:2598-2620), with its default threshold of 0.01
+        // the lambda `intersects_contour` (TreeSupport.cpp:2604-2626), with its default threshold of 0.01
         let intersects_contour = |poly: &Polygon, expoly: &ExPolygon, pt_on_poly: &mut Point, pt_on_expoly: &mut Point, pt_far_on_poly: &mut Point| -> bool {
             let dist_thresh: f32 = 0.01;
             let pl_out = cx::intersection_pl(&cx::to_polylines(expoly), &ExPolygon::new(poly.clone()));
@@ -3395,7 +3389,7 @@ fn make_perimeter_and_infill(
     Ok(())
 }
 
-/// TreeSupport.cpp:1568-1898 `void TreeSupport::generate_toolpaths()`. `support_params` is the SupportParameters of the
+/// TreeSupport.cpp:1568-1904 `void TreeSupport::generate_toolpaths()`. `support_params` is the SupportParameters of the
 /// object with the changes of the constructor, which `m_support_params` holds the shared part of.
 ///
 /// FIDELITY-NOTE: the tbb::parallel_for over the support layers runs in order; the fillers `filler_interface` and
@@ -3700,7 +3694,10 @@ pub fn generate_toolpaths(this: &mut TreeSupport<'_>, support_params: &SupportPa
                     let base_fill_pattern = if support_base_on_bed { InfillPattern::Rectilinear } else { this.m_support_params.base_fill_pattern };
                     let mut filler_support = fill_factory.new_from_type(base_fill_pattern);
                     filler_support.fill_mut().bounding_box = bbox_object.clone();
-                    filler_support.fill_mut().spacing = if support_base_on_bed { flow.spacing() } else { support_base_pattern_spacing * support_density };
+                    // TreeSupport.cpp:1817-1825: a base pattern spacing of 0 takes the flow's spacing, as the layer on the bed does.
+                    // It left the filler a step of 0 in 2.4.1.
+                    let flow_spacing = support_base_on_bed || (support_base_pattern_spacing <= 0. && crate::pin_e8f1aa0!("SUPPORT"));
+                    filler_support.fill_mut().spacing = if flow_spacing { flow.spacing() } else { support_base_pattern_spacing * support_density };
                     filler_support.fill_mut().angle = deg2rad(support_angle) as f32;
 
                     let loops: Polygons = to_polygons(std::slice::from_ref(&poly));

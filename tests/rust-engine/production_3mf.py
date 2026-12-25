@@ -15,16 +15,22 @@ import shutil
 import subprocess
 import tempfile
 
+from pin_vectors import pin_vectors
+
 DATA = Path(__file__).with_name("data")
 PROJECT = DATA / "production_parts_cube.3mf"
-VECTORS = DATA / "production_3mf.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, production_3mf_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(DATA / "production_3mf.json")
 
 
 def slice_case(binary, directory):
     directory.mkdir()
     model, output = directory / "model.3mf", directory / "out.gcode"
     shutil.copyfile(PROJECT, model)
-    run = subprocess.run([str(binary), "-o", str(output), str(model)], cwd=directory, capture_output=True, text=True)
+    # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+    # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+    run = subprocess.run([str(binary), "--project-settings-as-saved", "-o", str(output), str(model)], cwd=directory,
+                         capture_output=True, text=True)
     digest = hashlib.sha256(output.read_bytes()).hexdigest() if output.exists() else None
     return {"status": run.returncode, "gcode": digest}
 

@@ -48,6 +48,10 @@ pub const ABSOLUTE_FLUSH_GAP_TOLERANCE: i32 = 10;
 const ENUM_THRESHOLD: i64 = 10000;
 // FilamentGroup.cpp:16  static constexpr long long ENUM_EARLY_EXIT = 10000000;
 const ENUM_EARLY_EXIT: i64 = 10000000;
+// FilamentGroup.cpp:17-19 (pin 7aff212)  static constexpr int ENUM_MAX_FILAMENT_NUM = 64;
+// 去重键把每个喷嘴上的耗材集合存进一个 64 位掩码。每个耗材都被钉死在唯一喷嘴上时
+// 分配数只有 1 却可以有任意多耗材，所以位宽要单独判断，拦不住的交给 kmedoids。
+const ENUM_MAX_FILAMENT_NUM: i32 = 64;
 // FilamentGroup.cpp:17  constexpr uint32_t GOLDEN_RATIO_32 = 0x9e3779b9;
 pub const GOLDEN_RATIO_32: u32 = 0x9e3779b9;
 
@@ -628,6 +632,212 @@ pub fn estimate_dedup_enum_count(k: i32, n: i32, ctx: &FilamentGroupContext) -> 
     total / std::cmp::max(dedup_factor, 1) as i64
 }
 
+/// FilamentGroup.cpp:80-121 (pin 7aff212) `static uint64_t fnv_hash_nozzle(const std::string& diameter, int volume_type,
+/// int extruder_id, int loaded_filament, int capacity, bool prefer_non_model, bool is_master,
+/// const std::vector<double>& print_time)`: 喷嘴枚举去重使用的语义 hash：直径、流量类型、所属挤出机、已装料、容量、
+/// 支撑偏好、是否主喷嘴和按喷嘴下标查到的打印时间都会影响可交换性。
+#[allow(clippy::too_many_arguments)]
+pub fn fnv_hash_nozzle_pin_7aff212(
+    diameter: &str,
+    volume_type: i32,
+    extruder_id: i32,
+    loaded_filament: i32,
+    capacity: i32,
+    prefer_non_model: bool,
+    is_master: bool,
+    print_time: &[f64],
+) -> u64 {
+    const FNV_OFFSET_BASIS: u64 = 14695981039346656037;
+    const FNV_PRIME: u64 = 1099511628211;
+    const SALT_A: u64 = 0xA5A5A5A5A5A5A5A5;
+    const SALT_B: u64 = 0x5A5A5A5A5A5A5A5A;
+    const SALT_C: u64 = 0x3C3C3C3C3C3C3C3C;
+    const SALT_D: u64 = 0x9696969696969696;
+    const SALT_E: u64 = 0xC3C3C3C3C3C3C3C3;
+    const SALT_F: u64 = 0x6969696969696969;
+
+    let mut h: u64 = FNV_OFFSET_BASIS;
+    for &c in diameter.as_bytes() {
+        h ^= c as u64;
+        h = h.wrapping_mul(FNV_PRIME);
+    }
+    h ^= (volume_type as i64 as u64).wrapping_add(SALT_A);
+    h = h.wrapping_mul(FNV_PRIME);
+    h ^= (extruder_id as i64 as u64).wrapping_add(SALT_B);
+    h = h.wrapping_mul(FNV_PRIME);
+    if loaded_filament >= 0 {
+        h ^= (loaded_filament as i64 as u64).wrapping_add(SALT_C);
+        h = h.wrapping_mul(FNV_PRIME);
+    }
+    if capacity >= 0 {
+        h ^= (capacity as i64 as u64).wrapping_add(SALT_D);
+        h = h.wrapping_mul(FNV_PRIME);
+    }
+    h ^= (prefer_non_model as u64).wrapping_add(SALT_E);
+    h = h.wrapping_mul(FNV_PRIME);
+    h ^= (is_master as u64).wrapping_add(SALT_F);
+    h = h.wrapping_mul(FNV_PRIME);
+    for &time in print_time {
+        // std::hash<double>{}(time): 0 for both zeros, the value's bits otherwise.
+        h ^= if time == 0.0 { 0 } else { time.to_bits() };
+        h = h.wrapping_mul(FNV_PRIME);
+    }
+
+    h
+}
+
+/// FilamentGroup.cpp:235-260 (pin 7aff212) `static std::vector<std::vector<int>> build_enum_candidates(int k,
+/// const std::vector<unsigned int>& used_filaments, const std::unordered_map<int, std::vector<int>>& unplaceable_limits)`
+///
+/// 枚举的搜索域：每个耗材可以放置的喷嘴集合。口径、流量类型、所属挤出机和几何不可打印限制
+/// 都已经由 rebuild_nozzle_unprintables 归并到 unplaceable_limits 里，这里把它翻成正向候选集合。
+/// 某个耗材在所有喷嘴上都不可放置时退回全部喷嘴，保持“硬约束无解时按软约束择优”的既有语义。
+pub fn build_enum_candidates(k: i32, used_filaments: &[u32], unplaceable_limits: &UnplaceableLimits) -> Vec<Vec<i32>> {
+    let n = used_filaments.len() as i32;
+    let no_limit: Vec<i32> = Vec::new();
+    let mut candidates: Vec<Vec<i32>> = vec![Vec::new(); n as usize];
+    for i in 0..n {
+        let unplaceable: &Vec<i32> = match unplaceable_limits.get(i) {
+            Some(v) => v,
+            None => &no_limit,
+        };
+        for g in 0..k {
+            if !unplaceable.contains(&g) {
+                candidates[i as usize].push(g);
+            }
+        }
+
+        if candidates[i as usize].is_empty() {
+            // BOOST_LOG_TRIVIAL(warning) << ... << "filament fits no nozzle, fall back to all nozzles";
+            // candidates[i].resize(k); std::iota(candidates[i].begin(), candidates[i].end(), 0);
+            candidates[i as usize] = (0..k).collect();
+        }
+    }
+    candidates
+}
+
+/// FilamentGroup.cpp:262-272 (pin 7aff212) `static std::optional<long long> count_enum_assignments(
+/// const std::vector<std::vector<int>>& candidates)`
+///
+/// 枚举实际会走的分配数：各耗材候选集合大小的乘积。超过 ENUM_EARLY_EXIT 返回空值，
+/// 既避免把乘积算到溢出，也不会让越限的规模被当成循环上界用出去。
+pub fn count_enum_assignments(candidates: &[Vec<i32>]) -> Option<i64> {
+    let mut total: i64 = 1;
+    for cand in candidates {
+        total = total.wrapping_mul(cand.len() as i64);
+        if total > ENUM_EARLY_EXIT {
+            return None;
+        }
+    }
+    Some(total)
+}
+
+/// FilamentGroup.cpp:274-301 (pin 7aff212) `static std::vector<uint64_t> build_nozzle_dedup_hashes(const FilamentGroupContext& ctx)`
+///
+/// 每个喷嘴在枚举去重时使用的语义 hash，分到 hash 相同的喷嘴上的分组只会被评估一次，所以打分时
+/// 按喷嘴下标读取的字段都要放进 hash：calc_group_by_enum 读的容量、prefer_non_model_filament 和
+/// master_extruder_id，以及 TimeEvaluator::get_estimated_time 读的打印时间。
+pub fn build_nozzle_dedup_hashes(ctx: &FilamentGroupContext) -> Vec<u64> {
+    let k = ctx.nozzle_info.nozzle_list.len() as i32;
+    let mut hashes: Vec<u64> = vec![0; k as usize];
+    for nozzle_idx in 0..k {
+        let nozzle = &ctx.nozzle_info.nozzle_list[nozzle_idx as usize];
+        let loaded_filament = match ctx.nozzle_info.nozzle_status.get(nozzle.group_id) {
+            Some(&v) => v,
+            None => -1,
+        };
+        let nozzle_capacity = if nozzle_idx < ctx.nozzle_info.per_nozzle_capacity.len() as i32 {
+            ctx.nozzle_info.per_nozzle_capacity[nozzle_idx as usize]
+        } else {
+            -1
+        };
+        let prefer_non_model =
+            nozzle_idx < ctx.machine_info.prefer_non_model_filament.len() as i32 && ctx.machine_info.prefer_non_model_filament[nozzle_idx as usize];
+        let is_master = nozzle_idx == ctx.machine_info.master_extruder_id;
+        // 与 get_estimated_time 的读法一致，缺项按 0 计；遍历的是同一个容器，各喷嘴的顺序相同
+        let mut print_time: Vec<f64> = Vec::new();
+        if ctx.speed_info.group_with_time {
+            for (_filament, filament_time) in ctx.speed_info.filament_print_time.iter() {
+                print_time.push(match filament_time.get(nozzle_idx) {
+                    Some(&t) => t,
+                    None => 0.0,
+                });
+            }
+        }
+        hashes[nozzle_idx as usize] = fnv_hash_nozzle_pin_7aff212(
+            &nozzle.diameter,
+            nozzle.volume_type as i32,
+            nozzle.extruder_id,
+            loaded_filament,
+            nozzle_capacity,
+            prefer_non_model,
+            is_master,
+            &print_time,
+        );
+    }
+    hashes
+}
+
+/// FilamentGroup.cpp:303-357 (pin 7aff212) `static std::optional<std::vector<std::vector<int>>> collect_dedup_enum_groups(
+/// const std::vector<std::vector<int>>& candidates, const std::vector<uint64_t>& nozzle_hashes, long long assignment_num,
+/// long long max_group_num)`
+///
+/// 遍历候选集合的乘积，按喷嘴语义 hash 去重，收集互不等价的分配方案。去重一个方案远比
+/// full_evaluate 一个方案便宜（后者要把每层重排并模拟换料），所以先收齐再决定是否评估。
+/// 方案数超过 max_group_num 时返回空值：进位是从 0 号耗材开始的，截取前若干个方案等于
+/// 把高序号耗材钉死在它的第一个候选喷嘴上，这种偏斜的子集不如交给 kmedoids 做全局搜索。
+pub fn collect_dedup_enum_groups(candidates: &[Vec<i32>], nozzle_hashes: &[u64], assignment_num: i64, max_group_num: i64) -> Option<Vec<Vec<i32>>> {
+    let n = candidates.len();
+    let k = nozzle_hashes.len();
+
+    // std::unordered_set<std::vector<uint64_t>, decltype(vector_hash)> seen: membership of the sorted hashes.
+    let mut seen: HashSet<Vec<u64>> = HashSet::new();
+
+    let mut groups: Vec<Vec<i32>> = Vec::new();
+    let mut choice_idx: Vec<i32> = vec![0; n];
+    let mut used_labels: Vec<i32> = vec![0; n];
+    let mut filament_mask_of_nozzle: Vec<u64> = vec![0; k];
+    let mut group_hashs: Vec<u64> = Vec::new();
+
+    for _assignment in 0..assignment_num {
+        filament_mask_of_nozzle.fill(0);
+        for i in 0..n {
+            used_labels[i] = candidates[i][choice_idx[i] as usize];
+            filament_mask_of_nozzle[used_labels[i] as usize] |= 1u64 << i;
+        }
+
+        for i in 0..n {
+            choice_idx[i] += 1;
+            if choice_idx[i] < candidates[i].len() as i32 {
+                break;
+            }
+            choice_idx[i] = 0;
+        }
+
+        group_hashs.clear();
+        for nozzle_idx in 0..k {
+            if filament_mask_of_nozzle[nozzle_idx] == 0 {
+                continue;
+            }
+            let mut gh: u64 = nozzle_hashes[nozzle_idx];
+            // gh ^= (std::hash<uint64_t>{}(filament_mask_of_nozzle[nozzle_idx]) + GOLDEN_RATIO_32 + (gh << 6) + (gh >> 2));
+            gh ^= filament_mask_of_nozzle[nozzle_idx].wrapping_add(GOLDEN_RATIO_32 as u64).wrapping_add(gh << 6).wrapping_add(gh >> 2);
+            group_hashs.push(gh);
+        }
+        group_hashs.sort_unstable();
+        if !seen.insert(group_hashs.clone()) {
+            continue;
+        }
+
+        if groups.len() as i64 >= max_group_num {
+            return None;
+        }
+        groups.push(used_labels.clone());
+    }
+
+    Some(groups)
+}
+
 /// The unplaceable limits of the grouping algorithms: `std::unordered_map<int, std::vector<int>>`
 /// (key: the index of a filament in `used_filaments`, value: the nozzles it cannot be placed on).
 pub type UnplaceableLimits = UnorderedMapInt<Vec<i32>>;
@@ -838,6 +1048,105 @@ impl FilamentGroup {
 
             let mg = MemoryedGroup::new(used_labels, score, prefer_level);
             update_memoryed_groups(&mg, one_change_budget, self.ctx.group_info.max_gap_threshold, &mut self.m_memoryed_heap);
+        }
+
+        if let Some(c) = cost {
+            *c = best_flush;
+        }
+        best_full_map
+    }
+
+    /// FilamentGroup.cpp:387-471 (pin 7aff212) `std::vector<int> FilamentGroup::calc_group_by_enum(int k,
+    /// const std::vector<unsigned int>& used_filaments, const std::vector<std::vector<int>>& enum_groups, int* cost)`
+    pub fn calc_group_by_enum_pin_7aff212(&mut self, k: i32, used_filaments: &[u32], enum_groups: &[Vec<i32>], cost: Option<&mut i32>) -> Vec<i32> {
+        const MAX_SIZE_LIMIT_REWARD: i32 = 5000;
+        const SUPPORT_PREFER_REWARD: i32 = 100;
+        const BEST_FIT_LIMIT_REWARD: i32 = 10;
+
+        let n = used_filaments.len() as i32;
+        let one_change_budget = self.calc_one_change_budget(used_filaments);
+
+        let mut best_full_map: Vec<i32> = vec![self.ctx.machine_info.master_extruder_id; self.ctx.group_info.total_filament_num as usize];
+        let mut best_score = f64::MAX;
+        let mut best_prefer_level = 0i32;
+        let mut best_flush = 0i32;
+
+        // enum_groups 已经按硬约束筛过并去掉了等价方案，这里只负责评分。
+        for used_labels in enum_groups {
+            let mut nozzles_filaments: Vec<Vec<i32>> = vec![Vec::new(); k as usize];
+            let mut groups_count: Vec<i32> = vec![0; k as usize];
+            for i in 0..n {
+                nozzles_filaments[used_labels[i as usize] as usize].push(i);
+                groups_count[used_labels[i as usize] as usize] += 1;
+            }
+
+            // Prefer level：可放置性已经由候选集合保证，这里只比较软约束。
+            let mut prefer_level = 0i32;
+
+            // Per-nozzle capacity (indexed by nozzle group_id), provided by ctx for every machine.
+            let nozzle_caps = &self.ctx.nozzle_info.per_nozzle_capacity;
+            let mut size_ok = true;
+            for g in 0..k {
+                if g < nozzle_caps.len() as i32 && groups_count[g as usize] > nozzle_caps[g as usize] {
+                    size_ok = false;
+                }
+            }
+            if size_ok {
+                prefer_level += MAX_SIZE_LIMIT_REWARD;
+            }
+
+            if self.ctx.group_info.strategy == FGStrategy::BestFit {
+                let mut all_full = true;
+                for g in 0..k {
+                    if g < nozzle_caps.len() as i32 && groups_count[g as usize] < nozzle_caps[g as usize] {
+                        all_full = false;
+                    }
+                }
+                if all_full {
+                    prefer_level += BEST_FIT_LIMIT_REWARD;
+                }
+            }
+
+            for g in 0..k {
+                if g < self.ctx.machine_info.prefer_non_model_filament.len() as i32 && self.ctx.machine_info.prefer_non_model_filament[g as usize] {
+                    for &fidx in &nozzles_filaments[g as usize] {
+                        if self.ctx.model_info.filament_info[used_filaments[fidx as usize] as usize].usage_type == FilamentUsageType::SupportOnly {
+                            prefer_level += SUPPORT_PREFER_REWARD;
+                        }
+                    }
+                }
+            }
+
+            // Build full map and evaluate
+            let mut full_map: Vec<i32> = vec![self.ctx.machine_info.master_extruder_id; self.ctx.group_info.total_filament_num as usize];
+            for i in 0..n as usize {
+                full_map[used_filaments[i] as usize] = used_labels[i];
+            }
+
+            let mut flush_vol = 0i32;
+            let mut score = full_evaluate(used_filaments, &full_map, &self.ctx, self.get_custom_seq.as_ref(), Some(&mut flush_vol));
+
+            let master_ex_id = self.ctx.machine_info.master_extruder_id;
+            if master_ex_id < k && groups_count[master_ex_id as usize] < ((used_filaments.len() + 1) / 2) as i32 {
+                score += ABSOLUTE_FLUSH_GAP_TOLERANCE as f64;
+            }
+
+            if prefer_level > best_prefer_level || (prefer_level == best_prefer_level && score < best_score) {
+                best_score = score;
+                best_prefer_level = prefer_level;
+                best_full_map = full_map;
+                best_flush = flush_vol;
+            }
+
+            let mg = MemoryedGroup::new(used_labels.clone(), score, prefer_level);
+            update_memoryed_groups(&mg, one_change_budget, self.ctx.group_info.max_gap_threshold, &mut self.m_memoryed_heap);
+            if crate::probe_enabled("FGPROBE") {
+                eprint!("[FG] group");
+                for l in used_labels {
+                    eprint!(" {l}");
+                }
+                eprintln!(" prefer={prefer_level} score={score:.6} flush={flush_vol}");
+            }
         }
 
         if let Some(c) = cost {
@@ -1707,14 +2016,76 @@ impl FilamentGroup {
         self.m_memoryed_heap = MemoryedGroupHeap::new();
         let mut result: Vec<i32>;
 
-        let estimated = estimate_dedup_enum_count(k, n, &available_ctx);
-        if estimated < ENUM_THRESHOLD {
-            result = available_group.calc_group_by_enum(k, &used_filaments, &unplaceable_limits, cost);
+        if crate::pin_7aff212!("FILAMENT_GROUP") {
+            // FilamentGroup.cpp:1098-1118 (pin 7aff212)
+            // 枚举的代价由两部分决定：遍历多少种分配，以及去重后有多少种方案真的要 full_evaluate。
+            // 候选集合把口径、流量类型等硬约束挡在枚举之外，两种规模都按它计算。
+            let candidates = build_enum_candidates(k, &used_filaments, &unplaceable_limits);
+            let assignment_num = count_enum_assignments(&candidates);
+
+            let mut enum_groups: Option<Vec<Vec<i32>>> = None;
+            if n <= ENUM_MAX_FILAMENT_NUM {
+                if let Some(assignment_num) = assignment_num {
+                    enum_groups = collect_dedup_enum_groups(&candidates, &build_nozzle_dedup_hashes(&available_ctx), assignment_num, ENUM_THRESHOLD);
+                }
+            }
+
+            if crate::probe_enabled("FGPROBE") {
+                eprintln!(
+                    "[FG] k={k} n={n} master={} total={} strategy={} with_time={}",
+                    available_ctx.machine_info.master_extruder_id,
+                    available_ctx.group_info.total_filament_num,
+                    available_ctx.group_info.strategy as i32,
+                    available_ctx.speed_info.group_with_time as i32
+                );
+                for i in 0..k as usize {
+                    let nz = &available_ctx.nozzle_info.nozzle_list[i];
+                    eprintln!(
+                        "[FG] nozzle {i} group_id={} full={} d={} vol={} ext={} installed={} cap={} status={} prefer={}",
+                        nz.group_id,
+                        full_nozzle_ids[i],
+                        nz.diameter,
+                        nz.volume_type as i32,
+                        nz.extruder_id,
+                        nz.installed as i32,
+                        available_ctx.nozzle_info.per_nozzle_capacity.get(i).copied().unwrap_or(-1),
+                        available_ctx.nozzle_info.nozzle_status.get(nz.group_id).copied().unwrap_or(-1),
+                        available_ctx.machine_info.prefer_non_model_filament.get(i).map_or(-1, |&b| b as i32)
+                    );
+                }
+                for i in 0..n as usize {
+                    eprint!("[FG] cand {i} (filament {}):", used_filaments[i]);
+                    for c in &candidates[i] {
+                        eprint!(" {c}");
+                    }
+                    eprintln!();
+                }
+                eprintln!("[FG] assignments={} groups={}", assignment_num.unwrap_or(-1), enum_groups.as_ref().map_or(-1, |g| g.len() as i64));
+                eprintln!("[FG] full nozzles={}", self.ctx.nozzle_info.nozzle_list.len());
+            }
+            if let Some(enum_groups) = enum_groups {
+                result = available_group.calc_group_by_enum_pin_7aff212(k, &used_filaments, &enum_groups, cost);
+            } else {
+                // BOOST_LOG_TRIVIAL(warning) << ... << "fall back to kmedoids, " << reason;
+                result = available_group.calc_group_by_kmedoids(k, &used_filaments, &unplaceable_limits, cost, 3000)?;
+            }
         } else {
-            result = available_group.calc_group_by_kmedoids(k, &used_filaments, &unplaceable_limits, cost, 3000)?;
+            let estimated = estimate_dedup_enum_count(k, n, &available_ctx);
+            if estimated < ENUM_THRESHOLD {
+                result = available_group.calc_group_by_enum(k, &used_filaments, &unplaceable_limits, cost);
+            } else {
+                result = available_group.calc_group_by_kmedoids(k, &used_filaments, &unplaceable_limits, cost, 3000)?;
+            }
         }
 
         map_to_full_nozzle_ids(&mut result, &full_nozzle_ids);
+        if crate::probe_enabled("FGPROBE") {
+            eprint!("[FG] result");
+            for r in &result {
+                eprint!(" {r}");
+            }
+            eprintln!();
+        }
 
         change_memoryed_heaps_to_arrays(
             &mut available_group.m_memoryed_heap,
@@ -2372,6 +2743,21 @@ fn nozzle_match_assign_unmatched(
     Err(runtime_error(
         "Nozzle assignment error: no compatible nozzle is available for the unmatched filament. Please check the nozzle setup or regroup.",
     ))
+}
+
+/// FilamentGroup.cpp:1588-1599 (pin 7aff212) `bool has_installed_loaded_nozzle(const FilamentGroupContext& ctx)`
+pub fn has_installed_loaded_nozzle(ctx: &FilamentGroupContext) -> bool {
+    for loaded in &ctx.machine_info.nozzle_loaded_filaments {
+        if !loaded.valid {
+            continue;
+        }
+        for nozzle in &ctx.nozzle_info.nozzle_list {
+            if nozzle.installed && nozzle.group_id == loaded.nozzle_id {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// FilamentGroup.cpp:1527-1776 `std::vector<int> calc_filament_group_for_nozzle_match(FilamentGroupContext &ctx)`

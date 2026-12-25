@@ -1,15 +1,16 @@
-//! The prime tower of the print: the step `psWipeTower` of `Print::process()` (Print.cpp:2621-2636),
+//! The prime tower of the print: the step `psWipeTower` of `Print::process()` (Print.cpp:2630-2645),
 //! `Print::_make_wipe_tower()` (3207-3511) and what reads `m_wipe_tower_data` of it.
 
 use super::{object_config, region_config, Print};
 use crate::config_access::ConfigAccess;
-use crate::g_code::{chain_print_object_instances, sort_object_instances_by_model_order};
+use crate::g_code::{chain_print_object_instances, sort_object_instances_by_model_order, GCode};
 use crate::gcode::tool_ordering::{ToolOrdering, NO_EXTRUDER};
 use crate::gcode::wipe_tower::{BoxCoordinates, ToolChangeResult, Vec2f, WipeTower};
 use crate::gcode::wipe_tower2::plan::get_wipe_tower_cone_base;
 use crate::gcode::wipe_tower2::WipeTower2;
 use crate::libslic3r::scale_;
 use crate::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
+use crate::print_object_slice::local_z_plan::LocalZPlan;
 use libslic3r::bounding_box::BoundingBoxf;
 use libslic3r::config::ConfigEnum;
 use libslic3r::geometry::{deg2rad, Point, Polyline, Vec2d};
@@ -90,12 +91,12 @@ struct MadeTower {
     brim_filaments: Option<BrimFilaments>,
 }
 
-/// Print.cpp:2621-2636, the step `psWipeTower` of `Print::process()`
+/// Print.cpp:2630-2645, the step `psWipeTower` of `Print::process()`
 pub fn process_wipe_tower(live: &mut libslic3r::print::Print) -> libslic3r::Result<()> {
     let (step, made) = make_step(live).map_err(libslic3r::Error::Slicing)?;
 
     if let Some(object) = live.objects_mut().first_mut() {
-        // Print.cpp:3256-3272: the place in m_objects.first()->support_layers to insert the new support layers.
+        // Print.cpp:3265-3281: the place in m_objects.first()->support_layers to insert the new support layers.
         let mut place = 0;
         if let Some(first) = made.tower_layers.first() {
             place = object.support_layers.iter().take_while(|layer| layer.print_z - EPSILON < first.print_z).count();
@@ -136,7 +137,7 @@ fn make_step(live: &libslic3r::print::Print) -> Result<(WipeTowerStep, MadeTower
     Ok((step, made))
 }
 
-/// Print.cpp:2653-2693, the step `psSkirtBrim` of `Print::process()` before it makes the brim: `objPrintVec`, with the place of
+/// Print.cpp:2662-2702, the step `psSkirtBrim` of `Print::process()` before it makes the brim: `objPrintVec`, with the place of
 /// each object in the print, and `printExtruders`.
 fn brim_filaments(print: &Print<'_>, tool_ordering: &ToolOrdering) -> BrimFilaments {
     let objects = print.objects();
@@ -168,7 +169,7 @@ fn brim_filaments(print: &Print<'_>, tool_ordering: &ToolOrdering) -> BrimFilame
         }
     }
 
-    // Print.cpp:2381-2402 `getObjectExtruderMap(const Print& print)`
+    // Print.cpp:2390-2411 `getObjectExtruderMap(const Print& print)`
     let object_extruder = |object_idx: usize| {
         first_layer_wall_extruder[object_idx].unwrap_or_else(|| {
             let regions = objects[object_idx].layers.first().map_or(&[][..], |layer| layer.regions());
@@ -194,12 +195,16 @@ fn rotate_extruders_to_start_with(extruders: &[u32], start_extruder: u32) -> Vec
     rotated
 }
 
-/// Print.cpp:506-511. Return the effective wipe tower volume for a given extruder: the greater of the global
+/// Print.cpp:506-512. Return the effective wipe tower volume for a given extruder: the greater of the global
 /// prime_volume and the per-filament minimal purge. This ensures per-filament overrides are respected even in non-SEMM
 /// mode.
 fn effective_wipe_tower_volume(config: &DynamicPrintConfig, extruder_id: usize) -> f32 {
     let prime_volume = config.float("prime_volume") as f32;
-    let minimal_purge = config.float_at("filament_minimal_purge_on_wipe_tower", extruder_id) as f32;
+    let minimal_purge = if crate::pin_e8f1aa0!("GCODE") {
+        config.flow_float("filament_minimal_purge_on_wipe_tower", ConfigFlowDomain::Filament, extruder_id as u32) as f32
+    } else {
+        config.float_at("filament_minimal_purge_on_wipe_tower", extruder_id) as f32
+    };
     if prime_volume < minimal_purge {
         minimal_purge
     } else {
@@ -207,7 +212,7 @@ fn effective_wipe_tower_volume(config: &DynamicPrintConfig, extruder_id: usize) 
     }
 }
 
-/// The layers of Print.cpp:3240-3273, which print neither object, nor support. These layers are above the raft and below
+/// The layers of Print.cpp:3249-3282, which print neither object, nor support. These layers are above the raft and below
 /// the object, and they shall be added to the support layers to be printed.
 /// see <https://github.com/prusa3d/PrusaSlicer/issues/607>
 fn mark_tower_layers(tool_ordering: &mut ToolOrdering) -> Vec<TowerLayer> {
@@ -233,9 +238,14 @@ fn mark_tower_layers(tool_ordering: &mut ToolOrdering) -> Vec<TowerLayer> {
 }
 
 impl Print<'_> {
-    /// Print.cpp:3207-3511
+    /// Print.cpp:3216-3520
     fn _make_wipe_tower(&self, step: &mut WipeTowerStep) -> Result<MadeTower, String> {
         let config = self.config();
+        // The C++ reads the settings of a filament that does not exist.
+        let (wall_filament, filaments) = (config.int("wipe_tower_filament"), config.floats("filament_diameter").len());
+        if wall_filament > filaments as i32 {
+            return Err(format!("wipe_tower_filament is {wall_filament} and the print has {filaments} filaments: choose one of them, or 0 for any"));
+        }
 
         // Get wiping matrix to get number of extruders and convert vector<double> to vector<float>:
         let flush_matrix: Vec<f32> = config.floats("flush_volumes_matrix").iter().map(|&volume| volume as f32).collect();
@@ -261,6 +271,7 @@ impl Print<'_> {
 
         // Let the ToolOrdering class know there will be initial priming extrusions at the start of the print.
         let mut tool_ordering = ToolOrdering::new(self, NO_EXTRUDER, use_wipe_tower2);
+        tool_ordering.refuse_support_without_filament()?;
 
         let mut made = MadeTower::default();
         if tool_ordering.has_wipe_tower() {
@@ -276,7 +287,7 @@ impl Print<'_> {
         Ok(made)
     }
 
-    /// Print.cpp:3277-3372. In BBL machine, wipe tower is only use to prime extruder. So just use a global wipe volume.
+    /// Print.cpp:3286-3381. In BBL machine, wipe tower is only use to prime extruder. So just use a global wipe volume.
     ///
     /// `m_fake_wipe_tower.set_fake_extrusion_data` is left out: the brim and the skirt read the outer wall of that tower,
     /// which this one does not have, and the check for conflicts between the paths prints a warning at most.
@@ -381,7 +392,7 @@ impl Print<'_> {
         Ok(())
     }
 
-    /// Print.cpp:3374-3510
+    /// Print.cpp:3383-3519
     fn make_wipe_tower2(
         &self,
         data: &mut WipeTowerData,
@@ -393,6 +404,11 @@ impl Print<'_> {
         let config = self.config();
         let purge_in_prime_tower = config.boolean("purge_in_prime_tower") && config.boolean("single_extruder_multi_material");
 
+        // The layers are needed for their Local-Z passes only.
+        let has_local_z_passes = self.objects().iter().any(|object| LocalZPlan::of(object).is_some());
+        let layers_to_print = if has_local_z_passes { GCode::collect_all_layers_to_print(self).map_err(|e| e.message)? } else { Vec::new() };
+        let mut layers_to_print_idx = 0;
+
         // Initialize the wipe tower.
         let mut wipe_tower = WipeTower2::new(
             config,
@@ -403,7 +419,11 @@ impl Print<'_> {
         );
 
         // Set the extruder & material properties at the wipe tower object.
-        for i in 0..number_of_extruders {
+        // FIDELITY-NOTE: the raft below an object with a mixed filament has that filament's number, which is higher than those
+        // the tower knows. The C++ then reads past the end of its filaments and finds what a vector that grew has left there:
+        // in most runs the settings of a filament. Here it gets those of the first one, as in every list of the settings.
+        let tools = tool_ordering.all_extruders().iter().max().map_or(0, |&last| last as usize + 1);
+        for i in 0..number_of_extruders.max(tools) {
             wipe_tower.set_extruder(i, config);
         }
 
@@ -423,9 +443,16 @@ impl Print<'_> {
             let print_z = layer_tools.print_z as f32;
             let layer_height = layer_tools.wipe_tower_layer_height as f32;
 
-            // FIDELITY-NOTE: `collect_local_z_wipe_tower_toolchanges` (Print.cpp:174-501) gives the tool changes of layers
-            // with mixed filament paint (`LocalZInterval::has_mixed_paint`). The export refuses a print with mixed
-            // filaments, so there are none.
+            while layers_to_print_idx + 1 < layers_to_print.len() && layers_to_print[layers_to_print_idx].0 + EPSILON < layer_tools.print_z {
+                layers_to_print_idx += 1;
+            }
+            if let Some((_, layers)) = layers_to_print.get(layers_to_print_idx).filter(|(z, _)| (z - layer_tools.print_z).abs() <= EPSILON) {
+                for new_tool in self.collect_local_z_wipe_tower_toolchanges(layers, current_extruder_id) {
+                    let volume_to_wipe = effective_wipe_tower_volume(config, new_tool as usize);
+                    wipe_tower.plan_local_z_toolchange(print_z, layer_height, current_extruder_id as usize, new_tool as usize, volume_to_wipe);
+                    current_extruder_id = new_tool;
+                }
+            }
             let nominal_layer_extruders = rotate_extruders_to_start_with(&layer_tools.extruders, current_extruder_id);
 
             wipe_tower.plan_toolchange(print_z, layer_height, current_extruder_id as usize, current_extruder_id as usize, 0.);
@@ -495,7 +522,7 @@ impl Print<'_> {
         Ok(())
     }
 
-    /// Print.cpp:3029-3062
+    /// Print.cpp:3038-3071
     pub fn first_layer_wipe_tower_corners(&self) -> Vec<Point> {
         let data = self.wipe_tower_data();
         if !self.has_wipe_tower() || data.tool_changes.is_empty() {
@@ -533,7 +560,7 @@ impl Print<'_> {
                 //Orca: offset the wipe tower to the plate origin
                 let x = x + (config.float_at("wipe_tower_x", plate_index) + origin.x);
                 let y = y + (config.float_at("wipe_tower_y", plate_index) + origin.y);
-                Point::new(scale_(x).round_ties_even() as i64, scale_(y).round_ties_even() as i64)
+                Point::new(scale_(x).round() as i64, scale_(y).round() as i64)
             })
             .collect()
     }

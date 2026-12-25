@@ -3367,6 +3367,12 @@ impl WipeTowerWriter {
 }
 
 /// `std::to_string(float)`: the value promoted to double, `%f`.
+/// `std::to_string(bridge_height)` of the bridge flow's height tag: the pin before wrote `std::to_string(0.2)`, a
+/// double; 7aff212 writes the float `bridge_flow_height()` returns (WipeTower.cpp:1082, 1100, 2822, 3845, 5145).
+fn bridge_height_to_string(bridge_height: f32) -> String {
+    if crate::pin_7aff212!("WIPE_TOWER") { std_to_string_f32(bridge_height) } else { format!("{:.6}", 0.2_f64) }
+}
+
 fn std_to_string_f32(v: f32) -> String {
     format!("{:.6}", v as f64)
 }
@@ -3751,8 +3757,10 @@ impl WipeTowerWriter {
             }
             if need_change_flow {
                 if i == 1 {
-                    self.set_extrusion_flow(wipe_tower.extrusion_flow_for(0.2, self.line_width));
-                    self.append(&format!(";{}{}\n", " LAYER_HEIGHT: ", format!("{:.6}", 0.2_f64)));
+                    // WipeTower.cpp:1080-1082 (7aff212)
+                    let bridge_height = wipe_tower.bridge_flow_height(self.current_tool, self.layer_height, ld.y);
+                    self.set_extrusion_flow(wipe_tower.extrusion_flow_for(bridge_height, self.line_width));
+                    self.append(&format!(";{}{}\n", " LAYER_HEIGHT: ", bridge_height_to_string(bridge_height)));
                     flow_changed = true;
                 } else if i == 2 && flow_changed {
                     self.set_extrusion_flow(saved_flow);
@@ -3773,8 +3781,10 @@ impl WipeTowerWriter {
         let need_change_flow = wipe_tower.need_thick_bridge_flow(p0.y, self.layer_height);
         let saved_flow = self.extrusion_flow;
         if need_change_flow {
-            self.set_extrusion_flow(wipe_tower.extrusion_flow_for(0.2, self.line_width));
-            self.append(&format!(";{}{}\n", " LAYER_HEIGHT: ", format!("{:.6}", 0.2_f64)));
+            // WipeTower.cpp:1098-1100 (7aff212)
+            let bridge_height = wipe_tower.bridge_flow_height(self.current_tool, self.layer_height, p0.y);
+            self.set_extrusion_flow(wipe_tower.extrusion_flow_for(bridge_height, self.line_width));
+            self.append(&format!(";{}{}\n", " LAYER_HEIGHT: ", bridge_height_to_string(bridge_height)));
         }
         let (mut p0, mut p1) = (p0, p1);
         if (self.x() - p0.x).abs() > (self.x() - p1.x).abs() {
@@ -4359,6 +4369,11 @@ pub struct WipeTower {
     lane_assignment: Vec<HashMap<i32, i32>>,
     /// WipeTower.hpp:467 `m_block_slab_height`
     block_slab_height: Vec<HashMap<i32, f32>>,
+    /// WipeTower.hpp (7aff212) `std::vector<float> m_printed_layer_z`: filled only for a compacted tower, see
+    /// `printed_layer_z()`.
+    printed_layer_z: Vec<f32>,
+    /// WipeTower.hpp (7aff212) `std::vector<char> m_layer_dropped_by_compaction`
+    layer_dropped_by_compaction: Vec<i8>,
     /// WipeTower.hpp:469 `m_reserved_blocks`
     reserved_blocks: Vec<std::collections::HashSet<i32>>,
     /// WipeTower.hpp:472 `m_layer_slab_height`
@@ -4540,6 +4555,8 @@ impl WipeTower {
             multi_nozzle_group_result: None,
             lane_assignment: vec![],
             block_slab_height: vec![],
+            printed_layer_z: vec![],
+            layer_dropped_by_compaction: vec![],
             reserved_blocks: vec![],
             layer_slab_height: vec![],
             layer_skipped: vec![],
@@ -5176,6 +5193,79 @@ impl WipeTower {
             printed += 1;
         }
         if printed < self.plan.len() as i32 { printed } else { first }
+    }
+
+    /// WipeTower.hpp:754-760 (7aff212) `float bridge_flow_height(size_t filament_id, float slab_height, float pos_y) const`:
+    /// wipe lines bridging a floating band extrude with the flow of half the nozzle diameter, capped at 0.2 mm. A
+    /// sagging bridge stops on the last dense surface below pos_y, so the flow never exceeds the gap down to it.
+    /// Never below the slab height itself. `filament_id` is the filament actually extruding the line. The pin
+    /// before used 0.2 mm everywhere, which is the answer with the gate off.
+    fn bridge_flow_height(&self, filament_id: usize, slab_height: f32, pos_y: f32) -> f32 {
+        if !crate::pin_7aff212!("WIPE_TOWER") {
+            return 0.2;
+        }
+        let diameter = if filament_id < self.filament_params.len() { self.filament_params[filament_id].nozzle_diameter } else { 0.0 };
+        let height = if diameter > 0.0 { fa_min(0.5 * diameter, 0.2) } else { 0.2 };
+        let z = if self.printed_layer_z.is_empty() { self.z_pos } else { self.printed_layer_z(self.cur_layer_id as i32) };
+        fa_max(slab_height, fa_min(height, z - self.dense_support_z(pos_y)))
+    }
+
+    /// WipeTower.cpp:8626-8640 (7aff212) `float WipeTower::dense_support_z(float pos_y) const`: top of the last layer
+    /// that laid the current band down dense at pos_y, or 0 (the bed) if none did.
+    fn dense_support_z(&self, pos_y: f32) -> f32 {
+        let Some(cur) = self.cur_block_idx else {
+            return 0.0;
+        };
+        let block = &self.wipe_tower_blocks[cur];
+        // finish_depth is the dense front a layer reached in this band; past it that layer was only a sparse grid
+        // or nothing. A skipped layer only carries the front of the layer below and laid nothing itself.
+        let mut layer_id = self.cur_layer_id as i32 - 1;
+        while layer_id >= 0 {
+            if self.layer_is_skipped(layer_id)
+                || self.layer_dropped_by_compaction(layer_id)
+                || layer_id >= block.finish_depth.len() as i32
+            {
+                layer_id -= 1;
+                continue;
+            }
+            // `pos_y <= finish_depth[layer_id] + EPSILON`: the sum is a double.
+            if pos_y as f64 <= block.finish_depth[layer_id as usize] as f64 + crate::libslic3r::EPSILON {
+                return self.printed_layer_z(layer_id);
+            }
+            layer_id -= 1;
+        }
+        0.0
+    }
+
+    /// WipeTower.hpp:766-771 (7aff212) `float printed_layer_z(int layer_id) const`: Z a planned layer really ends up
+    /// at. A compacted tower (wipe_tower_no_sparse_layers) drops every layer without a tool change and stacks the
+    /// rest from the bed, so planned Z gaps say nothing about the gap a bridge has to span there.
+    fn printed_layer_z(&self, layer_id: i32) -> f32 {
+        if layer_id >= 0 && (layer_id as usize) < self.printed_layer_z.len() {
+            return self.printed_layer_z[layer_id as usize];
+        }
+        if layer_id >= 0 && (layer_id as usize) < self.plan.len() { self.plan[layer_id as usize].z } else { self.z_pos }
+    }
+
+    /// WipeTower.hpp:772-776 (7aff212) `bool layer_dropped_by_compaction(int layer_id) const`
+    fn layer_dropped_by_compaction(&self, layer_id: i32) -> bool {
+        layer_id >= 0
+            && (layer_id as usize) < self.layer_dropped_by_compaction.len()
+            && self.layer_dropped_by_compaction[layer_id as usize] != 0
+    }
+
+    /// WipeTower.hpp:857-866 (7aff212) `bool slab_touches_bed(int layer_idx, float slab_height) const`: plan-time
+    /// counterpart of is_first_layer_for_slab() for the layer at layer_idx.
+    fn slab_touches_bed(&self, layer_idx: i32, slab_height: f32) -> bool {
+        if layer_idx < 0 || layer_idx as usize >= self.plan.len() {
+            return false;
+        }
+        let first = self.first_layer_idx.unwrap_or(0);
+        if first >= self.plan.len() {
+            return false;
+        }
+        let bed = self.plan[first].z - self.plan[first].height;
+        self.plan[layer_idx as usize].z - slab_height <= bed + WIPE_TOWER_WT_EPSILON
     }
 
     /// WipeTower.hpp:813-824 `is_first_layer_for_slab`: whether an extrusion of
@@ -8677,6 +8767,21 @@ impl WipeTower {
         };
         let block = &self.wipe_tower_blocks[cur];
         if !self.merged_slabs_active {
+            if crate::pin_7aff212!("WIPE_TOWER") {
+                // WipeTower.cpp:8579-8587 (7aff212): a compacted tower never prints its sparse layers, so the support
+                // is the last layer it did print.
+                let mut below = self.cur_layer_id as i32 - 1;
+                while below >= 0 && self.layer_dropped_by_compaction(below) {
+                    below -= 1;
+                }
+                let first_printed = if self.layer_dropped_by_compaction.is_empty() { 0 } else { self.first_printed_layer_idx() };
+                if below < 0 || below <= first_printed {
+                    return false;
+                }
+                *end_pos_y = block.start_depth + block.depth - self.perimeter_width;
+                *start_pos_y = block.finish_depth[below as usize];
+                return true;
+            }
             if self.layer_idx == 0 || self.layer_idx - 1 == 0 {
                 return false;
             }
@@ -8687,7 +8792,9 @@ impl WipeTower {
         let mut below = -1i32;
         let mut layer_id = self.cur_layer_id as i32 - 1;
         while layer_id >= 0 {
-            if self.layer_is_skipped(layer_id) {
+            // WipeTower.cpp:8595 (7aff212): `|| layer_dropped_by_compaction(layer_id)`; the list is empty unless the
+            // tower is compacted and the pin's gate is on.
+            if self.layer_is_skipped(layer_id) || self.layer_dropped_by_compaction(layer_id) {
                 layer_id -= 1;
                 continue;
             }
@@ -8727,7 +8834,13 @@ impl WipeTower {
     /// WipeTower.cpp:2201-2207 `wipe_line_spacing`.
     fn wipe_line_spacing(&self, solid_toolchange: bool) -> f32 {
         let tool_width = self.filament_perimeter_width(self.current_tool as i32);
-        if solid_toolchange || self.is_first_layer() {
+        // WipeTower.cpp:2206 (7aff212): `is_first_layer_for_slab(slab_height_for(m_current_tool, m_cur_layer_id, m_layer_height))`
+        let first_layer = if crate::pin_7aff212!("WIPE_TOWER") {
+            self.is_first_layer_for_slab(self.slab_height_for(self.current_tool as i32, self.cur_layer_id as i32, self.layer_height))
+        } else {
+            self.is_first_layer()
+        };
+        if solid_toolchange || first_layer {
             return tool_width;
         }
         self.plan[self.layer_idx].extra_spacing * self.get_block_gap_width(self.current_tool as i32, false)
@@ -9154,17 +9267,25 @@ impl WipeTower {
         let ptrlw = cfg_float(config, "prime_tower_ramming_line_width");
         let ptff = cfg_float(config, "prime_tower_feedrate_factor");
         let line_width = if self.per_nozzle_tower_params {
-            crate::print_config::config_def::multi_nozzle_prime_tower_line_width(nozzle_diameter as f64, ptlw) as f32
+            // WipeTower.cpp 2054-2064 (7aff212): multi-diameter mode uses the per-diameter values of the printer
+            // model's rule set; the three lookups take the configuration.
+            crate::print_config::config_def::throw_configuration_error(
+                crate::print_config::config_def::multi_nozzle_prime_tower_line_width(config, nozzle_diameter as f64, ptlw),
+            ) as f32
         } else {
             ptlw as f32
         };
         let ramming_line_width = if self.per_nozzle_tower_params {
-            crate::print_config::config_def::multi_nozzle_prime_tower_ramming_line_width(nozzle_diameter as f64, ptrlw) as f32
+            crate::print_config::config_def::throw_configuration_error(
+                crate::print_config::config_def::multi_nozzle_prime_tower_ramming_line_width(config, nozzle_diameter as f64, ptrlw),
+            ) as f32
         } else {
             ptrlw as f32
         };
         let feedrate_factor = if self.per_nozzle_tower_params {
-            crate::print_config::config_def::multi_nozzle_prime_tower_feedrate_factor(nozzle_diameter as f64, ptff) as f32
+            crate::print_config::config_def::throw_configuration_error(
+                crate::print_config::config_def::multi_nozzle_prime_tower_feedrate_factor(config, nozzle_diameter as f64, ptff),
+            ) as f32
         } else {
             ptff as f32
         };
@@ -9834,8 +9955,10 @@ impl WipeTower {
 
             // BBS: check the bridging area and use the bridge flow
             if need_change_flow || self.need_thick_bridge_flow(writer.y(), self.layer_height) {
-                writer.set_extrusion_flow(self.extrusion_flow(0.2));
-                writer.append(&format!(";{}{}\n", " LAYER_HEIGHT: ", format!("{:.6}", 0.2_f64)));
+                // WipeTower.cpp:2820-2822 (7aff212)
+                let bridge_height = self.bridge_flow_height(self.current_tool, self.layer_height, writer.y());
+                writer.set_extrusion_flow(self.extrusion_flow(bridge_height));
+                writer.append(&format!(";{}{}\n", " LAYER_HEIGHT: ", bridge_height_to_string(bridge_height)));
                 need_change_flow = true;
             }
 
@@ -10187,8 +10310,15 @@ impl WipeTower {
             if solid_infill {
                 nozzle_change_speed = fa_min(40.0 * 60.0, nozzle_change_speed);
             }
-            let mut bridge_speed =
-                fa_min(60.0 * max_e_ramming_speed / self.extrusion_flow_for(0.2, nc_width), nozzle_change_speed);
+            // WipeTower.cpp:3812 (7aff212): `bridge_flow_height(old_filament_id, ramming_slab_height, cleaning_box.ru.y())`
+            let mut bridge_speed = fa_min(
+                60.0 * max_e_ramming_speed
+                    / self.extrusion_flow_for(
+                        self.bridge_flow_height(old_filament_id as usize, ramming_slab_height, cleaning_box.ru.y),
+                        nc_width,
+                    ),
+                nozzle_change_speed,
+            );
 
             let xl = cleaning_box.ld.x;
             let xr = cleaning_box.rd.x;
@@ -10226,8 +10356,10 @@ impl WipeTower {
             let mut i = 0;
             loop {
                 if self.need_thick_bridge_flow(writer.pos().y, ramming_slab_height) {
-                    writer.set_extrusion_flow(self.extrusion_flow_for(0.2, nc_width));
-                    writer.append(&format!(";{}{}\n", " LAYER_HEIGHT: ", format!("{:.6}", 0.2_f64)));
+                    // WipeTower.cpp:3843-3845 (7aff212)
+                    let bridge_height = self.bridge_flow_height(old_filament_id as usize, ramming_slab_height, writer.pos().y);
+                    writer.set_extrusion_flow(self.extrusion_flow_for(bridge_height, nc_width));
+                    writer.append(&format!(";{}{}\n", " LAYER_HEIGHT: ", bridge_height_to_string(bridge_height)));
                     need_change_flow = true;
                 }
                 let y = writer.y();
@@ -10925,8 +11057,10 @@ impl WipeTower {
             let need_change_flow = self.need_thick_bridge_flow(writer.y(), wipe_slab_height);
             // BBS: check the bridging area and use the bridge flow
             if need_change_flow {
-                writer.set_extrusion_flow(self.extrusion_flow_for(0.2, tool_width));
-                writer.append(&format!(";{}{}\n", " LAYER_HEIGHT: ", format!("{:.6}", 0.2_f64)));
+                // WipeTower.cpp:5143-5145 (7aff212)
+                let bridge_height = self.bridge_flow_height(self.current_tool, wipe_slab_height, writer.y());
+                writer.set_extrusion_flow(self.extrusion_flow_for(bridge_height, tool_width));
+                writer.append(&format!(";{}{}\n", " LAYER_HEIGHT: ", bridge_height_to_string(bridge_height)));
             }
             let flat_iron_area = self.filament_params[tool].flat_iron_area;
             let mut ironing_length = 3.0_f32;
@@ -11923,11 +12057,22 @@ impl WipeTower {
         let k = 1.0 - std::f32::consts::PI / 4.0;
         let mut e_flow = slab_height * (-slab_height).mul_add(k, fill_width) / filament_area_val;
         let e_flow_02 = 0.2 * (-0.2_f32).mul_add(k, fill_width) / filament_area_val;
-        if !self.merged_slabs_active
-            && self.cur_layer_id > 1
-            && block.layers_type[self.cur_layer_id - 1] == WipeTowerLayerType::Normal
-            && e_flow < e_flow_02
-        {
+        // WipeTower.cpp:4545-4557 (7aff212)
+        let mut over_sparse_layer = self.cur_layer_id > 1 && block.layers_type[self.cur_layer_id - 1] == WipeTowerLayerType::Normal;
+        if !self.layer_dropped_by_compaction.is_empty() {
+            // A compacted tower lays this block on the last layer it printed. That layer's wipe lines may well
+            // cover the whole band, so only the dense front it reached tells whether anything is bridged.
+            let mut below_layer = self.cur_layer_id as i32 - 1;
+            while below_layer >= 0 && self.layer_dropped_by_compaction(below_layer) {
+                below_layer -= 1;
+            }
+            let band_end = block.start_depth + self.band_fill_depth(&block, self.cur_layer_id as i32) - fill_width;
+            // `block.finish_depth[below_layer] + EPSILON < band_end`: the sum is a double.
+            over_sparse_layer = below_layer > self.first_printed_layer_idx()
+                && block.layers_type[below_layer as usize] == WipeTowerLayerType::Normal
+                && (block.finish_depth[below_layer as usize] as f64 + crate::libslic3r::EPSILON) < band_end as f64;
+        }
+        if !self.merged_slabs_active && over_sparse_layer && e_flow < e_flow_02 {
             extrusion_height = 0.2;
             e_flow = e_flow_02;
         }
@@ -13683,6 +13828,12 @@ impl WipeTower {
                             }
                         }
                         let bottom_z = this.plan[top_layer as usize].z - height;
+                        // WipeTower.cpp:6879-6884 (7aff212): the Contact flags were set before this ladder existed,
+                        // against a thinner slab. One that now reaches the bed lands on nothing, so it must not
+                        // carry or inherit an interface. The pin before had no such test: `on_bed` is false there.
+                        let on_bed = crate::pin_7aff212!("WIPE_TOWER") && this.slab_touches_bed(top_layer, height);
+                        let is_contact =
+                            |ty: WipeTowerLayerType| ty == WipeTowerLayerType::Contact || ty == WipeTowerLayerType::ContactUp;
                         for step in 0..n as usize {
                             let layer_id = printed[step];
                             let z = this.plan[layer_id as usize].z;
@@ -13701,12 +13852,17 @@ impl WipeTower {
                                 continue;
                             }
                             block.layer_reserved[layer_id as usize] = 1;
-                            // :6829-6833 — a same-material support run stays sparse.
+                            // :6898-6903 (7aff212) — a same-material support run stays sparse.
                             if !keep_sparse
+                                && !(on_bed && is_contact(block.layers_type[layer_id as usize]))
                                 && type_rank(block.layers_type[layer_id as usize]) > type_rank(block.layers_type[top_layer as usize])
                             {
                                 block.layers_type[top_layer as usize] = block.layers_type[layer_id as usize];
                             }
+                        }
+                        // :6904-6905 (7aff212)
+                        if on_bed && is_contact(block.layers_type[top_layer as usize]) {
+                            block.layers_type[top_layer as usize] = WipeTowerLayerType::Solid;
                         }
                         if keep_sparse {
                             block.layers_type[top_layer as usize] = WipeTowerLayerType::Normal;
@@ -13789,7 +13945,16 @@ impl WipeTower {
                         if prev_category >= 0 && prev_category != category {
                             block.layers_type[first_layer as usize] = WipeTowerLayerType::Contact;
                         }
-                        if meets_band && category != block_category {
+                        if crate::pin_7aff212!("WIPE_TOWER") {
+                            // WipeTower.cpp:6970-6973 (7aff212): the band's own material lands on this fill: only
+                            // that upper slab is the interface, the fill just needs a dense top to carry it.
+                            if meets_band
+                                && category != block_category
+                                && block.layers_type[last_layer as usize] == WipeTowerLayerType::Normal
+                            {
+                                block.layers_type[last_layer as usize] = WipeTowerLayerType::Solid;
+                            }
+                        } else if meets_band && category != block_category {
                             block.layers_type[last_layer as usize] = WipeTowerLayerType::Contact;
                         }
                     };
@@ -13990,7 +14155,8 @@ impl WipeTower {
             }
         }
 
-        // :7024-7090 — each band's material interfaces are Contact on both sides.
+        // :7098-7149 (7aff212) — each band's material interfaces: the upper slab is Contact, the slab it lands on
+        // Solid. The pin before made both Contact.
         for bi in 0..self.wipe_tower_blocks.len() {
             let mut block = std::mem::take(&mut self.wipe_tower_blocks[bi]);
             {
@@ -14047,7 +14213,16 @@ impl WipeTower {
                     if this.get_filament_category(support.filament as usize) == this.get_filament_category(upper.filament as usize) {
                         continue;
                     }
-                    block.layers_type[support.layer_id as usize] = WipeTowerLayerType::Contact;
+                    if crate::pin_7aff212!("WIPE_TOWER") {
+                        // WipeTower.cpp:7145-7147 (7aff212): as on a single-diameter tower, only the slab laid on
+                        // top of the other material is the interface; the slab it lands on is kept dense so the
+                        // interface does not bridge a sparse grid.
+                        if block.layers_type[support.layer_id as usize] == WipeTowerLayerType::Normal {
+                            block.layers_type[support.layer_id as usize] = WipeTowerLayerType::Solid;
+                        }
+                    } else {
+                        block.layers_type[support.layer_id as usize] = WipeTowerLayerType::Contact;
+                    }
                     block.layers_type[upper.layer_id as usize] = WipeTowerLayerType::Contact;
                 }
             }
@@ -15010,7 +15185,34 @@ impl WipeTower {
             }
 
             let perimeter_width = self.perimeter_width;
-            for block in &mut self.wipe_tower_blocks {
+            // WipeTower.cpp:5705-5713 (7aff212) `block_slab_on_bed(block, layer_id)`, for every block and layer
+            // before the blocks are borrowed; and what the loop reads of the plan.
+            let pin_wipe_tower = crate::pin_7aff212!("WIPE_TOWER");
+            let sparse_layers_skipped = self.sparse_layers_skipped && pin_wipe_tower;
+            let plan_has_tool_changes: Vec<bool> = (0..n).map(|lid| !self.plan[lid].tool_changes.is_empty()).collect();
+            let block_slab_on_bed: Vec<Vec<bool>> = if pin_wipe_tower && merged_fill {
+                self.wipe_tower_blocks
+                    .iter()
+                    .map(|block| {
+                        (0..n as i32)
+                            .map(|layer_id| {
+                                let mut height = self.layer_slab_height(layer_id, self.plan[layer_id as usize].height);
+                                if (layer_id as usize) < self.block_slab_height.len() {
+                                    if let Some(&h) = self.block_slab_height[layer_id as usize].get(&block.block_key) {
+                                        if h > 0.0 {
+                                            height = h;
+                                        }
+                                    }
+                                }
+                                self.slab_touches_bed(layer_id, height)
+                            })
+                            .collect()
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            for (block_idx, block) in self.wipe_tower_blocks.iter_mut().enumerate() {
                 let block_category = Self::decode_block_category(block.block_key);
                 let block_key = block.block_key;
                 let solid_has_band = |layer_id: usize| -> bool {
@@ -15024,7 +15226,28 @@ impl WipeTower {
                     let lid = layer_id as usize;
                     // category_to_depth[block.block_key]: 0 when the key is not there.
                     let category_depth = all_layer_category_to_depth[lid].get(&block_key).copied().unwrap_or(0.0);
-                    if category_depth < block.layer_depths[lid] - perimeter_width {
+                    if sparse_layers_skipped {
+                        // WipeTower.cpp:5722-5738 (7aff212): a compacted tower drops every layer without a tool change,
+                        // so the dense floor has to go on a layer that prints, and the bands above it are the next
+                        // printed layers, not planned ones.
+                        if plan_has_tool_changes[lid] && category_depth < block.layer_depths[lid] - perimeter_width {
+                            let cur_has_category = solid_has_band(lid);
+                            let mut printed_above = 0;
+                            let mut up = layer_id + 1;
+                            while up < n as i32 && printed_above < solid_infill_layer_low {
+                                if !plan_has_tool_changes[up as usize] {
+                                    up += 1;
+                                    continue;
+                                }
+                                printed_above += 1;
+                                if cur_has_category != solid_has_band(up as usize) {
+                                    block.layers_type[lid] = WipeTowerLayerType::Solid;
+                                    break;
+                                }
+                                up += 1;
+                            }
+                        }
+                    } else if category_depth < block.layer_depths[lid] - perimeter_width {
                         let cur_has_category = solid_has_band(lid);
                         let mut layer_count = solid_infill_layer_low;
                         while layer_count > 0 {
@@ -15040,13 +15263,28 @@ impl WipeTower {
                             layer_count -= 1;
                         }
                     }
-                    if layer_id > 0 {
+                    // WipeTower.cpp:5751-5770 (7aff212): a compacted tower only prints the layers carrying a tool change,
+                    // so a band lands on the last of those, or on the bed when there is none, never on the planned
+                    // layer right below.
+                    let mut prev_layer = layer_id - 1;
+                    if sparse_layers_skipped {
+                        if !plan_has_tool_changes[lid] {
+                            continue;
+                        }
+                        while prev_layer >= 0 && !plan_has_tool_changes[prev_layer as usize] {
+                            prev_layer -= 1;
+                        }
+                    }
+                    if prev_layer >= 0 {
+                        let prev = prev_layer as usize;
                         let cur_has_block_category = layers_used_categories[lid].contains(&block_category);
-                        let pre_has_block_category = layers_used_categories[lid - 1].contains(&block_category);
-                        if cur_has_block_category != pre_has_block_category {
+                        let pre_has_block_category = layers_used_categories[prev].contains(&block_category);
+                        // A merged slab reaching down to the bed lands on nothing, whatever the layers it spans held.
+                        let on_bed = pin_wipe_tower && merged_fill && block_slab_on_bed[block_idx][lid];
+                        if cur_has_block_category != pre_has_block_category && !on_bed {
                             block.layers_type[lid] = WipeTowerLayerType::Contact;
                         }
-                        if block.layers_type[lid - 1] == WipeTowerLayerType::Contact
+                        if block.layers_type[prev] == WipeTowerLayerType::Contact
                             && block.layers_type[lid] != WipeTowerLayerType::Contact
                         {
                             block.layers_type[lid] = WipeTowerLayerType::ContactUp;
@@ -15320,6 +15558,34 @@ impl WipeTower {
                         toolchange.required_depth *= es;
                         toolchange.nozzle_change_depth *= es;
                         toolchange.wipe_length = wipe_length;
+                        if crate::pin_7aff212!("WIPE_TOWER") {
+                            // WipeTower.cpp:7399-7416 (7aff212): a merged slab that spans down to the bed is a first
+                            // layer for its band and is laid densely at runtime, so stretch the extrusion to fill the
+                            // reserved depth like the foundation layer.
+                            let tc = self.plan[idx].tool_changes[t].clone();
+                            let wipe_height = self.slab_height_for(tc.new_tool as i32, idx as i32, info_height);
+                            let new_tool_width = self.filament_perimeter_width(tc.new_tool as i32);
+                            let old_tool_nc_width = self.filament_nozzle_change_width(tc.old_tool as i32);
+                            if self.slab_touches_bed(idx as i32, wipe_height) {
+                                let wipe_depth = tc.required_depth - tc.nozzle_change_depth;
+                                let line_len = self.wipe_tower_width - 2.0 * new_tool_width;
+                                let wipe_length = fa_max(tc.wipe_length, wipe_depth / new_tool_width * line_len);
+                                let wipe_volume = self.length_to_volume(wipe_length, new_tool_width, wipe_height);
+                                let toolchange = &mut self.plan[idx].tool_changes[t];
+                                toolchange.wipe_length = wipe_length;
+                                toolchange.wipe_volume = wipe_volume;
+                            }
+                            if tc.nozzle_change_depth > WIPE_TOWER_WT_EPSILON
+                                && self.slab_touches_bed(idx as i32, self.slab_height_for(tc.old_tool as i32, idx as i32, info_height))
+                            {
+                                let nozzle_change_line_count = ((tc.nozzle_change_depth + WIPE_TOWER_WT_EPSILON) / old_tool_nc_width) as i32;
+                                let nozzle_change_box_width =
+                                    self.wipe_tower_width - (old_tool_nc_width + self.filament_perimeter_width(tc.old_tool as i32));
+                                let toolchange = &mut self.plan[idx].tool_changes[t];
+                                toolchange.nozzle_change_length =
+                                    fa_max(toolchange.nozzle_change_length, nozzle_change_line_count as f32 * nozzle_change_box_width);
+                            }
+                        }
                     }
                 }
             }
@@ -15816,6 +16082,14 @@ impl WipeTower {
         let mut layer_result: Vec<ToolChangeResult> = Vec::new();
         let mut index = 0usize;
         let last_z = self.plan.last().unwrap().z;
+        // WipeTower.cpp:7865-7870 (7aff212)
+        let pin_compaction = self.sparse_layers_skipped && crate::pin_7aff212!("WIPE_TOWER");
+        self.printed_layer_z.clear();
+        self.layer_dropped_by_compaction.clear();
+        if pin_compaction {
+            self.printed_layer_z = vec![0.0; self.plan.len()];
+            self.layer_dropped_by_compaction = vec![0; self.plan.len()];
+        }
         for li in 0..self.plan.len() {
             let layer = self.plan[li].clone();
             self.reset_block_status();
@@ -15824,6 +16098,16 @@ impl WipeTower {
             let cur = self.cur_layer_id;
             let slab = self.layer_slab_height(cur as i32, layer.height);
             self.set_layer(layer.z, slab, 0, false, layer.z == last_z);
+            if pin_compaction {
+                // WipeTower.cpp:7875-7883 (7aff212): a layer without a tool change only carries a sparse grid, which
+                // G-code export drops from a compacted tower; the layers that do print stack up from the bed
+                // (compute_compacted_wipe_tower_z).
+                let dropped = layer.tool_changes.is_empty();
+                let prints = !dropped && !self.layer_is_skipped(cur as i32) && self.plan[self.layer_idx].depth >= self.perimeter_width;
+                let below_z = if cur > 0 { self.printed_layer_z[cur - 1] } else { 0.0 };
+                self.layer_dropped_by_compaction[cur] = if dropped { 1 } else { 0 };
+                self.printed_layer_z[cur] = below_z + if prints { self.layer_slab_height(cur as i32, layer.height) } else { 0.0 };
+            }
             if self.layer_is_skipped(cur as i32) {
                 // The fill front each block reached is carried over for get_floating_area().
                 for block in &mut self.wipe_tower_blocks {

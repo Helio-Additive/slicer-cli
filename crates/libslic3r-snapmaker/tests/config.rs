@@ -11,17 +11,15 @@ use libslic3r::config::*;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r_snapmaker::print_config::{self as snapmaker, slicing_states};
 use std::collections::BTreeMap;
-use std::io::Read;
+
+#[path = "pin_vectors/mod.rs"]
+mod pin_vectors;
 
 fn read_vectors() -> String {
     if let Ok(path) = std::env::var("SNAP_CONFIG_VECTORS") {
         return std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     }
-    let path = format!("{}/tests/data/config/config.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors("config/config.txt.gz")
 }
 
 /// gen.cpp `load`

@@ -1684,8 +1684,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
                     let lower_transition_half_length = (self
                         .beading_strategy
                         .get_transition_anchor_pos(trans_bead_count)
-                        as f64
-                        * self.beading_strategy.get_transitioning_length(trans_bead_count) as f64)
+                        * self.beading_strategy.get_transitioning_length(trans_bead_count) as f32)
                         as Coord;
                     // SkeletalTrapezoidation.cpp:968 should_dissolve_front |= filterEndOfCentralTransition(edge.twin, transitions.front().pos, lower_transition_half_length, trans_bead_count + 1);
                     should_dissolve_front |= self.filter_end_of_central_transition(
@@ -2041,8 +2040,9 @@ impl<'a> SkeletalTrapezoidation<'a> {
                 // SkeletalTrapezoidation.cpp:1125 const coord_t start_pos = ab_size - mid_pos;
                 let start_pos = ab_size - mid_pos;
                 // SkeletalTrapezoidation.cpp:1126 const coord_t transition_half_length = transition_mid_position * int64_t(transition_length);
+                // A float times an integer is a float product in C++, not a double one.
                 let transition_half_length =
-                    (transition_mid_position as f64 * transition_length as f64) as Coord;
+                    (transition_mid_position * transition_length as f32) as Coord;
                 // SkeletalTrapezoidation.cpp:1127 const coord_t end_pos = start_pos + transition_half_length;
                 let end_pos = start_pos + transition_half_length;
                 // SkeletalTrapezoidation.cpp:1128 generateTransitionEnd(*edge.twin, start_pos, end_pos, transition_half_length, mid_rest, start_rest, lower_bead_count, edge_transition_ends);

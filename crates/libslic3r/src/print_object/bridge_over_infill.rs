@@ -1,0 +1,787 @@
+//! PrintObject.cpp 3036-3890: `PrintObject::bridge_over_infill`.
+
+use super::{flow, surfaces_append, surfaces_to_expolygons, surfaces_to_polygons, throw_if_canceled, PrintObject};
+use crate::aabb_tree_lines::LinesDistancer;
+use crate::clipper::libcxx_sort;
+use crate::clipper_calls::{
+    closing, closing_ex, diff, diff_ex, expand, intersection, intersection_ex, intersection_pl, opening, shrink, to_polygons, union_2,
+    union_ex, union_ex_polygons, union_safety_offset, union_safety_offset_ex,
+};
+use crate::fill::lightning::generator::Generator;
+use crate::flow::{Flow, FlowRole};
+use crate::geometry::polygon::{get_extents_polygons, to_lines_polygons, to_polylines};
+use crate::geometry::{
+    area_polygons, get_extents_lines, to_lines_polylines, BoundingBox, ExPolygons, Line, Point, Points, Polygon, Polygons, Polylines,
+};
+use crate::layer::Layer;
+use crate::libslic3r::{scaled_epsilon, scaling_factor, std_sort, EPSILON};
+use crate::print_config::InfillPattern;
+use crate::surface::{Surface, SurfaceType, Surfaces};
+use crate::Result;
+use std::collections::BTreeMap;
+use std::f64::consts::PI;
+
+/// `scale_(val)`
+fn scale_(val: f64) -> f64 {
+    val / scaling_factor()
+}
+
+/// PrintObject.cpp:3042-3060 `struct CandidateSurface`. The layer is the key of the map the candidate is in.
+#[derive(Clone)]
+struct CandidateSurface {
+    /// Index of the surface in the fill surfaces of the region.
+    original_surface: usize,
+    new_polys: Polygons,
+    /// Index of the region in its layer.
+    region: usize,
+    bridge_angle: f64,
+}
+
+type SurfacesByLayer = BTreeMap<usize, Vec<CandidateSurface>>;
+
+/// `LayerRegion::bridging_flow(frSolidInfill, true)`
+fn thick_bridging_flow(layer: &Layer, region_id: usize) -> Result<Flow> {
+    layer.regions()[region_id].bridging_flow(FlowRole::SolidInfill, true, layer.height)
+}
+
+fn sparse_infill_pattern(layer: &Layer, region_id: usize) -> InfillPattern {
+    layer.regions()[region_id].region().config().fill_pattern
+}
+
+/// PrintObject.cpp:3036-3890 `void PrintObject::bridge_over_infill()`
+pub(super) fn bridge_over_infill(this: &mut PrintObject) -> Result<()> {
+    // SECTION to gather and filter surfaces for expanding, and then cluster them by layer
+    let layers = &this.layers;
+    let candidate_surfaces = PrintObject::parallel_for(layers.len(), |lidx| gather_candidates(layers, lidx))?;
+    let surfaces_by_layer: SurfacesByLayer = candidate_surfaces.into_iter().enumerate().filter(|(_, c)| !c.is_empty()).collect();
+
+    // LIGHTNING INFILL SECTION - If lightning infill is used somewhere, we check the areas that are going to be bridges, and those that rely on the
+    // lightning infill under them get expanded. This somewhat helps to ensure that most of the extrusions are anchored to the lightning infill at the ends.
+    let has_lightning_infill = (0..this.num_printing_regions())
+        .any(|i| this.printing_region(i).is_some_and(|region| region.config().fill_pattern == InfillPattern::Lightning));
+    let lightning_generator = if has_lightning_infill { lightning_infill_section(this, &surfaces_by_layer)? } else { None };
+
+    // SECTION to generate infill polylines
+    let octrees = {
+        let mut surfaces_w_bottom_z = Vec::new();
+        for (lidx, candidates) in &surfaces_by_layer {
+            let layer = &this.layers[*lidx];
+            for c in candidates {
+                surfaces_w_bottom_z
+                    .push((&layer.regions()[c.region].fill_surfaces.surfaces[c.original_surface].expolygon, layer.bottom_z() as f32));
+            }
+        }
+        this.prepare_adaptive_infill_data(&surfaces_w_bottom_z)
+    };
+    this.adaptive_fill_octrees = (octrees.0.map(std::sync::Arc::new), octrees.1.map(std::sync::Arc::new));
+    let infill_lines = generate_infill_lines(this, &surfaces_by_layer, lightning_generator.as_deref())?;
+    throw_if_canceled(this)?;
+
+    // cluster layers by depth needed for thick bridges. Each cluster is to be processed by single thread sequentially, so that bridges cannot appear one on another
+    let clustered_layers_for_threads = cluster_layers(&this.layers, &surfaces_by_layer)?;
+
+    let layers = &this.layers;
+    let expanded = PrintObject::parallel_for(clustered_layers_for_threads.len(), |cluster_idx| {
+        expand_candidates_of_cluster(layers, &clustered_layers_for_threads[cluster_idx], &surfaces_by_layer, &infill_lines)
+    })?;
+    let surfaces_by_layer: SurfacesByLayer = expanded.into_iter().flatten().collect();
+    throw_if_canceled(this)?;
+
+    let additional_ensuring_areas = additional_ensuring_areas(&this.layers, &surfaces_by_layer)?;
+    this.parallel_for_layers(|lidx, layer| {
+        if surfaces_by_layer.contains_key(&lidx) || surfaces_by_layer.contains_key(&(lidx + 1)) {
+            put_bridges_in_layer(layer, surfaces_by_layer.get(&lidx).map_or(&[], Vec::as_slice), &additional_ensuring_areas[lidx])?;
+        }
+        Ok(())
+    })?;
+    throw_if_canceled(this)
+}
+
+/// PrintObject.cpp:3072-3142: the parts of the internal solid surfaces of a layer that are worth bridging.
+fn gather_candidates(layers: &[Layer], lidx: usize) -> Result<Vec<CandidateSurface>> {
+    let mut candidate_surfaces = Vec::new();
+    if lidx == 0 {
+        return Ok(candidate_surfaces);
+    }
+    let layer = &layers[lidx];
+    let lower_layer = &layers[lidx - 1];
+    let spacing = flow(layer, 0, FlowRole::SolidInfill)?.scaled_spacing() as f64;
+    // unsupported area will serve as a filter for polygons worth bridging.
+    let mut unsupported_area = Polygons::new();
+    let mut lower_layer_solids = Polygons::new();
+    for region in lower_layer.regions() {
+        // initially consider the whole layer unsupported, but also gather solid layers to later cut off supported parts
+        unsupported_area.extend(to_polygons(&region.fill_expolygons));
+        let is_solid = region.region().config().fill_density == 1.;
+        for surface in &region.fill_surfaces.surfaces {
+            if surface.surface_type != SurfaceType::Internal || is_solid {
+                lower_layer_solids.extend(surface.expolygon.to_polygons());
+            }
+        }
+    }
+    unsupported_area = closing(unsupported_area.as_slice(), scaled_epsilon() as f32);
+
+    // By expanding the lower layer solids, we avoid making bridges from the tiny internal overhangs that are (very likely) supported by previous layer solids
+    // NOTE that we cannot filter out polygons worth bridging by their area, because sometimes there is a very small internal island that will grow into large hole
+    lower_layer_solids = shrink(&lower_layer_solids, spacing as f32); // first remove thin regions that will not support anything
+    lower_layer_solids = expand(lower_layer_solids.as_slice(), (4. * spacing) as f32); // then expand back (opening), and further for parts supported by internal solids
+    // By shrinking the unsupported area, we avoid making bridges from narrow ensuring region along perimeters.
+    unsupported_area = shrink(&unsupported_area, (3. * spacing) as f32);
+    unsupported_area = diff(unsupported_area.as_slice(), lower_layer_solids.as_slice());
+
+    for (region_id, region) in layer.regions().iter().enumerate() {
+        for (surface_id, s) in region.fill_surfaces.surfaces.iter().enumerate() {
+            if s.surface_type != SurfaceType::InternalSolid {
+                continue;
+            }
+            let mut push =
+                |new_polys| candidate_surfaces.push(CandidateSurface { original_surface: surface_id, new_polys, region: region_id, bridge_angle: 0. });
+            let s_polygons = s.expolygon.to_polygons();
+            let unsupported = intersection(s_polygons.as_slice(), unsupported_area.as_slice());
+
+            // The following flag marks those surfaces, which overlap with unuspported area, but at least part of them is supported.
+            // These regions can be filtered by area, because they for sure are touching solids on lower layers, and it does not make sense to bridge their tiny overhangs
+            let area_unsupported = area_polygons(&unsupported);
+            let partially_supported = area_unsupported < area_polygons(&s_polygons) - EPSILON;
+            if !unsupported.is_empty() && (!partially_supported || area_unsupported > 3. * 3. * spacing * spacing) {
+                let mut worth_bridging = intersection(s_polygons.as_slice(), expand(unsupported.as_slice(), (4. * spacing) as f32).as_slice());
+                // after we extracted the part worth briding, we go over the leftovers and merge the tiny ones back, to not brake the surface too much
+                for p in diff(s_polygons.as_slice(), expand(worth_bridging.as_slice(), spacing as f32).as_slice()) {
+                    let area = p.area();
+                    if area < spacing * scale_(12.0) && area > spacing * spacing {
+                        worth_bridging.push(p);
+                    }
+                }
+                worth_bridging = intersection(closing(worth_bridging.as_slice(), scaled_epsilon() as f32).as_slice(), &s.expolygon);
+                push(worth_bridging);
+            }
+        }
+    }
+    Ok(candidate_surfaces)
+}
+
+/// PrintObject.cpp:3150-3238, the section for lightning infill: the generator of the lightning infill built on solid
+/// areas grown around the bridges. The fill surfaces are given back as they were.
+fn lightning_infill_section(this: &mut PrintObject, surfaces_by_layer: &SurfacesByLayer) -> Result<Option<Box<Generator>>> {
+    let mut backup_surfaces = Vec::new();
+    for (&lidx, candidates) in surfaces_by_layer {
+        if lidx == 0 {
+            continue;
+        }
+        let lower_layer = &this.layers[lidx - 1];
+        let has_lightning_fill = (0..lower_layer.regions().len()).any(|r| {
+            sparse_infill_pattern(lower_layer, r) == InfillPattern::Lightning
+                && !lower_layer.regions()[r].fill_surfaces.filter_by_type(SurfaceType::Internal).is_empty()
+        });
+        if !has_lightning_fill {
+            continue;
+        }
+
+        let regions = this.layers[lidx].regions_mut();
+        for (region_id, region) in regions.iter().enumerate() {
+            backup_surfaces.push((lidx, region_id, region.fill_surfaces.clone()));
+        }
+
+        for (region_id, region) in regions.iter_mut().enumerate() {
+            let mut sparse_infill = surfaces_to_expolygons(region.fill_surfaces.filter_by_type(SurfaceType::Internal));
+            let mut solid_infill = surfaces_to_expolygons(region.fill_surfaces.filter_by_type(SurfaceType::InternalSolid));
+
+            if sparse_infill.is_empty() {
+                break;
+            }
+            for surface in candidates.iter().filter(|s| s.region == region_id) {
+                solid_infill.extend(intersection_ex(
+                    sparse_infill.as_slice(),
+                    expand(surface.new_polys.as_slice(), scale_(3.0) as f32).as_slice(),
+                ));
+            }
+
+            solid_infill = union_safety_offset_ex(solid_infill.as_slice());
+            sparse_infill = diff_ex(sparse_infill.as_slice(), solid_infill.as_slice());
+
+            region.fill_surfaces.remove_types(&[SurfaceType::InternalSolid, SurfaceType::Internal]);
+            surfaces_append(&mut region.fill_surfaces.surfaces, solid_infill, SurfaceType::InternalSolid);
+            surfaces_append(&mut region.fill_surfaces.surfaces, sparse_infill, SurfaceType::Internal);
+        }
+    }
+
+    // Use the modified surfaces to generate expanded lightning anchors
+    let lightning_generator = this.prepare_lightning_infill_data();
+    this.lightning_infill_outlines = lightning_generator.as_ref().map(|_| Generator::infill_outlines_of_object(this));
+
+    // And now restore carefully the original surfaces
+    for (lidx, region_id, fill_surfaces) in backup_surfaces {
+        this.layers[lidx].regions_mut()[region_id].fill_surfaces = fill_surfaces;
+    }
+    Ok(lightning_generator)
+}
+
+/// PrintObject.cpp:3254-3273: the lines of the sparse infill of the layers below the candidates. The trees of a lightning
+/// generator are not shared between threads, so with one the layers are gone over one after the other.
+fn generate_infill_lines(
+    this: &PrintObject,
+    surfaces_by_layer: &SurfacesByLayer,
+    lightning_generator: Option<&Generator>,
+) -> Result<BTreeMap<usize, Polylines>> {
+    let layers = &this.layers;
+    let object_base_z = layers.first().map_or(0., |l| l.bottom_z());
+    let octrees = (this.adaptive_fill_octrees.0.as_deref(), this.adaptive_fill_octrees.1.as_deref());
+    let layers_to_generate_infill: Vec<usize> = surfaces_by_layer.keys().map(|lidx| lidx - 1).collect();
+    let generate = |lidx: usize, generator: Option<&Generator>| {
+        layers[lidx].generate_sparse_infill_polylines_for_anchoring_at_object_base_octrees(object_base_z, octrees.0, octrees.1, generator)
+    };
+    let lines = if lightning_generator.is_some() {
+        layers_to_generate_infill.iter().map(|&lidx| generate(lidx, lightning_generator)).collect::<Result<Vec<_>>>()?
+    } else {
+        PrintObject::parallel_for(layers_to_generate_infill.len(), |job_idx| generate(layers_to_generate_infill[job_idx], None))?
+    };
+    Ok(layers_to_generate_infill.into_iter().zip(lines).collect())
+}
+
+/// PrintObject.cpp:3282 `target_flow_height_factor`
+const TARGET_FLOW_HEIGHT_FACTOR: f32 = 0.9;
+
+/// PrintObject.cpp:3280-3340: layers are put into one cluster if they are close to each other (z-axis-wise) and if the
+/// inflated boxes of their candidates overlap somewhere.
+fn cluster_layers(layers: &[Layer], surfaces_by_layer: &SurfacesByLayer) -> Result<Vec<Vec<usize>>> {
+    // prepare inflated filter for each candidate on each layer.
+    let mut layer_area_covered_by_candidates: BTreeMap<usize, Polygons> = BTreeMap::new();
+    for (&lidx, candidates) in surfaces_by_layer {
+        let mut covered = Polygons::new();
+        for candidate in candidates {
+            let candiate_inflated_aabb = get_extents_polygons(&candidate.new_polys).inflated(scale_(7.)).polygon();
+            covered = union_2(&covered, &[candiate_inflated_aabb]);
+        }
+        layer_area_covered_by_candidates.insert(lidx, covered);
+    }
+
+    let mut clustered_layers_for_threads: Vec<Vec<usize>> = Vec::new();
+    for &lidx in surfaces_by_layer.keys() {
+        let joins = match clustered_layers_for_threads.last().and_then(|cluster| cluster.last()) {
+            None => false,
+            Some(back) => {
+                !(layers[*back].print_z
+                    < layers[lidx].print_z - (thick_bridging_flow(&layers[lidx], 0)?.height() as f32 * TARGET_FLOW_HEIGHT_FACTOR) as f64 - EPSILON
+                    || intersection(layer_area_covered_by_candidates[back].as_slice(), layer_area_covered_by_candidates[&lidx].as_slice())
+                        .is_empty())
+            }
+        };
+        match clustered_layers_for_threads.last_mut() {
+            Some(cluster) if joins => cluster.push(lidx),
+            _ => clustered_layers_for_threads.push(vec![lidx]),
+        }
+    }
+    Ok(clustered_layers_for_threads)
+}
+
+/// PrintObject.cpp:3343-3375 `gather_areas_w_depth`: areas with sparse infill deep enough that we can fit thick bridges
+/// there.
+fn gather_areas_w_depth(layers: &[Layer], lidx: usize, target_flow_height: f32) -> Polygons {
+    // Gather layers sparse infill areas, to depth defined by used bridge flow
+    let mut layers_sparse_infill = ExPolygons::new();
+    let mut not_sparse_infill = ExPolygons::new();
+    let bottom_z = layers[lidx].print_z - (target_flow_height * TARGET_FLOW_HEIGHT_FACTOR) as f64 - EPSILON;
+    for i in (0..lidx).rev() {
+        // Stop iterating if layer is lower than bottom_z and at least one iteration was made
+        let layer = &layers[i];
+        if layer.print_z < bottom_z && i + 1 < lidx {
+            break;
+        }
+
+        for region in layer.regions() {
+            let has_low_density = region.region().config().fill_density < 1.;
+            for surface in &region.fill_surfaces.surfaces {
+                if (surface.surface_type == SurfaceType::Internal && has_low_density) || surface.surface_type == SurfaceType::InternalVoid {
+                    layers_sparse_infill.push(surface.expolygon.clone());
+                } else {
+                    not_sparse_infill.push(surface.expolygon.clone());
+                }
+            }
+        }
+    }
+    layers_sparse_infill = union_ex(layers_sparse_infill.as_slice());
+    layers_sparse_infill = closing_ex(layers_sparse_infill.as_slice(), scaled_epsilon() as f32);
+    not_sparse_infill = union_ex(not_sparse_infill.as_slice());
+    not_sparse_infill = closing_ex(not_sparse_infill.as_slice(), scaled_epsilon() as f32);
+    diff(layers_sparse_infill.as_slice(), not_sparse_infill.as_slice())
+}
+
+/// PrintObject.cpp:3378-3467 `determine_bridging_angle`
+fn determine_bridging_angle(bridged_area: &Polygons, anchors: &[Line], dominant_pattern: InfillPattern, infill_direction: f64) -> f64 {
+    let lines_tree = LinesDistancer::new(anchors.to_vec());
+
+    // Check it the infill that require a fixed infill angle.
+    match dominant_pattern {
+        InfillPattern::Honeycomb3D | InfillPattern::CrossHatch => return (infill_direction + 45.0) * 2.0 * PI / 360.,
+        _ => {}
+    }
+
+    // std::map<double, int>: the angles lie above 0, where the bits sort as the numbers do.
+    let mut counted_directions: BTreeMap<u64, i32> = BTreeMap::new();
+    let scaled_2 = scale_(2.0).trunc();
+    // Without anchors the C++ would read a line that is not there; nothing is counted then.
+    for p in bridged_area.iter().filter(|_| !anchors.is_empty()) {
+        let mut acc_distance = 0.0_f64;
+        for segment in p.points.windows(2) {
+            let start = [segment[0].x as f64, segment[0].y as f64];
+            let next = [segment[1].x as f64, segment[1].y as f64];
+            // vector from next to current
+            let mut v = [next[0] - start[0], next[1] - start[1]];
+            let squared_norm = v[0] * v[0] + v[1] * v[1];
+            let dist_to_next = squared_norm.sqrt();
+            acc_distance += dist_to_next;
+            if acc_distance > scaled_2 {
+                acc_distance = 0.0;
+                if squared_norm > 0. {
+                    v = [v[0] / dist_to_next, v[1] / dist_to_next];
+                }
+                let lines_count = (dist_to_next / scaled_2).ceil() as i32;
+                let step_size = (dist_to_next / lines_count as f64) as f32;
+                for i in 0..lines_count {
+                    let along = (i as f32 * step_size) as f64;
+                    let a = Point::new((start[0] + v[0] * along) as i64, (start[1] + v[1] * along) as i64);
+                    let (_distance, index, _p) = lines_tree.distance_from_lines_extra::<false>(a);
+                    let mut angle = lines_tree.get_line(index).orientation();
+                    if angle > PI {
+                        angle -= PI;
+                    }
+                    angle += PI * 0.5;
+                    *counted_directions.entry(angle.to_bits()).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    let counted_directions: Vec<(f64, i32)> = counted_directions.into_iter().map(|(angle, count)| (f64::from_bits(angle), count)).collect();
+
+    let mut best_dir = (0.0_f64, 0_i32);
+    // sliding window accumulation
+    for dir in &counted_directions {
+        let mut score_acc = 0_i32;
+        let mut dir_acc = 0.0_f64;
+        let window_start_angle = dir.0 - PI * 0.1;
+        let window_end_angle = dir.0 + PI * 0.1;
+        for dirs_window in counted_directions.iter().filter(|d| d.0 >= window_start_angle && d.0 <= window_end_angle) {
+            dir_acc = dirs_window.0.mul_add(dirs_window.1 as f64, dir_acc);
+            score_acc += dirs_window.1;
+        }
+        // current span of directions is 0.5 PI to 1.5 PI (due to the aproach.). Edge values should also account for the
+        //  opposite direction.
+        if window_start_angle < 0.5 * PI {
+            let from = 1.5 * PI - (0.5 * PI - window_start_angle);
+            for dirs_window in counted_directions.iter().filter(|d| d.0 >= from) {
+                dir_acc = dirs_window.0.mul_add(dirs_window.1 as f64, dir_acc);
+                score_acc += dirs_window.1;
+            }
+        }
+        if window_start_angle > 1.5 * PI {
+            let to = window_start_angle - 1.5 * PI;
+            for dirs_window in counted_directions.iter().filter(|d| d.0 <= to) {
+                dir_acc = dirs_window.0.mul_add(dirs_window.1 as f64, dir_acc);
+                score_acc += dirs_window.1;
+            }
+        }
+
+        if score_acc > best_dir.1 {
+            best_dir = (dir_acc / score_acc as f64, score_acc);
+        }
+    }
+    let mut bridging_angle = best_dir.0;
+    if bridging_angle == 0. {
+        bridging_angle = 0.001;
+    }
+    match dominant_pattern {
+        InfillPattern::HilbertCurve => bridging_angle += 0.25 * PI,
+        InfillPattern::OctagramSpiral => bridging_angle += (1.0 / 16.0) * PI,
+        _ => {}
+    }
+
+    bridging_angle
+}
+
+/// `std::upper_bound` over `len` elements, `value_before(i)` being the comparison of the value with the element `i`.
+fn upper_bound(len: usize, value_before: impl Fn(usize) -> bool) -> usize {
+    let mut first = 0;
+    let mut len = len;
+    while len != 0 {
+        let half = len / 2;
+        if value_before(first + half) {
+            len = half;
+        } else {
+            first += half + 1;
+            len -= half + 1;
+        }
+    }
+    first
+}
+
+/// `coord_t(round(cos_angle * x - sin_angle * y))`, `coord_t(round(cos_angle * y + sin_angle * x))`
+fn rotate(p: &mut Point, cos_angle: f64, sin_angle: f64) {
+    let x = p.x as f64;
+    let y = p.y as f64;
+    p.x = cos_angle.mul_add(x, -(sin_angle * y)).round() as i64;
+    p.y = cos_angle.mul_add(y, sin_angle * x).round() as i64;
+}
+
+/// Polygon.hpp:165-171 `polygons_rotate()`
+fn polygons_rotate(polys: &mut Polygons, angle: f64) {
+    let (cos_angle, sin_angle) = (angle.cos(), angle.sin());
+    for p in polys.iter_mut().flat_map(|p| &mut p.points) {
+        rotate(p, cos_angle, sin_angle);
+    }
+}
+
+/// PrintObject.cpp:3487-3490 `segments_overlap`
+fn segments_overlap(alow: i64, ahigh: i64, blow: i64, bhigh: i64) -> bool {
+    (alow >= blow && alow <= bhigh) || (ahigh >= blow && ahigh <= bhigh) || (blow >= alow && blow <= ahigh) || (bhigh >= alow && bhigh <= ahigh)
+}
+
+/// PrintObject.cpp:3552-3556 `struct TracedPoly`
+#[derive(Default)]
+struct TracedPoly {
+    lows: Points,
+    highs: Points,
+}
+
+impl TracedPoly {
+    /// The polygon of the lows followed by the highs from the last to the first.
+    fn into_polygon(self) -> Polygon {
+        let mut points = self.lows;
+        points.extend(self.highs.into_iter().rev());
+        Polygon::from_points(points)
+    }
+}
+
+/// PrintObject.cpp:3471-3630 `construct_anchored_polygon`: fills given polygons with lines, expands the lines to the
+/// nearest anchor, and reconstructs polygons from the newly generated lines.
+fn construct_anchored_polygon(mut bridged_area: Polygons, mut anchors: Vec<Line>, bridging_flow: &Flow, bridging_angle: f64) -> Polygons {
+    let spacing = bridging_flow.scaled_spacing();
+    let width = bridging_flow.scaled_width() as f64;
+    let mut expanded_bridged_area = Polygons::new();
+    let aligning_angle = -bridging_angle + PI * 0.5;
+    {
+        polygons_rotate(&mut bridged_area, aligning_angle);
+        let (cos_angle, sin_angle) = (aligning_angle.cos(), aligning_angle.sin());
+        for l in &mut anchors {
+            rotate(&mut l.a, cos_angle, sin_angle);
+            rotate(&mut l.b, cos_angle, sin_angle);
+        }
+        let bb_x = get_extents_polygons(&bridged_area);
+        let bb_y = get_extents_lines(&anchors);
+
+        let n_vlines = ((bb_x.max.x - bb_x.min.x + spacing - 1) / spacing) as usize;
+        let vertical_lines: Vec<Line> = (0..n_vlines)
+            .map(|i| {
+                let x = bb_x.min.x + i as i64 * spacing;
+                let y_min = bb_y.min.y - spacing;
+                let y_max = bb_y.max.y + spacing;
+                Line::new(Point::new(x, y_min), Point::new(x, y_max))
+            })
+            .collect();
+
+        let anchors_and_walls_tree = LinesDistancer::new(anchors);
+        let bridged_area_tree = LinesDistancer::new(to_lines_polygons(&bridged_area));
+
+        let polygon_sections: Vec<Vec<Line>> = vertical_lines
+            .iter()
+            .map(|vertical_line| sections_of_line(vertical_line, &bridged_area_tree, &anchors_and_walls_tree, width))
+            .collect();
+
+        // reconstruct polygon from polygon sections
+        let half = Point::new(spacing / 2, 0);
+        // `(a - b).cast<double>().squaredNorm() < 36.0 * spacing * spacing`
+        let is_near = |a: Point, b: Point| {
+            let (dx, dy) = ((a.x - b.x) as f64, (a.y - b.y) as f64);
+            dx * dx + dy * dy < 36.0 * spacing as f64 * spacing as f64
+        };
+        let extend = |side: &mut Points, to: Point| {
+            let back = side[side.len() - 1];
+            if !is_near(back, to) {
+                side.push(back + half);
+                side.push(to - half);
+            }
+            side.push(to);
+        };
+
+        let mut current_traced_polys: Vec<TracedPoly> = Vec::new();
+        for polygon_slice in &polygon_sections {
+            let mut used_segments = vec![false; polygon_slice.len()];
+            for traced_poly in &mut current_traced_polys {
+                let low = traced_poly.lows[traced_poly.lows.len() - 1];
+                let high = traced_poly.highs[traced_poly.highs.len() - 1];
+                let candidates_begin = upper_bound(polygon_slice.len(), |i| polygon_slice[i].b.y > low.y);
+                let candidates_end = upper_bound(polygon_slice.len(), |i| polygon_slice[i].a.y > high.y);
+
+                let mut segment_added = false;
+                for i in candidates_begin..candidates_end {
+                    if used_segments[i] {
+                        continue;
+                    }
+                    extend(&mut traced_poly.lows, polygon_slice[i].a);
+                    extend(&mut traced_poly.highs, polygon_slice[i].b);
+                    segment_added = true;
+                    used_segments[i] = true;
+                    break;
+                }
+
+                if !segment_added {
+                    // Zero overlapping segments, we just close this polygon
+                    traced_poly.lows.push(low + half);
+                    traced_poly.highs.push(high + half);
+                    expanded_bridged_area.push(std::mem::take(traced_poly).into_polygon());
+                }
+            }
+
+            current_traced_polys.retain(|tp| !tp.lows.is_empty());
+
+            for (segment, _) in polygon_slice.iter().zip(&used_segments).filter(|(_, used)| !**used) {
+                current_traced_polys
+                    .push(TracedPoly { lows: vec![segment.a - half, segment.a], highs: vec![segment.b - half, segment.b] });
+            }
+        }
+
+        // add not closed polys
+        expanded_bridged_area.extend(current_traced_polys.into_iter().map(TracedPoly::into_polygon));
+        expanded_bridged_area = union_safety_offset(&expanded_bridged_area);
+    }
+
+    polygons_rotate(&mut expanded_bridged_area, -aligning_angle);
+    expanded_bridged_area
+}
+
+/// PrintObject.cpp:3505-3548: the parts of a vertical line inside the bridged area, grown to the nearest anchors.
+fn sections_of_line(vertical_line: &Line, bridged_area_tree: &LinesDistancer, anchors_and_walls_tree: &LinesDistancer, width: f64) -> Vec<Line> {
+    let mut sections: Vec<Line> = Vec::new();
+    let area_intersections = bridged_area_tree.intersections_with_line::<true>(vertical_line);
+    for pair in area_intersections.windows(2) {
+        let (a, b) = (pair[0].0, pair[1].0);
+        if bridged_area_tree.outside(Point::new((a.x + b.x) / 2, (a.y + b.y) / 2)) < 0 {
+            sections.push(Line::new(a, b));
+        }
+    }
+    let anchors_intersections = anchors_and_walls_tree.intersections_with_line::<true>(vertical_line);
+    let n = anchors_intersections.len();
+
+    for section in &mut sections {
+        let below = upper_bound(n, |i| section.a.y > anchors_intersections[n - 1 - i].0.y);
+        if below != n {
+            section.a = anchors_intersections[n - 1 - below].0;
+            section.a.y = (section.a.y as f64 - width * (0.5 + 0.5)) as i64;
+        }
+
+        let upper = upper_bound(n, |i| section.b.y < anchors_intersections[i].0.y);
+        if upper != n {
+            section.b = anchors_intersections[upper].0;
+            section.b.y = (section.b.y as f64 + width * (0.5 + 0.5)) as i64;
+        }
+    }
+
+    for section_idx in 1..sections.len() {
+        let (left, right) = sections.split_at_mut(section_idx);
+        let section_a = &mut left[section_idx - 1];
+        let section_b = &mut right[0];
+        if segments_overlap(section_a.a.y, section_a.b.y, section_b.a.y, section_b.b.y) {
+            section_b.a = if section_a.a.y < section_b.a.y { section_a.a } else { section_b.a };
+            section_b.b = if section_a.b.y < section_b.b.y { section_b.b } else { section_a.b };
+            section_a.a = section_a.b;
+        }
+    }
+
+    sections.retain(|s| s.a != s.b);
+    libcxx_sort(&mut sections, &mut |a: &Line, b: &Line| a.a.y < b.b.y);
+    sections
+}
+
+/// PrintObject.cpp:3633-3816, the body of the parallel loop over the clusters: the candidates of the layers of a cluster
+/// grown to their anchors.
+fn expand_candidates_of_cluster(
+    layers: &[Layer],
+    cluster: &[usize],
+    surfaces_by_layer: &SurfacesByLayer,
+    infill_lines: &BTreeMap<usize, Polylines>,
+) -> Result<Vec<(usize, Vec<CandidateSurface>)>> {
+    let mut done: Vec<(usize, Vec<CandidateSurface>)> = Vec::with_capacity(cluster.len());
+    for &lidx in cluster {
+        let layer = &layers[lidx];
+        // Presort the candidate polygons. This will help choose the same angle for neighbournig surfaces, that
+        // would otherwise compete over anchoring sparse infill lines, leaving one area unachored
+        let mut candidates: Vec<(BoundingBox, CandidateSurface)> =
+            surfaces_by_layer[&lidx].iter().map(|c| (get_extents_polygons(&c.new_polys), c.clone())).collect();
+        std_sort(&mut candidates, |(a, _), (b, _)| {
+            if a.min.x == b.min.x {
+                a.min.y < b.min.y
+            } else {
+                a.min.x < b.min.x
+            }
+        });
+        if candidates.len() > 2 {
+            let origin = candidates[0].0.max;
+            let squared_distance = |b: &BoundingBox| {
+                let (dx, dy) = (origin.x as f64 - b.min.x as f64, origin.y as f64 - b.min.y as f64);
+                dx * dx + dy * dy
+            };
+            candidates[1..].sort_by(|(a, _), (b, _)| squared_distance(a).total_cmp(&squared_distance(b)));
+        }
+
+        // Gather deep infill areas, where thick bridges fit
+        let front_flow = thick_bridging_flow(layer, candidates[0].1.region)?;
+        let spacing = front_flow.scaled_spacing() as f64;
+        let target_flow_height = front_flow.height() as f32 * TARGET_FLOW_HEIGHT_FACTOR;
+        let mut deep_infill_area = gather_areas_w_depth(layers, lidx, target_flow_height);
+
+        {
+            // Now also remove area that has been already filled on lower layers by bridging expansion - For this
+            // reason we did the clustering of layers per thread.
+            let bottom_z = layer.print_z - target_flow_height as f64 - EPSILON;
+            let filled_polyons_on_lower_layers: Polygons = done
+                .iter()
+                .rev()
+                .take_while(|(lower_layer_idx, _)| layers[*lower_layer_idx].print_z >= bottom_z)
+                .flat_map(|(_, surfaces)| surfaces.iter().flat_map(|c| c.new_polys.iter().cloned()))
+                .collect();
+            deep_infill_area = diff(deep_infill_area.as_slice(), filled_polyons_on_lower_layers.as_slice());
+        }
+
+        deep_infill_area = expand(deep_infill_area.as_slice(), (spacing * 1.5) as f32);
+
+        // Now gather expansion polygons - internal infill on current layer, from which we can cut off anchors
+        let mut lightning_area = Polygons::new();
+        let mut expansion_area = Polygons::new();
+        let mut total_fill_area = Polygons::new();
+        let mut top_area = Polygons::new();
+        for (region_id, region) in layer.regions().iter().enumerate() {
+            top_area.extend(surfaces_to_polygons(region.fill_surfaces.filter_by_type(SurfaceType::Top)));
+            expansion_area
+                .extend(surfaces_to_polygons(region.fill_surfaces.filter_by_types(&[SurfaceType::Internal, SurfaceType::InternalSolid])));
+            total_fill_area.extend(to_polygons(&region.fill_expolygons));
+            if sparse_infill_pattern(layer, region_id) == InfillPattern::Lightning {
+                lightning_area.extend(surfaces_to_polygons(region.fill_surfaces.filter_by_type(SurfaceType::Internal)));
+            }
+        }
+        total_fill_area = closing(total_fill_area.as_slice(), scaled_epsilon() as f32);
+        expansion_area = closing(expansion_area.as_slice(), scaled_epsilon() as f32);
+        expansion_area = intersection(expansion_area.as_slice(), deep_infill_area.as_slice());
+        let anchors = intersection_pl(infill_lines[&(lidx - 1)].as_slice(), shrink(&expansion_area, spacing as f32).as_slice());
+        let internal_unsupported_area = shrink(&deep_infill_area, (spacing * 4.5) as f32);
+
+        let mut expanded_surfaces: Vec<CandidateSurface> = Vec::with_capacity(candidates.len());
+        for (_, candidate) in candidates {
+            let flow = thick_bridging_flow(layer, candidate.region)?;
+            let flow_spacing = flow.scaled_spacing() as f64;
+            let region_config = layer.regions()[candidate.region].region().config();
+            let mut area_to_be_bridge = expand(candidate.new_polys.as_slice(), flow_spacing as f32);
+            area_to_be_bridge = intersection(area_to_be_bridge.as_slice(), deep_infill_area.as_slice());
+
+            let mut area_to_be_bridge_ex = union_ex_polygons(&area_to_be_bridge);
+            area_to_be_bridge_ex.retain(|p| !intersection(std::slice::from_ref(p), internal_unsupported_area.as_slice()).is_empty());
+            area_to_be_bridge = to_polygons(&area_to_be_bridge_ex);
+
+            let limiting_area = union_2(&area_to_be_bridge, &expansion_area);
+
+            if area_to_be_bridge.is_empty() {
+                continue;
+            }
+
+            let mut boundary_plines = to_polylines(&expand(total_fill_area.as_slice(), (1.3 * flow_spacing) as f32));
+            // `0.3*flow.spacing()` is in millimetres where the function takes a scaled distance.
+            boundary_plines.extend(to_polylines(&expand(limiting_area.as_slice(), (0.3 * (flow.spacing() as f32) as f64) as f32)));
+
+            let mut bridging_angle = if !anchors.is_empty() {
+                determine_bridging_angle(
+                    &area_to_be_bridge,
+                    &to_lines_polylines(&anchors),
+                    region_config.fill_pattern,
+                    region_config.fill_angle,
+                )
+            } else {
+                // use expansion boundaries as anchors.
+                // Also, use Infill pattern that is neutral for angle determination, since there are no infill lines.
+                determine_bridging_angle(&area_to_be_bridge, &to_lines_polylines(&boundary_plines), InfillPattern::Line, 0.)
+            };
+
+            boundary_plines.extend(anchors.iter().cloned());
+            if !lightning_area.is_empty() && !intersection(area_to_be_bridge.as_slice(), lightning_area.as_slice()).is_empty() {
+                boundary_plines =
+                    intersection_pl(boundary_plines.as_slice(), expand(area_to_be_bridge.as_slice(), scale_(10.) as f32).as_slice());
+            }
+            let mut bridging_area =
+                construct_anchored_polygon(area_to_be_bridge.clone(), to_lines_polylines(&boundary_plines), &flow, bridging_angle);
+
+            // Check collision with other expanded surfaces
+            {
+                let tmp_expanded_area = expand(bridging_area.as_slice(), (3.0 * flow_spacing) as f32);
+                if let Some(s) =
+                    expanded_surfaces.iter().find(|s| !intersection(s.new_polys.as_slice(), tmp_expanded_area.as_slice()).is_empty())
+                {
+                    bridging_angle = s.bridge_angle;
+                    bridging_area = construct_anchored_polygon(area_to_be_bridge, to_lines_polylines(&boundary_plines), &flow, bridging_angle);
+                }
+            }
+
+            bridging_area = opening(bridging_area.as_slice(), flow_spacing as f32);
+            bridging_area = closing(bridging_area.as_slice(), flow_spacing as f32);
+            bridging_area = intersection(bridging_area.as_slice(), limiting_area.as_slice());
+            bridging_area = intersection(bridging_area.as_slice(), total_fill_area.as_slice());
+            // BBS: substract top area
+            bridging_area = diff(bridging_area.as_slice(), top_area.as_slice());
+            // BBS: open and close again to filter some narrow parts
+            bridging_area = opening(bridging_area.as_slice(), flow_spacing as f32);
+            bridging_area = closing(bridging_area.as_slice(), flow_spacing as f32);
+            expansion_area = diff(expansion_area.as_slice(), bridging_area.as_slice());
+
+            expanded_surfaces.push(CandidateSurface { new_polys: bridging_area, bridge_angle: bridging_angle, ..candidate });
+        }
+        done.push((lidx, expanded_surfaces));
+    }
+    Ok(done)
+}
+
+/// PrintObject.cpp:3833-3840: for each layer the edges of the bridges of the layer above, which get solid infill below.
+fn additional_ensuring_areas(layers: &[Layer], surfaces_by_layer: &SurfacesByLayer) -> Result<Vec<Polygons>> {
+    PrintObject::parallel_for(layers.len(), |lidx| {
+        let mut additional_ensuring_areas = Polygons::new();
+        for surface in surfaces_by_layer.get(&(lidx + 1)).into_iter().flatten() {
+            let spacing = flow(&layers[lidx + 1], surface.region, FlowRole::SolidInfill)?.scaled_spacing() as f32;
+            additional_ensuring_areas.extend(diff(surface.new_polys.as_slice(), shrink(&surface.new_polys, spacing).as_slice()));
+        }
+        Ok(additional_ensuring_areas)
+    })
+}
+
+/// PrintObject.cpp:3818-3890, the body of the parallel loop over the layers: cuts the bridges of a layer, and the solid
+/// areas under the edges of the bridges of the layer above, out of its internal surfaces.
+fn put_bridges_in_layer(layer: &mut Layer, surfaces: &[CandidateSurface], additional_ensuring_areas: &Polygons) -> Result<()> {
+    let cut_from_infill: Polygons = surfaces.iter().flat_map(|surface| surface.new_polys.iter().cloned()).collect();
+
+    for region_id in 0..layer.regions().len() {
+        let solid_infill_spacing = flow(layer, region_id, FlowRole::SolidInfill)?.scaled_spacing() as f32;
+        let region = &mut layer.regions_mut()[region_id];
+        let mut new_surfaces = Surfaces::new();
+
+        let mut near_perimeters = to_polygons(&union_safety_offset_ex(surfaces_to_polygons(&region.fill_surfaces.surfaces).as_slice()));
+        near_perimeters = diff(near_perimeters.as_slice(), shrink(&near_perimeters, solid_infill_spacing).as_slice());
+        let additional_ensuring = intersection_ex(additional_ensuring_areas.as_slice(), near_perimeters.as_slice());
+
+        let internal_infills = region.fill_surfaces.filter_by_type(SurfaceType::Internal);
+        let mut new_internal_infills = diff_ex(internal_infills.as_slice(), cut_from_infill.as_slice());
+        new_internal_infills = diff_ex(new_internal_infills.as_slice(), additional_ensuring.as_slice());
+        surfaces_append(&mut new_surfaces, new_internal_infills, SurfaceType::Internal);
+
+        for cs in surfaces.iter().filter(|cs| cs.region == region_id) {
+            let mut tmp = region.fill_surfaces.surfaces[cs.original_surface].clone();
+            tmp.surface_type = SurfaceType::InternalBridge;
+            tmp.bridge_angle = Some(cs.bridge_angle);
+            for ep in intersection_ex(union_ex_polygons(&cs.new_polys).as_slice(), region.fill_expolygons.as_slice()) {
+                new_surfaces.push(Surface { expolygon: ep, ..tmp.clone() });
+            }
+        }
+        let mut new_internal_solids = surfaces_to_expolygons(region.fill_surfaces.filter_by_type(SurfaceType::InternalSolid));
+        new_internal_solids.extend(additional_ensuring);
+        new_internal_solids = diff_ex(new_internal_solids.as_slice(), cut_from_infill.as_slice());
+        new_internal_solids = union_safety_offset_ex(new_internal_solids.as_slice());
+        surfaces_append(&mut new_surfaces, new_internal_solids, SurfaceType::InternalSolid);
+
+        region.fill_surfaces.remove_types(&[SurfaceType::InternalSolid, SurfaceType::Internal]);
+        region.fill_surfaces.append_surfaces(new_surfaces);
+    }
+    Ok(())
+}

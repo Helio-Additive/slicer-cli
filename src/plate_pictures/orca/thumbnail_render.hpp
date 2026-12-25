@@ -1,6 +1,6 @@
 // The declarations of GLCanvas3D::render_thumbnail_framebuffer and
 // render_thumbnail_framebuffer_ext (references/OrcaSlicer/src/slic3r/GUI/
-// GLCanvas3D.hpp 1216-1230 at f92a7c0) as free functions, with the plates'
+// GLCanvas3D.hpp 1216-1230 at 74449c7) as free functions, with the plates'
 // build volumes in place of the PartPlateList (thumbnail_render.cpp).
 #pragma once
 

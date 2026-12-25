@@ -474,6 +474,15 @@ with zipfile.ZipFile("base.3mf") as zin, zipfile.ZipFile("no-filament-ids.3mf", 
                       "filament_vendor": ["Bambu Lab"] * 4,
                       "filament_is_support": ["0"] * 4,
                       "filament_map": [1] * 4})
+            # The variants of each filament: from Bambu Studio 2.9.2 the command
+            # line refuses a project whose filament_extruder_variant and
+            # filament_self_index do not cover every filament
+            # (filament_variant_lengths_valid, BambuStudio.cpp 2541-2550 at
+            # 7aff212). The base project holds the variants of one filament.
+            if "filament_extruder_variant" in d and "filament_self_index" in d:
+                variants = d["filament_extruder_variant"]
+                d["filament_extruder_variant"] = variants * 4
+                d["filament_self_index"] = [str(i) for i in range(1, 5) for _ in variants]
             data = json.dumps(d, indent=4).encode()
         zout.writestr(item, data)
 '
@@ -3082,14 +3091,15 @@ python3 "$SCRIPT_DIR/tools/check_preset_gcode.py" "$ORCA_PROFILES/Snapmaker" mac
 # default is read by name, "Textured PEI Plate" (Preset::get_default_bed_type),
 # while the shipped Snapmaker PLA @U1 chain has a temperature for the smooth
 # plate only (hot_plate_temp 55; textured_plate_temp 0 from
-# fdm_filament_common). So the engine refuses the printer's own default plate
-# for this filament (Print.cpp, "Plate 1: Textured PEI Plate does not support
-# filament 1", -61) and the run names the plate to give. With that plate the
-# trio slices, and each file is read over its parents.
+# fdm_filament_common). From OrcaSlicer 2.5.4 a bed temperature of 0 on a
+# printer other than Bambu Lab's is a warning, not the -61 refusal (Print.cpp,
+# 43c34c8c), and the slice then stops at the first-layer check: the filament
+# cannot print on that plate (-103), and the run names the plate. With the
+# smooth plate the trio slices, and each file is read over its parents.
 run u1legdef "$O" cube.stl --slice 1 --machine "$U1_MACHINE" --process "$U1_PROCESS" --filament "$U1_FILAMENT" \
     --outputdir u1legdef/out
-[ "$(code u1legdef)" = 195 ] || { show u1legdef; fail "orca: the shipped Snapmaker trio on the default plate exit $(code u1legdef), want 195 (-61)"; }
-grep -q -- '--curr-bed-type "High Temp Plate"' u1legdef/stderr || { show u1legdef; fail "orca: the plate refusal does not name the plate to give"; }
+[ "$(code u1legdef)" = 153 ] || { show u1legdef; fail "orca: the shipped Snapmaker trio on the default plate exit $(code u1legdef), want 153 (-103)"; }
+grep -q -- 'cannot print on the textured_plate plate' u1legdef/stderr || { show u1legdef; fail "orca: the first-layer refusal does not name the plate"; }
 run u1leg "$O" cube.stl --slice 1 --machine "$U1_MACHINE" --process "$U1_PROCESS" --filament "$U1_FILAMENT" \
     --curr-bed-type "High Temp Plate" --outputdir u1leg/out
 if [ "$(rc u1leg)" != 0 ]; then
@@ -5558,9 +5568,11 @@ done
 # --filament, and --printer-preset/--filament-preset (which already takes it).
 # OrcaSlicer 2.5.2: the U1 now offers several plate types
 # (fdm_U1 support_multi_bed_types 1) and "Snapmaker PLA @U1" still states a
-# temperature for the smooth plate only, so the engine refuses the U1's own
-# default plate (-61) on both routes and the run names the plate to give;
-# with that plate both routes slice and heat the bed the same.
+# temperature for the smooth plate only. From OrcaSlicer 2.5.4 a bed
+# temperature of 0 on a printer other than Bambu Lab's is only a warning
+# (43c34c8c), so both routes stop at the first-layer check on the U1's own
+# default plate (-103), which names the plate; with the smooth plate both
+# routes slice and heat the bed the same.
 f18b_ok=1
 u1m="$RES/profiles-orca/Snapmaker/machine/Snapmaker U1 (0.4 nozzle).json"
 u1p="$RES/profiles-orca/Snapmaker/process/0.20 Standard @Snapmaker U1 (0.4 nozzle).json"
@@ -5574,8 +5586,8 @@ if [ $f18b_ok = 1 ]; then
         --outputdir f18bnd/out
     run f18bfd "$O" cube.stl --slice 1 --machine "$u1m" --process "$u1p" --filament "$u1f" --outputdir f18bfd/out
     for n in f18bnd f18bfd; do
-        [ "$(code $n)" = 195 ] && grep -q -- '--curr-bed-type "High Temp Plate"' $n/stderr ||
-            { show $n; fail "F18b orca: $n on the default plate exit $(rc $n), want 195 (-61) with the plate to give"; f18b_ok=0; }
+        [ "$(code $n)" = 153 ] && grep -q -- 'cannot print on the textured_plate plate' $n/stderr ||
+            { show $n; fail "F18b orca: $n on the default plate exit $(rc $n), want 153 (-103) naming the plate"; f18b_ok=0; }
     done
     run f18bn "$O" cube.stl --slice 1 --printer-preset "Snapmaker U1 (0.4 nozzle)" \
         --process-preset "0.20 Standard @Snapmaker U1 (0.4 nozzle)" --filament-preset "Snapmaker PLA @U1" \
@@ -5669,35 +5681,34 @@ import json, sys
 m = json.load(open("h3cmap0.json")).get("filament_diameter_map")
 assert m == ["0.4", "0.4"], m
 ' || { h3c_ok=0; fail "H3C: without a map the filaments did not take the printer's 0.4 diameter"; }
-run h3cmap1 "$B" cube.stl --load-settings "h3c-bambu-machine.json;h3c-bambu-process.json" --load-filaments "h3c-fil0.json;h3c-fil1.json" --filament-colour "#FF0000;#00FF00" \
+# Two 0.4 filaments: the 0.2 nozzle preset is refused a 0.4 diameter by the
+# preset check above, which is not this case's subject.
+run h3cmap1 "$B" cube.stl --load-settings "h3c-bambu-machine.json;h3c-bambu-process.json" --load-filaments "h3c-fil0.json;h3c-fil2.json" --filament-colour "#FF0000;#00FF00" \
     --multi-nozzle-diameter-mode=1 --filament-diameter-map "0.4;0.4" --slice 1 --outputdir h3cmap1/out
-py '
-import json; d = json.load(open("h3cmap1/out/result.json")); assert d["return_code"] == -108, d
-' || { show h3cmap1; fail "H3C: multi-diameter mode with one selected diameter was not refused with -108 (exit $(rc h3cmap1))"; h3c_ok=0; }
+# Bambu Studio 2.9.2 takes a map of one diameter (1a0e2f59: the -108 refusal is gone).
+[ "$(rc h3cmap1)" = 0 ] || { show h3cmap1; fail "H3C: multi-diameter mode with one selected diameter refused (exit $(rc h3cmap1))"; h3c_ok=0; }
 run h3cmap2 "$B" cube.stl --load-settings "h3c-bambu-machine.json;h3c-bambu-process.json" --load-filaments "h3c-fil0.json;h3c-fil1.json" --filament-colour "#FF0000;#00FF00" \
     --multi-nozzle-diameter-mode=1 --filament-diameter-map "0.4;0.2" --slice 1 --outputdir h3cmap2/out
-py '
-import json; d = json.load(open("h3cmap2/out/result.json")); assert d["return_code"] == -108, d
-' || { show h3cmap2; fail "H3C: a plate printing with one nozzle diameter in multi-diameter mode was not refused with -108 (exit $(rc h3cmap2))"; h3c_ok=0; }
-grep -q '"tag":"PlateSingleNozzleDiameter"' h3cmap2/stdout || { h3c_ok=0; fail "H3C: no PlateSingleNozzleDiameter event"; }
+# A plate printing with one diameter slices from 2.9.2 on (1a0e2f59).
+[ "$(rc h3cmap2)" = 0 ] || { show h3cmap2; fail "H3C: a plate printing with one nozzle diameter in multi-diameter mode refused (exit $(rc h3cmap2))"; h3c_ok=0; }
+grep -q '"tag":"PlateSingleNozzleDiameter"' h3cmap2/stdout && { h3c_ok=0; fail "H3C: the removed plate check still ran"; }
 run h3cmap3 "$B" cube.stl --load-settings "h3c-bambu-machine.json;h3c-bambu-process.json" --load-filaments "h3c-fil0.json;h3c-fil1.json" --filament-colour "#FF0000;#00FF00" \
     --multi-nozzle-diameter-mode=0 --filament-diameter-map "0.4;0.2" --slice 1 --outputdir h3cmap3/out --export-settings h3cmap3.json
 [ "$(rc h3cmap3)" = 0 ] || { show h3cmap3; fail "H3C: multi-diameter mode off refused the run (exit $(rc h3cmap3))"; h3c_ok=0; }
 grep -q '"tag":"PlateSingleNozzleDiameter"' h3cmap3/stdout && { h3c_ok=0; fail "H3C: the plate check ran with the mode off"; }
 # Named presets carry the filaments too: a two-entry map over two --filament-preset
 # names (both for the 0.4 printer preset; named presets are not checked against
-# the map, only loaded files are) passes the size check and reaches the plate
-# check (the cube prints with filament 1 alone, so the plate is the
-# single-diameter refusal, not the map).
+# the map, only loaded files are) passes the size check and slices (the cube
+# prints with filament 1 alone).
 run h3cmap4 "$B" cube.stl --printer-preset "Bambu Lab H3C 0.4 nozzle" --filament-preset "Bambu PLA Basic @BBL H3C" --filament-preset "Bambu PETG HF @BBL H3C" \
     --filament-colour "#FF0000;#00FF00" --multi-nozzle-diameter-mode=1 --filament-diameter-map "0.4;0.2" --slice 1 --outputdir h3cmap4/out
-grep -q '"tag":"PlateSingleNozzleDiameter"' h3cmap4/stdout || { show h3cmap4; fail "H3C: a diameter map over two named filament presets did not reach the plate check (exit $(rc h3cmap4))"; h3c_ok=0; }
+[ "$(rc h3cmap4)" = 0 ] || { show h3cmap4; fail "H3C: a diameter map over two named filament presets refused (exit $(rc h3cmap4))"; h3c_ok=0; }
 run h3cmap5 "$B" cube.stl --load-settings "h3c-bambu-machine.json;h3c-bambu-process.json" --filament-colour "#FF0000;#00FF00" \
     --multi-nozzle-diameter-mode=1 --filament-diameter-map "0.4;0.2" --slice 1 --outputdir h3cmap5/out
-grep -q '"tag":"PlateSingleNozzleDiameter"' h3cmap5/stdout || { show h3cmap5; fail "H3C: a diameter map over two command-line colours did not reach the plate check (exit $(rc h3cmap5))"; h3c_ok=0; }
+[ "$(rc h3cmap5)" = 0 ] || { show h3cmap5; fail "H3C: a diameter map over two command-line colours refused (exit $(rc h3cmap5))"; h3c_ok=0; }
 run h3cmap6 "$B" cube.stl --printer-preset "Bambu Lab H3C 0.4 nozzle" --filament-preset "Bambu PLA Basic @BBL H3C" --filament-preset "Bambu PETG HF @BBL H3C" \
     --load-filaments "h3c-fil0.json" --multi-nozzle-diameter-mode=1 --filament-diameter-map "0.4;0.2" --slice 1 --outputdir h3cmap6/out
-grep -q '"tag":"PlateSingleNozzleDiameter"' h3cmap6/stdout || { show h3cmap6; fail "H3C: a diameter map over two named presets with one slot replaced did not reach the plate check (exit $(rc h3cmap6))"; h3c_ok=0; }
+[ "$(rc h3cmap6)" = 0 ] || { show h3cmap6; fail "H3C: a diameter map over two named presets with one slot replaced refused (exit $(rc h3cmap6))"; h3c_ok=0; }
 # Three loaded filament files with two colours over a one-filament settings
 # file: the exported project's inherits_group and different_settings_to_system
 # hold one entry per preset (process, three filaments, printer), not the

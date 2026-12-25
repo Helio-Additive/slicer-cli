@@ -21,8 +21,11 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+from pin_vectors import pin_vectors
+
 ROOT = Path(__file__).resolve().parents[2]
-VECTORS = Path(__file__).with_name("data") / "skirt_several_objects.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, skirt_several_objects_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "skirt_several_objects.json")
 CHANGES = {"brim_type": "no_brim", "skirt_loops": "2"}
 # None (R1034): the loops are split and clipped in print coordinates as the pin's (SKIRT_SPLIT_PRINT_FRAME,
 # SKIRT_CLIP_PRINT_FRAME), so the whole file is slicer_cli's.

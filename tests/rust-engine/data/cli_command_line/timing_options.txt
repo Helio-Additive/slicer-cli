@@ -86,6 +86,7 @@ counter-coef-3 0
 counter-limit-max 0
 counter-limit-min 0
 counterbore-hole-bridging 0
+cross-part-color-penetration 1
 curr-bed-type 0
 datadir 0
 debug 0
@@ -112,6 +113,8 @@ downward-check 1
 downward-settings 0
 draft-shield 0
 during-print-exhaust-fan-speed 0
+effect-plate-temp 0
+effect-plate-temp-initial-layer 0
 elefant-foot-compensation 0
 elefant-foot-min-width 0
 embedding-wall-into-infill 1
@@ -323,6 +326,7 @@ hotend-cooling-rate 0
 hotend-cooling-rate-on-rack 0
 hotend-heating-rate 0
 impact-strength-z 0
+import-positions 0
 independent-support-layer-height 1
 infill 0
 infill-combination 1
@@ -453,6 +457,7 @@ mtcpp 0
 multi-nozzle-diameter-mode 1
 no-check 1
 no-normalize-legacy-gcode 1
+no-plate-pictures 1
 no-slow-down-for-cooling-on-outwalls 1
 normative-check 1
 nozzle 0
@@ -466,6 +471,7 @@ nozzle-temperature-range-low 0
 nozzle-volume 0
 nozzle-volume-type 0
 o 0
+old-to-new-filament-map 0
 only-one-wall-first-layer 1
 ooze-prevention 1
 optional-cooling-fan-speed 0
@@ -566,6 +572,8 @@ process-notes 0
 process-preset 0
 progress 1
 project-settings-as-saved 1
+project-support-bottom-z-distance 0
+project-support-top-z-distance 0
 raft-contact-distance 0
 raft-expansion 0
 raft-first-layer-density 0
@@ -600,6 +608,7 @@ rotate-y 0
 scale 0
 scan-first-layer 1
 scarf-angle-threshold 0
+seam-embedded-headroom 0
 seam-gap 0
 seam-placement-away-from-overhangs 1
 seam-position 0
@@ -723,6 +732,7 @@ support-threshold-angle 0
 support-top-z-distance 0
 support-type 0
 supports-enable 1
+switch-process 1
 symmetric-infill-y-axis 1
 sync-auxiliary-fan-to-second-fan 1
 temp 0
@@ -764,6 +774,7 @@ uptodate-filaments 0
 uptodate-settings 0
 use-firmware-retraction 1
 use-relative-e-distances 1
+user-presets 0
 v 1
 verbose 1
 vertical-shell-speed 0
@@ -780,7 +791,6 @@ wipe 1
 wipe-distance 0
 wipe-speed 0
 wipe-tower-no-sparse-layers 1
-wipe-tower-rotation-angle 0
 wipe-tower-x 0
 wipe-tower-y 0
 wrapping-detection-gcode 0

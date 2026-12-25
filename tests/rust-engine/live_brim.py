@@ -22,9 +22,12 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+from pin_vectors import pin_vectors
+
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "tests/fixtures/calib_base.3mf"
-VECTORS = Path(__file__).with_name("data") / "live_brim.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, live_brim_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "live_brim.json")
 
 
 def stl(path, boxes):
@@ -103,7 +106,9 @@ def slice_case(binary, directory, model, changes, copies):
                 if entry.filename == "Metadata/project_settings.config":
                     data = json.dumps(settings, indent=4).encode()
                 dst.writestr(entry, data)
-        command = [str(binary), "-o", str(output), str(m)]
+        # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+        # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+        command = [str(binary), "--project-settings-as-saved", "-o", str(output), str(m)]
     else:
         for i in range(copies):
             m = directory / f"{model}_{i}.stl"

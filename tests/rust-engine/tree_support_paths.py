@@ -46,9 +46,12 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+from pin_vectors import pin_vectors
+
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "tests/fixtures/calib_base.3mf"
-VECTORS = Path(__file__).with_name("data") / "tree_support_paths.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, tree_support_paths_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "tree_support_paths.json")
 
 # (x0, y0, x1, y1, z0, z1)
 TEE = [(7, 7, 13, 13, 0, 10), (0, 0, 20, 20, 10, 12)]

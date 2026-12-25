@@ -25,6 +25,8 @@ import sys
 import tempfile
 import zipfile
 
+from pin_vectors import pin_value
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEE = os.path.join(ROOT, "tests/rust-engine/data/single_diameter_map_tee.stl")
 PROJECT = os.path.join(ROOT, "tests/fixtures/calib_base.3mf")
@@ -34,11 +36,14 @@ BASE = {
 }
 CASES = {
     "concentric": ({"sparse_infill_pattern": "concentric"},
-               ("ea70987427b272df6f7b0f1a36ab68bd3d540cd3e7c6f24b2d536d56db90746c", 6550)),
+               pin_value(("8f42350df900f68bd95f33eb853ea7be8b072f9ced92ffe2d3ec87bcbd208bb5", 6554),
+                         ("2da17f18df7adcf80160fb0dab944953b15f70b9702cf31bbbf9757eb3425563", 6550))),
     "concentric-35": ({"sparse_infill_pattern": "concentric", "sparse_infill_density": "35%"},
-                  ("baab71a98d10cb192bd3b3f9fd478bbd78225340d1b277366891b4532203c4e0", 6946)),
+                  pin_value(("cef9161e895045318bbd6358907cc1b4de29aeaf33ea7825a5e28021e0d89743", 6950),
+                            ("ab59667ce319ee0cf0b4aa515f1f1b6f3e3fb2a1dda844f58ab759949c83ef2a", 6946))),
     "line": ({"sparse_infill_pattern": "line"},
-             ("b5236e55f8d035170c05d564f66e11bc94bd4f159ef8c2e65305d5618575c1f9", 6465)),
+             pin_value(("b06bd6743805c87cdc0611ed5a30daf132affac587efade25d1cd8a2cf58c30c", 6469),
+                       ("17f7ca40957a452c402363abb4ffacee9560712db1944d3dace75c3f4316c7d8", 6465))),
 }
 
 

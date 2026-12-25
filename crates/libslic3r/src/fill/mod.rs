@@ -2046,10 +2046,11 @@ pub fn fill_surface_extrusion(
         flow_mm3_per_mm = params.flow.mm3_per_mm().unwrap_or(0.0);
         flow_width = params.flow.width();
     } else {
-        let new_flow = params
-            .flow
-            .with_spacing(actual_spacing)
-            .unwrap_or(params.flow.clone());
+        let new_flow = if crate::flow::throws_flow_errors() {
+            params.flow.with_spacing_thrown(actual_spacing)
+        } else {
+            params.flow.with_spacing(actual_spacing).unwrap_or(params.flow.clone())
+        };
         flow_mm3_per_mm = new_flow.mm3_per_mm().unwrap_or(0.0);
         flow_width = new_flow.width();
     }

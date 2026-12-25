@@ -224,11 +224,12 @@ PYEOF
     case "$e" in
         slicer_cli) eng=bambu; cands="references/BambuStudio/resources/profiles resources/profiles" ;;
         slicer_cli-orcaslicer) eng=orca; cands="references/OrcaSlicer/resources/profiles resources/profiles-orca" ;;
-        *) eng=snapmaker; cands="resources/snapmaker/profiles references/SnapmakerOrca/resources/profiles" ;;
+        *) eng=snapmaker; cands="resources/snapmaker/profiles" ;;
     esac
     # The engine's profiles folder, where the binary looks for it: a package
     # (beside the binary, or one level up from bin/) or a build tree (one or
-    # two levels below the checkout's references/).
+    # two levels below the checkout's references/; the Snapmaker tree is the
+    # build's own resources/snapmaker, cmake/snapmaker_resources.cmake).
     prof=
     for c in $cands; do
         for up in "" ".." "../.."; do

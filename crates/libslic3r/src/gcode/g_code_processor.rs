@@ -1151,7 +1151,9 @@ pub struct TimeMachine {
     pub travel_acceleration: f32,
     pub max_travel_acceleration: f32,
     pub extrude_factor_override_percentage: f32,
-    pub time: f32, // s
+    /// GCodeProcessor.hpp 682: `double time`. It was a `float` before pin 7aff212; `calculate_time` keeps it a
+    /// float's value when the gate `PIN_7AFF212_TIME_DOUBLE` is off.
+    pub time: f64, // s
     pub stop_times: Vec<StopTime>,
     pub pause_times: Vec<StopTime>,
     pub line_m73_main_mask: String,
@@ -1325,7 +1327,13 @@ impl TimeMachine {
                 }
             }
 
-            self.time += block_time;
+            // GCodeProcessor.cpp 491 `time += block_time;` with `double time` (GCodeProcessor.hpp 682). Before pin
+            // 7aff212 `time` was a float, and the sum was rounded to one at every block.
+            if crate::pin_7aff212!("TIME_DOUBLE") {
+                self.time += block_time as f64;
+            } else {
+                self.time = (self.time as f32 + block_time) as f64;
+            }
             // TIMEDBG_BLOCKS (diagnostics only): the planner's blocks as the C++
             // twin probe prints them, while `TIMEDBG_BLOCKS_ARMED` is set (the
             // replay of TIMEPROC_REPLAY sets it).
@@ -1359,7 +1367,8 @@ impl TimeMachine {
                     );
                 }
             }
-            block_handler(&self.blocks[i], self.time);
+            // GCodeProcessor.hpp 706: the handler takes a `const float`.
+            block_handler(&self.blocks[i], self.time as f32);
             self.gcode_time.cache += block_time;
             // BBS: don't calculate travel of start gcode into travel time
             let block_move_type = self.blocks[i].move_type;
@@ -1387,11 +1396,12 @@ impl TimeMachine {
             if !self.g1_times_cache.is_empty()
                 && self.g1_times_cache.last().unwrap().id == block_g1_line_id
             {
-                self.g1_times_cache.last_mut().unwrap().elapsed_time = self.time;
+                // GCodeProcessor.cpp 512-516: `static_cast<float>(time)`.
+                self.g1_times_cache.last_mut().unwrap().elapsed_time = self.time as f32;
             } else {
                 self.g1_times_cache.push(G1LinesCacheItem {
                     id: block_g1_line_id,
-                    elapsed_time: self.time,
+                    elapsed_time: self.time as f32,
                 });
             }
             // GCodeProcessor.cpp:513-522. A stop keyed to this block has
@@ -1399,7 +1409,7 @@ impl TimeMachine {
             for times in [&mut self.stop_times, &mut self.pause_times] {
                 let index = times.partition_point(|t| t.g1_line_id < block_g1_line_id);
                 if let Some(stop) = times.get_mut(index).filter(|t| t.g1_line_id == block_g1_line_id) {
-                    stop.elapsed_time = self.time;
+                    stop.elapsed_time = self.time as f32;
                 }
             }
         }
@@ -1698,6 +1708,8 @@ pub enum CustomETags {
     SkippableStart,
     SkippableEnd,
     SkippableType,
+    FilamentChangeGCodeStart,
+    FilamentChangeGCodeEnd,
 }
 
 /// GCodeProcessor.cpp:48-72  GCodeProcessor::ReservedTags
@@ -1728,7 +1740,7 @@ pub const RESERVED_TAGS: [&str; 23] = [
 ];
 
 /// GCodeProcessor.cpp:74-82  GCodeProcessor::CustomTags
-pub const CUSTOM_TAGS: [&str; 7] = [
+pub const CUSTOM_TAGS: [&str; 9] = [
     " FLUSH_START",
     " FLUSH_END",
     " VFLUSH_START",
@@ -1736,6 +1748,8 @@ pub const CUSTOM_TAGS: [&str; 7] = [
     " SKIPPABLE_START",
     " SKIPPABLE_END",
     " SKIPTYPE: ",
+    " FilamentChangeGCodeStart",
+    " FilamentChangeGCodeEnd",
 ];
 
 /// GCodeProcessor.hpp:483  reserved_tag(ETags)
@@ -1877,7 +1891,7 @@ fn trim_spaces(s: &str) -> &str {
 }
 
 /// BBS: get last z position from gcode
-/// GCodeProcessor.cpp:3052-3105  get_last_z_from_gcode
+/// GCodeProcessor.cpp:3209-3262  get_last_z_from_gcode
 ///
 /// Returns `Some(z)` if a Z value was parsed, else `None`. Faithfully preserves
 /// the C++ `char* end = c + sizeof(z_sub.c_str())` quirk: `sizeof` on a `const
@@ -1907,7 +1921,8 @@ pub fn get_last_z_from_gcode(gcode_str: &str) -> Option<f64> {
                 && (line_str.starts_with("G0 ")
                     || line_str.starts_with("G1 ")
                     || line_str.starts_with("G2 ")
-                    || line_str.starts_with("G3 "))
+                    || line_str.starts_with("G3 ")
+                    || crate::engine::engine().g_code_processor_last_z_commands().iter().any(|command| line_str.starts_with(command)))
             {
                 // auto z_pos = line_str.find(" Z");
                 if let Some(z_pos) = line_str.find(" Z") {
@@ -2585,6 +2600,16 @@ pub struct TimeProcessor {
     pub machines: [TimeMachine; ETimeMode::COUNT],
 }
 
+/// GCodeProcessor.cpp 956-1124: the lines the first pass of `TimeProcessor::post_process` inserts.
+#[derive(Default)]
+pub struct FirstPassOffsets {
+    /// `offsets`: per input line id the number of lines inserted before it.
+    counted: Vec<(u32, u32)>,
+    /// The lines `process_placeholders` writes without counting them: with a second time mode enabled, the line of the
+    /// estimated printing time is written once for each (:701-721). Each with the number of lines written by then.
+    uncounted: Vec<(u32, u32)>,
+}
+
 impl TimeProcessor {
     fn printer_is_bbl(&self) -> bool {
         self.is_bbl_printer.unwrap_or_else(default_bbl_printer)
@@ -2607,14 +2632,20 @@ impl TimeProcessor {
     /// supplies the time, layer-count and filament summaries. Pre-heating runs
     /// in the context-aware postprocessor.
     pub fn post_process(&self, gcode: &str) -> String {
-        self.post_process_first_pass(gcode, None)
+        self.post_process_first_pass(gcode, None, &[])
     }
 
     /// GCodeProcessor.cpp:571-1032  the first pass of `TimeProcessor::post_process`
     /// (`gcode_time_handler` over `gcode_process`): the `M73` lines before the moves, and, when
     /// `offsets` is given, the `offsets` vector the pass fills (:1014-1015, :1028-1031): per input
-    /// line id (1-based, :929-931) the number of lines inserted before it.
-    pub fn post_process_first_pass(&self, gcode: &str, mut offsets: Option<&mut Vec<(u32, u32)>>) -> String {
+    /// line id (1-based, :929-931) the number of lines inserted before it. `header_lines` are the lines that
+    /// replace the layer number and used filament placeholders (see `GCodeProcessor::header_lines`).
+    pub fn post_process_first_pass(
+        &self,
+        gcode: &str,
+        mut offsets: Option<&mut FirstPassOffsets>,
+        header_lines: &[(ETags, String)],
+    ) -> String {
         use crate::g_code_reader::GCodeLine;
         let machines = &self.machines;
         // :589-592
@@ -2635,8 +2666,8 @@ impl TimeProcessor {
 
         // :645-655 — last exported pair and stop time per machine.
         let mut last_exported_main: Vec<(i32, i32)> =
-            machines.iter().map(|m| (0, time_in_minutes(m.time))).collect();
-        let mut last_exported_stop: Vec<i32> = machines.iter().map(|m| time_in_minutes(m.time)).collect();
+            machines.iter().map(|m| (0, time_in_minutes(m.time as f32))).collect();
+        let mut last_exported_stop: Vec<i32> = machines.iter().map(|m| time_in_minutes(m.time as f32)).collect();
         // :812-814
         let mut g1_times_cache_it: Vec<usize> = vec![0; machines.len()];
         // :997
@@ -2675,20 +2706,32 @@ impl TimeProcessor {
             // process_placeholders compares the text after the first byte.
             if (progress_tags || printer_time) && gcode_line.as_bytes().get(1) == Some(&b'_') {
                 let tag = gcode_line[1..].trim_end_matches('\n');
+                // GCodeProcessor.cpp 723-766
+                if let Some((_, text)) = header_lines.iter().find(|(t, _)| tag == reserved_tag(*t)) {
+                    out.push_str(text);
+                    continue;
+                }
                 let first = tag == reserved_tag(ETags::FirstLineM73Placeholder);
                 // GCodeProcessor.cpp 701–720, 790–793. Each enabled mode contributes
                 // a line. Only the first/last M73 placeholders record an extra offset.
                 if printer_time && tag.trim_end_matches('\r') == reserved_tag(ETags::EstimatedPrintingTimePlaceholder) {
+                    let mut emitted = 0;
                     for (mode, machine) in machines.iter().enumerate() {
                         if mode == ETimeMode::Normal as usize || machine.enabled {
-                            let total = crate::utils::get_time_dhms(machine.time);
+                            // GCodeProcessor.cpp 713-720: `get_time_dhms(float)` of the double and of the double difference.
+                            let total = crate::utils::get_time_dhms(machine.time as f32);
                             if self.printer_is_bbl() {
-                                let model = crate::utils::get_time_dhms(machine.time - machine.prepare_time);
+                                let model = crate::utils::get_time_dhms((machine.time - machine.prepare_time as f64) as f32);
                                 out.push_str(&format!("; model printing time: {model}; total estimated time: {total}\n"));
                             } else {
                                 out.push_str(&format!("; estimated printing time (normal mode) = {total}\n"));
                             }
+                            emitted += 1;
                         }
+                    }
+                    if let Some(offs) = offsets.as_deref_mut().filter(|_| emitted > 1) {
+                        let written = out.bytes().filter(|&b| b == b'\n').count() as u32;
+                        offs.uncounted.push((written, emitted - 1));
                     }
                     continue;
                 }
@@ -2697,7 +2740,7 @@ impl TimeProcessor {
                     for (mode, machine) in machines.iter().enumerate() {
                         if !machine.enabled { continue; }
                         let (progress, remaining) = if first {
-                            (0, time_in_minutes(machine.time))
+                            (0, time_in_minutes(machine.time as f32))
                         } else {
                             (100, 0)
                         };
@@ -2714,7 +2757,7 @@ impl TimeProcessor {
                         // One output line replaces the input marker (:791-793, 1019-1022).
                         if emitted > 1 {
                             if let Some(offs) = offsets.as_deref_mut() {
-                                offs.push((line_id, emitted - 1));
+                                offs.counted.push((line_id, emitted - 1));
                             }
                         }
                         continue;
@@ -2742,10 +2785,14 @@ impl TimeProcessor {
                     }
                     if *it < cache.len() && cache[*it].id as usize == g1_lines_counter {
                         let elapsed = cache[*it].elapsed_time;
-                        let to_export_main = (
-                            (100.0f32 * elapsed / machine.time) as i32,
-                            time_in_minutes(machine.time - elapsed),
-                        );
+                        // GCodeProcessor.cpp 838-839: `int(100.0f * it->elapsed_time / machine.time)` divides the float
+                        // product by the double; with a float `time` (before pin 7aff212) the quotient was a float.
+                        let percent = if crate::pin_7aff212!("TIME_DOUBLE") {
+                            ((100.0f32 * elapsed) as f64 / machine.time) as i32
+                        } else {
+                            (100.0f32 * elapsed / machine.time as f32) as i32
+                        };
+                        let to_export_main = (percent, time_in_minutes((machine.time - elapsed as f64) as f32));
                         if last_exported_main[i] != to_export_main {
                             out.push_str(&format_line_m73_main(
                                 &machine.line_m73_main_mask,
@@ -2808,7 +2855,7 @@ impl TimeProcessor {
                 if let Some(offs) = offsets.as_deref_mut() {
                     let extra_lines_count = out[out_len_before..].bytes().filter(|&b| b == b'\n').count() as u32;
                     if extra_lines_count > 0 {
-                        offs.push((line_id, extra_lines_count));
+                        offs.counted.push((line_id, extra_lines_count));
                     }
                 }
             }
@@ -3492,10 +3539,31 @@ impl GCodeProcessor {
     /// `ETimeMode::Count` (the Rust enum has no such value, so that branch cannot be reached).
     pub fn get_time_dhm(&self, mode: ETimeMode) -> String {
         if (mode as usize) < ETimeMode::COUNT {
-            crate::utils::short_time(&crate::utils::get_time_dhms(self.m_time_processor.machines[mode as usize].time))
+            crate::utils::short_time(&crate::utils::get_time_dhms(self.m_time_processor.machines[mode as usize].time as f32))
         } else {
             String::from("N/A")
         }
+    }
+
+    /// GCodeProcessor.hpp `const NozzleStatusRecorder &get_nozzle_status() const`
+    pub fn get_nozzle_status(&self) -> &crate::multi_nozzle_utils::NozzleStatusRecorder {
+        &self.m_nozzle_status_recorder
+    }
+
+    /// GCodeProcessor.cpp:721-766: the lines `TimeProcessor::post_process` writes in place of the placeholders of
+    /// the layer number and of the used filament, from the context `finalize(true)` gives it (`m_layer_id`,
+    /// `m_used_filaments`, `m_filament_lists`). `filament_lists` is what `set_filaments` received.
+    pub fn header_lines(&self, filament_lists: &[crate::extruder::Extruder]) -> Vec<(ETags, String)> {
+        let lists: Vec<(usize, f64, f64)> =
+            filament_lists.iter().map(|f| (f.id() as usize, f.filament_diameter(), f.filament_density())).collect();
+        let [length, volume, weight] =
+            crate::print::used_filament_lines(&self.m_result.print_statistics.total_volumes_per_extruder, &lists);
+        vec![
+            (ETags::TotalLayerNumberPlaceholder, format!("; total layer number: {}\n", self.m_layer_id)),
+            (ETags::UsedFilamentLengthPlaceholder, length),
+            (ETags::UsedFilamentVolumePlaceholder, volume),
+            (ETags::UsedFilamentWeightPlaceholder, weight),
+        ]
     }
 
     /// GCodeProcessor.hpp `const Result& get_result() const`.
@@ -4827,7 +4895,8 @@ impl GCodeProcessor {
     /// GCodeProcessor.cpp:2888-2891  get_time.
     pub fn get_time(&self, mode: ETimeMode) -> f32 {
         if (mode as usize) < ETimeMode::COUNT {
-            self.m_time_processor.machines[mode as usize].time
+            // GCodeProcessor.cpp 2928-2929: `static_cast<float>(...time)`.
+            self.m_time_processor.machines[mode as usize].time as f32
         } else {
             0.0
         }
@@ -7290,8 +7359,22 @@ impl GCodeProcessor {
         // GCodeProcessor.cpp:2858-2866 exports the normal estimate only.
         let normal = &self.m_time_processor.machines[ETimeMode::Normal as usize];
         self.m_result.pause_printing = normal.pause_times.iter().map(|pause| PausePrintInfo {
-            percent: if normal.time > 0.0 { (100.0 * pause.elapsed_time / normal.time) as i32 } else { 0 },
-            remaining_time: (((normal.time - pause.elapsed_time).max(0.0) + 0.5) / 60.0) as i32,
+            // GCodeProcessor.cpp 2901-2902: with the double `time` the quotient and the remaining time are doubles
+            // (`std::max(0.0, ...) + 0.5) / 60.0`); before pin 7aff212 both were floats.
+            percent: if normal.time > 0.0 {
+                if crate::pin_7aff212!("TIME_DOUBLE") {
+                    ((100.0f32 * pause.elapsed_time) as f64 / normal.time) as i32
+                } else {
+                    (100.0f32 * pause.elapsed_time / normal.time as f32) as i32
+                }
+            } else {
+                0
+            },
+            remaining_time: if crate::pin_7aff212!("TIME_DOUBLE") {
+                (((normal.time - pause.elapsed_time as f64).max(0.0) + 0.5) / 60.0) as i32
+            } else {
+                (((normal.time as f32 - pause.elapsed_time).max(0.0f32) + 0.5f32) / 60.0f32) as i32
+            },
             layer_id: pause.layer_id,
         }).collect();
 
@@ -7404,14 +7487,15 @@ impl GCodeProcessor {
     fn update_mode(&mut self, mode: ETimeMode) {
         let id = mode as usize;
         let machine = &self.m_time_processor.machines[id];
-        let time = machine.time;
+        // GCodeProcessor.cpp 6541 `data.time = get_time(mode);`: the float of the double.
+        let time = machine.time as f32;
         let prepare_time = machine.prepare_time;
 
         // custom_gcode_times (cpp:2748-2761, include_remaining=true)
         let mut custom_gcode_times: Vec<(CustomGCodeType, (f32, f32))> = Vec::new();
         let mut total_time = 0.0f32;
         for &(t, time_v) in machine.gcode_time.times.iter() {
-            let remaining = machine.time - total_time;
+            let remaining = (machine.time - total_time as f64) as f32;
             custom_gcode_times.push((t, (time_v, remaining)));
             total_time += time_v;
         }
@@ -7891,6 +7975,9 @@ pub struct TimeProcessContext {
     pub extruder_types: Vec<crate::extruder::ExtruderType>,
     pub nozzle_diameter: Vec<f64>,
     pub filament_variant_rows: FilamentVariantRows,
+    /// What `total_layer_num`, `used_filaments` and `filament_lists` give: the lines in place of the header's
+    /// placeholders (`GCodeProcessor::header_lines`). Empty when the header has the numbers already.
+    pub header_lines: Vec<(ETags, String)>,
 }
 
 impl TimeProcessContext {
@@ -7964,6 +8051,7 @@ impl TimeProcessContext {
             extruder_types: extruder_type.iter().map(|&v| ExtruderType::from_i32(v)).collect(),
             nozzle_diameter: cfg_floats(config, "nozzle_diameter"),
             filament_variant_rows: rows,
+            header_lines: Vec::new(),
         }
     }
 }
@@ -8945,8 +9033,9 @@ impl TimeProcessor {
     ) -> String {
         use crate::g_code_reader::GCodeLine;
         // first pass: the M73 lines and their offsets
-        let mut offsets: Vec<(u32, u32)> = Vec::new();
-        let text1 = self.post_process_first_pass(gcode, Some(&mut offsets));
+        let mut first_pass = FirstPassOffsets::default();
+        let text1 = self.post_process_first_pass(gcode, Some(&mut first_pass), &context.header_lines);
+        let FirstPassOffsets { counted: offsets, uncounted } = first_pass;
 
         // :1318-1327 moves' gcode ids moved by the inserted lines
         let mut moves: Vec<MoveVertexTime> = moves_in.to_vec();
@@ -8964,15 +9053,16 @@ impl TimeProcessor {
 
         // The block collection of `gcode_time_handler` (:1001-1121), over the first pass's output: an
         // input line L sits at L + (lines inserted at or before L) there, which is the id
-        // `handle_offsets_of_first_process` gives every block (:1342-1364).
+        // `handle_offsets_of_first_process` gives every block (:1342-1364), less the lines the pass wrote without
+        // counting them (:701-721): after those a block's id is that many lines early.
+        let mut uncounted = uncounted.into_iter().filter(|_| crate::faithful_gate("PROCESSOR_UNCOUNTED_LINES")).peekable();
         let reserved = |t: ETags| -> String { format!(";{}", reserved_tag(t)) };
         let tag_machine_start_end = reserved_tag(ETags::MachineStartGCodeEnd);
         let tag_machine_end_start = reserved_tag(ETags::MachineEndGCodeStart);
         let tag_skippable_start = custom_tags(CustomETags::SkippableStart);
         let tag_skippable_end = custom_tags(CustomETags::SkippableEnd);
-        // GCodeProcessor.cpp:82-83 CustomTags FilamentChangeGCodeStart / End
-        let tag_fc_start = " FilamentChangeGCodeStart";
-        let tag_fc_end = " FilamentChangeGCodeEnd";
+        let tag_fc_start = custom_tags(CustomETags::FilamentChangeGCodeStart);
+        let tag_fc_end = custom_tags(CustomETags::FilamentChangeGCodeEnd);
         let nozzle_change_start = reserved(ETags::NozzleChangeStart);
         let nozzle_change_end = reserved(ETags::NozzleChangeEnd);
         let cp_toolchange_wipe = reserved(ETags::CpToolchangeWipe);
@@ -8988,8 +9078,11 @@ impl TimeProcessor {
         let mut temp_construct_block = ExtruderUsageBlcok::default();
 
         let mut line_id: u32 = 0;
-        for gcode_line in text1.split_inclusive('\n') {
+        for (written, gcode_line) in text1.split_inclusive('\n').enumerate() {
             line_id += 1;
+            if let Some((_, extra)) = uncounted.next_if(|(last, _)| *last as usize == written) {
+                line_id -= extra;
+            }
             // :675-787 process_placeholders: the tags it records (the placeholders themselves are
             // already replaced in the port's header).
             let line = gcode_line.strip_suffix('\n').unwrap_or(gcode_line);
@@ -9854,7 +9947,7 @@ impl GCodeProcessor {
             let machine = &self.m_time_processor.machines[mode as usize];
             let mut total_time = 0.0f32;
             for &(r#type, time) in &machine.gcode_time.times {
-                let remaining = if include_remaining { machine.time - total_time } else { 0.0 };
+                let remaining = if include_remaining { (machine.time - total_time as f64) as f32 } else { 0.0 };
                 ret.push((r#type, (time, remaining)));
                 total_time += time;
             }
@@ -10505,8 +10598,9 @@ impl GCodeProcessor {
     }
 }
 
-/// GCodeProcessor.hpp:16-18 `#define NOT_SUPPORT_TRADITIONAL_TIMELAPSE`, `NOT_GENERATE_TIMELAPSE`,
+/// GCodeProcessor.hpp:15-18 `#define NOZZLE_HRC_CHECKER`, `NOT_SUPPORT_TRADITIONAL_TIMELAPSE`, `NOT_GENERATE_TIMELAPSE`,
 /// `SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER` (the message keys of the slice warnings).
+pub const NOZZLE_HRC_CHECKER: &str = "the_actual_nozzle_hrc_smaller_than_the_required_nozzle_hrc";
 pub const NOT_SUPPORT_TRADITIONAL_TIMELAPSE: &str = "not_support_traditional_timelapse";
 pub const NOT_GENERATE_TIMELAPSE: &str = "not_generate_timelapse";
 pub const SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER: &str = "smooth_timelapse_without_prime_tower";
@@ -10821,7 +10915,7 @@ mod tests {
             let mode = if t[1] == "0" { ETimeMode::Normal } else { ETimeMode::Stealth };
             let time = f32::from_bits(u32::from_str_radix(t[2], 16).unwrap());
             let mut p = GCodeProcessor::new();
-            p.m_time_processor.machines[mode as usize].time = time;
+            p.m_time_processor.machines[mode as usize].time = time as f64;
             let got = p.get_time_dhm(mode);
             n += 1;
             if got != t[3] {

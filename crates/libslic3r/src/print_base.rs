@@ -133,6 +133,8 @@ pub enum SlicingNotificationType {
     // PrintBase.hpp:67-68
     SlicingSupportIncomplete,
     SlicingSupportIncompleteOnBuildPlate,
+    // PrintBase.hpp 69 (pin 7aff212)
+    SlicingInfillHighAccelNoise,
 }
 
 // PrintBase.hpp:69 : typedef size_t TimeStamp;
@@ -651,6 +653,55 @@ impl PrintTryCancel {
     }
 }
 
+/// A warning a step of the print adds (`PrintBase::active_step_add_warning`), as the command line keeps it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepWarning {
+    pub message: String,
+    pub message_type: SlicingNotificationType,
+    pub warning_level: WarningLevel,
+    /// `PrintStep`, or `PrintObjectStep` where `object` is given.
+    pub step: i32,
+    /// The print object whose step added it (`PrintObjectBaseWithState::active_step_add_warning`).
+    pub object: Option<ObjectID>,
+}
+
+/// What the slicing step of a print object told, in its order (`PrintObject::slice()`, PrintObjectSlice.cpp).
+#[derive(Debug, Clone)]
+pub enum SlicingLine {
+    Status(usize, String),
+    Warning(StepWarning),
+}
+
+/// The warnings of a print's steps, in the order they came, and who is told of each. The live print and the one
+/// `Print::apply` made share one list.
+#[derive(Clone, Default)]
+pub struct StepWarnings {
+    told: std::sync::Arc<std::sync::Mutex<Vec<StepWarning>>>,
+    pub callback: Option<fn(&StepWarning)>,
+}
+
+impl StepWarnings {
+    /// PrintBase.hpp `PrintState::active_step_add_warning`: a warning the step already has with the same words is not told
+    /// again.
+    pub fn add(&self, warning: StepWarning) {
+        {
+            let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+            let last = told.iter().rev().find(|w| (w.step, w.message_type, w.object) == (warning.step, warning.message_type, warning.object));
+            if last == Some(&warning) {
+                return;
+            }
+            told.push(warning.clone());
+        }
+        if let Some(callback) = self.callback {
+            callback(&warning);
+        }
+    }
+
+    pub fn all(&self) -> Vec<StepWarning> {
+        self.told.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
 // PrintBase.hpp:435-474
 // SlicingStatus value type. PrintBase.cpp uses this for set_status() and
 // status_update_warnings(). FlagBits is mirrored as associated constants.
@@ -1063,7 +1114,7 @@ pub struct PrintBaseModel {
 }
 
 /// `boost::lexical_cast<std::string>(double)`: `%.17g` (`lcast_get_precision<double>()`).
-fn lexical_cast_double(v: f64) -> String {
+pub(crate) fn lexical_cast_double(v: f64) -> String {
     crate::locales_utils::general_format(v, 17)
 }
 
@@ -1469,7 +1520,7 @@ impl PrintBase {
         if let Some(c) = config_override {
             cfg = c.clone();
         }
-        cfg.set_key_value("version", Box::new(ConfigOptionString::with_value(crate::semver::slic3r_version())));
+        cfg.set_key_value("version", Box::new(ConfigOptionString::with_value(crate::engine::engine().app_version())));
         crate::placeholder_parser::PlaceholderParser::update_timestamp_of(&mut cfg);
         self.update_object_placeholders(&mut cfg, default_ext);
         if !filename_base.is_empty() {

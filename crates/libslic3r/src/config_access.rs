@@ -1,9 +1,9 @@
 //! Reading the members of a static configuration class by name: `config.travel_speed.get_at(i)` of the C++ is
 //! `config.float_at("travel_speed", i)` here. A member that does not exist is a fault of the port and panics.
 
-use libslic3r::config::{ConfigOption, ConfigOptionFloatOrPercent, ConfigOptionPoint, ConfigOptionPoints, ConfigOptionResolver, FloatOrPercent};
-use libslic3r::geometry::Vec2d;
-use libslic3r::print_config::config_def::DynamicPrintConfig;
+use crate::config::{ConfigOption, ConfigOptionFloatOrPercent, ConfigOptionPoint, ConfigOptionPoints, ConfigOptionResolver, FloatOrPercent};
+use crate::geometry::Vec2d;
+use crate::print_config::config_def::DynamicPrintConfig;
 
 /// Member access of `FullPrintConfig`, `PrintConfig`, `GCodeConfig`, ... over a [`DynamicPrintConfig`].
 pub trait ConfigAccess {

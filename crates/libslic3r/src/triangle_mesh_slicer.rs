@@ -3579,6 +3579,44 @@ pub fn slice_mesh_slabs_trafo(
     out
 }
 
+/// `(fb - fa).cross(fc - fa).normalized()` of `Vec3f`, as Eigen computes it: every coordinate of the cross product is one
+/// fused expression, and the squares add as `x + (y + z)` (Redux.h, the unrolled sum without packets).
+fn vertical_face_normal(fa: [f32; 3], fb: [f32; 3], fc: [f32; 3]) -> [f32; 3] {
+    let u: [f32; 3] = std::array::from_fn(|i| fb[i] - fa[i]);
+    let v: [f32; 3] = std::array::from_fn(|i| fc[i] - fa[i]);
+    let n = [
+        u[1].mul_add(v[2], -(u[2] * v[1])),
+        u[2].mul_add(v[0], -(u[0] * v[2])),
+        u[0].mul_add(v[1], -(u[1] * v[0])),
+    ];
+    let z = n[0] * n[0] + (n[1] * n[1] + n[2] * n[2]);
+    if z > 0. {
+        let norm = z.sqrt();
+        n.map(|c| c / norm)
+    } else {
+        n
+    }
+}
+
+/// TriangleMeshSlicer.cpp:2236-2262, the part of `slice_mesh_slabs` that fills `vertical_points`: the middle and the
+/// normal of every face that is vertical in the frame of the slices (XY scaled, Z in millimetres).
+pub fn append_vertical_points(mesh: &indexed_triangle_set, trafo16: &[f64; 16], vertical_points: &mut Vec<([f32; 3], [f32; 3])>) {
+    let vertices = transform_mesh_vertices_for_slicing(mesh, trafo16);
+    for tri in &mesh.indices {
+        let [fa, fb, fc] = [tri[0], tri[1], tri[2]].map(|i| {
+            let v = &vertices[i as usize];
+            [v.x, v.y, v.z]
+        });
+        let [a, b, c] = [fa, fb, fc].map(|f| (f[0] as i64, f[1] as i64));
+        // The sign of the mirroring does not matter for 0.
+        let d = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
+        let degenerate = fa == fb || fa == fc || fb == fc;
+        if d == 0 && !degenerate {
+            vertical_points.push((std::array::from_fn(|i| (fa[i] + fb[i] + fc[i]) / 3.), vertical_face_normal(fa, fb, fc)));
+        }
+    }
+}
+
 /// The two `project_mesh` overloads of TriangleMeshSlicer.cpp:2403-2427 (TriangleMeshSlicer.hpp:131-141), one
 /// implementation per argument list of the C++; `Args` holds the arguments after the mesh.
 pub trait ProjectMesh<Args> {

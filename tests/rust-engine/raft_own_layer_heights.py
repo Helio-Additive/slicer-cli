@@ -24,8 +24,11 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+from pin_vectors import pin_vectors
+
 ROOT = Path(__file__).resolve().parents[2]
-VECTORS = Path(__file__).with_name("data") / "raft_own_layer_heights.json"
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, raft_own_layer_heights_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "raft_own_layer_heights.json")
 FIXTURE = ROOT / "tests/fixtures/calib_base.3mf"
 CASES = {
     "walls-in-band": {"layer_height": "0.2", "wall_loops": "5"},
@@ -49,7 +52,10 @@ def make_project(path, options):
 def slice_case(binary, work, name, options):
     model, output = work / (name + ".3mf"), work / (name + ".gcode")
     make_project(model, options)
-    run = subprocess.run([str(binary), "--config", str(work / "settings.json"), "-o", str(output), str(model)],
+    # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+    # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+    run = subprocess.run([str(binary), "--project-settings-as-saved", "--config", str(work / "settings.json"),
+                          "-o", str(output), str(model)],
                          cwd=work, capture_output=True, text=True)
     if run.returncode or not output.exists():
         return {"status": run.returncode, "z_heights": [], "gcode": ""}

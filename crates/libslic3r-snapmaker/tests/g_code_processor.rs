@@ -18,6 +18,9 @@ use libslic3r_snapmaker::gcode::g_code_processor::{reserved_tag, ETags, GCodePro
 use std::fmt::Write;
 use std::io::Read;
 
+#[path = "pin_vectors/mod.rs"]
+mod pin_vectors;
+
 fn read_gz(name: &str) -> String {
     let path = format!("{}/tests/data/g_code_processor/{name}", env!("CARGO_MANIFEST_DIR"));
     let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -104,7 +107,8 @@ fn writes_the_lines_of_the_cpp_again() {
     assert_eq!(failed, 0, "of {} files", files.len());
 }
 
-/// `ExtrusionEntity::role_to_string` for the role of a move, whose internal bridges count as bridges.
+/// `ExtrusionEntity::role_to_string` for the role of a move. gen.cpp `write_move` writes the move of an internal bridge as
+/// that of a bridge, from the time the Rust move did not tell them apart; the vectors keep that.
 fn role_name(role: ExtrusionRole) -> &'static str {
     use ExtrusionRole::*;
     match role {
@@ -118,6 +122,7 @@ fn role_name(role: ExtrusionRole) -> &'static str {
         BottomSurface => "Bottom surface",
         Ironing => "Ironing",
         BridgeInfill => "Bridge",
+        InternalBridgeInfill => "Bridge",
         GapFill => "Gap infill",
         Skirt => "Skirt",
         Brim => "Brim",
@@ -297,7 +302,7 @@ fn agrees_with_the_cpp_over_every_flavor() {
     libslic3r_snapmaker::install().expect("one engine per process");
     let vectors = match std::env::var("G_CODE_PROCESSOR_VECTORS") {
         Ok(path) => std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}")),
-        Err(_) => read_gz("g_code_processor.txt.gz"),
+        Err(_) => pin_vectors::read_pin_vectors("g_code_processor/g_code_processor.txt.gz"),
     };
     let every = vectors.contains("\nM 0 ");
     let mut lines = vectors.split_inclusive('\n').peekable();

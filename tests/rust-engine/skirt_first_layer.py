@@ -41,7 +41,10 @@ from zipfile import ZipFile
 
 from tree_support_paths import PROJECT, SPEED, TEE, boxes_stl
 
-VECTORS = Path(__file__).with_name("data") / "skirt_first_layer.json"
+from pin_vectors import pin_vectors
+
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, skirt_first_layer_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "skirt_first_layer.json")
 CASES = {
     "plain": {"brim_type": "no_brim", "enable_support": "0", "skirt_loops": "2"},
     "tree-auto": {"brim_type": "no_brim", "enable_support": "1", "skirt_loops": "2"},

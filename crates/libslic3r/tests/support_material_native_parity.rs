@@ -18,7 +18,7 @@ use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::fill::fill_base::Fill;
 use libslic3r::fill::FillParams;
 use libslic3r::print_config::InfillPattern;
-use libslic3r::support::support_common::{cu, BBox, InfillFailedException, SupportFill, SupportFillFactory, NULL_LAYER};
+use libslic3r::support::support_common::{cu, cu_expolygon, BBox, InfillFailedException, SupportFill, SupportFillFactory, NULL_LAYER};
 use libslic3r::support::support_layer::{SupportGeneratorLayer, SupportGeneratorLayerStorage, SupportGeneratorLayersPtr};
 use libslic3r::support::support_material::grid::{contours_simplified, rasterize_polygons, SupportGridParams, SupportGridPattern, SMS_GRID};
 use libslic3r::support::support_material::material::*;
@@ -583,12 +583,23 @@ fn run_misc(r: &mut Run) {
         let mut clusters: Vec<OverhangCluster> = Vec::new();
         let mut added = String::from("misc oc added");
         for i in 0..n {
-            let hits: String = clusters.iter().map(|c| hb(c.intersects(&overhangs[i], layer_nrs[i]))).collect();
+            let hits: String = if pin_vectors::pin_7aff212() {
+                let dilated = cu_expolygon::offset_ex(&overhangs[i], offset_scaled as f32, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT);
+                let bbox = get_extents_expolygons(&dilated);
+                clusters.iter().map(|c| hb(c.intersects_dilated(&dilated, &bbox, layer_nrs[i]))).collect()
+            } else {
+                clusters.iter().map(|c| hb(c.intersects(&overhangs[i], layer_nrs[i]))).collect()
+            };
             let c = add_overhang(&mut clusters, (0, i), &overhangs[i], layer_nrs[i], offset_scaled);
             added += &format!(" {}:{}", c, if hits.is_empty() { "-".to_string() } else { hits });
         }
         r.out(added);
         r.out(format!("misc oc clusters {}", clusters.len()));
+        if pin_vectors::pin_7aff212() {
+            for c in &mut clusters {
+                c.finalize_merged();
+            }
+        }
         for c in &clusters {
             let mut o = format!("misc oc C {} {} {} {} {}", c.min_layer, c.max_layer, c.height(), hd(c.offset_scaled), c.layer_overhangs.len());
             for (k, v) in &c.layer_overhangs {

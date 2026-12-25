@@ -84,6 +84,57 @@ fn is_ams_filament_time(key: &str) -> bool {
     )
 }
 
+/// `Print::full_print_config()` where `multi_nozzle_diameter_mode_enabled` holds for it, and nothing for a print
+/// without the mode. The C++ reaches it from a layer through `object()->print()->full_print_config()`; here the Print
+/// puts it into the [`PrintConfig`] it stamps onto its objects (`Print::set_raw_settings`), and the layers read it there.
+#[derive(Clone, Default)]
+pub struct MultiNozzleDiameterModeConfig(pub Option<std::sync::Arc<config_def::DynamicPrintConfig>>);
+
+impl std::fmt::Debug for MultiNozzleDiameterModeConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "Some(full print config)" } else { "None" })
+    }
+}
+
+impl MultiNozzleDiameterModeConfig {
+    /// PerimeterGenerator.cpp 849-857 `int PerimeterGenerator::effective_wall_loops() const`. LayerRegion.cpp 821-827
+    /// (`process_external_surfaces`) and PrintObject.cpp 2458-2464 (`discover_vertical_shells`) are the same lines
+    /// over the same values: the wall count of a region, in multi-diameter mode that of the rule of the nozzle its
+    /// wall filament prints with.
+    pub fn effective_wall_loops(&self, preset_value: i32, wall_filament: u32) -> i32 {
+        let Some(full) = self.0.as_deref() else { return preset_value };
+        let nozzle_diameter = crate::print::faithful::nozzle_diameter_for_filament(full, wall_filament) as f64;
+        config_def::throw_configuration_error(config_def::multi_nozzle_wall_loops(full, nozzle_diameter, preset_value))
+    }
+
+    /// PrintObject.cpp 2367-2380 `static EffectiveShellParameters effective_top_shell_parameters(const PrintObject
+    /// &object, const PrintRegionConfig &config, double base_layer_height)`: `(layers, thickness)`.
+    ///
+    /// `shell_band_size` (2359-2365) is 1 here: this path lays every layer of the plate for one nozzle diameter, which
+    /// is the C++ plate with `single_diameter_layering_nozzle() > EPSILON`. It has no merge path, where a wide nozzle
+    /// covers several base layers with one extrusion.
+    pub fn effective_top_shell_parameters(&self, layers: i32, thickness: f64, solid_infill_filament: u32) -> (i32, f64) {
+        let Some(full) = self.0.as_deref() else { return (layers, thickness) };
+        let nozzle_diameter = crate::print::faithful::nozzle_diameter_for_filament(full, solid_infill_filament) as f64;
+        (
+            config_def::throw_configuration_error(config_def::multi_nozzle_top_shell_layers(full, nozzle_diameter, layers)),
+            config_def::throw_configuration_error(config_def::multi_nozzle_top_shell_thickness(full, nozzle_diameter, thickness)),
+        )
+    }
+
+    /// PrintObject.cpp 2382-2395 `static EffectiveShellParameters effective_bottom_shell_parameters(const PrintObject
+    /// &object, const PrintRegionConfig &config, double base_layer_height)`: `(layers, thickness)`, with the band size
+    /// of [`Self::effective_top_shell_parameters`].
+    pub fn effective_bottom_shell_parameters(&self, layers: i32, thickness: f64, solid_infill_filament: u32) -> (i32, f64) {
+        let Some(full) = self.0.as_deref() else { return (layers, thickness) };
+        let nozzle_diameter = crate::print::faithful::nozzle_diameter_for_filament(full, solid_infill_filament) as f64;
+        (
+            config_def::throw_configuration_error(config_def::multi_nozzle_bottom_shell_layers(full, nozzle_diameter, layers)),
+            config_def::throw_configuration_error(config_def::multi_nozzle_bottom_shell_thickness(full, nozzle_diameter, thickness)),
+        )
+    }
+}
+
 /// Main print configuration containing global print settings.
 ///
 /// This encompasses settings that affect the entire print, such as
@@ -93,6 +144,10 @@ pub struct PrintConfig {
     /// The installed engine's whole `PrintConfig`, for an engine whose options are not the fields below.
     #[serde(skip)]
     pub engine_options: crate::engine_options::EngineOptions,
+    /// `Print::full_print_config()` of a print in multi-diameter mode, for the code that reads the mode, the
+    /// filaments' nozzle diameters and the printer model's rule set from it. See [`MultiNozzleDiameterModeConfig`].
+    #[serde(skip)]
+    pub multi_nozzle_diameter_mode_config: MultiNozzleDiameterModeConfig,
 
     // === Bed Configuration ===
     /// Bed size X (mm).
@@ -211,6 +266,10 @@ pub struct PrintConfig {
     /// (PrintRegion.cpp:27-28). The PrintObjectConfig carries a historical
     /// copy of the same JSON key; this is the faithful print-level home.
     pub initial_layer_line_width: CoordF,
+    /// Line width of the infill of the initial layer (mm). 0 = follow `initial_layer_line_width`.
+    /// BambuStudio: `initial_layer_infill_line_width` (PrintConfig.hpp:1638, coFloat, default 0:
+    /// PrintConfig.cpp:3994-4004), read by `PrintRegion::flow` for the infill roles (PrintRegion.cpp:29-31).
+    pub initial_layer_infill_line_width: CoordF,
 
     // === Skirt/Brim ===
     /// Number of skirt loops.
@@ -1390,6 +1449,7 @@ impl Default for PrintConfig {
         let bed_side = if native_bed { 200.0 } else { 256.0 };
         Self {
             engine_options: Default::default(),
+            multi_nozzle_diameter_mode_config: Default::default(),
             // Bed
             bed_size_x: 256.0,
             bed_size_y: 256.0,
@@ -1446,6 +1506,8 @@ impl Default for PrintConfig {
             extrusion_multiplier: 1.0,
             // PrintConfig.cpp:3004-3011 default ConfigOptionFloat(0.4)
             initial_layer_line_width: 0.4,
+            // PrintConfig.cpp:4004 default ConfigOptionFloat(0.)
+            initial_layer_infill_line_width: 0.0,
 
             // Skirt/Brim
             skirt_loops: 0, // Default to no skirt (opt-in); reference 3DBenchy has skirt_loops=0
@@ -1936,6 +1998,10 @@ pub struct PrintObjectConfig {
     /// BambuStudio: `seam_placement_away_from_overhangs`.
     pub seam_placement_away_from_overhangs: bool,
 
+    /// C++: `((ConfigOptionFloat, seam_embedded_headroom))` (PrintConfig.hpp 1104 at pin 7aff212); default 0
+    /// (PrintConfig.cpp 6185-6196). Read only with the gate PIN_7AFF212_SEAM.
+    pub seam_embedded_headroom: f64,
+
     // === Fuzzy Skin ===
     /// Enable fuzzy skin.
     pub fuzzy_skin: bool,
@@ -1976,6 +2042,9 @@ pub struct PrintObjectConfig {
     // === Narrow Region Detection ===
     /// C++: PrintObjectConfig `interface_shells` (default: false).
     pub interface_shells: bool,
+
+    /// C++: PrintObjectConfig `top_area_threshold`, percent (default: 200).
+    pub top_area_threshold: CoordF,
 
     /// C++: PrintConfig `spiral_mode` — duplicated here since Rust PrintObject
     /// has no back-reference to Print.
@@ -3004,6 +3073,14 @@ impl PrintConfig {
                 }
                 true
             }
+            // PrintConfig.hpp:1638: print-level option read by PrintRegion::flow for the infill roles
+            // of the initial layer (PrintRegion.cpp:29-31).
+            "initial_layer_infill_line_width" => {
+                if let Some(v) = parse_f64(value) {
+                    self.initial_layer_infill_line_width = v;
+                }
+                true
+            }
 
             // === Skirt/Brim ===
             "skirt_loops" => {
@@ -3821,6 +3898,20 @@ impl PrintObjectConfig {
                 }
                 true
             }
+            // PrintConfig.hpp PrintObjectConfig `top_area_threshold`
+            "top_area_threshold" if crate::faithful_gate("PERIMETER_OPTIONS_PIN") => {
+                if let Some(v) = parse_f64(value.trim_end_matches('%')) {
+                    self.top_area_threshold = v;
+                }
+                true
+            }
+            // PrintConfig.hpp PrintObjectConfig `interface_shells`
+            "interface_shells" if crate::faithful_gate("OBJECT_CONFIG_INTERFACE_SHELLS") => {
+                if let Some(v) = parse_bool(value) {
+                    self.interface_shells = v;
+                }
+                true
+            }
             // === Layer Heights ===
             "layer_height" => {
                 if let Some(v) = parse_f64(value) {
@@ -4120,6 +4211,10 @@ impl PrintObjectConfig {
                 }
                 true
             }
+            "slicing_mode" => {
+                self.slicing_mode = SlicingMode::of_name(value);
+                true
+            }
             "xy_hole_compensation" => {
                 if let Some(v) = parse_f64(value) {
                     self.xy_size_compensation = v;
@@ -4173,6 +4268,13 @@ impl PrintObjectConfig {
             "seam_placement_away_from_overhangs" => {
                 if let Some(v) = parse_bool(value) {
                     self.seam_placement_away_from_overhangs = v;
+                }
+                true
+            }
+            // PrintConfig.cpp 6185 (pin 7aff212): coFloat, default 0.
+            "seam_embedded_headroom" => {
+                if let Some(v) = parse_f64(value) {
+                    self.seam_embedded_headroom = v;
                 }
                 true
             }
@@ -4544,6 +4646,7 @@ impl Default for PrintObjectConfig {
             seam_position: SeamPosition::Aligned,
             // PrintConfig.cpp:4655 — ConfigOptionBool(false)
             seam_placement_away_from_overhangs: false,
+            seam_embedded_headroom: 0.0,
             // Fuzzy skin
             fuzzy_skin: false,
             fuzzy_skin_thickness: 0.3,
@@ -4570,6 +4673,7 @@ impl Default for PrintObjectConfig {
             arachne_min_feature_size: 25.0,
             arachne_wall_transition_length: 100.0,
             interface_shells: false,
+            top_area_threshold: 200.,
             spiral_vase: false,
             detect_narrow_internal_solid_infill: true,
             // Minimum sparse infill area (mm²) — 0 = disabled (BambuStudio default)
@@ -5276,6 +5380,26 @@ pub enum SlicingMode {
     Regular,
     EvenOdd,
     CloseHoles,
+}
+
+impl SlicingMode {
+    fn of_name(name: &str) -> Self {
+        match name.trim() {
+            "even_odd" => SlicingMode::EvenOdd,
+            "close_holes" => SlicingMode::CloseHoles,
+            _ => SlicingMode::Regular,
+        }
+    }
+
+    /// PrintObjectSlice.cpp:167-171: the mode the mesh slicer takes.
+    pub(crate) fn of_mesh_slicer(self) -> crate::triangle_mesh_slicer::SlicingMode {
+        use crate::triangle_mesh_slicer::SlicingMode as MeshSlicingMode;
+        match self {
+            SlicingMode::Regular => MeshSlicingMode::Regular,
+            SlicingMode::EvenOdd => MeshSlicingMode::EvenOdd,
+            SlicingMode::CloseHoles => MeshSlicingMode::Positive,
+        }
+    }
 }
 
 /// Tree support style.
@@ -7151,11 +7275,7 @@ impl PrintObjectConfig {
                     EnsureVerticalShellThickness::from_str_bambu(value);
             }
             "slicing_mode" => {
-                self.slicing_mode = match value.trim() {
-                    "even_odd" => SlicingMode::EvenOdd,
-                    "close_holes" => SlicingMode::CloseHoles,
-                    _ => SlicingMode::Regular,
-                };
+                self.slicing_mode = SlicingMode::of_name(value);
             }
             "precise_outer_wall" => {
                 self.precise_outer_wall = parse_bool(value);
@@ -8136,7 +8256,9 @@ pub mod enums {
 
     cpp_enum! {
         /// PrintConfig.hpp:303-311 `enum BedType`
-        BedType { BtDefault = 0, BtPC = 1, BtEP = 2, BtPEI = 3, BtPTE = 4, BtSuperTack = 5, BtCount = 6 }
+        /// `bt3DEffect` is of pin 7aff212 (PrintConfig.hpp 310), which moved `btCount` from 6 to 7. `btCount` is only
+        /// the value of "no bed type" (GCodeProcessor.hpp 325), never a number that is written.
+        BedType { BtDefault = 0, BtPC = 1, BtEP = 2, BtPEI = 3, BtPTE = 4, BtSuperTack = 5, Bt3DEffect = 6, BtCount = 7 }
     }
 
     cpp_enum! {
@@ -8728,15 +8850,21 @@ pub mod enums {
     /// PrintConfig.cpp:834-841 (BBS)
     pub static s_keys_map_BedType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
         use BedType::*;
-        keys_map(&[
+        let mut map = keys_map(&[
             ("Default Plate", BtDefault as i32),
             ("Cool Plate", BtPC as i32),
             ("Engineering Plate", BtEP as i32),
             ("High Temp Plate", BtPEI as i32),
             ("Textured PEI Plate", BtPTE as i32),
             ("Supertack Plate", BtSuperTack as i32),
-        ])
+        ]);
+        // PrintConfig.cpp 1049 (pin 7aff212): `{ "3D Effect Plate", bt3DEffect }`.
+        if crate::pin_7aff212!("CONFIG") {
+            map.insert("3D Effect Plate".to_string(), Bt3DEffect as i32);
+        }
+        map
     });
+
     // PrintConfig.cpp:842
     config_option_enum_define_static_maps!(BedType, s_keys_map_BedType, s_keys_names_BedType);
 
@@ -9309,6 +9437,8 @@ pub mod config_def {
         fn init_fff_params(&mut self) {
             let mut def: &mut ConfigOptionDef;
             let max_temp: i32 = 360;
+            // PrintConfig.cpp 1926-1933 (pin 7aff212): the lowest nozzle print temperature accepted.
+            let min_print_temp: i32 = 165;
             // PrintConfig.cpp:1712
             def = self.add("reduce_crossing_wall", ConfigOptionType::CoBool);
             def.label = L("Avoid crossing wall");
@@ -9404,6 +9534,20 @@ pub mod config_def {
             def.min = 0.0;
             def.max = 120.0;
             def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![45])));
+            // PrintConfig.cpp 2019-2027 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("effect_plate_temp", ConfigOptionType::CoInts);
+                def.label = L("Other layers");
+                def.tooltip = L(concat!(
+                    "Bed temperature for layers except the initial one. ",
+                    "Value 0 means the filament does not support to print on the 3D Effect Plate",
+                ));
+                def.sidetext = "°C".to_string();
+                def.full_label = L("Bed temperature");
+                def.min = 0.0;
+                def.max = 120.0;
+                def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![45])));
+            }
             // PrintConfig.cpp:1796
             def = self.add("supertack_plate_temp_initial_layer", ConfigOptionType::CoInts);
             def.label = L("Initial layer");
@@ -9464,6 +9608,20 @@ pub mod config_def {
             def.min = 0.0;
             def.max = 120.0;
             def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![45])));
+            // PrintConfig.cpp 2079-2087 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("effect_plate_temp_initial_layer", ConfigOptionType::CoInts);
+                def.label = L("Initial layer");
+                def.full_label = L("Initial layer bed temperature");
+                def.tooltip = L(concat!(
+                    "Bed temperature of the initial layer. ",
+                    "Value 0 means the filament does not support to print on the 3D Effect Plate",
+                ));
+                def.sidetext = "°C".to_string();
+                def.min = 0.0;
+                def.max = 120.0;
+                def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![45])));
+            }
             // PrintConfig.cpp:1846
             def = self.add("curr_bed_type", ConfigOptionType::CoEnum);
             def.label = L("Bed type");
@@ -9475,11 +9633,19 @@ pub mod config_def {
             def.enum_values.push("High Temp Plate".to_string());
             def.enum_values.push("Textured PEI Plate".to_string());
             def.enum_values.push("Supertack Plate".to_string());
+            // PrintConfig.cpp 2099 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def.enum_values.push("3D Effect Plate".to_string());
+            }
             def.enum_labels.push(L("Cool Plate"));
             def.enum_labels.push(L("Engineering Plate"));
             def.enum_labels.push(L("Smooth PEI Plate / High Temp Plate"));
             def.enum_labels.push(L("Textured PEI Plate"));
             def.enum_labels.push(L("Bambu Cool Plate SuperTack"));
+            // PrintConfig.cpp 2105 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def.enum_labels.push(L("3D Effect Plate"));
+            }
             def.set_default_value(Box::new(ConfigOptionEnum::<enums::BedType>::with_value(enums::BedType::BtPC)));
             // PrintConfig.cpp:1864
             def = self.add("first_layer_print_sequence", ConfigOptionType::CoInts);
@@ -11689,7 +11855,8 @@ pub mod config_def {
             def.full_label = L("Initial layer nozzle temperature");
             def.tooltip = L("Nozzle temperature to print initial layer when using this filament");
             def.sidetext = "°C".to_string();
-            def.min = 0.0;
+            // PrintConfig.cpp 4290 (pin 7aff212): `def->min = min_print_temp;`, 165 (1933); it was 0.
+            def.min = if crate::pin_7aff212!("CONFIG") { min_print_temp as f64 } else { 0.0 };
             def.max = max_temp as f64;
             def.nullable = true;
             def.set_default_value(Box::new(ConfigOptionIntsNullable::from_values(vec![200])));
@@ -13063,6 +13230,13 @@ pub mod config_def {
             // PrintConfig.cpp:5445
             def = self.add("print_settings_id", ConfigOptionType::CoString);
             def.set_default_value(Box::new(ConfigOptionString::with_value("")));
+            // PrintConfig.cpp 5695-5698 (pin 7aff212). Stamped on user/project process presets when they are saved;
+            // not shown on any settings page.
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("process_nozzle_diameter_mode", ConfigOptionType::CoString);
+                def.set_default_value(Box::new(ConfigOptionString::with_value("")));
+                def.cli = ConfigOptionDef::NOCLI.to_string();
+            }
             // PrintConfig.cpp:5450
             def = self.add("printer_settings_id", ConfigOptionType::CoString);
             def.set_default_value(Box::new(ConfigOptionString::with_value("")));
@@ -13429,6 +13603,15 @@ pub mod config_def {
             def.tooltip = "Filament self index".to_string();
             def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![1])));
             def.cli = ConfigOptionDef::NOCLI.to_string();
+            // PrintConfig.cpp 6074-6079 (pin 7aff212). Project only: per variable-length filament option, the number
+            // of values each filament owns.
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("filament_dev_value_count", ConfigOptionType::CoStrings);
+                def.label = "Filament device value count".to_string();
+                def.tooltip = "Filament device value count".to_string();
+                def.set_default_value(Box::new(ConfigOptionStrings::new()));
+                def.cli = ConfigOptionDef::NOCLI.to_string();
+            }
             // PrintConfig.cpp:5824
             def = self.add("filament_diameter_map", ConfigOptionType::CoStrings);
             def.label = "Filament selected nozzle diameters".to_string();
@@ -13442,6 +13625,33 @@ pub mod config_def {
                 "as offering a single nozzle diameter and slicing keeps the single-diameter behavior.",
             ).to_string();
             def.set_default_value(Box::new(ConfigOptionBool::with_value(false)));
+            // PrintConfig.cpp 6092-6111 (pin 7aff212). Project-only, like multi_nozzle_diameter_mode: kept out of the
+            // static PrintConfig layout.
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("project_support_top_z_distance", ConfigOptionType::CoFloat);
+                def.label = L("Top Z distance");
+                def.category = L("Support");
+                def.tooltip = L(concat!(
+                    "The z gap between the top support interface and object. -1 means auto: the gap follows ",
+                    "the support nozzle, and is 0 for a support material combination.",
+                ));
+                def.sidetext = L("mm");
+                def.min = -1.0;
+                def.mode = ConfigOptionMode::ComAdvanced;
+                def.set_default_value(Box::new(ConfigOptionFloat::with_value(-1.0)));
+
+                def = self.add("project_support_bottom_z_distance", ConfigOptionType::CoFloat);
+                def.label = L("Bottom Z distance");
+                def.category = L("Support");
+                def.tooltip = L(concat!(
+                    "The z gap between the bottom support interface and object. -1 means auto: the gap follows ",
+                    "the support nozzle, and is 0 for a support material combination.",
+                ));
+                def.sidetext = L("mm");
+                def.min = -1.0;
+                def.mode = ConfigOptionMode::ComAdvanced;
+                def.set_default_value(Box::new(ConfigOptionFloat::with_value(-1.0)));
+            }
             // PrintConfig.cpp:5835
             def = self.add("filament_retract_length_nc", ConfigOptionType::CoFloats);
             def.label = L("length when change hotend");
@@ -13518,6 +13728,23 @@ pub mod config_def {
             def.tooltip = L("Ensure seam placement away from overhangs for alignment and backing modes.");
             def.mode = ConfigOptionMode::ComAdvanced;
             def.set_default_value(Box::new(ConfigOptionBool::with_value(false)));
+            // PrintConfig.cpp 6185-6196 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("seam_embedded_headroom", ConfigOptionType::CoFloat);
+                def.label = L("Embedded seam headroom");
+                def.category = L("Quality");
+                def.tooltip = L(concat!(
+                    "When a seam can be hidden inside the print (e.g. at the joint of two materials), prefer the seam position that ",
+                    "leaves at least this much hidden wall in the printing direction before the wall becomes visible. ",
+                    "This hides extrusion defects caused by unstable nozzle pressure after a filament change. Set to 0 to disable.",
+                ));
+                def.sidetext = L("mm");
+                def.min = 0.0;
+                def.max = 100.0;
+                def.mode = ConfigOptionMode::ComAdvanced;
+                // Disabled unless the process profile enables it, so that projects saved without this option keep their seams.
+                def.set_default_value(Box::new(ConfigOptionFloat::with_value(0.0)));
+            }
             // PrintConfig.cpp:5907
             def = self.add("seam_gap", ConfigOptionType::CoPercent);
             def.label = L("Seam gap");
@@ -14377,7 +14604,8 @@ pub mod config_def {
             def.tooltip = L("Nozzle temperature for layers after the initial one");
             def.sidetext = "°C".to_string();
             def.full_label = L("Nozzle temperature");
-            def.min = 0.0;
+            // PrintConfig.cpp 7034 (pin 7aff212): `def->min = min_print_temp;`; it was 0.
+            def.min = if crate::pin_7aff212!("CONFIG") { min_print_temp as f64 } else { 0.0 };
             def.max = max_temp as f64;
             def.nullable = true;
             def.set_default_value(Box::new(ConfigOptionIntsNullable::from_values(vec![200])));
@@ -14387,6 +14615,11 @@ pub mod config_def {
             def.sidetext = "°C".to_string();
             def.min = 0.0;
             def.max = max_temp as f64;
+            // PrintConfig.cpp 7045-7046 (pin 7aff212): comes from the filament preset; the print temperature warnings
+            // are judged against it.
+            if crate::pin_7aff212!("CONFIG") {
+                def.readonly = true;
+            }
             def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![190])));
             // PrintConfig.cpp:6756
             def = self.add("nozzle_temperature_range_high", ConfigOptionType::CoInts);
@@ -14394,6 +14627,10 @@ pub mod config_def {
             def.sidetext = "°C".to_string();
             def.min = 0.0;
             def.max = max_temp as f64;
+            // PrintConfig.cpp 7055 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def.readonly = true;
+            }
             def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![240])));
             // PrintConfig.cpp:6764
             def = self.add("head_wrap_detect_zone", ConfigOptionType::CoPoints);
@@ -14483,6 +14720,18 @@ pub mod config_def {
             def.tooltip = L("This is the number of layers of bottom paint penetration.");
             def.min = 1.0;
             def.set_default_value(Box::new(ConfigOptionInt::with_value(3)));
+            // PrintConfig.cpp 7140-7146 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def = self.add("cross_part_color_penetration", ConfigOptionType::CoBool);
+                def.label = L("Cross-part color penetration");
+                def.category = L("Strength");
+                def.tooltip = L(concat!(
+                    "Allow top and bottom surface color penetration from a part to cross into adjacent parts. ",
+                    "When disabled, color penetration is kept inside the part itself.",
+                ));
+                def.mode = ConfigOptionMode::ComAdvanced;
+                def.set_default_value(Box::new(ConfigOptionBool::with_value(true)));
+            }
             // PrintConfig.cpp:6846
             def = self.add("infill_instead_top_bottom_surfaces", ConfigOptionType::CoBool);
             def.label = L("Use infill instead of top and bottom surfaces");
@@ -14695,6 +14944,10 @@ pub mod config_def {
             // PrintConfig.cpp:7078
             def = self.add("wipe_tower_rotation_angle", ConfigOptionType::CoFloat);
             def.mode = ConfigOptionMode::ComDevelop;
+            // PrintConfig.cpp 7385 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                def.cli = ConfigOptionDef::NOCLI.to_string();
+            }
             def.set_default_value(Box::new(ConfigOptionFloat::with_value(0.0)));
             // PrintConfig.cpp:7085
             def = self.add("prime_tower_max_speed", ConfigOptionType::CoFloat);
@@ -16179,6 +16432,9 @@ pub mod config_def {
                     "prime_volume",
                     "apply_top_surface_compensation",
                     "nozzle_type",
+                    // PrintConfig.cpp 8786-8787 (pin 7aff212): the printer variant alone selects the nozzles that
+                    // print. No pin defines the option, so the key was dropped two steps below before, too.
+                    "extruder_enabled",
                 ]
                 .into_iter()
                 .collect()
@@ -16318,6 +16574,55 @@ pub mod config_def {
         opt.is_some() && *opt.unwrap()
     }
 
+    /// PrintConfig.cpp 154-158 (pin 7aff212) `std::string process_nozzle_diameter_mode_tag(const ConfigBase &config)`: the
+    /// process_nozzle_diameter_mode value of a process config, empty when missing.
+    pub fn process_nozzle_diameter_mode_tag(config: &(impl ConfigOptionResolver + ?Sized)) -> String {
+        let opt = opt_value::<String>(config, "process_nozzle_diameter_mode", ConfigOptionType::CoString);
+        match opt {
+            Some(v) => v.clone(),
+            None => String::new(),
+        }
+    }
+
+    /// PrintConfig.hpp 2287-2288 (pin 7aff212): the values of the process option process_nozzle_diameter_mode.
+    pub const fn process_nozzle_diameter_mode_single() -> &'static str {
+        "single"
+    }
+    pub const fn process_nozzle_diameter_mode_multi() -> &'static str {
+        "multi"
+    }
+
+    /// PrintConfig.hpp 2322-2324 (pin 7aff212). Project-level override of the multi-diameter support z gaps, -1 is
+    /// auto. Never written into the process preset.
+    pub const PROJECT_SUPPORT_TOP_Z_DISTANCE_KEY: &str = "project_support_top_z_distance";
+    pub const PROJECT_SUPPORT_BOTTOM_Z_DISTANCE_KEY: &str = "project_support_bottom_z_distance";
+
+    /// PrintConfig.cpp 359-366 (pin 7aff212) `const char *project_support_z_distance_key(const std::string &opt_key)`:
+    /// the project key paired with support_top_z_distance / support_bottom_z_distance, `None` for any other key.
+    pub fn project_support_z_distance_key(opt_key: &str) -> Option<&'static str> {
+        if opt_key == "support_top_z_distance" {
+            return Some(PROJECT_SUPPORT_TOP_Z_DISTANCE_KEY);
+        }
+        if opt_key == "support_bottom_z_distance" {
+            return Some(PROJECT_SUPPORT_BOTTOM_Z_DISTANCE_KEY);
+        }
+        None
+    }
+
+    /// PrintConfig.cpp 368-373 (pin 7aff212)
+    /// `double project_support_z_distance(const ConfigOptionResolver &config, const std::string &opt_key)`: the user gap
+    /// for the paired preset key: >= 0 when set, -1 for auto or when the key is missing.
+    pub fn project_support_z_distance(config: &(impl ConfigOptionResolver + ?Sized), opt_key: &str) -> f64 {
+        let opt = match project_support_z_distance_key(opt_key) {
+            Some(project_key) => opt_value::<f64>(config, project_key, ConfigOptionType::CoFloat),
+            None => None,
+        };
+        match opt {
+            Some(value) if *value >= 0.0 => *value,
+            _ => -1.0,
+        }
+    }
+
     /// PrintConfig.cpp:145-149
     pub fn printer_nozzle_diameter_mode_tag(config: &(impl ConfigOptionResolver + ?Sized)) -> String {
         let opt = opt_value::<String>(config, "printer_nozzle_diameter_mode", ConfigOptionType::CoString);
@@ -16327,8 +16632,261 @@ pub mod config_def {
         }
     }
 
-    /// PrintConfig.cpp:152-160 `template<typename T> T multi_nozzle_value(double nozzle_diameter, T preset_value, const std::array<T, 4> &values)`
-    fn multi_nozzle_value<T: Copy>(nozzle_diameter: f64, preset_value: T, values: &[T; 4]) -> T {
+    // -----------------------------------------------------------------------------------------
+    // PrintConfig.cpp 166-290 (pin 7aff212): the multi-diameter rule sets of resources/info/multi_nozzle_rules.json.
+    // The pin before kept one table per value in the code (`multi_nozzle_value_pin_56a57d0` below), which is what
+    // the lookups answer with the gate PIN_7AFF212_CONFIG off.
+    // -----------------------------------------------------------------------------------------
+
+    /// PrintConfig.cpp 168-187 (7aff212) `struct MultiNozzleDiameterRule`: one diameter of a rule set in
+    /// resources/info/multi_nozzle_rules.json.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct MultiNozzleDiameterRule {
+        pub diameter: f64,
+        /// `std::map<ExtruderType, double>`, per extruder type: a Bowden extruder retracts further.
+        pub retraction_length: BTreeMap<i32, f64>,
+        pub ironing_inset: f64,
+        pub wall_loops: i32,
+        pub top_shell_layers: i32,
+        pub top_shell_thickness: f64,
+        pub bottom_shell_layers: i32,
+        pub bottom_shell_thickness: f64,
+        pub top_color_penetration_layers: i32,
+        pub bottom_color_penetration_layers: i32,
+        pub support_top_z_distance: f64,
+        pub support_bottom_z_distance: f64,
+        pub prime_tower_line_width: f64,
+        pub prime_tower_ramming_line_width: f64,
+        pub prime_tower_feedrate_factor: f64,
+    }
+
+    /// PrintConfig.cpp 189 (7aff212) `using MultiNozzleRuleSet = std::vector<MultiNozzleDiameterRule>;`
+    pub type MultiNozzleRuleSet = Vec<MultiNozzleDiameterRule>;
+
+    /// PrintConfig.cpp 191-192 (7aff212) `using MultiNozzleRules = std::map<std::string, MultiNozzleRuleSet>;`, keyed by
+    /// printer_model.
+    pub type MultiNozzleRules = BTreeMap<String, MultiNozzleRuleSet>;
+
+    /// nlohmann `type_name()` of a value, for the texts of its exceptions.
+    fn json_type_name(j: &serde_json::Value) -> &'static str {
+        match j {
+            serde_json::Value::Null => "null",
+            serde_json::Value::Object(_) => "object",
+            serde_json::Value::Array(_) => "array",
+            serde_json::Value::String(_) => "string",
+            serde_json::Value::Bool(_) => "boolean",
+            serde_json::Value::Number(_) => "number",
+        }
+    }
+
+    /// nlohmann `j.items()`: the members of an object in the order of their keys (its object type is a `std::map`),
+    /// the elements of an array under their indices, nothing of null, and one item with an empty key of any other
+    /// value.
+    fn json_items(j: &serde_json::Value) -> Vec<(String, &serde_json::Value)> {
+        match j {
+            serde_json::Value::Object(map) => {
+                let mut items: Vec<(String, &serde_json::Value)> = map.iter().map(|(k, v)| (k.clone(), v)).collect();
+                items.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+                items
+            }
+            serde_json::Value::Array(values) => values.iter().enumerate().map(|(i, v)| (i.to_string(), v)).collect(),
+            serde_json::Value::Null => Vec::new(),
+            other => vec![(String::new(), other)],
+        }
+    }
+
+    /// nlohmann `j.at(key)`: the member of an object, or what the library throws (`out_of_range` 403 for a missing
+    /// key, `type_error` 304 for a value that is no object). The C++ exception is nlohmann's own class, not a
+    /// ConfigurationError; here it is an `Err` with the same `what()` text.
+    fn json_at<'a>(j: &'a serde_json::Value, key: &str) -> CfgResult<&'a serde_json::Value> {
+        match j {
+            serde_json::Value::Object(map) => match map.get(key) {
+                Some(value) => Ok(value),
+                None => Err(ConfigurationError::new(format!("[json.exception.out_of_range.403] key '{key}' not found"))),
+            },
+            other => Err(ConfigurationError::new(format!("[json.exception.type_error.304] cannot use at() with {}", json_type_name(other)))),
+        }
+    }
+
+    /// nlohmann `j.get<double>()`: a number or a boolean converted, `type_error` 302 for anything else.
+    fn json_get_double(j: &serde_json::Value) -> CfgResult<f64> {
+        match j {
+            serde_json::Value::Number(n) => {
+                if let Some(u) = n.as_u64() {
+                    Ok(u as f64)
+                } else if let Some(i) = n.as_i64() {
+                    Ok(i as f64)
+                } else {
+                    Ok(n.as_f64().unwrap_or(0.0))
+                }
+            }
+            serde_json::Value::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
+            other => Err(ConfigurationError::new(format!("[json.exception.type_error.302] type must be number, but is {}", json_type_name(other)))),
+        }
+    }
+
+    /// nlohmann `j.get<int>()`: `static_cast<int>` of the stored integer or floating point number, a boolean as 0 or
+    /// 1, `type_error` 302 for anything else.
+    fn json_get_int(j: &serde_json::Value) -> CfgResult<i32> {
+        match j {
+            serde_json::Value::Number(n) => {
+                if let Some(u) = n.as_u64() {
+                    Ok(u as i32)
+                } else if let Some(i) = n.as_i64() {
+                    Ok(i as i32)
+                } else {
+                    Ok(n.as_f64().unwrap_or(0.0) as i32)
+                }
+            }
+            serde_json::Value::Bool(b) => Ok(i32::from(*b)),
+            other => Err(ConfigurationError::new(format!("[json.exception.type_error.302] type must be number, but is {}", json_type_name(other)))),
+        }
+    }
+
+    /// PrintConfig.cpp 194-201 (7aff212) `ExtruderType extruder_type_from_name(const std::string &name)`
+    fn extruder_type_from_name(name: &str) -> CfgResult<i32> {
+        // `ConfigOptionEnum<ExtruderType>::get_enum_values()`
+        let names: &t_config_enum_values = &enums::s_keys_map_ExtruderType;
+        match names.get(name) {
+            Some(value) => Ok(*value),
+            None => Err(ConfigurationError::new(format!("multi_nozzle_rules.json: unknown extruder type {name}"))),
+        }
+    }
+
+    /// PrintConfig.cpp 203-225 (7aff212)
+    /// `MultiNozzleDiameterRule parse_diameter_rule(const std::string &diameter, const nlohmann::json &j)`
+    fn parse_diameter_rule(diameter: &str, j: &serde_json::Value) -> CfgResult<MultiNozzleDiameterRule> {
+        let mut rule = MultiNozzleDiameterRule::default();
+        rule.diameter = crate::locales_utils::string_to_double_decimal_point(diameter).0;
+        if rule.diameter <= 0. {
+            return Err(ConfigurationError::new(format!("multi_nozzle_rules.json: invalid diameter {diameter}")));
+        }
+        for (extruder_type, length) in json_items(json_at(j, "retraction_length")?) {
+            // `rule.retraction_length[extruder_type_from_name(extruder_type)] = length.get<double>();`: the right
+            // side of an assignment is evaluated first.
+            let length = json_get_double(length)?;
+            rule.retraction_length.insert(extruder_type_from_name(&extruder_type)?, length);
+        }
+        rule.ironing_inset = json_get_double(json_at(j, "ironing_inset")?)?;
+        rule.wall_loops = json_get_int(json_at(j, "wall_loops")?)?;
+        rule.top_shell_layers = json_get_int(json_at(j, "top_shell_layers")?)?;
+        rule.top_shell_thickness = json_get_double(json_at(j, "top_shell_thickness")?)?;
+        rule.bottom_shell_layers = json_get_int(json_at(j, "bottom_shell_layers")?)?;
+        rule.bottom_shell_thickness = json_get_double(json_at(j, "bottom_shell_thickness")?)?;
+        rule.top_color_penetration_layers = json_get_int(json_at(j, "top_color_penetration_layers")?)?;
+        rule.bottom_color_penetration_layers = json_get_int(json_at(j, "bottom_color_penetration_layers")?)?;
+        rule.support_top_z_distance = json_get_double(json_at(j, "support_top_z_distance")?)?;
+        rule.support_bottom_z_distance = json_get_double(json_at(j, "support_bottom_z_distance")?)?;
+        rule.prime_tower_line_width = json_get_double(json_at(j, "prime_tower_line_width")?)?;
+        rule.prime_tower_ramming_line_width = json_get_double(json_at(j, "prime_tower_ramming_line_width")?)?;
+        rule.prime_tower_feedrate_factor = json_get_double(json_at(j, "prime_tower_feedrate_factor")?)?;
+        Ok(rule)
+    }
+
+    /// `resources_dir()` of PrintConfig.cpp 229: the folder libslic3r was pointed at (`set_resources_dir`). Where
+    /// nothing has set one, the resources root the front end's lookup finds beside the executable: the port's
+    /// program does not hand libslic3r that root at startup and reads its resources where a slice needs them, as
+    /// model_arrange.rs `get_filament_temp_type` does.
+    fn multi_nozzle_rules_resources_dir() -> std::path::PathBuf {
+        let dir = crate::utils::resources_dir();
+        if !dir.as_os_str().is_empty() {
+            return dir;
+        }
+        std::env::current_exe().ok().and_then(|exe| exe.parent().and_then(crate::model_arrange::engine_resources_root)).unwrap_or(dir)
+    }
+
+    /// PrintConfig.cpp 227-243 (7aff212) `MultiNozzleRules load_multi_nozzle_rules()`
+    pub fn load_multi_nozzle_rules_from(resources: &std::path::Path) -> CfgResult<MultiNozzleRules> {
+        let path = resources.join("info").join("multi_nozzle_rules.json");
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(_) => return Err(ConfigurationError::new(format!("cannot open {}", path.to_string_lossy()))),
+        };
+        // nlohmann's lexer skips a UTF-8 byte order mark.
+        let text: &[u8] = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+        let j: serde_json::Value = match serde_json::from_slice(text) {
+            Ok(j) => j,
+            // `nlohmann::json::parse` throws its `parse_error` 101.
+            Err(e) => return Err(ConfigurationError::new(format!("[json.exception.parse_error.101] parse error: {e}"))),
+        };
+
+        let mut rules = MultiNozzleRules::new();
+        for (printer_model, diameters) in json_items(json_at(&j, "printer_models")?) {
+            let set: &mut MultiNozzleRuleSet = rules.entry(printer_model).or_default();
+            for (diameter, values) in json_items(diameters) {
+                set.push(parse_diameter_rule(&diameter, values)?);
+            }
+        }
+        // BOOST_LOG_TRIVIAL(info) << "multi-nozzle rules loaded for " << rules.size() << " printer models";
+        Ok(rules)
+    }
+
+    /// PrintConfig.cpp 245-249 (7aff212) `const MultiNozzleRules &multi_nozzle_rules()`: the function's static, built
+    /// by the first call whose load does not throw (a static whose initializer throws is initialized again by the
+    /// next call).
+    fn multi_nozzle_rules() -> CfgResult<&'static MultiNozzleRules> {
+        static RULES: std::sync::OnceLock<MultiNozzleRules> = std::sync::OnceLock::new();
+        if let Some(rules) = RULES.get() {
+            return Ok(rules);
+        }
+        let rules = load_multi_nozzle_rules_from(&multi_nozzle_rules_resources_dir())?;
+        Ok(RULES.get_or_init(|| rules))
+    }
+
+    /// PrintConfig.cpp 251-255 (7aff212) `std::string printer_model_of(const ConfigBase &config)`
+    fn printer_model_of(config: &(impl ConfigOptionResolver + ?Sized)) -> String {
+        match opt_value::<String>(config, "printer_model", ConfigOptionType::CoString) {
+            None => String::new(),
+            Some(printer_model) => printer_model.clone(),
+        }
+    }
+
+    /// PrintConfig.cpp 257-262 (7aff212) `const MultiNozzleRuleSet *find_multi_nozzle_rule_set(const ConfigBase &config)`
+    fn find_multi_nozzle_rule_set(config: &(impl ConfigOptionResolver + ?Sized)) -> CfgResult<Option<&'static MultiNozzleRuleSet>> {
+        let rules = multi_nozzle_rules()?;
+        Ok(rules.get(&printer_model_of(config)))
+    }
+
+    /// PrintConfig.cpp 264-274 (7aff212)
+    /// `const MultiNozzleDiameterRule *find_multi_nozzle_diameter_rule(const ConfigBase &config, double nozzle_diameter)`:
+    /// the rule of the config's printer model for nozzle_diameter, or `None` when the rule set has no entry for that
+    /// diameter.
+    fn find_multi_nozzle_diameter_rule(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+    ) -> CfgResult<Option<&'static MultiNozzleDiameterRule>> {
+        let set = match find_multi_nozzle_rule_set(config)? {
+            Some(set) => set,
+            None => {
+                return Err(ConfigurationError::new(format!("printer model {} has no multi-diameter rule set", printer_model_of(config))));
+            }
+        };
+        for rule in set {
+            if (nozzle_diameter - rule.diameter).abs() < 1e-3 {
+                return Ok(Some(rule));
+            }
+        }
+        Ok(None)
+    }
+
+    /// PrintConfig.cpp 276-281 (7aff212) `template<typename T> T multi_nozzle_value(const ConfigBase &config, double
+    /// nozzle_diameter, T preset_value, T MultiNozzleDiameterRule::*member)`
+    fn multi_nozzle_value<T: Copy>(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        preset_value: T,
+        member: fn(&MultiNozzleDiameterRule) -> T,
+    ) -> CfgResult<T> {
+        let rule = find_multi_nozzle_diameter_rule(config, nozzle_diameter)?;
+        Ok(match rule {
+            None => preset_value,
+            Some(rule) => member(rule),
+        })
+    }
+
+    /// PrintConfig.cpp:152-160 of the pin before (56a57d0) `template<typename T> T multi_nozzle_value(double
+    /// nozzle_diameter, T preset_value, const std::array<T, 4> &values)`: the tables that pin kept in the code.
+    fn multi_nozzle_value_pin_56a57d0<T: Copy>(nozzle_diameter: f64, preset_value: T, values: &[T; 4]) -> T {
         const DIAMETERS: [f64; 4] = [0.2, 0.4, 0.6, 0.8];
         for i in 0..DIAMETERS.len() {
             if (nozzle_diameter - DIAMETERS[i]).abs() < 1e-3 {
@@ -16338,54 +16896,158 @@ pub mod config_def {
         preset_value
     }
 
-    /// PrintConfig.cpp:163-166
-    pub fn multi_nozzle_retraction_length(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.4, 0.8, 1.4, 3.0])
+    /// PrintConfig.cpp 283-290 (7aff212) `ExtruderType extruder_type_of_variant(const std::string &variant)`: the
+    /// extruder type of a filament row's extruder variant, e.g. "Bowden High Flow" -> etBowden.
+    pub fn extruder_type_of_variant(variant: &str) -> CfgResult<i32> {
+        // `ConfigOptionEnum<ExtruderType>::get_enum_values()`, a map in the order of its names.
+        let names: &t_config_enum_values = &enums::s_keys_map_ExtruderType;
+        for (name, extruder_type) in names.iter() {
+            if variant.starts_with(&format!("{name} ")) {
+                return Ok(*extruder_type);
+            }
+        }
+        Err(ConfigurationError::new(format!("filament_extruder_variant {variant} names no extruder type")))
     }
 
-    /// PrintConfig.cpp:168-171
-    pub fn multi_nozzle_ironing_inset(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.11, 0.21, 0.31, 0.41])
+    /// A lookup's ConfigurationError thrown where the C++ caller lets it pass: the unwinding takes it up.
+    pub fn throw_configuration_error<T>(result: CfgResult<T>) -> T {
+        match result {
+            Ok(value) => value,
+            Err(error) => std::panic::panic_any(error),
+        }
     }
 
-    /// PrintConfig.cpp:173-176
-    pub fn multi_nozzle_wall_loops(nozzle_diameter: f64, preset_value: i32) -> i32 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[4, 2, 2, 2])
+    /// PrintConfig.cpp 294-297 (7aff212) `bool supports_multi_nozzle_diameter_mode(const ConfigBase &config)`: whether
+    /// the printer model has a rule set in resources/info/multi_nozzle_rules.json. The table is the list of models
+    /// that offer multi-diameter mode: a model without one never enters it.
+    pub fn supports_multi_nozzle_diameter_mode(config: &(impl ConfigOptionResolver + ?Sized)) -> CfgResult<bool> {
+        Ok(find_multi_nozzle_rule_set(config)?.is_some())
     }
 
-    /// PrintConfig.cpp:178-181
-    pub fn multi_nozzle_top_shell_layers(nozzle_diameter: f64, preset_value: i32) -> i32 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[7, 5, 3, 3])
+    /// PrintConfig.cpp 299-310 (7aff212) `double multi_nozzle_retraction_length(const ConfigBase &config, double
+    /// nozzle_diameter, ExtruderType extruder_type, double preset_value)`. The pin before (163-166) took the diameter
+    /// and the preset value only.
+    pub fn multi_nozzle_retraction_length(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        extruder_type: i32,
+        preset_value: f64,
+    ) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.4, 0.8, 1.4, 3.0]));
+        }
+        let rule = match find_multi_nozzle_diameter_rule(config, nozzle_diameter)? {
+            None => return Ok(preset_value),
+            Some(rule) => rule,
+        };
+        match rule.retraction_length.get(&extruder_type) {
+            Some(length) => Ok(*length),
+            None => Err(ConfigurationError::new(format!(
+                "multi_nozzle_rules.json: no retraction length for extruder type {} of printer model {}",
+                // `ConfigOptionEnum<ExtruderType>::get_enum_names()[extruder_type]`
+                enums::s_keys_names_ExtruderType[extruder_type as usize],
+                printer_model_of(config)
+            ))),
+        }
     }
 
-    /// PrintConfig.cpp:183-186
-    pub fn multi_nozzle_top_shell_thickness(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.8, 1.0, 0.8, 0.8])
+    /// PrintConfig.cpp 312-315 (7aff212)
+    pub fn multi_nozzle_ironing_inset(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: f64) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.11, 0.21, 0.31, 0.41]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.ironing_inset)
     }
 
-    /// PrintConfig.cpp:188-191
-    pub fn multi_nozzle_bottom_shell_layers(nozzle_diameter: f64, preset_value: i32) -> i32 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[5, 3, 3, 3])
+    /// PrintConfig.cpp 317-320 (7aff212)
+    pub fn multi_nozzle_wall_loops(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: i32) -> CfgResult<i32> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[4, 2, 2, 2]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.wall_loops)
     }
 
-    /// PrintConfig.cpp:193-196
-    pub fn multi_nozzle_bottom_shell_thickness(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.0, 0.0, 0.0, 0.0])
+    /// PrintConfig.cpp 322-325 (7aff212)
+    pub fn multi_nozzle_top_shell_layers(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: i32) -> CfgResult<i32> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[7, 5, 3, 3]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.top_shell_layers)
     }
 
-    /// PrintConfig.cpp:198-201
-    pub fn multi_nozzle_top_color_penetration_layers(nozzle_diameter: f64, preset_value: i32) -> i32 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[7, 5, 3, 3])
+    /// PrintConfig.cpp 327-330 (7aff212)
+    pub fn multi_nozzle_top_shell_thickness(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: f64) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.8, 1.0, 0.8, 0.8]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.top_shell_thickness)
     }
 
-    /// PrintConfig.cpp:203-206
-    pub fn multi_nozzle_bottom_color_penetration_layers(nozzle_diameter: f64, preset_value: i32) -> i32 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[5, 3, 3, 3])
+    /// PrintConfig.cpp 332-335 (7aff212)
+    pub fn multi_nozzle_bottom_shell_layers(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: i32) -> CfgResult<i32> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[5, 3, 3, 3]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.bottom_shell_layers)
     }
 
-    /// PrintConfig.cpp:208-211
+    /// PrintConfig.cpp 337-340 (7aff212)
+    pub fn multi_nozzle_bottom_shell_thickness(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: f64) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.0, 0.0, 0.0, 0.0]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.bottom_shell_thickness)
+    }
+
+    /// PrintConfig.cpp 342-345 (7aff212)
+    pub fn multi_nozzle_top_color_penetration_layers(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        preset_value: i32,
+    ) -> CfgResult<i32> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[7, 5, 3, 3]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.top_color_penetration_layers)
+    }
+
+    /// PrintConfig.cpp 347-350 (7aff212)
+    pub fn multi_nozzle_bottom_color_penetration_layers(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        preset_value: i32,
+    ) -> CfgResult<i32> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[5, 3, 3, 3]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.bottom_color_penetration_layers)
+    }
+
+    /// PrintConfig.cpp 352-355 (7aff212). The pin before had one function for both gaps,
+    /// [`multi_nozzle_support_z_distance`].
+    pub fn multi_nozzle_support_top_z_distance(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: f64) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_support_z_distance(nozzle_diameter, preset_value));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.support_top_z_distance)
+    }
+
+    /// PrintConfig.cpp 357-360 (7aff212)
+    pub fn multi_nozzle_support_bottom_z_distance(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        preset_value: f64,
+    ) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_support_z_distance(nozzle_diameter, preset_value));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.support_bottom_z_distance)
+    }
+
+    /// PrintConfig.cpp:208-211 of the pin before (56a57d0) `double multi_nozzle_support_z_distance(double
+    /// nozzle_diameter, double preset_value)`: 7aff212 has the two functions above in its place.
     pub fn multi_nozzle_support_z_distance(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.1, 0.2, 0.2, 0.2])
+        multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.1, 0.2, 0.2, 0.2])
     }
 
     /// PrintConfig.cpp:213-234
@@ -16420,20 +17082,58 @@ pub mod config_def {
         AUTO_OPTIONS.contains(base)
     }
 
-    /// PrintConfig.cpp:236-241: 0.2 mm nozzle uses 0.4 mm; 0.4 / 0.6 / 0.8 mm nozzles keep the
-    /// historical 0.8 mm tower line.
-    pub fn multi_nozzle_prime_tower_line_width(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.4, 0.8, 0.8, 0.8])
+    /// PrintConfig.cpp 400-403 (7aff212): the multi-diameter prime tower values come from the same rule set as the
+    /// other multi_nozzle_* lookups. The pin before (236-241): 0.2 mm nozzle uses 0.4 mm; 0.4 / 0.6 / 0.8 mm nozzles
+    /// keep the historical 0.8 mm tower line.
+    pub fn multi_nozzle_prime_tower_line_width(config: &(impl ConfigOptionResolver + ?Sized), nozzle_diameter: f64, preset_value: f64) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.4, 0.8, 0.8, 0.8]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.prime_tower_line_width)
     }
 
-    /// PrintConfig.cpp:243-248: 0 keeps the built-in ramming-width table.
-    pub fn multi_nozzle_prime_tower_ramming_line_width(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[0.0, 0.0, 0.0, 0.0])
+    /// PrintConfig.cpp 405-408 (7aff212). The pin before (243-248): 0 keeps the built-in ramming-width table.
+    pub fn multi_nozzle_prime_tower_ramming_line_width(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        preset_value: f64,
+    ) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[0.0, 0.0, 0.0, 0.0]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.prime_tower_ramming_line_width)
     }
 
-    /// PrintConfig.cpp:250-254: feedrate factor is 1 on every standard nozzle.
-    pub fn multi_nozzle_prime_tower_feedrate_factor(nozzle_diameter: f64, preset_value: f64) -> f64 {
-        multi_nozzle_value(nozzle_diameter, preset_value, &[1.0, 1.0, 1.0, 1.0])
+    /// PrintConfig.cpp 410-413 (7aff212). The pin before (250-254): feedrate factor is 1 on every standard nozzle.
+    pub fn multi_nozzle_prime_tower_feedrate_factor(
+        config: &(impl ConfigOptionResolver + ?Sized),
+        nozzle_diameter: f64,
+        preset_value: f64,
+    ) -> CfgResult<f64> {
+        if !crate::pin_7aff212!("CONFIG") {
+            return Ok(multi_nozzle_value_pin_56a57d0(nozzle_diameter, preset_value, &[1.0, 1.0, 1.0, 1.0]));
+        }
+        multi_nozzle_value(config, nozzle_diameter, preset_value, |rule| rule.prime_tower_feedrate_factor)
+    }
+
+    /// PrintConfig.hpp 2344-2346 (7aff212): single-extruder multi-nozzle machines (handle_hotend_as_extruder) author
+    /// wide first-layer line widths on their process presets, and multi-diameter mode scales an authored width by the
+    /// nozzle ratio. While multi-diameter mode is on for such a machine, the system process presets hold this width
+    /// for these keys, a width authored for the 0.4 nozzle the process preset sits on.
+    pub const MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH: f64 = 0.42;
+    pub const MULTI_NOZZLE_INITIAL_LAYER_LINE_WIDTH_KEYS: [&str; 2] = ["initial_layer_line_width", "initial_layer_infill_line_width"];
+
+    /// PrintConfig.cpp 415-420 (7aff212) `bool uses_multi_nozzle_initial_layer_line_width(const ConfigBase
+    /// &printer_config, bool multi_nozzle_diameter_mode)`
+    pub fn uses_multi_nozzle_initial_layer_line_width(
+        printer_config: &(impl ConfigOptionResolver + ?Sized),
+        multi_nozzle_diameter_mode: bool,
+    ) -> CfgResult<bool> {
+        let hotend_as_extruder = opt_value::<bool>(printer_config, "handle_hotend_as_extruder", ConfigOptionType::CoBool);
+        Ok(multi_nozzle_diameter_mode
+            && supports_multi_nozzle_diameter_mode(printer_config)?
+            && hotend_as_extruder.is_some()
+            && *hotend_as_extruder.unwrap())
     }
 
     /// PrintConfig.cpp:256-271: the diameters that describe what the machine offers: per-slot
@@ -16504,6 +17204,69 @@ pub mod config_def {
         }
         // Integer ratio: a fractional one would leave band_size unable to divide the grid evenly.
         1.max((primary / anchor + 0.5) as i32)
+    }
+
+    /// PrintConfig.cpp:621-642 (pin 7aff212) `float nozzle_diameter_for_filament(const ConfigBase &config, unsigned
+    /// int filament_id)`: the nozzle diameter a 1-based filament selected (`filament_diameter_map`), else that of
+    /// its slot. Unlike the PrintConfig overload of the pin before, it reads any config, and answers 0 for one
+    /// without `nozzle_diameter` (an object's or a region's).
+    pub fn nozzle_diameter_for_filament_config_base(config: &(impl ConfigOptionResolver + ?Sized), filament_id: u32) -> f32 {
+        if filament_id != 0 {
+            let fil_idx = (filament_id - 1) as usize;
+            if let Some(selected) = opt_values::<String>(config, "filament_diameter_map", ConfigOptionType::CoStrings) {
+                if fil_idx < selected.len() && !selected[fil_idx].is_empty() && !selected[fil_idx].contains(';') {
+                    let diameter = crate::locales_utils::string_to_double_decimal_point(&selected[fil_idx]).0;
+                    if diameter > 0.0 {
+                        return diameter as f32;
+                    }
+                }
+            }
+        }
+
+        let nozzle_idx = if filament_id == 0 { 0 } else { (filament_id - 1) as usize };
+        if let Some(nozzles) = opt_values::<f64>(config, "nozzle_diameter", ConfigOptionType::CoFloats) {
+            if !nozzles.is_empty() {
+                // Config.hpp `get_at(i)`: `values[i]`, the first value past the end.
+                return (if nozzle_idx < nozzles.len() { nozzles[nozzle_idx] } else { nozzles[0] }) as f32;
+            }
+        }
+        0.
+    }
+
+    /// PrintConfig.cpp:648-676 (pin 7aff212) `double wipe_tower_estimate_layer_height(const ConfigBase &config, const
+    /// std::vector<int> &filaments)`: the layer height the prime tower is sized for. `filaments` are 1-based.
+    pub fn wipe_tower_estimate_layer_height(config: &(impl ConfigOptionResolver + ?Sized), filaments: &[i32]) -> f64 {
+        let layer_height_opt = config.option("layer_height");
+        let layer_height = match layer_height_opt {
+            Some(opt) => opt.get_float().unwrap_or(0.08),
+            None => 0.08,
+        };
+        let mut sizing_height = layer_height;
+        // Multi-diameter slicing pins the layer grid to the 0.2 nozzle, so a 0.4 preset's 0.2 mm
+        // layer is cut into 0.1 mm steps. WipeTower::plan_toolchange() sizes the tower from that
+        // physical height. A nozzle that cannot merge those steps back up to the authored height
+        // (a 0.2 nozzle tops out at 0.14 mm) keeps the fine grid, and dividing by the authored
+        // height makes the estimate too small. Plates whose nozzles all merge back keep it.
+        if layer_height > crate::libslic3r::EPSILON && multi_nozzle_diameter_mode_enabled(config) {
+            let subdivision = 1.max(layer_grid_subdivision(config));
+            let base_height = layer_height / subdivision as f64;
+            let grid_nozzle = layer_grid_nozzle_diameter(config);
+            for &filament_id in filaments {
+                if filament_id <= 0 {
+                    continue;
+                }
+                let nozzle = nozzle_diameter_for_filament_config_base(config, filament_id as u32) as f64;
+                if nozzle <= crate::libslic3r::EPSILON {
+                    continue;
+                }
+                let band_height = crate::adaptive_layer_merge::adaptive_layer_band_size(nozzle, grid_nozzle, base_height) as f64 * base_height;
+                if band_height + crate::libslic3r::EPSILON < layer_height {
+                    sizing_height = base_height;
+                    break;
+                }
+            }
+        }
+        sizing_height
     }
 
     /// PrintConfig.cpp:315-366
@@ -16752,6 +17515,8 @@ pub mod config_def {
             BtEP => "eng_plate",
             BtPEI => "hot_plate",
             BtPTE => "textured_plate",
+            // PrintConfig.hpp 491-493 (pin 7aff212)
+            Bt3DEffect => "3d_effect_plate",
             _ => "unknown",
         };
         type_str.to_string()
@@ -16775,6 +17540,10 @@ pub mod config_def {
         if r#type == BtPTE {
             return "textured_plate_temp".to_string();
         }
+        // PrintConfig.hpp 519-520 (pin 7aff212)
+        if r#type == Bt3DEffect {
+            return "effect_plate_temp".to_string();
+        }
         String::new()
     }
 
@@ -16795,6 +17564,10 @@ pub mod config_def {
         }
         if r#type == BtPTE {
             return "textured_plate_temp_initial_layer".to_string();
+        }
+        // PrintConfig.hpp 542-543 (pin 7aff212)
+        if r#type == Bt3DEffect {
+            return "effect_plate_temp_initial_layer".to_string();
         }
         String::new()
     }
@@ -17135,6 +17908,16 @@ pub mod config_def {
 
         // Runtime: an AMS-capable model may currently have no AMS connected. In that case every nozzle
         // (including the AMS slot) is a fixed nozzle, so report -1.
+        // PrintConfig.cpp 1397-1401 (7aff212): an AMS with no nozzle on its slot cannot feed anything either, so it
+        // counts as no AMS too.
+        if crate::pin_7aff212!("CONFIG") {
+            if let Some(nozzle_slot) = dyn_ints(config.option("extruder_nozzle_slot")) {
+                if !nozzle_slot.is_empty() && !nozzle_slot.contains(&ams_idx) {
+                    return -1;
+                }
+            }
+        }
+
         let ams_count_opt = match dyn_strings(config.option("extruder_ams_count")) {
             None => return ams_idx, // missing data: stay permissive and keep the configured slot
             Some(v) => v,
@@ -17764,6 +18547,11 @@ pub mod config_def {
         fn handle_legacy_composite(&mut self) -> CfgResult<()> {
             crate::engine::engine().handle_legacy_composite(self)
         }
+        /// PrintConfig.hpp:740-741 (Bambu Studio 7aff212)
+        /// `void handle_legacy_composite(const std::map<std::string, std::string> &key_values) override`
+        fn handle_legacy_composite_key_values(&mut self, key_values: &std::collections::BTreeMap<String, String>) -> CfgResult<()> {
+            crate::engine::engine().handle_legacy_composite_key_values(self, key_values)
+        }
     }
 
     impl DynamicPrintConfig {
@@ -18347,6 +19135,45 @@ pub mod config_def {
     /// PrintConfig.hpp: the static configuration classes (PRINT_CONFIG_CLASS_DEFINE and
     /// PRINT_CONFIG_CLASS_DERIVED_DEFINE): name, parent classes, members (class of the member, key).
     /// These are Bambu Studio's; [`crate::engine::Engine::static_print_config_classes`] has the engine's.
+    /// PrintConfig.hpp at pin 7aff212: the classes of [`STATIC_PRINT_CONFIG_CLASSES`] with the members that pin added,
+    /// each after the member it follows in the header.
+    pub fn static_print_config_classes_pin_7aff212() -> &'static [StaticPrintConfigClass] {
+        // class, the member before, the member added
+        const ADDED: &[(&str, &str, (&str, &str))] = &[
+            // PrintConfig.hpp 1104
+            ("PrintObjectConfig", "seam_placement_away_from_overhangs", ("ConfigOptionFloat", "seam_embedded_headroom")),
+            // PrintConfig.hpp 1297
+            ("PrintRegionConfig", "bottom_color_penetration_layers", ("ConfigOptionBool", "cross_part_color_penetration")),
+            // PrintConfig.hpp 1633
+            ("PrintConfig", "textured_plate_temp", ("ConfigOptionInts", "effect_plate_temp")),
+            // PrintConfig.hpp 1639
+            ("PrintConfig", "textured_plate_temp_initial_layer", ("ConfigOptionInts", "effect_plate_temp_initial_layer")),
+        ];
+        static CLASSES: std::sync::OnceLock<Vec<StaticPrintConfigClass>> = std::sync::OnceLock::new();
+        CLASSES.get_or_init(|| {
+            STATIC_PRINT_CONFIG_CLASSES
+                .iter()
+                .map(|&(name, parents, members)| {
+                    if !ADDED.iter().any(|(cls, _, _)| *cls == name) {
+                        return (name, parents, members);
+                    }
+                    let mut out: Vec<(&'static str, &'static str)> = Vec::with_capacity(members.len() + ADDED.len());
+                    for &member in members {
+                        out.push(member);
+                        for (cls, before, added) in ADDED {
+                            if *cls == name && *before == member.1 {
+                                out.push(*added);
+                            }
+                        }
+                    }
+                    assert_eq!(out.len(), members.len() + ADDED.iter().filter(|(cls, _, _)| *cls == name).count());
+                    let members: &'static [(&'static str, &'static str)] = Box::leak(out.into_boxed_slice());
+                    (name, parents, members)
+                })
+                .collect()
+        })
+    }
+
     pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
         // PrintConfig.hpp:1039-1152
         (
@@ -19599,13 +20426,18 @@ pub mod config_def {
             Ok(0)
         }
 
-        /// PrintConfig.cpp:9505-9622 `int DynamicPrintConfig::update_values_from_multi_to_multi_2(...)`
+        /// PrintConfig.cpp 9810-9945 (7aff212) `int DynamicPrintConfig::update_values_from_multi_to_multi_2(...)`: maps the
+        /// variant values (an object config's, for one) from `src_extruder_variants` to `dst_extruder_variants`, in place.
+        /// `variant_index`, when it is not empty, names for each dst variant the one src index to take the value from, or -1
+        /// for none; the variant names are then not used. The pin before (9505-9622) had neither that argument nor the
+        /// removal of a key `dst_config` has too few values for.
         pub fn update_values_from_multi_to_multi_2(
             &mut self,
             src_extruder_variants: &[String],
             dst_extruder_variants: &[String],
             dst_config: &DynamicPrintConfig,
             key_sets: &BTreeSet<String>,
+            variant_index: &[i32],
         ) -> CfgResult<i32> {
             let config_def = match self.def() {
                 None => {
@@ -19625,11 +20457,19 @@ pub mod config_def {
                 indices
             };
 
+            // for each dst variant, the src variants to take the value from
             let mut same_variant_indices: Vec<Vec<i32>> = Vec::new();
-            for dst_idx in 0..dst_extruder_variants.len() {
-                let dst_variant = &dst_extruder_variants[dst_idx];
-                let indices = get_same_variant_indices(src_extruder_variants, dst_variant);
-                same_variant_indices.push(indices);
+            if !variant_index.is_empty() {
+                // only one src variant, so the min / first non-nil value below is just its value
+                for &src_idx in variant_index {
+                    same_variant_indices.push(if src_idx >= 0 { vec![src_idx] } else { Vec::new() });
+                }
+            } else {
+                for dst_idx in 0..dst_extruder_variants.len() {
+                    let dst_variant = &dst_extruder_variants[dst_idx];
+                    let indices = get_same_variant_indices(src_extruder_variants, dst_variant);
+                    same_variant_indices.push(indices);
+                }
             }
 
             let keys = self.keys();
@@ -19644,6 +20484,21 @@ pub mod config_def {
                     }
                     Some(d) => d,
                 };
+                // the values are taken from dst_config first, so it must have a value for each dst variant
+                // otherwise remove the key so that the dst_config value is used, instead of keeping the values in the src
+                // variant layout
+                if crate::pin_7aff212!("CONFIG") {
+                    let has_the_values = dst_config.option(key).is_some_and(|dst_opt| {
+                        dst_opt.r#type() == optdef.r#type
+                            && dst_opt.is_vector()
+                            && dst_opt.as_vector_base().is_some_and(|values| values.size() >= same_variant_indices.len())
+                    });
+                    if !has_the_values {
+                        // BOOST_LOG_TRIVIAL(error) << boost::format("can not map the variants of %1%, dst config has less than %2% values, remove it: %3%")...;
+                        self.erase(key);
+                        continue;
+                    }
+                }
 
                 match optdef.r#type {
                     ConfigOptionType::CoFloats => {
@@ -19688,8 +20543,9 @@ pub mod config_def {
                             let mut has_value = false;
                             let mut target_value = FloatOrPercent::with((9999.0f32) as f64, true);
                             for &idx in indices {
-                                // `!opt->is_nil(idx)`: the value of the FloatOrPercent is NaN (no bounds check in the C++).
-                                if !opt[idx as usize].value.is_nan() {
+                                // `!opt->is_nil(idx)`: the value of the FloatOrPercent is NaN. The bounds check is 7aff212's
+                                // (9898); the pin before read past the end.
+                                if (idx as usize) < opt.len() && !opt[idx as usize].value.is_nan() {
                                     has_value = true;
                                     target_value = if src_values[idx as usize].value < target_value.value { src_values[idx as usize] } else { target_value };
                                 }
@@ -19715,7 +20571,8 @@ pub mod config_def {
                             let mut target_value = false;
                             for &idx in &indices {
                                 // `!opt->is_nil(idx)`: ConfigOptionBoolsNullable::nil_value() is 255.
-                                if opt[idx as usize] != ConfigOptionBoolsNullable::nil_value() {
+                                // The bounds check is 7aff212's (9922), as above.
+                                if (idx as usize) < opt.len() && opt[idx as usize] != ConfigOptionBoolsNullable::nil_value() {
                                     has_value = true;
                                     target_value = src_values[idx as usize] != 0;
                                     break;
@@ -19737,6 +20594,55 @@ pub mod config_def {
 
             Ok(0)
         }
+    }
+
+    /// PrintConfig.cpp 9947-9950 (7aff212) `bool has_multiple_extruder_ids(const std::vector<int> &ids)`: whether the
+    /// extruder ids have different values, i.e. multi-extruder; only then the variants need to be matched by id. It only
+    /// looks at the ids, so a single extruder config with wrong ids (e.g. all 2) is still regarded as single extruder.
+    pub fn has_multiple_extruder_ids(ids: &[i32]) -> bool {
+        ids.windows(2).any(|pair| pair[0] != pair[1])
+    }
+
+    /// PrintConfig.cpp 9952-9987 (7aff212) `std::vector<int> compute_variant_index_by_name(...)`: for each dst variant, the
+    /// index of the src variant with the same name, or -1 if none. A missing id (the ids shorter than the variants) is
+    /// regarded as 1. With `match_id`, the extruder id must also be the same; without it, the src variant of extruder
+    /// `preferred_src_id` is preferred, otherwise the first one with the name.
+    pub fn compute_variant_index_by_name(
+        src_variants: &[String],
+        src_ids: &[i32],
+        dst_variants: &[String],
+        dst_ids: &[i32],
+        match_id: bool,
+        preferred_src_id: i32,
+    ) -> Vec<i32> {
+        let mut variant_index = vec![-1; dst_variants.len()];
+        for i in 0..dst_variants.len() {
+            let dst_id = if i < dst_ids.len() { dst_ids[i] } else { 1 };
+            for j in 0..src_variants.len() {
+                if src_variants[j] != dst_variants[i] {
+                    continue;
+                }
+                let src_id = if j < src_ids.len() { src_ids[j] } else { 1 };
+                if match_id {
+                    // both are multi-extruder: only the variant with the same name on the same extruder
+                    if src_id == dst_id {
+                        variant_index[i] = j as i32;
+                        break;
+                    }
+                } else {
+                    // the ids are not compared, so a wrong id (e.g. 2 on a single extruder) still matches
+                    // prefer the variant on extruder preferred_src_id, otherwise the first one with the name
+                    if variant_index[i] == -1 {
+                        variant_index[i] = j as i32;
+                    }
+                    if src_id == preferred_src_id {
+                        variant_index[i] = j as i32;
+                        break;
+                    }
+                }
+            }
+        }
+        variant_index
     }
 
     /// PrintConfig.cpp:10490-10510 `void update_static_print_config_from_dynamic(ConfigBase& config, const DynamicPrintConfig& dest_config, std::vector<int> variant_index, std::set<std::string>& key_set1, int stride)`
@@ -19768,6 +20674,28 @@ pub mod config_def {
             config.apply(dest_config, true)?;
         }
         Ok(())
+    }
+
+    /// PrintConfig.cpp 10935-10950 (pin 7aff212) `bool filament_variant_lengths_valid(const DynamicPrintConfig &config)`:
+    /// the length check for a project config that contains extruder_variant_list. filament_extruder_variant must have
+    /// the same length as filament_self_index and be at least as long as filament_colour. A missing
+    /// filament_self_index counts as one entry per filament_colour. A missing filament_extruder_variant counts as
+    /// length 0. A config with no extruder_variant_list passes.
+    pub fn filament_variant_lengths_valid(config: &DynamicPrintConfig) -> bool {
+        if config.option("extruder_variant_list").is_none() {
+            return true;
+        }
+
+        let filament_colour = opt_values::<String>(config, "filament_colour", ConfigOptionType::CoStrings);
+        let num_filaments = filament_colour.map_or(0, |v| v.len());
+
+        let self_index = opt_values::<i32>(config, "filament_self_index", ConfigOptionType::CoInts);
+        let self_index_count = self_index.map_or(num_filaments, |v| v.len());
+
+        let variants = opt_values::<String>(config, "filament_extruder_variant", ConfigOptionType::CoStrings);
+        let variant_count = variants.map_or(0, |v| v.len());
+
+        variant_count == self_index_count && variant_count >= num_filaments
     }
 
     /// PrintConfig.cpp:10512-10550 `void align_filament_variant_overrides(DynamicPrintConfig &config)`: a
@@ -19818,21 +20746,27 @@ pub mod config_def {
         Ok(())
     }
 
-    /// PrintConfig.cpp:10552-10572: multi-diameter: the machine retraction_length is stored per
-    /// machine variant, and one variant can carry nozzles of different diameters. Filament rows
-    /// without their own filament_retraction_length take the length for the diameter of the
-    /// nozzle the filament is assigned to.
+    /// PrintConfig.cpp 10989-11017 (7aff212; 10552-10572 at the pin before): multi-diameter: the machine
+    /// retraction_length is stored per machine variant, and one variant can carry nozzles of different diameters.
+    /// Filament rows without their own filament_retraction_length take the length the rule set gives for the diameter
+    /// of the nozzle the filament is assigned to and for the extruder type of the row's variant.
     pub(crate) fn apply_multi_nozzle_retraction_length(
         config: &DynamicPrintConfig,
         filament_retraction: &ConfigOptionFloatsNullable,
         retraction: &mut ConfigOptionFloatsNullable,
     ) -> CfgResult<()> {
         let self_index = opt_values::<i32>(config, "filament_self_index", ConfigOptionType::CoInts);
+        let variants = opt_values::<String>(config, "filament_extruder_variant", ConfigOptionType::CoStrings);
         let selected = opt_values::<String>(config, "filament_diameter_map", ConfigOptionType::CoStrings);
         let (self_index, selected) = match (self_index, selected) {
             (Some(s), Some(m)) if s.len() == retraction.values.len() => (s, m),
             _ => return Err(ConfigurationError::new("filament_self_index does not match the filament retraction rows")),
         };
+        // PrintConfig.cpp 11001-11002 (7aff212): the rule set gives the length for the extruder type of the row's variant.
+        let pin_rules = crate::pin_7aff212!("CONFIG");
+        if pin_rules && !matches!(variants, Some(v) if v.len() == retraction.values.len()) {
+            return Err(ConfigurationError::new("filament_extruder_variant does not match the filament retraction rows"));
+        }
 
         for row in 0..retraction.values.len() {
             if !filament_retraction.is_nil_at(row) {
@@ -19847,7 +20781,9 @@ pub mod config_def {
                 continue;
             }
             let diameter = crate::locales_utils::string_to_double_decimal_point(diameter_str).0;
-            retraction.values[row] = multi_nozzle_retraction_length(diameter, retraction.values[row]);
+            // PrintConfig.cpp 11014-11015 (7aff212); the pin before asked with the diameter alone (10570).
+            let extruder_type = if pin_rules { extruder_type_of_variant(&variants.unwrap()[row])? } else { enums::ExtruderType::EtDirectDrive as i32 };
+            retraction.values[row] = multi_nozzle_retraction_length(config, diameter, extruder_type, retraction.values[row])?;
         }
         Ok(())
     }
@@ -19955,6 +20891,84 @@ pub mod config_def {
             filament_overrides.set_key_value(opt_key, opt_copy);
         }
         Ok(())
+    }
+
+    /// PrintConfig.cpp:10854-10869 (7aff212) `static bool refers_to_legacy_print_extruder_id_printer(const std::string &name)`:
+    /// match "@BBL H3C" / "Bambu Lab H3C" as a whole model name, so that e.g. "H3CP" is not matched.
+    fn refers_to_legacy_print_extruder_id_printer(name: &str) -> bool {
+        const PREFIXES: [&str; 2] = ["@BBL ", "Bambu Lab "];
+        const MODELS: [&str; 2] = ["H3C", "P3C"];
+        let name = name.as_bytes();
+        for prefix in PREFIXES {
+            for model in MODELS {
+                let token = format!("{prefix}{model}");
+                let token = token.as_bytes();
+                // for (size_t pos = name.find(token); pos != std::string::npos; pos = name.find(token, pos + 1))
+                let mut from = 0usize;
+                while from + token.len() <= name.len() {
+                    let Some(found) = name[from..].windows(token.len()).position(|w| w == token) else { break };
+                    let pos = from + found;
+                    let end = pos + token.len();
+                    if end == name.len() || name[end] == b' ' || name[end] == b'(' {
+                        return true;
+                    }
+                    from = pos + 1;
+                }
+            }
+        }
+        false
+    }
+
+    impl DynamicPrintConfig {
+        /// PrintConfig.cpp:10871-10911 (7aff212)
+        /// `bool DynamicPrintConfig::normalize_legacy_print_extruder_id(const std::map<std::string, std::string> &key_values)`
+        ///
+        /// Some H3C / P3C single-extruder process presets were shipped with print_extruder_id = 2 (valid ids start
+        /// from 1). Shift the ids so the smallest one becomes 1, only for presets older than 02.09.00.76 or
+        /// project_settings saved by Studio older than 02.09.01.73. Returns true if modified.
+        /// The warning line of the C++ log is not written.
+        pub fn normalize_legacy_print_extruder_id(&mut self, key_values: &std::collections::BTreeMap<String, String>) -> CfgResult<bool> {
+            use crate::config::{BBL_JSON_KEY_INHERITS, BBL_JSON_KEY_NAME, BBL_JSON_KEY_VERSION};
+            let min_id = match opt_values::<i32>(self, "print_extruder_id", ConfigOptionType::CoInts) {
+                Some(values) if !values.is_empty() => *values.iter().min().unwrap(),
+                _ => return Ok(false),
+            };
+            if min_id <= 1 {
+                return Ok(false);
+            }
+
+            let Some(version_text) = key_values.get(BBL_JSON_KEY_VERSION) else { return Ok(false) };
+            let Some(version) = crate::semver::Semver::parse(version_text) else { return Ok(false) };
+            let is_project_settings = key_values.get(BBL_JSON_KEY_NAME).map(|name| name == "project_settings").unwrap_or(false);
+            if version >= crate::semver::Semver::from_str_or_panic(if is_project_settings { "02.09.01.73" } else { "02.09.00.76" }) {
+                return Ok(false);
+            }
+
+            let mut names: Vec<String> = Vec::new();
+            for key in [BBL_JSON_KEY_NAME, BBL_JSON_KEY_INHERITS] {
+                if let Some(value) = key_values.get(key) {
+                    names.push(value.clone());
+                }
+            }
+            for key in ["inherits", "print_settings_id", "printer_settings_id", "printer_model"] {
+                if let Some(value) = opt_value::<String>(self, key, ConfigOptionType::CoString) {
+                    names.push(value.clone());
+                }
+            }
+            if let Some(printers) = opt_values::<String>(self, "compatible_printers", ConfigOptionType::CoStrings) {
+                names.extend(printers.iter().cloned());
+            }
+            if !names.iter().any(|name| refers_to_legacy_print_extruder_id_printer(name)) {
+                return Ok(false);
+            }
+
+            if let Some(values) = typed_values_mut::<i32>(self, "print_extruder_id", ConfigOptionType::CoInts)? {
+                for id in values.iter_mut() {
+                    *id -= min_id - 1;
+                }
+            }
+            Ok(true)
+        }
     }
 
     /// The variant lists of PrintConfig.cpp:10329-10342 / 10406-10419: the extruder ids and

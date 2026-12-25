@@ -5,6 +5,7 @@
 
 use crate::aabb_tree_lines::LinesDistancer;
 use crate::config_access::ConfigAccess;
+use crate::extrusion_entity::get_closest_path_and_point;
 use crate::g_code::entity_role;
 use crate::gcode::extrusion_processor::{to_unscaled_linesf, unscaled};
 use crate::print::{layer_object_config, object_config, raft_layers, Print};
@@ -927,7 +928,7 @@ impl SeamPlacer {
         if extrusion_loop.role() == ExtrusionRole::Perimeter {
             // Hopefully inner perimeter
             let perimeter_point = &layer_perimeters.points[seam_index];
-            let mut projected_point = extrusion_loop.get_closest_path_and_point(&seam_point, false);
+            let mut projected_point = get_closest_path_and_point(extrusion_loop, &seam_point);
             // determine depth of the seam point.
             let unscaled_norm = |p: Point| {
                 let p = unscaled(&p);
@@ -952,7 +953,7 @@ impl SeamPlacer {
                 // overshoot the target depth, in concave angles it will correctly snap to the corner; TODO: find out why such big
                 // overshoot is needed.
                 let final_pos = perimeter_point.position.xy() + depth * dir_to_middle;
-                projected_point = extrusion_loop.get_closest_path_and_point(&new_scale(final_pos), false);
+                projected_point = get_closest_path_and_point(extrusion_loop, &new_scale(final_pos));
             } else {
                 // not concave angle, in that case the nearest point is the good candidate
                 // but for staggering, we also need to recompute depth of the inner perimter, because in convex corners, the distance is

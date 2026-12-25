@@ -780,6 +780,7 @@ dependencies = [
  "env_logger",
  "flate2",
  "libcxx-sort",
+ "libnoise-min",
  "libslic3r",
  "log",
  "mcut-min",
@@ -827,6 +828,7 @@ dependencies = [
  "libnoise-min",
  "libslic3r",
  "libslic3r-bambu",
+ "serde_json",
 ]
 
 [[package]]

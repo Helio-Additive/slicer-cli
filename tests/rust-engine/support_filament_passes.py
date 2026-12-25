@@ -25,7 +25,10 @@ from zipfile import ZipFile
 
 from tree_support_paths import CHANGES, PROJECT, TEE, boxes_stl
 
-VECTORS = Path(__file__).with_name("data") / "support_filament_passes.json"
+from pin_vectors import pin_vectors
+
+# One file for each pin (pin_vectors.py): this one from slicer_cli of 7aff212, support_filament_passes_pin_56a57d0.json from 56a57d0.
+VECTORS = pin_vectors(Path(__file__).with_name("data") / "support_filament_passes.json")
 TWO = {"enable_prime_tower": "1", "filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"],
        "support_filament": "1", "support_interface_filament": "2"}
 # The supports on "don't care" filaments (both 0), the sparse infill on filament 2 and two skirt loops: a tool change

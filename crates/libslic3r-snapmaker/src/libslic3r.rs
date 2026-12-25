@@ -40,11 +40,4 @@ pub const EXTERNAL_INFILL_MARGIN: f64 = 3.;
 /// libslic3r.h:92 `BRIDGE_INFILL_MARGIN`
 pub const BRIDGE_INFILL_MARGIN: f64 = 1.;
 
-/// `std::sort(v.begin(), v.end(), less)` of libc++ over elements that are no plain values: the positions are sorted, then
-/// the elements are put in that order.
-pub fn std_sort<T>(v: &mut Vec<T>, mut less: impl FnMut(&T, &T) -> bool) {
-    let mut order: Vec<usize> = (0..v.len()).collect();
-    libslic3r::clipper::libcxx_sort(&mut order, &mut |a: &usize, b: &usize| less(&v[*a], &v[*b]));
-    let mut elements: Vec<Option<T>> = std::mem::take(v).into_iter().map(Some).collect();
-    v.extend(order.into_iter().filter_map(|i| elements[i].take()));
-}
+pub use libslic3r::libslic3r::std_sort;

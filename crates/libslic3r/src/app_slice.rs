@@ -146,13 +146,42 @@ fn common_model_wall_loops(model: &crate::model::Model, config: &DynamicPrintCon
 }
 
 
+mod cli_bed_fit;
+mod cli_model_load;
+pub mod cli_failure_reason;
+mod cli_plate_arrange;
+mod cli_plate_scope;
+mod cli_project_archive;
 mod plate_filament_map;
+mod project;
+pub mod project_load;
+mod project_presets;
+pub use project_presets::preset_resolution_failed_event;
+mod project_slice;
+pub use cli_model_load::{classify_3mf, other_app_project, ThreeMfKind};
+pub use cli_project_archive::{count_3mf_plates, read_zip_member};
+pub use project::{slice_mode_project_for_cli, SliceModeFailure};
+pub use project_load::ProjectRefusal;
+pub mod engine_events;
+pub mod plate_checks;
+pub mod plate_report;
+mod settings_file;
+pub use engine_events::emit_event;
 pub use plate_filament_map::ManualMapRefusal;
 
 struct ImportedProject {
     model: crate::model::Model,
     config: DynamicPrintConfig,
     plates: crate::format::bbs_3mf::PlateDataPtrs,
+    /// The presets saved inside the project.
+    presets: Vec<crate::preset::Preset>,
+    /// The version of the program that wrote the file.
+    file_version: crate::semver::Semver,
+    /// What the engine changed or left out while it read the file's settings (`archive.config_subst`); its
+    /// `unrecogized_keys` are the settings the engine has no definition for (src/cli_load_project_archive.cpp:141-144).
+    substitutions: crate::config::ConfigSubstitutionContext,
+    /// The settings an engine with steps of its own made of the file's.
+    loaded: Option<project_load::LoadedSettings>,
 }
 
 /// bbs_3mf.cpp:2263-2331. The importer decides whether to read embedded
@@ -213,10 +242,7 @@ fn fill_range_layer_heights(model: &mut crate::model::Model, project: &DynamicPr
             m.insert("min_z".into(), min_z.into());
             m.insert("object".into(), name.clone().into());
             m.insert("tag".into(), "RangeLayerHeightFilled".into());
-            use std::io::Write;
-            let mut out = std::io::stdout();
-            let _ = out.write_all(format!("[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
-            let _ = out.flush();
+            engine_events::write_record(&format!("[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)));
         }
     }
 }
@@ -275,7 +301,7 @@ fn object_layers_as_the_pin_lays(model: &crate::model::Model, config: &DynamicPr
 
 /// What the compensation of the filaments' shrinkage changes in the objects of a print, for an engine that has it
 /// (`Print::shrinkage_compensation()`), and the layers of objects whose filaments ask for other heights
-/// (`Engine::filaments_may_change_layer_heights()`).
+/// (`Engine::filaments_may_change_layer_heights()`) or whose last layers end at the object's height (`precise_z_height`).
 struct ShrinkageCompensation {
     /// The scale of the objects along each axis.
     scale: crate::geometry::geometry::Vec3d,
@@ -289,7 +315,10 @@ impl ShrinkageCompensation {
     fn of_print(model: Option<&crate::model::Model>, settings: Option<&serde_json::Value>) -> Option<Self> {
         let (model, settings) = (model?, settings?);
         let full_config = crate::print::full_print_config_from_settings(settings);
-        let other_layers = crate::engine::engine().filaments_may_change_layer_heights(&full_config);
+        // PrintObjectSlice.cpp `generate_object_layers(m_slicing_params, layer_height_profile, m_config.precise_z_height.value)`:
+        // the last layers are stretched to the object's height, so they are not those of a constant layer height.
+        let precise_z_height = full_config.opt_bool("precise_z_height");
+        let other_layers = precise_z_height || crate::engine::engine().filaments_may_change_layer_heights(&full_config);
         if !other_layers && !crate::engine::engine().filaments_compensate_shrinkage(&full_config) {
             return None;
         }
@@ -326,11 +355,15 @@ impl ShrinkageCompensation {
     }
 }
 
-/// bbs_3mf.cpp 4576-4581 and 2261-2271: the importer loads a 3MF's project settings only when
-/// `3D/3dmodel.model` names its generator as `<metadata name="Application">BambuStudio-<version>`
-/// with a version that parses (`m_bambuslicer_generator_version`); any other file is another
-/// vendor's, and `dont_load_config` is set.
-pub fn threemf_is_from_bambu_studio(path: &Path) -> Result<bool> {
+/// Whether the engine's importer reads a 3MF's project settings (`ProjectReader`): whatever program wrote it, or only where
+/// `3D/3dmodel.model` names one of the engine's applications as `<metadata name="Application">BambuStudio-<version>` with a
+/// version that parses (`m_bambuslicer_generator_version`, bbs_3mf.cpp 4576-4581 and 2261-2271 of Bambu Studio); any other
+/// file is another vendor's, and `dont_load_config` is set.
+pub fn threemf_settings_are_read(path: &Path) -> Result<bool> {
+    let reader = crate::engine::engine().project_reader();
+    if reader.settings_of_every_file {
+        return Ok(true);
+    }
     use quick_xml::{events::Event, Reader};
     use zip::ZipArchive;
     let file = fs::File::open(path).with_context(|| format!("Failed to open 3MF file: {:?}", path))?;
@@ -342,11 +375,11 @@ pub fn threemf_is_from_bambu_studio(path: &Path) -> Result<bool> {
         }
         Err(_) => return Ok(false),
     }
-    let mut reader = Reader::from_str(&xml);
+    let mut events = Reader::from_str(&xml);
     let mut in_application = false;
     let mut version = None;
     loop {
-        match reader.read_event() {
+        match events.read_event() {
             Ok(Event::Start(tag)) if tag.name().as_ref() == b"metadata" => {
                 in_application = tag
                     .try_get_attribute("name")
@@ -358,8 +391,10 @@ pub fn threemf_is_from_bambu_studio(path: &Path) -> Result<bool> {
             Ok(Event::Text(text)) if in_application => {
                 let text = text.unescape().map(|t| t.into_owned()).unwrap_or_default();
                 // bbs_3mf.cpp 4578-4580: `starts_with(m_curr_characters, "BambuStudio-")`, the version parsed.
-                if let Some(rest) = text.strip_prefix("BambuStudio-") {
-                    version = crate::semver::Semver::parse(rest);
+                for application in reader.applications {
+                    if let Some(rest) = text.strip_prefix(application) {
+                        version = crate::semver::Semver::parse(rest);
+                    }
                 }
             }
             Ok(Event::End(tag)) if tag.name().as_ref() == b"metadata" => in_application = false,
@@ -371,13 +406,13 @@ pub fn threemf_is_from_bambu_studio(path: &Path) -> Result<bool> {
 }
 
 /// A project 3MF (it carries `Metadata/project_settings.config`, main.cpp classify_3mf) that
-/// another program wrote ([`threemf_is_from_bambu_studio`] false): its settings are not read.
+/// another program wrote ([`threemf_settings_are_read`] false): its settings are not read.
 pub fn threemf_is_foreign_project(path: &Path) -> bool {
     let has_settings = fs::File::open(path)
         .ok()
         .and_then(|f| zip::ZipArchive::new(f).ok())
         .is_some_and(|mut a| a.by_name("Metadata/project_settings.config").is_ok());
-    has_settings && matches!(threemf_is_from_bambu_studio(path), Ok(false))
+    has_settings && matches!(threemf_settings_are_read(path), Ok(false))
 }
 
 /// The full print config's defaults as a project settings file (`DynamicPrintConfig::
@@ -566,11 +601,21 @@ fn apply_load_from_json_fan_fallbacks(settings: &mut serde_json::Value) {
 }
 
 fn load_bbs_model_and_config(path: &Path) -> Result<ImportedProject> {
+    load_bbs_plate_and_config(path, 0)
+}
+
+/// The project with the objects of plate `plate_id` only (bbs_3mf.cpp 2479-2499, 2809-2821), every plate's when
+/// it is 0. The plates' own data is read for all of them.
+fn load_bbs_plate_and_config(path: &Path, plate_id: i32) -> Result<ImportedProject> {
     use crate::format::bbs_3mf::LoadStrategy;
-    read_bbs_project(path, LoadStrategy::LoadModel | LoadStrategy::LoadConfig)
+    read_bbs_project_plate(path, LoadStrategy::LoadModel | LoadStrategy::LoadConfig, plate_id)
 }
 
 fn read_bbs_project(path: &Path, strategy: crate::format::bbs_3mf::LoadStrategy) -> Result<ImportedProject> {
+    read_bbs_project_plate(path, strategy, 0)
+}
+
+fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStrategy, plate_id: i32) -> Result<ImportedProject> {
     use crate::config::{ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
     use crate::format::bbs_3mf::load_bbs_3mf;
 
@@ -580,14 +625,18 @@ fn read_bbs_project(path: &Path, strategy: crate::format::bbs_3mf::LoadStrategy)
     let mut config = DynamicPrintConfig::new();
     let mut substitutions = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Enable);
     let mut plates = Vec::new();
+    let mut presets = Vec::new();
+    let mut file_version = crate::semver::Semver::new();
     let loaded = load_bbs_3mf(
         path.to_str().context("3MF model path is not UTF-8")?, &mut config, &mut substitutions,
-        &mut model, &mut plates, &mut Vec::new(), None, &mut crate::semver::Semver::new(), None,
-        strategy, None, 0, None, None, None, None,
+        &mut model, &mut plates, &mut presets, None, &mut file_version, None,
+        strategy, None, plate_id, None, None, None, None,
     )?;
     anyhow::ensure!(loaded, "Failed to load the model settings from {}", path.display());
     model.set_backup_path("detach");
-    Ok(ImportedProject { model, config, plates })
+    // src/cli_load_project_archive.cpp:141-144: a project line without a key is not a setting.
+    substitutions.unrecogized_keys.retain(|key| !key.is_empty());
+    Ok(ImportedProject { model, config, plates, presets, file_version, substitutions, loaded: None })
 }
 
 /// Slice a model file to G-code using a BambuStudio `project_settings.config` JSON.
@@ -856,6 +905,12 @@ pub struct CliJobSettings<'a> {
     /// R1047 CLI_NO_CHECK_FLAG: `--no-check` when given (main.cpp 11888-11894: `print.set_no_check_flag(value)` only
     /// when the flag is given; cli_run_steps.cpp 334).
     pub no_check: Option<bool>,
+    /// `--project-settings-as-saved`: a project slices with the values saved in the file, not over the presets this engine
+    /// ships (cli_load_project_archive.cpp `load_desktop_project_presets`).
+    pub project_settings_as_saved: bool,
+    /// The refusal of a project saved for a printer this engine does not have, from its `printer_model`
+    /// (cli_load_project_archive.cpp:636-698 `check_project_version`, cli_printer_catalog.cpp).
+    pub printer_not_in_engine: Option<&'a dyn Fn(&str) -> Option<String>>,
 }
 
 impl CliJobSettings<'_> {
@@ -910,6 +965,26 @@ fn apply_printer_default_plate(job: &CliJobSettings<'_>, file_states_plate: bool
     if let Some(bed) = pick(&text("printer_model"), &text("printer_variant"), &text("printer_settings_id")) {
         settings["curr_bed_type"] = bed.into();
     }
+}
+
+/// src/cli_plate_settings.cpp:524-530 (the front end for 7aff212, gate PIN_7AFF212_CLI): in multi-diameter mode an
+/// extruder whose installed nozzles share one diameter takes it on nozzle_diameter, as full_fff_config does
+/// (BambuStudio.cpp 7892-7900). `--nozzle` is laid over it, so a run with that flag keeps the flag's values.
+fn apply_installed_nozzle_diameters(config: &mut DynamicPrintConfig, settings: &mut serde_json::Value) -> Result<()> {
+    if !crate::faithful_gate("PIN_7AFF212_CLI")
+        || !crate::engine::engine().front_end_maps_filaments_to_nozzles()
+        || !crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(&*config)
+    {
+        return Ok(());
+    }
+    use crate::config::ConfigBase;
+    let before = config.opt_serialize("nozzle_diameter")?;
+    crate::preset_bundle::apply_installed_extruder_nozzle_diameters(config).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let after = config.opt_serialize("nozzle_diameter")?;
+    if after != before {
+        settings["nozzle_diameter"] = after.split(',').collect::<Vec<_>>().into();
+    }
+    Ok(())
 }
 
 /// main.cpp 10069-10187 (BambuStudio.cpp 3804-3825, 4496-4559, 7088,
@@ -1017,6 +1092,15 @@ fn settle_extruder_nozzle_stats(config: &mut DynamicPrintConfig, settings: &mut 
 }
 
 fn checked_job_config(settings: &mut serde_json::Value, overrides: Option<&SliceOverrides<'_>>, nozzle: Option<&NozzleOverride<'_>>) -> Result<DynamicPrintConfig> {
+    checked_job_config_of_plate(settings, overrides, nozzle, Some((&[], 0)))
+}
+
+/// [`checked_job_config`] for a plate of a project. `check` has the words of the file the engine does not know and the plate,
+/// 0 without a chosen one; `None` for settings that were checked before.
+fn checked_job_config_of_plate(
+    settings: &mut serde_json::Value, overrides: Option<&SliceOverrides<'_>>, nozzle: Option<&NozzleOverride<'_>>,
+    check: Option<(&[project_load::UnknownValue], i32)>,
+) -> Result<DynamicPrintConfig> {
     use crate::config::ConfigOptionResolver;
     if nozzle.is_some() {
         // main.cpp 1125 initializes this ID even for an unnamed printer.
@@ -1024,7 +1108,9 @@ fn checked_job_config(settings: &mut serde_json::Value, overrides: Option<&Slice
     }
     let file = crate::print::full_print_config_from_settings(settings);
     if overrides.is_none() && nozzle.is_none() {
-        check_config_values(&file, &file, false)?;
+        if let Some((unknown, plate_id)) = check {
+            check_config_values(&file, &file, false, unknown, plate_id)?;
+        }
         return Ok(file);
     }
     let empty = std::collections::BTreeMap::new();
@@ -1061,7 +1147,9 @@ fn checked_job_config(settings: &mut serde_json::Value, overrides: Option<&Slice
             settings["nozzle_diameter"] = rows.iter().map(|v| if v.is_nan() { "nil".into() } else { v.to_string() }).collect::<Vec<_>>().into();
         }
     }
-    check_config_values(&config, &file, nozzle.is_some())?;
+    if let Some((unknown, plate_id)) = check {
+        check_config_values(&config, &file, nozzle.is_some(), unknown, plate_id)?;
+    }
     (overrides.report_rejections)();
     Ok(config)
 }
@@ -1084,7 +1172,7 @@ pub fn slice_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_to_gcode_with_job_settings(input, settings_json, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, project_settings_as_saved: false, printer_not_in_engine: None })
 }
 
 pub fn slice_to_gcode_with_job_settings(
@@ -1120,27 +1208,27 @@ pub fn cli_error_sentence(code: i32) -> &'static str {
         -6 => "The input model file to the slicer can not be parsed.", // CLI_DATA_FILE_ERROR
         -8 => "Unsupported CLI instruction.", // CLI_UNSUPPORTED_OPERATION
         -13 => "Failed exporting 3mf files.", // CLI_EXPORT_3MF_ERROR
-        -14 => "Out of memory during slicing. Please upload a model with lower geometry resolution and try again.", // CLI_OUT_OF_MEMORY
+        -14 => "Out of memory during slicing. Give the model fewer triangles (--simplify), or slice fewer objects on the plate.", // CLI_OUT_OF_MEMORY
         -15 => "The selected printer is not supported.", // CLI_3MF_NOT_SUPPORT_MACHINE_CHANGE
         -16 => "The selected printer is not compatible with the 3mf.", // CLI_3MF_NEW_MACHINE_NOT_SUPPORTED
-        -17 => "The selected printer is not compatible with the process preset in the 3mf.", // CLI_PROCESS_NOT_COMPATIBLE
-        -18 => "Invalid parameter value(s) included in the 3mf file.", // CLI_INVALID_VALUES_IN_3MF
+        -17 => "The selected printer is not compatible with the process preset.", // CLI_PROCESS_NOT_COMPATIBLE
+        -18 => "Invalid setting value(s).", // CLI_INVALID_VALUES_IN_3MF
         -21 => "An error occurred when auto-arranging object(s).", // CLI_OBJECT_ARRANGE_FAILED
-        -24 => "Unsupported 3MF version. Please make sure the 3MF file was created with the official version of Bambu Studio, not a beta version.", // CLI_FILE_VERSION_NOT_SUPPORTED
-        -50 => "One of the plate is empty or has no object fully inside it. Please check that the 3mf contains no empty plate in Bambu Studio before uploading.", // CLI_NO_SUITABLE_OBJECTS
-        -51 => "There are some incorrect slicing parameters in the 3mf. Please verify the slicing of all plates in Bambu Studio before uploading.", // CLI_VALIDATE_ERROR
+        -24 => "Unsupported 3MF version: the file was saved by a newer or a beta app version. --allow-newer-file slices it anyway.", // CLI_FILE_VERSION_NOT_SUPPORTED
+        -50 => "The plate has nothing to slice: it is empty, or no object on it is both printable and fully inside the print volume.", // CLI_NO_SUITABLE_OBJECTS
+        -51 => "Invalid slicing settings:", // CLI_VALIDATE_ERROR
         -52 => "Some objects are located over the boundary of the heated bed.", // CLI_OBJECTS_PARTLY_INSIDE
-        -61 => "Filaments are not compatible with the plate type. Please verify the slicing of all plates in Bambu Studio before uploading.", // CLI_FILAMENT_NOT_MATCH_BED_TYPE
-        -62 => "The temperature difference of the filaments used is too large. Please verify the slicing of all plates in Bambu Studio before uploading.", // CLI_FILAMENTS_DIFFERENT_TEMP
-        -63 => "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading.", // CLI_OBJECT_COLLISION_IN_SEQ_PRINT
-        -64 => "Object conflicts were detected. Please verify the slicing of all plates in Bambu Studio before uploading.", // CLI_OBJECT_COLLISION_IN_LAYER_PRINT
-        -100 => "Failed slicing the model. Please verify the slicing of all plates on Bambu Studio before uploading.", // CLI_SLICING_ERROR
-        -101 => " G-code conflicts detected after slicing. Please make sure the 3mf file can be successfully sliced in the latest Bambu Studio. If the file slices normally in Bambu Studio, try moving the wipe tower further from other models, as we use more conservative parameters for it during upload.", // CLI_GCODE_PATH_CONFLICTS
-        -102 => "Found G-code in unprintable area of multi-extruder printers after slicing. Please make sure the 3mf file can be successfully sliced in the latest Bambu Studio.", // CLI_GCODE_PATH_IN_UNPRINTABLE_AREA
-        -103 => "Found some filament unprintable at first layer on current Plate. Please make sure the 3mf file can be successfully sliced with the same Plate type in the latest Bambu Studio.", // CLI_FILAMENT_UNPRINTABLE_ON_FIRST_LAYER
-        -104 => "Found G-code outside of the printable area. The issue may be caused by support, wipe tower, brim, or skirt. If the file slices normally in Bambu Studio, try moving the wipe tower further inside the build plate, as we use more conservative parameters for it during upload.", // CLI_GCODE_PATH_OUTSIDE
-        -105 => "Found G-code in the wrapping detect area. Please make sure the 3mf file can be successfully sliced in the latest Bambu Studio.", // CLI_GCODE_IN_WRAPPING_DETECT_AREA
-        -4 => "File list order to the slicer is invalid. Please make sure the 3mf in the first place.", // CLI_FILELIST_INVALID_ORDER
+        -61 => "Filaments are not compatible with the plate type (curr_bed_type).", // CLI_FILAMENT_NOT_MATCH_BED_TYPE
+        -62 => "The temperature difference of the filaments used is too large to print them on one plate.", // CLI_FILAMENTS_DIFFERENT_TEMP
+        -63 => "Object conflicts were detected when using print-by-object mode (print_sequence = by object).", // CLI_OBJECT_COLLISION_IN_SEQ_PRINT
+        -64 => "Object conflicts were detected.", // CLI_OBJECT_COLLISION_IN_LAYER_PRINT
+        -100 => "Failed slicing the model.", // CLI_SLICING_ERROR
+        -101 => "G-code conflicts detected after slicing.", // CLI_GCODE_PATH_CONFLICTS
+        -102 => "Found G-code in unprintable area of multi-extruder printers after slicing.", // CLI_GCODE_PATH_IN_UNPRINTABLE_AREA
+        -103 => "Found some filament unprintable at first layer on the plate type (curr_bed_type).", // CLI_FILAMENT_UNPRINTABLE_ON_FIRST_LAYER
+        -104 => "Found G-code outside of the printable area. The issue may be caused by support, wipe tower, brim, or skirt.", // CLI_GCODE_PATH_OUTSIDE
+        -105 => "Found G-code in the wrapping detect area.", // CLI_GCODE_IN_WRAPPING_DETECT_AREA
+        -4 => "File list order to the slicer is invalid: give the 3MF first.", // CLI_FILELIST_INVALID_ORDER
         -7 => "Unsupported printer technology (not FDM).", // CLI_INVALID_PRINTER_TECH
         -9 => "Failed copying objects.", // CLI_COPY_OBJECTS_ERROR
         -10 => "Failed scaling an object to fit the plate.", // CLI_SCALE_TO_FIT_ERROR
@@ -1149,17 +1237,17 @@ pub fn cli_error_sentence(code: i32) -> &'static str {
         -19 => "post_process is not supported under CLI.", // CLI_POSTPROCESS_NOT_SUPPORTED
         -20 => "The selected printer's bed size is smaller than the bed size used in the print profile.", // CLI_PRINTABLE_SIZE_REDUCED
         -22 => "An error occurred when auto-orienting object(s).", // CLI_OBJECT_ORIENT_FAILED
-        -23 => "You cannot change the Printable Area, Printable Height, and Exclude Area in Printer Settings.", // CLI_MODIFIED_PARAMS_TO_PRINTER
-        -25 => "Unsupported features were found in this 3MF file. These features are still in an experimental stage. Please wait until MakerWorld supports them before uploading.", // CLI_3MF_FEATURE_NOT_SUPPORTED
+        -23 => "The printer settings printable_area, printable_height and bed_exclude_area were changed from the printer preset, which they must not be.", // CLI_MODIFIED_PARAMS_TO_PRINTER
+        -25 => "Unsupported features were found in this 3MF file: features this engine does not slice yet.", // CLI_3MF_FEATURE_NOT_SUPPORTED
         -53 => "Failed creating directory when exporting cache data.", // CLI_EXPORT_CACHE_DIRECTORY_CREATE_FAILED
         -54 => "Failed exporting cache data.", // CLI_EXPORT_CACHE_WRITE_FAILED
         -55 => "Cache data not found.", // CLI_IMPORT_CACHE_NOT_FOUND
         -56 => "Cache data can not be parsed.", // CLI_IMPORT_CACHE_DATA_CAN_NOT_USE
         -57 => "Failed importing cache data.", // CLI_IMPORT_CACHE_LOAD_FAILED
-        -58 => "Slicing time of a certain plate exceeds the limit. Please simplify the model or use a larger slicing layer height.", // CLI_SLICING_TIME_EXCEEDS_LIMIT
-        -59 => "Triangle count of single plate exceeds the limit. Please simplify the model and try to upload again.", // CLI_TRIANGLE_COUNT_EXCEEDS_LIMIT
+        -58 => "Slicing time of a certain plate exceeds the limit (--mstpp). Raise the limit, simplify the model (--simplify) or use a larger layer_height.", // CLI_SLICING_TIME_EXCEEDS_LIMIT
+        -59 => "Triangle count of single plate exceeds the limit (--mtcpp).", // CLI_TRIANGLE_COUNT_EXCEEDS_LIMIT
         -60 => "No printable objects to slice after skipping.", // CLI_NO_SUITABLE_OBJECTS_AFTER_SKIP
-        -65 => "Some slicing parameters cannot work with Spiral Vase mode. Please solve the issue in Bambu Studio before uploading.", // CLI_SPIRAL_MODE_INVALID_PARAMS
+        -65 => "Some slicing parameters cannot work with Spiral Vase mode (spiral_mode).", // CLI_SPIRAL_MODE_INVALID_PARAMS
         -66 => "Some filaments cannot be mapped to correct extruders for multi-extruder Printer.", // CLI_FILAMENT_CAN_NOT_MAP
         -67 => "Not support printing 2 or more TPU filaments.", // CLI_ONLY_ONE_TPU_SUPPORTED
         -68 => "Some filaments cannot be printed on the extruder mapped to.", // CLI_FILAMENTS_NOT_SUPPORTED_BY_EXTRUDER
@@ -1480,13 +1568,23 @@ mod nlohmann_to_chars {
         out
     }
 
-    /// serde_json's pretty formatter (four spaces, nlohmann's `dump(4)` layout) with nlohmann's numbers: a double
-    /// through `to_chars`, a non-finite one as `null` (nlohmann's serializer, dump_float).
-    pub struct NlohmannFormatter<'a> {
-        pub inner: serde_json::ser::PrettyFormatter<'a>,
+    /// nlohmann's `dump()`: the value on one line, the keys in order.
+    pub fn dump(value: &serde_json::Value) -> String {
+        let mut text = Vec::new();
+        let mut ser = serde_json::Serializer::with_formatter(&mut text, NlohmannFormatter { inner: serde_json::ser::CompactFormatter });
+        match serde::Serialize::serialize(value, &mut ser) {
+            Ok(()) => String::from_utf8_lossy(&text).into_owned(),
+            Err(_) => value.to_string(),
+        }
     }
 
-    impl<'a> serde_json::ser::Formatter for NlohmannFormatter<'a> {
+    /// A formatter of serde_json (with the pretty one of four spaces, nlohmann's `dump(4)` layout) with nlohmann's numbers: a
+    /// double through `to_chars`, a non-finite one as `null` (nlohmann's serializer, dump_float).
+    pub struct NlohmannFormatter<F> {
+        pub inner: F,
+    }
+
+    impl<F: serde_json::ser::Formatter> serde_json::ser::Formatter for NlohmannFormatter<F> {
         fn write_f64<W: ?Sized + std::io::Write>(&mut self, writer: &mut W, value: f64) -> std::io::Result<()> {
             if value.is_finite() {
                 writer.write_all(to_chars(value).as_bytes())
@@ -1562,6 +1660,9 @@ pub struct SliceModePlate {
     pub triangle_count: usize,
     pub total_predication: f32,
     pub main_predication: f32,
+    pub prepare_predication: f32,
+    pub warning_message: String,
+    pub warnings: Vec<serde_json::Value>,
     pub filament_change_times: i32,
     pub feature_type_times: Vec<(String, f32)>,
     pub objects: Vec<serde_json::Value>,
@@ -1570,6 +1671,17 @@ pub struct SliceModePlate {
     pub layer_height: f32,
     pub wall_loops: i32,
     pub sparse_infill_density: f32,
+    /// `filament_maps`, `filament_nozzle_map` and `filament_map_mode` of a printer with several nozzles
+    /// (src/cli_plate_report.cpp:152-183); empty where the printer has one.
+    pub filament_maps: Vec<i32>,
+    pub filament_nozzle_map: Vec<i32>,
+    pub filament_map_mode: String,
+    /// Settings the file states that the engine does not define (src/cli_load_project_archive.cpp:144).
+    pub unknown_settings: Vec<String>,
+    /// Settings of the project file that the presets replaced (src/cli_load_project_archive.cpp:362).
+    pub settings_replaced_by_presets: Vec<String>,
+    /// The slice used a TPU285 nozzle (src/cli_plate_print.cpp:1271-1278, the front end for 7aff212).
+    pub uses_tpu285: bool,
 }
 
 /// R1034: main.cpp 3301-3497 `write_result_json` for the slice mode of model files: `<outputdir>/result.json`,
@@ -1587,20 +1699,61 @@ pub fn write_result_json(
     prepare_time_ms: i64,
     export_time_ms: i64,
 ) -> bool {
+    write_result_json_of_run(outputdir, code, plate_id, error_string, &FailedPlate::default(), plates, prepare_time_ms, export_time_ms)
+}
+
+/// What result.json says of the plate that failed, beyond the sentence.
+#[derive(Debug, Default, Clone)]
+pub struct FailedPlate {
+    /// The engine's own reason (src/cli_failure_reason.cpp).
+    pub error_reason: String,
+    pub unknown_settings: Vec<String>,
+    pub settings_replaced_by_presets: Vec<String>,
+    /// `layer_height`, `wall_loops` and `sparse_infill_density` of a plate that was sliced before a check refused it.
+    pub summary: Option<(f32, i32, f32)>,
+}
+
+impl FailedPlate {
+    /// The figures of the plate were taken (src/cli_plate_print.cpp 1270-1306) before the checks after the slice refused it.
+    fn sliced(&mut self, plate: &SliceModePlate) {
+        self.summary = Some((plate.layer_height, plate.wall_loops, plate.sparse_infill_density));
+    }
+}
+
+/// [`write_result_json`] of a run that may have failed at a plate.
+#[allow(clippy::too_many_arguments)]
+pub fn write_result_json_of_run(
+    outputdir: &Path, code: i32, plate_id: i32, error_string: &str, failed: &FailedPlate, plates: &[SliceModePlate], prepare_time_ms: i64,
+    export_time_ms: i64,
+) -> bool {
     use serde_json::{json, Map, Value};
     let mut j = Map::new();
     j.insert("plate_index".into(), plate_id.into());
     j.insert("return_code".into(), code.into());
     j.insert("error_string".into(), error_string.into());
+    if !failed.error_reason.is_empty() {
+        j.insert("error_reason".into(), failed.error_reason.clone().into());
+    }
     j.insert("prepare_time".into(), prepare_time_ms.into());
     j.insert("export_time".into(), export_time_ms.into());
-    j.insert("engine".into(), "bambustudio".into());
-    let summary = plates.first();
-    j.insert("layer_height".into(), json!(summary.map_or(0.0f32, |p| p.layer_height) as f64));
-    j.insert("wall_loops".into(), json!(summary.map_or(0, |p| p.wall_loops)));
-    j.insert("sparse_infill_density".into(), json!(summary.map_or(0.0f32, |p| p.sparse_infill_density) as f64));
-    j.insert("unknown_settings".into(), json!([]));
-    j.insert("settings_replaced_by_presets".into(), json!([]));
+    j.insert("engine".into(), crate::engine::engine().front_end_names().engine.into());
+    // The first plate's (src/cli_result_json.cpp:308-311).
+    let summary = plates.first().map(|p| (p.layer_height, p.wall_loops, p.sparse_infill_density)).or(failed.summary);
+    let (layer_height, wall_loops, sparse_infill_density) = summary.unwrap_or_default();
+    j.insert("layer_height".into(), json!(layer_height as f64));
+    j.insert("wall_loops".into(), json!(wall_loops));
+    j.insert("sparse_infill_density".into(), json!(sparse_infill_density as f64));
+    // src/cli_result_json.cpp:322-335: what any plate names, each once, in order.
+    let of_plates = |keys: fn(&SliceModePlate) -> &Vec<String>, of_failed: &Vec<String>| -> Vec<String> {
+        plates.iter().flat_map(keys).chain(of_failed).cloned().collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    };
+    j.insert("unknown_settings".into(), json!(of_plates(|p| &p.unknown_settings, &failed.unknown_settings)));
+    j.insert("settings_replaced_by_presets".into(), json!(of_plates(|p| &p.settings_replaced_by_presets, &failed.settings_replaced_by_presets)));
+    // src/cli_result_json.cpp:400-409 (the front end for 7aff212; BambuStudio.cpp 8491-8496). The two other notes belong
+    // to --downward-check, which this program does not take.
+    if plates.iter().any(|p| p.uses_tpu285) && crate::faithful_gate("PIN_7AFF212_CLI") {
+        j.insert("upward_compatibility_taint".into(), json!(["TPU285Filament"]));
+    }
     let mut sliced = Vec::new();
     for p in plates {
         let mut plate = Map::new();
@@ -1608,9 +1761,10 @@ pub fn write_result_json(
         plate.insert("sliced_time".into(), p.sliced_time_ms.into());
         plate.insert("sliced_time_with_cache".into(), 0.into());
         plate.insert("triangle_count".into(), p.triangle_count.into());
-        plate.insert("warning_message".into(), "".into());
+        plate.insert("warning_message".into(), p.warning_message.clone().into());
         plate.insert("total_predication".into(), json!(p.total_predication as f64));
         plate.insert("main_predication".into(), json!(p.main_predication as f64));
+        plate.insert("prepare_predication".into(), json!(p.prepare_predication as f64));
         plate.insert("filament_change_times".into(), p.filament_change_times.into());
         if !p.feature_type_times.is_empty() {
             let mut times = Map::new();
@@ -1625,10 +1779,22 @@ pub fn write_result_json(
         if !p.filaments.is_empty() {
             plate.insert("filaments".into(), Value::Array(p.filaments.clone()));
         }
-        plate.insert("warnings".into(), json!([]));
+        // src/cli_result_json.cpp:402-404: the nozzle of each filament, on a printer with several.
+        if !p.filament_maps.is_empty() {
+            plate.insert("filament_maps".into(), json!(p.filament_maps));
+        }
+        if !p.filament_nozzle_map.is_empty() {
+            plate.insert("filament_nozzle_map".into(), json!(p.filament_nozzle_map));
+        }
+        if !p.filament_map_mode.is_empty() {
+            plate.insert("filament_map_mode".into(), p.filament_map_mode.clone().into());
+        }
+        // The settings check comes before the slice.
+        let warnings = engine_events::noted_warning_of_plate(p.plate_id).into_iter().chain(p.warnings.iter().cloned());
+        plate.insert("warnings".into(), Value::Array(warnings.collect()));
         plate.insert("gcode_file".into(), p.gcode_path.clone().into());
-        plate.insert("unknown_settings".into(), json!([]));
-        plate.insert("settings_replaced_by_presets".into(), json!([]));
+        plate.insert("unknown_settings".into(), json!(p.unknown_settings));
+        plate.insert("settings_replaced_by_presets".into(), json!(p.settings_replaced_by_presets));
         sliced.push(Value::Object(plate));
     }
     j.insert("sliced_plates".into(), Value::Array(sliced));
@@ -1652,77 +1818,33 @@ pub fn write_result_json(
     m.insert("message".into(), format!("Could not write {shown}").into());
     m.insert("path".into(), shown.into());
     m.insert("tag".into(), "ResultNotWritten".into());
-    use std::io::Write;
-    let mut out = std::io::stdout();
-    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", Value::Object(m)).as_bytes());
-    let _ = out.flush();
+    engine_events::write_record(&format!("\n[[SLICER_EVENT]] {}\n", Value::Object(m)));
     false
 }
 
-/// R1034: the slice mode of model files (main.cpp 13040-13420 with one plate): `<outputdir>/plate_1.gcode` (an
-/// earlier one removed first, 13318-13326), then result.json with the plate's figures
-/// (`record_plate_statistics`, 5097-5190) and the run's times (13398-13408: `prepare_time` is the run less the
-/// slicing and the export, `export_time` 0 without a 3MF export). `slice_plate` is the `--slice` value (0 or 1)
-/// result.json reports. Returns the result.json writer's verdict (false: CLI_ENVIRONMENT_ERROR, 13414-13415).
-#[allow(clippy::too_many_arguments)]
-pub fn slice_mode_files_for_cli(
-    inputs: &[std::path::PathBuf], settings_json: &Path, outputdir: &Path, slice_plate: i32, legacy_gcode: LegacyGcode<'_>,
-    job: CliJobSettings<'_>, verbose: bool,
-) -> Result<bool> {
-    let run_started = std::time::Instant::now();
-    // main.cpp 13195-13198: before the plates (a default PlateOutcome: plate 0).
-    cli_emit_progress(0, None, 0, "Prepare slicing");
-    let gcode_path = outputdir.join("plate_1.gcode");
-    let _ = fs::remove_file(&gcode_path);
-    let slice_started = std::time::Instant::now();
-    let (print, _, objects) = slice_stl_print_files(inputs, true, settings_json, legacy_gcode, job, verbose)?;
-    // R1047 CLI_GCODE_PATH_CONFLICT_REFUSAL (faithful): main.cpp 12177-12187, a toolpath conflict stops the plate
-    // before any G-code is written (the engine's result: print.rs GCODE_PATH_CONFLICT_CHECK).
-    if crate::faithful_gate("CLI_GCODE_PATH_CONFLICT_REFUSAL") {
-        let conflict = print.get_conflict_string();
-        if !conflict.is_empty() {
-            return Err(anyhow::Error::new(GcodePathConflictRefusal { conflict }));
-        }
+/// src/cli_plate_report.cpp:73-151, 205-210 `record_plate_statistics`: the plate's figures of the export's
+/// processor result, and the run's summary from the settings.
+fn record_plate_statistics(print: &Print, plate: &mut SliceModePlate) {
+    // The run keeps every warning of the print and names the last one (cli_plate_print.cpp:565-601).
+    plate.warnings = print.support_needs.iter().map(plate_report::support_need_warning).collect();
+    if plate_report::says_step_warnings() {
+        plate.warnings.extend(print.step_warnings.all().iter().filter(|warning| plate_report::is_kept(warning)).map(plate_report::step_warning));
     }
-    print.export_gcode(&gcode_path).with_context(|| format!("Failed to export G-code to {:?}", gcode_path))?;
-    cli_emit_filament_map_limited(&print);
-    // R1047 CLI_POST_SLICE_CHECKS (faithful): main.cpp 12232, the checks after the export end the plate (the G-code
-    // stays written; the plate is not reported as sliced).
-    if crate::faithful_gate("CLI_POST_SLICE_CHECKS") {
-        if let Some(refusal) = post_slice_checks(&print, &objects) {
-            return Err(anyhow::Error::new(refusal));
-        }
-    }
-    // main.cpp 12238-12239: the plate is done.
-    cli_emit_progress(1, None, 100, "Slicing finished");
-    let sliced_time_ms = slice_started.elapsed().as_millis() as i64;
-    let mut plate = SliceModePlate {
-        plate_id: 1,
-        sliced_time_ms,
-        gcode_path: gcode_path.to_string_lossy().into_owned(),
-        ..Default::default()
-    };
+    plate.warning_message = plate.warnings.last().and_then(|warning| warning["message"].as_str()).unwrap_or_default().to_owned();
+    // src/cli_plate_print.cpp:1271-1278 `sliced_plates_use_tpu285` (BambuStudio.cpp 1568-1584 at 7aff212): the nozzles the
+    // slice used, as the filament's own figures hide TPU285 as Hybrid.
+    plate.uses_tpu285 = print.get_layered_nozzle_group_result().is_some_and(|group| {
+        group.get_used_nozzles_in_extruder_layer(-1, -1).iter().any(|nozzle| nozzle.volume_type == crate::extruder::NozzleVolumeType::NvtTPU285)
+    });
     // main.cpp 5098-5130: the processor's normal-mode figures.
     if let Some((stat, densities)) = print.export_statistics() {
-        use crate::extrusion_entity::ExtrusionRole;
-        use crate::gcode::g_code_processor::{EMoveType, ETimeMode};
-        let mode = &stat.modes[ETimeMode::Normal as usize];
+        let mode = &stat.modes[crate::gcode::g_code_processor::ETimeMode::Normal as usize];
         plate.total_predication = mode.time;
-        plate.main_predication = mode.time - mode.prepare_time;
-        plate.filament_change_times = stat.total_flush_filament_changes as i32;
-        for (role, time) in &mode.roles_times {
-            if matches!(role, ExtrusionRole::WipeTower | ExtrusionRole::Flush) {
-                plate.main_predication -= *time;
-            }
-            if *time > 0.0 {
-                plate.feature_type_times.push((crate::extrusion_entity::role_to_string(*role).to_owned(), *time));
-            }
-        }
-        if let Some((_, time)) = mode.moves_times.iter().find(|(m, _)| *m == EMoveType::Travel) {
-            if *time > 0.0 {
-                plate.feature_type_times.push(("Travel".to_owned(), *time));
-            }
-        }
+        plate.prepare_predication = mode.prepare_time;
+        let times = crate::engine::engine().plate_times(&stat);
+        plate.main_predication = times.main_predication;
+        plate.filament_change_times = times.filament_change_times;
+        plate.feature_type_times = times.feature_type_times;
         // main.cpp 5131-5141: grams per filament, `filament_ids` naming each.
         let filament_ids: Vec<String> = print
             .raw_settings
@@ -1742,10 +1864,8 @@ pub fn slice_mode_files_for_cli(
                 "main_used_g": 0.001 * main_volume * density,
             }));
         }
+        plate_report::warn_purge_waste(plate);
     }
-    // main.cpp 5174-5186: every object on the plate.
-    plate.triangle_count = objects.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
-    plate.objects = objects;
     // main.cpp 5187-5191: the summary from the project's settings.
     if let Some(settings) = print.raw_settings.as_ref() {
         use crate::config::ConfigOptionResolver;
@@ -1760,12 +1880,75 @@ pub fn slice_mode_files_for_cli(
             plate.sparse_infill_density = v as f32;
         }
     }
+}
+
+/// R1034: the slice mode of model files (main.cpp 13040-13420 with one plate): `<outputdir>/plate_1.gcode` (an
+/// earlier one removed first, 13318-13326), then result.json with the plate's figures
+/// (`record_plate_statistics`, 5097-5190) and the run's times (13398-13408: `prepare_time` is the run less the
+/// slicing and the export, `export_time` 0 without a 3MF export). `slice_plate` is the `--slice` value (0 or 1)
+/// result.json reports. Returns the result.json writer's verdict (false: CLI_ENVIRONMENT_ERROR, 13414-13415).
+#[allow(clippy::too_many_arguments)]
+pub fn slice_mode_files_for_cli(
+    inputs: &[std::path::PathBuf], settings_json: &Path, outputdir: &Path, slice_plate: i32, legacy_gcode: LegacyGcode<'_>,
+    job: CliJobSettings<'_>, verbose: bool, failed: &mut FailedPlate,
+) -> Result<bool> {
+    let run_started = std::time::Instant::now();
+    // main.cpp 13195-13198: before the plates (a default PlateOutcome: plate 0).
+    cli_emit_progress(ProgressPlate::NONE, None, 0, "Prepare slicing");
+    let gcode_path = outputdir.join("plate_1.gcode");
+    let _ = fs::remove_file(&gcode_path);
+    let slice_started = std::time::Instant::now();
+    let (mut print, _, objects, mut applied) = slice_stl_print_files(inputs, true, settings_json, legacy_gcode, job, verbose)?;
+    // R1047 CLI_GCODE_PATH_CONFLICT_REFUSAL (faithful): main.cpp 12177-12187, a toolpath conflict stops the plate
+    // before any G-code is written (the engine's result: print.rs GCODE_PATH_CONFLICT_CHECK).
+    if crate::faithful_gate("CLI_GCODE_PATH_CONFLICT_REFUSAL") {
+        let conflict = print.get_conflict_string();
+        if !conflict.is_empty() {
+            return Err(anyhow::Error::new(GcodePathConflictRefusal::new(&conflict, true)));
+        }
+    }
+    match applied.as_mut() {
+        // MODEL_FILES_GCODE_CLASS: the class `GCode` writes the plate.
+        Some(applied) => print.export_applied(applied, &gcode_path),
+        None => print.export_gcode(&gcode_path),
+    }
+    .with_context(|| format!("Failed to export G-code to {:?}", gcode_path))?;
+    crate::g_code::correct_filament_volume_line(&gcode_path)?;
+    cli_emit_filament_map_limited(&print);
+    let mut plate = SliceModePlate::default();
+    record_plate_statistics(&print, &mut plate);
+    // R1047 CLI_POST_SLICE_CHECKS (faithful): main.cpp 12232, the checks after the export end the plate (the G-code
+    // stays written; the plate is not reported as sliced).
+    if crate::faithful_gate("CLI_POST_SLICE_CHECKS") {
+        if let Some(refusal) = post_slice_checks(&print, &objects) {
+            failed.sliced(&plate);
+            return Err(anyhow::Error::new(refusal));
+        }
+    }
+    // main.cpp 12238-12239: the plate is done.
+    cli_emit_progress(ProgressPlate::ONE, None, 100, "Slicing finished");
+    let sliced_time_ms = slice_started.elapsed().as_millis() as i64;
+    plate.plate_id = 1;
+    plate.sliced_time_ms = sliced_time_ms;
+    plate.gcode_path = gcode_path.to_string_lossy().into_owned();
+    // src/cli_plate_report.cpp:152-183: a plate of model files names the nozzle of each filament as a project's does.
+    // Gate CLI_MODEL_FILES_NOZZLE_MAPS (`=0`: without it, as before).
+    if crate::engine::engine().front_end_maps_filaments_to_nozzles() && crate::faithful_gate("CLI_MODEL_FILES_NOZZLE_MAPS") {
+        if let Some(config) = print.full_print_config_from_raw_settings() {
+            use crate::gcode::wipe_tower::cfg_ints;
+            let (maps, nozzle_maps) = (cfg_ints(config, "filament_map"), cfg_ints(config, "filament_nozzle_map"));
+            project::record_plate_nozzle_maps(config, maps, nozzle_maps, &mut plate);
+        }
+    }
+    // main.cpp 5174-5186: every object on the plate.
+    plate.triangle_count = objects.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
+    plate.objects = objects;
     let total_ms = run_started.elapsed().as_millis() as i64;
     let prepare_ms = (total_ms - plate.sliced_time_ms).max(0);
     let written = write_result_json(outputdir, 0, slice_plate, cli_error_sentence(0), &[plate], prepare_ms, 0);
     // main.cpp 13416-13420: 100 only once everything is written.
     if written {
-        cli_emit_progress(1, Some(100), 100, "All done, Success");
+        cli_emit_progress(ProgressPlate::ONE, Some(100), 100, "All done, Success");
     }
     Ok(written)
 }
@@ -1774,7 +1957,7 @@ pub fn slice_mode_files_for_cli(
 /// a.stl b.stl ...` (main.cpp 11181: model files are arranged only with `--slice`): the files loaded as the
 /// command line loads them, arranged (`cli_arrange_model_files`, main.cpp 4471-4783), one live PrintObject per
 /// file at its placement, and one G-code for them all. FIDELITY-NOTE: the export's single-object sites
-/// (COMMON_DIFF, R1032 worker B) are not generalised yet; the arranged prime-tower position is not handed to
+/// (COMMON_DIFF, R1032) are not generalised yet; the arranged prime-tower position is not handed to
 /// the slice; no `arranged` event is printed.
 pub fn slice_stl_files_to_gcode_for_cli(
     inputs: &[std::path::PathBuf], settings_json: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
@@ -1786,7 +1969,7 @@ pub fn slice_stl_files_to_gcode_for_cli(
 fn slice_files_to_gcode_for_cli(
     inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
 ) -> Result<()> {
-    let (print, __proc_s, _) = slice_stl_print_files(inputs, arrange, settings_json, legacy_gcode, job, verbose)?;
+    let (mut print, __proc_s, _, mut applied) = slice_stl_print_files(inputs, arrange, settings_json, legacy_gcode, job, verbose)?;
     let __timing = crate::probe_enabled("SLICE_PHASE_TIMING");
 
     // Export G-code using Print::export_gcode().
@@ -1796,9 +1979,13 @@ fn slice_files_to_gcode_for_cli(
             .with_context(|| format!("Failed to create output directory {:?}", parent))?;
     }
     let __t_exp = std::time::Instant::now();
-    print
-        .export_gcode(output)
-        .with_context(|| format!("Failed to export G-code to {:?}", output))?;
+    match applied.as_mut() {
+        // MODEL_FILES_GCODE_CLASS: the class `GCode` writes the plate.
+        Some(applied) => print.export_applied(applied, output),
+        None => print.export_gcode(output),
+    }
+    .with_context(|| format!("Failed to export G-code to {:?}", output))?;
+    crate::g_code::correct_filament_volume_line(output)?;
     cli_emit_filament_map_limited(&print);
     if __timing {
         let __exp_s = __t_exp.elapsed().as_secs_f64();
@@ -1826,7 +2013,7 @@ pub fn slice_stl_to_print(input: &Path, settings_json: &Path) -> Result<Print> {
 }
 
 fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool) -> Result<(Print, f64)> {
-    slice_stl_print_files(&[input.to_path_buf()], false, settings_json, legacy_gcode, job, verbose).map(|(print, s, _)| (print, s))
+    slice_stl_print_files(&[input.to_path_buf()], false, settings_json, legacy_gcode, job, verbose).map(|(print, s, _, _)| (print, s))
 }
 
 /// R1035: the model files loaded into the run's Model as cli_model_load.cpp loads them (110-280; gate
@@ -1838,11 +2025,30 @@ fn slice_stl_print(input: &Path, settings_json: &Path, legacy_gcode: LegacyGcode
 /// (`Model::add_object(const ModelObject&)`, Model.cpp 623: `ModelObject::new_clone`, new ids), then the
 /// `model_loaded` event; `cli_model_files_place_on_bed` gives the instances. `=0`: the earlier direct load.
 fn cli_model_files_model(inputs: &[std::path::PathBuf]) -> Result<crate::model::Model> {
+    cli_model_files_model_announced(inputs, true)
+}
+
+/// [`cli_model_files_model`], with or without the `model_loaded` events. slicer_cli loads a run's model files once
+/// (src/cli_load_slice_inputs.cpp 99-114, cli_model_load.cpp 269-271), so each file is announced once; a second
+/// Model built from the same files, as [`put_tower_of_model_files_inside_plate`] builds one, says nothing.
+fn cli_model_files_model_announced(inputs: &[std::path::PathBuf], announce: bool) -> Result<crate::model::Model> {
+    // cli_load_slice_inputs.cpp 99-114: what is said of a file that cannot be loaded.
+    let refuse = |code: i32, message: String| {
+        anyhow::Error::new(ModelLoadRefusal {
+            path: inputs[0].to_string_lossy().into_owned(),
+            detail: (inputs.len() > 1).then_some(message),
+            code: if inputs.len() > 1 { code } else { crate::utils::CLI_DATA_FILE_ERROR },
+        })
+    };
     let pin_sequence = crate::faithful_gate("CLI_MODEL_LOAD_PIN");
     let mut model = crate::model::Model::new();
     for path in inputs {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let before = model.objects.len();
+        // cli_model_load.cpp 169-175
+        if !path.exists() {
+            return Err(refuse(crate::utils::CLI_FILE_NOTFOUND, format!("No such file: {}", path.display())));
+        }
         if pin_sequence {
             // cli_model_load.cpp 147-171
             #[allow(unused_assignments)]
@@ -1868,7 +2074,7 @@ fn cli_model_files_model(inputs: &[std::path::PathBuf]) -> Result<crate::model::
                 -1,
                 None,
             )
-            .map_err(|e| anyhow::anyhow!("{}: {:?}", name, e))?;
+            .map_err(|e| refuse(crate::utils::CLI_DATA_FILE_ERROR, format!("{name}: {e}")))?;
             loaded = crate::model::Model::move_construct(read);
             // cli_model_load.cpp 258-266 (no --load-filament-ids, no --clone-objects)
             for object in loaded.objects.iter_mut() {
@@ -1884,17 +2090,34 @@ fn cli_model_files_model(inputs: &[std::path::PathBuf]) -> Result<crate::model::
                 anyhow::bail!("Failed to load STL: {:?}", path);
             }
         }
-        // R1034: cli_model_load.cpp 269-271, the `model_loaded` event of each model file (the path as given).
         let loaded = model.objects.len() - before;
         let file = path.to_string_lossy().into_owned();
-        let event = serde_json::json!({"event": "model_loaded", "message": format!("Loaded {loaded} object(s) from {name}"),
-            "objects": loaded, "path": file, "tag": "ModelFileLoaded"});
-        use std::io::Write;
-        let mut out = std::io::stdout();
-        let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
-        let _ = out.flush();
+        if crate::faithful_gate("CLI_JSON_CONFIG_PIN") {
+            for object in &model.objects[before..] {
+                settings_file::note_mesh_state(object, &file, &name);
+            }
+        }
+        // R1034: cli_model_load.cpp 269-271, the `model_loaded` event of each model file (the path as given).
+        if announce {
+            let event = serde_json::json!({"event": "model_loaded", "message": format!("Loaded {loaded} object(s) from {name}"),
+                "objects": loaded, "path": file, "tag": "ModelFileLoaded"});
+            engine_events::write_record(&format!("\n[[SLICER_EVENT]] {event}\n"));
+        }
     }
     cli_model_files_place_on_bed(&mut model);
+    Ok(model)
+}
+
+/// The run's model files: as they were loaded before the settings file (CLI_JSON_CONFIG_PIN), or loaded now, with the
+/// records of the settings file after them.
+fn cli_model_files_loaded(inputs: &[std::path::PathBuf], settings_json: &Path, loaded: Option<crate::model::Model>) -> Result<crate::model::Model> {
+    if let Some(model) = loaded {
+        return Ok(model);
+    }
+    let model = cli_model_files_model(inputs)?;
+    // R1034: main.cpp 9594-9596 loads the --config file after the models (load_json_config, 714-905), which reports its
+    // unknown keys.
+    cli_emit_config_unknown_keys(settings_json);
     Ok(model)
 }
 
@@ -1917,11 +2140,9 @@ fn cli_model_files_place_on_bed(model: &mut crate::model::Model) {
 /// does on load (11028-11036: `--arrange` automatic, `desktop_place_on_bed`). Returns each file's instance offset
 /// and label id, as [`cli_model_files_arranged_offsets`] does for the slice mode.
 fn cli_model_files_desktop_offsets(
-    inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path,
+    inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path, loaded: Option<crate::model::Model>,
 ) -> Result<(Vec<(f64, f64)>, Vec<usize>)> {
-    let mut model = cli_model_files_model(inputs)?;
-    // main.cpp 9594-9596: the --config file is loaded after the models and reports its unknown keys.
-    cli_emit_config_unknown_keys(settings_json);
+    let mut model = cli_model_files_loaded(inputs, settings_json, loaded)?;
     cli_model_files_desktop_cells(&mut model, settings);
     let offsets = model
         .objects
@@ -2061,9 +2282,13 @@ fn cli_emit_config_unknown_keys(settings_json: &Path) {
             let _ = scratch.set_deserialize(key, &value_str, &mut ctx, false);
         }
     }
-    let source = format!("profile:bundle:{}", settings_json.to_string_lossy());
+    emit_config_substitutions(&ctx, &format!("profile:bundle:{}", settings_json.to_string_lossy()));
+}
+
+/// src/cli_engine_events.cpp:132-170 `emit_config_substitutions`: one `config_substituted` event per
+/// substitution (R1035), then the keys the engine does not know in one `config_unknown_keys` event.
+fn emit_config_substitutions(ctx: &crate::config::ConfigSubstitutionContext, source: &str) {
     use std::io::Write;
-    // R1035: main.cpp 216-228, one `config_substituted` event per substitution, before the unknown keys.
     for sub in &ctx.substitutions {
         let opt_key = sub.opt_def.map(|d| d.opt_key.clone()).unwrap_or_default();
         let shown = sub.opt_def.map(|d| d.opt_key.clone()).unwrap_or_else(|| "<unknown>".to_owned());
@@ -2072,9 +2297,7 @@ fn cli_emit_config_unknown_keys(settings_json: &Path) {
             "message": format!("Setting '{shown}' had an unusable value '{}'; the engine substituted a default", sub.old_value),
             "new_value": new_value, "old_value": sub.old_value, "opt_key": opt_key, "source": source,
             "tag": "ForwardCompatibilitySubstitution"});
-        let mut out = std::io::stdout();
-        let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
-        let _ = out.flush();
+        engine_events::write_record(&format!("\n[[SLICER_EVENT]] {event}\n"));
     }
     if ctx.unrecogized_keys.is_empty() {
         return;
@@ -2083,22 +2306,38 @@ fn cli_emit_config_unknown_keys(settings_json: &Path) {
     let event = serde_json::json!({"count": count, "event": "config_unknown_keys", "keys": ctx.unrecogized_keys,
         "message": format!("The engine did not recognize {count} configuration key(s) from {source}; they were ignored"),
         "source": source, "tag": "UnrecognizedConfigKeys"});
-    let mut out = std::io::stdout();
-    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
-    let _ = out.flush();
+    engine_events::write_record(&format!("\n[[SLICER_EVENT]] {event}\n"));
 }
 
-/// R1034: main.cpp 3503-3528 `emit_progress_event` / `emit_progress` / `emit_run_progress` for the one plate of
-/// model files (plate_count 1, plate_index 1): the overall percent 3 + 0.9 x the plate's, or a run step's own.
-fn cli_emit_progress(plate_id: i32, total: Option<i32>, plate_percent: i32, message: &str) {
-    let total = total.unwrap_or_else(|| 3 + ((plate_percent as f64 * 0.9) / 1.0) as i32);
-    let event = serde_json::json!({"event": "progress", "message": message, "percent": total.clamp(0, 100),
-        "plate_count": 1, "plate_id": plate_id, "plate_index": 1, "plate_percent": plate_percent.clamp(0, 100),
-        "tag": "SliceProgress"});
-    use std::io::Write;
-    let mut out = std::io::stdout();
-    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
-    let _ = out.flush();
+/// `emit_event` (src/cli_events.hpp)
+fn emit_slicer_event(event: &serde_json::Value) {
+    engine_events::emit_event(event);
+}
+
+/// The plate a progress record is of, and its place among the plates of the run (`PlateOutcome`).
+#[derive(Clone, Copy)]
+struct ProgressPlate {
+    plate_id: i32,
+    index: i32,
+    count: i32,
+}
+
+impl ProgressPlate {
+    /// The one plate of model files.
+    const ONE: Self = Self { plate_id: 1, index: 1, count: 1 };
+    /// Before the plates (a default PlateOutcome).
+    const NONE: Self = Self { plate_id: 0, index: 1, count: 1 };
+}
+
+/// src/cli_result_json.cpp:458-491 `emit_progress_event` / `emit_progress` / `emit_run_progress`: the overall percent, 3 and
+/// 90 points shared by the plates of the run, or a run step's own.
+fn cli_emit_progress(plate: ProgressPlate, total: Option<i32>, plate_percent: i32, message: &str) {
+    let ProgressPlate { plate_id, index, count } = plate;
+    let count_f = f64::from(count);
+    let total = total.unwrap_or_else(|| 3 + (f64::from(index - 1) * 90.0 / count_f + (f64::from(plate_percent) * 0.9) / count_f) as i32);
+    emit_slicer_event(&serde_json::json!({"event": "progress", "message": message, "percent": total.clamp(0, 100),
+        "plate_count": count, "plate_id": plate_id, "plate_index": index, "plate_percent": plate_percent.clamp(0, 100),
+        "tag": "SliceProgress"}));
 }
 
 /// main.cpp 3227-3235 `mm_text`: one decimal, a trailing ".0" dropped.
@@ -2158,10 +2397,7 @@ fn cli_emit_timelapse_warning(print: &Print) {
     m.insert("event".into(), "timelapse_warning".into());
     m.insert("message".into(), "Timelapse configuration produced a warning".into());
     m.insert("tag".into(), "TimelapseWarning".into());
-    use std::io::Write;
-    let mut out = std::io::stdout();
-    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
-    let _ = out.flush();
+    engine_events::write_record(&format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)));
 }
 
 /// R1037 (gate FILAMENT_MAP_LIMITED_PIN): main.cpp 270-310 `emit_gcode_check_result`: the GCodeCheckResult of the
@@ -2209,41 +2445,15 @@ fn cli_emit_gcode_check(check: &crate::gcode::g_code_processor::GCodeCheckResult
         m.insert("print_height_errors".into(), serde_json::Value::Object(heights));
     }
     m.insert("tag".into(), "GCodeCheckResult".into());
-    use std::io::Write;
-    let mut out = std::io::stdout();
-    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
-    let _ = out.flush();
+    engine_events::write_record(&format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)));
 }
 
 /// R1037 (gate FILAMENT_MAP_LIMITED_PIN, in print.rs): main.cpp 371-379, the `LimitFilamentMaps` event slicer_cli
 /// prints when the export's GCodeProcessorResult carries `limit_filament_maps` (GCode.cpp 2135-2139 runs the check
 /// whenever the print has a nozzle grouping), right after the export (before the slice mode's "Slicing finished").
 fn cli_emit_filament_map_limited(print: &Print) {
-    // R1038 SLICE_WARNINGS_PIN: main.cpp 314-323, one slice_warning per GCodeProcessorResult warning, first of the
-    // result diagnostics; the level tag of main.cpp 255-262.
-    if let Some(warnings) = print.export_slice_warnings() {
-        for w in warnings {
-            let level = match w.level {
-                0 => "tip",
-                1 => "warning",
-                2 => "error",
-                _ => "unknown",
-            };
-            let mut m = serde_json::Map::new();
-            m.insert("error_code".into(), w.error_code.clone().into());
-            m.insert("event".into(), "slice_warning".into());
-            m.insert("level".into(), level.into());
-            m.insert("message".into(), w.msg.clone().into());
-            if !w.params.is_empty() {
-                m.insert("params".into(), serde_json::Value::Array(w.params.iter().cloned().map(serde_json::Value::from).collect()));
-            }
-            m.insert("tag".into(), w.msg.clone().into());
-            use std::io::Write;
-            let mut out = std::io::stdout();
-            let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
-            let _ = out.flush();
-        }
-    }
+    // R1038 SLICE_WARNINGS_PIN: first of the result diagnostics.
+    engine_events::emit_slice_warnings(print);
     // R1047 CLI_TOOLPATH_CONFLICT_EVENT (faithful): main.cpp 324-338, the export's conflict result (GCode.cpp copies
     // Print's into the GCodeProcessorResult) as a `toolpath_conflict` event, after the slice warnings.
     if crate::faithful_gate("CLI_TOOLPATH_CONFLICT_EVENT") {
@@ -2264,10 +2474,7 @@ fn cli_emit_filament_map_limited(print: &Print) {
             m.insert("object_a".into(), a.into());
             m.insert("object_b".into(), b.into());
             m.insert("tag".into(), "ToolpathConflict".into());
-            use std::io::Write;
-            let mut out = std::io::stdout();
-            let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
-            let _ = out.flush();
+            engine_events::write_record(&format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)));
         }
     }
     // main.cpp 270-310 `emit_gcode_check_result`, which main.cpp 340 runs before the filament_map_limited event.
@@ -2283,10 +2490,7 @@ fn cli_emit_filament_map_limited(print: &Print) {
             m.insert("message".into(), "One or more filaments cannot be printed on their assigned extruder".into());
             m.insert("plate_name".into(), plate_name.into());
             m.insert("tag".into(), "FilamentPrintableResult".into());
-            use std::io::Write;
-            let mut out = std::io::stdout();
-            let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
-            let _ = out.flush();
+            engine_events::write_record(&format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)));
         }
     }
     // main.cpp 364-369, after the G-code check (main.cpp 313-380 `emit_gcode_result_diagnostics`).
@@ -2302,10 +2506,7 @@ fn cli_emit_filament_map_limited(print: &Print) {
     m.insert("limit_filament_maps".into(), serde_json::Value::Array(maps.into_iter().map(serde_json::Value::from).collect()));
     m.insert("message".into(), "The engine constrained the filament-to-extruder map".into());
     m.insert("tag".into(), "LimitFilamentMaps".into());
-    use std::io::Write;
-    let mut out = std::io::stdout();
-    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
-    let _ = out.flush();
+    engine_events::write_record(&format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)));
 }
 
 /// main.cpp 4764-4776 (and main.cpp 191-209 `emit_event`): the `ObjectsArranged` event, one JSON object with
@@ -2320,10 +2521,7 @@ fn cli_emit_arranged_event(placed: &[(String, f64, f64)], config: &DynamicPrintC
     m.insert("message".into(), format!("Placed {} object(s) on the {} bed", placed.len(), cli_bed_size_text(config)).into());
     m.insert("objects".into(), serde_json::Value::Array(objects));
     m.insert("tag".into(), "ObjectsArranged".into());
-    use std::io::Write;
-    let mut out = std::io::stdout();
-    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
-    let _ = out.flush();
+    engine_events::write_record(&format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)));
 }
 
 /// main.cpp 7944-7977, `PlateScope`'s constructor for a plate that holds every instance of the model (the
@@ -2389,13 +2587,11 @@ fn cli_plate_scope_leave(
 /// object's entry of the slice mode's result.json (R1034, main.cpp 5174-5186 with 3542-3547
 /// `object_world_bbox`).
 fn cli_model_files_arranged_offsets(
-    inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path,
+    inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path, loaded: Option<crate::model::Model>,
 ) -> Result<(Vec<(f64, f64)>, Vec<serde_json::Value>, Vec<usize>, CliArrangedTower)> {
-    let mut model = cli_model_files_model(inputs)?;
-    // R1034: main.cpp 9594-9596 loads the --config file after the models (load_json_config, 714-905), which
-    // reports its unknown keys.
-    cli_emit_config_unknown_keys(settings_json);
+    let mut model = cli_model_files_loaded(inputs, settings_json, loaded)?;
     let mut config = crate::g_code::full_print_config_from_settings(settings);
+    let tower_as_loaded = CliArrangedTower::of(&config);
     // R1055 (gate CLI_ONE_MODEL_FILE_NOT_ARRANGED, faithful): main.cpp 11205-11209 and 11339, the slice mode
     // arranges model files only when more than one printable instance was loaded
     // (`auto_arrange_model_files`). One keeps the desktop's placement on load (11028-11036, the bed centre): no
@@ -2423,7 +2619,7 @@ fn cli_model_files_arranged_offsets(
             }
             scope
         });
-        let placed = match cli_arrange_model_files(&mut model, &mut config, false, "") {
+        let placed = match cli_arrange_model_files(&mut model, &mut config, &BedArrangement::default()) {
             Ok(placed) => placed,
             // R1054 (gate CLI_ARRANGE_FAILED_REFUSAL): main.cpp 4743-4759 and 11339-11343, the plate refused with
             // CLI_OBJECT_ARRANGE_FAILED, the `plate_error` event and the objects that did not land on the bed.
@@ -2480,26 +2676,30 @@ fn cli_model_files_arranged_offsets(
     // main.cpp 4630-4636: the tower position the arrangement clamped is the plate's from here on (the slice reads
     // it from the same config).
     // The doubles themselves (cli_arrange_floats reads them back through their 6-digit text).
-    use crate::config::ConfigOptionResolver;
-    let floats_of = |key: &str| -> Vec<f64> {
-        config
-            .option(key)
-            .and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionFloats>())
-            .map(|o| o.values.clone())
-            .unwrap_or_default()
-    };
-    let tower = CliArrangedTower { x: floats_of("wipe_tower_x"), y: floats_of("wipe_tower_y") };
+    // A tower it left alone stays where the settings have it, which the engine's own default may have replaced.
+    let tower = CliArrangedTower::of(&config);
+    let tower = if tower == tower_as_loaded { CliArrangedTower::default() } else { tower };
     Ok((offsets, objects, label_ids, tower))
 }
 
 /// R1040: `wipe_tower_x` / `wipe_tower_y` (one value per plate) as `cli_arrange_model_files` leaves them in its
 /// config: clamped into the plate when the tower would reach past it (main.cpp 4621-4636).
+#[derive(Default, PartialEq)]
 struct CliArrangedTower {
     x: Vec<f64>,
     y: Vec<f64>,
 }
 
 impl CliArrangedTower {
+    fn of(config: &DynamicPrintConfig) -> Self {
+        use crate::config::ConfigOptionResolver;
+        let floats_of = |key: &str| -> Vec<f64> {
+            let floats = config.option(key).and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionFloats>());
+            floats.map(|o| o.values.clone()).unwrap_or_default()
+        };
+        Self { x: floats_of("wipe_tower_x"), y: floats_of("wipe_tower_y") }
+    }
+
     /// R1040 gate CLI_ARRANGE_TOWER_POSITION (faithful): main.cpp slices with the config the arrangement wrote the
     /// clamped tower position into (4630-4636, then the plate's Print::apply), so the live PrintConfig, the
     /// settings the export prints in its config block and the raw settings take it; `=0`, the settings file's
@@ -2563,7 +2763,7 @@ fn cli_model_files_object_id(_n: usize, k: usize) -> usize {
 /// [`slice_stl_print`] for one or (with `arrange`, R1032, gate CLI_SEVERAL_MODEL_FILES, faithful from R1033) several model files.
 fn slice_stl_print_files(
     inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
-) -> Result<(Print, f64, Vec<serde_json::Value>)> {
+) -> Result<(Print, f64, Vec<serde_json::Value>, Option<crate::print::faithful::Print>)> {
     let input: &Path = inputs.first().context("no model file")?;
     let CliJobSettings { overrides, nozzle, no_check, .. } = job;
     info!("Slicing (in-process): {:?}", input);
@@ -2580,6 +2780,10 @@ fn slice_stl_print_files(
         );
     }
 
+    let json_config_pin = crate::faithful_gate("CLI_JSON_CONFIG_PIN");
+    // The files as the command line loads them, with what it says about them.
+    let loaded_model = if json_config_pin { Some(cli_model_files_model(inputs)?) } else { None };
+
     info!("Loading STL...");
     let mut mesh = load_stl(input).with_context(|| format!("Failed to load STL: {:?}", input))?;
     info!("Loaded {} triangles", mesh.triangle_count());
@@ -2588,24 +2792,32 @@ fn slice_stl_print_files(
         more_meshes.push(load_stl(other).with_context(|| format!("Failed to load STL: {:?}", other))?);
     }
 
-
     // Load BambuStudio project_settings.config JSON.
     info!("Loading BambuStudio settings from {:?}", settings_json);
-    let settings_str = fs::read_to_string(settings_json)
-        .with_context(|| format!("Failed to read settings: {:?}", settings_json))?;
-    let mut settings_value: serde_json::Value = serde_json::from_str(&settings_str)
-        .with_context(|| format!("Failed to parse settings JSON: {:?}", settings_json))?;
+    // CLI_JSON_CONFIG_PIN (faithful): the file as cli_json_config.cpp reads it, and the records of the model files and
+    // of the settings file in every run, not in the slice mode alone. `=0`: the file's values as they stand.
+    let mut settings_value: serde_json::Value = if json_config_pin {
+        match settings_file::read_json_config(settings_json) {
+            Some(file) => settings_file::load_json_config(settings_json, file, true),
+            None => serde_json::Value::Object(Default::default()),
+        }
+    } else {
+        let settings_str = fs::read_to_string(settings_json)
+            .with_context(|| format!("Failed to read settings: {:?}", settings_json))?;
+        serde_json::from_str(&settings_str)
+            .with_context(|| format!("Failed to parse settings JSON: {:?}", settings_json))?
+    };
     // R1036 CONFIG_STRINGS_LIST_SPLIT (faithful): the strings lists as slicer_cli's load_json_config reads them.
     if crate::faithful_gate("CONFIG_STRINGS_LIST_SPLIT") {
         split_strings_lists_as_load_json_config(&mut settings_value);
     }
-    if crate::faithful_gate("CONFIG_LOAD_FROM_JSON_FAN_FALLBACK") {
+    if crate::engine::engine().config_base_converts_fan_settings() && crate::faithful_gate("CONFIG_LOAD_FROM_JSON_FAN_FALLBACK") {
         apply_load_from_json_fan_fallbacks(&mut settings_value);
     }
     // R1027 (gate CLI_SET_DEFAULT_CONFIG_KEYS): slicer_cli lays the settings file over
     // set_default_config (main.cpp 8307, 1111-1376), so the keys it adds stand where the file
     // has none.
-    if crate::faithful_gate("CLI_SET_DEFAULT_CONFIG_KEYS") {
+    if crate::engine::engine().front_end_sets_filament_defaults() && crate::faithful_gate("CLI_SET_DEFAULT_CONFIG_KEYS") {
         if let Some(map) = settings_value.as_object_mut() {
             set_default_config_keys(&DynamicPrintConfig::full_print_config(), map);
         }
@@ -2624,10 +2836,19 @@ fn slice_stl_print_files(
     let supplied = map_gate && read_external_nozzle_map(&mut settings_value);
     let file_states_plate = settings_value.get("curr_bed_type").is_some();
     let parent = job.apply_file_parent(Some(settings_json), &mut settings_value)?;
+    if json_config_pin && parent.is_none() {
+        // cli_named_presets.cpp:104-107: the name comes into the settings with the parent's values, and not without them.
+        if let Some(map) = settings_value.as_object_mut() {
+            map.remove("inherits");
+        }
+    }
     apply_printer_default_plate(&job, file_states_plate, &mut settings_value);
     let mut config = checked_job_config(&mut settings_value, overrides, nozzle)?;
     if crate::faithful_gate("CLI_SETTINGS_NOZZLE_STATS") {
         settle_extruder_nozzle_stats(&mut config, &mut settings_value, false)?;
+    }
+    if nozzle.is_none() {
+        apply_installed_nozzle_diameters(&mut config, &mut settings_value)?;
     }
     if map_gate {
         if supplied {
@@ -2663,21 +2884,26 @@ fn slice_stl_print_files(
     } else {
         None
     };
+    if !overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")) {
+        crate::object_id::with_ids_given_back(|| put_tower_of_model_files_inside_plate(&mut settings_value, &mesh, inputs))?;
+    }
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
     // R1040 CLI_ARRANGE_FRONT_END_CONFIG (faithful): main.cpp arranges the model files (arrange_on_bed, 11341) with
     // the front end's config before align_per_filament_config_vectors (11596) and Print::apply widen the
     // per-filament vectors, so GlobalFeatureFilaments::from_full_config (Model.cpp 3399-3413) counts the
     // filaments the settings file's filament_diameter lists; `=0` arranges with the widened settings.
     let arrange_settings = crate::faithful_gate("CLI_ARRANGE_FRONT_END_CONFIG").then(|| settings_value.clone());
-    settings_before_print_apply(
+    let (print_variant_index, ori_full_print_config) = settings_before_print_apply(
         &mut settings_value,
         &crate::engine::FrontEndJob {
             model: None,
             objects: inputs.len(),
             model_file: true,
             tower_given: overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")),
-            arranged: arrange,
+            arranged: false,
             plate_index: 0,
+            plate_id: 0,
+            filament_volume_type_given: overrides.is_some_and(|o| o.values.contains_key("filament_volume_type")),
         },
     )?;
     let mut raw_settings_json = Some(settings_value.clone());
@@ -2706,7 +2932,7 @@ fn slice_stl_print_files(
     let mut desktop_place = if crate::faithful_gate("STL_DESKTOP_PLACE") {
         if arrange {
             let (offsets, objects, labels, tower) =
-                cli_model_files_arranged_offsets(inputs, arrange_settings.as_ref().unwrap_or(&settings_value), settings_json)?;
+                cli_model_files_arranged_offsets(inputs, arrange_settings.as_ref().unwrap_or(&settings_value), settings_json, loaded_model)?;
             tower.apply(&mut print_config, &mut raw_settings_json, &mut config_block_settings_json);
             result_objects = objects;
             label_ids = labels;
@@ -2716,7 +2942,7 @@ fn slice_stl_print_files(
             Some(desktop_place_stl_at(&mesh, offsets[0]))
         } else if inputs.len() > 1 && crate::faithful_gate("CLI_SEVERAL_MODEL_FILES_OUTPUT") {
             // R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT: several model files to `-o`, placed as on load, not arranged.
-            let (offsets, labels) = cli_model_files_desktop_offsets(inputs, &settings_value, settings_json)?;
+            let (offsets, labels) = cli_model_files_desktop_offsets(inputs, &settings_value, settings_json, loaded_model)?;
             label_ids = labels;
             for (k, other) in more_meshes.iter().enumerate() {
                 more_places.push((desktop_place_stl_at(other, offsets[k + 1]), file_name_of(&inputs[k + 1])));
@@ -2829,6 +3055,18 @@ fn slice_stl_print_files(
         }
         _ => None,
     };
+    // MODEL_FILES_GCODE_CLASS (opt-in): the model files as one plate of a Model, which goes the way a project's plate
+    // goes: `Print::apply` on the Model, the slice of its print objects, and after `Print::process` the class `GCode`
+    // (project.rs `slice_loaded_plate`). Off: the live objects made of the placed meshes and the export of
+    // `Print::export_gcode`.
+    let class_plate = match &desktop_place {
+        Some(place) if crate::engine::engine().slices_project_from_model() && crate::opt_in_gate("MODEL_FILES_GCODE_CLASS") => {
+            let mut all = vec![(place, file_name_of(input))];
+            all.extend(more_places.iter().map(|(p, n)| (p, n.clone())));
+            Some(live_model_from_desktop_placements(&all, true))
+        }
+        _ => None,
+    };
     // Probe TREE_PIN_MODEL_PROBE (diagnostics only, R934): builds the same Model for any placed STL, times it and
     // drops it, to localize the R933 runaway; the Print never sees it, so the output does not change.
     if crate::probe_enabled("TREE_PIN_MODEL_PROBE") {
@@ -2867,6 +3105,7 @@ fn slice_stl_print_files(
     // Create PrintObject — slicing happens internally during Print::process().
     info!("Creating PrintObject...");
     let more_object_config = object_config.clone();
+    let class_region_config = class_plate.is_some().then(|| region_config.clone());
     let mut print_object = PrintObject::with_config(mesh, object_config);
     if let Some(place) = desktop_place {
         // The volume-local mesh goes through the exact composed f32 slicing
@@ -2887,6 +3126,14 @@ fn slice_stl_print_files(
         }
         None => check_plate_single_nozzle_diameter(live_brim_model.as_ref(), &settings_value)?,
     }
+    if let Some(check_applied_plate) = crate::engine::engine().check_applied_plate() {
+        check_applied_plate(&plate_checks::AppliedPlate {
+            loaded: &crate::print::full_print_config_from_settings(arrange_settings.as_ref().unwrap_or(&settings_value)),
+            config: &crate::print::full_print_config_from_settings(&settings_value),
+            model: live_brim_model.as_ref(),
+            plate_id: 0,
+        })?;
+    }
     // R1052 SEVERAL_FILES_CLEARANCE_HULLS: several model files printed by object also get slicer_cli's
     // `clearance_violation` event (main.cpp 11997-12033; CLI_CLEARANCE_VIOLATION_EVENT), on the Model whose volumes
     // carry their hulls (above). Without the hulls, and for one file, there is none.
@@ -2898,7 +3145,7 @@ fn slice_stl_print_files(
     // main.cpp:1456 — print.apply(model, config). Applies the resolved config +
     // default region config; objects are added separately below.
     print.apply(print_config, region_config);
-    print.raw_settings = raw_settings_json;
+    print.set_raw_settings(raw_settings_json);
     print.config_block_settings = config_block_settings_json;
     if let Some(shrinkage) = &shrinkage {
         print.object_shrinkage_compensation = shrinkage.scale;
@@ -2925,15 +3172,87 @@ fn slice_stl_print_files(
         // R1035 (gate STATUS_LINES_PIN): the slice mode reports the engine's status lines (main.cpp 11842-11865: `emit_progress(outcome,
         // status.percent, status.text)` for a percent >= 0; the one plate of model files).
         print.set_status_callback(|percent, message| {
-            cli_emit_progress(1, None, percent as i32, message);
+            cli_emit_progress(ProgressPlate::ONE, None, percent as i32, message);
         });
     } else {
         print.set_status_callback(|percent, message| {
             info!("Progress: {}% - {}", percent, message);
         });
     }
+    print.support_need_callback = Some(plate_report::emit_support_need);
+    print.step_warnings.callback = plate_report::says_step_warnings().then_some(plate_report::emit_step_warning);
     // R1033 (several model files): the instances' label ids (`ModelInstance::get_labeled_id`, the ObjectBase id).
     let file_count = 1 + more_places.len();
+    if let (Some(mut plate), Some(region_config)) = (class_plate, class_region_config) {
+        let labelled = arrange || (file_count > 1 && !label_ids.is_empty());
+        for (k, object) in plate.objects.iter_mut().enumerate() {
+            for instance in object.instances.iter_mut() {
+                // The id the instance has in slicer_cli's run (`ModelInstance::get_labeled_id`).
+                instance.loaded_id = label_ids.get(k).copied().filter(|_| labelled).unwrap_or_else(|| cli_model_files_label_id(file_count, k));
+                instance.use_loaded_id_for_label = true;
+            }
+        }
+        let settings = print.raw_settings.clone().context("the settings of the model files")?;
+        let filaments = print.config().num_filaments();
+        // The settings of model files lie over the command line's own defaults (src/cli_load_slice_inputs.cpp:1247
+        // `set_default_config`), which state the two bed temperatures (src/cli_filament_config.cpp:281-290); they
+        // take the plate's (src/cli_plate_print.cpp:355-376).
+        let with_bed_temperatures = |mut config: DynamicPrintConfig| {
+            crate::g_code::front_end_set_default_temps(&mut config.base);
+            crate::g_code::front_end_state_plate_bed_temperatures(&mut config.base);
+            config
+        };
+        let full = with_bed_temperatures(crate::print::full_print_config_from_settings(&settings));
+        let mut applied = crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &print_variant_index);
+        if let Some(ori) = ori_full_print_config {
+            use crate::config::ConfigBase;
+            let mut ori = with_bed_temperatures(ori);
+            // What Print::apply settled of the configuration before it kept it (PrintApply.cpp:1305-1453).
+            let settled = applied.base.base.m_ori_full_print_config.diff(&full)?;
+            ori.apply_only(&applied.base.base.m_ori_full_print_config, &settled, true)?;
+            // main.cpp 4630-4636: the arrangement wrote the tower's place into the config that Print::apply then takes.
+            ori.apply_only(&full, &["wipe_tower_x".to_owned(), "wipe_tower_y".to_owned()], true)?;
+            applied.base.base.m_ori_full_print_config = ori;
+        }
+        if applied.m_objects.is_empty() {
+            // GCode.cpp 2812-2814, 2828-2830.
+            return Err(anyhow::Error::new(ExportSlicingError {
+                kind: "N6Slic3r12SlicingErrorE",
+                message: "No object can be printed. Maybe too small".to_owned(),
+            }));
+        }
+        print.print_variant_index = print_variant_index;
+        print.set_live_brim_model(plate.clone());
+        print.set_model(plate.clone());
+        print.set_extruders_model(plate);
+        applied.set_BBL_Printer(print.is_bbl_printer());
+        if applied.is_sequential_print() {
+            // Print.cpp:1126, in Print::validate: the order of the instances, which is kept on them.
+            crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
+        }
+        let told = project::ToldSlicing::default();
+        let sliced = process_catching_exception(|| {
+            project::sliced_objects(&mut applied, print.config(), &more_object_config, &region_config, filaments, &told)
+        });
+        if sliced.as_ref().is_err_and(is_thrown_by_process) {
+            print.tell_failed_slicing(told.take());
+        }
+        print.set_sliced_objects(sliced?, told.take());
+        if let Some(event) = clearance_event.as_deref() {
+            engine_events::write_record(event);
+        }
+        let validation = no_check_layer_height_warning(validate_and_emit_warnings(&print), no_check);
+        if !validation.string.is_empty() && !validation.is_warning {
+            return Err(validation_refusal(validation));
+        }
+        if let Some(no_check) = no_check {
+            print.no_check = no_check;
+        }
+        info!("Running Print::process() pipeline...");
+        let started = std::time::Instant::now();
+        process_catching_exception(|| print.process_applied(&mut applied)).context("Failed to process print")?;
+        return Ok((print, started.elapsed().as_secs_f64(), result_objects, Some(applied)));
+    }
     // R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT: several model files to `-o` take theirs too.
     if arrange || (file_count > 1 && !label_ids.is_empty()) {
         print_object.label_id = label_ids.first().copied().unwrap_or_else(|| cli_model_files_label_id(file_count, 0));
@@ -2957,10 +3276,7 @@ fn slice_stl_print_files(
     // (empty `.string` means valid). Warnings (is_warning) are non-fatal.
     // main.cpp 12003-12033: the clearance event comes out of validate before its warnings and its error.
     if let Some(event) = clearance_event.as_deref() {
-        use std::io::Write;
-        let mut out = std::io::stdout();
-        let _ = out.write_all(event.as_bytes());
-        let _ = out.flush();
+        engine_events::write_record(event);
     }
     let validation = no_check_layer_height_warning(validate_and_emit_warnings(&print), no_check);
     if !validation.string.is_empty() && !validation.is_warning {
@@ -2974,15 +3290,13 @@ fn slice_stl_print_files(
 
     info!("Running Print::process() pipeline...");
     let __t_proc = std::time::Instant::now();
-    print
-        .process(None, false)
-        .with_context(|| "Failed to process print")?;
+    process_catching_exception(|| print.process(None, false)).with_context(|| "Failed to process print")?;
     let __proc_s = __t_proc.elapsed().as_secs_f64();
     if crate::probe_enabled("LIVE_PRINT_EXTRUDERS_PROBE") {
         // diagnostic only: what the live Print::extruders() hands the header
         eprintln!("LIVE_PRINT_EXTRUDERS {:?} {:?}", print.extruders(true), print.extruders(false));
     }
-    Ok((print, __proc_s, result_objects))
+    Ok((print, __proc_s, result_objects, None))
 }
 
 /// A hard error of `Print::validate()`, carried to the front end so that it refuses the job the way
@@ -3097,10 +3411,8 @@ fn validate_and_emit_warnings(print: &Print) -> crate::print_base::StringObjectE
         use std::io::Write;
         let text = validation_warning.string.clone();
         let record = ValidationRefusal { exception: validation_warning }.event_record();
-        let mut out = std::io::stdout();
-        let _ = out.write_all(record.as_bytes());
-        let _ = writeln!(out, "Validation warning: {text}");
-        let _ = out.flush();
+        engine_events::write_record(&record);
+        engine_events::write_record(&format!("Validation warning: {text}\n"));
     }
     validation_result
 }
@@ -3166,7 +3478,7 @@ fn clearance_violation_event(
     }
     m.insert("message".into(), "Object clearance hulls overlap; the GUI would paint these regions red on the plate".into());
     m.insert("tag".into(), "SequentialPrintClearance".into());
-    Some(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)))
+    Some(format!("\n[[SLICER_EVENT]] {}\n", nlohmann_to_chars::dump(&serde_json::Value::Object(m))))
 }
 
 /// R1047 CLI_NO_CHECK_FLAG: main.cpp 12038-12045, with `--no-check` a layer height over the printer's limit
@@ -3185,8 +3497,7 @@ fn no_check_layer_height_warning(
         let record = ValidationRefusal { exception: validation }.event_record();
         let mut out = std::io::stdout();
         let _ = out.write_all(record.as_bytes());
-        let _ = writeln!(out, "Validation warning: {text}");
-        let _ = out.flush();
+        engine_events::write_record(&format!("Validation warning: {text}\n"));
         return crate::print_base::StringObjectException::default();
     }
     validation
@@ -3213,10 +3524,11 @@ fn setting_flag(key: &str) -> String {
 /// update_unselected_items_inflation and get_shrink_bedpts (arrange.rs). Returns the parameters and the bed.
 /// Not yet: `arrange_add_exclude_areas` (main.cpp 4708), the items from `get_instance_arrange_poly` and the
 /// prime tower's fixed item (4512-4651), the call of `arrangement::arrange` and applying its result
-/// (4713-4783): COMMON_DIFF "R1030 worker B".
+/// (4713-4783): COMMON_DIFF "R1030".
 #[allow(dead_code)]
 pub(crate) fn cli_model_files_arrange_params(
     config: &DynamicPrintConfig,
+    allow_rotations: bool,
     selected: &mut crate::arrange::ArrangePolygons,
     unselected: &mut crate::arrange::ArrangePolygons,
 ) -> (crate::arrange::ArrangeParams, crate::geometry::Points) {
@@ -3228,7 +3540,7 @@ pub(crate) fn cli_model_files_arrange_params(
     params.progressind = None;
     params.is_seq_print = int_of("print_sequence") == crate::print_config::PrintSequence::ByObject as i32;
     // main.cpp 4676-4688
-    params.allow_rotations = false;
+    params.allow_rotations = allow_rotations;
     params.allow_multi_materials_on_same_plate = true;
     params.avoid_extrusion_cali_region = false;
     params.clearance_height_to_rod = float_of("extruder_clearance_height_to_rod") as f32;
@@ -3251,6 +3563,74 @@ pub(crate) fn cli_model_files_arrange_params(
     crate::arrange::update_unselected_items_inflation(unselected, config, &params);
     let beds = crate::arrange::get_shrink_bedpts(config, &params);
     (params, beds)
+}
+
+/// main.cpp 12311-12330 `try { print->process(); } ... catch (const std::exception &e)` of the front end: an exception
+/// the process step throws through code the port keeps infallible travels as a panic that carries it
+/// (`print_config::config_def::throw_configuration_error`), and leaves here as the error the front end reports, the
+/// slicing_error of phase process with the exception's `what()`. A thrown exception prints nothing by itself, so the
+/// panic hook passes these by. Any other panic goes on. Pin 7aff212 is the first to throw one on this way (the
+/// multi-diameter rule sets, PrintConfig.cpp 247-281), so the catch stands behind its gate.
+///
+/// The port slices a project's objects (`project::sliced_objects`, the posSlice step of `Print::process`) before it
+/// validates the plate, so an exception thrown there is taken here too and leaves before the validation's warnings,
+/// which the C++ prints first.
+pub(crate) fn process_catching_exception<T, E: ProcessError>(
+    process: impl FnOnce() -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
+    let flow_errors = crate::flow::throws_flow_errors();
+    let catches_flow_errors = |result: std::result::Result<T, E>| if flow_errors { result.map_err(ProcessError::thrown) } else { result };
+    if !crate::pin_7aff212!("CONFIG") && !flow_errors {
+        return process();
+    }
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if info.payload().is::<crate::config::ConfigurationError>() || info.payload().is::<crate::flow::FlowError>() {
+                return;
+            }
+            previous(info);
+        }));
+    });
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(process)) {
+        Ok(result) => catches_flow_errors(result),
+        Err(payload) => match payload.downcast::<crate::config::ConfigurationError>() {
+            Ok(error) => Err(crate::Error::ProcessRuntime(crate::exception::RuntimeError::new(error.message.clone())).into()),
+            Err(payload) => match payload.downcast::<crate::flow::FlowError>() {
+                Ok(error) => catches_flow_errors(Err(crate::Error::Flow(*error).into())),
+                Err(payload) => std::panic::resume_unwind(payload),
+            },
+        },
+    }
+}
+
+/// An error of the process step, which a [`crate::flow::FlowError`] leaves as the exception the C++ throws.
+pub(crate) trait ProcessError: From<crate::Error> {
+    fn thrown(self) -> Self;
+}
+
+impl ProcessError for crate::Error {
+    fn thrown(self) -> Self {
+        match self {
+            crate::Error::Flow(error) => error.thrown_by_process(),
+            other => other,
+        }
+    }
+}
+
+impl ProcessError for anyhow::Error {
+    fn thrown(self) -> Self {
+        match self.downcast::<crate::Error>() {
+            Ok(error) => error.thrown().into(),
+            Err(other) => other,
+        }
+    }
+}
+
+/// Whether the C++ throws `error` out of `Print::process()`.
+fn is_thrown_by_process(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(crate::Error::Process(_) | crate::Error::ProcessRuntime(_)))
 }
 
 /// R1030 (gate PLATE_SINGLE_NOZZLE_DIAMETER_REFUSAL): the front end's mixed-nozzle-diameter check (Bambu
@@ -3290,6 +3670,25 @@ impl std::fmt::Display for PlateNozzleDiameterRefusal {
 }
 
 impl std::error::Error for PlateNozzleDiameterRefusal {}
+
+/// src/cli_arrange_geometry.cpp:363-396 `arrange_plate_extruders` with `collect_plate_tool_changes` (317-340): the
+/// filaments of the plate's objects and of its tool changes.
+fn arrange_plate_extruders_of_plate(model: &crate::model::Model, full_config: &DynamicPrintConfig, plate_index: usize) -> Vec<i32> {
+    use crate::config::ConfigOptionResolver;
+    let mut plate_extruders = arrange_plate_extruders(model, full_config);
+    let colours = full_config.option("filament_colour").and_then(|o| o.as_vector_base()).map_or(0, |v| v.size() as i32);
+    // src/cli_arrange_geometry.cpp 342-347 (the front end for 7aff212): tool changes do nothing in multi-diameter mode
+    // (PartPlate.cpp 1386, CustomGCode::tool_changes_active).
+    let tool_changes_active = !crate::faithful_gate("PIN_7AFF212_CLI") || crate::custom_g_code::tool_changes_active(full_config);
+    if let Some(info) = model.plates_custom_gcodes.get(&(plate_index as i32)).filter(|_| tool_changes_active) {
+        plate_extruders.extend(
+            info.gcodes.iter().filter(|item| item.gcode_type == crate::custom_g_code::Type::ToolChange && item.extruder <= colours).map(|item| item.extruder),
+        );
+    }
+    plate_extruders.sort_unstable();
+    plate_extruders.dedup();
+    plate_extruders
+}
 
 /// main.cpp 3767-3880 `arrange_plate_extruders` (Bambu arm): the 1-based filaments of the plate's printable
 /// instances: each volume's extruders (ModelVolume::get_extruders with the global feature filaments), the height
@@ -3382,6 +3781,11 @@ fn check_plate_single_nozzle_diameter(model: Option<&crate::model::Model>, setti
     if !crate::faithful_gate("PLATE_SINGLE_NOZZLE_DIAMETER_REFUSAL") {
         return Ok(());
     }
+    // cli_plate_print.cpp 848-850 (the front end for 7aff212): a plate printing with one diameter in multi-diameter
+    // mode is no longer refused; upstream dropped the check (BambuStudio.cpp 5066-5086 of 56a57d0 has none at 7aff212).
+    if crate::faithful_gate("PIN_7AFF212_CLI") {
+        return Ok(());
+    }
     let Some(model) = model else { return Ok(()) };
     let full = crate::g_code::full_print_config_from_settings(settings);
     if !crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(&full) {
@@ -3405,6 +3809,8 @@ pub struct ConfigRefusal {
     pub settings: std::collections::BTreeMap<String, String>,
     /// main.cpp:9554-9582: the sentence.
     pub sentence: String,
+    /// The words of the file the engine does not know, as the record has them.
+    pub unknown_values: Vec<serde_json::Value>,
 }
 
 impl std::fmt::Display for ConfigRefusal {
@@ -3419,8 +3825,14 @@ impl ConfigRefusal {
     /// main.cpp:9554-9582 (Bambu engine; no unknown enum values here): the engine's sentence, each refused
     /// setting as `key: why`, then the flags that override them.
     pub fn new(settings: std::collections::BTreeMap<String, String>) -> Self {
-        let mut sentence = String::from("BambuStudio cannot print this file as it is: ");
-        let mut first = true;
+        Self::with_unknown_values(settings, &[])
+    }
+
+    /// The words of the file the engine does not know come first.
+    pub fn with_unknown_values(settings: std::collections::BTreeMap<String, String>, unknown: &[project_load::UnknownValue]) -> Self {
+        let mut sentence = format!("{} cannot print this file as it is: ", crate::engine::engine().front_end_names().app);
+        sentence += &unknown.iter().map(|value| value.said.as_str()).collect::<Vec<_>>().join("; ");
+        let mut first = unknown.is_empty();
         for (key, why) in &settings {
             sentence += &format!("{}{}: {}", if first { "" } else { "; " }, key, why);
             first = false;
@@ -3431,7 +3843,7 @@ impl ConfigRefusal {
             sentence += &format!(" Give {} a value in range to override it.", flags.join(", "));
         }
         sentence += " --allow-substitution lets the engine use its own default for a value it does not know instead.";
-        ConfigRefusal { settings, sentence }
+        ConfigRefusal { settings, sentence, unknown_values: unknown.iter().map(|value| value.item.clone()).collect() }
     }
 
     /// main.cpp:9583-9587: the event's JSON, keys in nlohmann's (sorted) order.
@@ -3444,8 +3856,8 @@ impl ConfigRefusal {
         m.insert("event".into(), "config_refused".into());
         m.insert("message".into(), self.sentence.clone().into());
         m.insert("settings".into(), serde_json::Value::Object(items));
-        m.insert("tag".into(), "InvalidValues".into());
-        m.insert("unknown_values".into(), serde_json::Value::Array(Vec::new()));
+        m.insert("tag".into(), if self.unknown_values.is_empty() { "InvalidValues" } else { "InvalidOrUnknownValues" }.into());
+        m.insert("unknown_values".into(), self.unknown_values.clone().into());
         serde_json::Value::Object(m).to_string()
     }
 
@@ -3477,7 +3889,9 @@ impl ConfigRefusal {
 /// stderr, main.cpp:7894-7897); any other (the spiral-vase checks) refuses the job ([`ConfigRefusal`]). The checked config includes CLI overrides.
 /// The desktop baseline is the file before those overrides (main.cpp 9858-9899). Gate FRONT_END_CONFIG_VALIDATE_PIN
 /// (faithful, R949); off, no check.
-fn check_config_values(config: &DynamicPrintConfig, file: &DynamicPrintConfig, nozzle_given: bool) -> Result<()> {
+fn check_config_values(
+    config: &DynamicPrintConfig, file: &DynamicPrintConfig, nozzle_given: bool, unknown: &[project_load::UnknownValue], plate_id: i32,
+) -> Result<()> {
     if !crate::faithful_gate("FRONT_END_CONFIG_VALIDATE_PIN") {
         return Ok(());
     }
@@ -3494,8 +3908,8 @@ fn check_config_values(config: &DynamicPrintConfig, file: &DynamicPrintConfig, n
             }
         }
     }
-    if !noted.is_empty() && validity.is_empty() {
-        // main.cpp:9512-9547: the plate is 1 for this program's one-plate default call (`checked > 0 ? checked : 1`).
+    if !noted.is_empty() && validity.is_empty() && unknown.is_empty() {
+        // main.cpp:9512-9547: the plate is 1 for a call without one (`checked > 0 ? checked : 1`).
         let mut sentence = String::from("Invalid values found in the 3MF/config: ");
         let mut items = serde_json::Map::new();
         let mut flags = String::new();
@@ -3511,18 +3925,14 @@ fn check_config_values(config: &DynamicPrintConfig, file: &DynamicPrintConfig, n
         );
         let mut m = serde_json::Map::new();
         m.insert("event".into(), "warning".into());
-        m.insert("message".into(), sentence.clone().into());
-        m.insert("plate_id".into(), 1.into());
+        m.insert("message".into(), sentence.into());
+        m.insert("plate_id".into(), plate_id.max(1).into());
         m.insert("settings".into(), serde_json::Value::Object(items));
         m.insert("tag".into(), "InvalidValuesNoted".into());
-        use std::io::Write;
-        let mut out = std::io::stdout();
-        let _ = out.write_all(format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m)).as_bytes());
-        let _ = out.flush();
-        eprintln!("Warning: {sentence}");
+        engine_events::announce_noted_warning(&serde_json::Value::Object(m));
     }
-    if !validity.is_empty() {
-        return Err(ConfigRefusal::new(validity).into());
+    if !validity.is_empty() || !unknown.is_empty() {
+        return Err(ConfigRefusal::with_unknown_values(validity, unknown).into());
     }
     Ok(())
 }
@@ -3555,14 +3965,39 @@ impl LegacyGcode<'_> {
     }
 }
 
+/// src/cli_legacy_gcode.cpp:39-58 kGcodeStringKeys and kGcodeStringsKeys, those of every engine.
+const GCODE_KEYS: &[&str] = &[
+    "machine_start_gcode", "machine_end_gcode", "before_layer_change_gcode",
+    "layer_change_gcode", "change_filament_gcode", "time_lapse_gcode",
+    "machine_pause_gcode", "printing_by_object_gcode", "template_custom_gcode",
+    "wrapping_detection_gcode", "file_start_gcode", "change_extrusion_role_gcode", "process_change_extrusion_role_gcode",
+    "filament_start_gcode", "filament_end_gcode", "filament_change_extrusion_role_gcode",
+];
+
+/// src/cli_plate_settings.cpp:541-582 with src/cli_legacy_gcode.cpp:136-179 `bambu_only_gcode_placeholder`: a placeholder of
+/// Bambu Studio the engine has no value for would stop the export after the whole slice, so it is refused before.
+fn check_gcode_placeholders(settings: &serde_json::Value) -> Result<()> {
+    let placeholders = crate::engine::engine().front_end_unbound_gcode_placeholders();
+    for key in GCODE_KEYS.iter().filter(|_| !placeholders.is_empty()) {
+        let texts = match settings.get(*key) {
+            Some(serde_json::Value::Array(values)) => values.iter().filter_map(|value| value.as_str()).collect(),
+            Some(serde_json::Value::String(text)) => vec![text.as_str()],
+            _ => continue,
+        };
+        let Some((placeholder, instead)) = placeholders.iter().find(|(name, _)| texts.iter().any(|text| text.contains(name))) else { continue };
+        let app = crate::engine::engine().front_end_names().app;
+        let sentence = format!(
+            "The project's {key} uses {{{placeholder}}}, which this engine has no value for; use {instead} instead ({app} binds the initial \
+             extruder as {{initial_extruder}} and the nozzle diameters as {{nozzle_diameter}})."
+        );
+        emit_slicer_event(&serde_json::json!({"event": "config_refused", "tag": "BambuOnlyGcodePlaceholder", "opt_key": key, "placeholder": placeholder,
+            "replace_with": instead, "message": sentence}));
+        return Err(ProjectRefusal::new(crate::utils::CLI_INVALID_VALUES_IN_3MF, &sentence).into());
+    }
+    Ok(())
+}
+
 fn normalize_legacy_gcode_tokens(settings: &mut serde_json::Value) -> (usize, Vec<&'static str>) {
-    // main.cpp kGcodeStringKeys and kGcodeStringsKeys (the Bambu engine's own).
-    const KEYS: &[&str] = &[
-        "machine_start_gcode", "machine_end_gcode", "before_layer_change_gcode",
-        "layer_change_gcode", "change_filament_gcode", "time_lapse_gcode",
-        "machine_pause_gcode", "printing_by_object_gcode", "template_custom_gcode",
-        "wrapping_detection_gcode", "filament_start_gcode", "filament_end_gcode",
-    ];
     fn is_ident(c: u8) -> bool {
         c.is_ascii_alphanumeric() || c == b'_'
     }
@@ -3599,7 +4034,7 @@ fn normalize_legacy_gcode_tokens(settings: &mut serde_json::Value) -> (usize, Ve
     let mut count = 0;
     let mut keys = Vec::new();
     if let Some(map) = settings.as_object_mut() {
-        for &key in KEYS {
+        for &key in GCODE_KEYS {
             let rewrites = match map.get_mut(key) {
                 Some(serde_json::Value::String(text)) => rewrite_text(text),
                 Some(serde_json::Value::Array(items)) => items.iter_mut().map(|item| match item {
@@ -3976,7 +4411,7 @@ pub fn slice_3mf_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_3mf_to_gcode_with_job_settings(input, settings_override, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, project_settings_as_saved: false, printer_not_in_engine: None })
 }
 
 pub fn slice_3mf_to_gcode_with_job_settings(
@@ -3990,14 +4425,23 @@ pub fn slice_3mf_to_gcode_for_cli(
 ) -> Result<()> {
     let CliJobSettings { overrides, nozzle, no_check, .. } = job;
     info!("Slicing 3MF (in-process): {:?}", input);
+    // Gate PROJECT_WITHOUT_PRINTABLE_ITEMS (faithful): a project whose items are all unprintable is loaded like every other one, and
+    // the load says what it says. `=0`: it is refused before.
+    let project = project::takes(input, settings_override, &job)?;
     // R1045 THREEMF_UNPRINTABLE_ITEMS: a build of unprintable items only gives the pin a Print without objects, whose
     // export fails (GCode.cpp 2812-2814, 2828-2830). FIDELITY-NOTE: reported here, before the settings are read; the pin reports
-    // it after them, so a project whose settings the pin refuses first is not told apart.
-    if crate::faithful_gate("THREEMF_UNPRINTABLE_ITEMS") && threemf_every_item_unprintable(input) {
+    // it after them, so a file whose settings the pin refuses first is not told apart.
+    if !(project && crate::faithful_gate("PROJECT_WITHOUT_PRINTABLE_ITEMS"))
+        && crate::faithful_gate("THREEMF_UNPRINTABLE_ITEMS")
+        && threemf_every_item_unprintable(input)
+    {
         return Err(anyhow::Error::new(ExportSlicingError {
             kind: "N6Slic3r12SlicingErrorE",
             message: "No object can be printed. Maybe too small".to_owned(),
         }));
+    }
+    if project {
+        return project::slice_project(input, settings_override, output, legacy_gcode, job, verbose);
     }
 
     // Load the merged mesh + embedded settings + per-instance identify_ids.
@@ -4035,7 +4479,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     let embedded_settings = if settings_override.is_none()
         && embedded_settings.is_some()
         && crate::faithful_gate("THREEMF_FOREIGN_VENDOR_DEFAULTS")
-        && !threemf_is_from_bambu_studio(input)?
+        && !threemf_settings_are_read(input)?
     {
         Some(full_print_config_defaults_json()?)
     } else {
@@ -4140,6 +4584,9 @@ pub fn slice_3mf_to_gcode_for_cli(
         // A geometry-only 3MF has no project facts, as an STL.
         settle_extruder_nozzle_stats(&mut config, &mut settings_value, embedded_settings.is_some())?;
     }
+    if nozzle.is_none() {
+        apply_installed_nozzle_diameters(&mut config, &mut settings_value)?;
+    }
     // main.cpp 10430-10518. Until slicing selects individual plates, only a
     // single imported plate gives the merged model a unique physical map.
     let multi_extruder = crate::gcode::wipe_tower::cfg_floats(&config, "nozzle_diameter").len() > 1;
@@ -4231,7 +4678,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     };
     // R1027 (gate LIVE_PRINT_EXTRUDERS): the project's Model, paint included, for the live
     // Print::extruders() (Print.cpp 481-576), which the header reads for one temperature line per
-    // extruder (GCode.cpp; worker D's START_TEMPERATURES_PIN).
+    // extruder (GCode.cpp; START_TEMPERATURES_PIN).
     let extruders_model = if crate::faithful_gate("LIVE_PRINT_EXTRUDERS") {
         if imported.is_none() {
             imported = Some(load_bbs_model_and_config(input)?);
@@ -4340,6 +4787,8 @@ pub fn slice_3mf_to_gcode_for_cli(
             tower_given: overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")),
             arranged: false,
             plate_index: 0,
+            plate_id: 0,
+            filament_volume_type_given: overrides.is_some_and(|o| o.values.contains_key("filament_volume_type")),
         },
     )?;
     let raw_settings_json = Some(settings_value.clone());
@@ -4846,7 +5295,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     // Only for a live print of several objects, the one the live validation checks.
     let clearance_event =
         clearance_violation_event(live_brim_model.as_ref().or(extruders_model.as_ref()), raw_settings_json.as_ref(), several_objects);
-    print.raw_settings = raw_settings_json;
+    print.set_raw_settings(raw_settings_json);
     print.config_block_settings = config_block_settings_json;
     if let Some(shrinkage) = &shrinkage {
         print.object_shrinkage_compensation = shrinkage.scale;
@@ -4864,6 +5313,8 @@ pub fn slice_3mf_to_gcode_for_cli(
     if let Some(model) = extruders_model {
         print.set_extruders_model(model);
     }
+    print.support_need_callback = Some(plate_report::emit_support_need);
+    print.step_warnings.callback = plate_report::says_step_warnings().then_some(plate_report::emit_step_warning);
     print.set_status_callback(|percent, message| {
         info!("Progress: {}% - {}", percent, message);
     });
@@ -4940,10 +5391,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     // (empty `.string` means valid). Warnings (is_warning) are non-fatal.
     // main.cpp 12003-12033: the event comes out of validate before its warnings and its error.
     if let Some(event) = clearance_event.as_deref() {
-        use std::io::Write;
-        let mut out = std::io::stdout();
-        let _ = out.write_all(event.as_bytes());
-        let _ = out.flush();
+        engine_events::write_record(event);
     }
     let validation = no_check_layer_height_warning(validate_and_emit_warnings(&print), no_check);
     if !validation.string.is_empty() && !validation.is_warning {
@@ -4969,9 +5417,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     info!("Running Print::process() pipeline...");
     let __timing = crate::probe_enabled("SLICE_PHASE_TIMING");
     let __t_proc = std::time::Instant::now();
-    print
-        .process(None, false)
-        .with_context(|| "Failed to process print")?;
+    process_catching_exception(|| print.process(None, false)).with_context(|| "Failed to process print")?;
     let __proc_s = __t_proc.elapsed().as_secs_f64();
     if crate::probe_enabled("LIVE_PRINT_EXTRUDERS_PROBE") {
         // diagnostic only: what the live Print::extruders() hands the header
@@ -4987,6 +5433,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     print
         .export_gcode(output)
         .with_context(|| format!("Failed to export G-code to {:?}", output))?;
+    crate::g_code::correct_filament_volume_line(output)?;
     cli_emit_filament_map_limited(&print);
     if __timing {
         let __exp_s = __t_exp.elapsed().as_secs_f64();
@@ -6075,7 +6522,27 @@ impl GcodePathConflictRefusal {
     /// main.cpp 12183 `set_outcome_failure(outcome, CLI_GCODE_PATH_CONFLICTS, conflict + ".")`: the code's sentence, a
     /// space, the conflict and a full stop (stderr after "Error: ", and result.json's error_string).
     pub fn error_string(&self) -> String {
-        format!("{} {}.", cli_error_sentence(crate::utils::CLI_GCODE_PATH_CONFLICTS), self.conflict)
+        format!("{} {}", cli_error_sentence(crate::utils::CLI_GCODE_PATH_CONFLICTS), self.detail())
+    }
+
+    /// The conflict with its full stop.
+    pub fn detail(&self) -> String {
+        format!("{}.", self.conflict)
+    }
+
+    /// src/cli_plate_print.cpp:1163-1187: the engine's conflict and what moves the two apart. `objects_arranged`: the run has
+    /// placed the plate's objects itself.
+    pub fn new(conflict: &str, objects_arranged: bool) -> Self {
+        let mut conflict = conflict.to_owned();
+        if conflict.to_lowercase().contains("tower") {
+            conflict += ". Here the tower is moved with --wipe-tower-x and --wipe-tower-y (mm from the plate's front left corner)";
+            if !objects_arranged {
+                conflict += ", and --arrange 1 places the plate's objects and the tower again";
+            }
+        } else if !objects_arranged {
+            conflict += ". The prime tower is not part of it: these two objects' toolpaths cross (supports and brims count). Give --arrange 1 to space the plate's objects again";
+        }
+        Self { conflict }
     }
 }
 
@@ -6124,6 +6591,41 @@ impl ArrangeRefusal {
         }
         m.insert("tag".into(), if self.larger_than_bed.is_some() { "ObjectLargerThanBed" } else { "ArrangeFailed" }.into());
         format!("\n[[SLICER_EVENT]] {}\n", serde_json::Value::Object(m))
+    }
+}
+
+/// A model file that could not be loaded (cli_load_slice_inputs.cpp 99-114).
+#[derive(Debug)]
+pub struct ModelLoadRefusal {
+    /// The run's first model file: the one the record names.
+    pub path: String,
+    /// What was wrong with which file; `None` for a run of one STL, which keeps its short refusal.
+    pub detail: Option<String>,
+    pub code: i32,
+}
+
+impl std::fmt::Display for ModelLoadRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.detail {
+            Some(detail) => write!(f, "Error: {detail}"),
+            None => f.write_str("Failed to load STL file"),
+        }
+    }
+}
+
+impl std::error::Error for ModelLoadRefusal {}
+
+impl ModelLoadRefusal {
+    pub fn error_string(&self) -> String {
+        match &self.detail {
+            Some(detail) => format!("{} {detail}", cli_error_sentence(self.code)),
+            None => cli_error_sentence(self.code).to_owned(),
+        }
+    }
+
+    pub fn event_record(&self) -> Option<String> {
+        let detail = self.detail.as_ref()?;
+        Some(serde_json::json!({"event": "load_error", "message": detail, "path": self.path, "tag": "ModelLoadFailed"}).to_string())
     }
 }
 
@@ -6187,9 +6689,12 @@ fn post_slice_label_names(objects: &[serde_json::Value], labels: &std::collectio
 }
 
 /// main.cpp 5361-5423 `post_slice_checks`, after the conflict check the slice mode already made before the export
-/// (12177-12187) and the critical slicing warnings (no warning of the port carries the level "critical": main.cpp
-/// 255-262 tags only 0-2): the G-code check's bits (5385-5410) and the unprintable first-layer filaments (5411-5419).
+/// (12177-12187): the critical slicing warnings, the G-code check's bits (5385-5410) and the unprintable first-layer
+/// filaments (5411-5419).
 fn post_slice_checks(print: &Print, objects: &[serde_json::Value]) -> Option<PostSliceRefusal> {
+    if let Some(warning) = plate_report::critical_warning(print) {
+        return Some(PostSliceRefusal { code: crate::utils::CLI_SLICING_ERROR, detail: cli_failure_reason::engine_reason(&warning.message) });
+    }
     if let Some(check) = print.export_gcode_check() {
         let code = check.error_code;
         if code != 0 && code != (1 << 11) {
@@ -6243,6 +6748,13 @@ pub struct ExportSlicingError {
     /// `typeid(e).name()` under the pin's compiler (Itanium mangling), e.g. `N6Slic3r12SlicingErrorE`.
     pub kind: &'static str,
     pub message: String,
+}
+
+impl ExportSlicingError {
+    /// `Slic3r::SlicingError`
+    pub const SLICING_ERROR: &'static str = "N6Slic3r12SlicingErrorE";
+    /// `Slic3r::InvalidArgument`
+    pub const INVALID_ARGUMENT: &'static str = "N6Slic3r15InvalidArgumentE";
 }
 
 impl std::fmt::Display for ExportSlicingError {
@@ -7361,7 +7873,7 @@ mod multi_nozzle_retraction_tests {
     /// R1036: the retraction_length a filament override leaves in multi_nozzle_diameter_mode, against the pin's
     /// compute_filament_override_value (PrintConfig.cpp 10601-10635 with apply_multi_nozzle_retraction_length
     /// 10552-10571): tests/data/multi_nozzle_retraction/gen.cpp linked against the pinned engine printed the
-    /// overridden values for eight configurations (vectors.txt); the port's apply_filament_overrides_in_json on the
+    /// overridden values for eight configurations (vectors.txt, the same at both pins); the port's apply_filament_overrides_in_json on the
     /// same keys gives the same numbers.
     #[test]
     fn retraction_length_rows_match_the_pin() {
@@ -7385,6 +7897,13 @@ mod multi_nozzle_retraction_tests {
             ("set-row", true, &["0.8"], &["0.5", "nil"], &["1", "2"], &["0.8", "0.8"], &["1", "1"]),
             ("two-machines", true, &["0.8", "1.2"], &["nil", "nil"], &["1", "2"], &["0.4", "0.6"], &["1", "2"]),
         ];
+        // The rule sets are read once per process: read them from the pin's resources, and leave the folder as it was.
+        if crate::faithful_gate("PIN_7AFF212_VERSION") {
+            let before = crate::utils::resources_dir();
+            crate::utils::set_resources_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../references/BambuStudio/resources"));
+            assert!(!crate::print_config::config_def::supports_multi_nozzle_diameter_mode(&DynamicPrintConfig::new()).unwrap());
+            crate::utils::set_resources_dir(&before.to_string_lossy());
+        }
         for (name, mode, machine, filament, self_index, dia_map, filament_map) in cases {
             let mut json = serde_json::json!({
                 "multi_nozzle_diameter_mode": if mode { "1" } else { "0" },
@@ -7394,6 +7913,11 @@ mod multi_nozzle_retraction_tests {
                 "filament_diameter_map": dia_map,
                 "filament_map": filament_map,
             });
+            // The lengths of 7aff212 come from the rule set of the printer model, by the extruder type of the row's variant.
+            if crate::faithful_gate("PIN_7AFF212_VERSION") {
+                json["printer_model"] = "Bambu Lab H2D".into();
+                json["filament_extruder_variant"] = vec!["Direct Drive Standard"; self_index.len()].into();
+            }
             apply_filament_overrides_in_json(&mut json);
             let got: Vec<f64> = json["retraction_length"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().parse().unwrap()).collect();
             assert_eq!(&got, &want[name], "{name}");
@@ -7438,7 +7962,7 @@ mod config_struct_defaults_tests {
     }
 }
 
-fn load_bambustudio_settings(
+pub(crate) fn load_bambustudio_settings(
     json: &serde_json::Value,
 ) -> Result<(PrintConfig, PrintObjectConfig, PrintRegionConfig)> {
     // R1036 CONFIG_STRUCT_DEFAULTS_PIN (faithful): a key the settings file does not state keeps the def table's
@@ -7478,6 +8002,18 @@ fn load_bambustudio_settings(
                 _ => continue,
             };
 
+            // ConfigBase::set_deserialize_raw (Config.cpp:636-645): old names and old values become today's before the
+            // option is looked up; a name that is no option any more is left out. Gate CONFIG_STRUCT_LEGACY_VALUES.
+            let (mut key, mut str_val) = (key.clone(), str_val);
+            if crate::faithful_gate("CONFIG_STRUCT_LEGACY_VALUES") {
+                let (mut opt_key, mut value) = (key.clone(), str_val.clone());
+                crate::print_config::config_def::PrintConfigDef::handle_legacy(&mut opt_key, &mut value);
+                if !opt_key.is_empty() {
+                    (key, str_val) = (opt_key, value);
+                }
+            }
+            let key = &key;
+
             // Try each config struct — keys may apply to multiple structs.
             let mut found = false;
             if print_config.set_deserialize(key, &str_val) {
@@ -7497,6 +8033,15 @@ fn load_bambustudio_settings(
                 recognized += 1;
             } else {
                 unrecognized += 1;
+                // Diagnostic only (PROJECT_SETTINGS_PROBE=1): an option of the three classes with a value of its own.
+                if crate::probe_enabled("PROJECT_SETTINGS_PROBE") {
+                    for class in ["PrintConfig", "PrintObjectConfig", "PrintRegionConfig"] {
+                        let defaults = crate::print_config::config_def::static_print_config_defaults(class);
+                        if let Some(default) = def_default_for_struct_loader(defaults, key).filter(|default| *default != str_val) {
+                            eprintln!("PROJECT_SETTINGS {class} {key} = {str_val:.60} is not read (default {default:.60})");
+                        }
+                    }
+                }
             }
         }
     }
@@ -7804,7 +8349,7 @@ fn config_block_settings_before_patch(settings: &serde_json::Value) -> Option<se
 /// FIDELITY-NOTE: `front_end_set_default_temps` (main.cpp:1355-1366) is not applied: it writes
 /// removed options the pin's engine has no definition for. Runs before
 /// `patch_filament_overrides_in_json`, whose overrides the pin applies on the reduced config.
-fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) {
+fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) -> (Vec<i32>, Option<DynamicPrintConfig>) {
     use crate::g_code::{
         front_end_align_per_filament_config_vectors, front_end_clamp_master_extruder_id,
         front_end_pad_vectors_to_extruder_count, front_end_project_filament_count,
@@ -7816,8 +8361,9 @@ fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) {
     let align = crate::faithful_gate("ENGINE_FRONT_END_ALIGN_PIN");
     let extruders = crate::faithful_gate("ENGINE_PRINT_APPLY_EXTRUDERS_PIN");
     let filaments = extruders && crate::faithful_gate("ENGINE_PRINT_APPLY_FILAMENTS_PIN");
+    let mut print_variant_index = vec![0];
     if !(pad || clamp || align || extruders) {
-        return;
+        return (print_variant_index, None);
     }
     let loaded = full_print_config_from_settings(settings);
     let mut cfg = loaded.clone();
@@ -7832,38 +8378,49 @@ fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) {
     if align {
         front_end_align_per_filament_config_vectors(&mut cfg.base, project_filaments);
     }
+    let mut ori_full_print_config = None;
     if extruders {
-        print_apply_update_values_to_printer_extruders(&mut cfg);
+        print_variant_index = print_apply_update_values_to_printer_extruders(&mut cfg);
         // PrintApply.cpp:1453 `m_ori_full_print_config = new_full_config;`
         let ori = cfg.clone();
         if filaments {
             print_apply_update_filament_values_to_printer_extruders(&mut cfg, &ori);
         }
+        ori_full_print_config = Some(ori);
     }
     write_changed_settings(settings, &loaded, &cfg);
+    (print_variant_index, ori_full_print_config)
 }
 
 /// What `Print::apply` sets the engine's classes from: the steps of the command line and of `Print::apply` on the settings
-/// as they were loaded. An engine with steps of its own runs them on the configuration.
-fn settings_before_print_apply(settings: &mut serde_json::Value, job: &crate::engine::FrontEndJob<'_>) -> Result<()> {
+/// as they were loaded. An engine with steps of its own runs them on the configuration. Returns `print_variant_index`
+/// (PrintApply.cpp:1438-1451) and, where the filaments' values were reduced to the extruders', the configuration before
+/// that (PrintApply.cpp:1453 `m_ori_full_print_config`).
+fn settings_before_print_apply(
+    settings: &mut serde_json::Value, job: &crate::engine::FrontEndJob<'_>,
+) -> Result<(Vec<i32>, Option<DynamicPrintConfig>)> {
+    use crate::config::ConfigOptionResolver;
     let Some(config_before_print_apply) = crate::engine::engine().config_before_print_apply() else {
-        engine_settings_as_the_pin_reads(settings);
+        let before = engine_settings_as_the_pin_reads(settings);
         if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
             apply_filament_overrides_in_json(settings);
         } else {
             patch_filament_overrides_in_json(settings);
         }
-        return Ok(());
+        return Ok(before);
     };
     let loaded = crate::print::full_print_config_from_settings(settings);
     let mut config = loaded.clone();
     config_before_print_apply(&mut config, job).map_err(anyhow::Error::msg)?;
     write_changed_settings(settings, &loaded, &config);
-    Ok(())
+    if let Some(map) = settings.as_object_mut() {
+        map.retain(|key, _| config.optptr(key).is_some() || loaded.optptr(key).is_none());
+    }
+    Ok((vec![0], None))
 }
 
 /// The options of `cfg` that are not those of `loaded` back into the settings, in the settings' own form.
-fn write_changed_settings(settings: &mut serde_json::Value, loaded: &DynamicPrintConfig, cfg: &DynamicPrintConfig) {
+pub(crate) fn write_changed_settings(settings: &mut serde_json::Value, loaded: &DynamicPrintConfig, cfg: &DynamicPrintConfig) {
     use crate::config::{ConfigBase, ConfigOptionResolver};
     let Some(map) = settings.as_object_mut() else {
         return;
@@ -8050,6 +8607,14 @@ fn apply_filament_overrides_in_json(json: &mut serde_json::Value) {
                     let mut config = DynamicPrintConfig::new();
                     config.base.set_key_value("filament_self_index", Box::new(ConfigOptionInts::from_values(self_index.clone())));
                     config.base.set_key_value("filament_diameter_map", Box::new(ConfigOptionStrings::from_values(selected.clone())));
+                    // PrintConfig.cpp 10996-11002, 11014-11015 (7aff212): the length comes from the rule set of the
+                    // printer model, for the extruder type of the row's variant.
+                    if let Some(variants) = variants.as_ref() {
+                        config.base.set_key_value("filament_extruder_variant", Box::new(ConfigOptionStrings::from_values(variants.clone())));
+                    }
+                    if let Some(serde_json::Value::String(printer_model)) = obj.get("printer_model") {
+                        config.base.set_key_value("printer_model", Box::new(crate::config::ConfigOptionString::with_value(printer_model.clone())));
+                    }
                     let filament_rows = ConfigOptionFloatsNullable::from_values(filament.iter().map(|s| parse(s)).collect());
                     let mut retraction = ConfigOptionFloatsNullable::from_values(values.iter().map(|s| parse(s)).collect());
                     let before = retraction.values.clone();
@@ -8532,7 +9097,11 @@ mod circle_compensation_settings_tests {
             "filament_diameter": ["1.75", "1.75"],
             "filament_map": ["1", "1"]
         });
-        let vectors = include_str!("../tests/data/g_code_processor/ams_times.txt");
+        let vectors = if crate::faithful_gate("PIN_7AFF212_VERSION") {
+            include_str!("../tests/data/g_code_processor/ams_times.txt")
+        } else {
+            include_str!("../tests/data/g_code_processor/ams_times_pin_56a57d0.txt")
+        };
         let mut cases = 0;
         for line in vectors.lines() {
             let fields: Vec<_> = line.split_whitespace().collect();
@@ -9034,8 +9603,8 @@ fn cli_arrange_instance_totally_inside(
 }
 
 /// main.cpp 4021-4146 `arrange_estimate_wipe_tower_size` (PartPlate::estimate_wipe_tower_size, Bambu
-/// PartPlate.cpp 2350-2440 at v02.09.01.70), the Bambu arm with the official command line's
-/// `legacy_behavior` and no global model: the tower's width, depth and height for `plate_extruder_size`
+/// PartPlate.cpp 2350-2440 at v02.09.01.70), the Bambu arm with `legacy_behavior` as the official
+/// command line passes it (the desktop does not) and no global model: the tower's width, depth and height for `plate_extruder_size`
 /// filaments over the objects that lie wholly on the plate. The filament-change length, filament diameter
 /// and extra rib length are `FullPrintConfig::defaults()`'s, as the plate's fresh Print holds them.
 #[allow(clippy::too_many_arguments)]
@@ -9049,10 +9618,11 @@ fn cli_arrange_estimate_wipe_tower_size(
     enable_wrapping_detection: bool,
     plate_box: &crate::bounding_box::BoundingBoxf3,
     exclude_boxes: &[crate::bounding_box::BoundingBoxf],
+    legacy_behavior: bool,
+    plate_filaments: &[i32],
 ) -> crate::geometry::Vec3d {
     use crate::config::ConfigOptionResolver;
     use crate::gcode::wipe_tower::WipeTower;
-    let legacy_behavior = true;
     let mut wipe_tower_size = crate::geometry::Vec3d::zero();
     let mut layer_height: f64 = 0.08f32 as f64; // hard code layer height
     let mut max_height: f64 = 0.0;
@@ -9103,6 +9673,13 @@ fn cli_arrange_estimate_wipe_tower_size(
         && filament_change_volume > 0.
     {
         volume += filament_change_volume * (plate_extruder_size - 1) as f64;
+    }
+    // src/cli_arrange_geometry.cpp 545-551 (the front end for 7aff212; PartPlate.cpp 2389-2393, 2428-2429): the
+    // height the tower is sized for, shared with Print::wipe_tower_data(). In multi-diameter mode a plate whose
+    // nozzles keep the finer layer grid sizes for that grid (wipe_tower_estimate_layer_height, PrintConfig.cpp 648).
+    // `plate_filaments` are the plate's filaments; without them the layer height is used, as before.
+    if crate::faithful_gate("PIN_7AFF212_CLI") {
+        layer_height = crate::print_config::config_def::wipe_tower_estimate_layer_height(config, plate_filaments);
     }
     if use_rib_wall {
         depth = (volume / layer_height * extra_spacing).sqrt();
@@ -9238,6 +9815,8 @@ fn cli_assemble_tower_inside_plate(
         wipe.wrapping,
         &plate_box,
         &cli_arrange_exclude_boxes(config),
+        true,
+        &[],
     );
     // libslic3r.h:77 WIPE_TOWER_MARGIN
     let margin = 15.0f64 as f32;
@@ -9255,6 +9834,147 @@ fn cli_assemble_tower_inside_plate(
     cli_arrange_set_floats_at(config, "wipe_tower_y", plate_index, y);
 }
 
+/// src/cli_project_load.cpp:13-48 `project_load_tower_inside_plate` and `project_load_tower_positions_per_plate`, with
+/// src/cli_load_slice_inputs.cpp:137-180 `put_project_towers_inside_plate` for the plate sliced: the tower of plate
+/// `plate_index` of `plate_count` put back inside the area every nozzle reaches, as Bambu Studio does when it opens a
+/// project. `model` holds the plate's objects, on the plate.
+fn cli_put_tower_inside_plate(config: &mut DynamicPrintConfig, model: &crate::model::Model, plate_index: usize, plate_count: usize) {
+    use crate::config::ConfigOptionResolver;
+    let area = cli_arrange_points(config, "printable_area");
+    if area.len() < 3 || plate_index >= plate_count {
+        return;
+    }
+    let reach = cli_tower_reach_box(config, &area);
+    let height = config.option("printable_height").and_then(|o| o.get_float().ok()).unwrap_or(0.);
+    let plate_box = crate::bounding_box::BoundingBoxf3::new_from_points(
+        crate::geometry::Vec3d::new(reach.min.x, reach.min.y, 0.),
+        crate::geometry::Vec3d::new(reach.max.x, reach.max.y, height),
+    );
+    let wipe = cli_tower_wipe_params(config);
+    let exclude = cli_arrange_exclude_boxes(config);
+
+    let mut positions = Vec::new();
+    for key in ["wipe_tower_x", "wipe_tower_y"] {
+        if !config.has(key) {
+            return;
+        }
+        let mut values = cli_arrange_floats(config.option(key));
+        if let Some(&front) = values.first().filter(|_| values.len() < plate_count) {
+            values.resize(plate_count, front);
+            let mut option = crate::config::ConfigOptionFloats::new();
+            option.values = values.clone();
+            config.set_key_value(key, Box::new(option));
+        }
+        positions.push(values);
+    }
+    if positions.iter().any(|values| values.len() <= plate_index) {
+        return;
+    }
+    // src/cli_load_slice_inputs.cpp 165-169 (the front end for 7aff212): the estimate also gets the plate's filaments.
+    let plate_filaments = arrange_plate_extruders_of_plate(model, config, plate_index);
+    let tower_size = |filaments: i32| {
+        cli_arrange_estimate_wipe_tower_size(
+            model,
+            config,
+            wipe.width as f64,
+            wipe.volume,
+            wipe.extruder_count,
+            filaments,
+            wipe.wrapping,
+            &plate_box,
+            &exclude,
+            false,
+            &plate_filaments,
+        )
+    };
+    let is_zero = |tower: &crate::geometry::Vec3d| {
+        crate::libslic3r::is_approx(tower.x, 0.0, None) || crate::libslic3r::is_approx(tower.y, 0.0, None)
+    };
+    let mut tower = tower_size(arrange_plate_extruders_of_plate(model, config, plate_index).len() as i32);
+    if is_zero(&tower) {
+        tower = tower_size(2);
+    }
+    if is_zero(&tower) {
+        return;
+    }
+    // libslic3r.h:77 WIPE_TOWER_MARGIN, BuildVolume::SceneEpsilon
+    let (m, eps) = (15.0, crate::libslic3r::EPSILON);
+    let (lo_x, lo_y) = (reach.min.x - eps + m, reach.min.y - eps + m);
+    let hi_x = lo_x.max(reach.max.x + eps - tower.x - m);
+    let hi_y = lo_y.max(reach.max.y + eps - tower.y - m);
+    let clamp = |v: f64, lo: f64, hi: f64| (v as f32).clamp(lo as f32, hi as f32);
+    cli_arrange_set_floats_at(config, "wipe_tower_x", plate_index, clamp(positions[0][plate_index], lo_x, hi_x));
+    cli_arrange_set_floats_at(config, "wipe_tower_y", plate_index, clamp(positions[1][plate_index], lo_y, hi_y));
+}
+
+/// src/cli_load_slice_inputs.cpp:1411-1434: model files take the tower place of the printer's process, which is set for
+/// one or two filaments; with the filaments the model uses the tower can be wider and must be inside the plate all the
+/// same. Gate CLI_MODEL_FILES_TOWER_INSIDE_PLATE.
+fn put_tower_of_model_files_inside_plate(
+    settings: &mut serde_json::Value, mesh: &TriangleMesh, inputs: &[std::path::PathBuf],
+) -> Result<()> {
+    if !crate::engine::engine().front_end_puts_towers_inside_plate() || !crate::faithful_gate("CLI_MODEL_FILES_TOWER_INSIDE_PLATE") {
+        return Ok(());
+    }
+    let mut model = if inputs.len() == 1 {
+        live_model_from_desktop_placement(&desktop_place_stl(mesh, settings), settings, "")
+    } else {
+        // CLI_MODEL_FILES_ANNOUNCED_ONCE (faithful): the files were announced when the run loaded them; `=0`
+        // prints each file's `model_loaded` event a second time here.
+        let mut model = cli_model_files_model_announced(inputs, !crate::faithful_gate("CLI_MODEL_FILES_ANNOUNCED_ONCE"))?;
+        cli_model_files_desktop_cells(&mut model, settings);
+        model
+    };
+    let mut config = crate::print::full_print_config_from_settings(settings);
+    let towers = |config: &DynamicPrintConfig| {
+        use crate::config::ConfigOptionResolver;
+        ["wipe_tower_x", "wipe_tower_y"].map(|key| cli_arrange_floats(config.option(key)))
+    };
+    let before = towers(&config);
+    // src/cli_load_slice_inputs.cpp 146-170 with src/cli_plate_scope.cpp 7-30: the step runs inside the plate's scope
+    // (PlateScope), and the instances of model files are not members of a plate yet when the run loads them, so the
+    // scope holds no object. The tower is therefore sized without the model: no filament of the plate, so the two
+    // that project_load_tower_inside_plate falls back to, and no height. A twin probe of
+    // wipe_tower_estimate_layer_height and WipeTower::get_limit_depth_by_height showed both in slicer_cli.
+    // CLI_MODEL_FILES_TOWER_EMPTY_SCOPE=0 sizes the tower for the model's objects and says nothing of the move, as
+    // before.
+    let empty_scope = crate::faithful_gate("CLI_MODEL_FILES_TOWER_EMPTY_SCOPE");
+    if empty_scope {
+        model.objects.clear();
+    }
+    cli_put_tower_inside_plate(&mut config, &model, 0, 1);
+    let after = towers(&config);
+    for ((key, old), new) in ["wipe_tower_x", "wipe_tower_y"].into_iter().zip(&before).zip(&after) {
+        if old != new {
+            settings[key] = serde_json::Value::Array(new.iter().map(|v| serde_json::Value::String(v.to_string())).collect());
+        }
+    }
+    // src/cli_load_slice_inputs.cpp 171-178 and 1403-1417: the plate whose tower moved, said only when the run prints a
+    // tower. The record's keys are in nlohmann's order.
+    if empty_scope {
+        use crate::config::ConfigOptionResolver;
+        let position = |lists: &[Vec<f64>; 2]| match (lists[0].first(), lists[1].first()) {
+            (Some(&x), Some(&y)) => (x, y),
+            _ => (f64::NAN, f64::NAN),
+        };
+        let (before, after) = (position(&before), position(&after));
+        let tower_on = config.option("enable_prime_tower").and_then(|o| o.get_bool().ok()).unwrap_or(false);
+        if !before.0.is_nan()
+            && !after.0.is_nan()
+            && ((before.0 - after.0).abs() > 1e-3 || (before.1 - after.1).abs() > 1e-3)
+            && tower_on
+        {
+            let list = format!("plate 1: ({:.2}, {:.2}) -> ({:.2}, {:.2})", before.0, before.1, after.0, after.1);
+            engine_events::emit_event(&serde_json::json!({
+                "event": "config_normalized",
+                "message": format!("The prime tower was put inside the printer's plate: {list}"),
+                "tag": "PrimeTowerMoved",
+            }));
+        }
+    }
+    Ok(())
+}
+
 /// main.cpp 4547-4651 (Bambu build): the prime tower as a fixed item of the arrangement (BambuStudio.cpp
 /// 5770-5878), where the plate's `wipe_tower_x/y` put it, clamped inside the bed; the clamped position is
 /// written back to the plate's entry. Nothing is added for a one-filament plate without smooth timelapse or
@@ -9264,11 +9984,10 @@ fn cli_arrange_add_wipe_tower_item(
     config: &mut DynamicPrintConfig,
     unselected: &mut crate::arrange::ArrangePolygons,
     selected_count: usize,
-    enable_timelapse: bool,
-    printer_model_id: &str,
+    run: &BedArrangement,
 ) {
     use crate::config::ConfigOptionResolver;
-    let plate_index = 0usize;
+    let plate_index = run.plate_index;
     let area = cli_arrange_points(config, "printable_area");
     if area.len() < 3 {
         return;
@@ -9288,7 +10007,7 @@ fn cli_arrange_add_wipe_tower_item(
     let enable_wrapping_detect = config.option("enable_wrapping_detection").and_then(|o| o.get_bool().ok()).unwrap_or(false);
     let wrapping_area_empty = cli_arrange_points(config, "wrapping_exclude_area").is_empty();
     // BambuStudio.cpp 4183-4187: --enable-timelapse with a smooth timelapse_type
-    let is_smooth_timelapse = enable_timelapse && config.option("timelapse_type").and_then(|o| o.get_int().ok()) == Some(1);
+    let is_smooth_timelapse = run.enable_timelapse && config.option("timelapse_type").and_then(|o| o.get_int().ok()) == Some(1);
     if !(config.has("wipe_tower_x") && (is_smooth_timelapse || !is_seq_print || selected_count <= 1)) {
         return;
     }
@@ -9303,8 +10022,9 @@ fn cli_arrange_add_wipe_tower_item(
         }
     }
     let v = if volumes.is_empty() { 0. } else { crate::utils::get_max_element(&volumes) };
-    // A model file's plate has no slice_info: the filaments its objects use.
-    let filaments_cnt = arrange_plate_extruders(model, config).len() as u32;
+    // The plate's filament count from its last slice (slice_info), else the filaments its objects use.
+    let plate_filaments = arrange_plate_extruders_of_plate(model, config, plate_index);
+    let filaments_cnt = if run.sliced_filament_count == 0 { plate_filaments.len() } else { run.sliced_filament_count } as u32;
     if filaments_cnt <= 1 && !is_smooth_timelapse && (!enable_wrapping_detect || wrapping_area_empty) {
         // Not a multi-colour plate: no tower to keep clear of.
         return;
@@ -9320,6 +10040,9 @@ fn cli_arrange_add_wipe_tower_item(
         enable_wrapping_detect,
         &plate_box,
         &exclude_boxes,
+        true,
+        // src/cli_plate_arrange.cpp 663-665 (the front end for 7aff212): the plate's filaments.
+        &plate_filaments,
     );
     let plate_width = if area.len() >= 4 { (area[2].x - area[0].x) as i32 } else { bed.size().x as i32 };
     let plate_depth = if area.len() >= 4 { (area[2].y - area[0].y) as i32 } else { bed.size().y as i32 };
@@ -9343,7 +10066,7 @@ fn cli_arrange_add_wipe_tower_item(
     if several_areas
         && ((x as f64) < reach.min.x || ((x + w) as f64) > reach.max.x || (y as f64) < reach.min.y || ((y + depth) as f64) > reach.max.y)
     {
-        cli_assemble_tower_inside_plate(config, model, plate_index, true, printer_model_id);
+        cli_assemble_tower_inside_plate(config, model, plate_index, true, run.printer_model_id);
         x = cli_arrange_get_at(&cli_arrange_floats(config.option("wipe_tower_x")), plate_index) as f32;
         y = cli_arrange_get_at(&cli_arrange_floats(config.option("wipe_tower_y")), plate_index) as f32;
     }
@@ -9382,21 +10105,55 @@ fn cli_arrange_add_wipe_tower_item(
     unselected.push(wipe_tower_ap);
 }
 
+/// What `arrange_on_bed` (src/cli_plate_arrange.cpp:833-901) reads of its run beside the plate and its settings.
+#[derive(Clone, Default)]
+pub(crate) struct BedArrangement<'a> {
+    /// `--enable-timelapse`
+    pub enable_timelapse: bool,
+    /// The printer preset's model id (`g_preset_printer_model_id`).
+    pub printer_model_id: &'a str,
+    pub plate_index: usize,
+    /// The plate's filament count from its last slice, 0 when it has none.
+    pub sliced_filament_count: usize,
+    /// `--allow-rotations`
+    pub allow_rotations: bool,
+    /// Whether `--rotate` may be offered alone for this run ([`cli_bed_fit::rotate_flag_eligible`]).
+    pub rotate_flag_ok: bool,
+    /// Inside a replay of the arrangement ([`cli_bed_fit::plate_arranges`]).
+    pub replaying: bool,
+}
+
+/// src/cli_plate_arrange.cpp:489-500 `refuse_oversized`: the refusal of an object larger than the bed, with its size
+/// against the bed, the ways out, and `advice` for this case.
+fn refuse_oversized(config: &DynamicPrintConfig, object: &crate::model::ModelObject, size: &crate::geometry::Vec3, advice: &str) -> ArrangeRefusal {
+    let detail = format!(
+        "Object '{}' is {} x {} x {} mm; the bed is {}. Scale the object down, split it across plates, or use a bigger printer.{advice}",
+        object.name,
+        cli_mm_text(size.x),
+        cli_mm_text(size.y),
+        cli_mm_text(size.z),
+        cli_bed_size_text(config)
+    );
+    ArrangeRefusal { detail, larger_than_bed: Some(object.name.clone()) }
+}
+
 /// main.cpp 4471-4783 `arrange_on_bed` for model files (Bambu arm), not called on the live path: the
 /// instances' polygons, the exclusion areas, the arrangement settings, `arrangement::arrange`, the results
 /// written back (`apply_arrange_result`, ModelArrange.cpp 98-107), `ensure_on_bed`, and each object's
 /// centre as the `arranged` event reports it (main.cpp 3542-3547, 4764-4770). The prime tower's fixed item
-/// (4547-4651; R1032, gate CLI_ARRANGE_PRIME_TOWER_ITEM, faithful) with `enable_timelapse` the
-/// `--enable-timelapse` switch and `printer_model_id` the printer preset's model id
-/// (`g_preset_printer_model_id`); its clamped position is written back to `config`. `None` when the
-/// arrangement fails.
+/// (4547-4651; R1032, gate CLI_ARRANGE_PRIME_TOWER_ITEM, faithful); its clamped position is written back to
+/// `config`. The refusal when the arrangement fails.
+///
+/// Gate CLI_BED_FIT_ADVICE (faithful): src/cli_plate_arrange.cpp:846-862 and 523-583. Before the arrangement only an
+/// object taller than the bed is refused; a wide one gets its chance to be arranged, and the refusal names the turn that
+/// fits it. `=0`: an object that fits in neither orientation is refused before the arrangement, without advice.
 #[allow(dead_code)]
 pub(crate) fn cli_arrange_model_files(
     model: &mut crate::model::Model,
     config: &mut DynamicPrintConfig,
-    enable_timelapse: bool,
-    printer_model_id: &str,
+    run: &BedArrangement,
 ) -> std::result::Result<Vec<(String, f64, f64)>, ArrangeRefusal> {
+    let advice = crate::faithful_gate("CLI_BED_FIT_ADVICE");
     // R1055 (gate CLI_OBJECT_LARGER_THAN_BED_REFUSAL, faithful): main.cpp 4481-4511, each instance on its own
     // against the bed before anything is arranged. One that fits in neither orientation, or is taller than the
     // printable height, ends the plate with CLI_NO_SUITABLE_OBJECTS and the `plate_error` event
@@ -9417,19 +10174,11 @@ pub(crate) fn cli_arrange_model_files(
                 let size = object.instance_bounding_box(i, false).size();
                 let fits_as_is = size.x <= bed.size().x + epsilon && size.y <= bed.size().y + epsilon;
                 let fits_turned = size.y <= bed.size().x + epsilon && size.x <= bed.size().y + epsilon;
-                let too_wide = !fits_as_is && !fits_turned;
+                let too_wide = !advice && !fits_as_is && !fits_turned;
                 let too_tall = bed_height > 0.0 && size.z > bed_height + epsilon;
                 if too_wide || too_tall {
-                    // 3549-3552 `object_size_text`
-                    let detail = format!(
-                        "Object '{}' is {} x {} x {} mm; the bed is {}. Scale the object down, split it across plates, or use a bigger printer.",
-                        object.name,
-                        cli_mm_text(size.x),
-                        cli_mm_text(size.y),
-                        cli_mm_text(size.z),
-                        cli_bed_size_text(config)
-                    );
-                    return Err(ArrangeRefusal { detail, larger_than_bed: Some(object.name.clone()) });
+                    let what_to_do = if advice { " It is too tall for this bed. Try another way up to keep its size." } else { "" };
+                    return Err(refuse_oversized(config, object, &size, what_to_do));
                 }
             }
         }
@@ -9459,12 +10208,12 @@ pub(crate) fn cli_arrange_model_files(
     let mut unselected = crate::arrange::ArrangePolygons::new();
     // main.cpp 4547-4651
     if crate::faithful_gate("CLI_ARRANGE_PRIME_TOWER_ITEM") {
-        cli_arrange_add_wipe_tower_item(model, config, &mut unselected, selected.len(), enable_timelapse, printer_model_id);
+        cli_arrange_add_wipe_tower_item(model, config, &mut unselected, selected.len(), run);
     }
     let config: &DynamicPrintConfig = config;
     // main.cpp 4657
     cli_arrange_add_exclude_areas(&mut unselected, config, 0);
-    let (mut params, beds) = cli_model_files_arrange_params(config, &mut selected, &mut unselected);
+    let (mut params, beds) = cli_model_files_arrange_params(config, run.allow_rotations, &mut selected, &mut unselected);
     // main.cpp 4710
     cli_arrange_add_exclude_areas(&mut params.excluded_regions, config, crate::scale(1.0));
     // main.cpp 4713-4714
@@ -9474,6 +10223,8 @@ pub(crate) fn cli_arrange_model_files(
     // those the ones whose box does not fit the bed as it stands (4738-4741).
     let mut off_bed = String::new();
     let mut only_turned = String::new();
+    let mut turn_advice = String::new();
+    let mut plate_arranges_turned: Option<bool> = None;
     let mut bed = crate::bounding_box::BoundingBoxf::new();
     for pt in &cli_arrange_points(config, "printable_area") {
         bed.merge_point(*pt);
@@ -9488,6 +10239,26 @@ pub(crate) fn cli_arrange_model_files(
         let (oi, ii) = owners[k];
         let object = &model.objects[oi];
         let size = object.instance_bounding_box(ii, false).size();
+        if advice {
+            if let Some(turn) = cli_bed_fit::oversized_fitting_z_rotation(object, ii, config) {
+                let turned_fits = |turned: &mut crate::model::Model| cli_bed_fit::plate_arranges(turned, config, run, false);
+                // One replay for the whole plate.
+                let arrange_fits =
+                    || *plate_arranges_turned.get_or_insert_with(|| cli_bed_fit::plate_arranges(&mut model.clone(), config, run, true));
+                let turn_text = cli_bed_fit::full_size_turn_advice(turn, object, ii, run, turned_fits, arrange_fits);
+                if !turn_text.is_empty() {
+                    turn_advice += &format!(" {}:{turn_text}", object.name);
+                }
+                continue;
+            }
+            let (width, depth) = (bed.size().x + crate::libslic3r::EPSILON, bed.size().y + crate::libslic3r::EPSILON);
+            let fits_as_is = size.x <= width && size.y <= depth;
+            let fits_turned = size.y <= width && size.x <= depth;
+            if !fits_as_is && !fits_turned {
+                return Err(refuse_oversized(config, object, &size, " Try another way up to keep its size."));
+            }
+            continue;
+        }
         if !(size.x <= bed.size().x + crate::libslic3r::EPSILON && size.y <= bed.size().y + crate::libslic3r::EPSILON) {
             only_turned += if only_turned.is_empty() { "'" } else { ", '" };
             only_turned += &object.name;
@@ -9508,6 +10279,7 @@ pub(crate) fn cli_arrange_model_files(
                 if only_turned.contains(',') { "" } else { "s" }
             );
         }
+        detail += &turn_advice;
         return Err(ArrangeRefusal { detail, larger_than_bed: None });
     }
     for (aps, owners) in [(&selected, &owners), (&unprintable, &unprintable_owners)] {
@@ -9558,7 +10330,7 @@ mod cli_model_files_arrange_params_tests {
     fn parameters_follow_main_cpp() {
         let config = crate::g_code::full_print_config_from_settings(&settings("by layer", "corexy"));
         let (mut selected, mut unselected) = (crate::arrange::ArrangePolygons::new(), crate::arrange::ArrangePolygons::new());
-        let (params, beds) = cli_model_files_arrange_params(&config, &mut selected, &mut unselected);
+        let (params, beds) = cli_model_files_arrange_params(&config, false, &mut selected, &mut unselected);
         assert!(!params.is_seq_print);
         assert!(!params.allow_rotations);
         assert!(params.allow_multi_materials_on_same_plate);
@@ -9578,7 +10350,7 @@ mod cli_model_files_arrange_params_tests {
         assert!((crate::scale(256.0) - bb.max.y - bb.min.y).abs() <= 1);
 
         let config = crate::g_code::full_print_config_from_settings(&settings("by object", "i3"));
-        let (params, _) = cli_model_files_arrange_params(&config, &mut selected, &mut unselected);
+        let (params, _) = cli_model_files_arrange_params(&config, false, &mut selected, &mut unselected);
         assert!(params.is_seq_print);
         assert!(params.align_to_y_axis);
     }
@@ -9630,7 +10402,7 @@ mod cli_arrange_model_files_tests {
         ];
         for (count, expected) in cases {
             let mut model = load_cubes(count);
-            let placed = cli_arrange_model_files(&mut model, &mut config.clone(), false, "").expect("arranged");
+            let placed = cli_arrange_model_files(&mut model, &mut config.clone(), &BedArrangement::default()).expect("arranged");
             let expected: Vec<(String, f64, f64)> = expected.iter().map(|&(n, x, y)| (n.to_owned(), x, y)).collect();
             assert_eq!(placed, expected, "{count} cubes");
         }
@@ -9654,7 +10426,7 @@ mod cli_arrange_model_files_tests {
         for (count, expected) in cases {
             let mut model = load_cubes(count);
             let mut run_config = config.clone();
-            let placed = cli_arrange_model_files(&mut model, &mut run_config, true, "").expect("arranged");
+            let placed = cli_arrange_model_files(&mut model, &mut run_config, &BedArrangement { enable_timelapse: true, ..Default::default() }).expect("arranged");
             let expected: Vec<(String, f64, f64)> = expected.iter().map(|&(n, x, y)| (n.to_owned(), x, y)).collect();
             assert_eq!(placed, expected, "{count} cubes around the tower");
         }

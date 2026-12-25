@@ -14,17 +14,15 @@ use libslic3r::print_apply::{generate_print_object_regions, object_config_from_m
 use libslic3r::print_config::config_def::{static_print_config_members, DynamicPrintConfig};
 use libslic3r::triangle_mesh::make_cube;
 use libslic3r_snapmaker::print_apply::{full_print_config_diffs, print_config_diffs};
-use std::io::Read;
+
+#[path = "pin_vectors/mod.rs"]
+mod pin_vectors;
 
 fn read_vectors() -> String {
     if let Ok(path) = std::env::var("SNAP_PRINT_APPLY_VECTORS") {
         return std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     }
-    let path = format!("{}/tests/data/print_apply/print_apply.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors("print_apply/print_apply.txt.gz")
 }
 
 /// `<key> <value>`

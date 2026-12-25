@@ -762,7 +762,7 @@ fn run_scenario(r: &mut Run, scenario: i32) {
             // slices_to_regions: the four combinations of its two flags.
             for flags in 0..4 {
                 let by_region =
-                    slices_to_regions(&mo.volumes, &shared.borrow(), &zs, by_volume.clone(), (flags & 1) != 0, (flags & 2) != 0, &no_cancel).unwrap();
+                    slices_to_regions(&mo.volumes, &shared.borrow(), &zs, by_volume.clone(), (flags & 1) != 0, OverlapCarving::Volumes { order_independent: (flags & 2) != 0 }, &no_cancel).unwrap();
                 r.out(format!("{t} slices_to_regions {flags} {}", by_region.len()));
                 for (k, layers) in by_region.iter().enumerate() {
                     dump_by_layer(r, &format!("{t} slices_to_regions {flags} region {k}"), layers);

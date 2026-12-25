@@ -61,6 +61,7 @@ counter_coef_3	-0.11
 counter_limit_max	0.05
 counter_limit_min	-0.04
 counterbore_hole_bridging	none
+cross_part_color_penetration	1
 curr_bed_type	Cool Plate
 default_acceleration	500
 default_ams_type	-1
@@ -75,6 +76,8 @@ detect_thin_wall	0
 diameter_limit	50
 draft_shield	disabled
 during_print_exhaust_fan_speed	60
+effect_plate_temp	45
+effect_plate_temp_initial_layer	45
 elefant_foot_compensation	0
 embedding_wall_into_infill	0
 enable_arc_fitting	0
@@ -446,6 +449,7 @@ retraction_speed	30
 role_base_wipe_speed	1
 scan_first_layer	0
 scarf_angle_threshold	155
+seam_embedded_headroom	0
 seam_gap	15%
 seam_placement_away_from_overhangs	0
 seam_position	aligned

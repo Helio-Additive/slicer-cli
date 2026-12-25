@@ -1,4 +1,4 @@
-//! `Print::validate()` (Print.cpp:1597-2175) and the clearance checks it calls. The front end calls it after
+//! `Print::validate()` (Print.cpp:1606-2184) and the clearance checks it calls. The front end calls it after
 //! `Print::apply()` and before `Print::process()`.
 //!
 //! `Print::check_multi_filament_valid()` with the functions it needs is not here: only the desktop's screens and the
@@ -98,7 +98,7 @@ fn plate_index(print: &Print) -> usize {
     usize::try_from(print.m_model.curr_plate_index).unwrap_or(0)
 }
 
-/// PrintConfig.cpp:9354-9367 `Polygons get_bed_excluded_area(const PrintConfig& cfg)`, moved to the plate.
+/// PrintConfig.cpp:9471-9484 `Polygons get_bed_excluded_area(const PrintConfig& cfg)`, moved to the plate.
 fn bed_excluded_area(print: &Print) -> Vec<Polygon> {
     let mut exclude_poly = Polygon::default();
     for pt in print.config().points("bed_exclude_area") {
@@ -122,7 +122,7 @@ fn add_object_sentence(exception: &mut StringObjectException, sentence: String, 
     }
 }
 
-/// Print.cpp:1096-1421 `StringObjectException Print::sequential_print_clearance_valid(const Print &print, Polygons *polygons,
+/// Print.cpp:1105-1430 `StringObjectException Print::sequential_print_clearance_valid(const Print &print, Polygons *polygons,
 /// std::vector<std::pair<Polygon, float>>* height_polygons)`.
 ///
 /// The C++ also numbers the instances here (`ModelInstance::arrange_order`) in the order of the objects in the model, which
@@ -260,7 +260,7 @@ pub fn sequential_print_clearance_valid(print: &Print, collisions: &mut Collisio
     Ok(single_object_exception)
 }
 
-/// GCode.cpp:2478-2532 `sort_object_instances_by_model_order(print, true)`, with each instance as the place of its object in
+/// GCode.cpp:2487-2541 `sort_object_instances_by_model_order(print, true)`, with each instance as the place of its object in
 /// `print.objects()` and its own place there.
 fn object_instances_by_model_order(print: &Print) -> Vec<(usize, usize)> {
     let mut instances: Vec<(usize, usize)> =
@@ -270,7 +270,7 @@ fn object_instances_by_model_order(print: &Print) -> Vec<(usize, usize)> {
     instances
 }
 
-/// Print.cpp:1424-1516 `static StringObjectException layered_print_cleareance_valid(const Print &print, StringObjectException
+/// Print.cpp:1433-1525 `static StringObjectException layered_print_cleareance_valid(const Print &print, StringObjectException
 /// *warning)`
 fn layered_print_cleareance_valid(print: &Print, warning: &mut StringObjectException) -> StringObjectException {
     let print_instances_ordered = object_instances_by_model_order(print);
@@ -343,7 +343,7 @@ fn layered_print_cleareance_valid(print: &Print, warning: &mut StringObjectExcep
     StringObjectException::default()
 }
 
-/// Print.cpp:1608-1618: the checks of a print by object.
+/// Print.cpp:1617-1627: the checks of a print by object.
 fn validate_by_object(print: &Print, collisions: &mut Collisions) -> Result<StringObjectException, String> {
     if enable_timelapse_print(print.config()) {
         return Ok(error_text("Smooth mode of timelapse is not supported when \"by object\" sequence is enabled."));
@@ -357,7 +357,7 @@ fn validate_by_object(print: &Print, collisions: &mut Collisions) -> Result<Stri
     Ok(ret)
 }
 
-/// Print.cpp:1591-1593 `regex_g92e0`, `^[ \t]*[gG]92[ \t]*[eE](0(\.0*)?|\.0+)[ \t]*(;.*)?$`, searched in `gcode`: matches "G92
+/// Print.cpp:1600-1602 `regex_g92e0`, `^[ \t]*[gG]92[ \t]*[eE](0(\.0*)?|\.0+)[ \t]*(;.*)?$`, searched in `gcode`: matches "G92
 /// E0" with various forms of writing the zero and with an optional comment.
 fn has_g92e0(gcode: &str) -> bool {
     fn skip(text: &[u8], chars: &[u8]) -> usize {
@@ -402,7 +402,7 @@ fn get_abs_value(config: &DynamicPrintConfig, key: &str) -> f64 {
     option.vector_values_any().and_then(|values| values.downcast_ref::<Vec<f64>>()).map_or(0., |values| values[0])
 }
 
-/// Print.cpp:2014-2169: check if print speed/accel/jerk is higher than the maximum speed of the printer.
+/// Print.cpp:2023-2178: check if print speed/accel/jerk is higher than the maximum speed of the printer.
 fn check_motion_ability(print: &Print, warning: &mut StringObjectException) {
     let config = print.config();
     let object_config = &print.m_default_object_config;
@@ -513,7 +513,7 @@ fn check_motion_ability(print: &Print, warning: &mut StringObjectException) {
     }
 }
 
-/// Print.cpp:1597-2175 `StringObjectException Print::validate(StringObjectException *warning, Polygons* collison_polygons,
+/// Print.cpp:1606-2184 `StringObjectException Print::validate(StringObjectException *warning, Polygons* collison_polygons,
 /// std::vector<std::pair<Polygon, float>>* height_polygons) const`. The collisions are [`by_object_collisions`]'s.
 /// Precondition: Print::validate() requires the Print::apply() to be called its invocation.
 fn validate_print(print: &Print, is_bbl_printer: bool, warning: &mut StringObjectException) -> Result<StringObjectException, String> {
@@ -675,7 +675,7 @@ fn validate_print(print: &Print, is_bbl_printer: bool, warning: &mut StringObjec
     Ok(StringObjectException::default())
 }
 
-/// Print.cpp:1708-1813: what a print with a prime tower has to keep.
+/// Print.cpp:1717-1822: what a print with a prime tower has to keep.
 fn validate_wipe_tower(
     print: &Print,
     extruders: &[u32],
@@ -753,7 +753,7 @@ fn validate_wipe_tower(
     None
 }
 
-/// Print.cpp:1815-1958: the supports, the layer heights and the line widths of every object against the nozzles.
+/// Print.cpp:1824-1967: the supports, the layer heights and the line widths of every object against the nozzles.
 fn validate_line_widths(print: &Print, extruders: &[u32], warning: &mut StringObjectException) -> Result<Option<StringObjectException>, String> {
     let config = print.config();
 

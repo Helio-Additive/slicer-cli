@@ -13,11 +13,12 @@
 //! The Rust Print is given the same "pre" state (the port has no faithful `Print::apply`), the call
 //! is made, and every option of the four configurations must serialize as the pin's.
 
+mod pin_vectors;
+
 use libslic3r::config::*;
 use libslic3r::print::faithful::Print;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use std::collections::BTreeMap;
-use std::io::Read;
 
 fn hex(s: &str) -> String {
     if s.is_empty() {
@@ -122,9 +123,7 @@ enum Call {
 
 #[test]
 fn update_filament_maps_to_config_matches_the_pin() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/print_filament_maps/vectors.txt.gz");
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(path).expect("vectors")).read_to_string(&mut text).expect("gzip");
+    let text = pin_vectors::read_pin_vectors("print_filament_maps/vectors.txt.gz");
 
     // The "pre" state of every configuration.
     type PreLines = BTreeMap<String, Vec<(String, String, Vec<String>)>>;

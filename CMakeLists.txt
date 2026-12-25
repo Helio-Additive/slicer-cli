@@ -113,7 +113,7 @@ if(ENGINE STREQUAL "orca")
   # checked here as upstream does.
   if(MSVC AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     if(MSVC_VERSION LESS 1928)
-      message(FATAL_ERROR "OrcaSlicer v2.5.2 needs Visual Studio 2019 16.8 (MSVC 19.28) or newer; found MSVC ${MSVC_VERSION}.")
+      message(FATAL_ERROR "OrcaSlicer v2.5.4 needs Visual Studio 2019 16.8 (MSVC 19.28) or newer; found MSVC ${MSVC_VERSION}.")
     endif()
     add_compile_options(/Zc:lambda)
   endif()
@@ -141,6 +141,21 @@ elseif(ENGINE STREQUAL "snapmaker")
   message(STATUS "ENGINE = snapmaker (Snapmaker Orca)")
 else()
   message(FATAL_ERROR "Unknown ENGINE='${ENGINE}'. Use -DENGINE=bambu, -DENGINE=orca or -DENGINE=snapmaker")
+endif()
+
+# Snapmaker Orca's resources in the build tree, where every program looks for
+# them as a package keeps them (resources/snapmaker beside the binary): from
+# v2.4.2 its presets are in a submodule its own build mirrors into its source
+# tree, which slicer-cli never writes (cmake/snapmaker_resources.cmake). Every
+# engine's build makes it: all three programs read the Snapmaker printers for
+# --engine-info.
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/references/SnapmakerOrca"
+          "-DDEST=${CMAKE_BINARY_DIR}/resources/snapmaker"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/snapmaker_resources.cmake"
+  RESULT_VARIABLE _snapmaker_resources_result)
+if(NOT _snapmaker_resources_result STREQUAL "0")
+  message(FATAL_ERROR "Snapmaker Orca resources could not be made in the build tree (${_snapmaker_resources_result})")
 endif()
 
 get_filename_component(REF_SRC "${ENGINE_ROOT}/src" ABSOLUTE)
@@ -256,11 +271,11 @@ if(ENGINE STREQUAL "bambu" OR ENGINE STREQUAL "snapmaker")
       NO_DEFAULT_PATH)
     if(NOT CGAL_FOUND AND ENGINE STREQUAL "snapmaker")
       message(FATAL_ERROR
-        "Snapmaker Orca v2.4.1 requires the Bambu-patched CGAL 5.4 it pins. "
+        "Snapmaker Orca v2.4.2 requires the Bambu-patched CGAL 5.4 it pins. "
         "Run ENGINE=snapmaker ./install_deps.sh, or set CGAL_DIR to its project-managed package.")
     elseif(NOT CGAL_FOUND)
       message(FATAL_ERROR
-        "BambuStudio v02.09.01.70 requires Bambu-patched CGAL 5.4. "
+        "BambuStudio v02.09.02.65 requires Bambu-patched CGAL 5.4. "
         "Run ./install_deps.sh, or set CGAL_DIR to its project-managed package.")
     endif()
   endif()
@@ -274,7 +289,7 @@ elseif(UNIX AND NOT APPLE)
       NO_DEFAULT_PATH)
     if(NOT CGAL_FOUND)
       message(FATAL_ERROR
-        "OrcaSlicer v2.5.2 requires the CGAL 6.2.1 it pins (deps/CGAL/CGAL.cmake at f92a7c0). "
+        "OrcaSlicer v2.5.4 requires the CGAL 6.2.1 it pins (deps/CGAL/CGAL.cmake at 74449c7). "
         "Run ./install_deps.sh, or set CGAL_DIR to its project-managed package.")
     endif()
   endif()
@@ -284,7 +299,7 @@ else()
   # 6.2 on. Say so here; the compiler would only name the missing header.
   if(CGAL_VERSION VERSION_LESS "6.2")
     message(FATAL_ERROR
-      "OrcaSlicer v2.5.2 needs CGAL 6.2 or newer (it pins 6.2.1); found ${CGAL_VERSION} at ${CGAL_DIR}. "
+      "OrcaSlicer v2.5.4 needs CGAL 6.2 or newer (it pins 6.2.1); found ${CGAL_VERSION} at ${CGAL_DIR}. "
       "On Windows install it with --overlay-ports=ci/vcpkg-overlays-orca.")
   endif()
 endif()
@@ -953,6 +968,11 @@ endif()
 if(APPLE)
   find_library(FOUNDATION Foundation REQUIRED)
   target_link_libraries(libslic3r_core PUBLIC ${FOUNDATION})
+  # Bambu Studio from v02.09.02 normalises paths with CoreFoundation
+  # (normalize_utf8_nfd, utils.cpp 1103-1133) and links it (src/libslic3r/CMakeLists.txt 790-795
+  # at 7aff212).
+  find_library(COREFOUNDATION CoreFoundation REQUIRED)
+  target_link_libraries(libslic3r_core PUBLIC ${COREFOUNDATION})
   find_library(MODELIO ModelIO)
   if(MODELIO)
     target_link_libraries(libslic3r_core PUBLIC ${MODELIO})
@@ -1015,8 +1035,15 @@ add_executable(slicer_cli src/cli_result_json.cpp
     src/cli_arrange_geometry.cpp
     src/cli_preset_staging.cpp
     src/cli_percent_widths.cpp
-    src/cli_project_settings.cpp src/cli_project_load.cpp src/cli_bed_fit.cpp)
+    src/cli_project_settings.cpp src/cli_project_load.cpp src/cli_bed_fit.cpp
+    src/cli_import_positions.cpp)
 target_link_libraries(slicer_cli PRIVATE libslic3r_core)
+# Bambu Studio's own command-line helpers (src/CLIUtils.cpp, new in 2.9.2:
+# --switch-process, user filament nil values, the filament colour check),
+# compiled in place as upstream has them; they use libslic3r only.
+if(ENGINE STREQUAL "bambu")
+  target_sources(slicer_cli PRIVATE "${REF_SRC}/CLIUtils.cpp")
+endif()
 
 # ─── Plate pictures ─────────────────────────────────────────────────────────
 # The official command lines draw a sliced project's plate pictures with their
@@ -1116,6 +1143,7 @@ target_include_directories(slicer_cli PRIVATE
     "${REF_SRC}"
     "${LIBSLIC3R_DIR}"
     "${LIBSLIC3R_REF_DIR}"
+    "${EXPAT_INCLUDE_DIRS}"
     "${SUBLIB_DIR}/miniz"
     "${OpenCASCADE_INCLUDE_DIR}")
 

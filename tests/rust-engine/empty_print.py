@@ -28,10 +28,15 @@ def main():
     binary = os.path.abspath(sys.argv[1])
     env = dict(os.environ)
     env["THREEMF_UNPRINTABLE_ITEMS"] = "0"
+    # The arm exists on the path a project took before it was loaded as a Model: PROJECT_MODEL_PATH=0.
+    env["PROJECT_MODEL_PATH"] = "0"
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copyfile(os.path.join(DATA, NAME), os.path.join(tmp, NAME))
-        run = subprocess.run([binary, "-o", "out.gcode", NAME], cwd=tmp, capture_output=True, text=True, env=env)
+        # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+        # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+        run = subprocess.run([binary, "--project-settings-as-saved", "-o", "out.gcode", NAME], cwd=tmp, capture_output=True, text=True,
+                             env=env)
         out = os.path.join(tmp, "out.gcode")
         if run.returncode != 0 or not os.path.exists(out):
             print(f"FAIL {NAME}: exit {run.returncode}: {(run.stdout + run.stderr)[-300:]}")

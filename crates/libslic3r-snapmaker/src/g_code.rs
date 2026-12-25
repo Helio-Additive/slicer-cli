@@ -5,6 +5,7 @@
 
 pub(crate) mod do_export;
 mod extrude;
+mod local_z;
 mod placeholder_parser_integration;
 mod process_layer;
 mod travel;
@@ -35,6 +36,7 @@ use crate::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
 use libslic3r::extrusion_entity::ExtrusionRole;
 use libslic3r::geometry::{Point, Vec2d};
 use libslic3r::layer::Layer;
+use libslic3r::print_base::{SlicingNotificationType, StepWarning, WarningLevel};
 use libslic3r::print_config::config_def::{static_print_config_defaults, DynamicPrintConfig};
 use libslic3r::libslic3r::scaling_factor;
 use libslic3r::libslic3r::EPSILON;
@@ -44,8 +46,38 @@ use std::collections::{BTreeMap, BTreeSet};
 /// libslic3r.h:65
 pub const MAXIMUM_EXTRUDER_NUMBER: usize = 64;
 
-/// The message of the exception a function of the C++ throws.
-pub type ExportResult<T> = Result<T, String>;
+/// An exception of the export: what the C++ throws, with its type. A bare message is a `RuntimeError`.
+#[derive(Debug)]
+pub struct Thrown {
+    /// The type as cli_plate_print.cpp:1341-1363 names it: `typeid(e).name()` but for those it knows.
+    pub kind: &'static str,
+    pub message: String,
+}
+
+impl Thrown {
+    pub fn slicing_error(message: &str) -> Self {
+        Self { kind: "N6Slic3r12SlicingErrorE", message: message.to_owned() }
+    }
+
+    pub fn invalid_argument(message: String) -> Self {
+        Self { kind: "N6Slic3r15InvalidArgumentE", message }
+    }
+}
+
+impl From<String> for Thrown {
+    fn from(message: String) -> Self {
+        Self { kind: "RuntimeError", message }
+    }
+}
+
+impl From<&str> for Thrown {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+/// What a function of the export returns that throws in the C++.
+pub type ExportResult<T> = Result<T, Thrown>;
 
 /// ExtrusionEntity.cpp:562-588 `ExtrusionEntity::role_to_string`
 pub fn role_to_string(role: ExtrusionRole) -> &'static str {
@@ -286,6 +318,8 @@ pub struct GCode<'a> {
     m_start_gcode_filament: i32,
     /// `travel_point_1..3` of `_do_export`, where the printer travels during a tool change.
     m_travel_points: [Vec2d; 3],
+    /// GCode.hpp:592-593 `m_next_wipe_x`, `m_next_wipe_y`: where the prime tower takes over after a tool change
+    m_next_wipe: crate::gcode::wipe_tower::Vec2f,
     m_initial_layer_extruders: BTreeSet<u32>,
     // Orca: Adaptive PA variables
     /// Used for adaptive PA when extruding paths with multiple, varying flow segments.
@@ -359,6 +393,7 @@ impl<'a> GCode<'a> {
             m_need_change_layer_lift_z: false,
             m_start_gcode_filament: -1,
             m_travel_points: [Vec2d::new(0.0, 0.0); 3],
+            m_next_wipe: crate::gcode::wipe_tower::Vec2f::new(0.0, 0.0),
             m_initial_layer_extruders: BTreeSet::new(),
             m_multi_flow_segment_path_average_mm3_per_mm: 0.0,
             m_multi_flow_segment_path_pa_set: false,
@@ -400,7 +435,7 @@ impl<'a> GCode<'a> {
         self.m_origin
     }
 
-    /// GCode.cpp:2146-2151
+    /// GCode.cpp:2155-2160
     pub fn is_bbl_printer(&self) -> bool {
         self.print.is_bbl_printer()
     }
@@ -440,7 +475,7 @@ impl<'a> GCode<'a> {
         gcode
     }
 
-    /// GCode.cpp:1819-1960, for the object at `object_idx`.
+    /// GCode.cpp:1828-1969, for the object at `object_idx`.
     pub fn collect_layers_to_print(print: &Print<'a>, object_idx: usize) -> ExportResult<Vec<LayerToPrint<'a>>> {
         let object = &print.objects()[object_idx];
         let config = object_config(object);
@@ -513,7 +548,7 @@ impl<'a> GCode<'a> {
         let leading = layers_to_print.iter().take_while(|ltp| !ltp.has_extrusions()).count();
         layers_to_print.drain(..leading);
         if layers_to_print.is_empty() {
-            return Err("One object has empty initial layer and can't be printed. Please Cut the bottom or enable supports.".to_string());
+            return Err(Thrown::slicing_error("One object has empty initial layer and can't be printed. Please Cut the bottom or enable supports."));
         }
 
         if !warning_ranges.is_empty() {
@@ -527,13 +562,19 @@ impl<'a> GCode<'a> {
             }
             warning += &format!("Object: {}\n", print.instances()[object_idx].model_object.name);
             warning += "Maybe parts of the object at these height are too thin, or the object has faulty mesh";
-            eprintln!("{warning}");
+            print.live.step_warnings.add(StepWarning {
+                message: warning,
+                message_type: SlicingNotificationType::SlicingEmptyGcodeLayers,
+                warning_level: WarningLevel::Critical,
+                step: print.active_step(),
+                object: None,
+            });
         }
 
         Ok(layers_to_print)
     }
 
-    /// GCode.cpp:1962-2014. Prepare for non-sequential printing of multiple objects: Support resp. object layers with
+    /// GCode.cpp:1971-2023. Prepare for non-sequential printing of multiple objects: Support resp. object layers with
     /// nearly identical print_z will be printed for all objects at once.
     /// Return a list of <print_z, per object LayerToPrint> items.
     pub fn collect_all_layers_to_print(print: &Print<'a>) -> ExportResult<Vec<(f64, Vec<LayerToPrint<'a>>)>> {
@@ -552,7 +593,9 @@ impl<'a> GCode<'a> {
             let layers = match Self::collect_layers_to_print(print, object_idx) {
                 Ok(layers) => layers,
                 Err(e) => {
-                    errors.push(e);
+                    // cli_plate_print.cpp:1178-1191 `slicing_errors_text`
+                    let name = &print.instances()[object_idx].model_object.name;
+                    errors.push(if name.is_empty() { e.message } else { format!("{name}: {}", e.message) });
                     Vec::new()
                 }
             };
@@ -560,7 +603,7 @@ impl<'a> GCode<'a> {
             per_object.push(layers);
         }
         if !errors.is_empty() {
-            return Err(errors.join("\n"));
+            return Err(Thrown { kind: "SlicingErrors", message: errors.join("\n") });
         }
 
         ordering.sort_by(|a, b| a.print_z.total_cmp(&b.print_z));
@@ -630,7 +673,7 @@ pub(crate) fn unscale_point(point: Point) -> Vec2d {
     Vec2d::new(point.x as f64 * scaling_factor(), point.y as f64 * scaling_factor())
 }
 
-/// GCode.cpp:2478-2532. Produce a vector of PrintObjects in the order of their respective ModelObjects in print.model().
+/// GCode.cpp:2487-2541. Produce a vector of PrintObjects in the order of their respective ModelObjects in print.model().
 pub fn sort_object_instances_by_model_order<'a>(print: &Print<'a>) -> Vec<PrintInstance<'a>> {
     let mut instances = print.instances().to_vec();
     instances.sort_by_key(|instance| instance.model_instance.arrange_order);

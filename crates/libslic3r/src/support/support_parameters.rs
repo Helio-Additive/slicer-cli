@@ -101,6 +101,8 @@ pub struct SupportParameters {
     // SupportParameters.hpp:271 — // Flow at raft inteface & contact layers.
     // SupportParameters.hpp:272 — Flow raft_interface_flow;
     pub raft_interface_flow: Flow,
+    // SupportParameters.hpp 346-347 (7aff212) — // Flow at raft base layers. `Flow raft_base_flow;`
+    pub raft_base_flow: Flow,
     // SupportParameters.hpp:336-339 — BBS multi-diameter: the line width option behind the support flows, so
     // base and interface slabs can be rebuilt for the nozzle selected by the support merge plan.
     // `ConfigOptionFloat support_base_width;` / `ConfigOptionFloat support_first_layer_width;`: the values of
@@ -650,6 +652,8 @@ impl SupportParameters {
             support_material_interface_flow,
             support_material_bottom_interface_flow,
             raft_interface_flow,
+            // SupportParameters.hpp 128 (7aff212) `this->raft_base_flow = this->support_material_flow;`
+            raft_base_flow: support_material_flow,
             // Members of the pin's struct the older constructor has no source for (SupportParameters.hpp:338-341).
             support_base_width: if object_config.support_line_width > 0.0 { object_config.support_line_width } else { object_config.line_width },
             support_first_layer_width: 0.0,
@@ -1054,6 +1058,20 @@ impl SupportParameters {
         };
         this.preset_nozzle_diameter = primary_nozzle_diameter(print.full_print_config()) as f32;
         this.multi_nozzle_diameter_mode = multi_nozzle_diameter_mode_enabled(print.full_print_config());
+        // SupportParameters.hpp 128-137 (7aff212)
+        this.raft_base_flow = this.support_material_flow;
+        // BBS multi-diameter: an automatic raft is pinned to one filament, size its lines for that nozzle.
+        // With a raft no other support reaches the bed, so the first layer flow only serves the raft.
+        if slicing_params.raft_nozzle_diameter > crate::libslic3r::EPSILON {
+            let raft_nozzle = slicing_params.raft_nozzle_diameter;
+            this.first_layer_flow =
+                this.support_material_first_layer_flow_for_nozzle(raft_nozzle, slicing_params.raft_first_layer_height as f32)?;
+            this.raft_base_flow = this.support_material_flow_for_nozzle(raft_nozzle, slicing_params.base_raft_layer_height as f32)?;
+            this.raft_interface_flow = this.support_material_interface_flow_for_nozzle(
+                slicing_params.raft_interface_nozzle_diameter,
+                slicing_params.interface_raft_layer_height as f32,
+            )?;
+        }
 
         // 129-134
         // Calculate a minimum support layer height as a minimum over all extruders, but not smaller than 10um.
@@ -1368,6 +1386,7 @@ impl Default for SupportParameters {
             support_material_interface_flow: Flow::zero(),
             support_material_bottom_interface_flow: Flow::zero(),
             raft_interface_flow: Flow::zero(),
+            raft_base_flow: Flow::zero(),
             support_base_width: 0.0,
             support_first_layer_width: 0.0,
             // SupportParameters.hpp:340 — float preset_nozzle_diameter { 0.f };

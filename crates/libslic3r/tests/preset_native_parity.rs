@@ -8,21 +8,18 @@
 //! merging) and PhysicalPrinterCollection operations. This test runs the same scenario on the port;
 //! every line has to be the same, byte for byte. The header of gen.cpp describes the lines.
 
+mod pin_vectors;
+
 use libslic3r::app_config::AppConfig;
 use libslic3r::config::*;
 use libslic3r::preset::*;
 use libslic3r::print_config::config_def::{is_filament_extruder_override_key, static_print_config_defaults, DynamicPrintConfig};
 use libslic3r::semver::Semver;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 use std::sync::Arc;
 
 fn read_vectors() -> String {
-    let path = format!("{}/tests/data/preset/preset.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors("preset/preset.txt.gz")
 }
 
 fn hex(s: &str) -> String {
@@ -1310,7 +1307,7 @@ fn gen_collections(o: &mut Out) {
         for p in &project {
             dump_preset(o, "project", p);
         }
-        let r = filaments.reset_project_embedded_presets();
+        let r = filaments.reset_project_embedded_presets(None);
         o.emit(vec![s("reset_project"), b(r), idx(filaments.get_selected_idx())]);
         filaments.select_preset_by_name("Generic ABS", false, false);
         let mut subs: PresetsConfigSubstitutions = Vec::new();

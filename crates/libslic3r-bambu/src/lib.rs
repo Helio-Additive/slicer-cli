@@ -23,7 +23,16 @@ impl Engine for BambuStudio {
     }
 
     fn slic3r_version(&self) -> &'static str {
-        libslic3r_version::SLIC3R_VERSION
+        if ::libslic3r::pin_7aff212_gate("PIN_7AFF212_VERSION") {
+            libslic3r_version::SLIC3R_VERSION
+        } else {
+            libslic3r_version::SLIC3R_VERSION_PIN_56A57D0
+        }
+    }
+
+    fn app_version(&self) -> &'static str {
+        // Bambu Studio writes SLIC3R_VERSION about itself: the one of the pin the gate PIN_7AFF212_VERSION names.
+        self.slic3r_version()
     }
 
     fn slic3r_app_full_name(&self) -> &'static str {
@@ -162,7 +171,11 @@ impl Engine for BambuStudio {
     }
 
     fn static_print_config_classes(&self) -> &'static [StaticPrintConfigClass] {
-        config_def::STATIC_PRINT_CONFIG_CLASSES
+        if ::libslic3r::pin_7aff212_gate("PIN_7AFF212_CONFIG") {
+            config_def::static_print_config_classes_pin_7aff212()
+        } else {
+            config_def::STATIC_PRINT_CONFIG_CLASSES
+        }
     }
 
     fn new_static_member(&self, cls: &str) -> Option<Box<dyn ConfigOption>> {
@@ -186,6 +199,18 @@ impl Engine for BambuStudio {
         Ok(())
     }
 
+    /// PrintConfig.hpp:740-741 (7aff212): `{ this->normalize_legacy_print_extruder_id(key_values); }`
+    fn handle_legacy_composite_key_values(
+        &self,
+        config: &mut DynamicPrintConfig,
+        key_values: &std::collections::BTreeMap<String, String>,
+    ) -> CfgResult<()> {
+        if ::libslic3r::pin_7aff212_gate("PIN_7AFF212_CONFIG") {
+            config.normalize_legacy_print_extruder_id(key_values)?;
+        }
+        Ok(())
+    }
+
     fn load_from_json_array(&self, optdef: Option<&ConfigOptionDef>, values: &[::libslic3r::config::JsonValue]) -> ::libslic3r::config::JsonArray {
         ::libslic3r::config::load_from_json_array(optdef, values)
     }
@@ -194,9 +219,54 @@ impl Engine for BambuStudio {
         ::libslic3r::config::load_from_json_key(key)
     }
 
+    /// Bambu Studio has the spelling that cli_snapmaker.cpp converts from.
+    fn convert_flow_type_spelling(
+        &self,
+        _config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+        _context: &mut ::libslic3r::config::ConfigSubstitutionContext,
+    ) -> Vec<::libslic3r::engine::FlowTypeConversion> {
+        Vec::new()
+    }
+
     /// Config.cpp:836-854, 1088-1142.
     fn config_base_converts_fan_settings(&self) -> bool {
         true
+    }
+
+    fn front_end_names(&self) -> ::libslic3r::engine::FrontEndNames {
+        ::libslic3r::engine::FrontEndNames { app: "BambuStudio", engine: "bambustudio" }
+    }
+
+    fn plate_times(&self, stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
+        ::libslic3r::app_slice::plate_report::plate_times_bambu(stat)
+    }
+
+    fn slicing_status_percents(&self) -> &'static [usize] {
+        &[5, 10, 10, 12, 14]
+    }
+
+    fn with_spacing_exception(&self) -> (&'static str, &'static str) {
+        ::libslic3r::flow::with_spacing_exception_bambu()
+    }
+
+    fn front_end_sets_filament_defaults(&self) -> bool {
+        true
+    }
+
+    fn engine_profiles_dir(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        ::libslic3r::model_arrange::engine_profiles_dir_bambu(exe_dir)
+    }
+
+    fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        ::libslic3r::model_arrange::engine_resources_root_bambu(exe_dir)
+    }
+
+    fn desktop_bed_type(&self, printer: &::libslic3r::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
+        ::libslic3r::desktop_presets::desktop_bed_type_bambu(printer)
+    }
+
+    fn slice_warning_sentence(&self, key: &str, _config: &DynamicPrintConfig, _used_extruders: &[usize]) -> String {
+        ::libslic3r::app_slice::engine_events::slice_warning_sentence_bambu(key)
     }
 
     /// Config.hpp:918-939.
@@ -321,6 +391,16 @@ impl Engine for BambuStudio {
         false
     }
 
+    /// GCodeProcessor.cpp:3233: the photo head's `M9711`.
+    fn g_code_processor_last_z_commands(&self) -> &'static [&'static str] {
+        &["M9711 "]
+    }
+
+    /// Model.cpp:1720-1733: it does not.
+    fn raw_indexed_triangle_set_offsets_volumes(&self) -> bool {
+        false
+    }
+
     fn print_region_flow(
         &self,
         print_config: &::libslic3r::print_config::PrintConfig,
@@ -375,11 +455,19 @@ impl Engine for BambuStudio {
         let _ = (painting_extruders, num_extruders, config);
     }
 
+    fn overlap_carving(&self, config: &DynamicPrintConfig) -> ::libslic3r::print_object_slice::OverlapCarving {
+        ::libslic3r::print_object_slice::OverlapCarving::Volumes { order_independent: config.opt_bool("enable_order_independent_overlap_carving") }
+    }
+
     fn painted_regions_of_every_filament(&self) -> bool {
         true
     }
 
     fn apply_mm_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        None
+    }
+
+    fn apply_conical_overhang(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
         None
     }
 
@@ -403,6 +491,40 @@ impl Engine for BambuStudio {
     }
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
+        None
+    }
+
+    fn front_end_filament_switcher_off(&self) -> bool {
+        true
+    }
+
+    fn slices_project_from_model(&self) -> bool {
+        true
+    }
+
+    fn finishes_applied_print(&self) -> bool {
+        true
+    }
+
+    fn project_reader(&self) -> &'static ::libslic3r::engine::ProjectReader {
+        &::libslic3r::engine::ProjectReader::BAMBU_STUDIO
+    }
+
+    fn load_project_settings(&self) -> Option<::libslic3r::engine::LoadProjectSettings> {
+        None
+    }
+
+    fn front_end_unbound_gcode_placeholders(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
+    fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
+        // SUPPORT_NEED_CHECK (faithful): PrintObject.cpp 1335-1356, an object printed without supports is checked for
+        // regions that nothing holds. `=0`: no check, as before.
+        ::libslic3r::faithful_gate("SUPPORT_NEED_CHECK").then_some(::libslic3r::support::support_need::is_support_necessary as ::libslic3r::support::support_need::SupportNeedCheck)
+    }
+
+    fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {
         None
     }
 
@@ -432,6 +554,28 @@ impl Engine for BambuStudio {
 
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         true
+    }
+
+    fn front_end_states_filament_volume_in_cm3(&self) -> bool {
+        true
+    }
+
+    fn front_end_puts_towers_inside_plate(&self) -> bool {
+        true
+    }
+
+    /// BuildVolume.hpp:59 at 56a57d0: the constructor takes the extruders' areas and heights.
+    fn front_end_checks_extruder_areas(&self) -> bool {
+        true
+    }
+
+    fn volume_print_state(
+        &self,
+        vol: &::libslic3r::model::ModelVolume,
+        matrix: &::libslic3r::geometry::geometry::Transform3d,
+        build_volume: &::libslic3r::build_volume::BuildVolume,
+    ) -> ::libslic3r::build_volume::ObjectState {
+        ::libslic3r::model::volume_print_state_bambu(vol, matrix, build_volume)
     }
 
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
@@ -503,12 +647,20 @@ impl Engine for BambuStudio {
         print.extruders_bambu(conside_custom_gcode)
     }
 
+    fn print_estimate_curled_extrusions(&self, _this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        Ok(())
+    }
+
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         this.process_wipe_tower_bambu()
     }
 
-    fn print_process_skirt_brim(&self, _this: &mut ::libslic3r::print::Print) -> Option<::libslic3r::Result<()>> {
-        None
+    fn print_process_skirt_brim(&self, _this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        Ok(())
+    }
+
+    fn print_object_has_brim(&self, config: &DynamicPrintConfig, _: &::libslic3r::model::ModelObject) -> bool {
+        ::libslic3r::print::print_object_has_brim_bambu(config)
     }
 
     fn make_brim(
@@ -548,6 +700,7 @@ impl Engine for BambuStudio {
         single_diameter_layering_nozzle: f64,
         _object_shrinkage_compensation: &::libslic3r::geometry::geometry::Vec3d,
     ) -> ::libslic3r::slicing::SlicingParams {
+        // Slicing.hpp 46-48: `int raft_filament_id = 0, double preset_nozzle_diameter = 0.`
         ::libslic3r::slicing::SlicingParams::create_from_config_bambu(
             print_config,
             object_config,
@@ -556,6 +709,35 @@ impl Engine for BambuStudio {
             layer_grid_subdivision,
             layer_grid_multiplier,
             single_diameter_layering_nozzle,
+            0,
+            0.,
+        )
+    }
+
+    /// Slicing.cpp 63-73 (7aff212): `create_from_config` with `raft_filament_id` and `preset_nozzle_diameter`.
+    fn slicing_parameters_create_from_config_with_raft(
+        &self,
+        print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+        object_config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+        object_height: f64,
+        object_extruders: &[u32],
+        layer_grid_subdivision: i32,
+        layer_grid_multiplier: i32,
+        single_diameter_layering_nozzle: f64,
+        _object_shrinkage_compensation: &::libslic3r::geometry::geometry::Vec3d,
+        raft_filament_id: i32,
+        preset_nozzle_diameter: f64,
+    ) -> ::libslic3r::slicing::SlicingParams {
+        ::libslic3r::slicing::SlicingParams::create_from_config_bambu(
+            print_config,
+            object_config,
+            object_height,
+            object_extruders,
+            layer_grid_subdivision,
+            layer_grid_multiplier,
+            single_diameter_layering_nozzle,
+            raft_filament_id,
+            preset_nozzle_diameter,
         )
     }
 
@@ -650,6 +832,11 @@ impl Engine for BambuStudio {
     fn shared_settings(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
         let _ = config;
         Vec::new()
+    }
+
+    /// This crate follows pin `7aff212`: every change is in, behind its gate.
+    fn pin_7aff212(&self, gate: &'static str) -> bool {
+        ::libslic3r::pin_7aff212_gate(gate)
     }
 }
 

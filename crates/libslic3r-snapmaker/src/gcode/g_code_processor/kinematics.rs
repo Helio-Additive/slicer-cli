@@ -1,4 +1,4 @@
-//! The planner of the time estimate (GCodeProcessor.cpp:122-400, GCodeProcessor.hpp:327-487): blocks with the speeds at
+//! The planner of the time estimate (GCodeProcessor.cpp:128-406, GCodeProcessor.hpp:339-499): blocks with the speeds at
 //! their two ends, and the machine that adds up their times.
 //!
 //! A product is contracted into the sum it stands in, as the compiler does it for arm64. `sqr()` is a function, so its
@@ -10,7 +10,7 @@ use libslic3r::gcode::g_code_processor::{CustomGCodeTime, EMoveType, G1LinesCach
 
 pub use libslic3r::gcode::g_code_processor::StopTime;
 
-/// GCodeProcessor.hpp:478-485 `TimeProcessor::Planner`. Size of the firmware planner queue. The old 8-bit Marlins usually
+/// GCodeProcessor.hpp:490-497 `TimeProcessor::Planner`. Size of the firmware planner queue. The old 8-bit Marlins usually
 /// just managed 16 trapezoidal blocks. Let's be conservative and plan for newer boards with more memory.
 pub const PLANNER_QUEUE_SIZE: usize = 64;
 /// The firmware recalculates last planner_queue_size trapezoidal blocks each time a new block is added.
@@ -18,7 +18,7 @@ pub const PLANNER_QUEUE_SIZE: usize = 64;
 /// accumulate.
 pub const PLANNER_REFRESH_THRESHOLD: usize = PLANNER_QUEUE_SIZE * 4;
 
-/// GCodeProcessor.cpp:127-130
+/// GCodeProcessor.cpp:133-136
 fn estimated_acceleration_distance(initial_rate: f32, target_rate: f32, acceleration: f32) -> f32 {
     if acceleration == 0.0 {
         0.0
@@ -27,7 +27,7 @@ fn estimated_acceleration_distance(initial_rate: f32, target_rate: f32, accelera
     }
 }
 
-/// GCodeProcessor.cpp:132-135
+/// GCodeProcessor.cpp:138-141
 fn intersection_distance(initial_rate: f32, final_rate: f32, acceleration: f32, distance: f32) -> f32 {
     if acceleration == 0.0 {
         0.0
@@ -36,20 +36,20 @@ fn intersection_distance(initial_rate: f32, final_rate: f32, acceleration: f32, 
     }
 }
 
-/// GCodeProcessor.cpp:137-142
+/// GCodeProcessor.cpp:143-148
 fn speed_from_distance(initial_feedrate: f32, distance: f32, acceleration: f32) -> f32 {
     // to avoid invalid negative numbers due to numerical errors
     (2.0 * acceleration).mul_add(distance, sqr(initial_feedrate)).max(0.0).sqrt()
 }
 
-/// GCodeProcessor.cpp:144-151. Calculates the maximum allowable speed at this point when you must be able to reach
+/// GCodeProcessor.cpp:150-157. Calculates the maximum allowable speed at this point when you must be able to reach
 /// target_velocity using the acceleration within the allotted distance.
 pub fn max_allowable_speed(acceleration: f32, target_velocity: f32, distance: f32) -> f32 {
     // to avoid invalid negative numbers due to numerical errors
     (-(2.0 * acceleration)).mul_add(distance, sqr(target_velocity)).max(0.0).sqrt()
 }
 
-/// GCodeProcessor.cpp:153-156
+/// GCodeProcessor.cpp:159-162
 fn acceleration_time_from_distance(initial_feedrate: f32, distance: f32, acceleration: f32) -> f32 {
     if acceleration != 0.0 {
         (speed_from_distance(initial_feedrate, distance, acceleration) - initial_feedrate) / acceleration
@@ -58,7 +58,7 @@ fn acceleration_time_from_distance(initial_feedrate: f32, distance: f32, acceler
     }
 }
 
-/// GCodeProcessor.hpp:339-344
+/// GCodeProcessor.hpp:351-356
 #[derive(Clone, Copy, Default, Debug)]
 pub struct FeedrateProfile {
     pub entry: f32,
@@ -66,7 +66,7 @@ pub struct FeedrateProfile {
     pub exit: f32,
 }
 
-/// GCodeProcessor.hpp:346-356
+/// GCodeProcessor.hpp:358-368
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Trapezoid {
     pub accelerate_until: f32,
@@ -75,7 +75,7 @@ pub struct Trapezoid {
 }
 
 impl Trapezoid {
-    // GCodeProcessor.cpp:170-188
+    // GCodeProcessor.cpp:176-194
     fn acceleration_time(&self, entry_feedrate: f32, acceleration: f32) -> f32 {
         acceleration_time_from_distance(entry_feedrate, self.accelerate_until, acceleration)
     }
@@ -93,7 +93,7 @@ impl Trapezoid {
     }
 }
 
-/// GCodeProcessor.hpp:358-388. Its `remaining_internal_g1_lines` is left out: no call of `process_G1` gives any.
+/// GCodeProcessor.hpp:370-400. Its `remaining_internal_g1_lines` is left out: no call of `process_G1` gives any.
 #[derive(Clone, Debug)]
 pub struct TimeBlock {
     pub move_type: EMoveType,
@@ -136,7 +136,7 @@ impl Default for TimeBlock {
 }
 
 impl TimeBlock {
-    /// GCodeProcessor.cpp:190-213
+    /// GCodeProcessor.cpp:196-219
     pub fn calculate_trapezoid(&mut self) {
         self.trapezoid = self.trapezoid_to(self.feedrate_profile.exit);
     }
@@ -162,7 +162,7 @@ impl TimeBlock {
         Trapezoid { accelerate_until: accelerate_distance, decelerate_after: accelerate_distance + cruise_distance, cruise_feedrate }
     }
 
-    /// GCodeProcessor.cpp:215-220
+    /// GCodeProcessor.cpp:221-226
     fn time(&self) -> f32 {
         self.trapezoid.acceleration_time(self.feedrate_profile.entry, self.acceleration)
             + self.trapezoid.cruise_time()
@@ -170,7 +170,7 @@ impl TimeBlock {
     }
 }
 
-/// GCodeProcessor.cpp:271-289
+/// GCodeProcessor.cpp:277-295
 fn planner_forward_pass_kernel(prev: &TimeBlock, curr: &mut TimeBlock) {
     // If the previous block is an acceleration block, but it is not long enough to complete the
     // full speed change within the block, we need to adjust the entry speed accordingly. Entry
@@ -188,7 +188,7 @@ fn planner_forward_pass_kernel(prev: &TimeBlock, curr: &mut TimeBlock) {
     }
 }
 
-/// GCodeProcessor.cpp:291-306
+/// GCodeProcessor.cpp:297-312
 fn planner_reverse_pass_kernel(curr: &mut TimeBlock, next: &TimeBlock) {
     // If entry speed is already at the maximum entry speed, no need to recheck. Block is cruising.
     // If not, block in state of acceleration or deceleration. Reset entry speed to maximum and
@@ -206,7 +206,7 @@ fn planner_reverse_pass_kernel(curr: &mut TimeBlock, next: &TimeBlock) {
     }
 }
 
-/// GCodeProcessor.cpp:308-342. The exit speed a trapezoid is calculated for is not kept in the block.
+/// GCodeProcessor.cpp:314-348. The exit speed a trapezoid is calculated for is not kept in the block.
 fn recalculate_trapezoids(blocks: &mut [TimeBlock]) {
     for i in 1..blocks.len() {
         let (head, tail) = blocks.split_at_mut(i);
@@ -226,7 +226,7 @@ fn recalculate_trapezoids(blocks: &mut [TimeBlock]) {
     }
 }
 
-/// GCodeProcessor.hpp:390-476 `struct TimeMachine`
+/// GCodeProcessor.hpp:402-488 `struct TimeMachine`
 pub struct TimeMachine {
     pub enabled: bool,
     /// mm/s^2
@@ -254,7 +254,7 @@ pub struct TimeMachine {
 }
 
 impl Default for TimeMachine {
-    /// GCodeProcessor.cpp:240-262 `TimeMachine::reset()`
+    /// GCodeProcessor.cpp:246-268 `TimeMachine::reset()`
     fn default() -> Self {
         TimeMachine {
             enabled: false,
@@ -281,12 +281,12 @@ impl Default for TimeMachine {
 }
 
 impl TimeMachine {
-    /// GCodeProcessor.cpp:264-269. Simulates firmware st_synchronize() call
+    /// GCodeProcessor.cpp:270-275. Simulates firmware st_synchronize() call
     pub fn simulate_st_synchronize(&mut self, additional_time: f32) {
         self.calculate_time(0, additional_time);
     }
 
-    /// GCodeProcessor.cpp:344-400
+    /// GCodeProcessor.cpp:350-406
     pub fn calculate_time(&mut self, keep_last_n_blocks: usize, additional_time: f32) {
         if !self.enabled || self.blocks.len() < 2 {
             return;
@@ -338,7 +338,7 @@ impl TimeMachine {
         }
     }
 
-    /// The times of `gcode_time` up to now belong to `code` (GCodeProcessor.cpp:4983-4986).
+    /// The times of `gcode_time` up to now belong to `code` (GCodeProcessor.cpp:5132-5135).
     pub fn close_custom_gcode_time(&mut self, code: CustomGCodeType) {
         if self.gcode_time.cache != 0.0 {
             self.gcode_time.times.push((code, self.gcode_time.cache));
@@ -346,7 +346,7 @@ impl TimeMachine {
         }
     }
 
-    // GCodeProcessor.cpp:4891-4948: the acceleration is clamped with the maximum.
+    // GCodeProcessor.cpp:5040-5097: the acceleration is clamped with the maximum.
     pub fn set_acceleration(&mut self, value: f32) {
         self.acceleration = clamped(value, self.max_acceleration);
     }

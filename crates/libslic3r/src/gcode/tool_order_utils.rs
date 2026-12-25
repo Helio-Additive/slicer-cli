@@ -3236,14 +3236,38 @@ pub fn reorder_filaments_for_multi_nozzle_extruder(
 
             // ToolOrderUtils.cpp:1723  const int nozzle_count = static_cast<int>(base_nozzles.size());
             let nozzle_count = base_nozzles.len() as i32;
-            // ToolOrderUtils.cpp:1724  for (int j = 0; j < nozzle_count; ++j) {
-            for j in 0..nozzle_count {
-                // ToolOrderUtils.cpp:1725  int nozzle_idx = (start_nozzle_idx + j) % nozzle_count;
-                let mut nozzle_idx = (start_nozzle_idx + j) % nozzle_count;
-                // ToolOrderUtils.cpp:1726-1727  if (nozzle_idx < 0) nozzle_idx += nozzle_count;
-                if nozzle_idx < 0 {
-                    nozzle_idx += nozzle_count;
+            // ToolOrderUtils.cpp:1724-1726 (pin 7aff212)  start_nozzle_idx %= nozzle_count;
+            //                                              if (start_nozzle_idx < 0) start_nozzle_idx += nozzle_count;
+            let pin_tool_order_utils = crate::pin_7aff212!("TOOL_ORDER_UTILS");
+            if pin_tool_order_utils {
+                start_nozzle_idx %= nozzle_count;
+                if start_nozzle_idx < 0 {
+                    start_nozzle_idx += nozzle_count;
                 }
+            }
+            // ToolOrderUtils.cpp:1727  for (int j = 0; j < nozzle_count; ++j) {
+            for j in 0..nozzle_count {
+                let nozzle_idx: i32 = if pin_tool_order_utils {
+                    // ToolOrderUtils.cpp:1728-1732 (pin 7aff212)
+                    // Nozzles are traversed in ascending index order; only the nozzle used last
+                    // on the previous layer is moved to the front. Rotating the whole order
+                    // cyclically made the layer-to-layer nozzle sequence fall into a longer period.
+                    if j == 0 {
+                        start_nozzle_idx
+                    } else if j <= start_nozzle_idx {
+                        j - 1
+                    } else {
+                        j
+                    }
+                } else {
+                    // ToolOrderUtils.cpp:1725 (pin 56a57d0)  int nozzle_idx = (start_nozzle_idx + j) % nozzle_count;
+                    let mut nozzle_idx = (start_nozzle_idx + j) % nozzle_count;
+                    // ToolOrderUtils.cpp:1726-1727 (pin 56a57d0)  if (nozzle_idx < 0) nozzle_idx += nozzle_count;
+                    if nozzle_idx < 0 {
+                        nozzle_idx += nozzle_count;
+                    }
+                    nozzle_idx
+                };
                 // ToolOrderUtils.cpp:1728  int nozzle_id = base_nozzles[nozzle_idx];
                 let nozzle_id = base_nozzles[nozzle_idx as usize];
                 // ToolOrderUtils.cpp:1729  auto seq_it = nozzle_filament_sequences.find(nozzle_id);

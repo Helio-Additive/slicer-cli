@@ -2,6 +2,9 @@
 use libslic3r_snapmaker::libslic3r_version as version;
 use std::path::{Path, PathBuf};
 
+#[path = "pin_vectors/mod.rs"]
+mod pin_vectors;
+
 /// The pin's files: the submodule when it is checked out, else what `bun run diff` fetched.
 fn pin() -> Option<PathBuf> {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -37,6 +40,7 @@ fn identity_is_the_pins() {
     assert_eq!(version::SLIC3R_APP_NAME, quoted(&version_inc, "SLIC3R_APP_NAME"));
     assert_eq!(version::SLIC3R_APP_KEY, quoted(&version_inc, "SLIC3R_APP_KEY"));
     assert_eq!(version::SLIC3R_VERSION, quoted(&version_inc, "SLIC3R_VERSION"));
+    assert_eq!(version::SNAPMAKER_VERSION, quoted(&version_inc, "Snapmaker_VERSION"));
     assert_eq!(version::SLIC3R_APP_FULL_NAME, quoted(&libslic3r_h, "SLIC3R_APP_FULL_NAME"));
     assert_eq!(version::GCODEVIEWER_APP_NAME, quoted(&libslic3r_h, "GCODEVIEWER_APP_NAME"));
     assert_eq!(version::GCODEVIEWER_APP_KEY, quoted(&libslic3r_h, "GCODEVIEWER_APP_KEY"));
@@ -47,14 +51,18 @@ fn the_installed_engine_answers_the_shared_code() {
     libslic3r_snapmaker::install().expect("the first engine installs");
     libslic3r_snapmaker::install().expect("the same engine again is no error");
     // Utils.cpp:1171 and 1176: the same shared functions, this engine's answer.
-    assert_eq!(libslic3r::utils::header_slic3r_generated(), "Snapmaker Orca 01.10.01.50");
-    assert_eq!(libslic3r::utils::header_gcodeviewer_generated(), "Snapmaker_Orca G-code Viewer 01.10.01.50");
+    // The version is that of the pin the gate PIN_E8F1AA0_VERSION names.
+    let snapmaker = pin_vectors::pin_value("2.4.2", "2.4.1");
+    assert_eq!(libslic3r::utils::header_slic3r_generated(), format!("Snapmaker Orca {snapmaker}"));
+    assert_eq!(libslic3r::utils::header_gcodeviewer_generated(), format!("Snapmaker_Orca G-code Viewer {snapmaker}"));
     assert_eq!(libslic3r::semver::slic3r_version(), version::SLIC3R_VERSION);
 
+    // The version the Bambu Studio engine writes about itself: that of the pin the gate PIN_7AFF212_VERSION names.
+    let bambu = if libslic3r::faithful_gate("PIN_7AFF212_VERSION") { "02.09.02.65" } else { "02.09.01.70" };
     let refused = libslic3r_bambu::install().expect_err("a second engine is refused");
     assert_eq!(
         refused.to_string(),
-        "libslic3r already slices as Snapmaker Orca 01.10.01.50; one process cannot also slice as BambuStudio 02.09.01.70."
+        format!("libslic3r already slices as Snapmaker Orca 01.10.01.50; one process cannot also slice as BambuStudio {bambu}.")
     );
     assert_eq!(libslic3r::engine::engine().slic3r_app_name(), "Snapmaker Orca");
 }

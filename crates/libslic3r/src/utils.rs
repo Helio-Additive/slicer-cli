@@ -1993,14 +1993,14 @@ pub fn gcodeviewer_app_key() -> &'static str {
 
 // Utils.cpp:1169  std::string header_slic3r_generated()
 pub fn header_slic3r_generated() -> String {
-    // Utils.cpp:1171  return SLIC3R_APP_NAME " " SLIC3R_VERSION;
-    format!("{} {}", slic3r_app_name(), crate::semver::slic3r_version())
+    // Utils.cpp:1171  return SLIC3R_APP_NAME " " SLIC3R_VERSION; (the forks: their own version)
+    format!("{} {}", slic3r_app_name(), crate::engine::engine().app_version())
 }
 
 // Utils.cpp:1174  std::string header_gcodeviewer_generated()
 pub fn header_gcodeviewer_generated() -> String {
     // Utils.cpp:1176  return GCODEVIEWER_APP_NAME " " SLIC3R_VERSION;
-    format!("{} {}", gcodeviewer_app_name(), crate::semver::slic3r_version())
+    format!("{} {}", gcodeviewer_app_name(), crate::engine::engine().app_version())
 }
 
 // Utils.cpp:1179  unsigned get_current_pid()

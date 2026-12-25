@@ -445,14 +445,30 @@ pub fn duplicate_objects_arranged(
 /// `Engine resources: <not found>`). The main.cpp list ends with one absolute path of its author's machine, left out
 /// here.
 pub fn engine_resources_root(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    let candidates = [
-        exe_dir.join("..").join("references").join("BambuStudio").join("resources").join("profiles"),
-        exe_dir.join("..").join("..").join("references").join("BambuStudio").join("resources").join("profiles"),
-        exe_dir.join("..").join("resources").join("profiles"),
-        exe_dir.join("resources").join("profiles"),
-    ];
-    let profiles = candidates.into_iter().find(|p| p.is_dir())?;
-    std::fs::canonicalize(profiles.join("..")).ok()
+    crate::engine::engine().engine_resources_root(exe_dir)
+}
+
+/// The first of `places`, read from `exe_dir`, that is a directory.
+pub fn first_directory(exe_dir: &std::path::Path, places: &[&str]) -> Option<std::path::PathBuf> {
+    places.iter().map(|place| exe_dir.join(place)).find(|path| path.is_dir()).and_then(|path| std::fs::canonicalize(path).ok())
+}
+
+/// cli_printer_catalog.cpp:72-86 `engine_profiles_dir`, Bambu Studio's profiles.
+pub fn engine_profiles_dir_bambu(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    first_directory(
+        exe_dir,
+        &[
+            "../references/BambuStudio/resources/profiles",
+            "../../references/BambuStudio/resources/profiles",
+            "../resources/profiles",
+            "resources/profiles",
+        ],
+    )
+}
+
+/// cli_preset_staging.cpp:200-225 `engine_resources_root`, Bambu Studio's: the folder of its profiles.
+pub fn engine_resources_root_bambu(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    std::fs::canonicalize(engine_profiles_dir_bambu(exe_dir)?.join("..")).ok()
 }
 
 /// Print.cpp 3116-3153 `Print::get_filament_temp_type` with its resources lookup: the three lists from
@@ -470,6 +486,17 @@ pub fn filament_temp_type_lists(resources: Option<&std::path::Path>) -> [Vec<Str
     });
     parsed.unwrap_or_else(|| {
         let v = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        // Print.cpp 3132-3134 (7aff212): the fallback lists of that pin, which are those of its filament_info.json.
+        if crate::pin_7aff212!("PRINT") {
+            return [
+                v(&[
+                    "ABS", "ASA", "ASA-CF", "PC", "PA", "PA-CF", "PA-GF", "PA6-CF", "PET-CF", "PPS", "PPS-CF", "PPA-CF", "PPA-GF",
+                    "ABS-GF", "ASA-AERO",
+                ]),
+                v(&["PLA", "TPU", "TPU-AMS", "PLA-CF", "PLA-AERO", "PVA", "BVOH", "PCTG", "PETG", "PETG-CF"]),
+                v(&["HIPS", "PE", "PP", "EVA", "PE-CF", "PP-CF", "PP-GF", "PHA"]),
+            ];
+        }
         [
             v(&["ABS", "ASA", "PC", "PA", "PA-CF", "PA-GF", "PA6-CF", "PET-CF", "PPS", "PPS-CF", "PPA-GF", "PPA-CF", "ABS-Aero", "ABS-GF"]),
             v(&["PLA", "TPU", "PLA-CF", "PLA-AERO", "PVA", "BVOH"]),
@@ -785,7 +812,8 @@ mod filament_temp_type_tests {
     fn filament_temp_types_match_the_pin_with_and_without_resources() {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let repo = manifest.join("../..");
-        let text = std::fs::read_to_string(manifest.join("tests/data/filament_temp_type/vectors.txt")).unwrap();
+        let vectors = if crate::faithful_gate("PIN_7AFF212_VERSION") { "vectors.txt" } else { "vectors_pin_56a57d0.txt" };
+        let text = std::fs::read_to_string(manifest.join("tests/data/filament_temp_type").join(vectors)).unwrap();
         // An existing directory two levels below the repository, as target/<dir> is for a job-check binary.
         let exe_dir = repo.join("crates").join("libslic3r");
         let found = engine_resources_root(&exe_dir).expect("a resources root two levels below the repository");

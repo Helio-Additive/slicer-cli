@@ -264,7 +264,7 @@ impl ModelGeometryRegions {
                 &zs,
                 sliced,
                 clip_multipart_objects.load(Ordering::Relaxed),
-                self.full.opt_bool("enable_order_independent_overlap_carving"),
+                crate::engine::engine().overlap_carving(&self.full),
                 cancel,
             )?;
             for (by_layer, &id) in regions.into_iter().zip(&instance.live_indices) {
@@ -612,7 +612,7 @@ fn to_expolygons(surfaces: &[Surface]) -> ExPolygons {
 
 /// PrintRegion.cpp:21-59 `Flow PrintRegion::flow(const PrintObject &object, FlowRole role, double
 /// layer_height, bool first_layer) const`, over the faithful Print.
-fn print_region_flow(
+pub(crate) fn print_region_flow(
     print: &Print,
     object: &PrintObject,
     region: &PrintRegion,
@@ -743,6 +743,32 @@ fn active_step_add_warning(print: &Print, object: &mut PrintObject, warning_leve
             Some(object.id()),
             crate::print_base::SlicingNotificationType::SlicingDefaultNotification,
         );
+    }
+}
+
+/// The warnings of `PrintObject::slice_volumes()` in OrcaSlicer (PrintObjectSlice.cpp:1418-1443) and Snapmaker Orca (5322-5369):
+/// a painted object is sliced without its XY compensation.
+pub(crate) fn warn_of_unused_xy_compensation(print: &Print, object: &mut PrintObject) {
+    if cfg_float(&object.m_config, "xy_hole_compensation") == 0. && cfg_float(&object.m_config, "xy_contour_compensation") == 0. {
+        return;
+    }
+    let model_object = object.model_object(print);
+    let mm_painted = cfg_floats(print.config(), "filament_diameter").len() > 1 && model_object.volumes.iter().any(|v| !v.mmu_segmentation_facets.is_empty());
+    let fuzzy_painted = model_object.is_fuzzy_skin_painted();
+    let name = model_object.name.clone();
+    if mm_painted {
+        active_step_add_warning(
+            print,
+            object,
+            WarningLevel::Critical,
+            "An object's XY size compensation will not be used because it is also color-painted.\nXY Size compensation cannot be combined with color-painting.",
+        );
+    }
+    if fuzzy_painted {
+        let message = format!(
+            "An object has enabled XY Size compensation which will not be used because it is also fuzzy skin painted.\nXY Size compensation cannot be combined with fuzzy skin painting.\nObject name: {name}"
+        );
+        active_step_add_warning(print, object, WarningLevel::Critical, &message);
     }
 }
 
@@ -1158,6 +1184,18 @@ fn volume_region_id(layer_range: &LayerRangeRegions, idx_region: usize) -> i32 {
     }
 }
 
+/// Which of two overlapping parts of an object keeps the overlap in [`slices_to_regions`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlapCarving {
+    /// Bambu Studio: the part listed last carves those before it; with `order_independent`
+    /// (`enable_order_independent_overlap_carving`) the part with the smaller bounding box carves the other.
+    Volumes { order_independent: bool },
+    /// The forks: the part listed last carves those before it.
+    LastListed,
+    /// Snapmaker Orca with `enable_overlap_area_carving`: the region with the smaller area on the layer carves the other.
+    SmallerArea,
+}
+
 /// PrintObjectSlice.cpp:330-642 `static std::vector<std::vector<ExPolygons>> slices_to_regions(ModelVolumePtrs
 /// model_volumes, const PrintObjectRegions &print_object_regions, const std::vector<float> &zs,
 /// std::vector<VolumeSlices> &&volume_slices, const bool clip_multipart_objects, const bool
@@ -1166,6 +1204,10 @@ fn volume_region_id(layer_range: &LayerRangeRegions, idx_region: usize) -> i32 {
 /// `clip_multipart_objects`: if clipping is disabled, then ExPolygons produced by different volumes will
 /// never be merged, thus they will be allowed to overlap. It is up to the model designer to handle these
 /// overlaps.
+///
+/// `overlap_carving`: which of two overlapping parts loses the overlap. The forks (OrcaSlicer PrintObjectSlice.cpp 338-560,
+/// Snapmaker Orca PrintObjectSlice.cpp 265-520) clip every pair of volumes and have none of Bambu Studio's shortcuts, which
+/// leave the points of a polygon as they were where the forks' Boolean operation orders them anew.
 #[allow(clippy::too_many_arguments)]
 pub fn slices_to_regions(
     model_volumes: &[ModelVolume],
@@ -1173,9 +1215,11 @@ pub fn slices_to_regions(
     zs: &[f32],
     volume_slices: Vec<VolumeSlices>,
     clip_multipart_objects_: bool,
-    order_independent_overlap_carving: bool,
+    overlap_carving: OverlapCarving,
     throw_on_cancel_callback: ThrowOnCancel,
 ) -> Result<Vec<Vec<ExPolygons>>, CanceledException> {
+    let order_independent_overlap_carving = overlap_carving == OverlapCarving::Volumes { order_independent: true };
+    let bambu_shortcuts = matches!(overlap_carving, OverlapCarving::Volumes { .. });
     // model_volumes_sort_by_id(model_volumes): the volumes are reached through the regions below.
     let mut volume_slices = volume_slices;
     let mv = |layer_range: &LayerRangeRegions, idx_region: usize| -> &ModelVolume {
@@ -1334,7 +1378,7 @@ pub fn slices_to_regions(
                 // have to be subtracted. Restricted to one region on purpose: across regions a
                 // later volume carves the earlier ones, and merging by region would replace that
                 // per-volume order with the order the regions happen to appear in.
-                if !has_modifier && clip_multipart_objects_ && n_model_parts >= 2 && single_region && single_region_id >= 0 {
+                if bambu_shortcuts && !has_modifier && clip_multipart_objects_ && n_model_parts >= 2 && single_region && single_region_id >= 0 {
                     let mut parts = ExPolygons::new();
                     let mut n_appended: i32 = 0;
                     for idx_region in 0..layer_range.volume_regions.len() {
@@ -1391,12 +1435,12 @@ pub fn slices_to_regions(
                             let parent = region.parent as usize;
                             let source = std::mem::take(&mut temp_slices[idx_region].expolygons);
                             let skip_periodic = match &region.region {
-                                Some(r) => {
+                                Some(r) if bambu_shortcuts => {
                                     let r = r.borrow();
                                     cfg_bool(r.config(), "periodic_modifier")
                                         && !crate::print_object::faithful::periodic_modifier_active(r.config(), z_idx as i32)
                                 }
-                                None => false,
+                                _ => false,
                             };
                             if skip_periodic || temp_slices[parent].expolygons.is_empty() {
                                 temp_slices[idx_region].expolygons.clear();
@@ -1411,6 +1455,52 @@ pub fn slices_to_regions(
                         } else if (model_volume.is_model_part() && clip_multipart_objects_) || model_volume.is_negative_volume() {
                             // Clip every non-zero region preceding it.
                             let current_is_negative = model_volume.is_negative_volume();
+                            if !bambu_shortcuts {
+                                // The area of each region on this layer, before this region's carvings start. It is not brought up
+                                // to date while they change the slices (Snapmaker Orca PrintObjectSlice.cpp:439-448).
+                                let mut region_area_map: std::collections::HashMap<i32, f64> = std::collections::HashMap::new();
+                                if overlap_carving == OverlapCarving::SmallerArea {
+                                    for ts in &temp_slices {
+                                        if ts.region_id >= 0 && !ts.expolygons.is_empty() {
+                                            *region_area_map.entry(ts.region_id).or_insert(0.) += ts.expolygons.iter().map(|e| e.area()).sum::<f64>();
+                                        }
+                                    }
+                                }
+                                for idx_region2 in 0..idx_region {
+                                    if temp_slices[idx_region2].expolygons.is_empty()
+                                        || mv(layer_range, idx_region2).is_negative_volume()
+                                        || !overlap_in_xy(volume_region_bbox(layer_range, idx_region), volume_region_bbox(layer_range, idx_region2))
+                                    {
+                                        continue;
+                                    }
+                                    let pid_current = volume_region_id(layer_range, idx_region);
+                                    let pid_other = volume_region_id(layer_range, idx_region2);
+                                    // Same-region pairs, pairs without a region and negative volumes take the plain difference.
+                                    let current_carves = if overlap_carving != OverlapCarving::SmallerArea
+                                        || current_is_negative
+                                        || pid_current == -1
+                                        || pid_other == -1
+                                        || pid_current == pid_other
+                                    {
+                                        true
+                                    } else {
+                                        // Snapmaker Orca PrintObjectSlice.cpp:459-473: the smaller area of the layer carves the larger;
+                                        // while the two stay within 1.5x the region listed first does.
+                                        let area_current = region_area_map.get(&pid_current).copied().unwrap_or(0.);
+                                        let area_other = region_area_map.get(&pid_other).copied().unwrap_or(0.);
+                                        let max = if area_current < area_other { area_other } else { area_current };
+                                        let min = if area_other < area_current { area_other } else { area_current };
+                                        if max / min < 1.5 {
+                                            pid_current <= pid_other
+                                        } else {
+                                            area_current <= area_other
+                                        }
+                                    };
+                                    let (carved, carving) = if current_carves { (idx_region2, idx_region) } else { (idx_region, idx_region2) };
+                                    temp_slices[carved].expolygons = diff_ex(&temp_slices[carved].expolygons, &temp_slices[carving].expolygons);
+                                }
+                                continue;
+                            }
                             let current_vol = if current_is_negative { 0.0 } else { bbox_volume(volume_region_bbox(layer_range, idx_region)) };
                             for idx_region2 in 0..idx_region {
                                 if !temp_slices[idx_region2].expolygons.is_empty() {
@@ -2295,6 +2385,31 @@ pub fn apply_fuzzy_skin_segmentation(
 /// PrintObjectSlice.cpp:2086-2098 `static bool should_skip_filament_shrink(const PrintObject &object)`: MMU
 /// cannot apply filament shrinkage compensation.
 pub fn should_skip_filament_shrink(print: &Print, object: &PrintObject) -> bool {
+    // PrintObjectSlice.cpp:2086-2110 (7aff212): a painted object is scaled as a whole, so it can be compensated only
+    // when the filaments it uses all shrink alike; shrinkages that differ would tear the colour borders apart, and
+    // only then is the object skipped.
+    if crate::pin_7aff212!("PRINT_OBJECT") {
+        if !object.is_mm_painted(print) {
+            return false;
+        }
+
+        let filament_shrink = cfg_floats(print.config(), "filament_shrink");
+        // A shrinkage of 0 (or a missing one) means no compensation: compared as 100%.
+        let effective_shrink_percent = |extruder: u32| -> f64 {
+            if extruder as usize >= filament_shrink.len() || filament_shrink[extruder as usize] == 0. {
+                return 100.;
+            }
+            filament_shrink[extruder as usize]
+        };
+
+        let used_filaments = object.object_extruders(print);
+        if used_filaments.is_empty() {
+            return false;
+        }
+
+        let first_shrink_percent = effective_shrink_percent(used_filaments[0]);
+        return used_filaments[1..].iter().any(|&extruder| effective_shrink_percent(extruder) != first_shrink_percent);
+    }
     if cfg_floats(print.config(), "filament_diameter").len() <= 1 || !object.is_mm_painted(print) {
         return false;
     }
@@ -2326,25 +2441,7 @@ impl PrintObject {
 
         //BBS: add flag to reload scene for shell rendering
         print.base.base.set_status(5, "Slicing mesh", SlicingStatus::RELOAD_SCENE, -1);
-        let mut layer_height_profile: Vec<f64> = Vec::new();
-        let mut nozzle_range_reset = false;
-        PrintObject::update_layer_height_profile(self.model_object(print), &self.m_slicing_params, &mut layer_height_profile, &mut nozzle_range_reset, Some((print, self)));
-        if nozzle_range_reset {
-            active_step_add_warning(
-                print,
-                self,
-                WarningLevel::NonCritical,
-                "The variable layer height profile has been reset because some layer heights exceed the allowed range of the current nozzle.",
-            );
-        }
-        throw_if_canceled()?;
-        self.m_typed_slices = false;
-        // this->clear_layers();
-        self.m_layers.clear();
-        self.m_layers = new_layers(
-            self,
-            &crate::slicing::generate_object_layers(&self.m_slicing_params, &layer_height_profile, cfg_bool(&self.m_config, "precise_z_height")),
-        );
+        self.lay_layers(print)?;
         self.slice_volumes(print, cores)?;
         throw_if_canceled()?;
         let mut first_layer_replaced_by: i32 = 0;
@@ -2391,19 +2488,43 @@ impl PrintObject {
         Ok(())
     }
 
-    /// PrintObjectSlice.cpp:2100-2413 `void PrintObject::slice_volumes(long long *region_split_ms_out, long long
-    /// *mm_segment_ms_out)` (the two timers have no counterpart).
-    ///
-    /// 1) Decides Z positions of the layers,
-    /// 2) Initializes layers and their regions
-    /// 3) Slices the object meshes
-    /// 4) Slices the modifier meshes and reclassifies the slices of the object meshes by the slices of the modifier meshes
-    /// 5) Applies size compensation (offsets the slices in XY plane)
-    /// 6) Replaces bad slices by the slices reconstructed from the upper/lower layer
-    /// Resulting expolygons of layer regions are marked as Internal.
-    ///
-    /// this should be idempotent
-    pub fn slice_volumes(&mut self, print: &Print, cores: &mut dyn SliceVolumesCores) -> Result<(), PrintObjectSliceError> {
+    /// The steps of [`Self::slice`] up to the slices of each region (PrintObjectSlice.cpp:1078-1109, 2100-2196), for an engine whose
+    /// steps after them are its own ([`crate::engine::Engine::make_slices_compensated`]). The layers are in `m_layers`.
+    pub fn slice_to_regions(&mut self, print: &Print) -> Result<(), PrintObjectSliceError> {
+        // As in `slice()`: the step's warnings are kept on it.
+        self.m_state.set_started(PrintObjectStep::posSlice, print.base.base.state_mutex(), || print.base.base.throw_if_canceled())?;
+        self.lay_layers(print)?;
+        self.assign_volume_slices(print)
+    }
+
+    /// PrintObjectSlice.cpp:1086-1109: the layers of the object, without regions.
+    fn lay_layers(&mut self, print: &Print) -> Result<(), PrintObjectSliceError> {
+        let throw_if_canceled = || print.base.base.throw_if_canceled();
+        let mut layer_height_profile: Vec<f64> = Vec::new();
+        let mut nozzle_range_reset = false;
+        PrintObject::update_layer_height_profile(self.model_object(print), &self.m_slicing_params, &mut layer_height_profile, &mut nozzle_range_reset, Some((print, self)));
+        if nozzle_range_reset {
+            active_step_add_warning(
+                print,
+                self,
+                WarningLevel::NonCritical,
+                "The variable layer height profile has been reset because some layer heights exceed the allowed range of the current nozzle.",
+            );
+        }
+        throw_if_canceled()?;
+        self.m_typed_slices = false;
+        // this->clear_layers();
+        self.m_layers.clear();
+        self.m_layers = new_layers(
+            self,
+            &crate::slicing::generate_object_layers(&self.m_slicing_params, &layer_height_profile, cfg_bool(&self.m_config, "precise_z_height")),
+        );
+        Ok(())
+    }
+
+    /// PrintObjectSlice.cpp:2100-2196, the start of `slice_volumes()`: the slices of every part and modifier, assigned to the
+    /// regions of the layers.
+    fn assign_volume_slices(&mut self, print: &Print) -> Result<(), PrintObjectSliceError> {
         let throw_on_cancel_callback = || print.base.base.throw_if_canceled();
         let shared = self.m_shared_regions.clone().expect("the shared regions of the object");
 
@@ -2445,7 +2566,7 @@ impl PrintObject {
             &slice_zs,
             obj_slice_by_volume,
             clip_multipart_objects.load(Ordering::Relaxed),
-            cfg_bool(print.config(), "enable_order_independent_overlap_carving"),
+            crate::engine::engine().overlap_carving(print.config()),
             &throw_on_cancel_callback,
         )?;
 
@@ -2469,6 +2590,25 @@ impl PrintObject {
             back.upper_layer_id = None;
         }
         throw_on_cancel_callback()?;
+        Ok(())
+    }
+
+    /// PrintObjectSlice.cpp:2100-2413 `void PrintObject::slice_volumes(long long *region_split_ms_out, long long
+    /// *mm_segment_ms_out)` (the two timers have no counterpart).
+    ///
+    /// 1) Decides Z positions of the layers,
+    /// 2) Initializes layers and their regions
+    /// 3) Slices the object meshes
+    /// 4) Slices the modifier meshes and reclassifies the slices of the object meshes by the slices of the modifier meshes
+    /// 5) Applies size compensation (offsets the slices in XY plane)
+    /// 6) Replaces bad slices by the slices reconstructed from the upper/lower layer
+    /// Resulting expolygons of layer regions are marked as Internal.
+    ///
+    /// this should be idempotent
+    pub fn slice_volumes(&mut self, print: &Print, cores: &mut dyn SliceVolumesCores) -> Result<(), PrintObjectSliceError> {
+        let throw_on_cancel_callback = || print.base.base.throw_if_canceled();
+        let shared = self.m_shared_regions.clone().expect("the shared regions of the object");
+        self.assign_volume_slices(print)?;
 
         let skip_filament_shrink = should_skip_filament_shrink(print, self);
 

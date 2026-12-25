@@ -65,6 +65,11 @@ impl PolylineStitcher {
             return;
         }
 
+        // PolylineStitcher.hpp 58 (pin 7aff212) `int64_t(snap_distance) * int64_t(snap_distance)`; the rule that uses it
+        // (96-99, 140-146, 180-181) is behind the gate PIN_7AFF212_ARACHNE.
+        let snap_distance_squared: i64 = snap_distance * snap_distance;
+        let stitch_away_from_previous_connection = crate::pin_7aff212!("ARACHNE");
+
         // PolylineStitcher.hpp:58
         // SparsePointGrid<PathsPointIndex<Paths>, PathsPointIndexLocator<Paths>> grid(max_stitch_distance, lines.size() * 2);
         let mut grid = SparsePointGrid::<PathsPointIndex, PathsPointIndexLocator>::new(
@@ -138,6 +143,9 @@ impl PolylineStitcher {
                 // (Polygon == MultiPoint: polylineLength() is the OPEN polyline length,
                 //  i.e. the sum of consecutive segments, NOT including the closing edge.)
                 let mut chain_length: i64 = polyline_length(&chain);
+                // PolylineStitcher.hpp 90-91 (pin 7aff212)
+                let mut previous_connection_point: (i64, i64) = (0, 0);
+                let mut has_previous_connection = false;
 
                 // PolylineStitcher.hpp:90
                 // while (true)
@@ -145,6 +153,11 @@ impl PolylineStitcher {
                     // PolylineStitcher.hpp:92
                     // Point from = make_point(chain.back());
                     let from = *chain.points.last().unwrap();
+                    // PolylineStitcher.hpp 96-99 (pin 7aff212)
+                    let is_away_from_previous_connection = stitch_away_from_previous_connection && has_previous_connection && {
+                        let (dx, dy) = (from.x() - previous_connection_point.0, from.y() - previous_connection_point.1);
+                        dx * dx + dy * dy >= snap_distance_squared
+                    };
 
                     // PolylineStitcher.hpp:94-95
                     // PathsPointIndex<Paths> closest;
@@ -213,6 +226,15 @@ impl PolylineStitcher {
                             //     return true; // keep looking for a connection
                             // }
                             return true; // keep looking for a connection
+                        }
+                        // PolylineStitcher.hpp 140-146 (pin 7aff212)
+                        if is_away_from_previous_connection && {
+                            let (dx, dy) = (nearby_p.x() - previous_connection_point.0, nearby_p.y() - previous_connection_point.1);
+                            dx * dx + dy * dy < snap_distance_squared
+                        } {
+                            // Do not bridge back to the point where the previous path was
+                            // connected. That would create an immediate B -> C -> B return.
+                            return true;
                         }
                         // PolylineStitcher.hpp:131
                         // bool nearby_would_be_reversed = nearby.point_idx != 0;
@@ -285,6 +307,9 @@ impl PolylineStitcher {
                     // PolylineStitcher.hpp:163
                     // assert(segment_dist <= max_stitch_distance + scaled<coord_t>(0.01));
                     debug_assert!(segment_dist <= max_stitch_distance + scaled(0.01));
+                    // PolylineStitcher.hpp 180-181 (pin 7aff212)
+                    previous_connection_point = (closest_p.x(), closest_p.y());
+                    has_previous_connection = true;
                     // PolylineStitcher.hpp:164
                     // const size_t old_size = chain.size();
                     let old_size = chain.points.len();
@@ -448,6 +473,11 @@ impl PolylineStitcher {
             return;
         }
 
+        // PolylineStitcher.hpp 58 (pin 7aff212) `int64_t(snap_distance) * int64_t(snap_distance)`; the rule that uses it
+        // (96-99, 140-146, 180-181) is behind the gate PIN_7AFF212_ARACHNE.
+        let snap_distance_squared: i64 = snap_distance * snap_distance;
+        let stitch_away_from_previous_connection = crate::pin_7aff212!("ARACHNE");
+
         // PolylineStitcher.hpp:58
         let mut grid = SparsePointGrid::<ExtrusionPointIndex, ExtrusionPointIndexLocator>::new(
             max_stitch_distance,
@@ -499,11 +529,19 @@ impl PolylineStitcher {
                 }
                 // PolylineStitcher.hpp:88
                 let mut chain_length: i64 = chain.polyline_length();
+                // PolylineStitcher.hpp 90-91 (pin 7aff212)
+                let mut previous_connection_point: (i64, i64) = (0, 0);
+                let mut has_previous_connection = false;
 
                 // PolylineStitcher.hpp:90
                 loop {
                     // PolylineStitcher.hpp:92  Point from = make_point(chain.back());
                     let from = chain.junctions.last().unwrap().p;
+                    // PolylineStitcher.hpp 96-99 (pin 7aff212)
+                    let is_away_from_previous_connection = stitch_away_from_previous_connection && has_previous_connection && {
+                        let (dx, dy) = (from.x() - previous_connection_point.0, from.y() - previous_connection_point.1);
+                        dx * dx + dy * dy >= snap_distance_squared
+                    };
 
                     // PolylineStitcher.hpp:94-95
                     let mut closest: Option<ExtrusionPointIndex> = None;
@@ -543,6 +581,15 @@ impl PolylineStitcher {
                         } else if processed[nearby.poly_idx] {
                             // PolylineStitcher.hpp:127-130 — already moved to output
                             return true; // keep looking for a connection
+                        }
+                        // PolylineStitcher.hpp 140-146 (pin 7aff212)
+                        if is_away_from_previous_connection && {
+                            let (dx, dy) = (nearby.p.x() - previous_connection_point.0, nearby.p.y() - previous_connection_point.1);
+                            dx * dx + dy * dy < snap_distance_squared
+                        } {
+                            // Do not bridge back to the point where the previous path was
+                            // connected. That would create an immediate B -> C -> B return.
+                            return true;
                         }
                         // PolylineStitcher.hpp:131-132
                         let mut nearby_would_be_reversed = nearby.point_idx != 0;
@@ -584,6 +631,9 @@ impl PolylineStitcher {
                     let sdy = back_p.y() - closest.p.y();
                     let segment_dist = (((sdx * sdx + sdy * sdy) as f64).sqrt()) as i64;
                     debug_assert!(segment_dist <= max_stitch_distance + scaled(0.01));
+                    // PolylineStitcher.hpp 180-181 (pin 7aff212)
+                    previous_connection_point = (closest.p.x(), closest.p.y());
+                    has_previous_connection = true;
                     // PolylineStitcher.hpp:164
                     let old_size = chain.junctions.len();
                     let nearby_line = &lines[closest.poly_idx];

@@ -62,8 +62,10 @@ def slice_case(binary, directory, changes, drop):
         model = directory / "cube.3mf"
         project(model, "Manual", "1 2", None, {key: settings[key] for key in (
             "filament_printable", "filament_extruder_variant", "filament_self_index")})
-    run = subprocess.run([binary, "--config", profile, "-o", output, model], cwd=directory,
-                         capture_output=True, text=True)
+    # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+    # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+    run = subprocess.run([binary, "--project-settings-as-saved", "--config", profile, "-o", output, model],
+                         cwd=directory, capture_output=True, text=True)
     if run.returncode:
         return {"status": run.returncode}
     return {"status": 0, "config": dict(ROWS.findall(output.read_text()))}

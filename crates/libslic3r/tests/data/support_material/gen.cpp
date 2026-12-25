@@ -55,6 +55,14 @@
 
 using namespace Slic3r;
 
+// The multi-diameter mode asks the rule sets of the printer model from 7aff212 on (resources/info/multi_nozzle_rules.json, read
+// from the folder RESOURCES_DIR names); a model without one is refused.
+#ifdef PIN_56A57D0
+#define MULTI_DIAMETER_PRINTER
+#else
+#define MULTI_DIAMETER_PRINTER {"printer_model", "Bambu Lab H3C"},
+#endif
+
 static FILE *g_out = nullptr;
 
 static std::string hD(double v)
@@ -484,12 +492,22 @@ static void run_misc()
         for (int i = 0; i < n; ++i) {
             // What every cluster answers before the overhang is added.
             std::string hits;
+#ifdef PIN_56A57D0
             for (OverhangCluster &c : clusters) hits += hB(c.intersects(overhangs[size_t(i)], layer_nrs[size_t(i)]));
+#else
+            const ExPolygons  dilated = offset_ex(overhangs[size_t(i)], offset_scaled);
+            const BoundingBox bbox    = get_extents(dilated);
+            for (OverhangCluster &c : clusters) hits += hB(c.intersects(dilated, bbox, layer_nrs[size_t(i)]));
+#endif
             OverhangCluster *c = add_overhang(clusters, &overhangs[size_t(i)], layer_nrs[size_t(i)], offset_scaled);
             added += " " + hI((long long) (c - clusters.data())) + ":" + (hits.empty() ? std::string("-") : hits);
         }
         out(added);
         out("misc oc clusters " + hI((long long) clusters.size()));
+#ifndef PIN_56A57D0
+        // The merged region is made once, after the last insertion.
+        for (OverhangCluster &c : clusters) c.finalize_merged();
+#endif
         for (OverhangCluster &c : clusters) {
             std::string o = "misc oc C " + hI(c.min_layer) + " " + hI(c.max_layer) + " " + hI(c.height()) + " " + hD(c.offset_scaled) + " " + hI((long long) c.layer_overhangs.size());
             for (const auto &kv : c.layer_overhangs) {
@@ -557,12 +575,12 @@ static std::vector<Scen> scenarios()
     // 14: a blocker, snug, tied layers.
     s.push_back({{{"enable_support", "1"}, {"support_type", "normal(auto)"}, {"support_style", "snug"}, {"independent_support_layer_height", "0"}}, 0, 2});
     // 15: two nozzle diameters, the supports of the coarse one.
-    s.push_back({{{"enable_support", "1"}, {"support_type", "normal(auto)"}, {"multi_nozzle_diameter_mode", "1"}, {"extruder_nozzle_count", "2"}, {"extruder_nozzle_diameter", "0.4,0.8"},
+    s.push_back({{{"enable_support", "1"}, {"support_type", "normal(auto)"}, MULTI_DIAMETER_PRINTER {"multi_nozzle_diameter_mode", "1"}, {"extruder_nozzle_count", "2"}, {"extruder_nozzle_diameter", "0.4,0.8"},
                   {"filament_diameter", "1.75,1.75,1.75"}, {"filament_diameter_map", "0.4;0.8;0.4"}, {"support_filament", "2"}, {"support_interface_filament", "2"},
                   {"layer_height", "0.1"}},
                  0});
     // 16: two nozzle diameters, the base of the object's filament, the interface of the coarse nozzle, tied layers.
-    s.push_back({{{"enable_support", "1"}, {"support_type", "normal(auto)"}, {"multi_nozzle_diameter_mode", "1"}, {"extruder_nozzle_count", "2"}, {"extruder_nozzle_diameter", "0.4,0.8"},
+    s.push_back({{{"enable_support", "1"}, {"support_type", "normal(auto)"}, MULTI_DIAMETER_PRINTER {"multi_nozzle_diameter_mode", "1"}, {"extruder_nozzle_count", "2"}, {"extruder_nozzle_diameter", "0.4,0.8"},
                   {"filament_diameter", "1.75,1.75,1.75"}, {"filament_diameter_map", "0.4;0.8;0.4"}, {"support_filament", "1"}, {"support_interface_filament", "2"},
                   {"layer_height", "0.1"}, {"independent_support_layer_height", "0"}},
                  1});
@@ -808,6 +826,7 @@ static void run_object(int scenario, const Scen &scen, int max_stage)
 
 int main(int argc, char **argv)
 {
+    if (const char *dir = std::getenv("RESOURCES_DIR")) set_resources_dir(dir);
     g_out = std::fopen(argc > 1 ? argv[1] : "vectors.txt", "w");
     // The stages of the object scenarios to write: 1 up to top_contact_layers, 2 the stages one by one, 3 (default)
     // generate() as well.

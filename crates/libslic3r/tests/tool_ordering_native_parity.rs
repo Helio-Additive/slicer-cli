@@ -8,6 +8,8 @@
 //! here on the Rust port, and what it returns has to be the same: floats and doubles bit for bit,
 //! integers and texts equal.
 
+mod pin_vectors;
+
 use libslic3r::config::{ConfigBase, ConfigOptionResolver};
 use libslic3r::custom_g_code;
 use libslic3r::extrusion_entity::{
@@ -17,14 +19,9 @@ use libslic3r::extrusion_entity::{
 use libslic3r::gcode::tool_ordering::*;
 use libslic3r::multi_nozzle_utils::{LayeredNozzleGroupResult, NozzleInfo};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Read;
 
 fn read_vectors() -> String {
-    let path = format!("{}/tests/data/tool_ordering/vectors.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors("tool_ordering/vectors.txt.gz")
 }
 
 fn hex(s: &[u8]) -> String {
@@ -1026,7 +1023,16 @@ fn build_objects(t: &mut Toks) -> (bool, Vec<ToolOrderingObject>) {
             let support_fills = coll(t);
             let planned_filament_id = t.i() as i32;
             let planned_interface_filament_id = t.i() as i32;
-            support_layers.push(ToolOrderingSupportLayer { print_z, support_fills, planned_filament_id, planned_interface_filament_id });
+            // The vectors carry no heights: only the fallback requests of the pin 7aff212 read them.
+            support_layers.push(ToolOrderingSupportLayer {
+                print_z,
+                support_fills,
+                planned_filament_id,
+                planned_interface_filament_id,
+                height: 0.,
+                base_slab_height: 0.,
+                interface_slab_height: 0.,
+            });
         }
         objects.push(ToolOrderingObject {
             key,
@@ -1047,6 +1053,8 @@ fn build_objects(t: &mut Toks) -> (bool, Vec<ToolOrderingObject>) {
             flush_into_support,
             line_width,
             has_brim,
+            // The vectors carry no object filaments: no ranks of the support filaments (pin 7aff212).
+            object_extruders: Vec::new(),
         });
     }
     (has_skirt, objects)
@@ -1082,8 +1090,8 @@ fn dump_sorted(o: &mut Out, print: &GroupPrint, to: &ToolOrdering, orig: &ToolOr
             let gr = &to.nozzle_group_result;
             if !gr.is_support_dynamic_nozzle_map() {
                 o.s("M");
-                o.list(&libslic3r::filament_group_utils::update_used_filament_values(&ints_of(orig, "filament_map"), &gr.get_extruder_map(false, -1), &used));
-                o.list(&libslic3r::filament_group_utils::update_used_filament_values(&ints_of(orig, "filament_volume_map"), &gr.get_volume_map(-1), &used));
+                o.list(&libslic3r::filament_group_utils::update_used_filament_values(&ints_of(orig, "filament_map"), &gr.get_extruder_map(false, -1), &used).unwrap());
+                o.list(&libslic3r::filament_group_utils::update_used_filament_values(&ints_of(orig, "filament_volume_map"), &gr.get_volume_map(-1), &used).unwrap());
                 let keep = orig.opt_bool("handle_hotend_as_extruder")
                     && orig.option("filament_map_mode").and_then(|x| x.get_int().ok()).expect("filament_map_mode") == FilamentMapMode::FmmNozzleManual as i32;
                 o.list(&if keep { ints_of(orig, "filament_nozzle_map") } else { gr.get_nozzle_map(-1) });
@@ -1092,6 +1100,11 @@ fn dump_sorted(o: &mut Out, print: &GroupPrint, to: &ToolOrdering, orig: &ToolOr
             }
         }
     }
+}
+
+/// names_no_filament() of gen.cpp: a layer left with the filament -1, which the C++ sort reads settings out of bounds for.
+fn names_no_filament(to: &ToolOrdering) -> bool {
+    pin_vectors::pin_7aff212() && to.layer_tools().iter().any(|lt| lt.extruders.contains(&u32::MAX))
 }
 
 /// Runs one line; `Some((got, want))` when they differ.
@@ -1639,28 +1652,38 @@ fn run_line(line: &str) -> Option<(String, String)> {
             let prime = t.b();
             {
                 let (mut to, _) = ToolOrdering::from_print(&print, ToolOrderingConfigPtr(Arc::new(cfg.clone())), first, prime);
-                match SortAndBuildData::<&dyn ToolOrderingPrintObjects>::sort_and_build_data(&mut to, &print, first, prime) {
-                    Ok(()) => {
-                        o.s("ok");
-                        dump_sorted(&mut o, &print, &to, &cfg);
-                    }
-                    Err(e) => {
-                        o.s("ERR");
-                        o.text(&e.to_string());
+                if names_no_filament(&to) {
+                    o.s("none");
+                    dump_build(&mut o, &to);
+                } else {
+                    match SortAndBuildData::<&dyn ToolOrderingPrintObjects>::sort_and_build_data(&mut to, &print, first, prime) {
+                        Ok(()) => {
+                            o.s("ok");
+                            dump_sorted(&mut o, &print, &to, &cfg);
+                        }
+                        Err(e) => {
+                            o.s("ERR");
+                            o.text(&e.to_string());
+                        }
                     }
                 }
             }
             {
                 let object = &print2.objects[0];
                 let (mut to, _) = ToolOrdering::from_object(object, &print2, first, prime);
-                match SortAndBuildData::<(&ToolOrderingObject, &dyn ToolOrderingPrintObjects)>::sort_and_build_data(&mut to, (object, &print2), first, prime) {
-                    Ok(()) => {
-                        o.s("ok");
-                        dump_sorted(&mut o, &print2, &to, &cfg);
-                    }
-                    Err(e) => {
-                        o.s("ERR");
-                        o.text(&e.to_string());
+                if names_no_filament(&to) {
+                    o.s("none");
+                    dump_build(&mut o, &to);
+                } else {
+                    match SortAndBuildData::<(&ToolOrderingObject, &dyn ToolOrderingPrintObjects)>::sort_and_build_data(&mut to, (object, &print2), first, prime) {
+                        Ok(()) => {
+                            o.s("ok");
+                            dump_sorted(&mut o, &print2, &to, &cfg);
+                        }
+                        Err(e) => {
+                            o.s("ERR");
+                            o.text(&e.to_string());
+                        }
                     }
                 }
             }

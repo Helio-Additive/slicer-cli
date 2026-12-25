@@ -6,7 +6,7 @@
         "a.stl",
         "b.stl"
       ],
-      "sha256": "63b49762e2af8b798e27e932cf610895565deede39029f5e50819dc18ee0150a",
+      "sha256": "346500138749af2e1a6d1a71d77e7fe185855ba2a168448058db06dcb8384e37",
       "event": {
         "event": "arranged",
         "message": "Placed 2 object(s) on the 256 x 256 x 250 mm bed",
@@ -31,8 +31,9 @@
         "export_time": 0,
         "layer_height": 0.20000000298023224,
         "plate_index": 1,
-        "prepare_time": 14,
+        "prepare_time": 5,
         "return_code": 0,
+        "settings_replaced_by_presets": [],
         "sliced_plates": [
           {
             "feature_type_times": {
@@ -60,7 +61,7 @@
             ],
             "gcode_file": "out/plate_1.gcode",
             "id": 1,
-            "main_predication": 1049.0899658203125,
+            "main_predication": 1049.099853515625,
             "objects": [
               {
                 "bbox": {
@@ -89,9 +90,11 @@
                 "triangle_count": 12
               }
             ],
-            "sliced_time": 1165,
+            "prepare_predication": 435.7660827636719,
+            "settings_replaced_by_presets": [],
+            "sliced_time": 1161,
             "sliced_time_with_cache": 0,
-            "total_predication": 1513.8560791015625,
+            "total_predication": 1513.865966796875,
             "triangle_count": 24,
             "unknown_settings": [],
             "warning_message": "",
@@ -138,7 +141,7 @@
         "            ],",
         "            \"gcode_file\": \"out/plate_1.gcode\",",
         "            \"id\": 1,",
-        "            \"main_predication\": 1049.0899658203125,",
+        "            \"main_predication\": 1049.099853515625,",
         "            \"objects\": [",
         "                {",
         "                    \"bbox\": {",
@@ -167,9 +170,10 @@
         "                    \"triangle_count\": 12",
         "                }",
         "            ],",
+        "            \"prepare_predication\": 435.7660827636719,",
         "            \"sliced_time\": T,",
         "            \"sliced_time_with_cache\": 0,",
-        "            \"total_predication\": 1513.8560791015625,",
+        "            \"total_predication\": 1513.865966796875,",
         "            \"triangle_count\": 24,",
         "            \"unknown_settings\": [],",
         "            \"warning_message\": \"\",",
@@ -1823,7 +1827,7 @@
         "b.stl",
         "c.stl"
       ],
-      "sha256": "be2b6818d378d4e12aaeefed09d72bf71cdb2526850d50d497b4b3e0703f7869",
+      "sha256": "1f38bd1e4c26fd754b015b3820a9c57b3e17a3d8beab5eb18914f97f577bd931",
       "event": {
         "event": "arranged",
         "message": "Placed 3 object(s) on the 256 x 256 x 250 mm bed",
@@ -1853,8 +1857,9 @@
         "export_time": 0,
         "layer_height": 0.20000000298023224,
         "plate_index": 1,
-        "prepare_time": 7,
+        "prepare_time": 6,
         "return_code": 0,
+        "settings_replaced_by_presets": [],
         "sliced_plates": [
           {
             "feature_type_times": {
@@ -1882,7 +1887,7 @@
             ],
             "gcode_file": "out/plate_1.gcode",
             "id": 1,
-            "main_predication": 1569.1043701171875,
+            "main_predication": 1569.1453857421875,
             "objects": [
               {
                 "bbox": {
@@ -1924,9 +1929,11 @@
                 "triangle_count": 12
               }
             ],
-            "sliced_time": 1210,
+            "prepare_predication": 435.7771911621094,
+            "settings_replaced_by_presets": [],
+            "sliced_time": 1219,
             "sliced_time_with_cache": 0,
-            "total_predication": 2033.881591796875,
+            "total_predication": 2033.922607421875,
             "triangle_count": 36,
             "unknown_settings": [],
             "warning_message": "",
@@ -1973,7 +1980,7 @@
         "            ],",
         "            \"gcode_file\": \"out/plate_1.gcode\",",
         "            \"id\": 1,",
-        "            \"main_predication\": 1569.1043701171875,",
+        "            \"main_predication\": 1569.1453857421875,",
         "            \"objects\": [",
         "                {",
         "                    \"bbox\": {",
@@ -2015,9 +2022,10 @@
         "                    \"triangle_count\": 12",
         "                }",
         "            ],",
+        "            \"prepare_predication\": 435.7771911621094,",
         "            \"sliced_time\": T,",
         "            \"sliced_time_with_cache\": 0,",
-        "            \"total_predication\": 2033.881591796875,",
+        "            \"total_predication\": 2033.922607421875,",
         "            \"triangle_count\": 36,",
         "            \"unknown_settings\": [],",
         "            \"warning_message\": \"\",",
@@ -3813,15 +3821,16 @@
         "b.stl"
       ],
       "slice": 0,
-      "sha256": "63b49762e2af8b798e27e932cf610895565deede39029f5e50819dc18ee0150a",
+      "sha256": "346500138749af2e1a6d1a71d77e7fe185855ba2a168448058db06dcb8384e37",
       "result": {
         "engine": "bambustudio",
         "error_string": "Success.",
         "export_time": 0,
         "layer_height": 0.20000000298023224,
         "plate_index": 0,
-        "prepare_time": 6,
+        "prepare_time": 5,
         "return_code": 0,
+        "settings_replaced_by_presets": [],
         "sliced_plates": [
           {
             "feature_type_times": {
@@ -3849,7 +3858,7 @@
             ],
             "gcode_file": "out/plate_1.gcode",
             "id": 1,
-            "main_predication": 1049.0899658203125,
+            "main_predication": 1049.099853515625,
             "objects": [
               {
                 "bbox": {
@@ -3878,9 +3887,11 @@
                 "triangle_count": 12
               }
             ],
-            "sliced_time": 1138,
+            "prepare_predication": 435.7660827636719,
+            "settings_replaced_by_presets": [],
+            "sliced_time": 1140,
             "sliced_time_with_cache": 0,
-            "total_predication": 1513.8560791015625,
+            "total_predication": 1513.865966796875,
             "triangle_count": 24,
             "unknown_settings": [],
             "warning_message": "",
@@ -3944,7 +3955,7 @@
         "            ],",
         "            \"gcode_file\": \"out/plate_1.gcode\",",
         "            \"id\": 1,",
-        "            \"main_predication\": 1049.0899658203125,",
+        "            \"main_predication\": 1049.099853515625,",
         "            \"objects\": [",
         "                {",
         "                    \"bbox\": {",
@@ -3973,9 +3984,10 @@
         "                    \"triangle_count\": 12",
         "                }",
         "            ],",
+        "            \"prepare_predication\": 435.7660827636719,",
         "            \"sliced_time\": T,",
         "            \"sliced_time_with_cache\": 0,",
-        "            \"total_predication\": 1513.8560791015625,",
+        "            \"total_predication\": 1513.865966796875,",
         "            \"triangle_count\": 24,",
         "            \"unknown_settings\": [],",
         "            \"warning_message\": \"\",",
@@ -5638,6 +5650,7 @@
         "plate_index": 2,
         "prepare_time": 0,
         "return_code": -2,
+        "settings_replaced_by_presets": [],
         "sliced_plates": [],
         "sparse_infill_density": 0.0,
         "unknown_settings": [],
@@ -5686,15 +5699,16 @@
         "brim_type": "bogus_brim",
         "seam_position": "nowhere"
       },
-      "sha256": "80931980d924774e8425750e2733e621edac594cffd159217bfbf8f0c59d1077",
+      "sha256": "1f1d7cc0ea96baebfd25ccc10db5d8cafb4716ed4bf5fd807aaeb088027b6792",
       "result": {
         "engine": "bambustudio",
         "error_string": "Success.",
         "export_time": 0,
         "layer_height": 0.20000000298023224,
         "plate_index": 1,
-        "prepare_time": 18,
+        "prepare_time": 5,
         "return_code": 0,
+        "settings_replaced_by_presets": [],
         "sliced_plates": [
           {
             "feature_type_times": {
@@ -5721,7 +5735,7 @@
             ],
             "gcode_file": "out/plate_1.gcode",
             "id": 1,
-            "main_predication": 1008.253173828125,
+            "main_predication": 1008.259521484375,
             "objects": [
               {
                 "bbox": {
@@ -5750,9 +5764,11 @@
                 "triangle_count": 12
               }
             ],
-            "sliced_time": 1204,
+            "prepare_predication": 435.77081298828125,
+            "settings_replaced_by_presets": [],
+            "sliced_time": 1162,
             "sliced_time_with_cache": 0,
-            "total_predication": 1473.0240478515625,
+            "total_predication": 1473.0302734375,
             "triangle_count": 24,
             "unknown_settings": [],
             "warning_message": "",
@@ -5798,7 +5814,7 @@
         "            ],",
         "            \"gcode_file\": \"out/plate_1.gcode\",",
         "            \"id\": 1,",
-        "            \"main_predication\": 1008.253173828125,",
+        "            \"main_predication\": 1008.259521484375,",
         "            \"objects\": [",
         "                {",
         "                    \"bbox\": {",
@@ -5827,9 +5843,10 @@
         "                    \"triangle_count\": 12",
         "                }",
         "            ],",
+        "            \"prepare_predication\": 435.77081298828125,",
         "            \"sliced_time\": T,",
         "            \"sliced_time_with_cache\": 0,",
-        "            \"total_predication\": 1473.0240478515625,",
+        "            \"total_predication\": 1473.0302734375,",
         "            \"triangle_count\": 24,",
         "            \"unknown_settings\": [],",
         "            \"warning_message\": \"\",",
@@ -7527,6 +7544,7 @@
         "plate_index": 3,
         "prepare_time": 0,
         "return_code": -2,
+        "settings_replaced_by_presets": [],
         "sliced_plates": [],
         "sparse_infill_density": 0.0,
         "unknown_settings": [],
@@ -7581,6 +7599,7 @@
         "plate_index": 2,
         "prepare_time": 0,
         "return_code": -2,
+        "settings_replaced_by_presets": [],
         "sliced_plates": [],
         "sparse_infill_density": 0.0,
         "unknown_settings": [],

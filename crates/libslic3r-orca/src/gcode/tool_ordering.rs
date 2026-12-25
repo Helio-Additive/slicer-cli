@@ -1577,8 +1577,8 @@ impl ToolOrdering {
                     base_volume_map = vec![NVT_STANDARD; derived_maps.len()];
                 }
                 print.update_filament_maps_to_config(
-                    update_used_filament_values(&base_filament_map, &derived_maps, &used_filaments),
-                    update_used_filament_values(&base_volume_map, &grouping_result.get_volume_map(-1), &used_filaments),
+                    update_used_filament_values(&base_filament_map, &derived_maps, &used_filaments).map_err(|e| e.to_string())?,
+                    update_used_filament_values(&base_volume_map, &grouping_result.get_volume_map(-1), &used_filaments).map_err(|e| e.to_string())?,
                     grouping_result.get_nozzle_map(-1),
                 )?;
             }

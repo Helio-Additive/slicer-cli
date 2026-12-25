@@ -29,7 +29,13 @@ fn identity_is_the_pins() {
     let libslic3r_h = std::fs::read_to_string(pin.join("src/libslic3r/libslic3r.h")).expect("libslic3r.h");
     assert_eq!(version::SLIC3R_APP_NAME, quoted(&version_inc, "SLIC3R_APP_NAME"));
     assert_eq!(version::SLIC3R_APP_KEY, quoted(&version_inc, "SLIC3R_APP_KEY"));
-    assert_eq!(version::SLIC3R_VERSION, quoted(&version_inc, "SLIC3R_VERSION"));
+    // The crate carries the version of both pins while the gates of 7aff212 can be switched off (version.inc 16 of
+    // each): the checkout's pin is one of the two.
+    let pin_version = quoted(&version_inc, "SLIC3R_VERSION");
+    assert!(
+        pin_version == version::SLIC3R_VERSION || pin_version == version::SLIC3R_VERSION_PIN_56A57D0,
+        "version.inc says {pin_version}"
+    );
     assert_eq!(version::SLIC3R_APP_FULL_NAME, quoted(&libslic3r_h, "SLIC3R_APP_FULL_NAME"));
     assert_eq!(version::GCODEVIEWER_APP_NAME, quoted(&libslic3r_h, "GCODEVIEWER_APP_NAME"));
     assert_eq!(version::GCODEVIEWER_APP_KEY, quoted(&libslic3r_h, "GCODEVIEWER_APP_KEY"));
@@ -40,14 +46,18 @@ fn the_installed_engine_answers_the_shared_code() {
     libslic3r_bambu::install().expect("the first engine installs");
     libslic3r_bambu::install().expect("the same engine again is no error");
     // Utils.cpp:1171 and 1176: the same shared functions, this engine's answer.
-    assert_eq!(libslic3r::utils::header_slic3r_generated(), "BambuStudio 02.09.01.70");
-    assert_eq!(libslic3r::utils::header_gcodeviewer_generated(), "BambuStudio G-code Viewer 02.09.01.70");
-    assert_eq!(libslic3r::semver::slic3r_version(), version::SLIC3R_VERSION);
+    // The version the engine writes about itself is that of the pin the gate PIN_7AFF212_VERSION names: 02.09.02.65
+    // (version.inc 16 of 7aff212), or 02.09.01.70 with the gate off.
+    let written =
+        if libslic3r::faithful_gate("PIN_7AFF212_VERSION") { version::SLIC3R_VERSION } else { version::SLIC3R_VERSION_PIN_56A57D0 };
+    assert_eq!(libslic3r::utils::header_slic3r_generated(), format!("BambuStudio {written}"));
+    assert_eq!(libslic3r::utils::header_gcodeviewer_generated(), format!("BambuStudio G-code Viewer {written}"));
+    assert_eq!(libslic3r::semver::slic3r_version(), written);
 
     let refused = libslic3r_orca::install().expect_err("a second engine is refused");
     assert_eq!(
         refused.to_string(),
-        "libslic3r already slices as BambuStudio 02.09.01.70; one process cannot also slice as OrcaSlicer 02.08.01.55."
+        format!("libslic3r already slices as BambuStudio {written}; one process cannot also slice as OrcaSlicer 02.08.01.55.")
     );
     assert_eq!(libslic3r::engine::engine().slic3r_app_name(), "BambuStudio");
 }

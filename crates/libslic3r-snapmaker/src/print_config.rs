@@ -10,14 +10,14 @@ use crate::config_access::ConfigAccess;
 use crate::gcode::thumbnails::{get_error_string, make_and_check_thumbnail_list};
 use crate::libslic3r::MAX_LINE_WIDTH_MULTIPLIER;
 use libslic3r::config::{
-    ostream_double, BadOptionTypeException, BadOptionValueException, CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionBool, ConfigOptionDef,
+    ostream_double, BadOptionTypeException, BadOptionValueException, CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionBool, ConfigOptionDef, ConfigOptionEnum,
     ConfigOptionFloat, ConfigOptionInt, ConfigOptionPercent, ConfigOptionResolver, ConfigOptionString, ConfigOptionType, PrinterTechnology,
     UnknownOptionException,
 };
 use libslic3r::libslic3r::is_approx;
 use libslic3r::print_config::enums::{PrintSequence, TimelapseType};
 use libslic3r::print_config::config_def::{
-    self, full_print_config_of, std_to_string_f64, validate_emplace, validate_serialize, validate_single, validate_vector, DynamicPrintConfig, PrintConfigDef, L,
+    self, full_print_config_of, std_to_string_f64, validate_emplace, validate_serialize, validate_single, validate_vector, DynamicPrintConfig, PrintConfigDef, StaticPrintConfigClass, L,
 };
 use libslic3r::print_config::{replace_string, split_string_and_remove_duplicate_element};
 use std::collections::BTreeMap;
@@ -29,6 +29,10 @@ pub fn print_config_def(this: &mut PrintConfigDef) {
     }
     options::changed(this);
     options::added(this);
+    let new_pin = crate::pin_e8f1aa0!("CONFIG");
+    if !new_pin {
+        options_of_pin_bac6fd5(this);
+    }
     // Config.hpp:1939-1940: an option without limits has `min = INT_MIN` and `max = INT_MAX` here,
     // the limits of a double in Bambu Studio.
     for def in this.options.values_mut() {
@@ -39,7 +43,8 @@ pub fn print_config_def(this: &mut PrintConfigDef) {
             def.max = i32::MAX as f64;
         }
     }
-    this.set_serialization_order(&options::ORDER);
+    let order: Vec<&str> = options::ORDER.iter().copied().filter(|key| new_pin || !ADDED_BY_PIN_E8F1AA0.contains(key)).collect();
+    this.set_serialization_order(&order);
     this.set_option_key_lists(
         &options::EXTRUDER_OPTION_KEYS,
         &options::EXTRUDER_RETRACT_KEYS,
@@ -48,7 +53,56 @@ pub fn print_config_def(this: &mut PrintConfigDef) {
     );
 }
 
-/// PrintConfig.cpp:7609-7771 `void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &value)`:
+/// The options 2.4.2 has and 2.4.1 has not, PrintConfig.cpp:1080, 1365, 1557, 1572, 2786, 3600 and 5428.
+const ADDED_BY_PIN_E8F1AA0: [&str; 7] = [
+    "overhang_threshold_participating_cooling",
+    "overhang_totally_speed",
+    "cooling_slowdown_logic",
+    "cooling_perimeter_transition_distance",
+    "travel_short_distance_acceleration",
+    "external_infill_margin",
+    "enable_overlap_area_carving",
+];
+
+/// Makes the table of 2.4.2 that of 2.4.1 (PrintConfig.cpp of pin bac6fd5: 1279-1318, 1738, 4516).
+fn options_of_pin_bac6fd5(this: &mut PrintConfigDef) {
+    for key in ADDED_BY_PIN_E8F1AA0 {
+        this.options.remove(key);
+    }
+    for (key, label) in [
+        ("overhang_1_4_speed", "(10%, 25%)"),
+        ("overhang_2_4_speed", "[25%, 50%)"),
+        ("overhang_3_4_speed", "[50%, 75%)"),
+        ("overhang_4_4_speed", "[75%, 100%)"),
+    ] {
+        let def = this.options.get_mut(key).expect(key);
+        def.label = label.to_string();
+        def.full_label = label.to_string();
+    }
+    let def = this.options.get_mut("internal_solid_infill_pattern").expect("internal_solid_infill_pattern");
+    def.set_default_value(Box::new(ConfigOptionEnum::<enums::InfillPattern>::with_value(enums::InfillPattern::IpMonotonic)));
+    let def = this.options.get_mut("dithering_local_z_direct_multicolor").expect("dithering_local_z_direct_multicolor");
+    def.set_default_value(Box::new(ConfigOptionBool::with_value(false)));
+}
+
+/// PrintConfig.hpp: the static configuration classes, without the members 2.4.2 added where its gate is off.
+pub fn static_print_config_classes() -> &'static [StaticPrintConfigClass] {
+    if crate::pin_e8f1aa0!("CONFIG") {
+        return classes::STATIC_PRINT_CONFIG_CLASSES;
+    }
+    static CLASSES: std::sync::OnceLock<Vec<StaticPrintConfigClass>> = std::sync::OnceLock::new();
+    CLASSES.get_or_init(|| {
+        classes::STATIC_PRINT_CONFIG_CLASSES
+            .iter()
+            .map(|&(name, parents, members)| {
+                let members: Vec<_> = members.iter().copied().filter(|(_, key)| !ADDED_BY_PIN_E8F1AA0.contains(key)).collect();
+                (name, parents, &*Box::leak(members.into_boxed_slice()))
+            })
+            .collect()
+    })
+}
+
+/// PrintConfig.cpp:7722-7884 `void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &value)`:
 /// verify whether the opt_key has not been obsoleted or renamed. Both opt_key and value may be modified; an
 /// opt_key that is no more valid in this version is cleared.
 pub fn handle_legacy(opt_key: &mut String, value: &mut String) {
@@ -177,7 +231,7 @@ pub fn handle_legacy(opt_key: &mut String, value: &mut String) {
     }
 }
 
-/// PrintConfig.cpp:7738-7757 `ignore`
+/// PrintConfig.cpp:7851-7870 `ignore`
 const IGNORED_KEYS: [&str; 43] = [
     "acceleration", "scale", "rotate", "duplicate", "duplicate_grid", "bed_size", "print_center", "g0",
     "wipe_tower_per_color_wipe", "support_sharp_tails", "support_remove_small_overhangs", "support_with_sheath",
@@ -191,7 +245,7 @@ const IGNORED_KEYS: [&str; 43] = [
     "overhang_totally_speed", "silent_mode",
 ];
 
-/// PrintConfig.cpp:7773-7825 `void PrintConfigDef::handle_legacy_composite(DynamicPrintConfig &config)`: called after a
+/// PrintConfig.cpp:7886-7938 `void PrintConfigDef::handle_legacy_composite(DynamicPrintConfig &config)`: called after a
 /// config is loaded as a whole, to perform composite conversions, for example merging multiple keys into one key. Single
 /// options are converted in [`handle_legacy`].
 pub fn handle_legacy_composite(config: &mut DynamicPrintConfig) -> CfgResult<()> {
@@ -336,16 +390,21 @@ fn normalize_prime_tower(this: &mut DynamicPrintConfig, used_filaments: i32, by_
     Ok(changed_keys)
 }
 
-/// PrintConfig.cpp:7872-7950 `void DynamicPrintConfig::normalize_fdm(int used_filaments)`
+/// PrintConfig.cpp:7988-8067 `void DynamicPrintConfig::normalize_fdm(int used_filaments)`
 pub fn normalize_fdm(this: &mut DynamicPrintConfig, used_filaments: i32) -> CfgResult<()> {
     normalize_extruder(this)?;
 
     if let Some(extruder) = this.option("wipe_tower_filament") {
         // If invalid, replace with 0.
         let extruder = extruder.get_int()?;
-        // The C++ reads a null pointer without `nozzle_diameter`.
         let nozzle_diameter = this.option("nozzle_diameter").and_then(|opt| opt.as_vector_base());
-        let num_extruders = nozzle_diameter.ok_or_else(|| UnknownOptionException::with_key("nozzle_diameter"))?.size() as i32;
+        // PrintConfig.cpp:8008-8015: partial presets may lack printer settings; the upper bound is then checked when
+        // they are merged. 2.4.1 reads a null pointer without `nozzle_diameter`.
+        let num_extruders = match nozzle_diameter {
+            Some(nozzle_diameter) => nozzle_diameter.size() as i32,
+            None if crate::pin_e8f1aa0!("CONFIG") => i32::MAX,
+            None => return Err(UnknownOptionException::with_key("nozzle_diameter")),
+        };
         if extruder < 0 || extruder > num_extruders {
             created(this, "wipe_tower_filament")?.set_int(0)?;
         }
@@ -356,19 +415,19 @@ pub fn normalize_fdm(this: &mut DynamicPrintConfig, used_filaments: i32) -> CfgR
     Ok(())
 }
 
-/// PrintConfig.cpp:7953-7998 `void DynamicPrintConfig::normalize_fdm_1()`
+/// PrintConfig.cpp:8070-8115 `void DynamicPrintConfig::normalize_fdm_1()`
 //BBS:divide normalize_fdm to 2 steps and call them one by one in Print::Apply
 pub fn normalize_fdm_1(this: &mut DynamicPrintConfig) -> CfgResult<()> {
     normalize_extruder(this)?;
     normalize_infill_spiral_resolution(this)
 }
 
-/// PrintConfig.cpp:8000-8049 `t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int used_filaments)`
+/// PrintConfig.cpp:8117-8166 `t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int used_filaments)`
 pub fn normalize_fdm_2(this: &mut DynamicPrintConfig, num_objects: i32, used_filaments: i32) -> CfgResult<Vec<String>> {
     normalize_prime_tower(this, used_filaments, num_objects > 1)
 }
 
-/// PrintConfig.cpp:8073-8087 `void DynamicPrintConfig::set_num_extruders(unsigned int num_extruders)`
+/// PrintConfig.cpp:8190-8204 `void DynamicPrintConfig::set_num_extruders(unsigned int num_extruders)`
 pub fn set_num_extruders(this: &mut DynamicPrintConfig, num_extruders: u32) -> CfgResult<()> {
     let defaults = config_def::static_print_config_defaults("FullPrintConfig");
     for key in config_def::print_config_def().extruder_option_keys() {
@@ -384,7 +443,7 @@ pub fn set_num_extruders(this: &mut DynamicPrintConfig, num_extruders: u32) -> C
     Ok(())
 }
 
-/// PrintConfig.cpp:8090-8105 `void DynamicPrintConfig::set_num_filaments(unsigned int num_filaments)`
+/// PrintConfig.cpp:8207-8222 `void DynamicPrintConfig::set_num_filaments(unsigned int num_filaments)`
 pub fn set_num_filaments(this: &mut DynamicPrintConfig, num_filaments: u32) -> CfgResult<()> {
     let defaults = config_def::static_print_config_defaults("FullPrintConfig");
     for key in config_def::print_config_def().filament_option_keys() {
@@ -402,7 +461,7 @@ pub fn set_num_filaments(this: &mut DynamicPrintConfig, num_filaments: u32) -> C
     Ok(())
 }
 
-/// PrintConfig.cpp:8107-8125 `std::map<std::string, std::string> DynamicPrintConfig::validate(bool under_cli)`
+/// PrintConfig.cpp:8224-8242 `std::map<std::string, std::string> DynamicPrintConfig::validate(bool under_cli)`
 pub fn validate_dynamic_print_config(config: &DynamicPrintConfig, under_cli: bool) -> CfgResult<BTreeMap<String, String>> {
     // Full print config is initialized from the defaults.
     let printer_technology = match config.option("printer_technology") {
@@ -417,7 +476,7 @@ pub fn validate_dynamic_print_config(config: &DynamicPrintConfig, under_cli: boo
     }
 }
 
-/// PrintConfig.cpp:8204-8435 `std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool under_cli)`.
+/// PrintConfig.cpp:8321-8552 `std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool under_cli)`.
 /// `cfg` holds the options of a FullPrintConfig; returns every invalid value by option key, the first finding of a
 /// key kept (`std::map::emplace`).
 fn validate(cfg: &DynamicPrintConfig, under_cli: bool) -> BTreeMap<String, String> {

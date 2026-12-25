@@ -480,8 +480,8 @@ pub struct LayerRegion {
 /// the group top only, at the height of the whole band. `get_layer(i)` stands for
 /// `this->object()->get_layer(int(i))`, `layer_count` for `this->object()->layer_count()`, `region_id` for
 /// the index of `lm` in the layer's regions. The fill outputs are `lm`'s own members (the
-/// `layerms.size() == 1` call, Layer.cpp:366); `perimeter_regions` is not taken (see
-/// `make_perimeters_overload`). Nothing live calls it yet: the live Layer::make_perimeters calls
+/// `layerms.size() == 1` call, Layer.cpp:366); `shared` carries `perimeter_regions` and the layer's `slice_z`.
+/// Nothing live calls it yet: the live Layer::make_perimeters calls
 /// `make_perimeters_with` for every region (the `adaptive_merge_patches.empty()` arm, :287-290).
 #[allow(clippy::too_many_arguments)]
 pub fn generate_region_perimeters<'a>(
@@ -493,11 +493,12 @@ pub fn generate_region_perimeters<'a>(
     layer_height: f64,
     layer_id: usize,
     print_z: f64,
+    shared: &MakePerimetersArgs,
     patch_cfg: &dyn Fn(&mut crate::perimeter_generator::PerimeterConfig),
 ) -> Result<()> {
     // Layer.cpp:287-290
     if lm.adaptive_merge_patches.is_empty() {
-        return lm.make_perimeters_with(src, layer_height, layer_id, print_z, patch_cfg);
+        return lm.make_perimeters_overload(src, layer_height, layer_id, print_z, shared, patch_cfg);
     }
 
     // Layer.cpp:292-302: swallowed by the group top, so nothing is extruded here. The fill surfaces still
@@ -505,7 +506,7 @@ pub fn generate_region_perimeters<'a>(
     let group_top_patch = match lm.adaptive_merge_patches.iter().find(|p| p.group_top) {
         Some(p) => p.clone(),
         None => {
-            let mut args = MakePerimetersArgs::plain();
+            let mut args = shared.clone();
             args.fill_only = true;
             return lm.make_perimeters_overload(src, layer_height, layer_id, print_z, &args, patch_cfg);
         }
@@ -580,6 +581,7 @@ pub fn generate_region_perimeters<'a>(
             upper_slices_override: upper_slices.clone(),
             fill_only: false,
             starts_at_object_base: patch.bottom_idx == 0,
+            ..shared.clone()
         };
         lm.make_perimeters_overload(&core_slices, layer_height, layer_id, print_z, &args, patch_cfg)?;
         generated = true;
@@ -615,6 +617,10 @@ pub struct MakePerimetersArgs {
     pub fill_only: bool,
     /// `starts_at_object_base` (LayerRegion.cpp:147)
     pub starts_at_object_base: bool,
+    /// `perimeter_regions` (LayerRegion.cpp:131, 200)
+    pub perimeter_regions: Arc<Vec<crate::perimeter_generator::LayerPerimeterRegion>>,
+    /// `this->layer()->slice_z` (LayerRegion.cpp:193), which the fuzzy skin's noise reads
+    pub slice_z: f64,
 }
 
 impl MakePerimetersArgs {
@@ -628,6 +634,8 @@ impl MakePerimetersArgs {
             upper_slices_override: None,
             fill_only: false,
             starts_at_object_base: false,
+            perimeter_regions: Default::default(),
+            slice_z: 0.,
         }
     }
 }
@@ -997,8 +1005,7 @@ impl LayerRegion {
     /// fill_surfaces, fill_no_overlap, loop_nodes, perimeter_layer_height, clear_outputs,
     /// lower_slices_override, upper_slices_override, fill_only, starts_at_object_base)`. The outputs
     /// `fill_surfaces` / `fill_no_overlap` / `loop_nodes` are this region's members as in
-    /// `make_perimeters_with`; `perimeter_regions` is not taken yet (consumed by apply_fuzzy_skin only,
-    /// PerimeterGenerator.cpp:348, 661). With `MakePerimetersArgs::plain()` this is
+    /// `make_perimeters_with`. With `MakePerimetersArgs::plain()` this is
     /// `make_perimeters_with` byte for byte.
     pub fn make_perimeters_overload(
         &mut self,
@@ -1195,7 +1202,10 @@ impl LayerRegion {
             wall_transition_angle: object_config.wall_transition_angle,
             wall_transition_filter_deviation: object_config.wall_transition_filter_deviation,
             wall_distribution_count: object_config.wall_distribution_count,
-            perimeter_count: config.perimeters as usize,
+            // PerimeterGenerator.cpp 849-857 `effective_wall_loops()`, which process_classic (911) and process_arachne
+            // (1507) read in place of `config->wall_loops`.
+            perimeter_count: print_config.multi_nozzle_diameter_mode_config.effective_wall_loops(config.perimeters as i32, config.wall_filament as u32)
+                as usize,
             perimeter_extrusion_width: perimeter_flow.width(),
             external_perimeter_extrusion_width: external_perimeter_flow.width(),
             smaller_external_perimeter_width: external_perimeter_flow.width() * 0.9, // TODO: Get from config
@@ -1257,6 +1267,8 @@ impl LayerRegion {
                 crate::print_config::PerimeterMode::Arachne => WallGeneratorMode::Arachne,
             },
             fuzzy_skin_mode: config.fuzzy_skin_mode,
+            region: Some(region.clone()),
+            perimeter_regions: args.perimeter_regions.clone(),
             fuzzy_skin_thickness: config.fuzzy_skin_thickness,
             fuzzy_skin_point_distance: config.fuzzy_skin_point_distance,
             wall_sequence: config.wall_sequence,
@@ -1275,8 +1287,8 @@ impl LayerRegion {
             // BambuStudio default top_one_wall_type == Alltop (config key only_one_wall_top);
             // gates the top_fills top-surface detection (PerimeterGenerator.cpp:1118).
             top_one_wall: true,
-            // PrintConfig.cpp:1288 default top_area_threshold = 200%.
-            top_area_threshold: 200.0,
+            // PerimeterGenerator.cpp:1141, 1863 `object_config->top_area_threshold`
+            top_area_threshold: object_config.top_area_threshold,
             // PerimeterGenerator.cpp:874 — solid_infill_flow.scaled_spacing()
             // (LayerRegion.cpp:173: g.solid_infill_flow = this->flow(frSolidInfill)).
             solid_infill_spacing: wall_flow(FlowRole::SolidInfill)
@@ -1304,10 +1316,11 @@ impl LayerRegion {
                 self.bridging_flow(FlowRole::Perimeter, object_config.thick_bridges, layer_height).ok()
             },
             // What `PerimeterGenerator::process_classic` of the pin reads beside the above (R921).
-            // `precise_outer_wall` and `alternate_extra_wall` are not among the options this crate's
-            // region config holds: the defaults of PrintConfig.cpp.
-            precise_outer_wall: false,
-            alternate_extra_wall: false,
+            // R1060 PRECISE_OUTER_WALL_LIVE (faithful): `config->precise_outer_wall`
+            // (PerimeterGenerator.cpp:872, 1525), which the object config of this crate holds. `=0`: its default.
+            precise_outer_wall: object_config.precise_outer_wall && crate::faithful_gate("PRECISE_OUTER_WALL_LIVE"),
+            // PerimeterGenerator.cpp:935, 1556 `config->alternate_extra_wall`
+            alternate_extra_wall: config.alternate_extra_wall,
             // PerimeterGenerator.cpp:938, 1131 `object_config->top_one_wall_type`
             top_one_wall_type: object_config.top_one_wall_type,
             // PerimeterGenerator.cpp:938 `object_config->only_one_wall_first_layer`
@@ -1332,14 +1345,14 @@ impl LayerRegion {
             // What `PerimeterGenerator::process_arachne` and `process_no_bridge` of the pin read beside the
             // above (R922). PerimeterGenerator.cpp:652 `config->outer_wall_line_width`
             outer_wall_line_width: config.outer_wall_line_width,
-            // PerimeterGenerator.cpp:1956 `config->counterbore_hole_bridging`: not among the options this
-            // crate's region config holds; the default of PrintConfig.cpp.
-            counterbore_hole_bridging: crate::print_config::enums::CounterboreHoleBridgingOption::ChbNone,
+            // PerimeterGenerator.cpp:1956 `config->counterbore_hole_bridging`
+            counterbore_hole_bridging: <crate::print_config::enums::CounterboreHoleBridgingOption as crate::config::ConfigEnum>::from_int(
+                config.counterbore_hole_bridging,
+            ),
             // PerimeterGenerator.cpp:1982 `config->bridge_angle`
             bridge_angle: config.bridge_angle,
-            // LayerRegion.cpp:193 `g.slice_z = this->layer()->slice_z`: read by the fuzzy skin only, whose
-            // port here takes no z.
-            slice_z: 0.,
+            // LayerRegion.cpp:193 `g.slice_z = this->layer()->slice_z`
+            slice_z: args.slice_z,
         };
 
         patch(&mut perimeter_config);
@@ -1585,8 +1598,8 @@ impl LayerRegion {
             // *scaled* tolerance directly (forwards to MultiPoint::_douglas_peucker
             // without rescale), so scale print_config.resolution here.
             let scaled_resolution = crate::scale(print_config.resolution) as f64;
-            let surface_simplify_resolution = if config.fuzzy_skin_mode
-                == crate::region_config::FuzzySkinMode::None
+            let surface_simplify_resolution = if config.fuzzy_skin_type
+                == crate::region_config::FuzzySkinType::None
                 && (print_config.arc_fitting_enabled
                     || !crate::faithful_gate("PG_ARC_FITTING_CFG"))
             {
@@ -1911,7 +1924,17 @@ impl LayerRegion {
 
         // LayerRegion.cpp:526-539 — width of the perimeters.
         // C++: int num_perimeters = this->region().config().wall_loops;
-        let num_perimeters = self.region().config().perimeters as usize;
+        // LayerRegion.cpp 821-827 (7aff212): in multi-diameter mode `multi_nozzle_wall_loops(...)` of the wall
+        // filament's nozzle.
+        let num_perimeters = {
+            let config = self.region().config();
+            match self.print_config.as_ref() {
+                Some(print_config) => {
+                    print_config.multi_nozzle_diameter_mode_config.effective_wall_loops(config.perimeters as i32, config.wall_filament as u32) as usize
+                }
+                None => config.perimeters as usize,
+            }
+        };
 
         // LayerRegion.cpp:529-534
         // C++: Flow external_perimeter_flow = this->flow(frExternalPerimeter);
@@ -2318,6 +2341,10 @@ pub struct Layer {
     /// Layer.hpp:192
     pub loop_nodes: Vec<LoopNode>,
 
+    /// OrcaSlicer's and Snapmaker Orca's `CurledLines curled_lines` (Layer.hpp:138-139), a line and how high it curls up:
+    /// extrusions estimated to be seriously malformed (`Engine::print_estimate_curled_extrusions`). Empty for Bambu Studio.
+    pub curled_lines: Vec<(crate::geometry::Line, f32)>,
+
     // Regions
     /// Layer.hpp:196
     regions: Vec<LayerRegion>,
@@ -2325,6 +2352,14 @@ pub struct Layer {
     /// Support material fills for this layer.
     /// C++ SupportLayer::support_fills
     pub support_fills: Option<ExtrusionEntityCollection>,
+
+    /// `SupportLayer::support_type == stInnerTree` (Layer.hpp `enum SupportInnerType`): a layer of
+    /// `PrintObject::add_tree_support_layer()`, so not one of an organic tree.
+    pub support_inner_tree: bool,
+
+    /// `Layer::lslices` of a support layer, which only the layers of `TreeSupport::draw_circles()` have (those below the
+    /// brim and the skirt): the live support layer keeps `SupportLayer::support_islands` in `lslices`.
+    pub support_lslices: crate::geometry::ExPolygons,
 
     /// Snapshot of the owning PrintObject's config, shared via Arc.
     /// C++ reaches it via the parent pointer: `PrintObject *m_object;`
@@ -2381,8 +2416,11 @@ impl Layer {
             loverhangs_with_type: Vec::new(),
             loverhangs_bbox: BoundingBox::empty(),
             loop_nodes: Vec::new(),
+            curled_lines: Vec::new(),
             regions: Vec::new(),
             support_fills: None,
+            support_inner_tree: false,
+            support_lslices: Vec::new(),
             object_config: None,
             object_bounding_box: None,
             object_trafo_x_axis: (0., 1.),
@@ -2706,13 +2744,14 @@ impl Layer {
         height: f64,
         id: usize,
         print_z: f64,
+        shared: &MakePerimetersArgs,
     ) -> Result<()> {
         match object_layers {
             Some(layers) if crate::faithful_gate("LAYER_GENERATE_REGION_PERIMETERS") => {
                 let get_layer = |i: usize| -> &Layer { &layers[i] };
-                generate_region_perimeters(lm, src, region_id, layers.len(), &get_layer, height, id, print_z, &|_| {})
+                generate_region_perimeters(lm, src, region_id, layers.len(), &get_layer, height, id, print_z, shared, &|_| {})
             }
-            _ => lm.make_perimeters(src, height, id, print_z),
+            _ => lm.make_perimeters_overload(src, height, id, print_z, shared, &|_| {}),
         }
     }
 
@@ -2804,12 +2843,8 @@ impl Layer {
 
                 // Layer.cpp:224
                 // C++: PerimeterRegions perimeter_regions;
-                // FIDELITY-NOTE: PerimeterRegion::has_compatible_perimeter_regions
-                // / merge_compatible_perimeter_regions (Layer.cpp:242-244, 270-272)
-                // and the LayerRegion::make_perimeters(slices, perimeter_regions,
-                // ...) overload that consumes them are not ported in this crate;
-                // perimeter_regions is therefore not accumulated and the reduced
-                // LayerRegion::make_perimeters is used.
+                let mut perimeter_regions: Vec<crate::perimeter_generator::LayerPerimeterRegion> = Vec::new();
+                let front_region = self.regions[region_idx].region.clone();
 
                 // Layer.cpp:225-245
                 // C++: for (it = layerm + 1; it != m_regions.end(); ++it) { ... }
@@ -2848,8 +2883,24 @@ impl Layer {
                     // Layer.cpp:239-240
                     layerms.push(it);
                     done[it] = true;
-                    // Layer.cpp:242-244: perimeter_regions.emplace_back — see note above.
+                    // Layer.cpp:277-279
+                    if let (Some(front), Some(other)) = (&front_region, &self.regions[it].region) {
+                        use crate::perimeter_generator::{FuzzySkinRegion, PerimeterRegion};
+                        if !front.has_compatible_fuzzy_skin(other) {
+                            perimeter_regions.push(PerimeterRegion::new(other.clone(), &self.regions[it]));
+                        }
+                    }
                 }
+
+                // Layer.cpp:384-386: try to merge compatible PerimeterRegions.
+                if perimeter_regions.len() > 1 {
+                    crate::perimeter_generator::PerimeterRegion::merge_compatible_perimeter_regions(&mut perimeter_regions);
+                }
+                let shared = MakePerimetersArgs {
+                    perimeter_regions: Arc::new(perimeter_regions),
+                    slice_z: self.slice_z,
+                    ..MakePerimetersArgs::plain()
+                };
 
                 if layerms.len() == 1 {
                     // Layer.cpp:247-252  (optimization)
@@ -2863,7 +2914,7 @@ impl Layer {
                     // Layer.cpp:366 generate_region_perimeters(*layerm, (*layerm)->slices, ...) (R935 gate
                     // LAYER_GENERATE_REGION_PERIMETERS; off = R934, the no-patch arm for every region).
                     Self::run_region_perimeters(
-                        &mut self.regions[region_idx], &surface_fill, region_idx, object_layers, height, id, print_z,
+                        &mut self.regions[region_idx], &surface_fill, region_idx, object_layers, height, id, print_z, &shared,
                     )?;
                     {
                         // Layer.cpp: make_perimeters pushes into this->loop_nodes;
@@ -2921,8 +2972,6 @@ impl Layer {
                         }
                     }
 
-                    // Layer.cpp:269-272: PerimeterRegion merge — see FIDELITY-NOTE above.
-
                     // Layer.cpp:275-278
                     // C++: SurfaceCollection fill_surfaces;  ExPolygons fill_no_overlap;
                     //      (*layerm)->make_perimeters(new_slices, perimeter_regions,
@@ -2936,7 +2985,7 @@ impl Layer {
                     // Layer.cpp:386 generate_region_perimeters(*layerm, new_slices, &fill_surfaces, ...) (R935 gate
                     // LAYER_GENERATE_REGION_PERIMETERS; off = R934).
                     Self::run_region_perimeters(
-                        &mut self.regions[region_idx], &new_slices, region_idx, object_layers, height, id, print_z,
+                        &mut self.regions[region_idx], &new_slices, region_idx, object_layers, height, id, print_z, &shared,
                     )?;
                     {
                         // Layer.cpp: make_perimeters pushes into this->loop_nodes;
@@ -4395,9 +4444,13 @@ impl Layer {
                             if !_using_internal_flow {
                                 // FillRectilinear.cpp:4033-4035 — `this->spacing` is
                                 // the locked zag's own, which no nested filler adjusts.
-                                if let Ok(new_flow) = flow.with_spacing(surface_fill.params.spacing) {
-                                    flow_mm3_per_mm = new_flow.mm3_per_mm()?;
-                                    flow_width = new_flow.width();
+                                match flow.with_spacing(surface_fill.params.spacing) {
+                                    Ok(new_flow) => {
+                                        flow_mm3_per_mm = new_flow.mm3_per_mm()?;
+                                        flow_width = new_flow.width();
+                                    }
+                                    Err(error) if crate::flow::throws_flow_errors() => return Err(error.into()),
+                                    Err(_) => {}
                                 }
                             }
                             extrusion_entities_append_paths(
@@ -5256,11 +5309,11 @@ impl Layer {
                                 && !using_internal_flow
                                 && bridge_ok =>
                         {
-                            let nf = surface_fill
-                                .params
-                                .flow
-                                .with_spacing(sp_mm)
-                                .unwrap_or_else(|_| surface_fill.params.flow.clone());
+                            let nf = match surface_fill.params.flow.with_spacing(sp_mm) {
+                                Ok(nf) => nf,
+                                Err(error) if crate::flow::throws_flow_errors() => return Err(error.into()),
+                                Err(_) => surface_fill.params.flow.clone(),
+                            };
                             let m = nf.mm3_per_mm().unwrap_or(0.0);
                             (nf, m)
                         }
@@ -6957,9 +7010,18 @@ impl Layer {
 
     /// The `print_config` values the `simplify_support_*` functions read (Layer.cpp:640-643):
     /// `spiral_mode`, `enable_arc_fitting`, `scaled<double>(resolution)`.
+    ///
+    /// Layer.cpp 685-727 (pin 7aff212): the three functions no longer read `enable_arc_fitting`, a support path is
+    /// fitted with arcs whenever the print is not in spiral mode ("supports always get arcs, whatever
+    /// enable_arc_fitting says, so that support circles of a low resolution neither resonate nor collapse"). The
+    /// second value is then true.
     fn simplify_support_print_params(&self) -> (bool, bool, f64) {
         let print_config = self.print_config.as_deref().expect("config hierarchy not wired — call wire_layer_hierarchy");
-        (print_config.spiral_vase, print_config.arc_fitting_enabled, print_config.resolution / crate::libslic3r::scaling_factor())
+        (
+            print_config.spiral_vase,
+            print_config.arc_fitting_enabled || crate::pin_7aff212!("LAYER"),
+            print_config.resolution / crate::libslic3r::scaling_factor(),
+        )
     }
 
     /// Layer.cpp:622-636 `void Layer::simplify_support_entity_collection(ExtrusionEntityCollection* entity_collection)`

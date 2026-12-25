@@ -8,7 +8,8 @@
 //! `simplify_infill_extrusion_path` (Layer.hpp:266-267 -> LayerRegion.cpp:1037-1110) on the same paths with
 //! wall and infill roles (the 'lsrg' line after each 'lsim' line).
 
-use std::io::Read;
+mod pin_vectors;
+
 use std::sync::Arc;
 
 use libslic3r::extrusion_entity::{
@@ -89,10 +90,7 @@ fn make_path(pl: Polyline) -> ExtrusionPath {
 
 #[test]
 fn layer_simplify_support_native_parity() {
-    let path = format!("{}/tests/data/perimeter_generator/layer_simplify_vectors.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let text = pin_vectors::read_pin_vectors("perimeter_generator/layer_simplify_vectors.txt.gz");
     let (mut cases, mut paths, mut bad, mut bad_arc, mut shown) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let lines: Vec<&str> = text.lines().collect();
     let (mut region_paths, mut region_bad) = (0usize, 0usize);

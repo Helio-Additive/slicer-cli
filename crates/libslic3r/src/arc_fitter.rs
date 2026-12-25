@@ -9,7 +9,7 @@
 //! improve motion smoothness on printers with arc support.
 
 use crate::circle::{
-    ArcDirection, ArcSegment, DEFAULT_ARC_LENGTH_PERCENT_TOLERANCE, DEFAULT_SCALED_MAX_RADIUS,
+    ArcDirection, ArcSegment, default_scaled_max_radius, DEFAULT_ARC_LENGTH_PERCENT_TOLERANCE,
 };
 use crate::geometry::{Point, Polyline};
 use crate::libslic3r::scaled_epsilon;
@@ -201,13 +201,13 @@ impl ArcFitter {
             // Try to fit current segment as an arc
             // ArcFitter.cpp:52-55
             // C++: can_fit = ArcSegment::try_create_arc(current_segment, target_arc, Polyline(current_segment).length(),
-            // C++:                                       DEFAULT_SCALED_MAX_RADIUS,
+            // C++:                                       default_scaled_max_radius(),
             // C++:                                       tolerance,
             // C++:                                       DEFAULT_ARC_LENGTH_PERCENT_TOLERANCE);
             let can_fit = ArcSegment::try_create_arc(
                 &current_segment,
                 approximate_length,
-                DEFAULT_SCALED_MAX_RADIUS,
+                default_scaled_max_radius(),
                 tolerance,
                 DEFAULT_ARC_LENGTH_PERCENT_TOLERANCE,
             );

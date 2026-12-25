@@ -62,6 +62,15 @@ impl ObjectID {
 // while preserving the monotonically-increasing `++ s_last_id` semantics.
 static S_LAST_ID: AtomicUsize = AtomicUsize::new(0);
 
+/// Runs `f`, which makes objects that do not outlive it, and gives their ids back. For a step that reads the run's own
+/// model in C++ and builds one of its own here. Not while another thread makes objects.
+pub fn with_ids_given_back<R>(f: impl FnOnce() -> R) -> R {
+    let last = S_LAST_ID.load(Ordering::Relaxed);
+    let result = f();
+    S_LAST_ID.store(last, Ordering::Relaxed);
+    result
+}
+
 // ObjectID.hpp:86 : static inline ObjectID generate_new_id() { return ObjectID(++ s_last_id); }
 fn generate_new_id() -> ObjectID {
     // Pre-increment: increment first, then use the new value. fetch_add returns the previous

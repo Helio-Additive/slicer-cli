@@ -9,7 +9,7 @@
       "; retraction_length = 0.8,0.8"
     ],
     "gcode": true,
-    "sha256": "8c80d312d7009f5597062aa095efc3ad670d15a26894a852330f1784c8a7683e"
+    "sha256": "de4f96d7b07c82439c4ad80e61fb96ae7a29def6ac9db71ddcf91f1e57b55343"
   },
   "short-self-index": {
     "status": 0,
@@ -21,7 +21,7 @@
       "; retraction_length = 0.8,0.8"
     ],
     "gcode": true,
-    "sha256": "8c80d312d7009f5597062aa095efc3ad670d15a26894a852330f1784c8a7683e"
+    "sha256": "de4f96d7b07c82439c4ad80e61fb96ae7a29def6ac9db71ddcf91f1e57b55343"
   },
   "self-index-past-map": {
     "status": 0,
@@ -33,6 +33,6 @@
       "; retraction_length = 0.8,0.8"
     ],
     "gcode": true,
-    "sha256": "114b5acd87dc2195c7b1191669c83e7b9e9be4b5cd02e3545ac37b4dc770d64a"
+    "sha256": "25043dfd78ea74a0c8ce50723fb805231dd0fc6392c24b20c3973710e0b35804"
   }
 }

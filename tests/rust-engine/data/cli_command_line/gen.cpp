@@ -89,6 +89,10 @@ int main(int argc, char **argv)
                 "simplify-ratio", "simplify-triangles", "simplify-objects", "simplify-keep-paint",
                 "no-normalize-legacy-gcode", "project-settings-as-saved", "unrecognized-name"})
             names.insert(name);
+#ifndef PIN_56A57D0
+        for (const auto *name : {"user-presets", "no-plate-pictures"})
+            names.insert(name);
+#endif
         for (const auto &name : names) {
             std::string program = "slicer_cli", flag = "--" + name, timing = "--gcode-timing";
             char *words[] = {program.data(), flag.data(), timing.data(), nullptr};

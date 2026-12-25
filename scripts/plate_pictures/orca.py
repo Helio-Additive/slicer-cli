@@ -3,11 +3,11 @@ sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(_
 from port import *
 E='references/OrcaSlicer/src/slic3r/GUI/'
 P='src/plate_pictures/orca/'
-PIN='f92a7c0'
+PIN='74449c7'
 
 # GLCanvas3D thumbnail functions
 src=open(E+'GLCanvas3D.cpp').read().split('\n')
-it=rng(src,7038,7274)
+it=rng(src,7042,7283)
 it=sub(it,'void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const ThumbnailsParams& thumbnail_params,\n    PartPlateList& partplate_list,',
        'static void render_thumbnail_internal(ThumbnailData& thumbnail_data, const ThumbnailsParams& thumbnail_params,\n    const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list\n   ')
 it=sub(it,'''        PartPlate *   plate              = partplate_list.get_plate(plate_idx);
@@ -20,11 +20,11 @@ it=sub(it,'''
         if (Plater *plater = wxGetApp().plater(); plater != nullptr)
             plater->get_camera().apply_viewport();''','''
     // slicer-cli: the canvas viewport restore (wxTheApp, plater) is left out: there is no app, as in the CLI.''')
-fb=rng(src,7276,7387)
+fb=rng(src,7285,7396)
 fb=sub(fb,'void GLCanvas3D::render_thumbnail_framebuffer(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,\n    PartPlateList& partplate_list,',
        'void render_thumbnail_framebuffer(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,\n    const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list\n   ')
 fb=sub(fb,'render_thumbnail_internal(thumbnail_data, thumbnail_params, partplate_list,','render_thumbnail_internal(thumbnail_data, thumbnail_params, plate_build_volumes,')
-fe=rng(src,7389,7496)
+fe=rng(src,7398,7505)
 fe=sub(fe,'void GLCanvas3D::render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,\n    PartPlateList& partplate_list,',
        'void render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,\n    const std::vector<BoundingBoxf3>& plate_build_volumes, // slicer-cli: was PartPlateList& partplate_list\n   ')
 fe=sub(fe,'render_thumbnail_internal(thumbnail_data, thumbnail_params, partplate_list,','render_thumbnail_internal(thumbnail_data, thumbnail_params, plate_build_volumes,')
@@ -32,8 +32,8 @@ for t in (fb,fe):
     assert 'partplate_list,' not in t.replace('was PartPlateList& partplate_list','')
 out=f'''// Parts of references/OrcaSlicer/src/slic3r/GUI/GLCanvas3D.cpp at {PIN}, for
 // the plate pictures: the static functions the official command line calls
-// (GLCanvas3D::render_thumbnail_framebuffer and _ext, OrcaSlicer.cpp 7706,
-// 7714, 7758, 7768, 7846-7871) and render_thumbnail_internal. They are free
+// (GLCanvas3D::render_thumbnail_framebuffer and _ext, OrcaSlicer.cpp 7717,
+// 7725, 7769, 7779, 7857-7882) and render_thumbnail_internal. They are free
 // functions here, as GLCanvas3D.hpp needs the app. Edits, marked
 // "slicer-cli:": the plate's build volume is passed in, where the upstream
 // asks the PartPlateList (slicer-cli has no PartPlate), and the canvas
@@ -56,13 +56,13 @@ Slic3r::ColorRGBA adjust_color_for_rendering(const Slic3r::ColorRGBA &colors); /
 namespace Slic3r {{
 namespace GUI {{
 
-// GLCanvas3D.cpp 7038-7274
+// GLCanvas3D.cpp 7042-7283
 {it}
 
-// GLCanvas3D.cpp 7276-7387
+// GLCanvas3D.cpp 7285-7396
 {fb}
 
-// GLCanvas3D.cpp 7389-7496
+// GLCanvas3D.cpp 7398-7505
 {fe}
 
 }} // namespace GUI
@@ -104,7 +104,7 @@ body=sub(body,'''                mmuseg_models[idx].init_from(its_per_color[idx]
                 mmuseg_models[idx].init_from(its_per_color[idx]);''')
 out=f'''// Parts of references/OrcaSlicer/src/slic3r/GUI/3DScene.cpp at {PIN}, for
 // the plate pictures: the GLVolumes the official command line loads
-// (GLVolumeCollection::load_object_volume, OrcaSlicer.cpp 7632) and draws
+// (GLVolumeCollection::load_object_volume, OrcaSlicer.cpp 7643) and draws
 // (GLVolume::simple_render, called by render_thumbnail_internal). Each block
 // below is the upstream text of the lines it names. Left out: the desktop's
 // draw and selection code, which needs the app (wxGetApp).

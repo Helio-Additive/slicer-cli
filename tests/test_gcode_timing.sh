@@ -305,18 +305,28 @@ PY
 import json, math, pathlib, subprocess, sys
 binary, original, directory = sys.argv[1:]
 fixture = pathlib.Path(directory) / "orca-g29.gcode"
+bare = pathlib.Path(directory) / "orca-no-g29.gcode"
 lines = [l for l in pathlib.Path(original).read_bytes().split(b"\n")
          if not l.startswith(b"; printer_model") and not l.lstrip().startswith(b"G29")]
+bare.write_bytes(b"\n".join(lines) + b"\n")
 fixture.write_bytes(b"\n".join(lines) + b"\nG29\n")
-seconds = {}
+# The G29 allowance is the time the one G29 adds under each context. The
+# contexts also time arcs differently from OrcaSlicer 2.5.4 (a Bambu Lab
+# printer runs an arc as one smooth move, bf41994f), so each context is
+# compared with itself.
+added = {}
 for bbl in ("true", "false"):
-    result = subprocess.run([binary, "--gcode-timing", str(fixture), str(fixture), "--printer-vendor-bbl", bbl],
-                            capture_output=True, text=True, check=True, timeout=60)
-    assert not result.stderr
-    data = json.loads(result.stdout)
-    assert data["original_seconds"] == data["optimized_seconds"]
-    seconds[bbl] = data["original_seconds"]
-assert math.isclose(seconds["false"] - seconds["true"], 260.0, rel_tol=0, abs_tol=1e-4), seconds
+    seconds = []
+    for path in (bare, fixture):
+        result = subprocess.run([binary, "--gcode-timing", str(path), str(path), "--printer-vendor-bbl", bbl],
+                                capture_output=True, text=True, check=True, timeout=60)
+        assert not result.stderr
+        data = json.loads(result.stdout)
+        assert data["original_seconds"] == data["optimized_seconds"]
+        seconds.append(data["original_seconds"])
+    added[bbl] = seconds[1] - seconds[0]
+assert math.isclose(added["false"], 260.0, rel_tol=0, abs_tol=1e-3), added
+assert math.isclose(added["true"], 0.0, rel_tol=0, abs_tol=1e-3), added
 PY_ORCA_CONTEXT
     fi
 

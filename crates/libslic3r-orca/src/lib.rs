@@ -46,6 +46,7 @@ pub mod libslic3r;
 pub mod libslic3r_version;
 pub mod line_split;
 pub mod marching_squares;
+pub mod model;
 pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
 pub mod perimeter_generator_no_bridge;
@@ -88,6 +89,10 @@ impl Engine for OrcaSlicer {
 
     fn slic3r_version(&self) -> &'static str {
         libslic3r_version::SLIC3R_VERSION
+    }
+
+    fn app_version(&self) -> &'static str {
+        libslic3r_version::SOFTFEVER_VERSION
     }
 
     fn slic3r_app_full_name(&self) -> &'static str {
@@ -260,8 +265,71 @@ impl Engine for OrcaSlicer {
         ::libslic3r::config::load_from_json_key(key)
     }
 
+    /// OrcaSlicer has the spelling that cli_snapmaker.cpp converts from.
+    fn convert_flow_type_spelling(
+        &self,
+        _config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+        _context: &mut ::libslic3r::config::ConfigSubstitutionContext,
+    ) -> Vec<::libslic3r::engine::FlowTypeConversion> {
+        Vec::new()
+    }
+
     fn config_base_converts_fan_settings(&self) -> bool {
         false
+    }
+
+    fn front_end_names(&self) -> ::libslic3r::engine::FrontEndNames {
+        ::libslic3r::engine::FrontEndNames { app: "OrcaSlicer", engine: "orcaslicer" }
+    }
+
+    fn plate_times(&self, _stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
+        not_ported("cli_plate_report.cpp record_plate_statistics()")
+    }
+
+    fn slicing_status_percents(&self) -> &'static [usize] {
+        not_ported("PrintObjectSlice.cpp PrintObject::slice()")
+    }
+
+    fn with_spacing_exception(&self) -> (&'static str, &'static str) {
+        // Flow.cpp:166-167
+        (
+            ::libslic3r::app_slice::ExportSlicingError::INVALID_ARGUMENT,
+            "Invalid spacing supplied to Flow::with_spacing(), check your layer height and extrusion width.",
+        )
+    }
+
+    fn front_end_sets_filament_defaults(&self) -> bool {
+        false
+    }
+
+    fn engine_profiles_dir(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        // cli_printer_catalog.cpp:91-102 `orca_profiles_dir`
+        let places = [
+            "../references/OrcaSlicer/resources/profiles",
+            "../../references/OrcaSlicer/resources/profiles",
+            "../resources/profiles-orca",
+            "resources/profiles-orca",
+        ];
+        ::libslic3r::model_arrange::first_directory(exe_dir, &places)
+    }
+
+    fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        // cli_preset_staging.cpp:205-215
+        let places = [
+            "../references/OrcaSlicer/resources/info",
+            "../../references/OrcaSlicer/resources/info",
+            "../resources/orca/info",
+            "resources/orca/info",
+        ];
+        ::libslic3r::model_arrange::first_directory(exe_dir, &places)?.parent().map(std::path::Path::to_path_buf)
+    }
+
+    fn desktop_bed_type(&self, _printer: &::libslic3r::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
+        not_ported("desktop_presets.cpp desktop_bed_type()")
+    }
+
+    fn slice_warning_sentence(&self, _key: &str, _config: &DynamicPrintConfig, _used_extruders: &[usize]) -> String {
+        not_ported("cli_engine_events.cpp slice_warning_sentence()")
     }
 
     /// Config.hpp:937-940.
@@ -379,6 +447,16 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    /// GCodeProcessor.cpp:4297-4300: none.
+    fn g_code_processor_last_z_commands(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Model.cpp:1724-1726.
+    fn raw_indexed_triangle_set_offsets_volumes(&self) -> bool {
+        true
+    }
+
     fn print_region_flow(
         &self,
         print_config: &::libslic3r::print_config::PrintConfig,
@@ -433,12 +511,21 @@ impl Engine for OrcaSlicer {
         let _ = (painting_extruders, num_extruders, config);
     }
 
+    /// PrintObjectSlice.cpp:503-516
+    fn overlap_carving(&self, _config: &DynamicPrintConfig) -> ::libslic3r::print_object_slice::OverlapCarving {
+        ::libslic3r::print_object_slice::OverlapCarving::LastListed
+    }
+
     fn painted_regions_of_every_filament(&self) -> bool {
         false
     }
 
     fn apply_mm_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
         Some(libslic3r_snapmaker::print_object_slice::apply_mm_segmentation)
+    }
+
+    fn apply_conical_overhang(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+        not_ported("PrintObjectSlice.cpp PrintObject::apply_conical_overhang()")
     }
 
     fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
@@ -463,6 +550,48 @@ impl Engine for OrcaSlicer {
 
     fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
         Some(front_end::config_before_print_apply)
+    }
+
+    fn front_end_filament_switcher_off(&self) -> bool {
+        true
+    }
+
+    fn slices_project_from_model(&self) -> bool {
+        false
+    }
+
+    fn finishes_applied_print(&self) -> bool {
+        true
+    }
+
+    /// Format/bbs_3mf.cpp 4172-4188, 1980-1990, 2088-2095, 4682-4712, 4044. The version that the tag `OrcaSlicer` states
+    /// (4184-4188) is not read yet.
+    fn project_reader(&self) -> &'static ::libslic3r::engine::ProjectReader {
+        const READER: ::libslic3r::engine::ProjectReader = ::libslic3r::engine::ProjectReader {
+            applications: &["BambuStudio-", "OrcaSlicer-"],
+            settings_of_every_file: true,
+            other_layers_end_below_int_max: false,
+            centers_text_parts: true,
+            ..::libslic3r::engine::ProjectReader::BAMBU_STUDIO
+        };
+        &READER
+    }
+
+    /// Not ported yet: the load of src/cli_load_project_archive.cpp for this engine.
+    fn load_project_settings(&self) -> Option<::libslic3r::engine::LoadProjectSettings> {
+        None
+    }
+
+    fn front_end_unbound_gcode_placeholders(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
+    fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
+        not_ported("PrintObject.cpp PrintObject::is_support_necessary()")
+    }
+
+    fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {
+        not_ported("cli_plate_print.cpp slice_plate() after Print::apply()")
     }
 
     fn model_default_filament(&self) -> i32 {
@@ -492,6 +621,28 @@ impl Engine for OrcaSlicer {
 
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         false
+    }
+
+    fn front_end_states_filament_volume_in_cm3(&self) -> bool {
+        false
+    }
+
+    fn front_end_puts_towers_inside_plate(&self) -> bool {
+        false
+    }
+
+    /// BuildVolume.hpp:62 at f92a7c0: the constructor takes the extruders' areas and heights.
+    fn front_end_checks_extruder_areas(&self) -> bool {
+        true
+    }
+
+    fn volume_print_state(
+        &self,
+        vol: &::libslic3r::model::ModelVolume,
+        matrix: &::libslic3r::geometry::geometry::Transform3d,
+        build_volume: &::libslic3r::build_volume::BuildVolume,
+    ) -> ::libslic3r::build_volume::ObjectState {
+        model::volume_print_state(vol, matrix, build_volume)
     }
 
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
@@ -577,13 +728,23 @@ impl Engine for OrcaSlicer {
         print::applied::extruders(print, conside_custom_gcode)
     }
 
+    fn print_estimate_curled_extrusions(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        let _ = this;
+        not_ported("PrintObject.cpp PrintObject::estimate_curled_extrusions()")
+    }
+
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         crate::print::process_wipe_tower(this)
     }
 
     /// Print.cpp:3692-3959: the skirt and the brim are made from the print the export reads (`print::Print::new`).
-    fn print_process_skirt_brim(&self, _this: &mut ::libslic3r::print::Print) -> Option<::libslic3r::Result<()>> {
-        Some(Ok(()))
+    fn print_process_skirt_brim(&self, _this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        Ok(())
+    }
+
+    /// Print.hpp:419-423, as in Snapmaker Orca.
+    fn print_object_has_brim(&self, config: &DynamicPrintConfig, object: &::libslic3r::model::ModelObject) -> bool {
+        libslic3r_snapmaker::print_object::object_has_brim(config, object)
     }
 
     fn make_brim(
@@ -723,6 +884,12 @@ impl Engine for OrcaSlicer {
 
     fn shared_settings(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
         libslic3r_snapmaker::shared_settings::shared_settings(config)
+    }
+
+    /// This crate follows OrcaSlicer from before those changes of Bambu Studio: none is in.
+    fn pin_7aff212(&self, gate: &'static str) -> bool {
+        let _ = gate;
+        false
     }
 }
 

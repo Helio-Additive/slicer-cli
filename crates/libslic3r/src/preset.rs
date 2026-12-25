@@ -1113,6 +1113,10 @@ pub struct Preset {
     pub loading_substitutions: Option<ConfigSubstitutions>,
     // Name of the preset, usually derived form the file name.
     pub name: String,
+    /// Preset.hpp 270-278 (pin 7aff212): the name the 3mf file stores for this preset. A project preset loaded from a
+    /// 3mf file may get a suffix in name: "x" in a.3mf loads as "x(a.3mf)". This keeps "x". Empty otherwise. Read
+    /// name_for_3mf() instead of this field.
+    pub name_from_3mf: String,
     // File name of the preset. This could be a Print / Filament / Printer preset,
     // or a Configuration file bundling the Print + Filament + Printer presets (in that case is_external and possibly is_system will be true),
     // or it could be a G-code (again, is_external will be true).
@@ -1161,6 +1165,7 @@ impl Clone for Preset {
             is_project_embedded: self.is_project_embedded,
             loading_substitutions: self.loading_substitutions.as_ref().map(clone_substitutions),
             name: self.name.clone(),
+            name_from_3mf: self.name_from_3mf.clone(),
             file: self.file.clone(),
             vendor: self.vendor.clone(),
             loaded: self.loaded,
@@ -1230,6 +1235,7 @@ impl Preset {
             is_project_embedded: false,
             loading_substitutions: None,
             name: name.to_string(),
+            name_from_3mf: String::new(),
             file: String::new(),
             vendor: None,
             loaded: false,
@@ -1246,6 +1252,16 @@ impl Preset {
             description: String::new(),
             updated_time: 0,
             key_values: BTreeMap::new(),
+        }
+    }
+
+    /// Preset.cpp 763-766 (pin 7aff212) `const std::string& Preset::name_for_3mf() const`: the name to write into a 3mf
+    /// file, and for nothing else.
+    pub fn name_for_3mf(&self) -> &String {
+        if self.name_from_3mf.is_empty() {
+            &self.name
+        } else {
+            &self.name_from_3mf
         }
     }
 
@@ -1797,13 +1813,29 @@ impl Preset {
 
     /// Preset.cpp:1326
     pub fn print_options() -> &'static Vec<String> {
-        static V: LazyLock<Vec<String>> = LazyLock::new(|| strings(S_PRESET_PRINT_OPTIONS));
+        static V: LazyLock<Vec<String>> = LazyLock::new(|| {
+            let mut v = strings(S_PRESET_PRINT_OPTIONS);
+            // Preset.cpp 1073, 1075, 1124 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                insert_after(&mut v, "bottom_color_penetration_layers", &["cross_part_color_penetration"]);
+                insert_after(&mut v, "seam_placement_away_from_overhangs", &["seam_embedded_headroom"]);
+                insert_after(&mut v, "enable_mixed_color_sublayer", &["process_nozzle_diameter_mode"]);
+            }
+            v
+        });
         &V
     }
 
     /// Preset.cpp:1327
     pub fn filament_options() -> &'static Vec<String> {
-        static V: LazyLock<Vec<String>> = LazyLock::new(|| strings(S_PRESET_FILAMENT_OPTIONS));
+        static V: LazyLock<Vec<String>> = LazyLock::new(|| {
+            let mut v = strings(S_PRESET_FILAMENT_OPTIONS);
+            // Preset.cpp 1159 (pin 7aff212)
+            if crate::pin_7aff212!("CONFIG") {
+                insert_after(&mut v, "supertack_plate_temp", &["effect_plate_temp_initial_layer", "effect_plate_temp"]);
+            }
+            v
+        });
         &V
     }
 
@@ -1962,6 +1994,13 @@ fn c_atoll(s: &str) -> i64 {
 
 fn strings(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
+}
+
+/// Puts `added` after the one `before` of an option list: where a later pin wrote new names into the list.
+fn insert_after(v: &mut Vec<String>, before: &str, added: &[&str]) {
+    let at = v.iter().position(|s| s == before).unwrap_or_else(|| panic!("option list without {before}"));
+    debug_assert!(!v[at + 1..].iter().any(|s| s == before));
+    v.splice(at + 1..at + 1, added.iter().map(|s| s.to_string()));
 }
 
 /// The loop body of Preset::save (Preset.cpp:700-721) and of
@@ -2625,7 +2664,13 @@ pub fn deep_diff(config_this: &dyn ConfigBase, config_other: &dyn ConfigBase, st
 const OPTIONAL_KEYS: [&str; 2] = ["compatible_prints", "compatible_printers"];
 /// Preset.cpp:3243-3244 `static std::set<std::string> skipped_in_dirty`: BBS: skip these keys for dirty check
 static SKIPPED_IN_DIRTY: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
-    ["printer_settings_id", "print_settings_id", "filament_settings_id", "printer_nozzle_diameter_mode"].iter().map(|s| s.to_string()).collect()
+    let mut keys: BTreeSet<String> =
+        ["printer_settings_id", "print_settings_id", "filament_settings_id", "printer_nozzle_diameter_mode"].iter().map(|s| s.to_string()).collect();
+    // Preset.cpp 3260 (pin 7aff212)
+    if crate::pin_7aff212!("CONFIG") {
+        keys.insert("process_nozzle_diameter_mode".to_string());
+    }
+    keys
 });
 
 /// Preset.cpp:2262-2276 `static bool profile_print_params_same(const DynamicPrintConfig &cfg_old, const DynamicPrintConfig &cfg_new)`
@@ -2637,6 +2682,8 @@ fn profile_print_params_same(cfg_old: &DynamicPrintConfig, cfg_new: &DynamicPrin
         "compatible_prints", "compatible_prints_condition",
         "compatible_printers", "compatible_printers_condition", "inherits",
         "print_settings_id", "filament_settings_id", "sla_print_settings_id", "sla_material_settings_id", "printer_settings_id",
+        // Preset.cpp 2282 (pin 7aff212): the key is not in the table before that pin, so no difference names it.
+        "process_nozzle_diameter_mode",
         "printer_nozzle_diameter_mode",
         "printer_model", "printer_variant", "default_print_profile", "default_filament_profile", "default_sla_print_profile", "default_sla_material_profile",
     ] {
@@ -3323,8 +3370,10 @@ impl PresetCollection {
         Ok(project_presets)
     }
 
-    /// Preset.cpp:1841-1873 `bool PresetCollection::reset_project_embedded_presets()`
-    pub fn reset_project_embedded_presets(&mut self) -> bool {
+    /// Preset.cpp:1841-1873 `bool PresetCollection::reset_project_embedded_presets()`. Pin 7aff212 (1849-1885) also
+    /// tells in `out_removed` whether any project-embedded preset was erased.
+    pub fn reset_project_embedded_presets(&mut self, out_removed: Option<&mut bool>) -> bool {
+        let mut removed_any = false;
         let mut it = 0usize;
         let mut re_select = false;
         let mut count: isize = -1;
@@ -3333,6 +3382,7 @@ impl PresetCollection {
         while it != self.m_presets.len() {
             count += 1;
             if self.m_presets[it].is_project_embedded {
+                removed_any = true;
                 // size_t compared with int: the int converted to size_t.
                 if !re_select && self.m_idx_selected == count as usize {
                     re_select = true;
@@ -3352,6 +3402,10 @@ impl PresetCollection {
         }
 
         self.unlock();
+
+        if let Some(out_removed) = out_removed {
+            *out_removed = removed_any;
+        }
 
         re_select
     }
@@ -4187,6 +4241,7 @@ impl PresetCollection {
         }
         if from_project {
             self.m_presets[pidx].is_project_embedded = true;
+            self.m_presets[pidx].name_from_3mf = original_name.to_string();
         } else {
             //external config
             let file = self.path_for_preset(&self.m_presets[pidx]);
@@ -4200,6 +4255,8 @@ impl PresetCollection {
             let pe = self.m_presets[pidx].is_project_embedded;
             self.get_edited_preset_mut().is_external = true;
             self.get_edited_preset_mut().is_project_embedded = pe;
+            let name_from_3mf = self.m_presets[pidx].name_from_3mf.clone();
+            self.get_edited_preset_mut().name_from_3mf = name_from_3mf;
         }
 
         Ok((pidx, false))
@@ -4283,6 +4340,8 @@ impl PresetCollection {
                 let preset = &mut self.m_presets[it];
                 let old_name = preset.name.clone();
                 preset.name = new_name.to_string();
+                // The user chose this name, so the 3mf file keeps it without change.
+                preset.name_from_3mf.clear();
                 preset.vendor = None;
                 preset.alias.clear();
                 preset.renamed_from.clear();
@@ -4721,6 +4780,28 @@ impl PresetCollection {
             &mut self.m_edited_preset
         } else {
             &mut self.m_presets[idx]
+        }
+    }
+    /// Preset.cpp 3325-3340 (pin 7aff212) `void PresetCollection::set_preset_float(size_t idx, const std::string
+    /// &opt_key, double value, bool copies_follow)`: sets a float option of the preset at idx. With copies_follow, its
+    /// edited and saved copies follow while they still hold the previous value, so the change does not show up as a user
+    /// modification.
+    pub fn set_preset_float(&mut self, idx: usize, opt_key: &str, value: f64, copies_follow: bool) {
+        fn float_of<'a>(preset: &'a mut Preset, opt_key: &str) -> &'a mut f64 {
+            &mut preset.config.option_typed_mut::<crate::config::ConfigOptionFloat>(opt_key, false).expect("ConfigOptionFloat").expect("ConfigOptionFloat").value
+        }
+        let previous = std::mem::replace(float_of(&mut self.m_presets[idx], opt_key), value);
+        if !copies_follow {
+            return;
+        }
+        for copy in [&mut self.m_edited_preset, &mut self.m_saved_preset] {
+            if copy.name != self.m_presets[idx].name {
+                continue;
+            }
+            let copy_opt = float_of(copy, opt_key);
+            if *copy_opt == previous {
+                *copy_opt = value;
+            }
         }
     }
     /// Preset.hpp:643 `const Preset& preset(size_t idx) const`

@@ -3,9 +3,11 @@
 use crate::clipper_utils::offset_ex;
 use crate::config_access::ConfigAccess;
 use crate::layer_region::{self, PerimeterOutput};
+use crate::print_config::enums::InfillPattern;
 use libslic3r::clipper_utils::cpp::{IntersectionEx, CLIPPER_SAFETY_OFFSET};
 use libslic3r::clipper_utils::ApplySafetyOffset;
-use libslic3r::config::ConfigOption;
+use libslic3r::config::{ConfigEnum, ConfigOption};
+use libslic3r::flow::FlowRole;
 use libslic3r::geometry::ExPolygons;
 use libslic3r::layer::Layer;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
@@ -178,4 +180,29 @@ pub fn make_perimeters(this: &mut Layer, object_layers: Option<&[Layer]>) -> Res
 /// generators read with `interface_shells`.
 pub fn reads_object_layers(object_config: &DynamicPrintConfig) -> bool {
     object_config.boolean("interface_shells")
+}
+
+/// Layer.cpp:420-467 `coordf_t Layer::get_sparse_infill_max_void_area()`
+pub fn get_sparse_infill_max_void_area(this: &Layer) -> Result<f64> {
+    let mut max_void_area = 0f64;
+    for layerm in this.regions() {
+        let flow = layerm.flow(FlowRole::Infill, this.height)?;
+        let config = layerm.region().config().engine_options.get();
+        let density = config.float("sparse_infill_density") as f32;
+        let pattern = <InfillPattern as ConfigEnum>::from_int(config.int("sparse_infill_pattern"));
+        if density == 0. {
+            return Ok(-1.);
+        }
+
+        //BBS: rough estimation and need to be optimized
+        let spacing = (flow.scaled_spacing() as f32 * (100. - density) / density) as f64;
+        max_void_area = max_void_area.max(match pattern {
+            InfillPattern::IpGrid | InfillPattern::IpLateralLattice | InfillPattern::IpHoneycomb | InfillPattern::IpLightning => 4.0 * spacing * spacing,
+            InfillPattern::IpCubic | InfillPattern::IpAdaptiveCubic | InfillPattern::IpTriangles | InfillPattern::IpStars | InfillPattern::IpSupportCubic => {
+                4.5 * spacing * spacing
+            }
+            _ => spacing * spacing,
+        });
+    }
+    Ok(max_void_area)
 }

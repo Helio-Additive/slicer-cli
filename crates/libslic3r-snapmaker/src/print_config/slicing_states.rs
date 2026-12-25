@@ -1,12 +1,12 @@
-//! The variables that custom G-code reads and writes besides the settings, as Snapmaker Orca's PrintConfig.cpp:8941-9317
+//! The variables that custom G-code reads and writes besides the settings, as Snapmaker Orca's PrintConfig.cpp:9058-9434
 //! defines them: what `GCode.cpp` hands to the placeholder parser. Bambu Studio has no such definitions. The slicer reads
-//! them only to check itself (GCode.cpp:3805-3838, `ORCA_CHECK_GCODE_PLACEHOLDERS`); no value depends on them.
+//! them only to check itself (GCode.cpp:3823-3856, `ORCA_CHECK_GCODE_PLACEHOLDERS`); no value depends on them.
 
 use libslic3r::config::{ConfigDef, ConfigOptionType, ConfigOptionType::*};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-/// PrintConfig.cpp:8945 `new_def(OPT_KEY, TYPE, LABEL, TOOLTIP)`, for every row.
+/// PrintConfig.cpp:9062 `new_def(OPT_KEY, TYPE, LABEL, TOOLTIP)`, for every row.
 fn config_def(rows: &[(&str, ConfigOptionType, &str, &str)]) -> ConfigDef {
     let mut this = ConfigDef::new();
     for &(opt_key, r#type, label, tooltip) in rows {
@@ -17,14 +17,14 @@ fn config_def(rows: &[(&str, ConfigOptionType, &str, &str)]) -> ConfigDef {
     this
 }
 
-/// PrintConfig.cpp:8950 `ReadOnlySlicingStatesConfigDef` (PrintConfig.hpp:1818)
+/// PrintConfig.cpp:9067 `ReadOnlySlicingStatesConfigDef` (PrintConfig.hpp:1844)
 pub fn read_only_slicing_states_config_def() -> ConfigDef {
     config_def(&[
         ("zhop", CoFloat, "Current Z-hop", "Contains Z-hop present at the beginning of the custom G-code block."),
     ])
 }
 
-/// PrintConfig.cpp:8959 `ReadWriteSlicingStatesConfigDef` (PrintConfig.hpp:1824)
+/// PrintConfig.cpp:9076 `ReadWriteSlicingStatesConfigDef` (PrintConfig.hpp:1850)
 pub fn read_write_slicing_states_config_def() -> ConfigDef {
     config_def(&[
         (
@@ -44,7 +44,7 @@ pub fn read_write_slicing_states_config_def() -> ConfigDef {
     ])
 }
 
-/// PrintConfig.cpp:8982 `OtherSlicingStatesConfigDef` (PrintConfig.hpp:1830)
+/// PrintConfig.cpp:9099 `OtherSlicingStatesConfigDef` (PrintConfig.hpp:1856)
 pub fn other_slicing_states_config_def() -> ConfigDef {
     config_def(&[
         ("current_extruder", CoInt, "Current extruder", "Zero-based index of currently used extruder."),
@@ -69,7 +69,7 @@ pub fn other_slicing_states_config_def() -> ConfigDef {
     ])
 }
 
-/// PrintConfig.cpp:9023 `PrintStatisticsConfigDef` (PrintConfig.hpp:1836)
+/// PrintConfig.cpp:9140 `PrintStatisticsConfigDef` (PrintConfig.hpp:1862)
 pub fn print_statistics_config_def() -> ConfigDef {
     config_def(&[
         ("extruded_volume", CoFloats, "Volume per extruder", "Total filament volume extruded per extruder during the entire print."),
@@ -86,7 +86,7 @@ pub fn print_statistics_config_def() -> ConfigDef {
     ])
 }
 
-/// PrintConfig.cpp:9093 `ObjectsInfoConfigDef` (PrintConfig.hpp:1842)
+/// PrintConfig.cpp:9210 `ObjectsInfoConfigDef` (PrintConfig.hpp:1868)
 pub fn objects_info_config_def() -> ConfigDef {
     config_def(&[
         ("num_objects", CoInt, "Number of objects", "Total number of objects in the print."),
@@ -103,7 +103,7 @@ pub fn objects_info_config_def() -> ConfigDef {
     ])
 }
 
-/// PrintConfig.cpp:9119 `DimensionsConfigDef` (PrintConfig.hpp:1848)
+/// PrintConfig.cpp:9236 `DimensionsConfigDef` (PrintConfig.hpp:1874)
 pub fn dimensions_config_def() -> ConfigDef {
     config_def(&[
         (
@@ -158,7 +158,7 @@ pub fn dimensions_config_def() -> ConfigDef {
     ])
 }
 
-/// PrintConfig.cpp:9159 `TemperaturesConfigDef` (PrintConfig.hpp:1854)
+/// PrintConfig.cpp:9276 `TemperaturesConfigDef` (PrintConfig.hpp:1880)
 pub fn temperatures_config_def() -> ConfigDef {
     config_def(&[
         ("bed_temperature", CoInts, "Bed temperature", "Vector of bed temperatures for each extruder/filament."),
@@ -191,7 +191,7 @@ pub fn temperatures_config_def() -> ConfigDef {
     ])
 }
 
-/// PrintConfig.cpp:9173 `TimestampsConfigDef` (PrintConfig.hpp:1860)
+/// PrintConfig.cpp:9290 `TimestampsConfigDef` (PrintConfig.hpp:1886)
 pub fn timestamps_config_def() -> ConfigDef {
     config_def(&[
         ("timestamp", CoString, "Timestamp", "String containing current time in yyyyMMdd-hhmmss format."),
@@ -204,7 +204,7 @@ pub fn timestamps_config_def() -> ConfigDef {
     ])
 }
 
-/// PrintConfig.cpp:9200 `OtherPresetsConfigDef` (PrintConfig.hpp:1866)
+/// PrintConfig.cpp:9317 `OtherPresetsConfigDef` (PrintConfig.hpp:1892)
 pub fn other_presets_config_def() -> ConfigDef {
     config_def(&[
         ("print_preset", CoString, "Print preset name", "Name of the print preset used for slicing."),
@@ -220,7 +220,7 @@ pub fn other_presets_config_def() -> ConfigDef {
     ])
 }
 
-/// PrintConfig.cpp:9255 `CustomGcodeSpecificConfigDef` (PrintConfig.hpp:1873)
+/// PrintConfig.cpp:9372 `CustomGcodeSpecificConfigDef` (PrintConfig.hpp:1899)
 pub fn custom_gcode_specific_config_def() -> ConfigDef {
     config_def(&[
         ("layer_num", CoInt, "Layer number", "Index of the current layer. One-based (i.e. first layer is number 1)."),
@@ -282,7 +282,7 @@ pub fn custom_gcode_specific_config_def() -> ConfigDef {
     ])
 }
 
-/// PrintConfig.cpp:9227-9253 `const std::map<t_custom_gcode_key, t_config_option_keys>& custom_gcode_specific_placeholders()`
+/// PrintConfig.cpp:9344-9370 `const std::map<t_custom_gcode_key, t_config_option_keys>& custom_gcode_specific_placeholders()`
 pub fn custom_gcode_specific_placeholders() -> &'static BTreeMap<&'static str, Vec<&'static str>> {
     static S_CUSTOM_GCODE_SPECIFIC_PLACEHOLDERS: LazyLock<BTreeMap<&str, Vec<&str>>> = LazyLock::new(|| {
         BTreeMap::from([
@@ -313,5 +313,5 @@ pub fn custom_gcode_specific_placeholders() -> &'static BTreeMap<&'static str, V
     &S_CUSTOM_GCODE_SPECIFIC_PLACEHOLDERS
 }
 
-/// PrintConfig.cpp:9317 `const CustomGcodeSpecificConfigDef custom_gcode_specific_config_def;`
+/// PrintConfig.cpp:9434 `const CustomGcodeSpecificConfigDef custom_gcode_specific_config_def;`
 pub static CUSTOM_GCODE_SPECIFIC_CONFIG_DEF: LazyLock<ConfigDef> = LazyLock::new(custom_gcode_specific_config_def);

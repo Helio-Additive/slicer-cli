@@ -3,12 +3,13 @@
 //! mixed-filament checks it calls (FilamentMixer.cpp:535-840), against the pin's own functions:
 //! `tests/data/print_config_validate/gen.cpp` reads `scenarios.txt` and wrote `vectors.txt`.
 
+mod pin_vectors;
+
 use libslic3r::config::{ConfigBase, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 
 fn data(name: &str) -> String {
-    let path = format!("{}/tests/data/print_config_validate/{}", env!("CARGO_MANIFEST_DIR"), name);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    pin_vectors::read_pin_vectors(&format!("print_config_validate/{name}"))
 }
 
 #[test]

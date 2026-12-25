@@ -35,7 +35,8 @@ fn write_machine(m: &TimeMachine) -> String {
         m.travel_acceleration,
         m.max_travel_acceleration,
         m.extrude_factor_override_percentage,
-        m.time,
+        // `double time` since pin 7aff212 (GCodeProcessor.hpp 682); the vectors hold the float of the pin before.
+        m.time as f32,
         m.prepare_time,
     ] {
         out.push(hf(v));
@@ -275,7 +276,7 @@ fn g_code_processor_small_types_match_the_pin() {
                 m.travel_acceleration = f(t.next().unwrap());
                 m.max_travel_acceleration = f(t.next().unwrap());
                 m.extrude_factor_override_percentage = f(t.next().unwrap());
-                m.time = f(t.next().unwrap());
+                m.time = f(t.next().unwrap()) as f64;
                 m.prepare_time = f(t.next().unwrap());
                 m.stop_times = (0..t.next().unwrap().parse::<usize>().unwrap())
                     .map(|_| StopTime { g1_line_id: 1, elapsed_time: 2.0, layer_id: 3 })

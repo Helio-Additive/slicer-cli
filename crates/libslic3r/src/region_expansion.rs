@@ -2832,6 +2832,35 @@ struct BridgeGroupArea {
     area: ExPolygons,
 }
 
+/// LayerRegion.cpp 414-426 (pin 7aff212) `static Polygons grow_bodies(const Polygons &bodies, const float dist, const
+/// double arc_tol)`: round offset keeping every vertex of the bodies, so the growth only gets larger with the distance.
+/// expand() skips the vertices closer to their predecessor than ClipperOffsetShortestEdgeFactor times the distance: the
+/// bridge bodies may be triangles with edges of a few hundredths of a millimeter, at the distances of the growth they
+/// lose vertices first and are dropped as a whole afterwards.
+fn grow_bodies(bodies: &[Polygon], dist: f32, arc_tol: f64) -> Vec<Polygon> {
+    let mut xy: Vec<i32> = Vec::new();
+    let mut lens: Vec<i32> = Vec::new();
+    for ring in bodies {
+        let pts = ring.points();
+        if pts.is_empty() {
+            continue;
+        }
+        lens.push(pts.len() as i32);
+        for p in pts {
+            xy.push(p.x as i32);
+            xy.push(p.y as i32);
+        }
+    }
+    let mut co = crate::clipper::ClipperOffset::default();
+    co.arc_tolerance = arc_tol;
+    for path in crate::clipper_utils::clib_read_closed_paths(&xy, &lens).iter() {
+        co.add_path(path, crate::clipper::JoinType::jtRound, crate::clipper::EndType::etClosedPolygon);
+    }
+    let mut out = crate::clipper::Paths::new();
+    co.execute(&mut out, dist as f64);
+    crate::clipper_utils::clib_polygons_from_paths(&out)
+}
+
 /// Port of `partition_bridge_anchors()` (LayerRegion.cpp:414-570).
 ///
 /// Partition the anchors shared by bridge groups, which overlap but run in
@@ -2989,6 +3018,19 @@ fn partition_bridge_anchors(
         brpp("d_cand", i, &candidates[i]);
         brpp("d_body", i, &bodies[i]);
     }
+    // LayerRegion.cpp 498-507 (pin 7aff212). Only the candidates can ever be reached. The contested area outside of
+    // them consists of slivers dropped from the candidates and of rounding differences of the boolean operations, it
+    // is handed out after the growth with the dropped noise and must not keep the growth running to the last step.
+    let pin_7aff212 = crate::pin_7aff212!("BRIDGE_ANCHORS");
+    let reachable: Vec<Polygon> = if pin_7aff212 {
+        let mut all_candidates: Vec<Polygon> = Vec::new();
+        for candidate in &candidates {
+            all_candidates.extend(candidate.iter().cloned());
+        }
+        union_flat_clib(&all_candidates)
+    } else {
+        Vec::new()
+    };
     // LayerRegion.cpp:485-524 — every step works on the fixed inputs above and
     // on the reach of the previous step only. A point is claimed by the group
     // reaching it first, ties within a step go to the lower group.
@@ -3014,10 +3056,10 @@ fn partition_bridge_anchors(
             if body.is_empty() {
                 continue;
             }
-            let reach = intersection_polygons_raw_clib(
-                &candidates[i],
-                &offset_polygons_clib_ml(&body, dist as f64, OffsetJoinType::Round, arc_tol),
-            );
+            // LayerRegion.cpp 535 (pin 7aff212): `grow_bodies(body, dist, arc_tol)`; `expand(body, dist, jtRound,
+            // arc_tol)` before.
+            let grown = if pin_7aff212 { grow_bodies(&body, dist, arc_tol) } else { offset_polygons_clib_ml(&body, dist as f64, OffsetJoinType::Round, arc_tol) };
+            let reach = intersection_polygons_raw_clib(&candidates[i], &grown);
             if reach.is_empty() {
                 continue;
             }
@@ -3033,7 +3075,8 @@ fn partition_bridge_anchors(
         // alone covers all the earlier ones.
         reached_before = union_flat_clib(&reached_now);
         brpp("e_reached", istep, &reached_before);
-        if drop_noise(diff_ex(&contested, &reached_before)).is_empty() {
+        // LayerRegion.cpp 544 (pin 7aff212): the candidates, not the whole contested area.
+        if drop_noise(diff_ex(if pin_7aff212 { &reachable } else { &contested }, &reached_before)).is_empty() {
             all_reached = true;
             break;
         }
@@ -3066,6 +3109,8 @@ fn partition_bridge_anchors(
     // LayerRegion.cpp:542-551 — pieces cut off from their own body follow a
     // touching group instead of becoming a separate bridge.
     let touch: f32 = (0.01 / crate::libslic3r::scaling_factor()) as f32;
+    // `BoundingBox::inflated(SCALED_EPSILON)`: Point(delta, delta) of scale_(EPSILON), rounded.
+    let scaled_epsilon = (crate::libslic3r::EPSILON / crate::libslic3r::scaling_factor()).point_round() as crate::Coord;
     let mut orphans: Vec<ExPolygons> = vec![Vec::new(); n];
     for i in 0..n {
         let body_touch = offset_polygons_clib(
@@ -3075,7 +3120,18 @@ fn partition_bridge_anchors(
         );
         let mut kept: ExPolygons = Vec::new();
         for piece in std::mem::take(&mut all[members[i]].area) {
-            if intersection_ex(&piece.to_polygons(), &body_touch).is_empty() {
+            // LayerRegion.cpp 572-577 (pin 7aff212). Only the part of the bodies around the piece may touch it,
+            // clipping to the bounding box keeps each intersection small however large the bodies are.
+            let touches = if pin_7aff212 {
+                let body_near = crate::clipper_utils::clip_clipper_polygons_with_subject_bbox_polygons(
+                    &body_touch,
+                    &get_extents(std::slice::from_ref(&piece.contour)).expanded(scaled_epsilon),
+                );
+                !intersection_ex(&piece.to_polygons(), &body_near).is_empty()
+            } else {
+                !intersection_ex(&piece.to_polygons(), &body_touch).is_empty()
+            };
+            if !touches {
                 orphans[i].push(piece);
             } else {
                 kept.push(piece);
@@ -3097,9 +3153,18 @@ fn partition_bridge_anchors(
     let had_orphans: Vec<bool> = orphans.iter().map(|o| !o.is_empty()).collect();
     for i in 0..n {
         for orphan in std::mem::take(&mut orphans[i]) {
+            // LayerRegion.cpp 588-596 (pin 7aff212). The touch areas span the whole group while the orphans are
+            // mostly tiny, only the part of a touch area around the orphan may meet it: clipping to the bounding box
+            // keeps each intersection small.
+            let orphan_bbox = get_extents(std::slice::from_ref(&orphan.contour)).expanded(scaled_epsilon);
             let mut owner = i;
             for j in 0..n {
-                if j != i && !intersection_ex(&orphan.to_polygons(), &area_touch[j]).is_empty() {
+                let meets = if pin_7aff212 {
+                    !intersection_ex(&orphan.to_polygons(), &crate::clipper_utils::clip_clipper_polygons_with_subject_bbox_polygons(&area_touch[j], &orphan_bbox)).is_empty()
+                } else {
+                    !intersection_ex(&orphan.to_polygons(), &area_touch[j]).is_empty()
+                };
+                if j != i && meets {
                     owner = j;
                     break;
                 }

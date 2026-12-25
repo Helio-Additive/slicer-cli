@@ -26,21 +26,25 @@ grep -q -- '--config FILE' "$TMP/out" && ok help-names-config || fail help-names
 
 # A flag of slicer_cli that this program does not take: refused by name, with
 # CLI_INVALID_PARAMS (-2, exit status 254), pointing at slicer_cli.
-for flag in --slice --arrange --load-settings --export-3mf --simplify --plate --engine-info; do
-    expect_exit "refuses$flag" 254 -- "$BIN" "$flag" 1 "$DATA/painted_cube.3mf"
+for flag in --arrange --load-settings --export-3mf --simplify --plate --engine-info; do
+    expect_exit "refuses$flag" 254 -- "$BIN" "$flag" 1 --slice 1 --outputdir "$TMP/refused" "$DATA/painted_cube.3mf"
     if grep -q "^$flag is not a flag of slicer_cli-rust" "$TMP/err" && grep -q 'Use slicer_cli ' "$TMP/err"; then
         ok "sentence$flag"
     else
         fail "sentence$flag" "$(cat "$TMP/err")"
     fi
 done
+# A refused command line with --slice leaves result.json in --outputdir, as slicer_cli's does (cli_startup.cpp 180-191).
+grep -q '"return_code": -2' "$TMP/refused/result.json" 2>/dev/null && ok refused-slice-result-json || fail refused-slice-result-json "no result.json of the refused --slice"
 
 expect_exit timing-missing-input 1 -- "$BIN" --gcode-timing "$TMP/missing.gcode" "$TMP/missing.gcode"
 grep -q '"error_code":"INPUT_UNREADABLE"' "$TMP/out" && test ! -s "$TMP/err" && ok timing-error-json || fail timing-error-json "$(cat "$TMP/out" "$TMP/err")"
 
 # The refusal comes before anything loads: the model file here does not exist.
 expect_exit refused-before-loading 254 -- "$BIN" "$TMP/no-such.stl" --orient
-expect_exit missing-model 253 -- "$BIN" "$TMP/no-such.stl"
+# slicer_cli's loader refuses an STL that is not there (cli_load_slice_inputs.cpp 99-105): its sentence, exit 1.
+expect_exit missing-model 1 -- "$BIN" "$TMP/no-such.stl"
+grep -q '^Failed to load STL file$' "$TMP/err" && ok missing-model-sentence || fail missing-model-sentence "$(cat "$TMP/err")"
 expect_exit no-model 254 -- "$BIN" -o "$TMP/x.gcode"
 
 # --engine: one of three; an engine the port does not slice as yet is refused with the C++ program to use.
@@ -63,7 +67,22 @@ check_gcode() {
         fail "$name" "no usable G-code in $file"
     fi
 }
-expect_exit slice-3mf 0 -- "$BIN" -o "$TMP/3mf/cube.gcode" "$DATA/painted_cube.3mf"
+# A 3MF with geometry only names no printer: refused as slicer_cli refuses it, exit status 1. The cube was saved by an
+# app that does not name itself, and slicer_cli for Bambu Studio 02.09.02.65 says so (src/cli_startup.cpp 389-417,
+# cli_model_load.cpp 208); with PIN_7AFF212_CLI=0 the sentence is the one of 02.09.01.70 (cli_startup.cpp 379-393 there).
+expect_exit geometry-only-3mf-refused 1 -- "$BIN" -o "$TMP/3mf/geometry.gcode" "$DATA/painted_cube.3mf"
+if [ "${PIN_7AFF212_CLI:-1}" = 0 ]; then
+    geometry_only_sentence='holds geometry only, with no printer or print settings. Name the printer with --printer-preset'
+else
+    geometry_only_sentence='is a project saved by an app that does not name itself. This engine reads only its geometry, as Bambu Studio does: name the printer to slice it for with --printer-preset'
+fi
+if grep -q "$geometry_only_sentence" "$TMP/err" && [ ! -e "$TMP/3mf/geometry.gcode" ]; then
+    ok geometry-only-3mf-sentence
+else
+    fail geometry-only-3mf-sentence "$(cat "$TMP/err")"
+fi
+# The same cube as a Bambu Studio project with its settings.
+expect_exit slice-3mf 0 -- "$BIN" -o "$TMP/3mf/cube.gcode" "$DATA/painted_cube_tagged.3mf"
 check_gcode slice-3mf-gcode "$TMP/3mf/cube.gcode"
 expect_exit slice-stl 0 -- "$BIN" --config "$DATA/cube_arachne_settings.json" --output="$TMP/stl.gcode" "$ROOT/tests/rust-engine/fixtures/Cube_25.6.stl"
 check_gcode slice-stl-gcode "$TMP/stl.gcode"
@@ -174,7 +193,7 @@ else
 fi
 
 # The same input gives the same bytes.
-"$BIN" -o "$TMP/again.gcode" "$DATA/painted_cube.3mf" >/dev/null 2>&1
+"$BIN" -o "$TMP/again.gcode" "$DATA/painted_cube_tagged.3mf" >/dev/null 2>&1
 if cmp -s "$TMP/3mf/cube.gcode" "$TMP/again.gcode"; then ok deterministic; else fail deterministic "two runs differ"; fi
 
 expect_exit scoped-geometry 0 -- python3 "$ROOT/tests/rust-engine/scoped_geometry.py" "$BIN"
@@ -271,6 +290,11 @@ expect_exit several-objects-region-filaments 0 -- python3 "$ROOT/tests/rust-engi
 # around the box are turned as WipeTowerIntegration::append_tcr turns them (GCode.cpp 759-782, 997-998, 1206-1229).
 expect_exit wipe-tower-rotation 0 -- python3 "$ROOT/tests/rust-engine/wipe_tower_rotation.py" "$BIN"
 
+# A model file's prime tower is put inside the plate while the plate's scope holds no object yet: it is sized for two
+# filaments and no height, and a tower that moved is reported (src/cli_load_slice_inputs.cpp 137-183, 1399-1418,
+# src/cli_plate_scope.cpp 7-30).
+expect_exit model-files-tower-scope 0 -- python3 "$ROOT/tests/rust-engine/model_files_tower_scope.py" "$BIN"
+
 # An object with a modifier part: every volume is sliced in the object's own frame, `trafo_centered()` (PrintApply.cpp
 # 151-152, PrintObject.cpp 88).
 expect_exit plan-object-frame 0 -- python3 "$ROOT/tests/rust-engine/plan_object_frame.py" "$BIN"
@@ -363,6 +387,38 @@ expect_exit avoid-crossing-perimeters 0 -- python3 "$ROOT/tests/rust-engine/avoi
 # is_infill_first on the live export (GCode.cpp 5946-5998): off the first layer an island's infill before its walls,
 # also with reduce_crossing_wall, supports, a skirt and a brim.
 expect_exit infill-first 0 -- python3 "$ROOT/tests/rust-engine/infill_first.py" "$BIN"
+
+# `--slice N --outputdir DIR` on a project of two plates, as saved and with today's presets: plate N alone, every plate
+# from one load of the file with `--slice 0`, a plate beyond the count refused (cli_slice_run.cpp 388-470), and the
+# warning of an object that needs supports with its layers (PrintObject.cpp 1335-1356, cli_plate_report.cpp 215-255);
+# slicer_cli's G-code byte for byte and its result.json.
+expect_exit project-slice-plates 0 -- python3 "$ROOT/tests/rust-engine/project_slice_plates.py" "$BIN"
+
+# A project whose filament preset is saved in the file and shipped by no program: loaded over the presets, the
+# run's configuration is the presets' (cli_load_project_archive.cpp 373) and the settings block has none of the bed
+# temperatures the command line lays under a file's settings (cli_filament_config.cpp 281-290); slicer_cli's G-code
+# byte for byte in both ways of loading.
+expect_exit project-preset-saved-in-file 0 -- python3 "$ROOT/tests/rust-engine/project_preset_saved_in_file.py" "$BIN"
+# A project's own filament colours and lists, and the settings the presets replaced narrowed to the variants printed.
+expect_exit project-settings-of-file 0 -- python3 "$ROOT/tests/rust-engine/project_settings_of_file.py" "$BIN"
+# Projects at the edge of what prints: a gap between two layers, the printer's silent mode, an object of three copies and
+# one too flat to print; slicer_cli's G-code byte for byte, its events in their order and result.json's outcome.
+expect_exit project-edge-cases 0 -- python3 "$ROOT/tests/rust-engine/project_edge_cases.py" "$BIN"
+# A model file on a printer with two nozzles: each type of nozzle, and result.json's nozzle of each filament.
+expect_exit nozzle-types-of-model-file 0 -- python3 "$ROOT/tests/rust-engine/nozzle_types_of_model_file.py" "$BIN"
+
+# A model file through the port of the GCode class (MODEL_FILES_GCODE_CLASS=1) and through the first exporter:
+# supports with reduce_crossing_wall (a support layer has no slices, AvoidCrossingPerimeters.cpp 1111-1130), a raft
+# (the fill's layer number leaves the raft out, Fill.cpp 701, 914) and a turned prime tower (the wipe path appended
+# as a range, GCode.cpp 478-481, Polyline.hpp 89-96); slicer_cli's G-code byte for byte on both routes.
+expect_exit model-files-gcode-class 0 -- python3 "$ROOT/tests/rust-engine/model_files_gcode_class.py" "$BIN"
+
+# Projects of Snapmaker Orca through --engine snapmaker, which is not switched on yet (the test states
+# UNFINISHED_ENGINE=1): several parts, settings the maker changed, two plates, a newer file and an unknown printer;
+# slicer_cli-snapmaker's exit status, G-code byte for byte, error lines and events. For the engine of 2.4.2 alone.
+if [ "${PIN_E8F1AA0:-1}" != 0 ]; then
+expect_exit snapmaker-projects 0 -- python3 "$ROOT/tests/rust-engine/snapmaker_projects.py" "$BIN"
+fi
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

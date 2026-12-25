@@ -22,7 +22,7 @@ fn squared_norm(a: &Point, b: &Point) -> f64 {
     x * x + y * y
 }
 
-/// PerimeterGenerator.cpp:663-674 `bool paths_touch(const ExtrusionPath &path_one, const ExtrusionPath &path_two, double
+/// PerimeterGenerator.cpp:660-671 `bool paths_touch(const ExtrusionPath &path_one, const ExtrusionPath &path_two, double
 /// limit_distance)`: find out if paths touch - at least one point of one path is within limit distance of second path.
 fn paths_touch(path_one: &ExtrusionPath, path_two: &ExtrusionPath, limit_distance: f64) -> bool {
     let lines_two = LinesDistancer::new(path_two.polyline.lines());
@@ -33,7 +33,7 @@ fn paths_touch(path_one: &ExtrusionPath, path_two: &ExtrusionPath, limit_distanc
     path_two.polyline.points.iter().any(|p| lines_one.distance_from_lines::<false>(*p) < limit_distance)
 }
 
-/// PerimeterGenerator.cpp:676-726 `Polylines reconnect_polylines(const Polylines &polylines, double limit_distance)`
+/// PerimeterGenerator.cpp:673-723 `Polylines reconnect_polylines(const Polylines &polylines, double limit_distance)`
 fn reconnect_polylines(polylines: &[Polyline], limit_distance: f64) -> Polylines {
     if polylines.is_empty() {
         return Polylines::new();
@@ -70,7 +70,7 @@ fn reconnect_polylines(polylines: &[Polyline], limit_distance: f64) -> Polylines
     connected.into_iter().rev().flatten().collect()
 }
 
-/// PerimeterGenerator.cpp:728-857 `ExtrusionPaths sort_extra_perimeters(const ExtrusionPaths& extra_perims, int
+/// PerimeterGenerator.cpp:725-854 `ExtrusionPaths sort_extra_perimeters(const ExtrusionPaths& extra_perims, int
 /// index_of_first_unanchored, double extrusion_spacing)`
 fn sort_extra_perimeters(extra_perims: &[ExtrusionPath], index_of_first_unanchored: usize, extrusion_spacing: f64) -> ExtrusionPaths {
     if extra_perims.is_empty() {
@@ -182,7 +182,7 @@ fn sort_extra_perimeters(extra_perims: &[ExtrusionPath], index_of_first_unanchor
     reconnected
 }
 
-/// `expand(x, delta, EXTRA_PERIMETER_OFFSET_PARAMETERS)` (PerimeterGenerator.cpp:859)
+/// `expand(x, delta, EXTRA_PERIMETER_OFFSET_PARAMETERS)` (PerimeterGenerator.cpp:856)
 fn expand_extra(x: &Polygons, delta: f64) -> Polygons {
     x.as_slice().expand(delta as f32, JoinType::jtSquare, 0.)
 }
@@ -197,21 +197,22 @@ fn area(polys: &[Polygon]) -> f64 {
     polys.iter().fold(0., |s, p| s + p.area())
 }
 
-/// PerimeterGenerator.cpp:863-1060 `generate_extra_perimeters_over_overhangs(ExPolygons infill_area, const Polygons
+/// PerimeterGenerator.cpp:860-1059 `generate_extra_perimeters_over_overhangs(ExPolygons infill_area, const Polygons
 /// &lower_slices_polygons, int perimeter_count, const Flow &overhang_flow, double scaled_resolution, const
-/// PrintObjectConfig &object_config, const PrintConfig &print_config)`. Function will generate extra perimeters clipped
+/// PrintObjectConfig &object_config, const PrintConfig &print_config, float external_infill_margin)`. Function will generate extra perimeters clipped
 /// over nonbridgeable areas of the provided surface and returns both the new perimeters and Polygons filled by those
-/// clipped perimeters. The last three arguments of the C++ are not read there.
+/// clipped perimeters. `scaled_resolution`, `object_config` and `print_config` of the C++ are not read there.
 pub fn generate_extra_perimeters_over_overhangs(
     infill_area: &ExPolygons,
     lower_slices_polygons: &Polygons,
     perimeter_count: i32,
     overhang_flow: &Flow,
+    external_infill_margin: f64,
 ) -> (Vec<ExtrusionPaths>, Polygons) {
     let scaled_spacing = overhang_flow.scaled_spacing();
     let spacing = scaled_spacing as f64;
     let scaled_width = overhang_flow.scaled_width() as f64;
-    let anchors_size = i64::min(scale_(EXTERNAL_INFILL_MARGIN) as i64, scaled_spacing * (perimeter_count + 1) as i64);
+    let anchors_size = i64::min(scale_(external_infill_margin) as i64, scaled_spacing * (perimeter_count + 1) as i64);
 
     let mut infill_area_bb = get_extents(infill_area);
     bbox_offset_scaled_epsilon(&mut infill_area_bb);
@@ -366,7 +367,7 @@ pub fn generate_extra_perimeters_over_overhangs(
 }
 
 impl PerimeterGenerator<'_> {
-    /// PerimeterGenerator.cpp:1062-1093 `void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area)`
+    /// PerimeterGenerator.cpp:1061-1099 `void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area)`
     pub(crate) fn apply_extra_perimeters(&mut self, infill_area: &ExPolygons) {
         if !self.m_spiral_vase
             && self.lower_slices.is_some()
@@ -376,8 +377,18 @@ impl PerimeterGenerator<'_> {
             && self.above_first_object_layer()
         {
             // Generate extra perimeters on overhang areas, and cut them to these parts only, to save print time and material
+            let wall_loops = self.config.int("wall_loops");
+            let external_infill_margin = if crate::pin_e8f1aa0!("INFILL_MARGIN") {
+                // PerimeterGenerator.cpp:1070-1080
+                let perimeter_spacing = self.perimeter_flow.scaled_spacing();
+                let ext_perimeter_width = self.ext_perimeter_flow.scaled_width();
+                let max_perimeters_width = unscale_((ext_perimeter_width + perimeter_spacing * (wall_loops - 1) as i64) as f64);
+                self.config.float_or_percent("external_infill_margin").get_abs_value(max_perimeters_width) as f32 as f64
+            } else {
+                EXTERNAL_INFILL_MARGIN
+            };
             let (extra_perimeters, filled_area) =
-                generate_extra_perimeters_over_overhangs(infill_area, &self.m_lower_slices_polygons, self.config.int("wall_loops"), &self.overhang_flow);
+                generate_extra_perimeters_over_overhangs(infill_area, &self.m_lower_slices_polygons, wall_loops, &self.overhang_flow, external_infill_margin);
             if !extra_perimeters.is_empty() {
                 let this_islands_perimeters = self.loops.last_mut().expect("an island has walls");
                 let mut new_perimeters: Vec<ExtrusionEntityType> = extra_perimeters.into_iter().flatten().map(ExtrusionEntityType::Path).collect();

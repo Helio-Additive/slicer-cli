@@ -30,6 +30,8 @@
 //! every layer are compared ("lightning_trees"). `rand()`, which picks the branch a polyline goes on with, is
 //! restarted with `srand(1)` on both sides.
 
+mod pin_vectors;
+
 use libslic3r::config::{
     ConfigBase, ConfigOptionInts, ConfigOptionResolver, ConfigOptionStrings, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule,
 };
@@ -52,7 +54,6 @@ use libslic3r::support::support_parameters::SupportParameters;
 use libslic3r::support::tree_support::*;
 use libslic3r::triangle_mesh::{its_make_cube, Vec3f};
 use std::collections::HashMap;
-use std::io::Read;
 
 fn hd(v: f64) -> String {
     format!("{:016x}", v.to_bits())
@@ -1182,7 +1183,20 @@ fn run_scenario(r: &mut Run, scenario: usize) {
         let line = r.input(&format!("in {s} disk")).expect("disk");
         let mut t = Tok::new(&line);
         let (branch_radius, branch_radius_scaled) = (t.d(), t.d());
-        let unit_circle = t.poly();
+        use libslic3r::support::tree_support::{TreeSupportUnitCircles, MAX_BRANCH_RADIUS};
+        let (unit_circle, unit_square);
+        if pin_vectors::pin_7aff212() {
+            unit_circle = TreeSupportUnitCircles::new(branch_radius, std::f64::consts::PI / 4., false, 2. * MAX_BRANCH_RADIUS);
+            unit_square = TreeSupportUnitCircles::new(branch_radius, std::f64::consts::PI / 4., true, 2. * MAX_BRANCH_RADIUS);
+            for radius in [0., 0.4, 1., 2.7, 6., 10., 40.] {
+                r.out(format!("{s} unit circle {} {} {}", hd(radius), poly_s(unit_circle.get(radius)), poly_s(unit_square.get(radius))));
+            }
+        } else {
+            // The oracle hands over the one unit circle of its pin: `single` returns it for every radius.
+            let circle = t.poly();
+            unit_circle = TreeSupportUnitCircles::single(branch_radius_scaled, circle.clone());
+            unit_square = TreeSupportUnitCircles::single(branch_radius_scaled, circle);
+        }
         let mut done = 0;
         let mut layer_nr = 1;
         while layer_nr < ts.contact_nodes.len() && done < 4 {
@@ -1195,7 +1209,7 @@ fn run_scenario(r: &mut Run, scenario: usize) {
                             "{} d {} {}",
                             node_s(nodes, n),
                             expoly_s(&tree_support_node_disk(&nodes[n], &unit_circle, branch_radius, branch_radius_scaled, false, 0.0)),
-                            expoly_s(&tree_support_node_disk(&nodes[n], &unit_circle, branch_radius, branch_radius_scaled, true, 0.9))
+                            expoly_s(&tree_support_node_disk(&nodes[n], &unit_square, branch_radius, branch_radius_scaled, true, 0.9))
                         )
                     })
                     .collect();
@@ -1367,15 +1381,13 @@ fn run_scenario(r: &mut Run, scenario: usize) {
 }
 
 fn read_vectors() -> Vec<String> {
+    pin_vectors::use_pin_resources();
     // A diagnostic: a file of the generator with every line in full.
     if let Ok(path) = std::env::var("TREE_SUPPORT_PARITY_VECTORS") {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         return text.lines().map(|l| l.to_string()).collect();
     }
-    let path = format!("{}/tests/data/tree_support/vectors.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let text = pin_vectors::read_pin_vectors("tree_support/vectors.txt.gz");
     text.lines().map(|l| l.to_string()).collect()
 }
 

@@ -105,6 +105,120 @@ pub fn opt_in_gate(name: &str) -> bool {
     matches!(env_snapshot().get(name), Some(v) if v != "0")
 }
 
+/// The gates of the move from Bambu Studio 02.09.01.70 (pin `56a57d0`) to 02.09.02.65 (pin `7aff212`), every one a
+/// [`faithful_gate`]: with all of them `0` and the old pin's presets the port writes the old pin's G-code. Shared
+/// code asks through [`pin_7aff212!`], which asks the installed engine ([`engine::Engine::pin_7aff212`]): the two
+/// engines whose crates still follow their sources from before this change answer no.
+///
+/// A struct field or a table entry the new pin added is declared without a gate; the gate is on its use.
+pub const PIN_7AFF212_GATES: &[&str] = &[
+    // version.inc 16: SLIC3R_VERSION "02.09.02.65".
+    "PIN_7AFF212_VERSION",
+    // PrintConfig.cpp, PrintConfig.hpp: the options, enum values and class members the pin added, and the limits it
+    // changed.
+    "PIN_7AFF212_CONFIG",
+    // PresetBundle.cpp: the project's support gaps, the per-filament counts of the variable-length filament options
+    // and the split by them, the length check before the filament indices are moved, the trim of the mixed arrays.
+    "PIN_7AFF212_PRESET_BUNDLE",
+    // GCodeProcessor.hpp 682: `TimeMachine::time` is a double.
+    "PIN_7AFF212_TIME_DOUBLE",
+    // GCode.cpp: a filament's nozzle temperature changes once after its first layers (5223-5226), the deretract at a
+    // compacted wipe tower waits for the tower's height (798-826, 1254-1326, 1374-1385), the support's lower gap
+    // (1705), the filaments of a support layer (5300-5303), the slow thin support layers of several nozzle
+    // diameters (7754-7765) and the arcs of supports (7900-7901).
+    "PIN_7AFF212_GCODE",
+    // GCode/SeamPlacer.cpp, SeamPlacer.hpp: the hidden wall after a seam (seam_embedded_headroom), the rings cleaned
+    // for the distance to the outline, the seam strings across regions, hidden seams left where they are.
+    "PIN_7AFF212_SEAM",
+    // Arachne/utils/PolylineStitcher.hpp 58, 90-99, 140-146, 180-181: a chain is not stitched back to the point where
+    // the path before it was connected.
+    "PIN_7AFF212_ARACHNE",
+    // LayerRegion.cpp 414-426, 498-507, 535, 544, 572-577, 588-596: the bridge bodies grow with every vertex kept, the
+    // growth ends when the candidates are reached, and the touch tests are clipped to the piece's bounding box.
+    "PIN_7AFF212_BRIDGE_ANCHORS",
+    // Layer.cpp 685-727: the support paths are fitted with arcs whether or not enable_arc_fitting is set.
+    "PIN_7AFF212_LAYER",
+    // GCode/GCodeEditor.cpp 688-697: the fan speed is sent again after every M624 when the overhang fan starts ahead,
+    // and no fan line is written at M625.
+    "PIN_7AFF212_GCODE_EDITOR",
+    // Slicing.cpp 159-161: a support_bottom_z_distance of 0 is no gap; only a negative one falls back to the top
+    // distance. 181 and 222-230: the raft's first layer height is a member of its own. 63-73 and 183-209 with
+    // PrintObject.cpp 3943-4004 and 6104-6122: the automatic raft of a print in multi-diameter mode is pinned to a
+    // filament of the object and takes its layer heights from that filament's nozzle; the readers of the pinned
+    // raft (SupportParameters.hpp 128-137, SupportCommon.cpp 400-401 and 2329-2365, TreeSupportCommon.hpp 363,
+    // TreeSupport.cpp 1666-1667 and 3337-3412) follow the slicing parameters, which carry no raft filament with
+    // this gate off.
+    "PIN_7AFF212_SLICING",
+    // MinimumSpanningTree.cpp 44-92: Prim's algorithm keeps its distances in arrays by the vertex's index.
+    "PIN_7AFF212_MST",
+    // Support/TreeSupport.cpp, TreeSupport.hpp: the tree supports of the styles slim, strong and hybrid.
+    "PIN_7AFF212_TREE_SUPPORT",
+    // Support/TreeModelVolumes.cpp 126-146, 477-529, TreeSupport3D.cpp 1300-1304, TreeSupportCommon.hpp 78-80, 363:
+    // the organic tree's collision with the extrudable outline in the top gap, its outset and its raft heights.
+    "PIN_7AFF212_TREE_VOLUMES",
+    // Support/SupportCommon.cpp 400-401, 2329-2365, SupportParameters.hpp 128-137, Support/SupportMaterial.cpp: the
+    // raft's own first layer height and flows, and the changes of the normal supports.
+    "PIN_7AFF212_SUPPORT",
+    // FilamentGroup.cpp 80-121, 235-357, 387-471, 1098-1118, 1588-1599: the enumeration of the filament groups walks
+    // the nozzles every filament may be placed on, a nozzle's hash has its extruder, its support preference, whether
+    // it is the main one and its print times, and too many distinct groups go to the k-medoids search.
+    "PIN_7AFF212_FILAMENT_GROUP",
+    // GCode/ToolOrdering.cpp 1692-1713, 1896, 1908-1914, 2006-2018, 2092-2129, 2226-2257, 2539-2545, 2570-2602,
+    // 2722-2724: the nozzles the grouping is given (the sizes of the groups, the padding when nothing is loaded, the
+    // diameters an extruder carries), the manual nozzle map and its checks.
+    "PIN_7AFF212_TOOL_ORDERING",
+    // GCode/ToolOrderUtils.cpp 1724-1732: the nozzles of an extruder are walked in ascending order within a layer,
+    // with only the nozzle used last on the layer before moved to the front.
+    "PIN_7AFF212_TOOL_ORDER_UTILS",
+    // Fill/FillBase.cpp 464-470: two infill ends on the same contour point are joined directly instead of by a walk
+    // around the whole contour.
+    "PIN_7AFF212_FILL",
+    // PrintObjectSlice.cpp 2086-2110: a painted object is compensated for filament shrinkage when all the filaments
+    // it uses shrink alike, and skipped only when they differ.
+    "PIN_7AFF212_PRINT_OBJECT",
+    // Interlocking/InterlockingGenerator.cpp 147: the rounding allowance of the thin areas is 0.005 mm, scaled.
+    "PIN_7AFF212_INTERLOCKING",
+    // GCode/WipeTower.cpp, WipeTower.hpp: a wipe line over a floating band takes the flow of half the nozzle
+    // diameter, capped at 0.2 mm and at the gap down to the last dense surface (bridge_flow_height), and a tower
+    // without sparse layers knows which layers it prints (the dense floor, the contact layers, the floating area).
+    "PIN_7AFF212_WIPE_TOWER",
+    // Print.cpp 1310-1312 (no dynamic filament map with several nozzle diameters), 1542-1561 (the warning about
+    // a prime tower with different nozzle diameters is gone), 1797-1799 (the 3D Effect Plate takes low temperature
+    // filaments only), 3132-3134 (the filament temperature types without filament_info.json).
+    "PIN_7AFF212_PRINT",
+    // CustomGCode.cpp 86-99 and PrintApply.cpp 1382, 1727-1730: the ToolChange items of a plate's custom G-code do
+    // nothing in multi-diameter mode, and the Print's model keeps the custom G-codes as they take effect.
+    "PIN_7AFF212_PRINT_APPLY",
+    // SupportRecommendedParams.cpp and .hpp, whole files: the table of recommended support parameters is a list whose
+    // entries match a material by name, by type or by a property (soluble, support, any), an entry of the printer
+    // comes before a default one and takes the gaps it leaves out from it, parameter sets are inherited, and the
+    // material pair rules that were built in are entries of the table. PrintApply.cpp 1283-1286: an object in
+    // multi-diameter mode asks for all its materials at once.
+    "PIN_7AFF212_SUPPORT_RECOMMENDED_PARAMS",
+    // FilamentMixer.cpp 631-638: a mixed filament may name the same component twice.
+    "PIN_7AFF212_FILAMENT_MIXER",
+    // The front end of the pin (src/cli_model_load.cpp 131-209, src/cli_startup.cpp 393-417): a project another
+    // app saved is geometry for the Bambu Studio engine, and the refusal says which app saved it.
+    "PIN_7AFF212_CLI",
+];
+
+/// Whether the installed engine's source has the change of Bambu Studio's pin `7aff212` that the gate
+/// `PIN_7AFF212_<area>` stands for, and the gate is on. Asked once per call site.
+#[macro_export]
+macro_rules! pin_7aff212 {
+    ($area:literal) => {{
+        static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *G.get_or_init(|| $crate::engine::engine().pin_7aff212(concat!("PIN_7AFF212_", $area)))
+    }};
+}
+
+/// The answer of an engine that follows pin `7aff212` to [`engine::Engine::pin_7aff212`]: the gate, which must be
+/// one of [`PIN_7AFF212_GATES`].
+pub fn pin_7aff212_gate(gate: &'static str) -> bool {
+    debug_assert!(PIN_7AFF212_GATES.contains(&gate), "{gate} is not in PIN_7AFF212_GATES");
+    faithful_gate(gate)
+}
+
 /// R697 — read a float from the environment snapshot, for DIAGNOSTIC sweep knobs
 /// only (never for shipping behaviour). Returns None when unset or unparseable.
 pub fn env_f64(name: &str) -> Option<f64> {
@@ -146,6 +260,7 @@ pub mod clipper2;
 pub mod clipper2_utils;
 pub mod clipper2_z;
 pub mod clipper2_z_utils;
+pub mod clipper_calls;
 pub mod clipper_utils;
 pub mod clipper_z;
 pub mod clipper_z_utils;
@@ -155,6 +270,7 @@ pub mod color_decompose_recipe;
 pub mod color_space_convert;
 pub mod common_defs;
 pub mod config;
+pub mod config_access;
 pub mod csg_mesh;
 pub mod curve_analyzer;
 pub mod custom_g_code;
@@ -164,6 +280,7 @@ pub mod debounce;
 /// Debug / parity-diagnostic tooling — no C++ libslic3r counterpart (see debug/mod.rs).
 pub mod debug;
 pub mod desensitize;
+pub mod desktop_presets;
 pub mod edge_grid;
 pub mod elephant_foot_compensation;
 pub mod emboss;
@@ -448,7 +565,6 @@ pub use fuzzy_skin::{
     apply_fuzzy_skin_extrusion, apply_fuzzy_skin_extrusion_adapter, apply_fuzzy_skin_polygon,
     apply_fuzzy_skin_polygon_adapter, fuzzy_extrusion_line, fuzzy_extrusion_line_params,
     fuzzy_polygon, fuzzy_polygon_params, fuzzy_polyline, should_fuzzify, FuzzySkinConfig,
-    PerimeterRegion,
 };
 
 // Re-export Arachne variable-width perimeter generation (faithful WallToolPaths port).
@@ -672,6 +788,14 @@ pub enum Error {
     /// reports it as the `slicing_error` event of phase `process`).
     #[error("{0}")]
     ProcessRuntime(#[source] crate::exception::RuntimeError),
+
+    /// Another exception thrown out of Print::process, with its type (src/cli_plate_print.cpp 1587-1612).
+    #[error("{0}")]
+    Process(#[source] crate::app_slice::ExportSlicingError),
+
+    /// An exception thrown out of the G-code export.
+    #[error("{0}")]
+    Export(#[source] crate::app_slice::ExportSlicingError),
 
     #[error("Cancelled")]
     Cancelled,

@@ -23,6 +23,8 @@ import sys
 import tempfile
 import zipfile
 
+from pin_vectors import pin_value
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEE = os.path.join(ROOT, "tests/rust-engine/data/single_diameter_map_tee.stl")
 MODIFIER = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items/cube_modifier.3mf")
@@ -33,13 +35,17 @@ BASE = {
 }
 CASES = {
     "tee": (TEE, "tee.stl", {"infill_combination": "1"},
-            ("c3579dce2d4c7586084fc51aa649afd0dae066a472489ca0f5f59b651319481a", 6240)),
+            pin_value(("b6368d4016d99f70f633677bb904c411e3c7617fb5cbb95537998d43df5e27df", 6244),
+                      ("dfcec9650be63159cca3fec84673fd3bbecd8204ee5ceee7130b146212e282d4", 6240))),
     "tee-layer-height-0.12": (TEE, "tee.stl", {"infill_combination": "1", "layer_height": "0.12"},
-                              ("42e37415063fde07044ea0ff864ebf65a41fd6934c90381fe0cd8872802da683", 8877)),
+                              pin_value(("3cdafafeaf21f69c041c57c11f7f94479b60ff7d25b7d1a8bd46e01f11cf510e", 8881),
+                                        ("6186049de8dde2522fd1f5a5eebc8b3d92b0c845de0e3d6d11c84dcd99ec24fb", 8877))),
     "tee-gyroid": (TEE, "tee.stl", {"infill_combination": "1", "sparse_infill_pattern": "gyroid"},
-                   ("3be9a319e3618c3b7f6b13bcc1d8f940ae88c8264d5e64a00508ac2c4cc4dc9b", 6344)),
+                   pin_value(("26420d3c9990a7526a7a241bdbe1f2a0d2014ad74a4c6031fdf1f6bf41e384fa", 6348),
+                             ("4bbbff72acaceb4ed5e6424262737e71d8e0d8d2af00b78ea1dc6c67c3cd264b", 6344))),
     "modifier-two-regions": (MODIFIER, "model.3mf", {"infill_combination": "1"},
-                             ("24f87288831022cdd9b5cf09a9a78f3d2f519db9be411563f44aa73f428cf9c7", 18045)),
+                             pin_value(("afcbe38a067dfa42fc36b25c0301939fc7dfff967d428a0443dd93067d4de006", 18052),
+                                       ("6a7078563b4778cb3978f628e89ccdb624359947e715706c7f050bce9dad84e3", 18045))),
 }
 
 
@@ -56,7 +62,10 @@ def main():
             with open(os.path.join(tmp, "settings.json"), "w") as fh:
                 json.dump(job, fh)
             shutil.copyfile(model, os.path.join(tmp, model_name))
-            run = subprocess.run([binary, "--config", "settings.json", "-o", "out.gcode", model_name], cwd=tmp,
+            # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+            # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+            run = subprocess.run([binary, "--project-settings-as-saved", "--config", "settings.json", "-o", "out.gcode", model_name],
+                                 cwd=tmp,
                                  capture_output=True, text=True)
             out = os.path.join(tmp, "out.gcode")
             if run.returncode != 0 or not os.path.exists(out):

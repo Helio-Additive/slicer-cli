@@ -12,16 +12,13 @@
 //! `TimeProcessor::post_process`. The header of gen.cpp describes the lines. The producer tags are
 //! compared by the unit tests of the module (they are private).
 
+mod pin_vectors;
+
 use libslic3r::config::ConfigOptionFloats;
 use libslic3r::gcode::g_code_processor::*;
-use std::io::Read;
 
 fn read_vectors() -> String {
-    let path = format!("{}/tests/data/g_code_processor/g_code_processor.txt.gz", env!("CARGO_MANIFEST_DIR"));
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
-    text
+    pin_vectors::read_pin_vectors("g_code_processor/g_code_processor.txt.gz")
 }
 
 fn unhex(t: &str) -> String {
@@ -451,7 +448,7 @@ fn progress_markers_match_native() {
         processor.process_buffer(&input);
         processor.finalize(false);
         let mut offsets = Vec::new();
-        let text = processor.time_processor().post_process_first_pass(&input, Some(&mut offsets));
+        let text = processor.time_processor().post_process_first_pass(&input, Some(&mut offsets), &[]);
         assert_eq!(text, expected_text, "stealth={stealth}, input={input:?}");
         let ids: Vec<_> = processor.result().moves.iter().map(|m| {
             let added: u32 = offsets.iter().filter(|(line, _)| *line <= m.gcode_id).map(|(_, n)| *n).sum();
@@ -586,7 +583,8 @@ fn hardware_pause_times_match_native() {
 
         let mut actual = Vec::new();
         for m in &processor.time_processor().machines {
-            actual.extend([f32h(m.time), m.g1_times_cache.len().to_string()]);
+            // `double time` since pin 7aff212 (GCodeProcessor.hpp 682); the vectors hold the float of the pin before.
+            actual.extend([f32h(m.time as f32), m.g1_times_cache.len().to_string()]);
             for g in &m.g1_times_cache {
                 actual.extend([g.id.to_string(), f32h(g.elapsed_time)]);
             }
@@ -608,7 +606,7 @@ fn hardware_pause_times_match_native() {
 /// two runs when the preview slider has more ticks than the logical layer list.
 #[test]
 fn finalized_preview_layer_times_match_native() {
-    let vectors = include_str!("data/g_code_processor/preview_layer_times.txt");
+    let vectors = pin_vectors::read_pin_vectors("g_code_processor/preview_layer_times.txt");
     let (settings, rows) = vectors.split_once("begin\n").unwrap();
     let profile: Vec<_> = settings.lines().map(|line| {
         let (key, value) = line.split_once(' ').unwrap();

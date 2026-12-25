@@ -18,10 +18,13 @@ import subprocess
 import sys
 import tempfile
 
+from pin_vectors import pin_value
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.path.join(ROOT, "crates/libslic3r/tests/data/threemf_build_items")
 CASES = {
-    "two_objects_two_filaments.3mf": ("1e304bd8622cb0a88a39e228890dfee92aa435a7d82d8f183134d8b42ad88cf1", 61164),
+    "two_objects_two_filaments.3mf": pin_value(("6ebeaf05ad65ca06593b13b863a0858509fd25cb9ce8dccec82a62e0b01d2b7d", 61172),
+                                               ("6477752b5681326e51beddefc1f1ac0c6551ec2ca600bddb83e83401556e89f1", 61164)),
 }
 
 
@@ -32,7 +35,10 @@ def main():
     for name, (sha, lines) in CASES.items():
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copyfile(os.path.join(DATA, name), os.path.join(tmp, name))
-            run = subprocess.run([binary, "-o", "out.gcode", name], cwd=tmp, capture_output=True, text=True, env=env)
+            # --project-settings-as-saved: the project's own settings are what this test is about; the plain call loads a
+            # project over the presets the program ships and keeps only what the maker changed (docs/cli-reference.md).
+            run = subprocess.run([binary, "--project-settings-as-saved", "-o", "out.gcode", name], cwd=tmp, capture_output=True,
+                                 text=True, env=env)
             out = os.path.join(tmp, "out.gcode")
             if run.returncode != 0 or not os.path.exists(out):
                 print(f"FAIL {name}: exit {run.returncode}: {(run.stdout + run.stderr)[-300:]}")

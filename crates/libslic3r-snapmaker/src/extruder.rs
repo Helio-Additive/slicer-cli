@@ -296,7 +296,11 @@ impl Extruder {
 
     /// Extruder.cpp:196-199
     pub fn retract_length_toolchange(&self) -> f64 {
-        self.m_config.float_at("retract_length_toolchange", self.m_id as usize)
+        if crate::pin_e8f1aa0!("GCODE") {
+            self.m_config.flow_float("retract_length_toolchange", ConfigFlowDomain::Filament, self.m_id)
+        } else {
+            self.m_config.float_at("retract_length_toolchange", self.m_id as usize)
+        }
     }
 
     /// Extruder.cpp:201-204
@@ -310,20 +314,4 @@ impl Extruder {
     }
 }
 
-/// `std::max(a, b)`: `a` unless `a < b`, so `a` when the two are equal or not comparable.
-pub fn cpp_max<T: PartialOrd>(a: T, b: T) -> T {
-    if a < b {
-        b
-    } else {
-        a
-    }
-}
-
-/// `std::min(a, b)`: `a` unless `b < a`.
-pub fn cpp_min<T: PartialOrd>(a: T, b: T) -> T {
-    if b < a {
-        b
-    } else {
-        a
-    }
-}
+pub use ::libslic3r::libslic3r::{cpp_max, cpp_min};

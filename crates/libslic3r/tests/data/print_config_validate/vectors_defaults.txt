@@ -61,6 +61,7 @@ D counter_coef_3	16385	0	0	-0.11
 D counter_limit_max	16385	0	0	0.05
 D counter_limit_min	16385	0	0	-0.04
 D counterbore_hole_bridging	9	0	0	none
+D cross_part_color_penetration	8	0	0	1
 D curr_bed_type	9	0	0	Cool Plate
 D default_acceleration	16385	1	0	500
 D default_ams_type	2	0	0	-1
@@ -75,6 +76,8 @@ D detect_thin_wall	8	0	0	0
 D diameter_limit	16385	0	0	50
 D draft_shield	9	0	0	disabled
 D during_print_exhaust_fan_speed	16386	0	0	60
+D effect_plate_temp	16386	0	0	45
+D effect_plate_temp_initial_layer	16386	0	0	45
 D elefant_foot_compensation	1	0	0	0
 D embedding_wall_into_infill	8	0	0	0
 D enable_arc_fitting	8	0	0	0
@@ -446,6 +449,7 @@ D retraction_speed	16385	1	0	30
 D role_base_wipe_speed	8	0	0	1
 D scan_first_layer	8	0	0	0
 D scarf_angle_threshold	2	0	0	155
+D seam_embedded_headroom	1	0	0	0
 D seam_gap	4	0	0	15%
 D seam_placement_away_from_overhangs	8	0	0	0
 D seam_position	9	0	0	aligned

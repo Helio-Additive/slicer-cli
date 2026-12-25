@@ -470,6 +470,11 @@ impl WipingExtrusions {
         None
     }
 
+    /// The overrides that `get_extruder_overrides` filled in.
+    pub fn entity_overrides(&self, entity_id: u64, object_id: u64) -> Option<&Vec<i32>> {
+        self.entity_overrides.get(&(entity_id, object_id))
+    }
+
     /// Get support extruder override for an object
     pub fn get_support_extruder_override(&self, object_id: u64) -> Option<i32> {
         self.support_overrides.get(&object_id).copied()
@@ -546,6 +551,8 @@ pub struct WipingObject {
     pub support_filament: i32,
     pub support_interface_filament: i32,
     pub support_interface_not_for_body: bool,
+    /// `object->support_filament_ranks` (pin 7aff212); empty before that pin: nothing is avoided.
+    pub support_filament_ranks: SupportFilamentRanks,
     /// `None` when the object has no layer at this print_z.
     pub regions: Option<Vec<WipingRegion>>,
     pub support_layer: Option<WipingSupportLayer>,
@@ -766,6 +773,8 @@ impl WipingExtrusions {
                                 && !support_intf_overriddable
                                 && (new_extruder as i32 == object.support_interface_filament - 1
                                     || old_extruder as i32 == object.support_interface_filament - 1))
+                            // ToolOrdering.cpp:4120 (pin 7aff212)
+                            && !object.support_filament_ranks.should_avoid(new_extruder, false)
                         {
                             self.set_support_extruder_override(object.id, new_extruder as i32);
                             for (role, volume) in entities {
@@ -780,7 +789,11 @@ impl WipingExtrusions {
                             }
                         }
 
-                        if support_intf_overriddable && !self.is_support_interface_overridden(object.id) {
+                        // ToolOrdering.cpp:4131-4132 (pin 7aff212)
+                        if support_intf_overriddable
+                            && !self.is_support_interface_overridden(object.id)
+                            && !object.support_filament_ranks.should_avoid(new_extruder, true)
+                        {
                             self.set_support_interface_extruder_override(object.id, new_extruder as i32);
                             for (role, volume) in entities {
                                 if *role == crate::extrusion_entity::ExtrusionRole::SupportMaterialInterface {
@@ -1351,6 +1364,8 @@ pub struct ToolOrdering {
     pub directly_used_filaments: Vec<u32>,
     /// ToolOrdering.hpp:460 (print_z, 1-based slot)
     pub bed_contact_filaments: Vec<(f64, u32)>,
+    /// ToolOrdering.hpp:490 (pin 7aff212) `std::vector<SupportFallbackRequest> m_support_fallback_requests`
+    pub support_fallback_requests: Vec<SupportFallbackRequest>,
     /// ToolOrdering.hpp:465
     pub object_all_layer_indices: BTreeMap<usize, Vec<usize>>,
     /// ToolOrdering.hpp:470
@@ -1401,6 +1416,7 @@ impl ToolOrdering {
             used_mixed_filaments: Vec::new(),
             directly_used_filaments: Vec::new(),
             bed_contact_filaments: Vec::new(),
+            support_fallback_requests: Vec::new(),
             object_all_layer_indices: BTreeMap::new(),
             mixed_swallowed_layers: BTreeMap::new(),
             gradient_volume_swallowed_layers: BTreeMap::new(),
@@ -2226,6 +2242,8 @@ impl ToolOrdering {
             self.stats_multi_ext_best.clear();
             self.stats_multi_ext_curr.clear();
             self.bed_contact_filaments.clear();
+            // ToolOrdering.hpp:328 (pin 7aff212)
+            self.support_fallback_requests.clear();
             return;
         }
         self.layer_tools.clear();
@@ -2633,6 +2651,33 @@ pub fn check_filament_printable_after_group(
     Ok(true)
 }
 
+/// The id of an island's walls, or of a fill, in the wiping extrusions: its region and its place there.
+pub fn wiping_entity_id(region_id: usize, index: usize, walls: bool) -> u64 {
+    ((walls as u64) << 63) | ((region_id as u64) << 32) | index as u64
+}
+
+/// The filaments a region's configuration names, as 1 based numbers.
+pub trait RegionFilaments {
+    /// `wall_filament`, `sparse_infill_filament` or `solid_infill_filament`
+    fn filament_of(&self, key: &str) -> u32;
+}
+
+impl RegionFilaments for crate::region_config::PrintRegionConfig {
+    fn filament_of(&self, key: &str) -> u32 {
+        match key {
+            "wall_filament" => self.wall_filament as u32,
+            "sparse_infill_filament" => self.sparse_infill_filament as u32,
+            _ => self.solid_infill_filament as u32,
+        }
+    }
+}
+
+impl RegionFilaments for crate::print_config::config_def::DynamicPrintConfig {
+    fn filament_of(&self, key: &str) -> u32 {
+        crate::config_access::ConfigAccess::int(self, key) as u32
+    }
+}
+
 impl LayerTools {
     /// ToolOrdering.cpp:159-165: a zero based extruder this eec should be printed with, according to
     /// PrintRegion config or extruder_override if overriden.
@@ -2641,7 +2686,13 @@ impl LayerTools {
         extrusions: &crate::extrusion_entity::ExtrusionEntityCollection,
         region: &crate::print_region::PrintRegion,
     ) -> u32 {
-        let mut result = self.filament_slot(extrusions, region);
+        self.extruder_by_config(extrusions, region.config())
+    }
+
+    /// [`LayerTools::extruder`] by the region's configuration.
+    pub fn extruder_by_config(&self, extrusions: &crate::extrusion_entity::ExtrusionEntityCollection, config: &impl RegionFilaments) -> u32 {
+        // use separate filament for different features only if the potion was open
+        let mut result = if self.extruder_override == 0 { Self::filament_slot_by_role(extrusions, config) } else { self.extruder_override };
         result = if result == 0 { 0 } else { result - 1 };
         self.resolve_mixed(result)
     }
@@ -2663,18 +2714,18 @@ impl LayerTools {
     /// ToolOrdering.cpp:176-217
     pub fn filament_slot_by_role(
         extrusions: &crate::extrusion_entity::ExtrusionEntityCollection,
-        config: &crate::region_config::PrintRegionConfig,
+        config: &impl RegionFilaments,
     ) -> u32 {
         use crate::extrusion_entity::{is_infill, is_perimeter, is_solid_infill, ExtrusionRole};
         // 1 based extruder ID.
         let mut extruder: u32 = 0;
         let extrusions_role = extrusions.role();
         if is_perimeter(extrusions_role) {
-            extruder = config.wall_filament as u32;
+            extruder = config.filament_of("wall_filament");
         } else if is_solid_infill(extrusions_role) {
-            extruder = config.solid_infill_filament as u32;
+            extruder = config.filament_of("solid_infill_filament");
         } else if is_infill(extrusions_role) {
-            extruder = config.sparse_infill_filament as u32;
+            extruder = config.filament_of("sparse_infill_filament");
         } else if extrusions_role == ExtrusionRole::Mixed {
             //this set of extrusions contain multi roles, follow a Priority to decide which to use
             let mut curr_priority = 0;
@@ -2683,35 +2734,35 @@ impl LayerTools {
                 if role == ExtrusionRole::TopSolidInfill {
                     if curr_priority < 100 {
                         // top surface 1st priority
-                        extruder = config.solid_infill_filament as u32;
+                        extruder = config.filament_of("solid_infill_filament");
                         curr_priority = 100;
                     }
                 } else if is_perimeter(role) {
                     if curr_priority < 90 {
                         // perimeter 2st priority
-                        extruder = config.wall_filament as u32;
+                        extruder = config.filament_of("wall_filament");
                         curr_priority = 90;
                     }
                 } else if is_solid_infill(role) {
                     if curr_priority < 70 {
                         // solid infill 4st priority
-                        extruder = config.solid_infill_filament as u32;
+                        extruder = config.filament_of("solid_infill_filament");
                         curr_priority = 70;
                     }
                 } else if is_infill(role) {
                     if curr_priority < 60 {
                         // infill 5st priority
-                        extruder = config.sparse_infill_filament as u32;
+                        extruder = config.filament_of("sparse_infill_filament");
                         curr_priority = 60;
                     }
                 }
             }
             if curr_priority == 0 {
                 // default
-                extruder = config.wall_filament as u32;
+                extruder = config.filament_of("wall_filament");
             }
         } else {
-            extruder = config.wall_filament as u32;
+            extruder = config.filament_of("wall_filament");
         }
         extruder
     }
@@ -3803,9 +3854,35 @@ pub mod group_reorder {
             crate::utils::format_diameter_to_str_default(nozzle_diameter[0])
         };
 
+        let pin_tool_ordering = crate::pin_7aff212!("TOOL_ORDERING");
         for &f in used_filaments {
             let fu = f as usize;
-            if in_ams_group(f) {
+            // nvtStandard == 0, nvtCount == 6 (PrintConfig.hpp:383-389)
+            let mut req_vol = if fu < fvmap.len() { fvmap[fu] } else { 0 };
+            if req_vol < 0 || req_vol >= 6 {
+                req_vol = 0;
+            }
+
+            // ToolOrdering.cpp:1695-1713 (pin 7aff212)
+            // Stay on the AMS nozzle only when it can print this filament's flow. A TPU285 filament
+            // whose nozzle map still points at the AMS slot must not be forced onto a Standard AMS
+            // hotend; fall through and take a compatible fixed nozzle.
+            let ams_flow_ok = ams_nozzle_idx >= 0
+                && ams_nozzle_idx < nozzle_list.len() as i32
+                && compatible(nozzle_list[ams_nozzle_idx as usize].volume_type as i32, req_vol);
+            if pin_tool_ordering {
+                if in_ams_group(f) && ams_flow_ok {
+                    if fu < selected_diameters.len()
+                        && !selected_diameters[fu].is_empty()
+                        && nozzle_list[ams_nozzle_idx as usize].diameter != selected_diameters[fu]
+                    {
+                        return Vec::new();
+                    }
+                    fnmap[fu] = ams_nozzle_idx;
+                    ams_group_count += 1;
+                    continue;
+                }
+            } else if in_ams_group(f) {
                 if fu < selected_diameters.len()
                     && !selected_diameters[fu].is_empty()
                     && (ams_nozzle_idx < 0
@@ -3819,11 +3896,6 @@ pub mod group_reorder {
                 continue;
             }
 
-            // nvtStandard == 0, nvtCount == 6 (PrintConfig.hpp:383-389)
-            let mut req_vol = if fu < fvmap.len() { fvmap[fu] } else { 0 };
-            if req_vol < 0 || req_vol >= 6 {
-                req_vol = 0;
-            }
             let mut chosen = -1;
             for n in nozzle_list.iter() {
                 if !n.installed || n.group_id == ams_nozzle_idx || used_fixed.contains(&n.group_id) {
@@ -4024,8 +4096,13 @@ pub mod group_reorder {
 
         context.machine_info.machine_filament_info = machine_filament_info;
         context.machine_info.nozzle_loaded_filaments = print.get_nozzle_loaded_filament_info().to_vec();
-        // = std::move(group_size): the moved-from vector is left empty (libc++), and it is read below.
-        context.machine_info.max_group_size = std::mem::take(&mut group_size);
+        if crate::pin_7aff212!("TOOL_ORDERING") {
+            // ToolOrdering.cpp:1896 (pin 7aff212) `= group_size`: a copy, the capacities below read the sizes.
+            context.machine_info.max_group_size = group_size.clone();
+        } else {
+            // = std::move(group_size): the moved-from vector is left empty (libc++), and it is read below.
+            context.machine_info.max_group_size = std::mem::take(&mut group_size);
+        }
         context.machine_info.master_extruder_id = cfg_int(print_config, "master_extruder_id") - 1;
         context.machine_info.prefer_non_model_filament = prefer_non_model_filament.clone();
 
@@ -4040,8 +4117,10 @@ pub mod group_reorder {
         // On single-extruder multi-nozzle machines with multi-diameter mode enabled, filament_volume_map is
         // the flow the user picked (as in fmmManual) and acts as a hard constraint. Otherwise auto modes
         // stay on Hybrid.
+        // ToolOrdering.cpp:1908-1914 (pin 7aff212): with the multi-diameter mode on, on every machine.
         let user_selected_nozzle_flow = mode == FilamentMapMode::FmmManual
-            || (single_ext_multi_nozzle && config_def::multi_nozzle_diameter_mode_enabled(print.full_print_config()));
+            || ((crate::pin_7aff212!("TOOL_ORDERING") || single_ext_multi_nozzle)
+                && config_def::multi_nozzle_diameter_mode_enabled(print.full_print_config()));
         if user_selected_nozzle_flow {
             context.group_info.filament_volume_map = cfg_ints(print_config, "filament_volume_map");
             // Hybrid (2) is the right padding: it means "no request".
@@ -4114,8 +4193,17 @@ pub mod group_reorder {
 
             // N1X 非 match 自动模式需要在 ctx 阶段补足基础容量；fmmNozzleManual under multi-diameter mode
             // joins the auto modes here.
+            // ToolOrdering.cpp:2006-2018 (pin 7aff212): 非便捷自动模式在这里补槽。便捷模式有已装料时不补，等匹配溢出后再补。
+            // 便捷模式没有可用已装料时会退回冲刷分配，分配本身不补槽，所以这里先补。
+            let pin_tool_ordering = crate::pin_7aff212!("TOOL_ORDERING");
+            let match_without_loaded_nozzle = pin_tool_ordering
+                && mode == FilamentMapMode::FmmAutoForMatch
+                && !used_filaments.is_empty()
+                && !crate::filament_group::has_installed_loaded_nozzle(&context);
+            let nozzle_list = &mut context.nozzle_info.nozzle_list;
             let needs_virtual_nozzle_padding = single_ext_multi_nozzle
                 && ((config_def::is_auto_filament_map_mode(mode) && mode != FilamentMapMode::FmmAutoForMatch)
+                    || match_without_loaded_nozzle
                     || (mode == FilamentMapMode::FmmNozzleManual && config_def::multi_nozzle_diameter_mode_enabled(print.full_print_config())));
             if needs_virtual_nozzle_padding {
                 let virtual_diameter: String =
@@ -4194,8 +4282,53 @@ pub mod group_reorder {
                     }
                 }
 
+                // ToolOrdering.cpp:2092-2129 (pin 7aff212)
+                // 总容量或某种流量类型仍有短缺时，按未满足的流量需求补虚拟喷嘴；没有明确流量需求时才补 Standard。
+                while pin_tool_ordering {
+                    // 统计每种流量类型的耗材需求，Hybrid 表示未指定流量，不计入。
+                    let mut volume_demand: BTreeMap<i32, i32> = BTreeMap::new();
+                    for &fil in &used_filaments {
+                        if fil as usize >= filament_nums {
+                            continue;
+                        }
+                        let volume = context.group_info.filament_volume_map[fil as usize];
+                        // nvtHybrid == 2
+                        if volume != 2 {
+                            *volume_demand.entry(volume).or_insert(0) += 1;
+                        }
+                    }
+
+                    // 统计每种流量类型当前可用的喷嘴容量。
+                    let mut volume_supply: BTreeMap<i32, i32> = BTreeMap::new();
+                    for nozzle in nozzle_list.iter() {
+                        *volume_supply.entry(nozzle.volume_type as i32).or_insert(0) += nozzle_capacity(nozzle);
+                    }
+
+                    // 每补一支就重算供需，始终补当前短缺最大的流量类型；没有短缺时补 Standard。
+                    let mut pad_volume = crate::extruder::NozzleVolumeType::NvtStandard as i32;
+                    let mut max_shortfall = 0;
+                    for (&volume, &demand) in volume_demand.iter() {
+                        let shortfall = demand - *volume_supply.entry(volume).or_insert(0);
+                        if shortfall > max_shortfall {
+                            max_shortfall = shortfall;
+                            pad_volume = volume;
+                        }
+                    }
+
+                    // 总容量已够且没有任何流量短缺时，补位结束。
+                    if usable_slot_count(nozzle_list) >= used_filaments.len() as i32 && max_shortfall == 0 {
+                        break;
+                    }
+
+                    let mut virtual_nozzle = crate::multi_nozzle_utils::NozzleInfo::default();
+                    virtual_nozzle.diameter = virtual_diameter.clone();
+                    virtual_nozzle.volume_type = crate::extruder::NozzleVolumeType::from_i32(pad_volume);
+                    virtual_nozzle.extruder_id = 0;
+                    append_virtual_nozzle(nozzle_list, virtual_nozzle);
+                }
+
                 // 简化兜底：非 match 自动模式沿用 Standard 虚拟喷嘴补齐。
-                while usable_slot_count(nozzle_list) < used_filaments.len() as i32 {
+                while !pin_tool_ordering && usable_slot_count(nozzle_list) < used_filaments.len() as i32 {
                     let mut virtual_nozzle = crate::multi_nozzle_utils::NozzleInfo::default();
                     virtual_nozzle.diameter = virtual_diameter.clone();
                     virtual_nozzle.volume_type = crate::extruder::NozzleVolumeType::NvtStandard;
@@ -4215,7 +4348,7 @@ pub mod group_reorder {
                 } else if single_ext_multi_nozzle {
                     caps[i] = if ams_logical_group_id >= 0 && nz.group_id == ams_logical_group_id { std::cmp::max(1, ams_nozzle_capacity) } else { 1 };
                 } else {
-                    // group_size was moved into machine_info above: empty here.
+                    // Before the pin 7aff212 group_size was moved into machine_info above and is empty here.
                     caps[i] = if nz.extruder_id >= 0 && nz.extruder_id < group_size.len() as i32 {
                         std::cmp::max(1, group_size[nz.extruder_id as usize])
                     } else {
@@ -4318,8 +4451,49 @@ pub mod group_reorder {
             }
         }
 
-        // Multi-diameter restriction: keep each filament on the diameter explicitly selected before slicing.
-        {
+        // ToolOrdering.cpp:2226-2257 (pin 7aff212)
+        // Multi-diameter restriction: keep each filament on an extruder that carries the diameter explicitly
+        // selected before slicing. This only tightens the solver's per-extruder unprintable set and leaves
+        // flush/time scoring untouched. The match mode first picks an extruder from this set alone, so an extruder
+        // whose nozzles all have other diameters has to be ruled out here; the nozzle on the extruder is then
+        // constrained against the nozzle list.
+        //
+        // Only while the multi-diameter mode is on: outside it filament_diameter_map holds whatever the project
+        // was last saved with, every nozzle of another diameter is already marked not installed above, and
+        // ruling filaments out against those stale values leaves the solver nothing to place them on.
+        if crate::pin_7aff212!("TOOL_ORDERING") {
+            if extruder_nums >= 2 && config_def::multi_nozzle_diameter_mode_enabled(print.full_print_config()) {
+                let mut extruder_diameters: Vec<BTreeSet<String>> = vec![BTreeSet::new(); extruder_nums];
+                for nozzle in &context.nozzle_info.nozzle_list {
+                    if nozzle.installed && nozzle.extruder_id >= 0 && nozzle.extruder_id < extruder_nums as i32 {
+                        extruder_diameters[nozzle.extruder_id as usize].insert(nozzle.diameter.clone());
+                    }
+                }
+
+                let selected = cfg_strings(print_config, "filament_diameter_map");
+                let unprintable_filaments = &mut context.model_info.unprintable_filaments;
+                for &fil_id in &used_filaments {
+                    if fil_id as usize >= selected.len() || selected[fil_id as usize].is_empty() {
+                        continue;
+                    }
+                    let allowed = format_diameter_to_str(crate::locales_utils::string_to_double_decimal_point(&selected[fil_id as usize]).0);
+                    // A diameter no extruder carries would rule the filament out everywhere and leave the solver
+                    // with nothing to place it on; the nozzle-level check reports that case with its own message.
+                    let any_extruder_carries = extruder_diameters.iter().any(|diameters| diameters.contains(&allowed));
+                    if !any_extruder_carries {
+                        continue;
+                    }
+                    let mut e = 0usize;
+                    while e < extruder_nums && e < unprintable_filaments.len() {
+                        if !extruder_diameters[e].contains(&allowed) {
+                            unprintable_filaments[e].insert(fil_id as i32);
+                        }
+                        e += 1;
+                    }
+                }
+            }
+        } else {
+            // Multi-diameter restriction: keep each filament on the diameter explicitly selected before slicing.
             let extruder_diameters = cfg_floats(print_config, "nozzle_diameter");
             let mut distinct_diameters: BTreeSet<String> = BTreeSet::new();
             for &d in &extruder_diameters {
@@ -4703,6 +4877,19 @@ pub fn plan_filament_mapping_and_order_by_combo_ranges(
         }
     }
 
+    // ToolOrdering.cpp:2539-2545 (pin 7aff212)
+    // A layer printing no filament at all forms no combo, so it joins no range and keeps the map this
+    // result was default-constructed with, which is empty. Give it the mapping the rest of the plate
+    // settled on: consumers read the first layer's map as the plate-wide default, and an empty one there
+    // leaves every filament unmapped for the whole print.
+    if crate::pin_7aff212!("TOOL_ORDERING") {
+        for res in results.iter_mut() {
+            if res.fil_nozzle_match.is_empty() {
+                res.fil_nozzle_match = fil_noz_map.clone();
+            }
+        }
+    }
+
     for res in results.iter_mut() {
         for fil_id in 0..res.fil_nozzle_match.len() {
             let noz_id = &mut res.fil_nozzle_match[fil_id];
@@ -4733,6 +4920,66 @@ pub fn validate_manual_diameter_or_throw(
     multi_nozzle_diameter_mode: bool,
 ) -> Result<(), crate::exception::RuntimeError> {
     if !multi_nozzle_diameter_mode {
+        return Ok(());
+    }
+
+    if crate::pin_7aff212!("TOOL_ORDERING") {
+        // ToolOrdering.cpp:2573-2604 (pin 7aff212)
+        // The diameters each extruder can print with. The per-slot list is the real hardware where it is
+        // authoritative, and it is the only source that follows a nozzle swap: nozzle_diameter stays on the
+        // printer preset's value, which on an extruder carrying another nozzle describes nothing. An extruder
+        // with several nozzles contributes all of them, and the exact nozzle is picked by the nozzle-level
+        // manual grouping path.
+        let nozzle_diameter = cfg_floats(print_config, "nozzle_diameter");
+        let extruder_nums = nozzle_diameter.len();
+        let mut extruder_diameters: Vec<BTreeSet<String>> = vec![BTreeSet::new(); extruder_nums];
+        let extruder_nozzle_count = cfg_ints(print_config, "extruder_nozzle_count");
+        let extruder_nozzle_diameter = cfg_floats(print_config, "extruder_nozzle_diameter");
+        if crate::print_config::config_def::has_authoritative_per_slot_nozzle_diameters(
+            cfg_bool(print_config, "handle_hotend_as_extruder"),
+            &extruder_nozzle_count,
+            &extruder_nozzle_diameter,
+        ) {
+            let mut flat = 0usize;
+            for e in 0..extruder_nozzle_count.len() {
+                let mut slot = 0;
+                while slot < extruder_nozzle_count[e] {
+                    if e < extruder_nums && flat < extruder_nozzle_diameter.len() {
+                        extruder_diameters[e].insert(crate::utils::format_diameter_to_str_default(extruder_nozzle_diameter[flat]));
+                    }
+                    slot += 1;
+                    flat += 1;
+                }
+            }
+        }
+        for e in 0..extruder_nums {
+            if extruder_diameters[e].is_empty() {
+                extruder_diameters[e].insert(crate::utils::format_diameter_to_str_default(nozzle_diameter[e]));
+            }
+        }
+
+        let selected = cfg_strings(print_config, "filament_diameter_map");
+        for &fid in used_filaments {
+            if fid as usize >= selected.len() || selected[fid as usize].is_empty() {
+                continue;
+            }
+            let allowed = crate::utils::format_diameter_to_str_default(
+                crate::locales_utils::string_to_double_decimal_point(&selected[fid as usize]).0,
+            );
+            if fid as usize >= extruder_map_0based.len() {
+                continue;
+            }
+            let e = extruder_map_0based[fid as usize];
+            if e < 0 || e >= extruder_nums as i32 {
+                continue;
+            }
+            if !extruder_diameters[e as usize].contains(&allowed) {
+                return Err(crate::exception::RuntimeError::new(crate::i18n::translate(
+                    "Filament assigned to a nozzle of incompatible diameter. Please regroup so each \
+                     filament stays on a nozzle whose diameter it supports.",
+                )));
+            }
+        }
         return Ok(());
     }
 
@@ -4942,6 +5189,15 @@ impl ToolOrdering {
                     let nozzle_id = user_nozzle_map[fil as usize];
                     if !context.nozzle_info.nozzle_list[nozzle_id as usize].installed {
                         return Err(runtime("Nozzle assignment error: per-filament nozzle map points to an empty or unavailable nozzle."));
+                    }
+                    // ToolOrdering.cpp:2722-2724 (pin 7aff212)
+                    if crate::pin_7aff212!("TOOL_ORDERING") {
+                        let diameter = &context.model_info.selected_nozzle_diameters[fil as usize];
+                        if multi_diameter_mode && !diameter.is_empty() && context.nozzle_info.nozzle_list[nozzle_id as usize].diameter != *diameter {
+                            return Err(runtime(
+                                "Nozzle assignment error: no nozzle matches the diameter and flow selected for one of the filaments. Please check the nozzle setup.",
+                            ));
+                        }
                     }
                     ret[fil as usize] = nozzle_id;
                 }
@@ -6083,12 +6339,14 @@ impl ToolOrdering {
                         &cfg_ints(print_config, "filament_map"),
                         &grouping_result.get_extruder_map(false, -1),
                         &layer_data.used_filaments,
-                    ),
+                    )
+                .map_err(crate::filament_group::FilamentGroupError::Runtime)?,
                     crate::filament_group_utils::update_used_filament_values(
                         &cfg_ints(print_config, "filament_volume_map"),
                         &grouping_result.get_volume_map(-1),
                         &layer_data.used_filaments,
-                    ),
+                    )
+                .map_err(crate::filament_group::FilamentGroupError::Runtime)?,
                     if keep_user_nozzle_map { cfg_ints(print_config, "filament_nozzle_map") } else { grouping_result.get_nozzle_map(-1) },
                 );
             } else {
@@ -6391,6 +6649,79 @@ pub struct ToolOrderingLayer {
     pub regions: Vec<ToolOrderingLayerRegion>,
 }
 
+/// ToolOrdering.hpp:28-42 (pin 7aff212) `struct SupportFilamentRanks`
+///
+/// Automatic support base penalty per 0-based filament of one object, lower is better: 1 TPU while the object
+/// prints a rigid filament, 2 a foreign filament unsuitable_as_support_base(). The object's best always ranks 0.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SupportFilamentRanks {
+    pub own_filaments: Vec<u32>,
+    pub base_penalty: Vec<i32>,
+}
+
+impl SupportFilamentRanks {
+    /// The interface only avoids TPU; a penalty 2 filament is never TPU.
+    pub fn penalty(&self, filament_id: u32, interface_role: bool) -> i32 {
+        let base = if (filament_id as usize) < self.base_penalty.len() { self.base_penalty[filament_id as usize] } else { 0 };
+        if interface_role {
+            (base == 1) as i32
+        } else {
+            base
+        }
+    }
+
+    pub fn should_avoid(&self, filament_id: u32, interface_role: bool) -> bool {
+        self.penalty(filament_id, interface_role) > 0
+    }
+}
+
+/// ToolOrdering.cpp:60-79 (pin 7aff212) `SupportFilamentRanks make_support_filament_ranks(const Print &print,
+/// const PrintObject &object)`: `types` is `print.config().filament_type.values` and `own_filaments` is
+/// `object.object_extruders()`.
+pub fn make_support_filament_ranks(types: &[String], own_filaments: Vec<u32>) -> SupportFilamentRanks {
+    use crate::support_recommended_params::{is_tpu_filament_type, unsuitable_as_support_base};
+    let mut ranks = SupportFilamentRanks { own_filaments, base_penalty: Vec::new() };
+    // A pure TPU object keeps printing its support with TPU.
+    let avoid_tpu = ranks
+        .own_filaments
+        .iter()
+        .any(|&filament_id| (filament_id as usize) < types.len() && !is_tpu_filament_type(&types[filament_id as usize]));
+    ranks.base_penalty = vec![0; types.len()];
+    for filament_id in 0..types.len() {
+        // Scope: only a filament the object does not print is penalized here; a multi-material object keeps
+        // picking among its own filaments (and SupportMergePlan only drops TPU) as before.
+        let own = ranks.own_filaments.iter().any(|&f| f as usize == filament_id);
+        let unsuitable = !own
+            && ranks
+                .own_filaments
+                .iter()
+                .any(|&model| (model as usize) < types.len() && unsuitable_as_support_base(&types[filament_id], &types[model as usize]));
+        ranks.base_penalty[filament_id] = if unsuitable { 2 } else { (avoid_tpu && is_tpu_filament_type(&types[filament_id])) as i32 };
+    }
+    ranks
+}
+
+/// ToolOrdering.cpp:82-86 (pin 7aff212) `static bool filament_can_print_height(const PrintConfig &config,
+/// unsigned int filament_id, coordf_t height)`: the nozzle of a 0-based filament can extrude a support layer or
+/// slab of this height. `nozzle` is `nozzle_diameter_for_filament(config, filament_id + 1)`.
+pub fn filament_can_print_height(nozzle: f64, height: f64) -> bool {
+    nozzle <= EPSILON || crate::adaptive_layer_merge::adaptive_layer_height_range(nozzle).contains(height)
+}
+
+/// ToolOrdering.hpp:481-489 (pin 7aff212) `struct SupportFallbackRequest`
+///
+/// Automatic support layers that may need a filament of their object, resolved once all objects are collected.
+#[derive(Debug, Clone)]
+pub struct SupportFallbackRequest {
+    pub layer_idx: usize,
+    /// `const PrintObject *object`: what the request reads of it, its `support_filament_ranks`.
+    pub ranks: SupportFilamentRanks,
+    pub height: f64,
+    pub is_interface: bool,
+    /// 1-based fixed interface filament the base stays off, 0 if the interface is automatic.
+    pub fixed_interface: u32,
+}
+
 /// What ToolOrdering reads of one `SupportLayer` of an object.
 #[derive(Debug, Clone)]
 pub struct ToolOrderingSupportLayer {
@@ -6402,6 +6733,12 @@ pub struct ToolOrderingSupportLayer {
     pub planned_filament_id: i32,
     /// `support_layer->planned_interface_filament_id`
     pub planned_interface_filament_id: i32,
+    /// `support_layer->height`
+    pub height: f64,
+    /// `support_layer->base_slab_height`
+    pub base_slab_height: f64,
+    /// `support_layer->interface_slab_height`
+    pub interface_slab_height: f64,
 }
 
 /// What ToolOrdering reads of a `PrintObject` (its print is the `ToolOrderingPrint` the functions
@@ -6436,6 +6773,8 @@ pub struct ToolOrderingObject {
     pub line_width: f64,
     /// `object.has_brim()`
     pub has_brim: bool,
+    /// `object.object_extruders()`
+    pub object_extruders: Vec<u32>,
 }
 
 /// What collect_extruders writes into the PrintObject (`const_cast`, ToolOrdering.cpp:1108-1110).
@@ -6447,6 +6786,8 @@ pub struct ToolOrderingObjectOutputs {
     pub object_brim_filament: i32,
     /// `object_brim_print_z`
     pub object_brim_print_z: f64,
+    /// `support_filament_ranks` (ToolOrdering.cpp:1140, pin 7aff212)
+    pub support_filament_ranks: SupportFilamentRanks,
 }
 
 /// What the constructors and collect_extruders read of `Print` beyond `ToolOrderingPrint`.
@@ -7058,13 +7399,26 @@ impl ToolOrdering {
             adhesion_layer.extruders.extend_from_slice(&adhesion_extruders);
             sort_remove_duplicates_u32(&mut adhesion_layer.extruders);
         }
+        // Collect the support extruders.
+        // ToolOrdering.cpp:1140-1149 (pin 7aff212). Before that pin there are no ranks: every penalty is 0.
+        let ranks: SupportFilamentRanks = if crate::pin_7aff212!("TOOL_ORDERING") {
+            make_support_filament_ranks(&cfg_strings(print_config, "filament_type"), object.object_extruders.clone())
+        } else {
+            SupportFilamentRanks::default()
+        };
+        // 盘上有本对象该避开的耗材时，自动支撑才可能落到它上面，才需要登记补料。
+        let plate_filaments: Vec<u32> = print.extruders();
+        let plate_has_worse =
+            |interface_role: bool| plate_filaments.iter().any(|&filament_id| ranks.should_avoid(filament_id, interface_role));
+        let base_may_go_worse = object.support_filament == 0 && plate_has_worse(false);
+        let interface_may_go_worse = object.support_interface_filament == 0 && plate_has_worse(true);
         let outputs = ToolOrderingObjectOutputs {
             object_first_layer_wall_extruders: first_layer_extruders,
             object_brim_filament: brim_filament,
             object_brim_print_z: brim_print_z,
+            support_filament_ranks: ranks.clone(),
         };
 
-        // Collect the support extruders.
         let flush_volumes_matrix = cfg_floats(print_config, "flush_volumes_matrix");
         let nozzle_count = cfg_floats(print_config, "nozzle_diameter").len();
         for support_layer in &object.support_layers {
@@ -7136,13 +7490,18 @@ impl ToolOrdering {
                         }
                         let mut next_extruder = current_extruder;
                         let mut min_flush = f32::MAX;
+                        let mut min_penalty = i32::MAX;
                         for &extruder_id in extruders {
                             if get_at(&filament_soluble, extruder_id as usize) != 0 || extruder_id as i32 == current_extruder {
                                 continue;
                             }
                             let v = wipe_volumes[(extruder_interface - 1) as usize][extruder_id as usize];
-                            if v < min_flush {
+                            // ToolOrdering.cpp:1209-1218 (pin 7aff212)
+                            // Prefer the best support base rank (suitable, then not TPU), then the least flush.
+                            let penalty = ranks.penalty(extruder_id, false);
+                            if penalty < min_penalty || (penalty == min_penalty && v < min_flush) {
                                 next_extruder = extruder_id as i32;
+                                min_penalty = penalty;
                                 min_flush = v;
                             }
                         }
@@ -7158,11 +7517,37 @@ impl ToolOrdering {
                 if support_touches_bed && back > 0 {
                     self.bed_contact_filaments.push((support_layer.print_z, back));
                 }
+                // ToolOrdering.cpp:1226-1230 (pin 7aff212)
+                // 本对象在此层可能无出料，先登记；所有对象收集完后，若该层仍无可用耗材再补本对象耗材。
+                if back == 0 && base_may_go_worse {
+                    self.support_fallback_requests.push(SupportFallbackRequest {
+                        layer_idx,
+                        ranks: ranks.clone(),
+                        height: if support_layer.base_slab_height > EPSILON { support_layer.base_slab_height } else { support_layer.height },
+                        is_interface: false,
+                        fixed_interface: extruder_interface,
+                    });
+                }
             }
             if has_interface {
                 self.layer_tools[layer_idx].extruders.push(extruder_interface);
                 if interface_touches_bed && extruder_interface > 0 {
                     self.bed_contact_filaments.push((support_layer.print_z, extruder_interface));
+                }
+                // ToolOrdering.cpp:1236-1239 (pin 7aff212)
+                // 自动接触面同理：盘上有本对象应避开的 TPU 时，延后确认该层有可用的非 TPU 耗材。
+                if extruder_interface == 0 && interface_may_go_worse {
+                    self.support_fallback_requests.push(SupportFallbackRequest {
+                        layer_idx,
+                        ranks: ranks.clone(),
+                        height: if support_layer.interface_slab_height > EPSILON {
+                            support_layer.interface_slab_height
+                        } else {
+                            support_layer.height
+                        },
+                        is_interface: true,
+                        fixed_interface: 0,
+                    });
                 }
             }
             if has_support || has_interface {
@@ -7188,6 +7573,67 @@ impl ToolOrdering {
         }
 
         outputs
+    }
+
+    /// ToolOrdering.cpp:815-853 (pin 7aff212) `void ToolOrdering::add_support_fallback_filaments()`
+    ///
+    /// Resolves the requests of collect_extruders() once every object has added its filaments, so that a usable
+    /// filament of another object on the layer is seen regardless of object order and no idle filament is added.
+    pub fn add_support_fallback_filaments(&mut self, print: &dyn ToolOrderingPrintObjects) {
+        let config = print.config();
+        let filament_soluble = cfg_bools(config, "filament_soluble");
+        let filament_is_support = cfg_bools(config, "filament_is_support");
+        let can_print_height = |filament_id: u32, height: f64| {
+            filament_can_print_height(print.nozzle_diameter_for_filament(filament_id + 1) as f64, height)
+        };
+        self.add_support_fallback_filaments_with(&filament_soluble, &filament_is_support, &can_print_height);
+    }
+
+    /// The body of `add_support_fallback_filaments()` (ToolOrdering.cpp:815-853, pin 7aff212) over what it reads of
+    /// the print's configuration: `filament_soluble`, `filament_is_support` and
+    /// `filament_can_print_height(config, filament_id, height)`.
+    pub fn add_support_fallback_filaments_with(
+        &mut self,
+        filament_soluble: &[u8],
+        filament_is_support: &[u8],
+        can_print_height: &dyn Fn(u32, f64) -> bool,
+    ) {
+        let requests = std::mem::take(&mut self.support_fallback_requests);
+        for request in &requests {
+            let layer_tools = &mut self.layer_tools[request.layer_idx];
+            let ranks = &request.ranks;
+            // Same restrictions as support_layer_filaments() applies when it re-ranks a "don't care" pick.
+            let has_usable = layer_tools.extruders.iter().any(|&filament_1based| {
+                if filament_1based == 0 {
+                    return false;
+                }
+                let filament_id = filament_1based - 1;
+                get_at(filament_soluble, filament_id as usize) == 0
+                    && get_at(filament_is_support, filament_id as usize) == 0
+                    && filament_1based != request.fixed_interface
+                    && !ranks.should_avoid(filament_id, request.is_interface)
+                    && can_print_height(filament_id, request.height)
+            });
+            if has_usable {
+                continue;
+            }
+
+            // 取能打此层高、分数最低的本对象耗材；主体可退而用 TPU，接触面只接受非 TPU。
+            let mut best = u32::MAX;
+            let mut best_penalty = if request.is_interface { 1 } else { 2 };
+            for &filament_id in &ranks.own_filaments {
+                let penalty = ranks.penalty(filament_id, request.is_interface);
+                if penalty < best_penalty && can_print_height(filament_id, request.height) {
+                    best = filament_id;
+                    best_penalty = penalty;
+                }
+            }
+            // collect_extruders() 已对各层排序去重，这里补入后需再做一次。
+            if best != u32::MAX {
+                layer_tools.extruders.push(best + 1);
+                sort_remove_duplicates_u32(&mut layer_tools.extruders);
+            }
+        }
     }
 
     /// ToolOrdering.cpp:499-553 `ToolOrdering::ToolOrdering(const PrintObject &object, unsigned int
@@ -7220,14 +7666,18 @@ impl ToolOrdering {
 
         // Collect extruders reuqired to print the layers. Add dontcare extruders
         let outputs = to.collect_extruders(object, print, &[]);
+        // ToolOrdering.cpp:551 (pin 7aff212); without the ranks of that pin there are no requests.
+        to.add_support_fallback_filaments(print);
 
         // BBS
         // Reorder the extruders to minimize tool switches.
         let first_layer_print_sequence_op = first_layer_print_sequence(print.full_print_config());
         // BBS multi-diameter: never force a filament into the first grid layer just for the skirt.
         let multi_diameter = print.uses_multiple_nozzle_diameters();
+        // ToolOrdering.cpp:556-559 (pin 7aff212): the skirt's filament is not added to the first layer any more.
+        let skirt_filament_added = !crate::pin_7aff212!("TOOL_ORDERING");
         let can_add_skirt_filament_to_first_layer =
-            |to: &ToolOrdering, filament: u32| !multi_diameter || to.layer_tools[0].has_extruder(filament);
+            |to: &ToolOrdering, filament: u32| skirt_filament_added && (!multi_diameter || to.layer_tools[0].has_extruder(filament));
         if first_extruder == u32::MAX || first_layer_print_sequence_op.as_ref().map_or(false, |s| s.len() > 1) {
             let first_layer_tool_order =
                 GenerateFirstLayerToolOrder::<(&dyn ToolOrderingPrintObjects, &ToolOrderingObject)>::generate_first_layer_tool_order(
@@ -7311,6 +7761,8 @@ impl ToolOrdering {
         for object in print.objects() {
             outputs.push(to.collect_extruders(object, print, &per_layer_extruder_switches));
         }
+        // ToolOrdering.cpp:609 (pin 7aff212); without the ranks of that pin there are no requests.
+        to.add_support_fallback_filaments(print);
 
         // Reorder the extruders to minimize tool switches.
         let mut first_layer_tool_order: Vec<u32> = Vec::new();
@@ -7319,7 +7771,8 @@ impl ToolOrdering {
                 GenerateFirstLayerToolOrder::<&dyn ToolOrderingPrintObjects>::generate_first_layer_tool_order(&mut to, print);
         }
 
-        if print.has_skirt() {
+        // ToolOrdering.cpp:612-620 (pin 7aff212): the skirt's filaments are not added to the first layer any more.
+        if !crate::pin_7aff212!("TOOL_ORDERING") && print.has_skirt() {
             let mut skirt_extruders: Vec<u32> = Vec::new();
             if !first_layer_tool_order.is_empty() {
                 // Print::min_skirt_length (Print.cpp:58) is 0.
@@ -7916,12 +8369,14 @@ pub fn try_reorder_extruders_for_minimum_flush_volume_multi_extruder_with_maps(
                     &cfg_ints(config, "filament_map"),
                     &grouping_result.get_extruder_map(false, -1),
                     &used_filaments,
-                ),
+                )
+                .map_err(crate::filament_group::FilamentGroupError::Runtime)?,
                 crate::filament_group_utils::update_used_filament_values(
                     &cfg_ints(config, "filament_volume_map"),
                     &grouping_result.get_volume_map(-1),
                     &used_filaments,
-                ),
+                )
+                .map_err(crate::filament_group::FilamentGroupError::Runtime)?,
                 if keep_user_nozzle_map { cfg_ints(config, "filament_nozzle_map") } else { grouping_result.get_nozzle_map(-1) },
             );
         }
@@ -8017,12 +8472,14 @@ pub fn by_object_grouping_with_maps(
                 &cfg_ints(config, "filament_map"),
                 &grouping_result.get_extruder_map(false, -1),
                 &grouped_used,
-            ),
+            )
+                .map_err(crate::filament_group::FilamentGroupError::Runtime)?,
             crate::filament_group_utils::update_used_filament_values(
                 &cfg_ints(config, "filament_volume_map"),
                 &grouping_result.get_volume_map(-1),
                 &grouped_used,
-            ),
+            )
+                .map_err(crate::filament_group::FilamentGroupError::Runtime)?,
             if keep_user_nozzle_map { cfg_ints(config, "filament_nozzle_map") } else { grouping_result.get_nozzle_map(-1) },
         );
     }

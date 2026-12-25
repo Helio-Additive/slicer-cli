@@ -699,7 +699,7 @@ pub fn build_weighted_gradient_sequence(ids: &[u32], weights: &[i32]) -> Vec<u32
     sequence
 }
 
-/// MixedFilament.cpp:1492-1510 `MixedFilamentManager::mixed_filament_reference_nozzle_mm`
+/// MixedFilament.cpp:1493-1511 `MixedFilamentManager::mixed_filament_reference_nozzle_mm`
 pub fn mixed_filament_reference_nozzle_mm(component_a: u32, component_b: u32, nozzle_diameters: &[f64]) -> f64 {
     let samples: Vec<f64> = [component_a, component_b]
         .iter()
@@ -712,7 +712,7 @@ pub fn mixed_filament_reference_nozzle_mm(component_a: u32, component_b: u32, no
     samples.iter().fold(0.0, |sum, sample| sum + sample) / samples.len() as f64
 }
 
-/// MixedFilament.cpp:2231-2288 `MixedFilamentManager::normalize_manual_pattern`: empty for a pattern that is not valid
+/// MixedFilament.cpp:2238-2295 `MixedFilamentManager::normalize_manual_pattern`: empty for a pattern that is not valid
 pub fn normalize_manual_pattern(pattern: &str) -> String {
     let bytes = pattern.as_bytes();
     let mut normalized = String::with_capacity(pattern.len());
@@ -762,12 +762,12 @@ pub fn normalize_manual_pattern(pattern: &str) -> String {
     }
 }
 
-/// MixedFilament.cpp:2950-2954 `MixedFilamentManager::max_component_surface_offset_mm`
+/// MixedFilament.cpp:2957-2961 `MixedFilamentManager::max_component_surface_offset_mm`
 pub fn max_component_surface_offset_mm(reference_width_mm: f32) -> f32 {
     reference_width_mm.abs().max(0.05).clamp(0.01, 0.35)
 }
 
-/// MixedFilament.cpp:2316-2326: every layer from the first to the last
+/// MixedFilament.cpp:2323-2333: every layer from the first to the last
 pub fn fill_continuous_layer_range(sorted_layers: &[i32]) -> Vec<i32> {
     match (sorted_layers.first(), sorted_layers.last()) {
         (Some(&first), Some(&last)) => (first..=last).collect(),
@@ -800,14 +800,14 @@ impl Default for MixedFilamentManager {
 }
 
 impl MixedFilamentManager {
-    /// MixedFilament.cpp:1680-1693
+    /// MixedFilament.cpp:1687-1700
     fn allocate_stable_id(&mut self) -> u64 {
         let stable_id = self.m_next_stable_id.max(1);
         self.m_next_stable_id = stable_id.wrapping_add(1);
         stable_id
     }
 
-    /// MixedFilament.cpp:1695-1702
+    /// MixedFilament.cpp:1702-1709
     fn normalize_stable_id(&mut self, stable_id: u64) -> u64 {
         if stable_id == 0 {
             return self.allocate_stable_id();
@@ -818,17 +818,17 @@ impl MixedFilamentManager {
         stable_id
     }
 
-    /// MixedFilament.cpp:1704-1707
+    /// MixedFilament.cpp:1711-1714
     pub fn set_auto_generate_enabled(enabled: bool) {
         MIXED_FILAMENT_AUTO_GENERATE_ENABLED.store(enabled, Ordering::Relaxed);
     }
 
-    /// MixedFilament.cpp:1709-1712
+    /// MixedFilament.cpp:1716-1719
     pub fn auto_generate_enabled() -> bool {
         MIXED_FILAMENT_AUTO_GENERATE_ENABLED.load(Ordering::Relaxed)
     }
 
-    /// MixedFilament.cpp:1714-1778. Of the colours only their number counts here.
+    /// MixedFilament.cpp:1721-1785. Of the colours only their number counts here.
     pub fn auto_generate(&mut self, n: usize) {
         // Keep a copy of the old list so we can preserve user-modified ratios and
         // enabled flags and custom rows.
@@ -864,12 +864,12 @@ impl MixedFilamentManager {
         self.m_mixed.append(&mut custom_rows);
     }
 
-    /// MixedFilament.cpp:2220-2223
+    /// MixedFilament.cpp:2227-2230
     pub fn clear_custom_entries(&mut self) {
         self.m_mixed.retain(|mf| !mf.custom);
     }
 
-    /// MixedFilament.cpp:2295-2314
+    /// MixedFilament.cpp:2302-2321
     pub fn apply_gradient_settings(&mut self, gradient_mode: i32, lower_bound: f32, upper_bound: f32, advanced_dithering: bool) {
         self.m_gradient_mode = i32::from(gradient_mode != 0);
         self.m_height_lower_bound = lower_bound.max(0.01);
@@ -887,7 +887,55 @@ impl MixedFilamentManager {
         }
     }
 
-    /// MixedFilament.cpp:2368-2581. `n` is the number of colours, the physical filaments.
+    /// MixedFilament.cpp:2335-2373
+    pub fn serialize_custom_entries(&mut self) -> String {
+        use libslic3r::locales_utils::float_to_string_decimal_point;
+        // MixedFilament.cpp:245-255 `format_surface_offset_token`
+        let surface_offset = |value: f32| {
+            let out = float_to_string_decimal_point(f64::from(clamp_surface_offset(value)), 4);
+            let out = out.trim_end_matches('0').trim_end_matches('.');
+            if out == "-0" || out.is_empty() { "0".to_owned() } else { out.to_owned() }
+        };
+        let mut rows = Vec::with_capacity(self.m_mixed.len());
+        for i in 0..self.m_mixed.len() {
+            disable_pointillism_mode(&mut self.m_mixed[i]);
+            self.m_mixed[i].stable_id = self.normalize_stable_id(self.m_mixed[i].stable_id);
+            let mf = &self.m_mixed[i];
+            let ids = normalize_gradient_component_ids(&mf.gradient_component_ids);
+            let weights = normalize_gradient_component_weights(&mf.gradient_component_weights, decode_gradient_component_ids(&ids, 0).len());
+            let mut row = format!(
+                "{},{},{},{},{},{},g{ids},w{weights},m{},z{},xa{},xb{},d{},o{},u{}",
+                mf.component_a,
+                mf.component_b,
+                u8::from(mf.enabled),
+                u8::from(mf.custom),
+                mf.mix_b_percent.clamp(0, 100),
+                u8::from(mf.pointillism_all_filaments),
+                mf.distribution_mode.clamp(LAYER_CYCLE, SIMPLE),
+                mf.local_z_max_sublayers.max(0),
+                surface_offset(mf.component_a_surface_offset),
+                surface_offset(mf.component_b_surface_offset),
+                u8::from(mf.deleted),
+                u8::from(mf.origin_auto),
+                mf.stable_id,
+            );
+            if mf.ui_mode >= 0 {
+                row += &format!(",cm{}", mf.ui_mode);
+            }
+            if mf.gradient_enabled {
+                let text = |value: f32| float_to_string_decimal_point(f64::from(value), 4);
+                row += &format!(",r1/{}/{}", text(mf.gradient_start), text(mf.gradient_end));
+            }
+            let pattern = normalize_manual_pattern(&mf.manual_pattern);
+            if !pattern.is_empty() {
+                row += &format!(",{pattern}");
+            }
+            rows.push(row);
+        }
+        rows.join(";")
+    }
+
+    /// MixedFilament.cpp:2375-2588. `n` is the number of colours, the physical filaments.
     pub fn load_custom_entries(&mut self, serialized: &str, n: usize) {
         if serialized.is_empty() || n < 2 {
             return;
@@ -967,7 +1015,7 @@ impl MixedFilamentManager {
         self.mixed_index_from_filament_id(filament_id, num_physical).is_some()
     }
 
-    /// MixedFilament.cpp:2583-2653. The last argument of the C++, the object, is not read there.
+    /// MixedFilament.cpp:2590-2660. The last argument of the C++, the object, is not read there.
     pub fn resolve(
         &self,
         filament_id: u32,
@@ -1035,7 +1083,7 @@ impl MixedFilamentManager {
         }
     }
 
-    /// MixedFilament.cpp:2655-2687
+    /// MixedFilament.cpp:2662-2694
     #[allow(clippy::too_many_arguments)]
     pub fn resolve_perimeter(
         &self,
@@ -1061,7 +1109,7 @@ impl MixedFilamentManager {
         self.resolve(filament_id, num_physical, layer_index, layer_print_z, layer_height, force_height_weighted)
     }
 
-    /// MixedFilament.cpp:2689-2724
+    /// MixedFilament.cpp:2696-2731
     #[allow(clippy::too_many_arguments)]
     pub fn effective_painted_region_filament_id(
         &self,
@@ -1084,7 +1132,7 @@ impl MixedFilamentManager {
         self.resolve(filament_id, num_physical, layer_index, layer_print_z, layer_height, false)
     }
 
-    /// The cycle of an automatic row over the two layer heights of the components (MixedFilament.cpp:2711-2720 and
+    /// The cycle of an automatic row over the two layer heights of the components (MixedFilament.cpp:2718-2727 and
     /// GCode/ToolOrdering.cpp:57-68)
     pub(crate) fn layer_height_cycle(&self, mf: &MixedFilament, layer_index: i32, layer_height_a: f32, layer_height_b: f32, base_layer_height: f32) -> u32 {
         let safe_base = base_layer_height.max(0.01);
@@ -1097,7 +1145,7 @@ impl MixedFilamentManager {
         }
     }
 
-    /// MixedFilament.cpp:2726-2756
+    /// MixedFilament.cpp:2733-2763
     pub fn component_surface_offset(
         &self,
         filament_id: u32,
@@ -1122,7 +1170,7 @@ impl MixedFilamentManager {
         0.
     }
 
-    /// MixedFilament.cpp:2758-2798
+    /// MixedFilament.cpp:2765-2805
     pub fn ordered_perimeter_extruders(
         &self,
         filament_id: u32,
@@ -1154,13 +1202,13 @@ impl MixedFilamentManager {
         ordered
     }
 
-    /// MixedFilament.cpp:2800-2815: the row of a virtual filament, counted over the rows in use
+    /// MixedFilament.cpp:2807-2822: the row of a virtual filament, counted over the rows in use
     pub fn mixed_index_from_filament_id(&self, filament_id: u32, num_physical: usize) -> Option<usize> {
         let enabled_virtual_idx = (filament_id as usize).checked_sub(num_physical + 1)?;
         self.m_mixed.iter().enumerate().filter(|(_, mf)| mf.enabled && !mf.deleted).nth(enabled_virtual_idx).map(|(i, _)| i)
     }
 
-    /// MixedFilament.cpp:2817-2821
+    /// MixedFilament.cpp:2824-2828
     pub fn mixed_filament_from_id(&self, filament_id: u32, num_physical: usize) -> Option<&MixedFilament> {
         self.mixed_index_from_filament_id(filament_id, num_physical).map(|i| &self.m_mixed[i])
     }
@@ -1170,7 +1218,7 @@ impl MixedFilamentManager {
         &self.m_mixed
     }
 
-    /// MixedFilament.cpp:3009-3016
+    /// MixedFilament.cpp:3016-3023
     pub fn enabled_count(&self) -> usize {
         self.m_mixed.iter().filter(|mf| mf.enabled && !mf.deleted).count()
     }
@@ -1186,7 +1234,7 @@ impl MixedFilamentManager {
     }
 }
 
-/// PrintApply.cpp:1389-1450, the part of `Print::apply` that fills `Print::m_mixed_filament_mgr` from the full configuration
+/// PrintApply.cpp:1393-1454, the part of `Print::apply` that fills `Print::m_mixed_filament_mgr` from the full configuration
 pub fn mixed_filament_manager_from_config(config: &DynamicPrintConfig) -> MixedFilamentManager {
     let num_extruders = config.floats("filament_diameter").len();
     let mixed_height_lower = (config.float("mixed_filament_height_lower_bound") as f32).max(0.01);

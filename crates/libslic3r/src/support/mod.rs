@@ -45,6 +45,7 @@ pub mod organic_smooth;
 pub mod support_common;
 pub mod support_layer;
 pub mod support_material;
+pub mod support_need;
 pub mod support_parameters;
 pub mod tree_model_volumes;
 // Faithful 1:1 port of the standalone helpers/data-structures of

@@ -146,6 +146,10 @@ pub mod aabb_tree_indirect_2d {
         fn idx(&self) -> usize;
         fn centroid(&self) -> [f64; 2];
         fn bbox(&self) -> BoundingBox;
+        /// `bbox.diagonal()` in the scalar of the tree: a `Tree<2, float>` rounds it.
+        fn diagonal(bbox: &BoundingBox) -> [f64; 2] {
+            bbox.size()
+        }
     }
 
     /// Static balanced AABB tree (AABBTreeIndirect.hpp:39-214), 2D specialization.
@@ -247,7 +251,7 @@ pub mod aabb_tree_indirect_2d {
 
             // Find dimension with maximum extent
             // AABBTreeIndirect.hpp:138-139
-            let size = bbox.size();
+            let size = S::diagonal(&bbox);
             let dimension = if size[0] >= size[1] { 0 } else { 1 };
 
             // Partition the input to left/right pieces to produce balanced tree

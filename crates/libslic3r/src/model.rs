@@ -1173,7 +1173,7 @@ impl ModelFacetsAnnotation {
     }
 
     /// `TriangleSelector selector(mv.mesh()); selector.deserialize(m_data, false);`
-    fn selector_of(&self, mesh: &ModelMesh) -> crate::triangle_selector::TriangleSelector {
+    pub(crate) fn selector_of(&self, mesh: &ModelMesh) -> crate::triangle_selector::TriangleSelector {
         let mut selector = crate::triangle_selector::TriangleSelector::new(mesh.to_triangle_mesh(), 0.6);
         // Reset of TriangleSelector is done inside TriangleSelector's constructor, so we don't need it to perform it again in deserialize().
         selector.deserialize(&self.facets.data, false, EnforcerBlockerType::EXTRUDER_MAX, EnforcerBlockerType::NONE, EnforcerBlockerType::NONE);
@@ -3490,6 +3490,35 @@ impl Default for Model {
             m_loaded_assembly_steps_meta: Default::default(),
         }
     }
+}
+
+/// The state of one part of an instance against the bed, in Bambu Studio (Model.cpp `update_instances_print_volume_state`,
+/// the switch on `build_volume.type()`): the box of the part on a rectangular bed, its mesh on any other.
+pub fn volume_print_state_bambu(vol: &ModelVolume, matrix: &Transform3d, build_volume: &crate::build_volume::BuildVolume) -> crate::build_volume::ObjectState {
+    match build_volume.volume_type() {
+        crate::build_volume::Type::Rectangle => {
+            let transformed_bb = vol.get_convex_hull().transformed_bounding_box(matrix);
+            build_volume.volume_state_bbox(&transformed_bb, true)
+        }
+        _ => volume_mesh_state(vol, matrix, build_volume),
+    }
+}
+
+/// `build_volume.object_state(vol->mesh().its, matrix.cast<float>(), true /* may be below print bed */)`
+pub fn volume_mesh_state(vol: &ModelVolume, matrix: &Transform3d, build_volume: &crate::build_volume::BuildVolume) -> crate::build_volume::ObjectState {
+    // FIDELITY-NOTE: `object_state` takes the crate's `Transform3D` of the double matrix.
+    let mut t = Transform3D::identity();
+    for r in 0..3 {
+        for c in 0..4 {
+            t.matrix[c * 4 + r] = matrix[(r, c)] as f32 as f64;
+        }
+    }
+    // (the build volume's own `indexed_triangle_set` type, the same vertices and faces)
+    let its = crate::triangle_set_sampling::indexed_triangle_set {
+        vertices: vol.mesh().its.vertices.clone(),
+        indices: vol.mesh().its.indices.iter().map(|f| crate::triangle_set_sampling::Vec3i::new(f[0], f[1], f[2])).collect(),
+    };
+    build_volume.object_state(&its, &t, true, true)
 }
 
 impl Clone for Model {
@@ -6217,6 +6246,11 @@ impl ModelObject {
                 let mut j = out.indices.len();
                 out.vertices.extend_from_slice(&v.mesh().its.vertices);
                 out.indices.extend_from_slice(&v.mesh().its.indices);
+                if crate::engine::engine().raw_indexed_triangle_set_offsets_volumes() {
+                    for index in out.indices[j..].iter_mut().flat_map(|triangle| triangle.iter_mut()) {
+                        *index += i as i32;
+                    }
+                }
                 let m = v.matrix();
                 while i < out.vertices.len() {
                     let p = out.vertices[i];
@@ -7383,7 +7417,7 @@ impl ModelObject {
     /// Model.cpp:3078-3146 `update_instances_print_volume_state(const BuildVolume &build_volume)`:
     /// the number of instances inside.
     pub fn update_instances_print_volume_state(&mut self, build_volume: &crate::build_volume::BuildVolume) -> u32 {
-        use crate::build_volume::{ObjectState, Type};
+        use crate::build_volume::ObjectState;
         let mut num_printable = 0;
         const INSIDE: u32 = 1;
         const OUTSIDE: u32 = 2;
@@ -7401,28 +7435,7 @@ impl ModelObject {
                     }
 
                     let matrix = eigen_mul_affine(&model_instance.matrix(), &vol.matrix());
-                    let state = match build_volume.volume_type() {
-                        Type::Rectangle => {
-                            let transformed_bb = vol.get_convex_hull().transformed_bounding_box(&matrix);
-                            build_volume.volume_state_bbox(&transformed_bb, true)
-                        }
-                        _ => {
-                            // FIDELITY-NOTE: `object_state(its, matrix.cast<float>(), true)` takes the
-                            // crate's `Transform3D` of the double matrix.
-                            let mut t = Transform3D::identity();
-                            for r in 0..3 {
-                                for c in 0..4 {
-                                    t.matrix[c * 4 + r] = matrix[(r, c)] as f32 as f64;
-                                }
-                            }
-                            // (the build volume's own `indexed_triangle_set` type, the same vertices and faces)
-                            let its = crate::triangle_set_sampling::indexed_triangle_set {
-                                vertices: vol.mesh().its.vertices.clone(),
-                                indices: vol.mesh().its.indices.iter().map(|f| crate::triangle_set_sampling::Vec3i::new(f[0], f[1], f[2])).collect(),
-                            };
-                            build_volume.object_state(&its, &t, true, true)
-                        }
-                    };
+                    let state = crate::engine::engine().volume_print_state(vol, &matrix, build_volume);
 
                     if state == ObjectState::Inside {
                         // Volume is completely inside.

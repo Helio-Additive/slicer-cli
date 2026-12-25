@@ -7,43 +7,17 @@
 //!               src/libslic3r/Algorithm/LineSegmentation/LineSegmentation.hpp
 //!
 //! R1036: moved here from `src/line_segmentation.rs` (the file named after the C++ file); the old
-//! path re-exports this module. The earlier simplified port that sat at this path (its own
-//! ExtrusionLine, `*_segmentation` returning the whole subject) is gone: those entry points stay
-//! not ported (BLOCKED below).
+//! path re-exports this module.
 //!
 //! coord_t  -> i64
 //! coordf_t -> f64
-//!
-//! ## BLOCKED symbols (see notes at the bottom of this module)
-//!
-//! FIDELITY-NOTE(F1): geometry-backend blocker (NOT a per-file fix).
-//!
-//! The core of this file, `intersection_with_region`, requires the *legacy*
-//! `ClipperLib_Z::Clipper` engine with a user-supplied four-endpoint
-//! `ZFillFunction` callback (computing `new_pt.z()` from the four edge
-//! endpoints), an *open*-subject intersection
-//! `Execute(ctIntersection, PolyTree, pftNonZero, pftNonZero)` and
-//! `PolyTreeToPaths`. None of the crate's three available clipper backends
-//! provide this:
-//!   - `clipper_utils` uses the `geo` crate (geo-clipper, fixed scale 1000),
-//!   - `clipper2_utils` uses `clipper2c-sys` whose `ClipperPoint64{x,y}` has NO
-//!     `z` field and exposes no `ZFillFunction` callback,
-//!   - `clipper2_z_utils` is a header-only conversion + intersection-*visitor*
-//!     helper (negative-index `z` scheme) with NO wired engine, no `PolyTree`
-//!     traversal, and no open-subject Z `Execute`. Its negative-index `z`
-//!     provenance scheme is also fundamentally incompatible with the 30/31-bit
-//!     `ZAttributes` encoding this algorithm relies on.
-//! Re-routing this to a faithful `ClipperLib_Z` path is a CROSS-CUTTING
-//! architectural change and adding a native legacy-Clipper dep is forbidden
-//! (wasm-safety). This is the same blocker documented in `overhang_detector.rs`
-//! (`clip_extrusion`). Consequently `intersection_with_region`,
-//! `subject_segmentation`, and all public `*_segmentation` entry points are NOT
-//! PORTED. Everything tractable (the pure helpers) is ported faithfully below.
 
 use crate::arachne::utils::extrusion_junction::ExtrusionJunction;
 use crate::arachne::utils::extrusion_line::ExtrusionLine;
-use crate::clipper_z_utils::{ZPath, ZPoint};
-use crate::geometry::{Coord, CoordF, Point, PointF, Polyline};
+use crate::clipper_z::{from_clipper_lib_z_paths, to_clipper_lib_z_path};
+use crate::clipper_z_utils::{ZPath, ZPaths, ZPoint};
+use crate::geometry::{Coord, CoordF, ExPolygon, Point, PointF, Polygon, Polyline};
+use crate::perimeter_generator::LayerPerimeterRegion;
 
 use crate::region_config::PrintRegionConfig;
 
@@ -97,15 +71,15 @@ pub struct PolylineSegment {
 // LineSegmentation.hpp:32-38
 // struct PolylineRegionSegment { Polyline polyline; const PrintRegionConfig &config; ... };
 #[derive(Debug, Clone)]
-pub struct PolylineRegionSegment {
+pub struct PolylineRegionSegment<'a> {
     pub polyline: Polyline,
-    pub config: PrintRegionConfig,
+    pub config: &'a PrintRegionConfig,
 }
 
-impl PolylineRegionSegment {
+impl<'a> PolylineRegionSegment<'a> {
     // LineSegmentation.hpp:37
     // PolylineRegionSegment(const Polyline &polyline, const PrintRegionConfig &config) : polyline(polyline), config(config) {}
-    pub fn new(polyline: Polyline, config: PrintRegionConfig) -> Self {
+    pub fn new(polyline: Polyline, config: &'a PrintRegionConfig) -> Self {
         Self { polyline, config }
     }
 }
@@ -121,15 +95,15 @@ pub struct ExtrusionSegment {
 // LineSegmentation.hpp:46-52
 // struct ExtrusionRegionSegment { Arachne::ExtrusionLine extrusion; const PrintRegionConfig &config; ... };
 #[derive(Debug, Clone)]
-pub struct ExtrusionRegionSegment {
+pub struct ExtrusionRegionSegment<'a> {
     pub extrusion: ExtrusionLine,
-    pub config: PrintRegionConfig,
+    pub config: &'a PrintRegionConfig,
 }
 
-impl ExtrusionRegionSegment {
+impl<'a> ExtrusionRegionSegment<'a> {
     // LineSegmentation.hpp:51
     // ExtrusionRegionSegment(const Arachne::ExtrusionLine &extrusion, const PrintRegionConfig &config) : extrusion(extrusion), config(config) {}
-    pub fn new(extrusion: ExtrusionLine, config: PrintRegionConfig) -> Self {
+    pub fn new(extrusion: ExtrusionLine, config: &'a PrintRegionConfig) -> Self {
         Self { extrusion, config }
     }
 }
@@ -141,8 +115,8 @@ impl ExtrusionRegionSegment {
 // using ExtrusionRegionSegments = std::vector<ExtrusionRegionSegment>;
 pub type PolylineSegments = Vec<PolylineSegment>;
 pub type ExtrusionSegments = Vec<ExtrusionSegment>;
-pub type PolylineRegionSegments = Vec<PolylineRegionSegment>;
-pub type ExtrusionRegionSegments = Vec<ExtrusionRegionSegment>;
+pub type PolylineRegionSegments<'a> = Vec<PolylineRegionSegment<'a>>;
+pub type ExtrusionRegionSegments<'a> = Vec<ExtrusionRegionSegment<'a>>;
 
 // ---------------------------------------------------------------------------
 // LineSegmentation.cpp:23-56 — struct ZAttributes
@@ -339,7 +313,8 @@ pub fn make_point(clipper_pt: &ZPoint) -> Point {
 pub fn to_clip_zpaths(clips: &[crate::geometry::ExPolygon]) -> crate::clipper_z_utils::ZPaths {
     crate::clipper_z_utils::expolygons_to_zpaths_with_same_z(
         clips,
-        ZAttributes::new(true, false, 0).encode() as i64,
+        // coord_t(uint32_t)
+        ZAttributes::new(true, false, 0).encode() as i32 as i64,
         false,
     )
 }
@@ -737,27 +712,54 @@ pub fn create_line_region_range(
 }
 
 // ---------------------------------------------------------------------------
-// LineSegmentation.cpp:291-333 — intersection_with_region  [BLOCKED]
-//
-// FIDELITY-NOTE(F1): geo/clipper2 backends cannot reproduce the legacy
-// `ClipperLib_Z::Clipper` open-subject intersection with a four-endpoint
-// `ZFillFunction` + `PolyTree` traversal that this function depends on.
-//
-// NOTE (BLOCKED): Requires the legacy `ClipperLib_Z::Clipper` engine:
-//   - clipper.PreserveCollinear(true);
-//   - clipper.ZFillFunction(<four-endpoint callback computing new_pt.z()>);
-//   - clipper.AddPath(subject, ptSubject, /*closed=*/false);
-//   - clipper.AddPaths(clips, ptClip, /*closed=*/true);
-//   - clipper.Execute(ctIntersection, PolyTree, pftNonZero, pftNonZero);
-//   - ClipperLib_Z::PolyTreeToPaths(std::move(clipped_polytree), intersections);
-//
-// The crate's clipper backend is Clipper2 (f64 / Centi scaling) whose Z-fill
-// scheme (`Clipper2ZIntersectionVisitor`, negative-index `z`) is incompatible
-// with the 30/31-bit `ZAttributes` provenance encoding used here, and exposes
-// neither a `PolyTree` traversal nor the four-endpoint `ZFillFunction` callback.
-// Byte-exactly reproducing this requires porting the bundled `clipper/clipper_z`
-// engine, which is not yet available. NOT PORTED.
+// LineSegmentation.cpp:291-333 — intersection_with_region
 // ---------------------------------------------------------------------------
+
+/// LineSegmentation.cpp:291-333 `LineRegionRanges intersection_with_region(const ClipperLib_Z::Path &subject, const
+/// ClipperLib_Z::Paths &clips, const size_t region_config_idx)`
+pub fn intersection_with_region(subject: &ZPath, clips: &ZPaths, region_config_idx: usize) -> LineRegionRanges {
+    use crate::clipper_lib_z as cz;
+    let mut clipper = cz::Clipper::new(0);
+    clipper.set_preserve_collinear(true); // Especially with Arachne, we don't want to remove collinear edges.
+    clipper.z_fill_function(cz::ZFillCallback::new(
+        |e1bot: &cz::IntPoint, e1top: &cz::IntPoint, e2bot: &cz::IntPoint, e2top: &cz::IntPoint, new_pt: &mut cz::IntPoint| {
+            let z_attributes = |pt: &cz::IntPoint| ZAttributes::from_clipper_coord(pt.z as u32);
+            let (e1bot_z, e1top_z, e2bot_z, e2top_z) = (z_attributes(e1bot), z_attributes(e1top), z_attributes(e2bot), z_attributes(e2top));
+
+            debug_assert!(e1bot_z.is_clip_point == e1top_z.is_clip_point);
+            debug_assert!(e2bot_z.is_clip_point == e2top_z.is_clip_point);
+
+            if !e1bot_z.is_clip_point && !e1top_z.is_clip_point {
+                new_pt.z = ZAttributes::new(false, true, e1bot_z.point_index.min(e1top_z.point_index)).encode() as i32;
+            } else if !e2bot_z.is_clip_point && !e2top_z.is_clip_point {
+                new_pt.z = ZAttributes::new(false, true, e2bot_z.point_index.min(e2top_z.point_index)).encode() as i32;
+            } else {
+                debug_assert!(false, "At least one of the conditions above has to be met.");
+            }
+        },
+    ));
+
+    clipper.add_path(&to_clipper_lib_z_path(subject), cz::PolyType::ptSubject, false);
+    let clips: cz::Paths = clips.iter().map(to_clipper_lib_z_path).collect();
+    clipper.add_paths(&clips, cz::PolyType::ptClip, true);
+
+    let mut intersections = cz::Paths::new();
+    {
+        let mut clipped_polytree = cz::PolyTree::new();
+        clipper.execute_poly_tree(
+            cz::ClipType::ctIntersection,
+            &mut clipped_polytree,
+            cz::PolyFillType::pftNonZero,
+            cz::PolyFillType::pftNonZero,
+        );
+        cz::poly_tree_to_paths(&clipped_polytree, &mut intersections);
+    }
+
+    from_clipper_lib_z_paths(&intersections)
+        .into_iter()
+        .filter_map(|intersection| create_line_region_range(intersection, subject, region_config_idx))
+        .collect()
+}
 
 // ---------------------------------------------------------------------------
 // LineSegmentation.cpp:335-395 — create_continues_line_region_ranges
@@ -900,24 +902,20 @@ pub fn create_continues_line_region_ranges(
 }
 
 // ---------------------------------------------------------------------------
-// LineSegmentation.cpp:397-407 — subject_segmentation  [BLOCKED]
-//
-// FIDELITY-NOTE(F1): transitively blocked — body calls `intersection_with_region`.
-//
-// NOTE (BLOCKED): The body calls `intersection_with_region` (BLOCKED, above)
-// for each clip group, so it cannot be faithfully ported. NOT PORTED.
-//
-// LineRegionRanges subject_segmentation(const ClipperLib_Z::Path &subject, const std::vector<ExPolygons> &expolygons_clips, const size_t default_clip_idx = 0)
-// {
-//     LineRegionRanges line_region_ranges;
-//     for (const ExPolygons &expolygons_clip : expolygons_clips) {
-//         const size_t              expolygons_clip_idx = &expolygons_clip - expolygons_clips.data();
-//         const ClipperLib_Z::Paths clips               = to_clip_zpaths(expolygons_clip);
-//         Slic3r::append(line_region_ranges, intersection_with_region(subject, clips, expolygons_clip_idx + default_clip_idx + 1));
-//     }
-//     return create_continues_line_region_ranges(std::move(line_region_ranges), default_clip_idx, subject.size() - 1);
-// }
+// LineSegmentation.cpp:397-407 — subject_segmentation
 // ---------------------------------------------------------------------------
+
+/// LineSegmentation.cpp:397-407 `LineRegionRanges subject_segmentation(const ClipperLib_Z::Path &subject, const
+/// std::vector<ExPolygons> &expolygons_clips, const size_t default_clip_idx = 0)`
+pub fn subject_segmentation(subject: &ZPath, expolygons_clips: &[&[ExPolygon]], default_clip_idx: usize) -> LineRegionRanges {
+    let mut line_region_ranges: LineRegionRanges = Vec::new();
+    for (expolygons_clip_idx, expolygons_clip) in expolygons_clips.iter().enumerate() {
+        let clips = to_clip_zpaths(expolygons_clip);
+        line_region_ranges.extend(intersection_with_region(subject, &clips, expolygons_clip_idx + default_clip_idx + 1));
+    }
+
+    create_continues_line_region_ranges(line_region_ranges, default_clip_idx, subject.len() - 1)
+}
 
 // ---------------------------------------------------------------------------
 // LineSegmentation.cpp:409-436 — create_polyline_segment
@@ -1152,34 +1150,76 @@ fn lerp_coord(a: i64, b: i64, t: f64) -> i64 {
 }
 
 // ---------------------------------------------------------------------------
-// LineSegmentation.cpp:502-581 — public *_segmentation entry points  [BLOCKED]
-//
-// FIDELITY-NOTE(F1): transitively blocked via `subject_segmentation` /
-// `intersection_with_region` (legacy ClipperLib_Z engine). The
-// `PerimeterRegions` overloads are additionally blocked by an incomplete
-// `PerimeterRegion` (config-only view; see note below).
-//
-// NOTE (BLOCKED): Every public entry point routes through `subject_segmentation`
-// (BLOCKED, above) which calls `intersection_with_region` (the legacy
-// `ClipperLib_Z::Clipper` engine). They cannot be faithfully ported until that
-// engine is available. The `PerimeterRegions`-based overloads are additionally
-// blocked because the crate's `PerimeterRegion` (fuzzy_skin.rs) is a config-only
-// view and does NOT carry `expolygons` nor a `region` pointer (C++
-// PerimeterGenerator.hpp:15-20), so `to_expolygons_clips` and
-// `perimeter_regions_clips[i].region->config()` cannot be reproduced. NOT PORTED.
-//
-// Affected symbols:
-//   - intersection_with_region                                  (cpp:291-333)
-//   - subject_segmentation                                      (cpp:397-407)
-//   - create_polyline_segment / create_polyline_segments        (PORTED — pure)
-//   - polyline_segmentation(Polyline, std::vector<ExPolygons>)  (cpp:502-512)
-//   - polygon_segmentation(Polygon, std::vector<ExPolygons>)    (cpp:514-517)
-//   - extrusion_segmentation(ExtrusionLine, std::vector<ExPolygons>) (cpp:519-529)
-//   - to_expolygons_clips                                       (cpp:531-540)
-//   - polyline_segmentation(Polyline, PrintRegionConfig, PerimeterRegions)  (cpp:542-558)
-//   - polygon_segmentation(Polygon, PrintRegionConfig, PerimeterRegions)    (cpp:560-563)
-//   - extrusion_segmentation(ExtrusionLine, PrintRegionConfig, PerimeterRegions) (cpp:565-581)
+// LineSegmentation.cpp:502-581 — public *_segmentation entry points
 // ---------------------------------------------------------------------------
+
+/// LineSegmentation.cpp:502-512 `PolylineSegments polyline_segmentation(const Polyline &subject, const
+/// std::vector<ExPolygons> &expolygons_clips, const size_t default_clip_idx)`
+pub fn polyline_segmentation(subject: &Polyline, expolygons_clips: &[&[ExPolygon]], default_clip_idx: usize) -> PolylineSegments {
+    let line_region_ranges = subject_segmentation(&subject_to_zpath_polyline(subject), expolygons_clips, default_clip_idx);
+    match line_region_ranges.as_slice() {
+        [] => vec![PolylineSegment { polyline: subject.clone(), clip_idx: default_clip_idx }],
+        [only] => vec![PolylineSegment { polyline: subject.clone(), clip_idx: only.clip_idx }],
+        _ => create_polyline_segments(&line_region_ranges, subject),
+    }
+}
+
+/// LineSegmentation.cpp:514-517 `PolylineSegments polygon_segmentation(const Polygon &subject, ...)`
+pub fn polygon_segmentation(subject: &Polygon, expolygons_clips: &[&[ExPolygon]], default_clip_idx: usize) -> PolylineSegments {
+    polyline_segmentation(&crate::geometry::polygon::to_polyline(subject), expolygons_clips, default_clip_idx)
+}
+
+/// LineSegmentation.cpp:519-529 `ExtrusionSegments extrusion_segmentation(const Arachne::ExtrusionLine &subject, ...)`
+pub fn extrusion_segmentation(subject: &ExtrusionLine, expolygons_clips: &[&[ExPolygon]], default_clip_idx: usize) -> ExtrusionSegments {
+    let line_region_ranges = subject_segmentation(&subject_to_zpath_extrusion(subject), expolygons_clips, default_clip_idx);
+    match line_region_ranges.as_slice() {
+        [] => vec![ExtrusionSegment { extrusion: subject.clone(), clip_idx: default_clip_idx }],
+        [only] => vec![ExtrusionSegment { extrusion: subject.clone(), clip_idx: only.clip_idx }],
+        _ => create_extrusion_segments(&line_region_ranges, subject),
+    }
+}
+
+/// LineSegmentation.cpp:531-540 `std::vector<ExPolygons> to_expolygons_clips(const PerimeterRegions
+/// &perimeter_regions_clips)`
+fn to_expolygons_clips(perimeter_regions_clips: &[LayerPerimeterRegion]) -> Vec<&[ExPolygon]> {
+    perimeter_regions_clips.iter().map(|perimeter_region_clip| perimeter_region_clip.expolygons.as_slice()).collect()
+}
+
+/// `clip_idx == 0 ? base_config : perimeter_regions_clips[clip_idx - 1].region->config()` (LineSegmentation.cpp:553, 576)
+fn segment_config<'a>(
+    clip_idx: usize, base_config: &'a PrintRegionConfig, perimeter_regions_clips: &'a [LayerPerimeterRegion],
+) -> &'a PrintRegionConfig {
+    if clip_idx == 0 { base_config } else { perimeter_regions_clips[clip_idx - 1].region.config() }
+}
+
+/// LineSegmentation.cpp:542-558 `PolylineRegionSegments polyline_segmentation(const Polyline &subject, const
+/// PrintRegionConfig &base_config, const PerimeterRegions &perimeter_regions_clips)`
+pub fn polyline_region_segmentation<'a>(
+    subject: &Polyline, base_config: &'a PrintRegionConfig, perimeter_regions_clips: &'a [LayerPerimeterRegion],
+) -> PolylineRegionSegments<'a> {
+    polyline_segmentation(subject, &to_expolygons_clips(perimeter_regions_clips), 0)
+        .into_iter()
+        .map(|segment| PolylineRegionSegment::new(segment.polyline, segment_config(segment.clip_idx, base_config, perimeter_regions_clips)))
+        .collect()
+}
+
+/// LineSegmentation.cpp:560-563 `PolylineRegionSegments polygon_segmentation(const Polygon &subject, ...)`
+pub fn polygon_region_segmentation<'a>(
+    subject: &Polygon, base_config: &'a PrintRegionConfig, perimeter_regions_clips: &'a [LayerPerimeterRegion],
+) -> PolylineRegionSegments<'a> {
+    polyline_region_segmentation(&crate::geometry::polygon::to_polyline(subject), base_config, perimeter_regions_clips)
+}
+
+/// LineSegmentation.cpp:565-581 `ExtrusionRegionSegments extrusion_segmentation(const Arachne::ExtrusionLine &subject,
+/// const PrintRegionConfig &base_config, const PerimeterRegions &perimeter_regions_clips)`
+pub fn extrusion_region_segmentation<'a>(
+    subject: &ExtrusionLine, base_config: &'a PrintRegionConfig, perimeter_regions_clips: &'a [LayerPerimeterRegion],
+) -> ExtrusionRegionSegments<'a> {
+    extrusion_segmentation(subject, &to_expolygons_clips(perimeter_regions_clips), 0)
+        .into_iter()
+        .map(|segment| ExtrusionRegionSegment::new(segment.extrusion, segment_config(segment.clip_idx, base_config, perimeter_regions_clips)))
+        .collect()
+}
 
 #[cfg(test)]
 mod tests {

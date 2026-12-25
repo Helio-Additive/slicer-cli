@@ -8,7 +8,7 @@ use libslic3r::print_config::enums as core;
 
 /// Name, parent classes, members (class of the member, key).
 pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
-    // PrintConfig.hpp:876
+    // PrintConfig.hpp:893
     (
         "PrintObjectConfig",
         &[],
@@ -120,6 +120,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionFloatsOrPercents", "bridge_acceleration"),
             ("ConfigOptionFloats", "travel_acceleration"),
             ("ConfigOptionFloatOrPercent", "first_layer_travel_acceleration"),
+            ("ConfigOptionFloats", "travel_short_distance_acceleration"),
             ("ConfigOptionFloatsOrPercents", "sparse_infill_acceleration"),
             ("ConfigOptionFloatsOrPercents", "internal_solid_infill_acceleration"),
             ("ConfigOptionFloats", "default_jerk"),
@@ -141,7 +142,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionBool", "calib_flowrate_topinfill_special_order"),
         ],
     ),
-    // PrintConfig.hpp:1032
+    // PrintConfig.hpp:1050
     (
         "PrintRegionConfig",
         &[],
@@ -190,6 +191,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionFloatOrPercent", "sparse_infill_line_width"),
             ("ConfigOptionPercent", "infill_wall_overlap"),
             ("ConfigOptionPercent", "top_bottom_infill_wall_overlap"),
+            ("ConfigOptionFloatOrPercent", "external_infill_margin"),
             ("ConfigOptionFloats", "sparse_infill_speed"),
             ("ConfigOptionPercent", "skeleton_infill_density"),
             ("ConfigOptionPercent", "skin_infill_density"),
@@ -229,6 +231,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionFloatsOrPercents", "overhang_2_4_speed"),
             ("ConfigOptionFloatsOrPercents", "overhang_3_4_speed"),
             ("ConfigOptionFloatsOrPercents", "overhang_4_4_speed"),
+            ("ConfigOptionFloatsOrPercents", "overhang_totally_speed"),
             ("ConfigOptionBool", "only_one_wall_top"),
             ("ConfigOptionFloatOrPercent", "min_width_top_surface"),
             ("ConfigOptionBool", "only_one_wall_first_layer"),
@@ -275,7 +278,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionPercent", "scarf_overhang_threshold"),
         ],
     ),
-    // PrintConfig.hpp:1176
+    // PrintConfig.hpp:1196
     (
         "MachineEnvelopeConfig",
         &[],
@@ -304,7 +307,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionFloat", "max_resonance_avoidance_speed"),
         ],
     ),
-    // PrintConfig.hpp:1216
+    // PrintConfig.hpp:1236
     (
         "GCodeConfig",
         &[],
@@ -434,7 +437,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionInts", "filament_flow_step_size"),
         ],
     ),
-    // PrintConfig.hpp:1366
+    // PrintConfig.hpp:1386
     (
         "PrintConfig",
         &["MachineEnvelopeConfig", "GCodeConfig"],
@@ -465,12 +468,15 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionBools", "enable_overhang_bridge_fan"),
             ("ConfigOptionInts", "overhang_fan_speed"),
             ("ConfigOptionEnumsGeneric", "overhang_fan_threshold"),
+            ("ConfigOptionEnumsGeneric", "overhang_threshold_participating_cooling"),
             ("ConfigOptionEnum<PrintSequence>", "print_sequence"),
             ("ConfigOptionEnum<PrintOrder>", "print_order"),
             ("ConfigOptionInts", "first_layer_print_sequence"),
             ("ConfigOptionInts", "other_layers_print_sequence"),
             ("ConfigOptionInt", "other_layers_print_sequence_nums"),
             ("ConfigOptionBools", "slow_down_for_layer_cooling"),
+            ("ConfigOptionEnumsGeneric", "cooling_slowdown_logic"),
+            ("ConfigOptionFloats", "cooling_perimeter_transition_distance"),
             ("ConfigOptionInts", "close_fan_the_first_x_layers"),
             ("ConfigOptionEnum<DraftShield>", "draft_shield"),
             ("ConfigOptionFloat", "extruder_clearance_height_to_rod"),
@@ -608,16 +614,17 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionPoint", "bed_mesh_max"),
             ("ConfigOptionPoint", "bed_mesh_probe_distance"),
             ("ConfigOptionFloat", "adaptive_bed_mesh_margin"),
+            ("ConfigOptionBool", "enable_overlap_area_carving"),
         ],
     ),
-    // PrintConfig.hpp:1563
+    // PrintConfig.hpp:1589
     (
         "FullPrintConfig",
         &["PrintObjectConfig", "PrintRegionConfig", "PrintConfig"],
         &[
         ],
     ),
-    // PrintConfig.hpp:1571
+    // PrintConfig.hpp:1597
     (
         "SLAPrintConfig",
         &[],
@@ -625,7 +632,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionString", "filename_format"),
         ],
     ),
-    // PrintConfig.hpp:1576
+    // PrintConfig.hpp:1602
     (
         "SLAPrintObjectConfig",
         &[],
@@ -670,7 +677,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionFloat", "hollowing_closing_distance"),
         ],
     ),
-    // PrintConfig.hpp:1720
+    // PrintConfig.hpp:1746
     (
         "SLAMaterialConfig",
         &[],
@@ -689,7 +696,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionEnum<SLAMaterialSpeed>", "material_print_speed"),
         ],
     ),
-    // PrintConfig.hpp:1737
+    // PrintConfig.hpp:1763
     (
         "SLAPrinterConfig",
         &[],
@@ -721,7 +728,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionFloat", "max_initial_exposure_time"),
         ],
     ),
-    // PrintConfig.hpp:1767
+    // PrintConfig.hpp:1793
     (
         "SLAFullPrintConfig",
         &["SLAPrinterConfig", "SLAPrintConfig", "SLAPrintObjectConfig", "SLAMaterialConfig"],

@@ -2076,8 +2076,7 @@ impl<'a> FillFloatingConcentric<'a> {
         // FillFloatingConcentric.cpp:952
         let new_flow: Flow = params
             .flow
-            .with_spacing(self.spacing as f32 as f64)
-            .expect("with_spacing");
+            .with_spacing_thrown(self.spacing as f32 as f64);
 
         // FillFloatingConcentric.cpp:956-959
         let mut ecc = ExtrusionEntityCollection::new();

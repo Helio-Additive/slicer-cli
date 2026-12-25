@@ -213,7 +213,10 @@ fn arrange_plate_extruders(
             }
         }
     }
-    if let Some(changes) = model.plates_custom_gcodes.get(&plate_index) {
+    // src/cli_arrange_geometry.cpp 342-347 (the front end for 7aff212): tool changes do nothing in multi-diameter mode
+    // (PartPlate.cpp 1386, CustomGCode::tool_changes_active).
+    let tool_changes_active = !crate::faithful_gate("PIN_7AFF212_CLI") || crate::custom_g_code::tool_changes_active(config);
+    if let Some(changes) = model.plates_custom_gcodes.get(&plate_index).filter(|_| tool_changes_active) {
         let count = crate::gcode::wipe_tower::cfg_strings(config, "filament_colour").len() as i32;
         used.extend(
             changes

@@ -1,4 +1,4 @@
-//! GCode.cpp:8648-9374: travel moves, retractions and tool changes.
+//! GCode.cpp:8692-9431: travel moves, retractions and tool changes.
 
 use super::{unscale_point, ETags, GCode};
 use crate::config_access::ConfigAccess;
@@ -21,7 +21,7 @@ use libslic3r::libslic3r::EPSILON;
 const G_PURGE_VOLUME_ONE_TIME: f32 = 135.0;
 const G_MAX_FLUSH_COUNT: i32 = 4;
 
-/// PrintConfig.hpp:333-339 `enum ZHopType`
+/// PrintConfig.hpp:350-356 `enum ZHopType`
 const ZHT_AUTO: i32 = 0;
 const ZHT_NORMAL: i32 = 1;
 const ZHT_SLOPE: i32 = 2;
@@ -58,7 +58,7 @@ pub(super) fn custom_gcode_changes_tool(custom_gcode: &str, tch_prefix: &str, ne
     ok
 }
 
-/// GCode.cpp:5063-5076. Orca: Klipper can't parse object names with spaces and other spetical characters
+/// GCode.cpp:5081-5094. Orca: Klipper can't parse object names with spaces and other spetical characters
 pub(super) fn sanitize_instance_name(name: &str) -> String {
     const SPECIAL: &str = " !@#$%^&*()=+[]{};:\",'";
     // Replace sequences of non-word characters with an underscore
@@ -83,13 +83,13 @@ pub(super) fn sanitize_instance_name(name: &str) -> String {
     result
 }
 
-/// GCode.cpp:5078-5085. `PrintObject::get_id()` is the place of the object in `Print::objects()` (set_object_info).
+/// GCode.cpp:5096-5103. `PrintObject::get_id()` is the place of the object in `Print::objects()` (set_object_info).
 pub(super) fn get_instance_name(instance: &PrintInstance<'_>) -> String {
     let obj_name = sanitize_instance_name(&instance.model_object.name);
     sanitize_instance_name(&format!("{obj_name}_id_{}_copy_{}", instance.object_idx, instance.id))
 }
 
-/// GCode.cpp:9287-9300
+/// GCode.cpp:9344-9357
 fn polygon_to_string(polygon: &Polygon, print: &Print<'_>) -> String {
     let point_to_string = |p: &Point| {
         let v = print.translate_point_to_print_space(p);
@@ -106,7 +106,7 @@ fn polygon_to_string(polygon: &Polygon, print: &Print<'_>) -> String {
 }
 
 impl<'a> GCode<'a> {
-    /// GCode.cpp:8649-8675. Orca: get string name of extrusion role. used for change_extruder_role_gcode
+    /// GCode.cpp:8693-8719. Orca: get string name of extrusion role. used for change_extruder_role_gcode
     pub(super) fn extrusion_role_to_string_for_parser(role: ExtrusionRole) -> &'static str {
         match role {
             ExtrusionRole::Perimeter => "Perimeter",
@@ -129,7 +129,7 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:8709-8846. This method accepts &point in print coordinates. `z` is `None` for the default `DBL_MAX`.
+    /// GCode.cpp:8753-8896. This method accepts &point in print coordinates. `z` is `None` for the default `DBL_MAX`.
     pub fn travel_to(&mut self, point: Point, role: ExtrusionRole, comment: &str, z: Option<f64>) -> String {
         // Define the travel move as a line between current position and the taget point.
         // This is expressed in print coordinates, so it will need to be translated by
@@ -159,7 +159,14 @@ impl<'a> GCode<'a> {
                 jerk_to_set = first_layer_travel_jerk;
             }
         } else {
-            if self.process_flow_value("default_acceleration") > 0.0 && self.process_flow_value("travel_acceleration") > 0.0 {
+            // use a lower acceleration for short travel moves near external perimeters to reduce ringing / VFA (vertical fine artifacts).
+            let short_travel_accel = if crate::pin_e8f1aa0!("GCODE") { self.process_flow_value("travel_short_distance_acceleration") } else { 0.0 };
+            let use_short_travel_accel = short_travel_accel > 0.5
+                && matches!(role, ExtrusionRole::ExternalPerimeter | ExtrusionRole::OverhangPerimeter)
+                && travel.length() * scaling_factor() < self.m_config.float_at("retraction_minimum_travel", self.m_writer.extruder_id_or_0() as usize);
+            if use_short_travel_accel {
+                acceleration_to_set = (short_travel_accel + 0.5).floor() as u32;
+            } else if self.process_flow_value("default_acceleration") > 0.0 && self.process_flow_value("travel_acceleration") > 0.0 {
                 acceleration_to_set = (self.process_flow_value("travel_acceleration") + 0.5).floor() as u32;
             }
             if self.process_flow_value("default_jerk") > 0.0 && self.process_flow_value("travel_jerk") > 0.0 {
@@ -251,7 +258,7 @@ impl<'a> GCode<'a> {
         gcode
     }
 
-    /// GCode.cpp:8849-8859
+    /// GCode.cpp:8899-8909
     fn to_lift_type(z_hop_type: i32) -> LiftType {
         match z_hop_type {
             ZHT_SLOPE => LiftType::LazyLift,
@@ -266,7 +273,7 @@ impl<'a> GCode<'a> {
         self.m_config.flow_int("z_hop_types", ConfigFlowDomain::Filament, self.m_writer.extruder_id_or_0())
     }
 
-    /// GCode.cpp:842-849, the lift over the prime tower: without a filament it is the automatic one.
+    /// GCode.cpp:846-853, the lift over the prime tower: without a filament it is the automatic one.
     pub(super) fn tower_lift_type(&self) -> LiftType {
         match self.m_writer.extruder() {
             Some(_) => self.layer_change_lift_type(),
@@ -274,7 +281,7 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:7271-7273, the lift of a layer change.
+    /// GCode.cpp:7317-7319, the lift of a layer change.
     pub(super) fn layer_change_lift_type(&self) -> LiftType {
         match self.z_hop_type() {
             // BBS: force to use SpiralLift when change layer if lift type is auto
@@ -283,7 +290,7 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:8869-8926, the function `is_through_overhang` of `needs_retraction`.
+    /// GCode.cpp:8919-8976, the function `is_through_overhang` of `needs_retraction`.
     /// BBS: input travel polyline must be in current plate coordinate system
     fn is_through_overhang(&self, travel: &Polyline) -> bool {
         let travel_bbox = BoundingBox::from_points(&travel.points);
@@ -337,7 +344,7 @@ impl<'a> GCode<'a> {
         false
     }
 
-    /// GCode.cpp:8861-8985
+    /// GCode.cpp:8911-9035
     fn needs_retraction(&mut self, travel: &Polyline, role: ExtrusionRole, lift_type: &mut LiftType) -> bool {
         let extruder_id = self.m_writer.extruder_id_or_0() as usize;
         if travel.length() < self.m_config.float_at("retraction_minimum_travel", extruder_id) / scaling_factor() {
@@ -412,17 +419,19 @@ impl<'a> GCode<'a> {
         true
     }
 
-    /// GCode.cpp:8987-9040
+    /// GCode.cpp:9037-9093
     pub fn retract(&mut self, toolchange: bool, is_last_retraction: bool, lift_type: LiftType, role: ExtrusionRole) -> String {
         let mut gcode = String::new();
         let Some(extruder) = self.m_writer.extruder() else { return gcode };
         let extruder_id = extruder.id() as usize;
 
         // wipe (if it's enabled for this extruder and we have a stored wipe path and no-zero wipe distance)
+        let mut wipe_performed = false;
         if self.m_config.bool_at("wipe", extruder_id)
             && self.m_wipe.has_path()
             && self.m_config.float_at("wipe_distance", extruder_id) / scaling_factor() > scaled_epsilon() as f64
         {
+            wipe_performed = crate::pin_e8f1aa0!("GCODE");
             let wipe_retractions = self.calculate_wipe_retraction_lengths(toolchange);
             gcode += &if toolchange {
                 self.m_writer.retract_for_toolchange(true, wipe_retractions.retract_length_before_wipe)
@@ -437,8 +446,9 @@ impl<'a> GCode<'a> {
         // methods even if we performed wipe, since this will ensure the entire retraction
         // length is honored in case wipe path was too short.
         let hilbert_curve = InfillPattern::IpHilbertCurve.to_int();
-        if (!self.on_first_layer() || self.m_config.int("bottom_surface_pattern") != hilbert_curve)
-            && (role != ExtrusionRole::TopSolidInfill || self.m_config.int("top_surface_pattern") != hilbert_curve)
+        if wipe_performed
+            || ((!self.on_first_layer() || self.m_config.int("bottom_surface_pattern") != hilbert_curve)
+                && (role != ExtrusionRole::TopSolidInfill || self.m_config.int("top_surface_pattern") != hilbert_curve))
         {
             gcode += &if toolchange { self.m_writer.retract_for_toolchange(false, 0.0) } else { self.m_writer.retract(false, 0.0) };
         }
@@ -489,7 +499,7 @@ impl<'a> GCode<'a> {
         config
     }
 
-    /// GCode.cpp:9042-9285
+    /// GCode.cpp:9095-9342
     pub fn set_extruder(&mut self, extruder_id: u32, print_z: f64, by_object: bool) -> String {
         if !self.m_writer.need_toolchange(extruder_id) {
             return String::new();
@@ -612,6 +622,7 @@ impl<'a> GCode<'a> {
 
         let mut dyn_config = DynamicConfig::default();
         let travel_points = self.m_travel_points;
+        let next_wipe = crate::pin_e8f1aa0!("GCODE").then_some(self.m_next_wipe);
         {
             let mut int = |key: &str, value: i32| dyn_config.set_key_value(key, Box::new(ConfigOptionInt::with_value(value)));
             int("previous_extruder", previous_extruder_id);
@@ -643,6 +654,11 @@ impl<'a> GCode<'a> {
             for (i, point) in travel_points.iter().enumerate() {
                 float(&format!("travel_point_{}_x", i + 1), point.x as f32 as f64);
                 float(&format!("travel_point_{}_y", i + 1), point.y as f32 as f64);
+            }
+            // For Snapmaker Artisian
+            if let Some(next_wipe) = next_wipe {
+                float("next_wipe_x", next_wipe.x as f64);
+                float("next_wipe_y", next_wipe.y as f64);
             }
             float("flush_length", wipe_length as f64);
             let flush_count = cpp_min(G_MAX_FLUSH_COUNT, (wipe_volume / G_PURGE_VOLUME_ONE_TIME).round() as i32);
@@ -730,16 +746,25 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:9301-9351. this function iterator PrintObject and assign a seqential id to each object.
+    /// Whether `set_object_info` numbers the objects and their copies: it is called to exclude objects only and writes nothing for
+    /// a printer of Bambu Lab or a firmware that cannot do it.
+    ///
+    /// FIDELITY-NOTE: without it the C++ writes members that never got a value into the comments of the objects. Here they are 0.
+    pub(super) fn has_object_info(&self) -> bool {
+        let gflavor = gcode_flavor(self.print.config());
+        let known = matches!(gflavor, GCodeFlavor::GcfKlipper | GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware | GCodeFlavor::GcfRepRapFirmware);
+        self.m_enable_exclude_object && !self.print.is_bbl_printer() && known
+    }
+
+    /// GCode.cpp:9358-9408. this function iterator PrintObject and assign a seqential id to each object.
     /// this id is used to generate unique object id for each object.
     pub(super) fn set_object_info(&self) -> String {
+        let mut gcode = String::new();
+        if !self.has_object_info() {
+            return gcode;
+        }
         let print = self.print;
         let gflavor = gcode_flavor(print.config());
-        let marlin = matches!(gflavor, GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware | GCodeFlavor::GcfRepRapFirmware);
-        if print.is_bbl_printer() || (gflavor != GCodeFlavor::GcfKlipper && !marlin) {
-            return String::new();
-        }
-        let mut gcode = String::new();
         for inst in print.instances() {
             let center = inst.get_bounding_box().center();
             let center = print.translate_to_print_space(Vec2d::new(center.x, center.y));
@@ -764,7 +789,7 @@ impl<'a> GCode<'a> {
         gcode
     }
 
-    /// GCode.cpp:9361-9368. convert a model-space scaled point into G-code coordinates
+    /// GCode.cpp:9418-9425. convert a model-space scaled point into G-code coordinates
     pub fn gcode_to_point(&self, point: Vec2d) -> Point {
         let mut pt = Vec2d::new(point.x - self.m_origin.x, point.y - self.m_origin.y);
         if let Some(extruder) = self.m_writer.extruder() {
@@ -776,7 +801,7 @@ impl<'a> GCode<'a> {
         Point::new((pt.x / scaling_factor()) as i64, (pt.y / scaling_factor()) as i64)
     }
 
-    /// GCode.cpp:9370-9374
+    /// GCode.cpp:9427-9431
     pub fn point_to_gcode_quantized(&self, point: Point) -> Vec2d {
         let p = self.point_to_gcode(point);
         Vec2d::new(crate::g_code_writer::quantize_xyzf(p.x), crate::g_code_writer::quantize_xyzf(p.y))

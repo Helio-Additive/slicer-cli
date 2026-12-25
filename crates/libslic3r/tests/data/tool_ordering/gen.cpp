@@ -2346,6 +2346,21 @@ static void write_sorted(Print *print, ToolOrdering &to, const Cfg &c)
     }
 }
 
+// Whether a layer is left with the filament -1. ToolOrdering::handle_dontcare_extruder gives it to the later layers when
+// the first layer prints nothing and every other one only "don't care" (0) filaments, which no preset can ask for, and
+// sort_and_build_data then reads the filament settings out of bounds. At 56a57d0 the skirt's filament in the first layer
+// kept every case here from it; at 7aff212 the ordering before the sort is what such a case writes.
+static bool names_no_filament(const ToolOrdering &to)
+{
+#ifndef PIN_56A57D0
+    for (const LayerTools &lt : to.m_layer_tools)
+        for (unsigned int filament : lt.extruders)
+            if (filament == (unsigned int) -1)
+                return true;
+#endif
+    return false;
+}
+
 static void case_sorted_build()
 {
     for (int it = 0; it < 200; ++it) {
@@ -2388,9 +2403,14 @@ static void case_sorted_build()
         arrow();
         try {
             ToolOrdering to(*print, first, prime);
-            to.sort_and_build_data(*print, first, prime);
-            tok("ok");
-            write_sorted(print, to, c);
+            if (names_no_filament(to)) {
+                tok("none");
+                write_layer_tools_build(to);
+            } else {
+                to.sort_and_build_data(*print, first, prime);
+                tok("ok");
+                write_sorted(print, to, c);
+            }
         } catch (const std::exception &e) {
             tok("ERR");
             ts(e.what());
@@ -2398,9 +2418,14 @@ static void case_sorted_build()
         try {
             PrintObject *obj = print2->m_objects.front();
             ToolOrdering to(*obj, first, prime);
-            to.sort_and_build_data(*obj, first, prime);
-            tok("ok");
-            write_sorted(print2, to, c);
+            if (names_no_filament(to)) {
+                tok("none");
+                write_layer_tools_build(to);
+            } else {
+                to.sort_and_build_data(*obj, first, prime);
+                tok("ok");
+                write_sorted(print2, to, c);
+            }
         } catch (const std::exception &e) {
             tok("ERR");
             ts(e.what());

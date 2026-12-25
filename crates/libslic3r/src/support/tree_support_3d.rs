@@ -3364,9 +3364,9 @@ fn expolygons_provider(src: &[ExPolygon]) -> Polygons {
 ///
 /// `print_object.print()` is `print`; `print_object.print()->canceled()` is `canceled` (the crate's Print keeps
 /// its cancel state private, as `TreeSupport::canceled` of support/tree_support.rs says).
-/// `PrintObject::project_and_append_custom_facets` (PrintObject.cpp:6726-6765) is not ported over the faithful
-/// PrintObject: the caller hands it in as `custom_facets_projector` (the trait of support/tree_support.rs);
-/// without one the object counts as not painted, which is what the C++ does for a model without painted facets.
+/// `PrintObject::project_and_append_custom_facets` (PrintObject.cpp:6726-6765) comes in as `custom_facets_projector`
+/// (the trait of support/tree_support.rs, `print_object::faithful::PaintedSupports`); without one the object counts as
+/// not painted, which is what the C++ does for a model without painted facets.
 /// Both `tbb::parallel_for` are plain loops: every layer writes only its own slot. An exception of the C++
 /// (a flow that cannot be made, a cancellation while the modifier volumes are sliced) is the `Err`.
 pub fn generate_overhangs(
@@ -4887,8 +4887,12 @@ pub fn generate_initial_areas(
             let min_xy_dist = config.xy_distance > xy_min_distance;
             let collision_radius: Coord =
                 config.get_radius(0, 0.) + if min_xy_dist { std::cmp::max(0, xy_min_distance - config.xy_min_distance) } else { 0 };
+            // TreeSupport3D.cpp:1300-1304 (pin 7aff212): with min_xy_dist false (xy <= half the outer wall's width)
+            // the fallback below is off, so the outset is the same as with it true; otherwise the narrow overhang
+            // of a steep slope finds no place to land and loses its support. The pin before added the half line
+            // width only with min_xy_dist.
             let extra_outset: Coord = std::cmp::max(0, config.min_radius - config.support_line_width / 2)
-                + if min_xy_dist { config.support_line_width / 2 } else { 0 };
+                + if min_xy_dist || crate::pin_7aff212!("TREE_VOLUMES") { config.support_line_width / 2 } else { 0 };
 
             // take the least restrictive avoidance possible
             let relevant_forbidden: Polygons;
@@ -9964,8 +9968,8 @@ pub static GENERATE_SUPPORT_AREAS_IN_TOOLPATHS: std::sync::atomic::AtomicBool = 
 /// The object of `print_object_ids` is the one `tree_support` holds (`TreeSupport::m_object`; in this crate the
 /// TreeSupport borrows its object apart from the print, so `print.get_object(id)` of the C++ is that object here:
 /// `group_meshes_with` / `precalculate_with`). The fillers of the support toolpaths come in as `fill_factory`.
-/// The timing statistics (`std::chrono`, the log lines) are not kept except for `support_stage_times()`;
-/// `print.set_status()` (:4950, :5103) is the caller's. An exception of the C++ is the `Err`.
+/// The timing statistics (`std::chrono`, the log lines) are not kept except for `support_stage_times()`.
+/// An exception of the C++ is the `Err`.
 pub fn generate_support_areas(
     print: &pf::Print,
     tree_support: &mut crate::support::tree_support::TreeSupport<'_>,
@@ -10160,6 +10164,8 @@ pub fn generate_support_areas(
 
             // ### Propagate the influence areas downwards. This is an inherently serial operation.
             // :4951
+            // TreeSupport3D.cpp 4952
+            print.base.base.set_status(60, "Generating support", 0, -1);
             create_layer_pathing(&volumes, config, &mut move_bounds, throw_on_cancel);
 
             // ### Set a point in each influence area
@@ -10391,6 +10397,8 @@ pub fn generate_support_areas(
         let support_toolpath_begin_time = std::time::Instant::now();
         let object_config = object.config().clone();
         GENERATE_SUPPORT_AREAS_IN_TOOLPATHS.store(true, std::sync::atomic::Ordering::Relaxed);
+        // TreeSupport3D.cpp 5105
+        print.base.base.set_status(69, "Generating support", 0, -1);
         let toolpaths_result = generate_support_toolpaths(
             &mut object.m_support_layers,
             &object_config,
@@ -10689,6 +10697,8 @@ pub fn live_support_layers_from_faithful(support_layers: &[pf::SupportLayer]) ->
             let mut layer = crate::layer::Layer::new(sl.layer.id(), sl.layer.object_id(), sl.layer.height, sl.layer.print_z, sl.layer.slice_z);
             layer.lslices = crate::engine::engine().support_layer_live_islands(sl);
             layer.support_fills = Some(sl.support_fills.clone());
+            layer.support_inner_tree = sl.layer.support_inner_tree;
+            layer.support_lslices = sl.layer.lslices.clone();
             layer
         })
         .collect()
@@ -10732,17 +10742,29 @@ pub fn faithful_layers_from_live(obj: &mut pf::PrintObject, layers: &[crate::lay
 /// `Print::shrinkage_compensation()` reads the extruders of the print's objects, so the first apply makes objects of the
 /// model's size and the second replaces them by compensated ones.
 pub fn assemble_faithful_print(model: &crate::model::Model, config: &crate::print_config::config_def::DynamicPrintConfig) -> pf::Print {
-    let print = assemble_print_of_size(model, config, None);
+    assemble_faithful_print_with_variants(model, config, &[0])
+}
+
+/// [`assemble_faithful_print`] for a printer of several extruder variants: `config` is the full config after
+/// `update_values_to_printer_extruders`, and `print_variant_index` what that returned (PrintApply.cpp:1438-1451),
+/// which the variant options of an object, a part or a height range are read through.
+pub fn assemble_faithful_print_with_variants(
+    model: &crate::model::Model,
+    config: &crate::print_config::config_def::DynamicPrintConfig,
+    print_variant_index: &[i32],
+) -> pf::Print {
+    let print = assemble_print_of_size(model, config, print_variant_index, None);
     if !crate::engine::engine().filaments_compensate_shrinkage(config) {
         return print;
     }
     let compensation = crate::engine::engine().print_shrinkage_compensation(&print);
-    assemble_print_of_size(model, config, Some(&compensation))
+    assemble_print_of_size(model, config, print_variant_index, Some(&compensation))
 }
 
 fn assemble_print_of_size(
     model: &crate::model::Model,
     config: &crate::print_config::config_def::DynamicPrintConfig,
+    print_variant_index: &[i32],
     shrinkage_compensation: Option<&crate::geometry::geometry::Vec3d>,
 ) -> pf::Print {
     use crate::config::{ConfigBase, ConfigOptionInts, ConfigOptionResolver};
@@ -10764,8 +10786,7 @@ fn assemble_print_of_size(
     if crate::faithful_gate("PRINT_APPLY_SCARF_SEAM") && crate::print_apply::model_uses_scarf_seam(model, &new_full_config) {
         new_full_config.set_bool("has_scarf_joint_seam", true, true).unwrap();
     }
-    // PrintApply.cpp:1438-1456: one extruder.
-    let mut print_variant_index: Vec<i32> = vec![0];
+    let mut print_variant_index: Vec<i32> = print_variant_index.to_vec();
     print.base.base.m_ori_full_print_config = new_full_config.clone();
     let filament_maps: Vec<i32> = new_full_config
         .option("filament_map")
@@ -10774,12 +10795,32 @@ fn assemble_print_of_size(
         .unwrap_or_else(|| vec![1]);
     // PrintApply.cpp:1495-1506
     let mut filament_overrides = DynamicPrintConfig::new();
-    let print_diff = print_config_diffs(&print.m_config, &new_full_config, &mut filament_overrides, 0, &filament_maps);
-    let full_config_diff = full_print_config_diffs(&print.base.base.m_full_print_config, &new_full_config, 0);
+    // `this->m_plate_index`, which the front end sets with the model's.
+    let plate_index = if crate::faithful_gate("PRINT_APPLY_PLATE_INDEX") { model.curr_plate_index } else { 0 };
+    let print_diff = print_config_diffs(&print.m_config, &new_full_config, &mut filament_overrides, plate_index, &filament_maps);
+    let full_config_diff = full_print_config_diffs(&print.base.base.m_full_print_config, &new_full_config, plate_index);
     let object_diff = print.m_default_object_config.diff(&new_full_config).unwrap();
     let region_diff = print.m_default_region_config.diff(&new_full_config).unwrap();
     // PrintApply.cpp:1644-1678
     if !full_config_diff.is_empty() {
+        // PrintApply.cpp:1655-1662: the placeholder parser's own configuration is cleared, takes the profile aliases
+        // for PrintBase::output_filename() and then the filament overrides, so that a custom G-code reads an extruder's
+        // retraction option as its filament overrides it ("Placeholders do not respect filament overrides.").
+        // `PRINT_APPLY_PLACEHOLDER_OVERRIDES=0` gives the earlier arm, where the parser read the machine's values.
+        if crate::faithful_gate("PRINT_APPLY_PLACEHOLDER_OVERRIDES") {
+            let pp = &mut print.base.base.m_placeholder_parser;
+            pp.clear_config();
+            for (alias, key) in [
+                ("print_preset", "print_settings_id"),
+                ("filament_preset", "filament_settings_id"),
+                ("printer_preset", "printer_settings_id"),
+            ] {
+                if let Some(opt) = ConfigOptionResolver::option(&new_full_config, key) {
+                    pp.set(alias, crate::config::ConfigOption::clone(opt));
+                }
+            }
+            let _ = pp.apply_config(&filament_overrides);
+        }
         let _ = print.m_config.apply_only(&new_full_config, &print_diff, true);
         let keys = filament_overrides.keys();
         let _ = print.m_config.apply_only(&filament_overrides, &keys, true);
@@ -10791,6 +10832,13 @@ fn assemble_print_of_size(
     let num_extruders = print.m_config.option("filament_diameter").and_then(|o| o.as_vector_base()).map(|v| v.size()).unwrap_or(0);
     let num_total_filaments = crate::engine::engine().num_total_filaments(num_extruders, &new_full_config);
     print.m_model = model.clone();
+    // PrintApply.cpp 1727-1730 (7aff212): the Print's model keeps the custom G-codes as they take effect, so that
+    // everything reading print.model() skips the ToolChange items that do not.
+    if crate::pin_7aff212!("PRINT_APPLY") {
+        for plate_custom_gcodes in print.m_model.plates_custom_gcodes.values_mut() {
+            *plate_custom_gcodes = crate::custom_g_code::effective_custom_gcodes(plate_custom_gcodes, &new_full_config);
+        }
+    }
     // PrintApply.cpp:1958-1990: the PrintObjects of every ModelObject, in the order of the model.
     let mut statuses: Vec<(usize, Vec<PrintObjectTrafoAndInstances>)> = Vec::new();
     for (mo_idx, model_object) in print.m_model.objects.iter().enumerate() {
@@ -10802,7 +10850,18 @@ fn assemble_print_of_size(
     }
     for (mo_idx, print_instances) in &statuses {
         let model_object = &print.m_model.objects[*mo_idx];
-        let config = object_config_from_model_object(&print.m_default_object_config, model_object, num_total_filaments, &mut print_variant_index);
+        let mut config = object_config_from_model_object(&print.m_default_object_config, model_object, num_total_filaments, &mut print_variant_index);
+        // PrintApply.cpp 1981-1983 (7aff212): `apply_multi_diameter_object_tuning(config, *model_object,
+        // m_single_diameter_layering_nozzle)`, with the nozzle the Print holds before this apply resolves its own.
+        if crate::pin_7aff212!("PRINT_APPLY") {
+            crate::print_apply::apply_multi_diameter_object_tuning(
+                &print.base.base.m_full_print_config,
+                &print.m_config,
+                &mut config,
+                model_object,
+                print.m_single_diameter_layering_nozzle,
+            );
+        }
         for pi in print_instances {
             // PrintApply.cpp:1983 `new PrintObject(this, model_object, trafo, std::move(instances))`
             let mut po = pf::PrintObject::new(&mut print, *mo_idx, pi.trafo, pi.instances.clone());
@@ -10829,6 +10888,9 @@ fn assemble_print_of_size(
         let xy = *print.m_objects[i].m_config.opt_float("xy_contour_compensation") as f32;
         let painting_extruders = if crate::engine::engine().painted_objects_read_the_model() {
             crate::print_apply::painting_extruders_of(model_object, num_extruders, &new_full_config)
+        } else if num_extruders > 1 && model_object.volumes.iter().any(|v| !v.mmu_segmentation_facets.is_empty()) {
+            // PrintApply.cpp:2131-2139 of Bambu Studio: with more than one filament and a painted part, a region of every filament.
+            (1..=num_extruders as u32).collect()
         } else {
             Vec::new()
         };
@@ -10843,7 +10905,7 @@ fn assemble_print_of_size(
             if model_object.is_mm_painted() { 0.0 } else { xy },
             &painting_extruders,
             &mut print_variant_index,
-            false,
+            model_object.is_fuzzy_skin_painted(),
             &[],
         );
         for k in i..end {
@@ -10871,6 +10933,32 @@ fn assemble_print_of_size(
     if (single_nozzle - print.m_single_diameter_layering_nozzle).abs() > EPSILON {
         print.m_single_diameter_layering_nozzle = single_nozzle;
     }
+    // PrintApply.cpp 2312-2328 (7aff212): the object configs above are tuned with the single-diameter result of the
+    // apply before. Retune with the result just resolved, which is the actual nozzle instead of the printer's first
+    // nozzle slot.
+    if crate::pin_7aff212!("PRINT_APPLY") && crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(&new_full_config) {
+        for i in 0..print.m_objects.len() {
+            let mut tuned_config = print.m_objects[i].m_config.clone();
+            crate::print_apply::apply_multi_diameter_object_tuning(
+                &print.base.base.m_full_print_config,
+                &print.m_config,
+                &mut tuned_config,
+                &print.m_model.objects[print.m_objects[i].m_model_object],
+                print.m_single_diameter_layering_nozzle,
+            );
+            print.m_objects[i].m_config = tuned_config;
+        }
+    }
+    // PrintApply.cpp 2329-2339 (7aff212): Whether the support generators keep the top gap instead of following the
+    // overhang nozzle. Switching between a user gap and auto can keep the same value (0.2 both ways) yet change how
+    // the tree support splits the gap per overhang nozzle.
+    if crate::pin_7aff212!("PRINT_APPLY") {
+        let support_top_z_fixed = crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(&new_full_config)
+            && crate::print_config::config_def::project_support_z_distance(&print.base.base.m_full_print_config, "support_top_z_distance") >= 0.;
+        for object in &mut print.m_objects {
+            object.m_support_top_z_fixed = support_top_z_fixed;
+        }
+    }
     // PrintApply.cpp:2326-2331
     for i in 0..print.m_objects.len() {
         pf::PrintObject::update_slicing_parameters(&mut print, i);
@@ -10897,18 +10985,69 @@ pub fn generate_support_material_bambu(
 ) -> crate::Result<()> {
     use crate::config::ConfigEnum;
     let sp = this.slicing_parameters().clone();
+    // PAINTED_SUPPORTS (faithful): the painted enforcers and blockers reach the supports. `=0`: they are left out.
+    let painted = crate::faithful_gate("PAINTED_SUPPORTS");
     let support_type = crate::print_config::enums::SupportType::from_int(crate::gcode::wipe_tower::cfg_enum(this.config(), "support_type"));
     if !crate::print_config::config_def::is_tree(support_type) {
-        return crate::support::support_material::material::PrintObjectSupportMaterial::new(this, print, &sp)
-            .and_then(|mut support_material| support_material.generate(this, fill_factory));
+        let mut support_material = crate::support::support_material::material::PrintObjectSupportMaterial::new(this, print, &sp)?;
+        if painted {
+            support_material.custom_facets_projector = Some(&crate::print_object::faithful::PaintedSupports);
+        }
+        support_material.generate(this, fill_factory)?;
+    } else {
+        // TreeSupport.cpp:632 m_machine_border.contour = get_bed_shape_with_excluded_area(*m_print_config);
+        let bed = get_bed_shape_with_excluded_area(print.full_print_config(), false);
+        // PrintObject.cpp: the SupportParameters constructor throws on an invalid flow.
+        let params = SupportParameters::new(this, print).map_err(|e| crate::Error::Slicing(format!("{e:?}")))?;
+        let organic = OrganicTreeSupport3D { idx, fill_factory, throw_on_cancel: &|| {} };
+        let mut ts = crate::support::tree_support::TreeSupport::new(this, print, &sp, params, &bed);
+        if painted {
+            ts.custom_facets_projector = Some(Box::new(crate::print_object::faithful::PaintedSupports));
+        }
+        ts.generate(fill_factory, &organic)?;
     }
-    // TreeSupport.cpp:632 m_machine_border.contour = get_bed_shape_with_excluded_area(*m_print_config);
-    let bed = get_bed_shape_with_excluded_area(print.full_print_config(), false);
-    // PrintObject.cpp: the SupportParameters constructor throws on an invalid flow.
-    let params = SupportParameters::new(this, print).map_err(|e| crate::Error::Slicing(format!("{e:?}")))?;
-    let organic = OrganicTreeSupport3D { idx, fill_factory, throw_on_cancel: &|| {} };
-    let mut ts = crate::support::tree_support::TreeSupport::new(this, print, &sp, params, &bed);
-    ts.generate(fill_factory, &organic)
+    pin_raft_layers_to_the_raft_filament(this, print, &sp, support_type);
+    Ok(())
+}
+
+/// PrintObject.cpp 6104-6122 (7aff212), the end of `_generate_support_material()`:
+/// BBS multi-diameter: pin the raft layers to the filament the raft was sized for, so ToolOrdering and the
+/// G-code export print them with it instead of whatever "don't care" filament is active.
+fn pin_raft_layers_to_the_raft_filament(
+    this: &mut pf::PrintObject,
+    print: &pf::Print,
+    m_slicing_params: &crate::slicing::SlicingParams,
+    support_type: crate::print_config::enums::SupportType,
+) {
+    use crate::config::ConfigEnum;
+    use crate::print_config::enums::SupportMaterialStyle;
+    use crate::support::support_parameters::{config_flag_or_false, resolve_support_style};
+    if m_slicing_params.raft_filament_id > 0 {
+        let print_config = print.config();
+        let support_style = SupportMaterialStyle::from_int(crate::gcode::wipe_tower::cfg_enum(this.config(), "support_style"));
+        let tree = crate::print_config::config_def::is_tree(support_type)
+            && resolve_support_style(
+                support_style,
+                support_type,
+                this.has_variable_layer_heights,
+                m_slicing_params.soluble_interface,
+                config_flag_or_false(print_config, "heat_preserve_mode"),
+                config_flag_or_false(print_config, "enable_support_ring"),
+                print.uses_multiple_nozzle_diameters(),
+            ) != SupportMaterialStyle::SmsTreeOrganic;
+        for layer_id in 0..this.support_layer_count() {
+            let layer = &mut this.m_support_layers[layer_id];
+            if layer_id >= m_slicing_params.raft_layers()
+                && (!tree || layer.layer.print_z > m_slicing_params.object_print_z_min + crate::libslic3r::EPSILON)
+            {
+                break;
+            }
+            layer.planned_filament_id = m_slicing_params.raft_filament_id;
+            layer.planned_nozzle_diameter = m_slicing_params.raft_nozzle_diameter;
+            layer.planned_interface_filament_id = m_slicing_params.raft_interface_filament_id;
+            layer.planned_interface_nozzle_diameter = m_slicing_params.raft_interface_nozzle_diameter;
+        }
+    }
 }
 
 /// The live caller of the tree supports (gate `TREE_SUPPORT_ORGANIC_PIN`, print.rs / print_object.rs):
@@ -10924,7 +11063,16 @@ pub fn generate_live_tree_support(
     live_layers: &[crate::layer::Layer],
 ) -> Option<crate::Result<Vec<crate::layer::Layer>>> {
     let k = print.m_objects.iter().position(|o| o.m_model_object == model_object_id)?;
-    faithful_layers_from_live(&mut print.m_objects[k], live_layers);
+    generate_live_tree_support_at(print, k, live_layers)
+}
+
+/// [`generate_live_tree_support`] for the print object `k`.
+pub(crate) fn generate_live_tree_support_at(
+    print: &mut pf::Print,
+    k: usize,
+    live_layers: &[crate::layer::Layer],
+) -> Option<crate::Result<Vec<crate::layer::Layer>>> {
+    faithful_layers_from_live(print.m_objects.get_mut(k)?, live_layers);
     // R1037 TREE_VARIABLE_LAYER_HEIGHTS_PIN (faithful): Print::validate sets the flag before the slice (Print.cpp
     // 1519-1532), and SupportParameters then resolves a default tree style to Hybrid instead of Organic
     // (SupportParameters.hpp 199-211), which lays a raft without the organic pipeline's base loop. `=0`: the flag
@@ -10933,6 +11081,9 @@ pub fn generate_live_tree_support(
         set_live_has_variable_layer_heights(print, k);
     }
     let mut po = print.m_objects.remove(k);
+    // PrintObject.cpp 1334 `this->clear_support_layers();`: the live objects are instances of the print object, which holds
+    // the supports of the one before.
+    po.m_support_layers.clear();
     let res = crate::engine::engine().print_object_generate_support_material(&mut po, k, print, &EngineSupportFillFactory::new(None));
     if res.is_ok() {
         crate::stage_dump::pp_supports(po.support_layers());
@@ -10984,12 +11135,14 @@ fn set_live_has_variable_layer_heights(print: &mut pf::Print, k: usize) {
 /// (`live_support_layers_from_faithful`), or None when `print` has no object of that ModelObject.
 pub fn generate_live_normal_support(
     print: &mut pf::Print,
-    model_object_id: usize,
+    k: usize,
     live_layers: &[crate::layer::Layer],
 ) -> Option<crate::Result<Vec<crate::layer::Layer>>> {
-    let k = print.m_objects.iter().position(|o| o.m_model_object == model_object_id)?;
-    faithful_layers_from_live(&mut print.m_objects[k], live_layers);
+    faithful_layers_from_live(print.m_objects.get_mut(k)?, live_layers);
     let mut po = print.m_objects.remove(k);
+    // PrintObject.cpp 1334 `this->clear_support_layers();`: the live objects are instances of the print object, which holds
+    // the supports of the one before.
+    po.m_support_layers.clear();
     let res = crate::engine::engine().print_object_generate_support_material(&mut po, k, print, &EngineSupportFillFactory::new(None));
     if res.is_ok() {
         crate::stage_dump::pp_supports(po.support_layers());
