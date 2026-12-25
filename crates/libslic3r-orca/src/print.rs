@@ -142,6 +142,11 @@ pub struct Print<'a> {
     m_layered_nozzle_group_result: Option<Arc<LayeredNozzleGroupResult>>,
     /// `Print::m_has_auto_filament_map_result`
     m_has_auto_filament_map_result: bool,
+    /// `Print::m_slice_used_filaments` and `Print::m_slice_used_filaments_first_layer` (Print.hpp:1249-1253)
+    m_slice_used_filaments: Vec<u32>,
+    m_slice_used_filaments_first_layer: Vec<u32>,
+    /// `Print::m_filament_self_index` (Print.cpp:5130-5162)
+    m_filament_self_index: Vec<i32>,
     /// `Print::m_default_object_config`, `Print::m_default_region_config`
     m_default_object_config: DynamicPrintConfig,
     m_default_region_config: DynamicPrintConfig,
@@ -186,6 +191,8 @@ impl<'a> Print<'a> {
             this.m_filament_overrides = configs.m_filament_overrides.clone();
             this.m_layered_nozzle_group_result = configs.m_layered_nozzle_group_result.clone();
             this.m_has_auto_filament_map_result = configs.m_has_auto_filament_map_result;
+            // Print.cpp:4808
+            this.update_filament_self_index_cache();
         }
         this.process_skirt_brim()?;
         Ok(this)
@@ -232,7 +239,7 @@ impl<'a> Print<'a> {
         }
 
         let m_perimeters = region_perimeters(live.objects());
-        Ok(Print {
+        let mut this = Print {
             live,
             model,
             m_default_object_config: class("PrintObjectConfig"),
@@ -242,6 +249,9 @@ impl<'a> Print<'a> {
             m_full_print_config,
             m_layered_nozzle_group_result: None,
             m_has_auto_filament_map_result: false,
+            m_slice_used_filaments: Vec::new(),
+            m_slice_used_filaments_first_layer: Vec::new(),
+            m_filament_self_index: Vec::new(),
             m_filament_overrides,
             instances,
             m_entity_places: entity_places(live.objects(), &m_perimeters),
@@ -253,7 +263,10 @@ impl<'a> Print<'a> {
             m_support_brim: ExtrusionEntityCollection::new(),
             m_first_layer_convex_hull: Polygon::default(),
             m_skirt_convex_hull: Vec::new(),
-        })
+        };
+        // PrintApply.cpp:1709
+        this.update_filament_self_index_cache();
+        Ok(this)
     }
 
     pub fn wipe_tower_data(&self) -> &WipeTowerData {
@@ -515,6 +528,91 @@ impl<'a> Print<'a> {
         get_extruder_id(&self.m_config, filament_id)
     }
 
+    /// Print.hpp:1253 `std::vector<unsigned int> get_slice_used_filaments(bool first_layer) const`
+    pub fn get_slice_used_filaments(&self, first_layer: bool) -> &[u32] {
+        if first_layer {
+            &self.m_slice_used_filaments_first_layer
+        } else {
+            &self.m_slice_used_filaments
+        }
+    }
+
+    /// Print.hpp:1367 `bool need_check_multi_filaments_compatibility() const`: `m_need_check_multi_filaments_compatibility`
+    /// is true (Print.hpp:1596) until a command line's `allow_mix_temp` clears it, which this command line does not take.
+    pub fn need_check_multi_filaments_compatibility(&self) -> bool {
+        true
+    }
+
+    /// Print.cpp:5124-5127 `int Print::get_filament_config_indx(int filament_id, int layer_id, bool use_cache)`.
+    /// The caches of the C++ hold what `get_config_index` returns.
+    pub fn get_filament_config_indx(&self, filament_id: i32, layer_id: i32) -> i32 {
+        // Print.cpp:5171-5204 `Print::get_config_index(..., FilamentIndexMap *index_map)`
+        let Some(group_result) = &self.m_layered_nozzle_group_result else {
+            // Orca: defensive — when no grouping producer has published a result yet, fall back to the
+            // static identity: one filament-variant column per filament.
+            return filament_id;
+        };
+        let Some(nozzle_info) = group_result.get_nozzle_for_filament(filament_id, layer_id) else { return 0 };
+        let extruder_type = enum_at(&self.m_config, "extruder_type", nozzle_info.extruder_id as usize);
+        crate::print_config::get_config_index_base(
+            nozzle_info.volume_type as i32,
+            extruder_type,
+            filament_id + 1,
+            self.m_config.strings("filament_extruder_variant"),
+            &self.m_filament_self_index,
+        )
+    }
+
+    /// Print.cpp:5164-5169 `int Print::get_nozzle_config_index(int filament_id, int layer_id)`
+    pub fn get_nozzle_config_index(&self, filament_id: i32, layer_id: i32) -> i32 {
+        // Print.cpp:5206-5237 `Print::get_config_index(..., PrintIndexMap &index_map)`
+        let Some(group_result) = &self.m_layered_nozzle_group_result else {
+            // Orca: same static fallback as the filament overload; the slot degenerates to the filament's
+            // extruder column (filament_map is 1 based, get_extruder_id guards the filament id range).
+            return self.get_extruder_id(filament_id as u32) as i32;
+        };
+        let Some(nozzle_info) = group_result.get_nozzle_for_filament(filament_id, layer_id) else { return 0 };
+        let extruder_id = nozzle_info.extruder_id + 1; // to 1 based
+        let extruder_type = enum_at(&self.m_config, "extruder_type", nozzle_info.extruder_id as usize);
+        // Orca: print_extruder_id/print_extruder_variant are PrintRegionConfig members in this codebase;
+        // the process-wide expanded values live in the default region config (regions never override them).
+        crate::print_config::get_config_index_base(
+            nozzle_info.volume_type as i32,
+            extruder_type,
+            extruder_id,
+            self.m_default_region_config.strings("print_extruder_variant"),
+            self.m_default_region_config.ints("print_extruder_id"),
+        )
+    }
+
+    /// Print.cpp:5130-5162
+    fn update_filament_self_index_cache(&mut self) {
+        let has = |config: &DynamicPrintConfig| config.option("filament_self_index").is_some();
+        let values: Vec<i32> = if has(&self.m_full_print_config) {
+            self.m_full_print_config.ints("filament_self_index").to_vec()
+        } else if has(&self.m_ori_full_print_config) {
+            self.m_ori_full_print_config.ints("filament_self_index").to_vec()
+        } else {
+            self.m_config.ints("filament_self_index").to_vec()
+        };
+
+        let expected_size = self.m_config.strings("filament_extruder_variant").len();
+        self.m_filament_self_index.clear();
+        if expected_size == 0 {
+            return;
+        }
+        self.m_filament_self_index.resize(expected_size, 1);
+        if !values.is_empty() {
+            for i in 0..expected_size {
+                let mut v = if i < values.len() { values[i] } else { 1 };
+                if v <= 0 {
+                    v = 1;
+                }
+                self.m_filament_self_index[i] = v;
+            }
+        }
+    }
+
     /// Print.cpp:5093-5098
     pub fn set_nozzle_group_result(&mut self, result: Arc<LayeredNozzleGroupResult>) {
         self.m_layered_nozzle_group_result = Some(result);
@@ -688,8 +786,7 @@ impl<'a> Print<'a> {
                 self.m_config.apply(&filament_overrides, true).map_err(err)?;
             }
         }
-        // `update_filament_self_index_cache()` (Print.cpp:5130-5165) fills what the lookups of a filament's values for an
-        // extruder variant read; there is one variant here.
+        self.update_filament_self_index_cache();
         self.m_has_auto_filament_map_result = true;
         Ok(())
     }
@@ -730,6 +827,19 @@ impl<'a> Print<'a> {
         self.m_skirt_convex_hull.clear();
         self.m_first_layer_convex_hull.points.clear();
         self.m_brim_map = vec![ExtrusionEntityCollection::new(); self.objects().len()];
+
+        if self.is_by_object() {
+            return Err("OrcaSlicer's skirt and brim of a print by object are not ported yet (Print.cpp 3718-3848)".to_string());
+        }
+        // Print.cpp:3850-3864
+        {
+            let mut tool_ordering = self.tool_ordering().clone();
+            tool_ordering.assign_custom_gcodes(self);
+
+            let first_layer_used_filaments = tool_ordering.layer_tools().first().map(|layer_tools| layer_tools.extruders.clone()).unwrap_or_default();
+            self.m_slice_used_filaments_first_layer = first_layer_used_filaments;
+            self.m_slice_used_filaments = tool_ordering.all_extruders().to_vec();
+        }
 
         if self.has_skirt() && self.m_config.int("skirt_loops") > 0 {
             return Err("OrcaSlicer's skirt is not ported yet (Print.cpp Print::_make_skirt)".to_string());
@@ -994,6 +1104,12 @@ pub fn brim_flow(m_config: &DynamicPrintConfig, region_config: &DynamicPrintConf
 /// Print.cpp:3097-3100 `double Print::skirt_first_layer_height() const`
 fn skirt_first_layer_height(m_config: &DynamicPrintConfig) -> f64 {
     m_config.float("initial_layer_print_height")
+}
+
+/// `config.<key>.get_at(i)` of a `ConfigOptionEnumsGeneric`: the first value stands for a place past the end.
+pub fn enum_at(config: &DynamicPrintConfig, key: &str, i: usize) -> i32 {
+    let values = &config.option(key).and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionEnumsGeneric>()).unwrap_or_else(|| panic!("the configuration has no option {key}")).values;
+    values.get(i).copied().unwrap_or_else(|| values[0])
 }
 
 /// Print.cpp:5065-5072 `size_t Print::get_extruder_id(unsigned int filament_id) const`

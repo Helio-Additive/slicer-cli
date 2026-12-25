@@ -351,6 +351,13 @@ pub fn find_variant_index(variant: &str, variant_id_1based: i32, variant_list: &
     (0..count).find(|&index| same_id(index)).map_or(-1, |index| index as i32)
 }
 
+/// PrintConfig.cpp:833-838 `int get_config_index_base(NozzleVolumeType volume_type, ExtruderType extruder_type, int
+/// variant_id_1based, const std::vector<std::string>& variant_list, const std::vector<int>& variant_ids_1based)`
+pub fn get_config_index_base(volume_type: i32, extruder_type: i32, variant_id_1based: i32, variant_list: &[String], variant_ids_1based: &[i32]) -> i32 {
+    let index = find_variant_index(&get_extruder_variant_string(extruder_type, volume_type), variant_id_1based, variant_list, variant_ids_1based);
+    index.max(0)
+}
+
 /// PrintConfig.cpp:817-831 `std::vector<int> map_variant_indices(...)`.
 pub fn map_variant_indices(variants: &[String], ids: &[i32], from_variants: &[String], from_ids: &[i32]) -> Vec<i32> {
     let count = if variants.is_empty() { ids.len() } else { variants.len() };
