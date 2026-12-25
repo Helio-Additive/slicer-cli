@@ -2604,7 +2604,7 @@ pub struct TimeProcessor {
 #[derive(Default)]
 pub struct FirstPassOffsets {
     /// `offsets`: per input line id the number of lines inserted before it.
-    counted: Vec<(u32, u32)>,
+    pub counted: Vec<(u32, u32)>,
     /// The lines `process_placeholders` writes without counting them: with a second time mode enabled, the line of the
     /// estimated printing time is written once for each (:701-721). Each with the number of lines written by then.
     uncounted: Vec<(u32, u32)>,
