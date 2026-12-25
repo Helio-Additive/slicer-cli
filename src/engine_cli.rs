@@ -109,6 +109,19 @@ where
                 1,
             );
         }
+        if let Some(libslic3r::Error::Process(e)) = err.downcast_ref::<libslic3r::Error>() {
+            // src/cli_plate_print.cpp 1614-1621: any other exception of the phase.
+            let event = serde_json::json!({"event": "slicing_error", "kind": e.kind, "message": e.message, "phase": "process"});
+            println!("\n[[SLICER_EVENT]] {event}");
+            return (
+                format!(
+                    "Slicing error ({}): {}\n\nThis may indicate missing or incomplete configuration.\n\
+                     Try using BambuStudio config files with --machine, --filament, --process",
+                    e.kind, e.message
+                ),
+                1,
+            );
+        }
         if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::GcodePathConflictRefusal>() {
             // main.cpp 12183-12185: the plate_error event on stdout, the sentence and the conflict on stderr, -101.
             use std::io::Write;
@@ -178,6 +191,29 @@ where
         source = err.source();
     }
     (format!("The Rust engine could not slice: {e:#}"), CLI_SLICING_ERROR)
+}
+
+/// src/cli_slice_run.cpp:344-374: what a plate the slice mode stopped at is reported with.
+struct StoppedPlate {
+    code: i32,
+    error_string: String,
+    error_reason: String,
+    /// What stderr says: the step's own words, and the outcome's string once.
+    sentence: String,
+}
+
+/// An error without an outcome of its own has the code's sentence alone.
+fn stopped_plate(error: libslic3r::app_slice::cli_failure_reason::SliceError) -> StoppedPlate {
+    let outcome = libslic3r::app_slice::cli_failure_reason::failure_outcome(&error);
+    let (said, status) = engine_failure(error);
+    let Some(outcome) = outcome else {
+        return StoppedPlate { code: status, error_string: libslic3r::app_slice::cli_error_sentence(status).to_owned(), error_reason: String::new(), sentence: said };
+    };
+    let of_outcome = format!("Error: {}", outcome.error_string);
+    // A refusal whose own words are the outcome's is said once, with what changes it.
+    let once = said.is_empty() || (!outcome.said && of_outcome.starts_with(&said));
+    let sentence = if once { of_outcome } else { format!("{said}\n{of_outcome}") };
+    StoppedPlate { code: outcome.code, error_string: outcome.error_string, error_reason: outcome.error_reason, sentence }
 }
 
 /// main.cpp 597–608 and diagnostic_output.hpp 14–18.
@@ -467,17 +503,29 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                 // result.json; `--slice 0` slices every plate, and model files make one.
                 let outdir = slice_mode_outdir(request);
                 let slice_plate = request.slice_plate.unwrap_or(1);
-                match libslic3r::app_slice::slice_mode_files_for_cli(&inputs, config, &outdir, slice_plate, legacy_gcode, job, request.verbose) {
+                let mut of_plate = libslic3r::app_slice::FailedPlate::default();
+                match libslic3r::app_slice::slice_mode_files_for_cli(&inputs, config, &outdir, slice_plate, legacy_gcode, job, request.verbose, &mut of_plate) {
                     Ok(true) => Ok(()),
                     // main.cpp 13414-13415: no result document is a failed run.
                     Ok(false) => Err((String::new(), CLI_ENVIRONMENT_ERROR)),
+                    // An exception of the engine sets no code: the run's is the slicing failure's (src/cli_slice_run.cpp:276-286).
+                    // The checks after the slice name what they found.
+                    Err(e)
+                        if e.chain().any(|e| {
+                            matches!(e.downcast_ref(), Some(libslic3r::Error::Process(_))) || e.is::<libslic3r::app_slice::PostSliceRefusal>()
+                        }) =>
+                    {
+                        let stopped = stopped_plate(e);
+                        of_plate.error_reason = stopped.error_reason;
+                        let _ = libslic3r::app_slice::write_result_json_of_run(&outdir, stopped.code, 1, &stopped.error_string, &of_plate, &[], 0, 0);
+                        Err((stopped.sentence, stopped.code))
+                    }
                     Err(e) => {
                         // main.cpp 13403-13409 writes the outcome's string: a toolpath conflict's carries the conflict
                         // (12183).
                         let conflict = e
                             .downcast_ref::<libslic3r::app_slice::GcodePathConflictRefusal>()
                             .map(|r| r.error_string())
-                            .or_else(|| e.downcast_ref::<libslic3r::app_slice::PostSliceRefusal>().map(|r| r.error_string()))
                             .or_else(|| e.downcast_ref::<libslic3r::app_slice::ArrangeRefusal>().map(|r| r.error_string()))
                             .or_else(|| e.downcast_ref::<libslic3r::app_slice::ModelLoadRefusal>().map(|r| r.error_string()));
                         // cli_slice_run.cpp: a file that cannot be loaded ends this mode with its own code, and the
@@ -514,19 +562,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                 && libslic3r::faithful_gate("THREEMF_FOREIGN_VENDOR_DEFAULTS")
                 && libslic3r::app_slice::threemf_is_foreign_project(&request.input)
             {
-                let exe_dir = std::env::current_exe()
-                    .ok()
-                    .and_then(|p| p.canonicalize().ok())
-                    .and_then(|p| p.parent().map(|d| d.display().to_string()))
-                    .unwrap_or_default();
-                let profiles = printer::profiles_dir()
-                    .and_then(|p| p.canonicalize().ok())
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default();
-                let event = serde_json::json!({"event": "preset_resolution_failed", "exe_dir": exe_dir,
-                    "message": "Presets were not resolved; slicing from the flat 3MF config",
-                    "profiles_dir": profiles, "tag": "FlatThreeMfConfigFallback"});
-                println!("[[SLICER_EVENT]] {event}");
+                println!("[[SLICER_EVENT]] {}", libslic3r::app_slice::preset_resolution_failed_event());
             }
             if let Some(slice_plate) = request.slice_plate {
                 // src/cli_slice_run.cpp `run_slice_mode`: `<--outputdir>/plate_<N>.gcode` for plate N, or for every
@@ -541,27 +577,14 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                     Ok(false) => Err((String::new(), CLI_ENVIRONMENT_ERROR)),
                     Err(failure) => {
                         // src/cli_slice_run.cpp:344-374: the failed plate's number, code and sentence, the plates sliced
-                        // before it, and the sentence once more on stderr. An error without an outcome of its own has the
-                        // code's sentence alone.
-                        let outcome = libslic3r::app_slice::cli_failure_reason::failure_outcome(&failure.error);
-                        let (said, status) = failed(failure.error);
-                        let code = outcome.as_ref().map_or(status, |outcome| outcome.code);
-                        let error_string =
-                            outcome.as_ref().map_or_else(|| libslic3r::app_slice::cli_error_sentence(code).to_owned(), |outcome| outcome.error_string.clone());
+                        // before it, and the sentence once more on stderr.
+                        let stopped = stopped_plate(failure.error);
                         let mut of_plate = failure.failed;
-                        let said_already = outcome.is_none_or(|outcome| {
-                            of_plate.error_reason = outcome.error_reason;
-                            !outcome.said && said == format!("Error: {error_string}")
-                        });
+                        of_plate.error_reason = stopped.error_reason;
                         let _ = libslic3r::app_slice::write_result_json_of_run(
-                            &outdir, code, failure.plate_id, &error_string, &of_plate, &failure.sliced, failure.prepare_time_ms, 0,
+                            &outdir, stopped.code, failure.plate_id, &stopped.error_string, &of_plate, &failure.sliced, failure.prepare_time_ms, 0,
                         );
-                        let sentence = match (said_already, said.is_empty()) {
-                            (true, _) => said,
-                            (false, true) => format!("Error: {error_string}"),
-                            (false, false) => format!("{said}\nError: {error_string}"),
-                        };
-                        Err((sentence, code))
+                        Err((stopped.sentence, stopped.code))
                     }
                 };
             }

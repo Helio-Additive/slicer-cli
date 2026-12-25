@@ -169,9 +169,10 @@ fn fix_slicing_errors(this: &mut PrintObject) -> Result<()> {
     }
     if this.layers.is_empty() {
         // PrintObjectSlice.cpp:908-909
-        return Err(libslic3r::Error::Slicing(
-            "No layers were detected. You might want to repair your STL file(s) or check their size or thickness and retry.\n".into(),
-        ));
+        return Err(libslic3r::Error::Process(libslic3r::app_slice::ExportSlicingError {
+            kind: libslic3r::app_slice::ExportSlicingError::SLICING_ERROR,
+            message: "No layers were detected. You might want to repair your STL file(s) or check their size or thickness and retry.\n".into(),
+        }));
     }
     Ok(())
 }

@@ -653,6 +653,46 @@ impl PrintTryCancel {
     }
 }
 
+/// A warning a step of the print adds (`PrintBase::active_step_add_warning`), as the command line keeps it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepWarning {
+    pub message: String,
+    pub message_type: SlicingNotificationType,
+    pub warning_level: WarningLevel,
+    /// `PrintStep`
+    pub step: i32,
+}
+
+/// The warnings of a print's steps, in the order they came, and who is told of each. The live print and the one
+/// `Print::apply` made share one list.
+#[derive(Clone, Default)]
+pub struct StepWarnings {
+    told: std::sync::Arc<std::sync::Mutex<Vec<StepWarning>>>,
+    pub callback: Option<fn(&StepWarning)>,
+}
+
+impl StepWarnings {
+    /// PrintBase.hpp `PrintState::active_step_add_warning`: a warning the step already has with the same words is not told
+    /// again.
+    pub fn add(&self, warning: StepWarning) {
+        {
+            let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+            let last = told.iter().rev().find(|w| w.step == warning.step && w.message_type == warning.message_type);
+            if last == Some(&warning) {
+                return;
+            }
+            told.push(warning.clone());
+        }
+        if let Some(callback) = self.callback {
+            callback(&warning);
+        }
+    }
+
+    pub fn all(&self) -> Vec<StepWarning> {
+        self.told.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
 // PrintBase.hpp:435-474
 // SlicingStatus value type. PrintBase.cpp uses this for set_status() and
 // status_update_warnings(). FlagBits is mirrored as associated constants.

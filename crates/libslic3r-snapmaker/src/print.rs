@@ -59,16 +59,20 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
 /// Print.cpp:2646-2727, the step `psSkirtBrim` of `Print::process()`. The brim itself is the live print's. The toolpaths of
 /// the supports are not simplified yet (Print.cpp:2737): the skirt goes around all their points.
 pub fn process_skirt_brim(live: &mut libslic3r::print::Print) -> libslic3r::Result<()> {
-    let step = make_skirt_brim_step(live).map_err(libslic3r::Error::Slicing)?;
+    let step = make_skirt_brim_step(live)?;
     live.engine_skirt_brim = Some(Arc::new(step));
     Ok(())
 }
 
-fn make_skirt_brim_step(live: &libslic3r::print::Print) -> Result<SkirtBrimStep, String> {
-    let mut print = Print::view(live, live.extruders_model().ok_or("the print has no model")?)?;
-    let wipe_tower = live.engine_wipe_tower.clone().ok_or("the step psWipeTower of the print is not done")?;
-    print.m_wipe_tower = wipe_tower.downcast::<WipeTowerStep>().map_err(|_| "the prime tower of the print is another engine's")?;
-    print.process_skirt_brim()
+fn make_skirt_brim_step(live: &libslic3r::print::Print) -> libslic3r::Result<SkirtBrimStep> {
+    let print = || -> Result<_, String> {
+        let mut print = Print::view(live, live.extruders_model().ok_or("the print has no model")?)?;
+        let wipe_tower = live.engine_wipe_tower.clone().ok_or("the step psWipeTower of the print is not done")?;
+        print.m_wipe_tower = wipe_tower.downcast::<WipeTowerStep>().map_err(|_| "the prime tower of the print is another engine's")?;
+        print.m_step_active = PrintStep::SkirtBrim;
+        Ok(print)
+    };
+    print().map_err(libslic3r::Error::Slicing)?.process_skirt_brim()
 }
 
 /// The model of the print. The C++ computes the convex hull of a volume when the volume is made (Model.hpp
@@ -171,6 +175,16 @@ pub struct Print<'a> {
     m_wipe_tower: Arc<WipeTowerStep>,
     /// What the step `psSkirtBrim` made.
     m_skirt_brim: Arc<SkirtBrimStep>,
+    /// `PrintState::m_step_active`
+    m_step_active: PrintStep,
+}
+
+/// Print.hpp:112-125 `enum PrintStep`
+#[derive(Clone, Copy)]
+enum PrintStep {
+    WipeTower,
+    SkirtBrim,
+    GCodeExport,
 }
 
 /// What the step `psSkirtBrim` of `Print::process()` leaves in the print.
@@ -199,6 +213,7 @@ impl<'a> Print<'a> {
         this.m_wipe_tower = step.downcast::<WipeTowerStep>().map_err(|_| "the prime tower of the print is another engine's")?;
         let step = live.engine_skirt_brim.clone().ok_or("the step psSkirtBrim of the print is not done")?;
         this.m_skirt_brim = step.downcast::<SkirtBrimStep>().map_err(|_| "the skirt of the print is another engine's")?;
+        this.m_step_active = PrintStep::GCodeExport;
         Ok(this)
     }
 
@@ -274,7 +289,13 @@ impl<'a> Print<'a> {
             m_perimeters,
             m_wipe_tower: Arc::default(),
             m_skirt_brim: Arc::default(),
+            m_step_active: PrintStep::WipeTower,
         })
+    }
+
+    /// The step that adds a warning now (PrintBase.hpp `active_step_add_warning`).
+    pub(crate) fn active_step(&self) -> i32 {
+        self.m_step_active as i32
     }
 
     pub fn wipe_tower_data(&self) -> &WipeTowerData {
@@ -498,15 +519,21 @@ impl<'a> Print<'a> {
     }
 
     /// Print.cpp:2646-2727, the step `psSkirtBrim` of `Print::process()`. The brim itself is the live print's.
-    fn process_skirt_brim(&self) -> Result<SkirtBrimStep, String> {
+    fn process_skirt_brim(&self) -> libslic3r::Result<SkirtBrimStep> {
+        let error = libslic3r::Error::Slicing;
         let mut step = SkirtBrimStep { m_object_skirts: vec![ExtrusionEntityCollection::new(); self.objects().len()], ..Default::default() };
         let draft_shield = self.m_config.int("draft_shield") != DraftShield::DsDisabled.to_int();
 
         if self.has_skirt() && draft_shield {
             // In case that draft shield is active, generate skirt first so brim
             // can be trimmed to make room for it.
-            self._make_skirt(&mut step)?;
+            self._make_skirt(&mut step).map_err(error)?;
         }
+
+        // BBS: get the objects' indices when GCodes are generated. The layers order the brims, which are the live print's; what
+        // collecting them says and refuses is this step's.
+        crate::g_code::GCode::collect_all_layers_to_print(self)
+            .map_err(|thrown| libslic3r::Error::Process(libslic3r::app_slice::ExportSlicingError { kind: thrown.kind, message: thrown.message }))?;
 
         // BBS: m_brimMap and m_supportBrimMap are used instead of m_brim to generate brim of objs and supports seperately
         step.m_first_layer_convex_hull.points.clear();
@@ -531,7 +558,7 @@ impl<'a> Print<'a> {
             for poly_ex in &mut islands_area {
                 poly_ex.douglas_peucker(scaled_resolution());
             }
-            for poly in crate::clipper_utils::union_2(&self.first_layer_islands()?, &islands_area) {
+            for poly in crate::clipper_utils::union_2(&self.first_layer_islands().map_err(error)?, &islands_area) {
                 step.m_first_layer_convex_hull.points.extend(poly.points);
             }
         }
@@ -539,10 +566,10 @@ impl<'a> Print<'a> {
         if self.has_skirt() && !draft_shield {
             // In case that draft shield is NOT active, generate skirt now.
             // It will be placed around the brim, so brim has to be ready.
-            self._make_skirt(&mut step)?;
+            self._make_skirt(&mut step).map_err(error)?;
         }
 
-        self.finalize_first_layer_convex_hull(&mut step)?;
+        self.finalize_first_layer_convex_hull(&mut step).map_err(error)?;
         Ok(step)
     }
 

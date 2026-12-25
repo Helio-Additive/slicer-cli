@@ -40,9 +40,32 @@ pub fn emit_event(event: &Value) {
 }
 
 /// src/cli_load_slice_inputs.cpp `announce_noted_warning`: the record of values out of range, and its sentence on stderr.
+///
+/// Gate CLI_NOTED_WARNINGS_OF_PLATES (faithful): the warning is kept for its plate's result, and held whole while the records
+/// are. `=0`: result.json leaves it out, and the sentence of a held record is said at once.
 pub(super) fn announce_noted_warning(event: &Value) {
     emit_event(event);
+    if crate::faithful_gate("CLI_NOTED_WARNINGS_OF_PLATES") {
+        let plate_id = event["plate_id"].as_i64().unwrap_or(1);
+        let warning = json!({"message": event["message"], "level": "warning", "tag": event["tag"]});
+        noted_warnings().insert(plate_id, warning);
+        if held_events().is_some() {
+            return;
+        }
+    }
     eprintln!("Warning: {}", event["message"].as_str().unwrap_or_default());
+}
+
+/// `PlateWarnings::noted`: what the settings check noted of each plate.
+static NOTED_WARNINGS: std::sync::Mutex<std::collections::BTreeMap<i64, Value>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn noted_warnings() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<i64, Value>> {
+    NOTED_WARNINGS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// src/cli_result_json.cpp:505-514 `take_noted_warnings`
+pub(super) fn noted_warning_of_plate(plate_id: i32) -> Option<Value> {
+    noted_warnings().get(&i64::from(plate_id.max(1))).cloned()
 }
 
 /// cli_engine_events.cpp `emit_config_substitutions`: one record for every substitution, then one with the unknown keys.

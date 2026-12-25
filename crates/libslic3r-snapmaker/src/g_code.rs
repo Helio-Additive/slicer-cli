@@ -36,6 +36,7 @@ use crate::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
 use libslic3r::extrusion_entity::ExtrusionRole;
 use libslic3r::geometry::{Point, Vec2d};
 use libslic3r::layer::Layer;
+use libslic3r::print_base::{SlicingNotificationType, StepWarning, WarningLevel};
 use libslic3r::print_config::config_def::{static_print_config_defaults, DynamicPrintConfig};
 use libslic3r::libslic3r::scaling_factor;
 use libslic3r::libslic3r::EPSILON;
@@ -561,7 +562,12 @@ impl<'a> GCode<'a> {
             }
             warning += &format!("Object: {}\n", print.instances()[object_idx].model_object.name);
             warning += "Maybe parts of the object at these height are too thin, or the object has faulty mesh";
-            eprintln!("{warning}");
+            print.live.step_warnings.add(StepWarning {
+                message: warning,
+                message_type: SlicingNotificationType::SlicingEmptyGcodeLayers,
+                warning_level: WarningLevel::Critical,
+                step: print.active_step(),
+            });
         }
 
         Ok(layers_to_print)

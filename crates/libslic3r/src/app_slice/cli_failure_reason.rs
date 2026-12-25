@@ -5,6 +5,9 @@ use super::plate_checks::PlateRefusal;
 use super::{cli_error_sentence, ConfigRefusal, ExportSlicingError, GcodePathConflictRefusal, PostSliceRefusal, ProjectRefusal, ValidationRefusal};
 use crate::utils::CLI_SLICING_ERROR;
 
+/// What a run that failed gives the command line.
+pub type SliceError = anyhow::Error;
+
 /// `engine_reason_remedy`: what changes a failure the engine has only its own words for.
 fn engine_reason_remedy(text: &str) -> Option<&'static str> {
     let text = text.to_lowercase();
@@ -25,7 +28,7 @@ fn engine_reason_remedy(text: &str) -> Option<&'static str> {
 }
 
 /// `add_engine_reason` for the plate's first reason.
-fn engine_reason(what: &str) -> String {
+pub(super) fn engine_reason(what: &str) -> String {
     let mut text = what.trim().to_owned();
     if let Some(remedy) = engine_reason_remedy(&text) {
         text += if text.ends_with('.') { " " } else { ". " };
@@ -79,7 +82,8 @@ pub fn failure_outcome(error: &anyhow::Error) -> Option<FailureOutcome> {
             return Some(FailureOutcome::new(refusal.code, &refusal.sentence));
         }
         if let Some(refusal) = error.downcast_ref::<PostSliceRefusal>() {
-            return Some(FailureOutcome::new(refusal.code, &refusal.detail));
+            let error_reason = if refusal.code == CLI_SLICING_ERROR { refusal.detail.clone() } else { String::new() };
+            return Some(FailureOutcome { error_reason, ..FailureOutcome::new(refusal.code, &refusal.detail) });
         }
         if let Some(refusal) = error.downcast_ref::<GcodePathConflictRefusal>() {
             return Some(FailureOutcome::new(crate::utils::CLI_GCODE_PATH_CONFLICTS, &refusal.detail()));
@@ -88,6 +92,9 @@ pub fn failure_outcome(error: &anyhow::Error) -> Option<FailureOutcome> {
             return Some(FailureOutcome::exception(&refusal.message));
         }
         if let Some(crate::Error::ProcessRuntime(refusal)) = error.downcast_ref::<crate::Error>() {
+            return Some(FailureOutcome::exception(&refusal.message));
+        }
+        if let Some(crate::Error::Process(refusal)) = error.downcast_ref::<crate::Error>() {
             return Some(FailureOutcome::exception(&refusal.message));
         }
         None

@@ -401,6 +401,9 @@ expect_exit project-slice-plates 0 -- python3 "$ROOT/tests/rust-engine/project_s
 expect_exit project-preset-saved-in-file 0 -- python3 "$ROOT/tests/rust-engine/project_preset_saved_in_file.py" "$BIN"
 # A project's own filament colours and lists, and the settings the presets replaced narrowed to the variants printed.
 expect_exit project-settings-of-file 0 -- python3 "$ROOT/tests/rust-engine/project_settings_of_file.py" "$BIN"
+# Projects at the edge of what prints: a gap between two layers, the printer's silent mode, an object of three copies and
+# one too flat to print; slicer_cli's G-code byte for byte, its events in their order and result.json's outcome.
+expect_exit project-edge-cases 0 -- python3 "$ROOT/tests/rust-engine/project_edge_cases.py" "$BIN"
 # A model file on a printer with two nozzles: each type of nozzle, and result.json's nozzle of each filament.
 expect_exit nozzle-types-of-model-file 0 -- python3 "$ROOT/tests/rust-engine/nozzle_types_of_model_file.py" "$BIN"
 
@@ -409,6 +412,13 @@ expect_exit nozzle-types-of-model-file 0 -- python3 "$ROOT/tests/rust-engine/noz
 # (the fill's layer number leaves the raft out, Fill.cpp 701, 914) and a turned prime tower (the wipe path appended
 # as a range, GCode.cpp 478-481, Polyline.hpp 89-96); slicer_cli's G-code byte for byte on both routes.
 expect_exit model-files-gcode-class 0 -- python3 "$ROOT/tests/rust-engine/model_files_gcode_class.py" "$BIN"
+
+# Projects of Snapmaker Orca through --engine snapmaker, which is not switched on yet (the test states
+# UNFINISHED_ENGINE=1): several parts, settings the maker changed, two plates, a newer file and an unknown printer;
+# slicer_cli-snapmaker's exit status, G-code byte for byte, error lines and events. For the engine of 2.4.2 alone.
+if [ "${PIN_E8F1AA0:-1}" != 0 ]; then
+expect_exit snapmaker-projects 0 -- python3 "$ROOT/tests/rust-engine/snapmaker_projects.py" "$BIN"
+fi
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

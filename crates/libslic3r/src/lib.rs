@@ -789,6 +789,10 @@ pub enum Error {
     #[error("{0}")]
     ProcessRuntime(#[source] crate::exception::RuntimeError),
 
+    /// Another exception thrown out of Print::process, with its type (src/cli_plate_print.cpp 1587-1612).
+    #[error("{0}")]
+    Process(#[source] crate::app_slice::ExportSlicingError),
+
     /// An exception thrown out of the G-code export.
     #[error("{0}")]
     Export(#[source] crate::app_slice::ExportSlicingError),

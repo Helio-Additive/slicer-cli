@@ -4,6 +4,7 @@ use super::engine_events::emit_event;
 use super::SliceModePlate;
 use crate::extrusion_entity::{role_to_string, ExtrusionRole};
 use crate::gcode::g_code_processor::{EMoveType, ETimeMode, PrintEstimatedStatistics};
+use crate::print_base::{SlicingNotificationType, StepWarning, WarningLevel};
 use crate::support::support_need::SupportNeed;
 use serde_json::{json, Value};
 
@@ -62,6 +63,50 @@ pub(super) fn emit_support_need(need: &SupportNeed) {
             "last_layer": warning["last_layer"], "z_from": warning["z_from"], "z_to": warning["z_to"], "layers": need.layers.len(),
             "message": format!("{} has regions without support in {regions}.", need.object)}));
     }
+}
+
+/// A warning of one of the print's steps, as the run keeps it (cli_plate_print.cpp:586-601).
+pub(super) fn step_warning(warning: &StepWarning) -> Value {
+    json!({"message": warning.message, "level": warning_level_tag(warning.warning_level), "tag": slicing_notification_tag(warning.message_type)})
+}
+
+/// cli_engine_events.cpp:494-507 `emit_status_warning`
+pub(super) fn emit_step_warning(warning: &StepWarning) {
+    emit_event(&json!({"event": "warning", "tag": slicing_notification_tag(warning.message_type), "level": warning_level_tag(warning.warning_level),
+        "message": warning.message, "step": warning.step, "scope": "print"}));
+}
+
+/// cli_engine_events.cpp:75-77
+fn warning_level_tag(level: WarningLevel) -> &'static str {
+    if level == WarningLevel::Critical { "critical" } else { "non_critical" }
+}
+
+/// cli_engine_events.cpp:52-73
+fn slicing_notification_tag(kind: SlicingNotificationType) -> &'static str {
+    match kind {
+        SlicingNotificationType::SlicingDefaultNotification => "SlicingDefaultNotification",
+        SlicingNotificationType::SlicingReplaceInitEmptyLayers => "SlicingReplaceInitEmptyLayers",
+        SlicingNotificationType::SlicingNeedSupportOn => "SlicingNeedSupportOn",
+        SlicingNotificationType::SlicingEmptyGcodeLayers => "SlicingEmptyGcodeLayers",
+        SlicingNotificationType::SlicingGcodeOverlap => "SlicingGcodeOverlap",
+        SlicingNotificationType::SlicingSupportIncomplete => "SlicingSupportIncomplete",
+        SlicingNotificationType::SlicingSupportIncompleteOnBuildPlate => "SlicingSupportIncompleteOnBuildPlate",
+        SlicingNotificationType::SlicingInfillHighAccelNoise => "SlicingUnknown",
+    }
+}
+
+/// cli_plate_report.cpp:545-563: the first critical warning the engine's own command line stops at; not with `--no-check`.
+pub(super) fn critical_warning(print: &crate::print::Print) -> Option<StepWarning> {
+    use SlicingNotificationType::{SlicingEmptyGcodeLayers, SlicingGcodeOverlap};
+    let stops = |warning: &StepWarning| {
+        warning.warning_level == WarningLevel::Critical && matches!(warning.message_type, SlicingEmptyGcodeLayers | SlicingGcodeOverlap)
+    };
+    (!print.no_check && says_step_warnings()).then(|| print.step_warnings.all().into_iter().find(stops)).flatten()
+}
+
+/// Gate SLICING_STEP_WARNINGS (faithful): the warnings of the print's steps are told and kept. `=0`: they are dropped.
+pub(super) fn says_step_warnings() -> bool {
+    crate::faithful_gate("SLICING_STEP_WARNINGS")
 }
 
 /// cli_plate_report.cpp:291-329 `warn_purge_waste`: changing filaments takes 30% or more of the filament or of the time.

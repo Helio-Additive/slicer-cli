@@ -237,7 +237,8 @@ fn slice_error(error: crate::print_object_slice::PrintObjectSliceError) -> anyho
     use crate::print_object_slice::PrintObjectSliceError;
     match error {
         PrintObjectSliceError::Canceled(_) => anyhow::Error::from(crate::Error::Cancelled),
-        PrintObjectSliceError::SlicingError(text) | PrintObjectSliceError::InvalidArgument(text) => anyhow::anyhow!(text),
+        PrintObjectSliceError::SlicingError(message) => crate::Error::Process(ExportSlicingError { kind: ExportSlicingError::SLICING_ERROR, message }).into(),
+        PrintObjectSliceError::InvalidArgument(message) => crate::Error::Process(ExportSlicingError { kind: ExportSlicingError::INVALID_ARGUMENT, message }).into(),
     }
 }
 
@@ -586,10 +587,23 @@ fn file_values_as_load_json_config_reads(settings: &mut serde_json::Value) {
     }
 }
 
-fn settings_of_file(path: &Path, job: &CliJobSettings<'_>) -> Result<SettingsOfFile> {
+/// The settings of `--config` as the front end reads them. `report`: what the reading found goes to stdout.
+///
+/// Gate PROJECT_FILE_LOAD_JSON_CONFIG (faithful): the reading is [`load_json_config`], and a key the engine does not know is
+/// left out. `=0`: only the forms of the values are read as it does, and nothing is reported.
+fn settings_of_file(path: &Path, job: &CliJobSettings<'_>, report: bool) -> Result<SettingsOfFile> {
     let text = fs::read_to_string(path).with_context(|| format!("Failed to read settings: {path:?}"))?;
     let mut settings: serde_json::Value = serde_json::from_str(&text).with_context(|| format!("Failed to parse settings JSON: {path:?}"))?;
-    if crate::faithful_gate("PROJECT_FILE_VALUE_FORMS") {
+    if crate::faithful_gate("PROJECT_FILE_LOAD_JSON_CONFIG") {
+        // The nozzle map has a reading of its own below.
+        let nozzle_map = settings.as_object_mut().and_then(|map| map.remove("filament_nozzle_map"));
+        let (read, unknown) = settings_file::load_json_config_and_unknown(path, settings, report);
+        settings = read;
+        if let Some(map) = settings.as_object_mut() {
+            unknown.iter().for_each(|key| drop(map.remove(key)));
+            map.extend(nozzle_map.map(|value| ("filament_nozzle_map".to_owned(), value)));
+        }
+    } else if crate::faithful_gate("PROJECT_FILE_VALUE_FORMS") {
         file_values_as_load_json_config_reads(&mut settings);
     }
     let machine_name = (settings.get("type").and_then(|v| v.as_str()) == Some("machine"))
@@ -699,6 +713,15 @@ fn project_settings(
     }
     failed.settings_replaced_by_presets = replaced.clone();
     let shipped = if project.loaded.is_none() { project_presets::shipped_presets_config(&file)? } else { None };
+    // Another program's project says so before (`threemf_is_foreign_project`). Gate PROJECT_FLAT_CONFIG_EVENT (`=0`: not told).
+    if shipped.is_none()
+        && project.loaded.is_none()
+        && !call.later_plate
+        && crate::faithful_gate("PROJECT_FLAT_CONFIG_EVENT")
+        && !super::threemf_is_foreign_project(input)
+    {
+        emit_slicer_event(&project_presets::preset_resolution_failed_event());
+    }
     // src/cli_load_project_archive.cpp:373 `config = std::move(rebased)`: from there the run's configuration is the one
     // built from the presets, and what `set_default_config` laid under the file's settings
     // (src/cli_load_slice_inputs.cpp:1247) went with the configuration it replaced. A project loaded over the presets
@@ -713,7 +736,7 @@ fn project_settings(
     let mut printer_change = false;
     let mut file_parent = None;
     if let Some(path) = settings_file {
-        let mut stated = settings_of_file(path, job)?;
+        let mut stated = settings_of_file(path, job, !call.later_plate)?;
         file_parent = stated.parent.take();
         printer_change = stated.machine_name.as_deref().is_some_and(|name| !name.is_empty() && name != config_text(&file, "printer_settings_id"));
         relative = stated.relative_extrusion.unwrap_or(relative);
@@ -886,7 +909,12 @@ pub fn slice_mode_project_for_cli(
             let held = engine_events::take_held_events();
             let is_noted = |record: &String| record.contains("\"tag\":\"InvalidValuesNoted\"");
             // The load over the presets of an engine without steps of its own is said by the first plate.
-            let of_load = |record: &String| project.loaded.is_none() && k == 0 && ["ProjectRebasedOnSystemPresets", "ProjectPresetRebaseSkipped"].iter().any(|tag| record.contains(tag));
+            // So is the reading of the settings file.
+            let of_load = |record: &String| {
+                k == 0
+                    && (record.contains("\"source\":\"profile:bundle:")
+                        || project.loaded.is_none() && ["ProjectRebasedOnSystemPresets", "ProjectPresetRebaseSkipped", "FlatThreeMfConfigFallback"].iter().any(|tag| record.contains(tag)))
+            };
             match result {
                 Ok(_) => {
                     held.iter().filter(|record| of_load(record)).for_each(|record| engine_events::write_record(record));
@@ -1090,21 +1118,6 @@ fn slice_loaded_plate(
     fill_range_layer_heights(&mut plate, &crate::print::full_print_config_from_settings(&settings.value));
 
     let (mut print_config, object_config, region_config) = load_bambustudio_settings(&settings.value)?;
-    // The prime tower's place is one entry per plate, read with get_at(m_plate_index) (Print.cpp 2213).
-    if plate_index > 0 {
-        let tower = crate::print::full_print_config_from_settings(&settings.value);
-        let at = |key: &str| {
-            let values = tower.option(key).and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionFloats>()).map(|o| o.values.clone());
-            // ConfigOptionVector::get_at: the first entry past the end.
-            values.filter(|values| !values.is_empty()).map(|values| values.get(plate_index).copied().unwrap_or(values[0]))
-        };
-        if let Some(x) = at("wipe_tower_x") {
-            print_config.wipe_tower_x = x;
-        }
-        if let Some(y) = at("wipe_tower_y") {
-            print_config.wipe_tower_y = y;
-        }
-    }
     // PrintObject::has_brim (Print.cpp 752-755): an auto_brim keeps its width, Brim.cpp works its own out.
     if settings.value.get("brim_type").and_then(|v| v.as_str()).unwrap_or("auto_brim") == "auto_brim" {
         if let Some(width) = settings.value.get("brim_width").and_then(|v| v.as_str()).and_then(|w| w.parse::<f64>().ok()) {
@@ -1133,6 +1146,23 @@ fn slice_loaded_plate(
     if call.plate_id > 0 {
         applied.base.base.set_plate_index(call.plate_id - 1);
     }
+    // The prime tower's place is one entry per plate, read with get_at(m_plate_index) (Print.cpp 2213). Print::apply leaves the
+    // engine's own place to a plate the settings have no entry for (PrintApply.cpp 248-259). Gate PRINT_APPLY_PLATE_INDEX (`=0`:
+    // such a plate has the first entry of the settings).
+    if plate_index > 0 {
+        let of_apply = crate::faithful_gate("PRINT_APPLY_PLATE_INDEX");
+        for (key, place) in [("wipe_tower_x", &mut print_config.wipe_tower_x), ("wipe_tower_y", &mut print_config.wipe_tower_y)] {
+            let option = if of_apply { applied.m_config.option(key) } else { full.option(key) };
+            let Some(values) = option.and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionFloats>()) else { continue };
+            // ConfigOptionVector::get_at: the first entry past the end.
+            if let Some(&value) = values.values.get(plate_index).or(values.values.first()) {
+                *place = value;
+            }
+            if of_apply {
+                print_config.engine_options.set_deserialize(key, &crate::config::ConfigOption::serialize(values)?);
+            }
+        }
+    }
     if let Some(ori) = settings.ori_full_print_config {
         let mut ori = with_bed_temperatures(ori);
         // What the command line lays over the run's configuration and no class of the engine holds; the settings block
@@ -1157,7 +1187,38 @@ fn slice_loaded_plate(
         ori.apply_only(&applied.base.base.m_ori_full_print_config, &settled, true)?;
         applied.base.base.m_ori_full_print_config = ori;
     }
+    // src/cli_plate_print.cpp:451-471: what the load replaced and the print used other than the file's value. The
+    // flags count by the settings they write.
+    let mut settings_replaced = settings.replaced.clone();
+    if !settings_replaced.is_empty() {
+        let mut command_line: std::collections::BTreeSet<String> = job.overrides.map(|o| o.values.keys().cloned().collect()).unwrap_or_default();
+        if crate::engine::engine().front_end_filament_switcher_off() {
+            command_line.extend(["enable_filament_dynamic_map", "has_filament_switcher"].map(str::to_owned));
+        }
+        if job.overrides.is_some_and(|o| o.fill_density.is_some()) {
+            command_line.insert("sparse_infill_density".to_owned());
+        }
+        project_presets::keep_replaced_printed_differently(
+            &mut settings_replaced,
+            &settings.replaced_file_values,
+            &settings.file_variant_index,
+            applied.base.base.full_print_config(),
+            &command_line,
+            project_options,
+        );
+    }
+    // A plate that fails from here on names the same settings.
+    if crate::faithful_gate("REPLACED_SETTINGS_OF_FAILED_PLATE") {
+        failed.settings_replaced_by_presets.clone_from(&settings_replaced);
+    }
     if applied.m_objects.is_empty() {
+        // Nothing to check and to process: the export says it (Print.cpp, `Print::export_gcode`).
+        if call.pre_check {
+            return Ok(None);
+        }
+        if let Some(plate) = call.progress {
+            cli_emit_progress(plate, None, 80, "Generating G-code");
+        }
         // GCode.cpp 2812-2814, 2828-2830.
         return Err(anyhow::Error::new(ExportSlicingError {
             kind: "N6Slic3r12SlicingErrorE",
@@ -1185,13 +1246,25 @@ fn slice_loaded_plate(
     }
     // cli_plate_print.cpp 573-590: the warning of an object that needs supports, with where.
     print.support_need_callback = Some(plate_report::emit_support_need);
+    print.step_warnings.callback = plate_report::says_step_warnings().then_some(plate_report::emit_step_warning);
     applied.set_BBL_Printer(print.is_bbl_printer());
     if applied.is_sequential_print() {
         // Print.cpp:1126, in Print::validate: the order of the instances, which is kept on them. The checks below make
         // prints of their own.
         crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
     }
-    print.set_sliced_objects(super::process_catching_exception(|| sliced_objects(&mut applied, print.config(), &object_config, &region_config, filaments))?);
+    let sliced = super::process_catching_exception(|| sliced_objects(&mut applied, print.config(), &object_config, &region_config, filaments));
+    if let Some(crate::Error::Process(_)) = sliced.as_ref().err().and_then(|error| error.downcast_ref::<crate::Error>()) {
+        // The plate's check does not slice; the slice tells its steps up to the exception, which comes after the last of
+        // them (PrintObjectSlice.cpp 1098-1148 of Bambu Studio, 896-909 of Snapmaker Orca).
+        if call.pre_check {
+            return Ok(None);
+        }
+        for &percent in crate::engine::engine().slicing_status_percents() {
+            print.set_status(percent, "Slicing mesh");
+        }
+    }
+    print.set_sliced_objects(sliced?);
 
     if let Some(event) = clearance_event.as_deref() {
         engine_events::write_record(event);
@@ -1228,14 +1301,15 @@ fn slice_loaded_plate(
     if !call.slice_mode {
         return Ok(None);
     }
+    let mut report = SliceModePlate::default();
+    record_plate_statistics(&print, &mut report);
     if slice_mode_checks {
         // src/cli_plate_print.cpp:1311: the checks after the export end the plate; its G-code stays written.
         if let Some(refusal) = post_slice_checks(&print, &plate_objects_of_result) {
+            failed.sliced(&report);
             return Err(anyhow::Error::new(refusal));
         }
     }
-    let mut report = SliceModePlate::default();
-    record_plate_statistics(&print, &mut report);
     if let Some(plate) = call.progress {
         cli_emit_progress(plate, None, 100, "Slicing finished");
     }
@@ -1245,26 +1319,6 @@ fn slice_loaded_plate(
     report.triangle_count = plate_objects_of_result.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
     report.objects = plate_objects_of_result;
     report.unknown_settings = unknown_settings;
-    // src/cli_plate_print.cpp:451-471: what the load replaced and the print used other than the file's value. The
-    // flags count by the settings they write.
-    let mut settings_replaced = settings.replaced;
-    if !settings_replaced.is_empty() {
-        let mut command_line: std::collections::BTreeSet<String> = job.overrides.map(|o| o.values.keys().cloned().collect()).unwrap_or_default();
-        if crate::engine::engine().front_end_filament_switcher_off() {
-            command_line.extend(["enable_filament_dynamic_map", "has_filament_switcher"].map(str::to_owned));
-        }
-        if job.overrides.is_some_and(|o| o.fill_density.is_some()) {
-            command_line.insert("sparse_infill_density".to_owned());
-        }
-        project_presets::keep_replaced_printed_differently(
-            &mut settings_replaced,
-            &settings.replaced_file_values,
-            &settings.file_variant_index,
-            applied.base.base.full_print_config(),
-            &command_line,
-            project_options,
-        );
-    }
     report.settings_replaced_by_presets = settings_replaced;
     Ok(Some(report))
 }

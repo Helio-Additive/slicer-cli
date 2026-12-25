@@ -89,6 +89,11 @@ fn settings_form(config: &DynamicPrintConfig, key: &str) -> Option<Value> {
 ///
 /// `report`: the records of the substitutions, of the refused values and of the unknown keys go to stdout.
 pub(super) fn load_json_config(settings_json: &Path, file: Value, report: bool) -> Value {
+    load_json_config_and_unknown(settings_json, file, report).0
+}
+
+/// [`load_json_config`], and the keys of the file the engine does not know, which are among the settings.
+pub(super) fn load_json_config_and_unknown(settings_json: &Path, file: Value, report: bool) -> (Value, Vec<String>) {
     // json::parse gives any value; the loop goes over the items of a list by their places.
     let file: Map<String, Value> = match file {
         Value::Object(map) => map,
@@ -153,7 +158,7 @@ pub(super) fn load_json_config(settings_json: &Path, file: Value, report: bool) 
     if report {
         emit_config_substitutions(&context, &source);
     }
-    Value::Object(settings)
+    (Value::Object(settings), context.unrecogized_keys.iter().cloned().collect())
 }
 
 /// cli_model_load.cpp:615-637 `note_mesh_state`, with the facts of `object_mesh_facts`: what the load did to a mesh and

@@ -155,6 +155,7 @@ mod plate_filament_map;
 mod project;
 pub mod project_load;
 mod project_presets;
+pub use project_presets::preset_resolution_failed_event;
 mod project_slice;
 pub use cli_model_load::{classify_3mf, other_app_project, ThreeMfKind};
 pub use cli_project_archive::{count_3mf_plates, read_zip_member};
@@ -1707,6 +1708,15 @@ pub struct FailedPlate {
     pub error_reason: String,
     pub unknown_settings: Vec<String>,
     pub settings_replaced_by_presets: Vec<String>,
+    /// `layer_height`, `wall_loops` and `sparse_infill_density` of a plate that was sliced before a check refused it.
+    pub summary: Option<(f32, i32, f32)>,
+}
+
+impl FailedPlate {
+    /// The figures of the plate were taken (src/cli_plate_print.cpp 1270-1306) before the checks after the slice refused it.
+    fn sliced(&mut self, plate: &SliceModePlate) {
+        self.summary = Some((plate.layer_height, plate.wall_loops, plate.sparse_infill_density));
+    }
 }
 
 /// [`write_result_json`] of a run that may have failed at a plate.
@@ -1726,10 +1736,12 @@ pub fn write_result_json_of_run(
     j.insert("prepare_time".into(), prepare_time_ms.into());
     j.insert("export_time".into(), export_time_ms.into());
     j.insert("engine".into(), crate::engine::engine().front_end_names().engine.into());
-    let summary = plates.first();
-    j.insert("layer_height".into(), json!(summary.map_or(0.0f32, |p| p.layer_height) as f64));
-    j.insert("wall_loops".into(), json!(summary.map_or(0, |p| p.wall_loops)));
-    j.insert("sparse_infill_density".into(), json!(summary.map_or(0.0f32, |p| p.sparse_infill_density) as f64));
+    // The first plate's (src/cli_result_json.cpp:308-311).
+    let summary = plates.first().map(|p| (p.layer_height, p.wall_loops, p.sparse_infill_density)).or(failed.summary);
+    let (layer_height, wall_loops, sparse_infill_density) = summary.unwrap_or_default();
+    j.insert("layer_height".into(), json!(layer_height as f64));
+    j.insert("wall_loops".into(), json!(wall_loops));
+    j.insert("sparse_infill_density".into(), json!(sparse_infill_density as f64));
     // src/cli_result_json.cpp:322-335: what any plate names, each once, in order.
     let of_plates = |keys: fn(&SliceModePlate) -> &Vec<String>, of_failed: &Vec<String>| -> Vec<String> {
         plates.iter().flat_map(keys).chain(of_failed).cloned().collect::<std::collections::BTreeSet<_>>().into_iter().collect()
@@ -1776,7 +1788,9 @@ pub fn write_result_json_of_run(
         if !p.filament_map_mode.is_empty() {
             plate.insert("filament_map_mode".into(), p.filament_map_mode.clone().into());
         }
-        plate.insert("warnings".into(), Value::Array(p.warnings.clone()));
+        // The settings check comes before the slice.
+        let warnings = engine_events::noted_warning_of_plate(p.plate_id).into_iter().chain(p.warnings.iter().cloned());
+        plate.insert("warnings".into(), Value::Array(warnings.collect()));
         plate.insert("gcode_file".into(), p.gcode_path.clone().into());
         plate.insert("unknown_settings".into(), json!(p.unknown_settings));
         plate.insert("settings_replaced_by_presets".into(), json!(p.settings_replaced_by_presets));
@@ -1812,6 +1826,9 @@ pub fn write_result_json_of_run(
 fn record_plate_statistics(print: &Print, plate: &mut SliceModePlate) {
     // The run keeps every warning of the print and names the last one (cli_plate_print.cpp:565-601).
     plate.warnings = print.support_needs.iter().map(plate_report::support_need_warning).collect();
+    if plate_report::says_step_warnings() {
+        plate.warnings.extend(print.step_warnings.all().iter().map(plate_report::step_warning));
+    }
     plate.warning_message = plate.warnings.last().and_then(|warning| warning["message"].as_str()).unwrap_or_default().to_owned();
     // src/cli_plate_print.cpp:1271-1278 `sliced_plates_use_tpu285` (BambuStudio.cpp 1568-1584 at 7aff212): the nozzles the
     // slice used, as the filament's own figures hide TPU285 as Hybrid.
@@ -1872,7 +1889,7 @@ fn record_plate_statistics(print: &Print, plate: &mut SliceModePlate) {
 #[allow(clippy::too_many_arguments)]
 pub fn slice_mode_files_for_cli(
     inputs: &[std::path::PathBuf], settings_json: &Path, outputdir: &Path, slice_plate: i32, legacy_gcode: LegacyGcode<'_>,
-    job: CliJobSettings<'_>, verbose: bool,
+    job: CliJobSettings<'_>, verbose: bool, failed: &mut FailedPlate,
 ) -> Result<bool> {
     let run_started = std::time::Instant::now();
     // main.cpp 13195-13198: before the plates (a default PlateOutcome: plate 0).
@@ -1897,23 +1914,22 @@ pub fn slice_mode_files_for_cli(
     .with_context(|| format!("Failed to export G-code to {:?}", gcode_path))?;
     crate::g_code::correct_filament_volume_line(&gcode_path)?;
     cli_emit_filament_map_limited(&print);
+    let mut plate = SliceModePlate::default();
+    record_plate_statistics(&print, &mut plate);
     // R1047 CLI_POST_SLICE_CHECKS (faithful): main.cpp 12232, the checks after the export end the plate (the G-code
     // stays written; the plate is not reported as sliced).
     if crate::faithful_gate("CLI_POST_SLICE_CHECKS") {
         if let Some(refusal) = post_slice_checks(&print, &objects) {
+            failed.sliced(&plate);
             return Err(anyhow::Error::new(refusal));
         }
     }
     // main.cpp 12238-12239: the plate is done.
     cli_emit_progress(ProgressPlate::ONE, None, 100, "Slicing finished");
     let sliced_time_ms = slice_started.elapsed().as_millis() as i64;
-    let mut plate = SliceModePlate {
-        plate_id: 1,
-        sliced_time_ms,
-        gcode_path: gcode_path.to_string_lossy().into_owned(),
-        ..Default::default()
-    };
-    record_plate_statistics(&print, &mut plate);
+    plate.plate_id = 1;
+    plate.sliced_time_ms = sliced_time_ms;
+    plate.gcode_path = gcode_path.to_string_lossy().into_owned();
     // src/cli_plate_report.cpp:152-183: a plate of model files names the nozzle of each filament as a project's does.
     // Gate CLI_MODEL_FILES_NOZZLE_MAPS (`=0`: without it, as before).
     if crate::engine::engine().front_end_maps_filaments_to_nozzles() && crate::faithful_gate("CLI_MODEL_FILES_NOZZLE_MAPS") {
@@ -3163,6 +3179,7 @@ fn slice_stl_print_files(
         });
     }
     print.support_need_callback = Some(plate_report::emit_support_need);
+    print.step_warnings.callback = plate_report::says_step_warnings().then_some(plate_report::emit_step_warning);
     // R1033 (several model files): the instances' label ids (`ModelInstance::get_labeled_id`, the ObjectBase id).
     let file_count = 1 + more_places.len();
     if let (Some(mut plate), Some(region_config)) = (class_plate, class_region_config) {
@@ -4368,16 +4385,22 @@ pub fn slice_3mf_to_gcode_for_cli(
 ) -> Result<()> {
     let CliJobSettings { overrides, nozzle, no_check, .. } = job;
     info!("Slicing 3MF (in-process): {:?}", input);
+    // Gate PROJECT_WITHOUT_PRINTABLE_ITEMS (faithful): a project whose items are all unprintable is loaded like every other one, and
+    // the load says what it says. `=0`: it is refused before.
+    let project = project::takes(input, settings_override, &job)?;
     // R1045 THREEMF_UNPRINTABLE_ITEMS: a build of unprintable items only gives the pin a Print without objects, whose
     // export fails (GCode.cpp 2812-2814, 2828-2830). FIDELITY-NOTE: reported here, before the settings are read; the pin reports
-    // it after them, so a project whose settings the pin refuses first is not told apart.
-    if crate::faithful_gate("THREEMF_UNPRINTABLE_ITEMS") && threemf_every_item_unprintable(input) {
+    // it after them, so a file whose settings the pin refuses first is not told apart.
+    if !(project && crate::faithful_gate("PROJECT_WITHOUT_PRINTABLE_ITEMS"))
+        && crate::faithful_gate("THREEMF_UNPRINTABLE_ITEMS")
+        && threemf_every_item_unprintable(input)
+    {
         return Err(anyhow::Error::new(ExportSlicingError {
             kind: "N6Slic3r12SlicingErrorE",
             message: "No object can be printed. Maybe too small".to_owned(),
         }));
     }
-    if project::takes(input, settings_override, &job)? {
+    if project {
         return project::slice_project(input, settings_override, output, legacy_gcode, job, verbose);
     }
 
@@ -5251,6 +5274,7 @@ pub fn slice_3mf_to_gcode_for_cli(
         print.set_extruders_model(model);
     }
     print.support_need_callback = Some(plate_report::emit_support_need);
+    print.step_warnings.callback = plate_report::says_step_warnings().then_some(plate_report::emit_step_warning);
     print.set_status_callback(|percent, message| {
         info!("Progress: {}% - {}", percent, message);
     });
@@ -6625,9 +6649,12 @@ fn post_slice_label_names(objects: &[serde_json::Value], labels: &std::collectio
 }
 
 /// main.cpp 5361-5423 `post_slice_checks`, after the conflict check the slice mode already made before the export
-/// (12177-12187) and the critical slicing warnings (no warning of the port carries the level "critical": main.cpp
-/// 255-262 tags only 0-2): the G-code check's bits (5385-5410) and the unprintable first-layer filaments (5411-5419).
+/// (12177-12187): the critical slicing warnings, the G-code check's bits (5385-5410) and the unprintable first-layer
+/// filaments (5411-5419).
 fn post_slice_checks(print: &Print, objects: &[serde_json::Value]) -> Option<PostSliceRefusal> {
+    if let Some(warning) = plate_report::critical_warning(print) {
+        return Some(PostSliceRefusal { code: crate::utils::CLI_SLICING_ERROR, detail: cli_failure_reason::engine_reason(&warning.message) });
+    }
     if let Some(check) = print.export_gcode_check() {
         let code = check.error_code;
         if code != 0 && code != (1 << 11) {
@@ -6681,6 +6708,13 @@ pub struct ExportSlicingError {
     /// `typeid(e).name()` under the pin's compiler (Itanium mangling), e.g. `N6Slic3r12SlicingErrorE`.
     pub kind: &'static str,
     pub message: String,
+}
+
+impl ExportSlicingError {
+    /// `Slic3r::SlicingError`
+    pub const SLICING_ERROR: &'static str = "N6Slic3r12SlicingErrorE";
+    /// `Slic3r::InvalidArgument`
+    pub const INVALID_ARGUMENT: &'static str = "N6Slic3r15InvalidArgumentE";
 }
 
 impl std::fmt::Display for ExportSlicingError {

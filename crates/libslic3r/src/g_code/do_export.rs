@@ -25,7 +25,7 @@ use crate::geometry::{Point, Polygon, Vec2d, Vec3d};
 use crate::layer::Layer;
 use crate::libslic3r::{scaling_factor, EPSILON};
 use crate::multi_nozzle_utils::{find_optimal_physical_assignment, FilamentChangeTimeParams, LayeredNozzleGroupResult};
-use crate::print::faithful::{Print, PrintObject, PrintStatistics, StatisticsByExtruderCount};
+use crate::print::faithful::{Print, PrintObject, PrintStatistics, PrintStep, StatisticsByExtruderCount};
 use crate::print_config::config_def::{
     bed_type_to_gcode_string, collect_aux_fan_slots, get_bed_temp_1st_layer_key, get_bed_temp_key, DynamicPrintConfig,
 };
@@ -60,8 +60,6 @@ pub struct Exported {
     pub print_statistics: PrintStatistics,
     /// `Print::m_statistics_by_extruder_count`
     pub statistics_by_extruder_count: StatisticsByExtruderCount,
-    /// The warning about empty layers (`PrintStateBase::SlicingEmptyGcodeLayers`).
-    pub empty_layer_warning: Option<String>,
     /// GCode.cpp 2199-2203 (pin 7aff212): the warning about sparse infill patterns that are noisy at high
     /// acceleration (`PrintStateBase::SlicingInfillHighAccelNoise`), on a printer that handles hotends as extruders.
     pub infill_high_accel_noise_warning: Option<String>,
@@ -236,9 +234,10 @@ fn collect_object_layers_to_print<'a>(
 
 /// GCode.cpp:1766-1841 `GCode::collect_layers_to_print(const Print &print)`: prepare for non-sequential printing of
 /// multiple objects. Support resp. object layers with nearly identical print_z will be printed for all objects at
-/// once. Gives a list of <print_z, per object LayerToPrint> items.
+/// once. Gives a list of <print_z, per object LayerToPrint> items. The warning about empty layers is the step's that
+/// asks, `step` (`PrintStep`).
 pub(crate) fn collect_layers_to_print<'a>(
-    print: &'a Print, empty_layer_warning: &mut Option<String>,
+    print: &'a Print, step: i32,
 ) -> ExportResult<Vec<(f64, Vec<LayerToPrint<'a>>)>> {
     // (print_z, object_idx, layer)
     let mut ordering: Vec<(f64, usize, LayerToPrint<'a>)> = Vec::new();
@@ -264,7 +263,12 @@ pub(crate) fn collect_layers_to_print<'a>(
         return Err(error);
     }
     if !warning.is_empty() {
-        *empty_layer_warning = Some(format!("{warning}\n{EMPTY_LAYER_HINT}"));
+        print.m_step_warnings.add(crate::print_base::StepWarning {
+            message: format!("{warning}\n{EMPTY_LAYER_HINT}"),
+            message_type: crate::print_base::SlicingNotificationType::SlicingEmptyGcodeLayers,
+            warning_level: crate::print_base::WarningLevel::Critical,
+            step,
+        });
     }
 
     ordering.sort_by(|l, r| l.0.total_cmp(&r.0));
@@ -393,7 +397,6 @@ impl<'a> GCode<'a> {
             filament_printable: FilamentPrintableResult::default(),
             print_statistics: PrintStatistics::default(),
             statistics_by_extruder_count: StatisticsByExtruderCount::default(),
-            empty_layer_warning: None,
             infill_high_accel_noise_warning: None,
         };
         self.m_has_high_accel_noise_infill = false;
@@ -698,7 +701,7 @@ impl<'a> GCode<'a> {
             PlannedTools::ByLayer(tool_ordering) => {
                 // Sort layers by Z.
                 // All extrusion moves with the same top layer height are extruded uninterrupted.
-                let layers_to_print = collect_layers_to_print(print, &mut exported.empty_layer_warning)?;
+                let layers_to_print = collect_layers_to_print(print, PrintStep::psGCodeExport as i32)?;
                 // Prusa Multi-Material wipe tower.
                 let tower = &print.m_wipe_tower_data;
                 if let (true, false, Some(final_purge)) = (start.has_wipe_tower, layers_to_print.is_empty(), &tower.final_purge) {

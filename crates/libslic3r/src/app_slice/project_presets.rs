@@ -31,6 +31,16 @@ fn profiles_dir() -> Option<PathBuf> {
     Some(crate::model_arrange::engine_resources_root(program.parent()?)?.join("profiles"))
 }
 
+/// src/cli_load_project_archive.cpp 1084-1093: what the program says when the three presets the settings name are not all
+/// the engine's own, and the project's settings are sliced as they are.
+pub fn preset_resolution_failed_event() -> Value {
+    let text = |path: Option<PathBuf>| path.map(|p| p.display().to_string()).unwrap_or_default();
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).and_then(|p| p.parent().map(Path::to_path_buf));
+    json!({"event": "preset_resolution_failed", "exe_dir": text(exe_dir),
+        "message": "Presets were not resolved; slicing from the flat 3MF config",
+        "profiles_dir": text(profiles_dir().and_then(|p| p.canonicalize().ok())), "tag": "FlatThreeMfConfigFallback"})
+}
+
 /// The vendors of `<dir>/<vendor>.json`, in the order of the directory, without the blacklist.
 fn vendors(dir: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };

@@ -162,6 +162,8 @@ pub struct Print {
     pub support_need_callback: Option<fn(&crate::support::support_need::SupportNeed)>,
     /// The objects it was told of.
     pub support_needs: Vec<crate::support::support_need::SupportNeed>,
+    /// The warnings of the print's own steps.
+    pub step_warnings: crate::print_base::StepWarnings,
 
     /// Skirt extrusions (first layer outline)
     /// Print.hpp:897
@@ -760,6 +762,7 @@ impl Print {
             status_callback: None,
             support_need_callback: None,
             support_needs: Vec::new(),
+            step_warnings: Default::default(),
             skirt: ExtrusionEntityCollection::new(),
             skirt_first_layer: ExtrusionEntityCollection::new(),
             brim: ExtrusionEntityCollection::new(),
@@ -5601,7 +5604,32 @@ impl Print {
     /// [`Print::process`] for the objects of [`Print::set_sliced_objects`]: `applied` is the `Print` that
     /// `Print::apply` made, which the tool ordering asks for what the Model holds.
     pub(crate) fn process_applied(&mut self, applied: &mut faithful::Print) -> Result<()> {
+        applied.m_step_warnings = self.step_warnings.clone();
         self.process_steps(None, false, Some(applied))
+    }
+
+    /// The status callback for the steps of the objects. A `PrintObject` of the C++ tells its steps once for all its
+    /// instances (`m_print->set_status`), and here each instance is a live object of its own: the lines of the others are
+    /// left out while the flag, set for each live object from the list, is off. Gate PROGRESS_OF_PRINT_OBJECTS (`=0`:
+    /// every live object tells its steps).
+    #[allow(clippy::type_complexity)]
+    fn status_of_print_objects(&self) -> (Option<Arc<dyn Fn(usize, &str) + Send + Sync>>, Arc<std::sync::atomic::AtomicBool>, Vec<bool>) {
+        let telling = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let every = !crate::faithful_gate("PROGRESS_OF_PRINT_OBJECTS");
+        let first = |at: usize| match self.applied_objects.get(at) {
+            Some(object) => !self.applied_objects[..at].contains(object),
+            None => true,
+        };
+        let tells = (0..self.objects.len()).map(|at| every || first(at)).collect();
+        let status = self.status_callback.clone().map(|callback| {
+            let telling = telling.clone();
+            Arc::new(move |percent: usize, message: &str| {
+                if telling.load(std::sync::atomic::Ordering::Relaxed) {
+                    callback(percent, message);
+                }
+            }) as Arc<dyn Fn(usize, &str) + Send + Sync>
+        });
+        (status, telling, tells)
     }
 
     fn process_steps(
@@ -5768,8 +5796,9 @@ impl Print {
 
             // Print.cpp:1920-1931
             // R1035: the status callback, for the objects' status lines (PrintObject's m_print->set_status).
-            let status = self.status_callback.clone();
-            for obj in &mut self.objects {
+            let (status, telling, tells) = self.status_of_print_objects();
+            for (at, obj) in self.objects.iter_mut().enumerate() {
+                telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
                 // if (need_slicing_objects.count(obj) != 0) {
                 //     obj->set_auto_circle_compenstaion_params(auto_contour_holes_compensation_params);
                 //     obj->make_perimeters();
@@ -5807,7 +5836,8 @@ impl Print {
             // TODO: Port timing
 
             // Print.cpp:1939-1949
-            for obj in &mut self.objects {
+            for (at, obj) in self.objects.iter_mut().enumerate() {
+                telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
                 // if (need_slicing_objects.count(obj) != 0) {
                 //     obj->infill();
                 // } else {
@@ -5887,7 +5917,17 @@ impl Print {
                     })
                 {
                     if let Some(cfg) = self.full_print_config_from_raw_settings().cloned() {
-                        tree_pin = Some(crate::support::tree_support_3d::assemble_faithful_print_with_variants(&self.model, &cfg, &self.print_variant_index));
+                        let mut print = crate::support::tree_support_3d::assemble_faithful_print_with_variants(&self.model, &cfg, &self.print_variant_index);
+                        // TREE_SUPPORT_STATUS (faithful): the status lines of the tree supports are the print's
+                        // (TreeSupport.cpp `m_object->print()->set_status`). `=0`: they are not told.
+                        if let Some(status) = status.clone().filter(|_| crate::faithful_gate("TREE_SUPPORT_STATUS")) {
+                            print.base.base.set_status_callback(Arc::new(move |line: &crate::print_base::SlicingStatus| {
+                                if let Ok(percent) = usize::try_from(line.percent) {
+                                    status(percent, &line.text);
+                                }
+                            }));
+                        }
+                        tree_pin = Some(print);
                     }
                 }
                 let tree_pin_probe = crate::probe_enabled("TREE_SUPPORT_ORGANIC_PIN_PROBE");
@@ -5929,7 +5969,8 @@ impl Print {
                         support_need_print = model.map(|model| crate::support::tree_support_3d::assemble_faithful_print(model, &cfg));
                     }
                 }
-                for obj in &mut self.objects {
+                for (at, obj) in self.objects.iter_mut().enumerate() {
+                    telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
                     // R1035: PrintObject.cpp 1335-1360, generate_support_material's status lines.
                     if let Some(status) = status.as_ref() {
                         if !obj.has_support() && !no_check {
@@ -5937,7 +5978,9 @@ impl Print {
                         }
                     }
                     // PrintObject.cpp `SupportNecessaryType sntype = this->is_support_necessary();`
-                    if let (false, Some((tell, check)), Some(print)) = (obj.has_support(), support_need, support_need_print.as_mut()) {
+                    if let (false, Some((tell, check)), Some(print)) =
+                        (obj.has_support() || !tells[at], support_need, support_need_print.as_mut())
+                    {
                         if let Some(need) = crate::support::support_need::live_support_need(check, print, obj.place_in(print), obj.layers())? {
                             tell(&need);
                             self.support_needs.push(need);
@@ -5975,7 +6018,8 @@ impl Print {
 
             // Print.cpp:1991-1999. Every object needs slicing in this pipeline,
             // so the cached branch (set_started/set_done only) has no analogue. R631.
-            for obj in &mut self.objects {
+            for (at, obj) in self.objects.iter_mut().enumerate() {
+                telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
                 // R1035: PrintObject.cpp 1295.
                 if let Some(status) = status.as_ref() {
                     status(71, "Detect overhangs for auto-lift");
@@ -6090,9 +6134,10 @@ impl Print {
         // Optimize toolpaths: DP-simplify / arc-fit every extrusion path at
         // scaled(resolution). Without this pass walls/infill/gap-fill stay at full
         // medial-axis / fill vertex density (gap-fill G1 count ~3.5x native).
-        let status = self.status_callback.clone();
+        let (status, telling, tells) = self.status_of_print_objects();
         phase!("simplify", {
-            for obj in self.objects.iter_mut() {
+            for (at, obj) in self.objects.iter_mut().enumerate() {
+                telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
                 // R1035: PrintObject.cpp 1377, 1395, 1413 (walls, infill, support paths).
                 if let Some(status) = status.as_ref() {
                     for _ in 0..3 {
@@ -14539,6 +14584,8 @@ pub mod faithful {
         pub m_brimMap: BTreeMap<usize, crate::extrusion_entity::ExtrusionEntityCollection>,
         /// `std::map<ObjectID, ExtrusionEntityCollection> m_supportBrimMap`
         pub m_supportBrimMap: BTreeMap<usize, crate::extrusion_entity::ExtrusionEntityCollection>,
+        /// The warnings its steps add: the live print's list.
+        pub m_step_warnings: crate::print_base::StepWarnings,
     }
 
     /// Print.cpp:55 `float Print::min_skirt_length = 0;`
@@ -14564,6 +14611,7 @@ pub mod faithful {
                 m_isBBLPrinter: false,
                 m_first_layer_convex_hull: Polygon::default(),
                 m_skirt_convex_hull: Vec::new(),
+                m_step_warnings: Default::default(),
                 m_extruder_filament_info: Vec::new(),
                 m_nozzle_loaded_filament_info: Vec::new(),
                 m_tool_ordering_all_extruders: Vec::new(),

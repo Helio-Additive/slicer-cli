@@ -9968,8 +9968,8 @@ pub static GENERATE_SUPPORT_AREAS_IN_TOOLPATHS: std::sync::atomic::AtomicBool = 
 /// The object of `print_object_ids` is the one `tree_support` holds (`TreeSupport::m_object`; in this crate the
 /// TreeSupport borrows its object apart from the print, so `print.get_object(id)` of the C++ is that object here:
 /// `group_meshes_with` / `precalculate_with`). The fillers of the support toolpaths come in as `fill_factory`.
-/// The timing statistics (`std::chrono`, the log lines) are not kept except for `support_stage_times()`;
-/// `print.set_status()` (:4950, :5103) is the caller's. An exception of the C++ is the `Err`.
+/// The timing statistics (`std::chrono`, the log lines) are not kept except for `support_stage_times()`.
+/// An exception of the C++ is the `Err`.
 pub fn generate_support_areas(
     print: &pf::Print,
     tree_support: &mut crate::support::tree_support::TreeSupport<'_>,
@@ -10164,6 +10164,8 @@ pub fn generate_support_areas(
 
             // ### Propagate the influence areas downwards. This is an inherently serial operation.
             // :4951
+            // TreeSupport3D.cpp 4952
+            print.base.base.set_status(60, "Generating support", 0, -1);
             create_layer_pathing(&volumes, config, &mut move_bounds, throw_on_cancel);
 
             // ### Set a point in each influence area
@@ -10395,6 +10397,8 @@ pub fn generate_support_areas(
         let support_toolpath_begin_time = std::time::Instant::now();
         let object_config = object.config().clone();
         GENERATE_SUPPORT_AREAS_IN_TOOLPATHS.store(true, std::sync::atomic::Ordering::Relaxed);
+        // TreeSupport3D.cpp 5105
+        print.base.base.set_status(69, "Generating support", 0, -1);
         let toolpaths_result = generate_support_toolpaths(
             &mut object.m_support_layers,
             &object_config,
@@ -10791,8 +10795,10 @@ fn assemble_print_of_size(
         .unwrap_or_else(|| vec![1]);
     // PrintApply.cpp:1495-1506
     let mut filament_overrides = DynamicPrintConfig::new();
-    let print_diff = print_config_diffs(&print.m_config, &new_full_config, &mut filament_overrides, 0, &filament_maps);
-    let full_config_diff = full_print_config_diffs(&print.base.base.m_full_print_config, &new_full_config, 0);
+    // `this->m_plate_index`, which the front end sets with the model's.
+    let plate_index = if crate::faithful_gate("PRINT_APPLY_PLATE_INDEX") { model.curr_plate_index } else { 0 };
+    let print_diff = print_config_diffs(&print.m_config, &new_full_config, &mut filament_overrides, plate_index, &filament_maps);
+    let full_config_diff = full_print_config_diffs(&print.base.base.m_full_print_config, &new_full_config, plate_index);
     let object_diff = print.m_default_object_config.diff(&new_full_config).unwrap();
     let region_diff = print.m_default_region_config.diff(&new_full_config).unwrap();
     // PrintApply.cpp:1644-1678
@@ -11075,6 +11081,9 @@ pub(crate) fn generate_live_tree_support_at(
         set_live_has_variable_layer_heights(print, k);
     }
     let mut po = print.m_objects.remove(k);
+    // PrintObject.cpp 1334 `this->clear_support_layers();`: the live objects are instances of the print object, which holds
+    // the supports of the one before.
+    po.m_support_layers.clear();
     let res = crate::engine::engine().print_object_generate_support_material(&mut po, k, print, &EngineSupportFillFactory::new(None));
     if res.is_ok() {
         crate::stage_dump::pp_supports(po.support_layers());
@@ -11131,6 +11140,9 @@ pub fn generate_live_normal_support(
 ) -> Option<crate::Result<Vec<crate::layer::Layer>>> {
     faithful_layers_from_live(print.m_objects.get_mut(k)?, live_layers);
     let mut po = print.m_objects.remove(k);
+    // PrintObject.cpp 1334 `this->clear_support_layers();`: the live objects are instances of the print object, which holds
+    // the supports of the one before.
+    po.m_support_layers.clear();
     let res = crate::engine::engine().print_object_generate_support_material(&mut po, k, print, &EngineSupportFillFactory::new(None));
     if res.is_ok() {
         crate::stage_dump::pp_supports(po.support_layers());
