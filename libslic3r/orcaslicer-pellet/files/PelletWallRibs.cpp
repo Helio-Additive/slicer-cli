@@ -19,7 +19,12 @@ namespace Slic3r {
 
 // The next three are not in GingerSlicer. There every region of an object is taken to print like the rib's own,
 // but a height range or a modifier can set other values for a part of the object.
-static bool prints_wall_ribs(const PrintRegionConfig &cfg) { return cfg.single_path_mode && cfg.single_path_wall_ribs; }
+// Walls of two filaments are printed apart, and walls that follow a sloped top have a height the plan does not know:
+// neither can be joined.
+static bool prints_wall_ribs(const PrintRegionConfig &cfg)
+{
+    return cfg.single_path_mode && cfg.single_path_wall_ribs && cfg.outer_wall_filament_id == cfg.inner_wall_filament_id && ! cfg.zaa_enabled;
+}
 
 // Whether the walls of this region can carry the stub of a rib: GCode::extrude_perimeters prints the plan of a
 // region only when the region has ribs on, and the two beads of a stub touch only when they are as wide as the rib's.
@@ -28,6 +33,14 @@ static bool can_carry_stub(const PrintRegion &region, const PrintRegion &rib_reg
     const PrintRegionConfig &cfg = region.config();
     const PrintRegionConfig &rib = rib_region.config();
     return prints_wall_ribs(cfg) && cfg.outer_wall_line_width == rib.outer_wall_line_width && cfg.inner_wall_line_width == rib.inner_wall_line_width;
+}
+
+// The gap fill of a region, printed between its walls, as obstacles.
+static void append_gap_lines(Lines &out, const LayerRegion &layerm)
+{
+    const ExtrusionEntityCollection gaps = layerm.thin_fills.flatten();
+    for (const ExtrusionEntity *ee : gaps.entities)
+        append(out, ee->as_polyline().lines());
 }
 
 // The walls of a region as obstacles.
@@ -102,6 +115,8 @@ static bool build_rib_buttress(Layer *rib_layer, const Point &link_a, const Poin
                     ride_loop  = nullptr;
                 }
             }
+            for (const LayerRegion *layerm : below->regions())
+                append_gap_lines(open_lines, *layerm);
             for (LayerRegion *layerm : below->regions())
                 for (const ExtrusionEntity *island_ee : layerm->perimeters.entities)
                     if (const auto *island = dynamic_cast<const ExtrusionEntityCollection *>(island_ee))
@@ -304,9 +319,11 @@ void PrintObject::generate_wall_ribs()
             if (! prints_wall_ribs(cfg))
                 continue;
             Lines other_walls;
-            for (const LayerRegion *other : layer->regions())
+            for (const LayerRegion *other : layer->regions()) {
+                append_gap_lines(other_walls, *other);
                 if (other != layerm)
                     append_wall_lines(other_walls, *other);
+            }
             // One collection per island inside LayerRegion::perimeters.
             for (const ExtrusionEntity *island_ee : layerm->perimeters.entities) {
                 const auto *island = dynamic_cast<const ExtrusionEntityCollection*>(island_ee);
@@ -334,7 +351,7 @@ void PrintObject::generate_wall_ribs()
                 // beads - Arachne thin-wall multipaths and the like - passed as extra
                 // obstacles: a rib link must neither cross nor ride them.
                 Polygons             loops;
-                // Not in GingerSlicer: the walls of the other regions of this layer are obstacles too.
+                // Not in GingerSlicer: the gap fill and the walls of the other regions of this layer are obstacles too.
                 Lines                extra_obstacles = other_walls;
                 const ExtrusionPath *dom     = nullptr;
                 double               dom_len = -1.;

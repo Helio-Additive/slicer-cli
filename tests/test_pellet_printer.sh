@@ -49,6 +49,7 @@ moves normal > normal.moves; moves normal_flag > normal_flag.moves
 check "a filament printer ignores the coefficient" "$([ -s normal.moves ] && cmp -s normal.moves normal_flag.moves && echo same || echo different)" same
 
 # The features from GingerSlicer: each acts on a pellet printer only, and only when it is on.
+SCREW_FLAGS=(--use-extruder-rotation-volume=1 --use-active-pellet-feeding=1 --active-feeder-motor-name=feeder)
 RAMPS=(--max-volumetric-extrusion-rate-slope=50 --pellet-ers-mode=1 --pellet-ers-min-rate=10)
 COOLING=(--slow-down-for-layer-cooling=1 --slow-down-min-speed=1 --dont-slow-down-outer-wall=0 --slow-down-layer-time=1
          --volume-based-cooling=1 --cooling-time-per-cross-section=100)
@@ -63,6 +64,8 @@ slice ramped "${PELLET[@]}" "${RAMPS[@]}"
 check "flow ramps are written" "$([ "$(ramps ramped)" -gt 0 ] && echo yes || echo no)" yes
 check "flow ramps keep the amount of plastic" "$(ratio ramped pellet)" 1.0
 slice ramped_slow "${PELLET[@]}" --process-preset "1.50mm Standard" --max-volumetric-extrusion-rate-slope=5 --pellet-ers-mode=1 --pellet-ers-min-rate=0.5
+slice ramped_two "${PELLET[@]}" --gcode-flavor=marlin "${SCREW_FLAGS[@]}"
+check "other firmware gets no Klipper command" "$(grep -c SET_EXTRUDER ramped_two.gcode || true)" 0
 check "a thick bead ramps down below 1 mm/s" "$(awk '/^G1 / {for (i = 2; i <= NF; i++) if ($i ~ /^F[0-9.]+/) {f = substr($i, 2) + 0; if (f > 0 && (!m || f < m)) m = f}} END {print (m && m < 30) ? "yes" : "no: F" m}' ramped_slow.gcode)" yes
 slice thick "${PELLET[@]}" --process-preset "1.50mm Standard" "${COOLING[@]:0:4}"
 slice thick_cooled "${PELLET[@]}" --process-preset "1.50mm Standard" "${COOLING[@]}"
@@ -104,6 +107,11 @@ for tower in 0 1; do
         /^T[01]/ {t = $1; used[t] = 1} /^M10[49] .* Z1/ {zone = $2} t && /^G1 .*E[0-9.]/ && zone != want[t] {bad++}
         END {print (used["T0"] && used["T1"] && !bad) ? "yes" : "no: " bad + 0 " moves"}' "zones_two_$tower.gcode")" yes
 done
+# The start G-code of a filament can extrude, so the screw knows its volume before.
+plate start_two box.stl box.stl "${TWO[@]}" --enable-prime-tower=0 --use-extruder-rotation-volume=1 --extruder-rotation-volume=456,789 \
+    --filament-start-gcode='"_START0";"_START1"'
+check "the screw knows its volume before the start G-code of a filament" "$(awk '/^SET_EXTRUDER_ROTATION/ {v = $3} /^_START0/ {n++; if (v != "DISTANCE=456") bad++}
+    /^_START1/ {n++; if (v != "DISTANCE=789") bad++} END {print (n > 2 && !bad) ? "yes" : "no: " bad + 0 " of " n + 0}' start_two.gcode)" yes
 # The second filament goes on at the height of the first one, so no line states a height for it.
 COOL_SECOND=(--process-preset "1.50mm Standard" --slow-down-for-layer-cooling=1,1 --slow-down-min-speed=1,1 --dont-slow-down-outer-wall=0,0
              --slow-down-layer-time=1,1 --enable-prime-tower=0)
@@ -222,6 +230,13 @@ plate posts --load-assemble-list posts.json "${HOLES[@]}"
 plate posts_all --load-assemble-list posts_all.json "${HOLES[@]}" "${SINGLE[@]:0:1}"
 check "single path in a height range slices" "$RC" 0
 check "single path in a height range travels as little as everywhere" "$([ "$(above posts)" -le "$(($(above posts_all) * 11 / 10))" ] && echo yes || echo "no: $(above posts) mm, $(above posts_all) mm")" yes
+# Every line pattern that can be joined stays inside the part, also mirrored and shifted from layer to layer.
+for pattern in zigzag crosszag lockedzag; do
+    MODEL=holes.stl slice "joined_$pattern" "${PELLET[@]}" --process-preset "1.50mm Standard" --sparse-infill-pattern=$pattern --symmetric-infill-y-axis=1 "${SINGLE[@]}"
+    check "$pattern as one path slices" "$RC" 0
+    check "$pattern as one path uses the plastic of separate lines" "$(MODEL=holes.stl slice "lines_$pattern" "${PELLET[@]}" --process-preset "1.50mm Standard" --sparse-infill-pattern=$pattern --symmetric-infill-y-axis=1
+        python3 -c 'import sys; r = float(sys.argv[1]) / float(sys.argv[2]); print("yes" if 0.8 < r < 1.25 else r)' "$(used "joined_$pattern")" "$(used "lines_$pattern")")" yes
+done
 slice normal_all "${NORMAL[@]}" "${RAMPS[@]:1}" "${COOLING[@]:4}" "${ZONES[@]}" "${SCREW[@]}" "${SINGLE[@]}" "${ADAPTIVE[@]}"
 check "filament printer slices with the pellet settings" "$RC" 0
 moves normal_all > normal_all.moves

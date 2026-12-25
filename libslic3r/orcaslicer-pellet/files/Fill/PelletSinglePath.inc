@@ -1981,7 +1981,10 @@ void pellet_single_path_lines(Polylines &&lines, const ExPolygon &surface, Polyl
             single_path_splice_loops(joined, scale_(4. * spacing * params.multiline), scale_(spacing), nullptr);
             append(connected, std::move(joined));
         }
-        lines = std::move(connected);
+        if (connected.empty())
+            multiline_fill(lines, params, float(spacing)); // too narrow to join, not too narrow to fill
+        else
+            lines = std::move(connected);
     }
 
     // Half a line off the wall, so the path along the wall does not overlap it. GingerSlicer keeps only the

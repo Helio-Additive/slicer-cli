@@ -46,7 +46,8 @@ inline std::string zone_temperatures(const PrintConfig &config, unsigned int fil
 // The volume of one turn of the screw, and of the motor that feeds the pellets.
 inline std::string rotation_volumes(const PrintConfig &config, unsigned int filament_id)
 {
-    if (! config.pellet_modded_printer.value || ! config.use_extruder_rotation_volume.value)
+    // The command is Klipper's.
+    if (! config.pellet_modded_printer.value || ! config.use_extruder_rotation_volume.value || config.gcode_flavor.value != gcfKlipper)
         return {};
     std::ostringstream gcode;
     auto add = [&gcode](const std::string &name, double value) {
@@ -55,12 +56,17 @@ inline std::string rotation_volumes(const PrintConfig &config, unsigned int fila
     // The screw is the printer's: several filaments can share it. Its volume is the filament's.
     const bool         one_screw = config.single_extruder_multi_material.value || config.nozzle_diameter.values.size() < 2;
     const unsigned int screw     = one_screw ? 0 : filament_id;
-    if (config.gcode_flavor.value == gcfKlipper)
-        add(screw > 0 ? "extruder" + std::to_string(screw) : std::string("extruder"),
-            config.extruder_rotation_volume.get_at(filament_id));
-    if (config.use_active_pellet_feeding.value)
+    add(screw > 0 ? "extruder" + std::to_string(screw) : std::string("extruder"), config.extruder_rotation_volume.get_at(filament_id));
+    if (config.use_active_pellet_feeding.value && ! config.active_feeder_motor_name.get_at(filament_id).empty())
         add(config.active_feeder_motor_name.get_at(filament_id), config.mixing_stepper_rotation_volume.get_at(filament_id));
     return gcode.str();
+}
+
+// Everything a change of filament sets.
+inline std::string filament_change(const PrintConfig &config, unsigned int filament_id, bool first_layer)
+{
+    return rotation_volumes(config, filament_id) +
+        zone_temperatures(config, filament_id, config.single_extruder_multi_material.value ? -1 : int(filament_id), first_layer, false, true);
 }
 
 // The settings that PelletPrintConfig.inc adds. GCode::append_full_config leaves them out of the

@@ -1,5 +1,5 @@
 diff --git a/src/libslic3r/Fill/Fill.cpp b/src/libslic3r/Fill/Fill.cpp
-index 69a8304d3..850a35543 100644
+index 69a8304d3..1be0aeaba 100644
 --- a/src/libslic3r/Fill/Fill.cpp
 +++ b/src/libslic3r/Fill/Fill.cpp
 @@ -276,6 +276,8 @@ struct SurfaceFillParams
@@ -27,11 +27,12 @@ index 69a8304d3..850a35543 100644
  //				this->dont_adjust             == rhs.dont_adjust             &&
  				this->anchor_length           == rhs.anchor_length           &&
  				this->anchor_length_max       == rhs.anchor_length_max       &&
-@@ -1019,6 +1023,14 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
+@@ -1019,6 +1023,15 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                  }
                  // Orca: apply fill multiline only for sparse infill
                  params.multiline = params.extrusion_role == erInternalInfill ? int(region_config.fill_multiline) : 1;
 +                // Pellet printers (GingerSlicer): only patterns made of lines can be joined.
++                params.connect_polygons = false;
 +                if (region_config.single_path_mode && layer.object()->print()->config().pellet_modded_printer.value) {
 +                    const InfillPattern p = region_config.sparse_infill_pattern.value;
 +                    params.connect_polygons = params.extrusion_role == erInternalInfill ?
@@ -42,7 +43,7 @@ index 69a8304d3..850a35543 100644
  
                  // Orca: Pass through separated_infills only where it can move the pattern.
                  params.separated_infills = region_config.separated_infills && is_separable_infill_pattern(params.pattern) &&
-@@ -1431,6 +1443,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
+@@ -1431,6 +1444,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
          FillParams params;
          params.density 		     = float(0.01 * surface_fill.params.density);
          params.multiline         = surface_fill.params.multiline;
@@ -50,7 +51,7 @@ index 69a8304d3..850a35543 100644
  		params.dont_adjust		 = false; //  surface_fill.params.dont_adjust;
          params.anchor_length     = surface_fill.params.anchor_length;
  		params.anchor_length_max = surface_fill.params.anchor_length_max;
-@@ -1483,7 +1496,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
+@@ -1483,7 +1497,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
          } else if (surface_fill.params.pattern == ip3DHoneycomb) {
              params.infill_complete_top = surface_fill.params.infill_complete_top;
          }
@@ -59,7 +60,7 @@ index 69a8304d3..850a35543 100644
  			params.can_reverse = false;
  		for (ExPolygon& expoly : surface_fill.expolygons) {
  
-@@ -1664,6 +1677,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
+@@ -1664,6 +1678,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
          params.lateral_lattice_angle_2   = surface_fill.params.lateral_lattice_angle_2;
          params.infill_overhang_angle   = surface_fill.params.infill_overhang_angle;
          params.multiline         = surface_fill.params.multiline;
@@ -68,7 +69,7 @@ index 69a8304d3..850a35543 100644
          params.adaptive_infill_mode             = surface_fill.params.adaptive_infill_mode;
          params.adaptive_infill_interior_density     = float(0.01 * surface_fill.params.adaptive_infill_interior_density);
 diff --git a/src/libslic3r/Fill/FillBase.cpp b/src/libslic3r/Fill/FillBase.cpp
-index 1d68f0b70..d0b59a8b6 100644
+index 1d68f0b70..0244c9ae3 100644
 --- a/src/libslic3r/Fill/FillBase.cpp
 +++ b/src/libslic3r/Fill/FillBase.cpp
 @@ -26,6 +26,7 @@
@@ -88,7 +89,21 @@ index 1d68f0b70..d0b59a8b6 100644
          // ORCA: special flag for flow rate calibration
          auto is_flow_calib = params.extrusion_role == erTopSolidInfill && this->print_object_config->has("calib_flowrate_topinfill_special_order") &&
                               this->print_object_config->option("calib_flowrate_topinfill_special_order")->getBool();
-@@ -1575,7 +1576,7 @@ static inline void mark_boundary_segments_overlapping_infill(
+@@ -209,6 +210,13 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
+             variable_width(thick_polylines, params.extrusion_role, new_flow, eec->entities);
+             thick_polylines.clear();
+         }
++        else if (params.connect_polygons) {
++            // Pellet printers (GingerSlicer): a closed path is a loop, which can start where the last wall ends.
++            extrusion_entities_append_loops_and_paths(
++                eec->entities, std::move(polylines),
++                params.extrusion_role,
++                flow_mm3_per_mm, float(flow_width), params.flow.height());
++        }
+         else {
+             // Orca: sparse infill lines whose ends are next to each other print as one path, without a travel between them.
+             if (params.extrusion_role == erInternalInfill && ! eec->no_sort)
+@@ -1575,7 +1583,7 @@ static inline void mark_boundary_segments_overlapping_infill(
      }
  }
  
@@ -97,7 +112,7 @@ index 1d68f0b70..d0b59a8b6 100644
  {
      BoundaryInfillGraph out;
      out.boundary.assign(boundary_src.size(), Points());
-@@ -1697,7 +1698,7 @@ BoundaryInfillGraph create_boundary_infill_graph(const Polylines &infill_ordered
+@@ -1697,7 +1705,7 @@ BoundaryInfillGraph create_boundary_infill_graph(const Polylines &infill_ordered
  #endif
  
          // Mark the points and segments of split out.boundary as consumed if they are very close to some of the infill line.
@@ -106,7 +121,7 @@ index 1d68f0b70..d0b59a8b6 100644
              // @supermerill used 2. * scale_(spacing)
              const double clip_distance      = 1.7 * scale_(spacing);
              // Allow a bit of overlap. This value must be slightly higher than the overlap of FillAdaptive, otherwise
-@@ -1728,6 +1729,8 @@ BoundingBox Fill::extended_object_bounding_box() const
+@@ -1728,6 +1736,8 @@ BoundingBox Fill::extended_object_bounding_box() const
      return out;
  }
  
@@ -115,7 +130,7 @@ index 1d68f0b70..d0b59a8b6 100644
  void Fill::connect_infill(Polylines &&infill_ordered, const std::vector<const Polygon*> &boundary_src, const BoundingBox &bbox, Polylines &polylines_out, const double spacing, const FillParams &params)
  {
  	assert(! infill_ordered.empty());
-@@ -1742,6 +1745,11 @@ void Fill::connect_infill(Polylines &&infill_ordered, const std::vector<const Po
+@@ -1742,6 +1752,11 @@ void Fill::connect_infill(Polylines &&infill_ordered, const std::vector<const Po
      return;
  #endif
  
@@ -127,7 +142,7 @@ index 1d68f0b70..d0b59a8b6 100644
      BoundaryInfillGraph graph = create_boundary_infill_graph(infill_ordered, boundary_src, bbox, spacing);
  
      std::vector<size_t> merged_with(infill_ordered.size());
-@@ -2092,7 +2100,9 @@ void Fill::chain_or_connect_infill(Polylines &&infill_ordered, const ExPolygon &
+@@ -2092,7 +2107,9 @@ void Fill::chain_or_connect_infill(Polylines &&infill_ordered, const ExPolygon &
              if (infill_ordered.size() > 1)
                  infill_ordered = chain_polylines(std::move(infill_ordered));
              append(polylines_out, std::move(infill_ordered));
@@ -192,7 +207,7 @@ index 5e211dfbc..137c8a283 100644
  
  void GeneratorDeleter::operator()(Generator *p) {
 diff --git a/src/libslic3r/Fill/FillRectilinear.cpp b/src/libslic3r/Fill/FillRectilinear.cpp
-index 3d020cbd4..04e94cb3c 100644
+index 3d020cbd4..e9d272cd6 100644
 --- a/src/libslic3r/Fill/FillRectilinear.cpp
 +++ b/src/libslic3r/Fill/FillRectilinear.cpp
 @@ -37,6 +37,7 @@
@@ -212,7 +227,7 @@ index 3d020cbd4..04e94cb3c 100644
  bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillParams &params, float angleBase, float pattern_shift, Polylines &polylines_out)
  {
      // At the end, only the new polylines will be rotated back.
-@@ -2769,6 +2772,18 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
+@@ -2769,6 +2772,21 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
      assert(params.density > 0.0001f && params.density <= 1.f);
      coord_t line_spacing = coord_t(scale_(this->spacing) / params.density);
  
@@ -221,17 +236,20 @@ index 3d020cbd4..04e94cb3c 100644
 +        const ExPolygonWithOffset base(surface->expolygon, 0, float(scale_(this->overlap + 0.5 * this->spacing)));
 +        Polylines fill_lines;
 +        make_fill_lines(ExPolygonWithOffset(base, - rotate_vector.first), rotate_vector.second.rotated(- rotate_vector.first), rotate_vector.first,
-+                        coord_t(scale_(this->spacing)) + coord_t(SCALED_EPSILON), line_spacing, coord_t(scale_(pattern_shift)), fill_lines);
++                        coord_t(scale_(this->spacing)) + coord_t(SCALED_EPSILON), line_spacing, coord_t(scale_(pattern_shift)) - params.horiz_move, fill_lines);
 +        FillParams single = params;
 +        single.multiline = 1;
 +        pellet_single_path_lines(std::move(fill_lines), surface->expolygon, polylines_out, this->spacing, single);
++        if (params.symmetric_infill_y_axis)
++            for (size_t i = n_polylines_out_initial; i < polylines_out.size(); ++ i)
++                polylines_out[i].symmetric_y(params.symmetric_y_axis);
 +        return true;
 +    }
 +
      // On the polygons of poly_with_offset, the infill lines will be connected.
      ExPolygonWithOffset poly_with_offset(
          surface->expolygon, 
-@@ -3025,6 +3040,11 @@ bool FillRectilinear::fill_surface_by_multilines(const Surface *surface, FillPar
+@@ -3025,6 +3043,11 @@ bool FillRectilinear::fill_surface_by_multilines(const Surface *surface, FillPar
                          line_width + coord_t(SCALED_EPSILON), line_spacing, coord_t(scale_(sweep.pattern_shift)), fill_lines);
      }
          
@@ -243,7 +261,7 @@ index 3d020cbd4..04e94cb3c 100644
      // Apply multiline offset if needed
      multiline_fill(fill_lines, params, spacing);
   
-@@ -3436,6 +3456,15 @@ bool FillRectilinear::fill_surface_trapezoidal(
+@@ -3436,6 +3459,15 @@ bool FillRectilinear::fill_surface_trapezoidal(
      // Only the centerlines within d1 / 2 of the surface have outlines reaching it.
      polylines = intersection_pl(std::move(polylines), offset(expolygon, float(d1 / 2)));
  
@@ -287,6 +305,23 @@ index 56f4505bd..fd866e386 100644
  };
  
  //Orca: Replaced with FillMonotonicLines, inheriting from FillRectilinear
+diff --git a/src/libslic3r/Layer.cpp b/src/libslic3r/Layer.cpp
+index 849b57e4b..850101286 100644
+--- a/src/libslic3r/Layer.cpp
++++ b/src/libslic3r/Layer.cpp
+@@ -196,7 +196,11 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
+         && config.seam_slope_entire_loop  == other_config.seam_slope_entire_loop
+         && config.seam_slope_min_length   == other_config.seam_slope_min_length
+         && config.seam_slope_steps        == other_config.seam_slope_steps
+-        && config.seam_slope_inner_walls  == other_config.seam_slope_inner_walls;
++        && config.seam_slope_inner_walls  == other_config.seam_slope_inner_walls
++        // Pellet printers (GingerSlicer): the ribs join the walls of one region.
++        && (! print.config().pellet_modded_printer.value ||
++            (config.single_path_mode == other_config.single_path_mode && config.single_path_wall_ribs == other_config.single_path_wall_ribs &&
++             config.single_path_wall_rib_max_length == other_config.single_path_wall_rib_max_length));
+ }
+ 
+ // Here the perimeters are created cummulatively for all layer regions sharing the same parameters influencing the perimeters.
 diff --git a/src/libslic3r/Preset.cpp b/src/libslic3r/Preset.cpp
 index 77d58fbcb..2591e7c75 100644
 --- a/src/libslic3r/Preset.cpp

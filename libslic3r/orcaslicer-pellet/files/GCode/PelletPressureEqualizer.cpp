@@ -679,6 +679,10 @@ bool PelletPressureEqualizer::process_line(const char *line, const char *line_en
     buf.raw[len] = 0;
     buf.raw_length = len;
 
+    // Relative E counts from the start of each line (not in GingerSlicer: the sum of a big print has no room for
+    // the E of one line in a float).
+    if (m_use_relative_e_distances)
+        m_current_pos[3] = 0.f;
     memcpy(buf.pos_start, m_current_pos, sizeof(float)*5);
     memcpy(buf.pos_end, m_current_pos, sizeof(float)*5);
     memset(buf.pos_provided, 0, 5);
@@ -854,6 +858,8 @@ bool PelletPressureEqualizer::process_line(const char *line, const char *line_en
         }
         assert(new_extruder != -1);
 
+        if (new_extruder < 0 || size_t(new_extruder) >= m_filament_crossections.size())
+            break; // a command of the printer, not a filament
         if (new_extruder != int(m_current_extruder)) {
             m_current_extruder = new_extruder;
             m_retracted = true;
@@ -899,6 +905,14 @@ static float interpolate_ramp(float f_start, float f_end, float t, PelletERSRamp
         return f_start + (f_end - f_start) * t;
     }
 }
+// A line that only sets the speed: "G1 F1200 E0.4" and "G1 F1200 Z5" do more.
+template<class Line> static bool sets_feedrate_only(const Line &line)
+{
+    const std::string_view raw(line.raw.data(), line.raw.size());
+    return line.pos_provided[4] && ! line.pos_provided[0] && ! line.pos_provided[1] && ! line.pos_provided[2] && ! line.pos_provided[3] &&
+        raw.find("G1 F") != std::string_view::npos;
+}
+
 void PelletPressureEqualizer::output_gcode_line(const size_t line_idx)
 {
     GCodeLine &line = m_gcode_lines[line_idx];
@@ -906,7 +920,8 @@ void PelletPressureEqualizer::output_gcode_line(const size_t line_idx)
         // In pellet mode, unmodified extruding lines must go through push_line_to_output
         // to ensure correct feedrate (a prior modified/split line may have changed the
         // effective F in the GCode stream).
-        if (m_pellet_ers_mode && line.extruding()) {
+        // A tower or custom G-code states its own feedrates and stays as it is (not in GingerSlicer).
+        if (m_pellet_ers_mode && line.extruding() && line.adjustable_flow) {
             const char *comment = line.raw.data();
             while (*comment != ';' && *comment != 0) ++comment;
             if (*comment != ';') comment = nullptr;
@@ -920,8 +935,7 @@ void PelletPressureEqualizer::output_gcode_line(const size_t line_idx)
     // The line was modified.
     
     // Special handling for non-extruding F-only lines (feedrate changes)
-    std::string_view raw_view(line.raw.data(), line.raw.size());
-    if (!line.extruding() && raw_view.find("G1 F") != std::string_view::npos) {
+    if (sets_feedrate_only(line)) {
         // Re-emit as simple F command with new feedrate
         GCodeG1Formatter formatter(m_high_precision);
         formatter.emit_f(line.feedrate());
@@ -1349,7 +1363,7 @@ void PelletPressureEqualizer::adjust_volumetric_rate(const size_t first_line_idx
             if (line_view.find("WIPE_START") != std::string_view::npos) in_wipe = true;
             if (line_view.find("WIPE_END") != std::string_view::npos) { in_wipe = false; continue; }
             if (in_wipe) continue;
-            if (line_view.find("G1 F") != std::string_view::npos && !line.extruding()) {
+            if (sets_feedrate_only(line)) {
                 // This is an F-only line - limit its feedrate for ramp-up
                 float max_feedrate = 60.0f;  // Start from low speed (1mm/s = 60mm/min)
                 if (line.feedrate() > max_feedrate) {
@@ -1531,7 +1545,7 @@ void PelletPressureEqualizer::adjust_volumetric_rate(const size_t first_line_idx
             // Stop before wipe block — wipe has its own independent feedrate
             if (line_view.find("WIPE_START") != std::string_view::npos)
                 break;
-            if (line_view.find("G1 F") != std::string_view::npos && !line.extruding()) {
+            if (sets_feedrate_only(line)) {
                 // This is an F-only line - limit its feedrate for ramp-down
                 float max_feedrate = 60.0f;  // End with low speed (1mm/s = 60mm/min)
                 if (line.feedrate() > max_feedrate) {
@@ -1607,17 +1621,15 @@ inline bool is_just_line_with_extrude_set_speed_tag(const std::string &line)
 
 void PelletPressureEqualizer::push_line_to_output(const size_t line_idx, float new_feedrate, const char *comment, const char *ers_tag)
 {
-    // Orca: sanity check, 1 mm/s is the minimum feedrate. A thick bead needs less at the slow end of a ramp
-    // (GingerSlicer keeps 1 mm/s there too): 0.1 mm/s, the step of the rounding below.
-    const float min_feedrate = m_pellet_ers_mode ? 6.f : 60.f;
-    if (new_feedrate < min_feedrate)
-        new_feedrate = min_feedrate;
     // Quantize speed changes to reduce gcode volume for trivial speed changes.
     // Upstream Orca rounds to 1 mm/s, but with the large bead cross-sections of pellet
     // extruders (several mm²) 1 mm/s of speed is worth several mm³/s of flow — enough to
     // overshoot the filament max volumetric speed cap and distort the ERS ramps.
     // Quantize to 0.1 mm/s instead.
-    new_feedrate = std::round(new_feedrate / 6.0) * 6.0;
+    // Not in GingerSlicer: always down, so the flow is never above what was asked for, and below 1 mm/s, which
+    // GingerSlicer never goes under and a thick bead needs at the slow end of a ramp, in steps of 0.01 mm/s.
+    const float step = new_feedrate < 60.f ? 0.6f : 6.f;
+    new_feedrate = std::max(0.6f, step * std::floor(new_feedrate / step + 0.001f));
     const GCodeLine &line = m_gcode_lines[line_idx];
     // Add ERS debug comment when line was modified by pressure equalizer
     const bool add_ers_comment = m_pellet_ers_mode && (line.modified || ers_tag != nullptr);

@@ -309,10 +309,10 @@ What differs from GingerSlicer:
 | `exclusion_volumes` | not ported: `bed_exclude_volumes` does the same |
 | Multi-line infill | the engine's own, which is newer |
 | Single path | fills every island of a surface, and leaves doubled lines at the wall |
-| Flow ramps | go down to 0.1 mm/s, not 1 mm/s, so a thick bead reaches the lowest flow asked for |
-| Heating zones | also set at a change of filament |
-| Wall ribs | a rib rests only on walls that print ribs with the same line widths, so ribs that are on in the upper part only start where something solid is below them. A rib never crosses the walls of another height range or modifier. A wall that OrcaSlicer prints after the infill gets no rib |
-| Adaptive layers | a height range keeps its own layer height, however thin it is; the checks for the prime tower and for organic supports see the adaptive layers |
+| Flow ramps | go below 1 mm/s, so a thick bead reaches the lowest flow asked for; the speed is rounded down, never up; a tower and custom G-code stay as they are; no arcs |
+| Heating zones and screw | also set at a change of filament, before its start G-code; the commands for the screw and the feeder are written for Klipper only |
+| Wall ribs | a rib rests only on walls that print ribs with the same line widths, so ribs that are on in the upper part only start where something solid is below them. A rib never crosses the walls of another height range or modifier. No ribs for a wall that OrcaSlicer prints after the infill, for walls of two filaments and with Z contouring |
+| Adaptive layers | never thinner than the printer allows; a height range keeps its own layer height, however thin it is; the checks for the prime tower and for organic supports see the adaptive layers |
 | Cooling by bead size | also counts for a filament that goes on at the layer height of the one before it |
 
 `profiles/orca` holds the printer profiles that we add to OrcaSlicer's. The package copies them into

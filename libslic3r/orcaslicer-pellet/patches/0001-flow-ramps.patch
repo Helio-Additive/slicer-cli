@@ -1,5 +1,5 @@
 diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
-index f1793396e..f6eb6a61e 100644
+index f1793396e..0e4aa370a 100644
 --- a/src/libslic3r/GCode.cpp
 +++ b/src/libslic3r/GCode.cpp
 @@ -3587,7 +3587,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
@@ -90,7 +90,7 @@ index f1793396e..f6eb6a61e 100644
 +        // Pellet printers (GingerSlicer): where one line of plastic starts and ends, and the travel
 +        // before it. PelletPressureEqualizer ramps the flow at these places.
 +        const double travel_dist = m_last_pos_defined ?
-+            unscale<double>((m_last_pos.to_point() - path.first_point()).cast<double>().norm()) : 0.0;
++            unscale<double>((m_last_pos.to_point() - path.first_point()).cast<double>().norm()) : 1000.; // after a tool change: a stop
 +        std::string marked = ";POLYLINE_START id=" + std::to_string(m_pellet_polyline_id++) + " travel_mm=" + std::to_string(travel_dist) + "\n";
 +        marked += this->_extrude_piece(path, path_description, speed);
 +        marked += ";POLYLINE_END\n";
@@ -99,6 +99,16 @@ index f1793396e..f6eb6a61e 100644
      if (pieces.size() < 2)
          return this->_extrude_piece(path, path_description, speed);
      std::string gcode;
+@@ -10093,7 +10106,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
+             }
+             // BBS: use G1 if not enable arc fitting or has no arc fitting result or in spiral_mode mode or we are doing sloped extrusion
+             // Attention: G2 and G3 is not supported in spiral_mode mode
+-            if (m_config.enable_arc_fitting.value == ArcFittingMode::Disabled || path.polyline.fitting_result.empty() || m_config.spiral_mode || sloped != nullptr || path.z_contoured || this->should_disable_arc_fitting()) {
++            if (m_config.enable_arc_fitting.value == ArcFittingMode::Disabled || path.polyline.fitting_result.empty() || m_config.spiral_mode || sloped != nullptr || path.z_contoured || this->should_disable_arc_fitting() ||
++                m_pellet_pressure_equalizer != nullptr) { // the flow ramps read straight lines only
+                 double path_length = 0.;
+                 double total_length = sloped == nullptr ? 0. : path.polyline.length() * SCALING_FACTOR;
+                 double saved_z      = m_writer.get_position().z();
 diff --git a/src/libslic3r/GCode.hpp b/src/libslic3r/GCode.hpp
 index 6bfdfd315..0aff8f92b 100644
 --- a/src/libslic3r/GCode.hpp

@@ -106,7 +106,8 @@ std::vector<double> pellet_layer_height_profile_from_overhang(
 
     // Use nominal layer_height as max, explicit min_layer_height as min
     float max_h = static_cast<float>(slicing_params.layer_height);
-    float min_h = min_layer_height;
+    // Not in GingerSlicer: never thinner than the printer allows.
+    float min_h = std::max(min_layer_height, static_cast<float>(slicing_params.min_layer_height));
 
     // Ensure min <= max
     if (min_h > max_h)
@@ -202,6 +203,16 @@ std::vector<double> pellet_layer_height_profile_from_overhang(
                 layer_height_profile[i - 1] = next_h + smooth_step;
         }
     }
+
+    // A step where a stated height starts or ends, as in layer_height_profile_from_ranges(): between two entries
+    // of the profile the engine blends their heights.
+    std::vector<double> stepped;
+    for (size_t i = 0; i < layer_height_profile.size(); i += 2) {
+        if (i >= 2 && (is_stated(i) || is_stated(i - 2)) && layer_height_profile[i + 1] != layer_height_profile[i - 1])
+            stepped.insert(stepped.end(), { layer_height_profile[i], layer_height_profile[i - 1] });
+        stepped.insert(stepped.end(), { layer_height_profile[i], layer_height_profile[i + 1] });
+    }
+    layer_height_profile = std::move(stepped);
 
     // Close profile at object top (after smoothing to avoid propagating small closing layer)
     double z_gap = slicing_params.object_print_z_uncompensated_height() - *(layer_height_profile.end() - 2);

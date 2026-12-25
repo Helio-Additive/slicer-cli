@@ -1,5 +1,5 @@
 diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
-index f6eb6a61e..d7d5492da 100644
+index 0e4aa370a..ff26cc0d8 100644
 --- a/src/libslic3r/GCode.cpp
 +++ b/src/libslic3r/GCode.cpp
 @@ -32,6 +32,7 @@
@@ -10,7 +10,18 @@ index f6eb6a61e..d7d5492da 100644
  #include <cstdio>
  #include "Exception.hpp"
  #include "LifecycleEvents.hpp"
-@@ -5628,7 +5629,14 @@ void GCode::_print_first_layer_extruder_temperatures(GCodeOutputStream &file, Pr
+@@ -1509,6 +1510,10 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
+         else {
+             // We have informed the m_writer about the current extruder_id, we can ignore the generated G-code.
+         }
++        if (! toolchange_command.empty()) {
++            check_add_eol(toolchange_gcode_str);
++            toolchange_gcode_str += PelletGCode::filament_change(gcodegen.m_config, new_filament_id, gcodegen.m_layer_index <= 0);
++        }
+ 
+         // The change G-code may move the carriage even when the incoming
+         // filament uses the same physical nozzle (the common AMS case).
+@@ -5628,7 +5633,14 @@ void GCode::_print_first_layer_extruder_temperatures(GCodeOutputStream &file, Pr
          m_writer.set_temperature(temp, wait, first_printing_extruder_id);
      } else {
          // Custom G-code does not set the extruder temperature. Do it now.
@@ -26,7 +37,7 @@ index f6eb6a61e..d7d5492da 100644
              // Set temperature of the first printing extruder only.
              int temp = print.config().nozzle_temperature_initial_layer.get_at(get_filament_config_index((int)first_printing_extruder_id));
              if (temp > 0)
-@@ -6977,6 +6985,12 @@ LayerResult GCode::process_layer(
+@@ -6977,6 +6989,12 @@ LayerResult GCode::process_layer(
                      gcode += GCodeWriter::set_temperature(temperature, m_writer.config.gcode_flavor, false,
                          tool_idx, "set IMEX tool temperature");
              }
@@ -39,46 +50,30 @@ index f6eb6a61e..d7d5492da 100644
          } else {
              // Adjust nozzle temperatures as prescribed by the nozzle dependent
              // nozzle_temperature_initial_layer vs. temperature settings.
-@@ -11068,6 +11082,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
-         // print toolchanges (count > 1) emit normally — Print::validate() blocks
-         // multi-color in configurations where mid-print T<n> wouldn't make sense
-         // (see imex_multicolor_block_reason).
-+        gcode += PelletGCode::rotation_volumes(m_config, new_filament_id);
-         const std::string toolchange_command = m_writer.toolchange(new_filament_id, new_extruder_id);
-         const bool emit_toolchange = !toolchange_command.empty() && !imex_suppresses_bare_toolchange(m_imex_parallel_mode, m_toolchange_count);
-         if (emit_toolchange)
-@@ -11075,7 +11090,9 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
+@@ -11076,7 +11094,10 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
          if (Extruder *fil = m_writer.filament())
              fil->set_config_index((int)get_filament_config_index((int)fil->id()));
          // Firmware can change the temperature on a T command, so set it again here, as the multi-extruder path below does.
 -        if (emit_toolchange && m_config.single_extruder_multi_material && !m_config.enable_prime_tower) {
-+        if (emit_toolchange && PelletGCode::has_zones(m_config))
-+            gcode += PelletGCode::zone_temperatures(m_config, new_filament_id, -1, m_layer_index <= 0, false, true);
-+        else if (emit_toolchange && m_config.single_extruder_multi_material && !m_config.enable_prime_tower) {
++        // Without a T command this is the start of a print with one filament: the zones are set there.
++        gcode += emit_toolchange ? PelletGCode::filament_change(m_config, new_filament_id, m_layer_index <= 0) :
++                                   PelletGCode::rotation_volumes(m_config, new_filament_id);
++        if (emit_toolchange && ! PelletGCode::has_zones(m_config) && m_config.single_extruder_multi_material && !m_config.enable_prime_tower) {
              size_t new_fi = get_filament_config_index(new_filament_id);
              int temp = (m_layer_index <= 0 ? m_config.nozzle_temperature_initial_layer.get_at(new_fi) :
                                               m_config.nozzle_temperature.get_at(new_fi));
-@@ -11454,7 +11471,11 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
+@@ -11455,7 +11476,10 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
      }
  
      // Set the temperature if the wipe tower didn't (not needed for non-single extruder MM)
 -    if (m_config.single_extruder_multi_material && !m_config.enable_prime_tower) {
 +    // Pellet printers (GingerSlicer): the tower does not know the heating zones, so they are always set here.
-+    if (PelletGCode::has_zones(m_config))
-+        gcode += PelletGCode::zone_temperatures(m_config, new_filament_id, m_config.single_extruder_multi_material ? -1 : int(new_filament_id),
-+                                                m_layer_index <= 0, false, true);
-+    else if (m_config.single_extruder_multi_material && !m_config.enable_prime_tower) {
++    // Before the start G-code of the filament, which can extrude.
++    gcode += PelletGCode::filament_change(m_config, new_filament_id, m_layer_index <= 0);
++    if (! PelletGCode::has_zones(m_config) && m_config.single_extruder_multi_material && !m_config.enable_prime_tower) {
          size_t new_fi = get_filament_config_index(new_filament_id);
          int temp = (m_layer_index <= 0 ? m_config.nozzle_temperature_initial_layer.get_at(new_fi) :
                                           m_config.nozzle_temperature.get_at(new_fi));
-@@ -11528,6 +11549,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
-     if (position_before_toolchange)
-         this->synchronize_toolchange_position(*position_before_toolchange, gcode);
- 
-+    gcode += PelletGCode::rotation_volumes(m_config, new_filament_id);
-     return gcode;
- }
- 
 diff --git a/src/libslic3r/Preset.cpp b/src/libslic3r/Preset.cpp
 index 240bfba36..77d58fbcb 100644
 --- a/src/libslic3r/Preset.cpp

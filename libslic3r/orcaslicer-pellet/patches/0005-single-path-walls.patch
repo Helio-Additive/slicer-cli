@@ -1,8 +1,8 @@
 diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
-index d7d5492da..2d981aa90 100644
+index ff26cc0d8..7f845dabb 100644
 --- a/src/libslic3r/GCode.cpp
 +++ b/src/libslic3r/GCode.cpp
-@@ -6628,6 +6628,8 @@ DynamicConfig GCode::timelapse_gcode_config(const Print &print, coordf_t print_z
+@@ -6632,6 +6632,8 @@ DynamicConfig GCode::timelapse_gcode_config(const Print &print, coordf_t print_z
  // For multi-material prints, this routine minimizes extruder switches by gathering extruder specific extrusion paths
  // and performing the extruder specific extrusions together.
  
@@ -11,7 +11,7 @@ index d7d5492da..2d981aa90 100644
  LayerResult GCode::process_layer(
      const Print                    			&print,
      // Set of object & print layers of the same PrintObject and with the same print_z.
-@@ -7795,7 +7797,21 @@ LayerResult GCode::process_layer(
+@@ -7799,7 +7801,23 @@ LayerResult GCode::process_layer(
                              island_order.emplace_back(i);
                      }
                  }
@@ -19,10 +19,12 @@ index d7d5492da..2d981aa90 100644
 +                // Pellet printers (GingerSlicer): order them by the real distance between them, and tell each
 +                // island where the next one starts.
 +                std::vector<Point> island_entry;
-+                bool single_path = false; // in any region: a height range or a modifier can turn it on for a part
++                bool single_path = false; // in any region of this layer: a height range or a modifier can turn it on for a part
 +                if (print.config().pellet_modded_printer.value)
-+                    for (size_t region_id = 0; region_id < instance_to_print.print_object.num_printing_regions(); ++ region_id)
-+                        single_path |= instance_to_print.print_object.printing_region(region_id).config().single_path_mode.value;
++                    for (const ObjectByExtruder::Island &island : islands)
++                        for (size_t region_id = 0; region_id < island.by_region.size(); ++ region_id)
++                            single_path |= ! (island.by_region[region_id].perimeters.empty() && island.by_region[region_id].infills.empty()) &&
++                                print.get_print_region(region_id).config().single_path_mode.value;
 +                if (single_path) {
 +                    std::vector<size_t> tour = pellet_island_order(islands, this->last_pos(), island_entry);
 +                    if (visit.islands.empty())
@@ -34,7 +36,7 @@ index d7d5492da..2d981aa90 100644
                      ObjectByExtruder::Island &island = islands[island_idx];
                      const auto& by_region_specific = is_anything_overridden ? island.by_region_per_copy(by_region_per_copy_cache, static_cast<unsigned int>(instance_to_print.instance_id), extruder_id, print_wipe_extrusions != 0) : island.by_region;
                      // When starting a new object, use the external motion planner for the first travel move.
-@@ -7817,7 +7833,7 @@ LayerResult GCode::process_layer(
+@@ -7821,7 +7839,7 @@ LayerResult GCode::process_layer(
                      };
                      {
                          // Print perimeters of regions that has is_infill_first == false
@@ -43,7 +45,7 @@ index d7d5492da..2d981aa90 100644
                          if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional && printer_structure == PrinterStructure::psI3
                              && !has_insert_timelapse_gcode && has_infill(by_region_specific)) {
                              gcode += this->retract(false, false, auto_lift_type, true);
-@@ -7830,7 +7846,7 @@ LayerResult GCode::process_layer(
+@@ -7834,7 +7852,7 @@ LayerResult GCode::process_layer(
                          // Then the walls left hanging in mid air, now that the infill can anchor them
                          gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false, true);
                          // Then print perimeters of regions that has is_infill_first == true
@@ -52,7 +54,7 @@ index d7d5492da..2d981aa90 100644
                      }
                      // ironing
                      gcode += this->extrude_infill(print,by_region_specific, true);
-@@ -8597,7 +8613,10 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
+@@ -8601,7 +8619,10 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
      // or, if `start_point` is specified, start the loop at point closest to it
      Point last_pos = start_point ? *start_point : this->last_pos();
      float seam_overhang = std::numeric_limits<float>::lowest();
@@ -64,7 +66,7 @@ index d7d5492da..2d981aa90 100644
          assert(m_layer != nullptr);
          m_seam_placer.place_seam(m_layer, loop, last_pos, seam_overhang);
      } else
-@@ -8925,14 +8944,15 @@ std::string GCode::extrude_entity(const ExtrusionEntity&                     ent
+@@ -8929,14 +8950,15 @@ std::string GCode::extrude_entity(const ExtrusionEntity&                     ent
                                    const std::string&                         description,
                                    double                                     speed,
                                    const std::vector<const ExtrusionEntity*>& region_perimeters,
@@ -82,7 +84,7 @@ index d7d5492da..2d981aa90 100644
      else
          throw Slic3r::InvalidArgument("Invalid argument supplied to extrude()");
      return "";
-@@ -8967,7 +8987,7 @@ std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& de
+@@ -8971,7 +8993,7 @@ std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& de
  }
  
  // Extrude perimeters: Decide where to put seams (hide or align seams).
@@ -91,7 +93,7 @@ index d7d5492da..2d981aa90 100644
  {
      std::string gcode;
      for (const ObjectByExtruder::Island::Region &region : by_region)
-@@ -9013,11 +9033,26 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
+@@ -9017,11 +9039,26 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
                      if (!waits_for_infill(ee))
                          wipe_support->append(*ee);
  
@@ -120,7 +122,7 @@ index d7d5492da..2d981aa90 100644
                  if (wipe_support)
                      wipe_support->append(*ee);
              }
-@@ -9041,6 +9076,10 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
+@@ -9045,6 +9082,10 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
                      extrusions.emplace_back(ee);
              if (! extrusions.empty()) {
                  m_config.apply(print.get_print_region(&region - &by_region.front()).config());
