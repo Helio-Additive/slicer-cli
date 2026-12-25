@@ -1607,9 +1607,11 @@ inline bool is_just_line_with_extrude_set_speed_tag(const std::string &line)
 
 void PelletPressureEqualizer::push_line_to_output(const size_t line_idx, float new_feedrate, const char *comment, const char *ers_tag)
 {
-    // Orca: sanity check, 1 mm/s is the minimum feedrate.
-    if (new_feedrate < 60)
-        new_feedrate = 60;
+    // Orca: sanity check, 1 mm/s is the minimum feedrate. A thick bead needs less at the slow end of a ramp
+    // (GingerSlicer keeps 1 mm/s there too): 0.1 mm/s, the step of the rounding below.
+    const float min_feedrate = m_pellet_ers_mode ? 6.f : 60.f;
+    if (new_feedrate < min_feedrate)
+        new_feedrate = min_feedrate;
     // Quantize speed changes to reduce gcode volume for trivial speed changes.
     // Upstream Orca rounds to 1 mm/s, but with the large bead cross-sections of pellet
     // extruders (several mm²) 1 mm/s of speed is worth several mm³/s of flow — enough to

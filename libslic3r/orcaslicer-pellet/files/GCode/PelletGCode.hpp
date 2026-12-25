@@ -20,9 +20,9 @@ inline bool has_zones(const PrintConfig &config)
     return config.pellet_modded_printer.value && config.multi_zone.value;
 }
 
-// tool is -1 on a printer with one extruder. The first layer sets every zone; later layers only
-// the zones that change.
-inline std::string zone_temperatures(const PrintConfig &config, unsigned int filament_id, int tool, bool first_layer, bool wait)
+// tool is -1 on a printer with one extruder. After the first layer only the zones that change are set, except
+// after a change of filament, which sets every zone (not in GingerSlicer, which leaves those of the filament before).
+inline std::string zone_temperatures(const PrintConfig &config, unsigned int filament_id, int tool, bool first_layer, bool wait, bool every_zone)
 {
     std::string out;
     if (! has_zones(config))
@@ -31,8 +31,8 @@ inline std::string zone_temperatures(const PrintConfig &config, unsigned int fil
         const std::string key   = "multi_zone_" + std::to_string(zone);
         const int         first = config.option<ConfigOptionInts>(key + "_initial_layer")->get_at(filament_id);
         const int         later = config.option<ConfigOptionInts>(key + "_temperature")->get_at(filament_id);
-        const int         temp  = first_layer ? first : later;
-        if (temp <= 0 || (! first_layer && first == later))
+        const int         temp  = first_layer || (every_zone && later <= 0) ? first : later;
+        if (temp <= 0 || (! every_zone && first == later))
             continue;
         std::string  line = GCodeWriter::set_temperature(temp, config.gcode_flavor.value, wait, tool,
                                                          "set zone " + std::to_string(zone) + " temperature");

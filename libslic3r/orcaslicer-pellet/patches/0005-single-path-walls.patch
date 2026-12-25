@@ -1,5 +1,5 @@
 diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
-index 80c3cdfb6..e60f20bec 100644
+index d7d5492da..2d981aa90 100644
 --- a/src/libslic3r/GCode.cpp
 +++ b/src/libslic3r/GCode.cpp
 @@ -6628,6 +6628,8 @@ DynamicConfig GCode::timelapse_gcode_config(const Print &print, coordf_t print_z

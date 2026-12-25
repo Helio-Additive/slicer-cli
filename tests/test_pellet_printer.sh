@@ -62,6 +62,8 @@ check "no flow ramps unless they are on" "$(ramps pellet)" 0
 slice ramped "${PELLET[@]}" "${RAMPS[@]}"
 check "flow ramps are written" "$([ "$(ramps ramped)" -gt 0 ] && echo yes || echo no)" yes
 check "flow ramps keep the amount of plastic" "$(ratio ramped pellet)" 1.0
+slice ramped_slow "${PELLET[@]}" --process-preset "1.50mm Standard" --max-volumetric-extrusion-rate-slope=5 --pellet-ers-mode=1 --pellet-ers-min-rate=0.5
+check "a thick bead ramps down below 1 mm/s" "$(awk '/^G1 / {for (i = 2; i <= NF; i++) if ($i ~ /^F[0-9.]+/) {f = substr($i, 2) + 0; if (f > 0 && (!m || f < m)) m = f}} END {print (m && m < 30) ? "yes" : "no: F" m}' ramped_slow.gcode)" yes
 slice thick "${PELLET[@]}" --process-preset "1.50mm Standard" "${COOLING[@]:0:4}"
 slice thick_cooled "${PELLET[@]}" --process-preset "1.50mm Standard" "${COOLING[@]}"
 check "a thick layer gets more time to cool" "$([ "$(seconds thick_cooled)" -gt "$(seconds thick)" ] && echo yes || echo no)" yes
@@ -94,6 +96,14 @@ plate() { # plate <name> <args...>: one plate through the plate path, G-code in 
     cp "$name/plate_1.gcode" "$name.gcode" 2>/dev/null || true
 }
 TWO=("${PELLET[@]}" --filament-preset "Generic PLA @Ginger" --load-filament-ids 1,2 --arrange 1)
+# Each filament prints with the zones of its own, also when they are the same on every layer.
+for tower in 0 1; do
+    plate "zones_two_$tower" box.stl box.stl "${TWO[@]}" --enable-prime-tower=$tower --multi-zone=1 --multi-zone-number=1 \
+        --multi-zone-1-initial-layer=170,180 --multi-zone-1-temperature=170,180
+    check "a filament change sets the zones, prime tower $tower" "$(awk 'BEGIN {want["T0"] = "S170"; want["T1"] = "S180"}
+        /^T[01]/ {t = $1; used[t] = 1} /^M10[49] .* Z1/ {zone = $2} t && /^G1 .*E[0-9.]/ && zone != want[t] {bad++}
+        END {print (used["T0"] && used["T1"] && !bad) ? "yes" : "no: " bad + 0 " moves"}' "zones_two_$tower.gcode")" yes
+done
 # The second filament goes on at the height of the first one, so no line states a height for it.
 COOL_SECOND=(--process-preset "1.50mm Standard" --slow-down-for-layer-cooling=1,1 --slow-down-min-speed=1,1 --dont-slow-down-outer-wall=0,0
              --slow-down-layer-time=1,1 --enable-prime-tower=0)

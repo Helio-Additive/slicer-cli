@@ -1,5 +1,5 @@
 diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
-index f6eb6a61e..80c3cdfb6 100644
+index f6eb6a61e..d7d5492da 100644
 --- a/src/libslic3r/GCode.cpp
 +++ b/src/libslic3r/GCode.cpp
 @@ -32,6 +32,7 @@
@@ -21,7 +21,7 @@ index f6eb6a61e..80c3cdfb6 100644
 +            const bool one_tool     = ! m_writer.multiple_extruders || one_filament;
 +            for (unsigned int tool_id : print.extruders())
 +                if (! one_filament || tool_id == first_printing_extruder_id)
-+                    file.write(PelletGCode::zone_temperatures(print.config(), tool_id, one_tool ? -1 : int(tool_id), true, wait));
++                    file.write(PelletGCode::zone_temperatures(print.config(), tool_id, one_tool ? -1 : int(tool_id), true, wait, true));
 +        } else if (print.config().single_extruder_multi_material.value) {
              // Set temperature of the first printing extruder only.
              int temp = print.config().nozzle_temperature_initial_layer.get_at(get_filament_config_index((int)first_printing_extruder_id));
@@ -35,7 +35,7 @@ index f6eb6a61e..80c3cdfb6 100644
 +            for (const Extruder &extruder : m_writer.extruders())
 +                if (! (print.config().single_extruder_multi_material.value || m_ooze_prevention.enable) ||
 +                    extruder.id() == m_writer.filament()->id())
-+                    gcode += PelletGCode::zone_temperatures(print.config(), extruder.id(), one_tool ? -1 : int(extruder.id()), false, false);
++                    gcode += PelletGCode::zone_temperatures(print.config(), extruder.id(), one_tool ? -1 : int(extruder.id()), false, false, false);
          } else {
              // Adjust nozzle temperatures as prescribed by the nozzle dependent
              // nozzle_temperature_initial_layer vs. temperature settings.
@@ -47,7 +47,31 @@ index f6eb6a61e..80c3cdfb6 100644
          const std::string toolchange_command = m_writer.toolchange(new_filament_id, new_extruder_id);
          const bool emit_toolchange = !toolchange_command.empty() && !imex_suppresses_bare_toolchange(m_imex_parallel_mode, m_toolchange_count);
          if (emit_toolchange)
-@@ -11528,6 +11543,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
+@@ -11075,7 +11090,9 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
+         if (Extruder *fil = m_writer.filament())
+             fil->set_config_index((int)get_filament_config_index((int)fil->id()));
+         // Firmware can change the temperature on a T command, so set it again here, as the multi-extruder path below does.
+-        if (emit_toolchange && m_config.single_extruder_multi_material && !m_config.enable_prime_tower) {
++        if (emit_toolchange && PelletGCode::has_zones(m_config))
++            gcode += PelletGCode::zone_temperatures(m_config, new_filament_id, -1, m_layer_index <= 0, false, true);
++        else if (emit_toolchange && m_config.single_extruder_multi_material && !m_config.enable_prime_tower) {
+             size_t new_fi = get_filament_config_index(new_filament_id);
+             int temp = (m_layer_index <= 0 ? m_config.nozzle_temperature_initial_layer.get_at(new_fi) :
+                                              m_config.nozzle_temperature.get_at(new_fi));
+@@ -11454,7 +11471,11 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
+     }
+ 
+     // Set the temperature if the wipe tower didn't (not needed for non-single extruder MM)
+-    if (m_config.single_extruder_multi_material && !m_config.enable_prime_tower) {
++    // Pellet printers (GingerSlicer): the tower does not know the heating zones, so they are always set here.
++    if (PelletGCode::has_zones(m_config))
++        gcode += PelletGCode::zone_temperatures(m_config, new_filament_id, m_config.single_extruder_multi_material ? -1 : int(new_filament_id),
++                                                m_layer_index <= 0, false, true);
++    else if (m_config.single_extruder_multi_material && !m_config.enable_prime_tower) {
+         size_t new_fi = get_filament_config_index(new_filament_id);
+         int temp = (m_layer_index <= 0 ? m_config.nozzle_temperature_initial_layer.get_at(new_fi) :
+                                          m_config.nozzle_temperature.get_at(new_fi));
+@@ -11528,6 +11549,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
      if (position_before_toolchange)
          this->synchronize_toolchange_position(*position_before_toolchange, gcode);
  
