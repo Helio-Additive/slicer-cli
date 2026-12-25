@@ -1,8 +1,12 @@
-//! Model.cpp: the values that the width of an automatic brim is made of.
+//! Model.cpp: the values that the width of an automatic brim is made of, and the state of a part against the bed.
 
 use crate::config_access::ConfigAccess;
 use libslic3r::config::ConfigOptionResolver;
-use libslic3r::model::{ExtruderParams, GlobalSpeedMap, ModelObject, ModelVolume};
+use libslic3r::bounding_box::BoundingBoxf;
+use libslic3r::build_volume::{BuildVolume, ObjectState, SCENE_EPSILON};
+use libslic3r::geometry::geometry::Transform3d;
+use libslic3r::geometry::Vec2d;
+use libslic3r::model::{volume_mesh_state, ExtruderParams, GlobalSpeedMap, ModelObject, ModelVolume};
 use std::collections::BTreeMap;
 
 /// Model.cpp:3467-3505 `double Model::findMaxSpeed(const ModelObject* object)`; `print_speed_map` is `Model::printSpeedMap`.
@@ -76,4 +80,26 @@ fn get_thermal_length(model_volume: &ModelVolume, object: &ModelObject, extruder
 /// of a group is decided by the volume with shortest thermal length.
 pub fn get_thermal_length_of_group(model_volumes: &[&ModelVolume], object: &ModelObject, extruder_params: &BTreeMap<usize, ExtruderParams>) -> f64 {
     model_volumes.iter().map(|volume| get_thermal_length(volume, object, extruder_params)).fold(1250., f64::min)
+}
+
+/// Model.cpp 3706-3718 `ModelInstance::calc_print_volume_state`: a part whose box does not meet the bed's is outside; any
+/// other is judged by its mesh, on a rectangular bed too. A box wider than the bed has no vertex inside, so it is outside
+/// and not over the edge.
+///
+/// FIDELITY-NOTE: `object_state_templ` of this engine (BuildVolume.cpp 188-277) skips the edges that cross the plate when
+/// everything of a convex bed is inside; the points it skips are inside too.
+pub fn volume_print_state(vol: &ModelVolume, matrix: &Transform3d, build_volume: &BuildVolume) -> ObjectState {
+    let mut rows = [[0.0; 4]; 4];
+    for (r, row) in rows.iter_mut().enumerate() {
+        for (c, value) in row.iter_mut().enumerate() {
+            *value = matrix[(r, c)];
+        }
+    }
+    let bboxt = vol.get_convex_hull().bounding_box().transformed(&rows);
+    let bbox2d = BoundingBoxf::new_from_points(Vec2d::new(bboxt.min.x, bboxt.min.y), Vec2d::new(bboxt.max.x, bboxt.max.y));
+    if !build_volume.bounding_volume2d().inflated(SCENE_EPSILON).overlap(&bbox2d) {
+        ObjectState::Outside
+    } else {
+        volume_mesh_state(vol, matrix, build_volume)
+    }
 }

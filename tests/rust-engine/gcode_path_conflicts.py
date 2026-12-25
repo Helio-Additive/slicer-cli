@@ -30,9 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CUBE = ROOT / "tests/rust-engine/fixtures/Cube_25.6.stl"
 TEE = ROOT / "tests/rust-engine/data/single_diameter_map_tee.stl"
 CONFLICT = "Found gcode path conflicts between object b.stl and a.stl"
-SENTENCE = (" G-code conflicts detected after slicing. Please make sure the 3mf file can be successfully sliced in the "
-            "latest Bambu Studio. If the file slices normally in Bambu Studio, try moving the wipe tower further from "
-            "other models, as we use more conservative parameters for it during upload.")
+SENTENCE = "G-code conflicts detected after slicing."
 TWO_FILAMENTS = {"filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"], "sparse_infill_filament": "2"}
 CASES = {
     "rafts": {

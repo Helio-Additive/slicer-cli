@@ -1096,6 +1096,13 @@ fn slice_loaded_plate(
     } else {
         Vec::new()
     };
+    // src/cli_slice_plate.cpp:594-600: the arrangement's inputs, for the turn advice's replay.
+    let arrangement = BedArrangement {
+        plate_index: usize::try_from(call.plate_id - 1).unwrap_or(0),
+        sliced_filament_count: usize::try_from(call.plate_id - 1).ok().and_then(|k| project.plates.get(k)).map_or(0, |p| p.slice_filaments_info.len()),
+        rotate_flag_ok: cli_bed_fit::rotate_flag_eligible(&project.model),
+        ..Default::default()
+    };
     let project_options = project.loaded.as_ref().map(|loaded| loaded.project_options);
     drop(project);
     let mut plate_objects_of_result = Vec::new();
@@ -1103,7 +1110,7 @@ fn slice_loaded_plate(
         // src/cli_slice_plate.cpp:572-622 `check_slice_plate_objects`: the plate's objects against the bed, with the
         // settings the plate is sliced with. An instance wholly outside is left out of the print
         // (ModelInstance::is_printable, PrintApply.cpp 145-155).
-        cli_plate_arrange::check_objects_inside_bed(&mut plate, &crate::print::full_print_config_from_settings(&settings.value))?;
+        cli_plate_arrange::check_objects_inside_bed(&mut plate, &crate::print::full_print_config_from_settings(&settings.value), &arrangement)?;
         plate_objects_of_result = plate_objects(&plate, &scene_boxes, origin);
         use crate::model::ModelInstanceEPrintVolumeState::ModelInstancePvsFullyOutside;
         // An object's first instance gives its hull and its center their frame, on the plate or not. Gate

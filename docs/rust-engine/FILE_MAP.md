@@ -41,12 +41,12 @@ engine's, because it is the one `slicer_cli` compiles: `Fill/FillFloatingConcent
 | of those, same letters but other word breaks | 1 |
 | of those, in another directory than the C++ file | 7 |
 | C++ units with no Rust file | 6 |
-| Rust files with no C++ file of that name | 110 (plus 25 `mod.rs`/`lib.rs`/`main.rs`) |
+| Rust files with no C++ file of that name | 111 (plus 25 `mod.rs`/`lib.rs`/`main.rs`) |
 | Rust files that share a C++ unit's name with another Rust file | 6 |
 | C++ functions (named, with a body) | 9232 |
 | matched to a Rust function in the paired file | 7981 (86%) |
-| estimate: faithful | 6885 (86% of matched) |
-| estimate: partial | 662 (8% of matched) |
+| estimate: faithful | 6886 (86% of matched) |
+| estimate: partial | 661 (8% of matched) |
 | estimate: divergent | 387 (5% of matched) |
 | estimate: stub | 47 (1% of matched) |
 | missing in the paired Rust file | 1201 |
@@ -55,13 +55,13 @@ engine's, because it is the one `slicer_cli` compiles: `Fill/FillFloatingConcent
 | of the rest, under 25 tokens (accessors, one-liners) | 76 |
 | of the rest, 25 tokens or more | 238 |
 | in a C++ unit with no Rust file | 50 |
-| Rust functions with no C++ function of that name in the pair | 9610 |
+| Rust functions with no C++ function of that name in the pair | 9612 |
 
 By tier:
 
 | Tier | C++ units | paired | C++ functions | matched | faithful | partial | divergent | stub | missing |
 |-|-|-|-|-|-|-|-|-|-|
-| 1 | 180 | 180 | 6955 | 6141 | 5266 | 529 | 309 | 37 | 814 |
+| 1 | 180 | 180 | 6955 | 6141 | 5267 | 528 | 309 | 37 | 814 |
 | 2 | 15 | 15 | 401 | 360 | 308 | 36 | 15 | 1 | 41 |
 | 3 | 95 | 89 | 1441 | 1164 | 1025 | 76 | 58 | 5 | 277 |
 | 4 | 23 | 23 | 435 | 316 | 286 | 21 | 5 | 4 | 119 |
@@ -73,7 +73,7 @@ Rust file (overloads of a ported name and bodies under 25 tokens left out). *Mis
 
 | Tier | C++ unit | Rust file | C++ fns | faithful | partial | divergent | stub | missing | missing, real |
 |-|-|-|-|-|-|-|-|-|-|
-| 1 | `Model` | `model.rs` | 375 | 285 | 32 | 23 | 4 | 31 | 1 |
+| 1 | `Model` | `model.rs` | 375 | 286 | 31 | 23 | 4 | 31 | 1 |
 | 1 | `SVG` | `svg.rs` | 64 | 29 | 8 | 27 | 0 | 0 | 0 |
 | 1 | `TriangleMeshSlicer` | `triangle_mesh_slicer.rs` | 73 | 33 | 7 | 4 | 1 | 28 | 21 |
 | 1 | `PrintObject` | `print_object.rs` | 86 | 40 | 10 | 12 | 0 | 24 | 10 |
@@ -174,10 +174,11 @@ their function names come from, when there is one.
 |-|-|-|-|
 | `algorithm/line_segmentation/mod.rs` | module | 0 |  |
 | `algorithm/mod.rs` | module | 0 |  |
-| `app_slice.rs` | no C++ file of this name | 240 |  |
+| `app_slice.rs` | no C++ file of this name | 241 |  |
+| `app_slice/cli_bed_fit.rs` | no C++ file of this name | 6 |  |
 | `app_slice/cli_failure_reason.rs` | no C++ file of this name | 5 |  |
 | `app_slice/cli_model_load.rs` | no C++ file of this name | 2 |  |
-| `app_slice/cli_plate_arrange.rs` | no C++ file of this name | 5 |  |
+| `app_slice/cli_plate_arrange.rs` | no C++ file of this name | 6 |  |
 | `app_slice/cli_plate_scope.rs` | no C++ file of this name | 2 |  |
 | `app_slice/cli_project_archive.rs` | no C++ file of this name | 3 |  |
 | `app_slice/engine_events.rs` | no C++ file of this name | 12 |  |
@@ -220,7 +221,7 @@ their function names come from, when there is one.
 | `debug/topdbg.rs` | no C++ file of this name | 7 |  |
 | `debug/validation.rs` | no C++ file of this name | 34 |  |
 | `desktop_presets.rs` | no C++ file of this name | 3 |  |
-| `engine.rs` | no C++ file of this name | 145 |  |
+| `engine.rs` | no C++ file of this name | 146 |  |
 | `engine_options.rs` | no C++ file of this name | 7 | `Config` |
 | `execution/mod.rs` | module | 0 |  |
 | `fill/lightning/mod.rs` | module | 0 |  |
@@ -6769,69 +6770,68 @@ Rust only:
 
 ### `Model` (.cpp+.hpp) and `model.rs`
 
-Tier 1. C++ functions 375 (plus 33 constructors, 2 destructors, 3 operators), Rust functions 554. Matched 344: faithful 285, partial 32, divergent 23, stub 4.
+Tier 1. C++ functions 375 (plus 33 constructors, 2 destructors, 3 operators), Rust functions 556. Matched 344: faithful 286, partial 31, divergent 23, stub 4.
 
 Not estimated faithful (shared identifiers and constants, Rust size over C++ size):
 
-- divergent: `new_clone` :140 and `ModelObject::new_clone` :5834 (28%, 0.41x)
-- divergent: `make_clone` :147 and `ModelObject::make_clone` :5841 (28%, 0.44x)
-- partial: `Model::assign_new_unique_ids_recursive` :185 and `Model::assign_new_unique_ids_recursive` :3603 (100%, 1.18x)
-- partial: `ModelObject::const_volumes` :398 and `ModelObject::const_volumes` :5940 (50%, 0.52x)
-- divergent: `Model::add_object` :591 and `Model::add_object` :5426 (0%, 0.15x)
-- divergent: `Model::add_object` :609 and `Model::add_object` :5433 (0%, 0.12x)
-- stub: `Model::add_object` :627 and `Model::add_object` :5440 (11%, 0.05x)
-- partial: `Model::delete_object` :678 and `Model::delete_object` :4254 (50%, 0.28x)
-- partial: `Model::delete_object` :687 and `Model::delete_object` :8097 (50%, 0.83x)
-- stub: `Model::delete_object` :705 and `Model::delete_object` :5484 (17%, 0.11x)
-- partial: `Model::delete_material` :775 and `Model::delete_material` :4297 (50%, 0.25x)
-- partial: `Model::clear_materials` :784 and `Model::clear_materials` :4302 (50%, 0.4x)
-- divergent: `Model::add_material` :800 and `Model::add_material` :5495 (0%, 0.26x)
-- partial: `Model::update_print_volume_state` :844 and `Model::update_print_volume_state` :5318 (42%, 0.27x)
-- stub: `Model::get_backup_path` :1135 and `Model::get_backup_path` :8116 (0%, 0.02x)
-- partial: `Model::get_backup_path` :1216 and `Model::get_backup_path` :4669 (45%, 3.91x)
-- divergent: `Model::set_backup_path` :1230 and `Model::set_backup_path` :4728 (25%, 0.35x)
-- divergent: `Model::propose_export_file_name_and_path` :1286 and `Model::propose_export_file_name_and_path` :5696 (20%, 0.32x)
-- partial: `Model::is_fdm_support_painted` :1291 and `Model::is_fdm_support_painted` :4758 (50%, 0.5x)
-- partial: `Model::is_seam_painted` :1296 and `Model::is_seam_painted` :4763 (50%, 0.5x)
-- partial: `Model::is_mm_painted` :1301 and `Model::is_mm_painted` :4768 (50%, 0.5x)
-- divergent: `ModelObject::add_volume` :1462 and `ModelObject::add_volume` :5455 (0%, 0.42x)
-- divergent: `ModelObject::add_volume` :1475 and `ModelObject::add_volume` :5462 (0%, 0.31x)
-- divergent: `ModelObject::add_volume` :1488 and `ModelObject::add_volume` :5469 (0%, 0.22x)
-- partial: `ModelObject::is_fdm_support_painted` :1579 and `ModelObject::is_fdm_support_painted` :6034 (50%, 0.5x)
-- partial: `ModelObject::is_seam_painted` :1584 and `ModelObject::is_seam_painted` :6039 (50%, 0.5x)
-- partial: `ModelObject::is_mm_painted` :1589 and `ModelObject::is_mm_painted` :6044 (50%, 0.5x)
-- partial: `ModelObject::is_fuzzy_skin_painted` :1594 and `ModelObject::is_fuzzy_skin_painted` :6049 (50%, 0.5x)
-- partial: `ModelObject::add_instance` :1626 and `ModelObject::add_instance` :5543 (33%, 0.25x)
-- divergent: `ModelObject::add_instance` :1634 and `ModelObject::add_instance` :5551 (0%, 0.54x)
-- partial: `ModelObject::delete_instance` :1644 and `ModelObject::delete_instance` :6112 (75%, 0.47x)
-- divergent: `ModelObject::instance_bounding_box` :1789 and `ModelObject::instance_bounding_box` :6293 (23%, 0.23x)
-- divergent: `ModelObject::instance_bounding_box` :1801 and `ModelObject::instance_bounding_box` :5511 (17%, 0.15x)
-- divergent: `ModelObject::instance_convex_hull_bounding_box` :1817 and `ModelObject::instance_convex_hull_bounding_box` :5515 (17%, 0.15x)
-- partial: `ModelObject::convex_hull_2d` :1832 and `ModelObject::convex_hull_2d` :6328 (53%, 0.37x)
-- partial: `Model::get_material` :1882 and `Model::get_material` :4329 (67%, 0.29x)
-- divergent: `ModelObject::rotate` :1952 and `ModelObject::rotate` :5613 (28%, 0.33x)
-- partial: `ModelObject::clone_for_cut` :2218 and `ModelObject::clone_for_cut` :6718 (60%, 0.46x)
-- partial: `ModelObject::update_instances_print_volume_state` :3092 and `ModelObject::update_instances_print_volume_state` :7390 (74%, 1.05x)
+- divergent: `new_clone` :140 and `ModelObject::new_clone` :5863 (28%, 0.41x)
+- divergent: `make_clone` :147 and `ModelObject::make_clone` :5870 (28%, 0.44x)
+- partial: `Model::assign_new_unique_ids_recursive` :185 and `Model::assign_new_unique_ids_recursive` :3632 (100%, 1.18x)
+- partial: `ModelObject::const_volumes` :398 and `ModelObject::const_volumes` :5969 (50%, 0.52x)
+- divergent: `Model::add_object` :591 and `Model::add_object` :5455 (0%, 0.15x)
+- divergent: `Model::add_object` :609 and `Model::add_object` :5462 (0%, 0.12x)
+- stub: `Model::add_object` :627 and `Model::add_object` :5469 (11%, 0.05x)
+- partial: `Model::delete_object` :678 and `Model::delete_object` :4283 (50%, 0.28x)
+- partial: `Model::delete_object` :687 and `Model::delete_object` :8105 (50%, 0.83x)
+- stub: `Model::delete_object` :705 and `Model::delete_object` :5513 (17%, 0.11x)
+- partial: `Model::delete_material` :775 and `Model::delete_material` :4326 (50%, 0.25x)
+- partial: `Model::clear_materials` :784 and `Model::clear_materials` :4331 (50%, 0.4x)
+- divergent: `Model::add_material` :800 and `Model::add_material` :5524 (0%, 0.26x)
+- partial: `Model::update_print_volume_state` :844 and `Model::update_print_volume_state` :5347 (42%, 0.27x)
+- stub: `Model::get_backup_path` :1135 and `Model::get_backup_path` :8124 (0%, 0.02x)
+- partial: `Model::get_backup_path` :1216 and `Model::get_backup_path` :4698 (45%, 3.91x)
+- divergent: `Model::set_backup_path` :1230 and `Model::set_backup_path` :4757 (25%, 0.35x)
+- divergent: `Model::propose_export_file_name_and_path` :1286 and `Model::propose_export_file_name_and_path` :5725 (20%, 0.32x)
+- partial: `Model::is_fdm_support_painted` :1291 and `Model::is_fdm_support_painted` :4787 (50%, 0.5x)
+- partial: `Model::is_seam_painted` :1296 and `Model::is_seam_painted` :4792 (50%, 0.5x)
+- partial: `Model::is_mm_painted` :1301 and `Model::is_mm_painted` :4797 (50%, 0.5x)
+- divergent: `ModelObject::add_volume` :1462 and `ModelObject::add_volume` :5484 (0%, 0.42x)
+- divergent: `ModelObject::add_volume` :1475 and `ModelObject::add_volume` :5491 (0%, 0.31x)
+- divergent: `ModelObject::add_volume` :1488 and `ModelObject::add_volume` :5498 (0%, 0.22x)
+- partial: `ModelObject::is_fdm_support_painted` :1579 and `ModelObject::is_fdm_support_painted` :6063 (50%, 0.5x)
+- partial: `ModelObject::is_seam_painted` :1584 and `ModelObject::is_seam_painted` :6068 (50%, 0.5x)
+- partial: `ModelObject::is_mm_painted` :1589 and `ModelObject::is_mm_painted` :6073 (50%, 0.5x)
+- partial: `ModelObject::is_fuzzy_skin_painted` :1594 and `ModelObject::is_fuzzy_skin_painted` :6078 (50%, 0.5x)
+- partial: `ModelObject::add_instance` :1626 and `ModelObject::add_instance` :5572 (33%, 0.25x)
+- divergent: `ModelObject::add_instance` :1634 and `ModelObject::add_instance` :5580 (0%, 0.54x)
+- partial: `ModelObject::delete_instance` :1644 and `ModelObject::delete_instance` :6141 (75%, 0.47x)
+- divergent: `ModelObject::instance_bounding_box` :1789 and `ModelObject::instance_bounding_box` :6322 (23%, 0.23x)
+- divergent: `ModelObject::instance_bounding_box` :1801 and `ModelObject::instance_bounding_box` :5540 (17%, 0.15x)
+- divergent: `ModelObject::instance_convex_hull_bounding_box` :1817 and `ModelObject::instance_convex_hull_bounding_box` :5544 (17%, 0.15x)
+- partial: `ModelObject::convex_hull_2d` :1832 and `ModelObject::convex_hull_2d` :6357 (53%, 0.37x)
+- partial: `Model::get_material` :1882 and `Model::get_material` :4358 (67%, 0.29x)
+- divergent: `ModelObject::rotate` :1952 and `ModelObject::rotate` :5642 (28%, 0.33x)
+- partial: `ModelObject::clone_for_cut` :2218 and `ModelObject::clone_for_cut` :6747 (60%, 0.46x)
 - partial: `ModelVolume::set_material_id` :3266 and `ModelVolume::set_material_id` :1882 (40%, 1.04x)
 - partial: `ModelVolume::set_material` :3344 and `ModelVolume::set_material` :1977 (50%, 1.03x)
-- divergent: `ModelVolume::rotate` :3879 and `ModelVolume::rotate` :5624 (33%, 0.17x)
+- divergent: `ModelVolume::rotate` :3879 and `ModelVolume::rotate` :5653 (33%, 0.17x)
 - partial: `ModelVolume::rotate` :3890 and `ModelVolume::rotate` :2543 (50%, 1.28x)
-- divergent: `ModelVolume::transform_this_mesh` :3931 and `ModelVolume::transform_this_mesh` :5739 (20%, 0.15x)
-- divergent: `ModelInstance::transform_bounding_box_in_assembly_view` :4079 and `ModelInstance::transform_bounding_box_in_assembly_view` :5640 (14%, 0.2x)
+- divergent: `ModelVolume::transform_this_mesh` :3931 and `ModelVolume::transform_this_mesh` :5768 (20%, 0.15x)
+- divergent: `ModelInstance::transform_bounding_box_in_assembly_view` :4079 and `ModelInstance::transform_bounding_box_in_assembly_view` :5669 (14%, 0.2x)
 - divergent: `ModelInstance::transform_polygon` :4090 and `ModelInstance::transform_polygon` :3078 (20%, 6.85x)
-- divergent: `Model::getThermalLength` :4440 and `Model::get_thermal_length` :5652 (0%, 0.23x)
+- divergent: `Model::getThermalLength` :4440 and `Model::get_thermal_length` :5681 (0%, 0.23x)
 - stub: `ModelInstance::get_auto_brim_width` :4453 and `ModelInstance::get_auto_brim_width` :3173 (0%, 0.02x)
-- divergent: `ModelInstance::get_auto_brim_width` :4535 and `ModelInstance::get_auto_brim_width` :5715 (28%, 0.48x)
+- divergent: `ModelInstance::get_auto_brim_width` :4535 and `ModelInstance::get_auto_brim_width` :5744 (28%, 0.48x)
 - partial: `ModelInstance::apply_arrange_result` :4604 and `ModelInstance::apply_arrange_result` :3179 (50%, 1.41x)
 - partial: `FacetsAnnotation::get_facets` :4613 and `ModelFacetsAnnotation::get_facets` :1185 (43%, 0.45x)
-- divergent: `FacetsAnnotation::get_facets` :4622 and `ModelFacetsAnnotation::get_facets` :5529 (28%, 0.39x)
+- divergent: `FacetsAnnotation::get_facets` :4622 and `ModelFacetsAnnotation::get_facets` :5558 (28%, 0.39x)
 - partial: `FacetsAnnotation::get_facets_strict` :4672 and `ModelFacetsAnnotation::get_facets_strict` :1229 (43%, 0.45x)
 - partial: `FacetsAnnotation::set` :4685 and `FacetsAnnotation::set` :994 (60%, 0.45x)
 - partial: `FacetsAnnotation::get_triangle_as_string` :4706 and `FacetsAnnotation::get_triangle_as_string` :1013 (50%, 0.98x)
 - partial: `FacetsAnnotation::set_triangle_from_string` :4732 and `FacetsAnnotation::set_triangle_from_string` :1046 (50%, 0.8x)
 - partial: `FacetsAnnotation::equals` :4764 and `FacetsAnnotation::equals` :1092 (75%, 0.39x)
-- divergent: `model_volume_list_changed` :4795 and `ModelObject::model_volume_list_changed` :5678 (25%, 0.04x)
-- partial: `model_volume_list_changed` :4837 and `ModelObject::model_volume_list_changed` :5684 (50%, 0.21x)
+- divergent: `model_volume_list_changed` :4795 and `ModelObject::model_volume_list_changed` :5707 (25%, 0.04x)
+- partial: `model_volume_list_changed` :4837 and `ModelObject::model_volume_list_changed` :5713 (50%, 0.21x)
 
 Missing in the Rust file:
 
@@ -7029,56 +7029,58 @@ Rust only:
 - `ModelWipeTower::id` :3329 — C++ has it in `Extruder`, `Layer`, `ObjectID`
 - `Model::fmt` :3441
 - `Model::default` :3453
-- `Model::clone` :3498 — C++ has it in `Config`, `ExtrusionEntity`, `ExtrusionEntityCollection`
-- `Model::new` :3542
-- `Model::id` :3546 — C++ has it in `Extruder`, `Layer`, `ObjectID`
-- `Model::assign_copy` :3551
-- `Model::relink_children_from` :3619
-- `Model::add_object_new` :4169
-- `Model::add_object_with_mesh` :4178
-- `Model::add_object_clone` :4206
-- `Model::delete_object_by_id` :4259
-- `Model::add_material_copy` :4320
-- `Model::get_backup_path_sub` :4716
-- `Model::propose_export_file_name_and_path_ext` :4751
-- `Model::get_assembly_tree_data` :4782
-- `Model::get_assembly_steps_tree_data` :4790
-- `Model::loaded_assembly_steps_meta` :4802
-- `Model::get_assembly_tree_json_str` :4806
-- `Model::get_assembly_steps_json_str` :4810
-- `Model::get_assembly_model_json_str` :4814
-- `Model::get_thermal_length_volumes` :5143
-- `Model::total_instances` :5327
-- `Model::is_empty` :5332 — C++ has it in `PresetBundle`
-- `Model::object_count` :5337
-- `Model::get_object` :5342 — C++ has it in `Print`, `SLAPrint`
-- `Model::get_object_mut` :5347
-- `Model::add_object` :5418
-- `ModelObject::new` :5790
-- `ModelObject::new_for_model` :5800
-- `ModelObject::id` :5848 — C++ has it in `Extruder`, `Layer`, `ObjectID`
-- `ModelObject::relink_children_from` :5864
-- `ModelObject::add_volume_mesh` :5946
-- `ModelObject::add_volume_copy` :5958
-- `ModelObject::add_instance_at` :6084
-- `ModelObject::add_instance_copy` :6093
-- `ModelObject::add_instance_with` :6102
-- `ModelObject::instance_count` :6129
-- `ModelObject::set_printable` :6134
-- `ModelObject::invalidate_bounding_box_cells` :6144
-- `ModelObject::bounding_box` :6152 — C++ has it in `BoundingBox`, `CutSurface`, `MultiPoint`
-- `ModelObject::bounding_box_in_assembly_view` :6166
-- `ModelObject::raw_mesh_bounding_box` :6247
-- `ModelObject::raw_bounding_box` :6272
-- `ModelObject::instance_bounding_box_of` :6298
-- `ModelObject::instance_convex_hull_bounding_box_of` :6315
-- `ModelObject::translate_vec` :6395
-- `ModelObject::rotate_axis` :6429
-- `model_volume_list_changed_by` :7772
-- `model_volume_list_changed_types` :7820
-- `load_model` :8025
-- `_unused_legacy_bbox` :8085
-- `Model::move_construct` :8127
+- `volume_print_state_bambu` :3497
+- `volume_mesh_state` :3508
+- `Model::clone` :3527 — C++ has it in `Config`, `ExtrusionEntity`, `ExtrusionEntityCollection`
+- `Model::new` :3571
+- `Model::id` :3575 — C++ has it in `Extruder`, `Layer`, `ObjectID`
+- `Model::assign_copy` :3580
+- `Model::relink_children_from` :3648
+- `Model::add_object_new` :4198
+- `Model::add_object_with_mesh` :4207
+- `Model::add_object_clone` :4235
+- `Model::delete_object_by_id` :4288
+- `Model::add_material_copy` :4349
+- `Model::get_backup_path_sub` :4745
+- `Model::propose_export_file_name_and_path_ext` :4780
+- `Model::get_assembly_tree_data` :4811
+- `Model::get_assembly_steps_tree_data` :4819
+- `Model::loaded_assembly_steps_meta` :4831
+- `Model::get_assembly_tree_json_str` :4835
+- `Model::get_assembly_steps_json_str` :4839
+- `Model::get_assembly_model_json_str` :4843
+- `Model::get_thermal_length_volumes` :5172
+- `Model::total_instances` :5356
+- `Model::is_empty` :5361 — C++ has it in `PresetBundle`
+- `Model::object_count` :5366
+- `Model::get_object` :5371 — C++ has it in `Print`, `SLAPrint`
+- `Model::get_object_mut` :5376
+- `Model::add_object` :5447
+- `ModelObject::new` :5819
+- `ModelObject::new_for_model` :5829
+- `ModelObject::id` :5877 — C++ has it in `Extruder`, `Layer`, `ObjectID`
+- `ModelObject::relink_children_from` :5893
+- `ModelObject::add_volume_mesh` :5975
+- `ModelObject::add_volume_copy` :5987
+- `ModelObject::add_instance_at` :6113
+- `ModelObject::add_instance_copy` :6122
+- `ModelObject::add_instance_with` :6131
+- `ModelObject::instance_count` :6158
+- `ModelObject::set_printable` :6163
+- `ModelObject::invalidate_bounding_box_cells` :6173
+- `ModelObject::bounding_box` :6181 — C++ has it in `BoundingBox`, `CutSurface`, `MultiPoint`
+- `ModelObject::bounding_box_in_assembly_view` :6195
+- `ModelObject::raw_mesh_bounding_box` :6276
+- `ModelObject::raw_bounding_box` :6301
+- `ModelObject::instance_bounding_box_of` :6327
+- `ModelObject::instance_convex_hull_bounding_box_of` :6344
+- `ModelObject::translate_vec` :6424
+- `ModelObject::rotate_axis` :6458
+- `model_volume_list_changed_by` :7780
+- `model_volume_list_changed_types` :7828
+- `load_model` :8033
+- `_unused_legacy_bbox` :8093
+- `Model::move_construct` :8135
 
 ### `ModelArrange` (.cpp+.hpp) and `model_arrange.rs`
 

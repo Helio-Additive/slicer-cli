@@ -532,6 +532,15 @@ pub trait Engine: Send + Sync {
     /// `extruder_reach_refusal`). An engine whose BuildVolume has one area says no.
     fn front_end_checks_extruder_areas(&self) -> bool;
 
+    /// The state of a part against the bed, placed by `matrix` (Model.cpp `ModelObject::update_instances_print_volume_state`,
+    /// `ModelInstance::calc_print_volume_state` of the OrcaSlicer family).
+    fn volume_print_state(
+        &self,
+        vol: &crate::model::ModelVolume,
+        matrix: &crate::geometry::geometry::Transform3d,
+        build_volume: &crate::build_volume::BuildVolume,
+    ) -> crate::build_volume::ObjectState;
+
     /// Whether the front end corrects the filament volumes in the header of the G-code to cm3 (cli_plate_report.cpp
     /// `correct_filament_volume_line`).
     fn front_end_states_filament_volume_in_cm3(&self) -> bool;
@@ -1337,6 +1346,14 @@ mod bambu_pin {
         }
         fn front_end_checks_extruder_areas(&self) -> bool {
             true
+        }
+        fn volume_print_state(
+            &self,
+            vol: &crate::model::ModelVolume,
+            matrix: &crate::geometry::geometry::Transform3d,
+            build_volume: &crate::build_volume::BuildVolume,
+        ) -> crate::build_volume::ObjectState {
+            crate::model::volume_print_state_bambu(vol, matrix, build_volume)
         }
         fn layer_make_perimeters(&self, this: &mut crate::layer::Layer, object_layers: Option<&[crate::layer::Layer]>) -> crate::Result<()> {
             this.make_perimeters_in_object_bambu(object_layers)

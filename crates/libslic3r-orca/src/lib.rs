@@ -9,6 +9,7 @@
 pub mod config;
 pub mod libslic3r;
 pub mod libslic3r_version;
+pub mod model;
 pub mod print_config;
 
 use ::libslic3r::config::{CfgResult, ConfigDef, ConfigOption, ConfigOptionDef};
@@ -569,6 +570,15 @@ impl Engine for OrcaSlicer {
     /// BuildVolume.hpp:62 at f92a7c0: the constructor takes the extruders' areas and heights.
     fn front_end_checks_extruder_areas(&self) -> bool {
         true
+    }
+
+    fn volume_print_state(
+        &self,
+        vol: &::libslic3r::model::ModelVolume,
+        matrix: &::libslic3r::geometry::geometry::Transform3d,
+        build_volume: &::libslic3r::build_volume::BuildVolume,
+    ) -> ::libslic3r::build_volume::ObjectState {
+        model::volume_print_state(vol, matrix, build_volume)
     }
 
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {

@@ -174,6 +174,8 @@ The plates that warn, fail or print nothing brought `SEAM_ISLAND_WITHOUT_OUTER_W
 `PROJECT_FILE_LOAD_JSON_CONFIG`, `PROJECT_FLAT_CONFIG_EVENT`, and for the
 progress events `PROGRESS_OF_PRINT_OBJECTS`, `EXPORT_LAYER_STATUS` and
 `TREE_SUPPORT_STATUS`; `tests/rust-engine/project_edge_cases.py` checks them.
+`CLI_BED_FIT_ADVICE` (src/cli_bed_fit.cpp) lets an object wider than the bed go
+through the arrangement and names the turn that fits it in the refusal.
 `PROJECT_SETTINGS_PROBE=1` is a diagnostic and prints the settings of a
 project that the typed configs do not hold.
 

@@ -553,6 +553,15 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn volume_print_state(
+        &self,
+        vol: &::libslic3r::model::ModelVolume,
+        matrix: &::libslic3r::geometry::geometry::Transform3d,
+        build_volume: &::libslic3r::build_volume::BuildVolume,
+    ) -> ::libslic3r::build_volume::ObjectState {
+        ::libslic3r::model::volume_print_state_bambu(vol, matrix, build_volume)
+    }
+
     fn layer_make_perimeters(&self, this: &mut ::libslic3r::layer::Layer, object_layers: Option<&[::libslic3r::layer::Layer]>) -> ::libslic3r::Result<()> {
         this.make_perimeters_in_object_bambu(object_layers)
     }

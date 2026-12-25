@@ -13,6 +13,7 @@ plates    two plates, the first with a bed type and a print order of its own, th
           278-291 sees no change of a value neither list has).
 newer     a project of a later version of the app (Snapmaker_Orca.cpp 1431-1437).
 printer   a printer the engine has no profile for: refused by name (src/cli_printer_catalog.cpp 209-219).
+wide...   an object wider than the bed: the refusal names the turn that fits it at full size (src/cli_bed_fit.cpp).
 
 Each call must give what slicer_cli-snapmaker gave (data/snapmaker_projects.json): the exit status, every G-code
 (SHA-256 and line count, without the line that states the time), the error lines and the tags of the events.
@@ -160,6 +161,12 @@ def projects():
             plates=[({"curr_bed_type": "Cool Plate", "print_sequence": "by object"}, [(0, 0)]), ({}, [(0, 1), (1, 0)])]),
         "newer": dict(objects=one, app="Snapmaker_Orca-2.5.0"),
         "printer": dict(objects=two, stale={"printer_model": "No Such Printer"}),
+        "wide": dict(objects=[{"parts": [(box(300, 20, 0, 1), part, first)], "at": [(135, 135, 0.0)]}]),
+        "wide-two": dict(objects=[{"parts": [(box(300, 20, 0, 1), part, first), (box(20, 20, 1, 2), part, second)],
+                                   "at": [(135, 135, 0.0)]}]),
+        "wide-and-more": dict(objects=[
+            {"parts": [(box(300, 20, 0, 1), part, first)], "at": [(135, 135, 0.0)]},
+            {"parts": [(box(40, 40, 0, 1), part, first)], "at": [(60, 60, 0.0), (200, 200, 0.0)]}]),
     }
 
 
@@ -170,6 +177,9 @@ CALLS = {
     "plates": [["--slice", "0", "--outputdir", "out"], ["--slice", "2", "--outputdir", "out", AS_SAVED]],
     "newer": [[], ["--slice", "1", "--outputdir", "out"]],
     "printer": [[], ["--slice", "1", "--outputdir", "out"]],
+    "wide": [["--slice", "1", "--outputdir", "out"]],
+    "wide-two": [["--slice", "1", "--outputdir", "out"]],
+    "wide-and-more": [["--slice", "1", "--outputdir", "out"]],
 }
 
 

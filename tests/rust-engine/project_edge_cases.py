@@ -12,13 +12,17 @@ copies    an object with three instances: a print object tells its steps once (P
 supports  two instances with normal supports, which start without the ones of the instance before
           (PrintObject.cpp 1334).
 flat      an object too flat for one layer: the slicing tells its steps and fails (PrintObjectSlice.cpp 1098-1148).
+wide...   an object wider than the bed over its edge: the refusal names the turn about Z that fits it at full size, and
+          the flags that turn it when a run with them passes (src/cli_bed_fit.cpp): --rotate for one object with one part
+          and one copy, --arrange 1 --allow-rotations when the arrangement places the whole plate. A long one fits with
+          no turn.
 
 Each call must give what a slicer_cli build limited to one worker gave (data/project_edge_cases.json): the exit status,
 every G-code (SHA-256 and line count), the error lines, the events in their order, and the settings result.json says the
 presets replaced, which name for a plate that fails only what it would have printed with (cli_plate_print.cpp 461-485).
 
 Without the work it checks the test fails: SEAM_ISLAND_WITHOUT_OUTER_WALL=0, PROCESSOR_UNCOUNTED_LINES=0,
-PROGRESS_OF_PRINT_OBJECTS=0, EXPORT_LAYER_STATUS=0 or REPLACED_SETTINGS_OF_FAILED_PLATE=0.
+PROGRESS_OF_PRINT_OBJECTS=0, EXPORT_LAYER_STATUS=0, REPLACED_SETTINGS_OF_FAILED_PLATE=0 or CLI_BED_FIT_ADVICE=0.
 
 Usage: python3 project_edge_cases.py <slicer_cli-rust>
        python3 project_edge_cases.py <slicer_cli> --record
@@ -44,6 +48,11 @@ CALLS = {
     "copies": [SLICE],
     "supports": [SLICE, SLICE + [AS_SAVED]],
     "flat": [SLICE],
+    "wide": [SLICE],
+    "wide-turned": [SLICE],
+    "wide-parts": [SLICE],
+    "wide-and-more": [SLICE],
+    "long": [SLICE],
 }
 
 
@@ -66,6 +75,14 @@ def projects():
             {"parts": [(box(8, 8, 0, 8), part, first), (box(24, 10, 8, 10), part, first)],
              "at": [(70, 70, 0.0), (190, 190, 0.0)]}]),
         "flat": dict(objects=[{"parts": [(box(20, 20, 0, 0.05), part, first)], "at": middle}]),
+        "wide": dict(objects=[{"parts": [(box(290, 20, 0, 1), part, first)], "at": middle}]),
+        "wide-turned": dict(objects=[{"parts": [(box(300, 16, 0, 1), part, first)], "at": [(120, 130, 0.123)]}]),
+        "wide-parts": dict(objects=[
+            {"parts": [(box(280, 20, 0, 1), part, first), (box(20, 20, 1, 2), part, first)], "at": middle}]),
+        "wide-and-more": dict(objects=[
+            {"parts": [(box(300, 20, 0, 1), part, first)], "at": middle},
+            {"parts": [(box(90, 90, 0, 1), part, first)], "at": [(60, 60, 0.0), (190, 190, 0.0)]}]),
+        "long": dict(objects=[{"parts": [(box(400, 20, 0, 1), part, first)], "at": middle}]),
     }
 
 

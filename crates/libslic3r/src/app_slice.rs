@@ -146,6 +146,7 @@ fn common_model_wall_loops(model: &crate::model::Model, config: &DynamicPrintCon
 }
 
 
+mod cli_bed_fit;
 mod cli_model_load;
 pub mod cli_failure_reason;
 mod cli_plate_arrange;
@@ -2618,7 +2619,7 @@ fn cli_model_files_arranged_offsets(
             }
             scope
         });
-        let placed = match cli_arrange_model_files(&mut model, &mut config, false, "") {
+        let placed = match cli_arrange_model_files(&mut model, &mut config, &BedArrangement::default()) {
             Ok(placed) => placed,
             // R1054 (gate CLI_ARRANGE_FAILED_REFUSAL): main.cpp 4743-4759 and 11339-11343, the plate refused with
             // CLI_OBJECT_ARRANGE_FAILED, the `plate_error` event and the objects that did not land on the bed.
@@ -3522,6 +3523,7 @@ fn setting_flag(key: &str) -> String {
 #[allow(dead_code)]
 pub(crate) fn cli_model_files_arrange_params(
     config: &DynamicPrintConfig,
+    allow_rotations: bool,
     selected: &mut crate::arrange::ArrangePolygons,
     unselected: &mut crate::arrange::ArrangePolygons,
 ) -> (crate::arrange::ArrangeParams, crate::geometry::Points) {
@@ -3533,7 +3535,7 @@ pub(crate) fn cli_model_files_arrange_params(
     params.progressind = None;
     params.is_seq_print = int_of("print_sequence") == crate::print_config::PrintSequence::ByObject as i32;
     // main.cpp 4676-4688
-    params.allow_rotations = false;
+    params.allow_rotations = allow_rotations;
     params.allow_multi_materials_on_same_plate = true;
     params.avoid_extrusion_cali_region = false;
     params.clearance_height_to_rod = float_of("extruder_clearance_height_to_rod") as f32;
@@ -9944,11 +9946,10 @@ fn cli_arrange_add_wipe_tower_item(
     config: &mut DynamicPrintConfig,
     unselected: &mut crate::arrange::ArrangePolygons,
     selected_count: usize,
-    enable_timelapse: bool,
-    printer_model_id: &str,
+    run: &BedArrangement,
 ) {
     use crate::config::ConfigOptionResolver;
-    let plate_index = 0usize;
+    let plate_index = run.plate_index;
     let area = cli_arrange_points(config, "printable_area");
     if area.len() < 3 {
         return;
@@ -9968,7 +9969,7 @@ fn cli_arrange_add_wipe_tower_item(
     let enable_wrapping_detect = config.option("enable_wrapping_detection").and_then(|o| o.get_bool().ok()).unwrap_or(false);
     let wrapping_area_empty = cli_arrange_points(config, "wrapping_exclude_area").is_empty();
     // BambuStudio.cpp 4183-4187: --enable-timelapse with a smooth timelapse_type
-    let is_smooth_timelapse = enable_timelapse && config.option("timelapse_type").and_then(|o| o.get_int().ok()) == Some(1);
+    let is_smooth_timelapse = run.enable_timelapse && config.option("timelapse_type").and_then(|o| o.get_int().ok()) == Some(1);
     if !(config.has("wipe_tower_x") && (is_smooth_timelapse || !is_seq_print || selected_count <= 1)) {
         return;
     }
@@ -9983,8 +9984,9 @@ fn cli_arrange_add_wipe_tower_item(
         }
     }
     let v = if volumes.is_empty() { 0. } else { crate::utils::get_max_element(&volumes) };
-    // A model file's plate has no slice_info: the filaments its objects use.
-    let filaments_cnt = arrange_plate_extruders(model, config).len() as u32;
+    // The plate's filament count from its last slice (slice_info), else the filaments its objects use.
+    let plate_filaments = arrange_plate_extruders_of_plate(model, config, plate_index);
+    let filaments_cnt = if run.sliced_filament_count == 0 { plate_filaments.len() } else { run.sliced_filament_count } as u32;
     if filaments_cnt <= 1 && !is_smooth_timelapse && (!enable_wrapping_detect || wrapping_area_empty) {
         // Not a multi-colour plate: no tower to keep clear of.
         return;
@@ -10002,7 +10004,7 @@ fn cli_arrange_add_wipe_tower_item(
         &exclude_boxes,
         true,
         // src/cli_plate_arrange.cpp 663-665 (the front end for 7aff212): the plate's filaments.
-        &arrange_plate_extruders(model, config),
+        &plate_filaments,
     );
     let plate_width = if area.len() >= 4 { (area[2].x - area[0].x) as i32 } else { bed.size().x as i32 };
     let plate_depth = if area.len() >= 4 { (area[2].y - area[0].y) as i32 } else { bed.size().y as i32 };
@@ -10026,7 +10028,7 @@ fn cli_arrange_add_wipe_tower_item(
     if several_areas
         && ((x as f64) < reach.min.x || ((x + w) as f64) > reach.max.x || (y as f64) < reach.min.y || ((y + depth) as f64) > reach.max.y)
     {
-        cli_assemble_tower_inside_plate(config, model, plate_index, true, printer_model_id);
+        cli_assemble_tower_inside_plate(config, model, plate_index, true, run.printer_model_id);
         x = cli_arrange_get_at(&cli_arrange_floats(config.option("wipe_tower_x")), plate_index) as f32;
         y = cli_arrange_get_at(&cli_arrange_floats(config.option("wipe_tower_y")), plate_index) as f32;
     }
@@ -10065,21 +10067,55 @@ fn cli_arrange_add_wipe_tower_item(
     unselected.push(wipe_tower_ap);
 }
 
+/// What `arrange_on_bed` (src/cli_plate_arrange.cpp:833-901) reads of its run beside the plate and its settings.
+#[derive(Clone, Default)]
+pub(crate) struct BedArrangement<'a> {
+    /// `--enable-timelapse`
+    pub enable_timelapse: bool,
+    /// The printer preset's model id (`g_preset_printer_model_id`).
+    pub printer_model_id: &'a str,
+    pub plate_index: usize,
+    /// The plate's filament count from its last slice, 0 when it has none.
+    pub sliced_filament_count: usize,
+    /// `--allow-rotations`
+    pub allow_rotations: bool,
+    /// Whether `--rotate` may be offered alone for this run ([`cli_bed_fit::rotate_flag_eligible`]).
+    pub rotate_flag_ok: bool,
+    /// Inside a replay of the arrangement ([`cli_bed_fit::plate_arranges`]).
+    pub replaying: bool,
+}
+
+/// src/cli_plate_arrange.cpp:489-500 `refuse_oversized`: the refusal of an object larger than the bed, with its size
+/// against the bed, the ways out, and `advice` for this case.
+fn refuse_oversized(config: &DynamicPrintConfig, object: &crate::model::ModelObject, size: &crate::geometry::Vec3, advice: &str) -> ArrangeRefusal {
+    let detail = format!(
+        "Object '{}' is {} x {} x {} mm; the bed is {}. Scale the object down, split it across plates, or use a bigger printer.{advice}",
+        object.name,
+        cli_mm_text(size.x),
+        cli_mm_text(size.y),
+        cli_mm_text(size.z),
+        cli_bed_size_text(config)
+    );
+    ArrangeRefusal { detail, larger_than_bed: Some(object.name.clone()) }
+}
+
 /// main.cpp 4471-4783 `arrange_on_bed` for model files (Bambu arm), not called on the live path: the
 /// instances' polygons, the exclusion areas, the arrangement settings, `arrangement::arrange`, the results
 /// written back (`apply_arrange_result`, ModelArrange.cpp 98-107), `ensure_on_bed`, and each object's
 /// centre as the `arranged` event reports it (main.cpp 3542-3547, 4764-4770). The prime tower's fixed item
-/// (4547-4651; R1032, gate CLI_ARRANGE_PRIME_TOWER_ITEM, faithful) with `enable_timelapse` the
-/// `--enable-timelapse` switch and `printer_model_id` the printer preset's model id
-/// (`g_preset_printer_model_id`); its clamped position is written back to `config`. `None` when the
-/// arrangement fails.
+/// (4547-4651; R1032, gate CLI_ARRANGE_PRIME_TOWER_ITEM, faithful); its clamped position is written back to
+/// `config`. The refusal when the arrangement fails.
+///
+/// Gate CLI_BED_FIT_ADVICE (faithful): src/cli_plate_arrange.cpp:846-862 and 523-583. Before the arrangement only an
+/// object taller than the bed is refused; a wide one gets its chance to be arranged, and the refusal names the turn that
+/// fits it. `=0`: an object that fits in neither orientation is refused before the arrangement, without advice.
 #[allow(dead_code)]
 pub(crate) fn cli_arrange_model_files(
     model: &mut crate::model::Model,
     config: &mut DynamicPrintConfig,
-    enable_timelapse: bool,
-    printer_model_id: &str,
+    run: &BedArrangement,
 ) -> std::result::Result<Vec<(String, f64, f64)>, ArrangeRefusal> {
+    let advice = crate::faithful_gate("CLI_BED_FIT_ADVICE");
     // R1055 (gate CLI_OBJECT_LARGER_THAN_BED_REFUSAL, faithful): main.cpp 4481-4511, each instance on its own
     // against the bed before anything is arranged. One that fits in neither orientation, or is taller than the
     // printable height, ends the plate with CLI_NO_SUITABLE_OBJECTS and the `plate_error` event
@@ -10100,19 +10136,11 @@ pub(crate) fn cli_arrange_model_files(
                 let size = object.instance_bounding_box(i, false).size();
                 let fits_as_is = size.x <= bed.size().x + epsilon && size.y <= bed.size().y + epsilon;
                 let fits_turned = size.y <= bed.size().x + epsilon && size.x <= bed.size().y + epsilon;
-                let too_wide = !fits_as_is && !fits_turned;
+                let too_wide = !advice && !fits_as_is && !fits_turned;
                 let too_tall = bed_height > 0.0 && size.z > bed_height + epsilon;
                 if too_wide || too_tall {
-                    // 3549-3552 `object_size_text`
-                    let detail = format!(
-                        "Object '{}' is {} x {} x {} mm; the bed is {}. Scale the object down, split it across plates, or use a bigger printer.",
-                        object.name,
-                        cli_mm_text(size.x),
-                        cli_mm_text(size.y),
-                        cli_mm_text(size.z),
-                        cli_bed_size_text(config)
-                    );
-                    return Err(ArrangeRefusal { detail, larger_than_bed: Some(object.name.clone()) });
+                    let what_to_do = if advice { " It is too tall for this bed. Try another way up to keep its size." } else { "" };
+                    return Err(refuse_oversized(config, object, &size, what_to_do));
                 }
             }
         }
@@ -10142,12 +10170,12 @@ pub(crate) fn cli_arrange_model_files(
     let mut unselected = crate::arrange::ArrangePolygons::new();
     // main.cpp 4547-4651
     if crate::faithful_gate("CLI_ARRANGE_PRIME_TOWER_ITEM") {
-        cli_arrange_add_wipe_tower_item(model, config, &mut unselected, selected.len(), enable_timelapse, printer_model_id);
+        cli_arrange_add_wipe_tower_item(model, config, &mut unselected, selected.len(), run);
     }
     let config: &DynamicPrintConfig = config;
     // main.cpp 4657
     cli_arrange_add_exclude_areas(&mut unselected, config, 0);
-    let (mut params, beds) = cli_model_files_arrange_params(config, &mut selected, &mut unselected);
+    let (mut params, beds) = cli_model_files_arrange_params(config, run.allow_rotations, &mut selected, &mut unselected);
     // main.cpp 4710
     cli_arrange_add_exclude_areas(&mut params.excluded_regions, config, crate::scale(1.0));
     // main.cpp 4713-4714
@@ -10157,6 +10185,8 @@ pub(crate) fn cli_arrange_model_files(
     // those the ones whose box does not fit the bed as it stands (4738-4741).
     let mut off_bed = String::new();
     let mut only_turned = String::new();
+    let mut turn_advice = String::new();
+    let mut plate_arranges_turned: Option<bool> = None;
     let mut bed = crate::bounding_box::BoundingBoxf::new();
     for pt in &cli_arrange_points(config, "printable_area") {
         bed.merge_point(*pt);
@@ -10171,6 +10201,26 @@ pub(crate) fn cli_arrange_model_files(
         let (oi, ii) = owners[k];
         let object = &model.objects[oi];
         let size = object.instance_bounding_box(ii, false).size();
+        if advice {
+            if let Some(turn) = cli_bed_fit::oversized_fitting_z_rotation(object, ii, config) {
+                let turned_fits = |turned: &mut crate::model::Model| cli_bed_fit::plate_arranges(turned, config, run, false);
+                // One replay for the whole plate.
+                let arrange_fits =
+                    || *plate_arranges_turned.get_or_insert_with(|| cli_bed_fit::plate_arranges(&mut model.clone(), config, run, true));
+                let turn_text = cli_bed_fit::full_size_turn_advice(turn, object, ii, run, turned_fits, arrange_fits);
+                if !turn_text.is_empty() {
+                    turn_advice += &format!(" {}:{turn_text}", object.name);
+                }
+                continue;
+            }
+            let (width, depth) = (bed.size().x + crate::libslic3r::EPSILON, bed.size().y + crate::libslic3r::EPSILON);
+            let fits_as_is = size.x <= width && size.y <= depth;
+            let fits_turned = size.y <= width && size.x <= depth;
+            if !fits_as_is && !fits_turned {
+                return Err(refuse_oversized(config, object, &size, " Try another way up to keep its size."));
+            }
+            continue;
+        }
         if !(size.x <= bed.size().x + crate::libslic3r::EPSILON && size.y <= bed.size().y + crate::libslic3r::EPSILON) {
             only_turned += if only_turned.is_empty() { "'" } else { ", '" };
             only_turned += &object.name;
@@ -10191,6 +10241,7 @@ pub(crate) fn cli_arrange_model_files(
                 if only_turned.contains(',') { "" } else { "s" }
             );
         }
+        detail += &turn_advice;
         return Err(ArrangeRefusal { detail, larger_than_bed: None });
     }
     for (aps, owners) in [(&selected, &owners), (&unprintable, &unprintable_owners)] {
@@ -10241,7 +10292,7 @@ mod cli_model_files_arrange_params_tests {
     fn parameters_follow_main_cpp() {
         let config = crate::g_code::full_print_config_from_settings(&settings("by layer", "corexy"));
         let (mut selected, mut unselected) = (crate::arrange::ArrangePolygons::new(), crate::arrange::ArrangePolygons::new());
-        let (params, beds) = cli_model_files_arrange_params(&config, &mut selected, &mut unselected);
+        let (params, beds) = cli_model_files_arrange_params(&config, false, &mut selected, &mut unselected);
         assert!(!params.is_seq_print);
         assert!(!params.allow_rotations);
         assert!(params.allow_multi_materials_on_same_plate);
@@ -10261,7 +10312,7 @@ mod cli_model_files_arrange_params_tests {
         assert!((crate::scale(256.0) - bb.max.y - bb.min.y).abs() <= 1);
 
         let config = crate::g_code::full_print_config_from_settings(&settings("by object", "i3"));
-        let (params, _) = cli_model_files_arrange_params(&config, &mut selected, &mut unselected);
+        let (params, _) = cli_model_files_arrange_params(&config, false, &mut selected, &mut unselected);
         assert!(params.is_seq_print);
         assert!(params.align_to_y_axis);
     }
@@ -10313,7 +10364,7 @@ mod cli_arrange_model_files_tests {
         ];
         for (count, expected) in cases {
             let mut model = load_cubes(count);
-            let placed = cli_arrange_model_files(&mut model, &mut config.clone(), false, "").expect("arranged");
+            let placed = cli_arrange_model_files(&mut model, &mut config.clone(), &BedArrangement::default()).expect("arranged");
             let expected: Vec<(String, f64, f64)> = expected.iter().map(|&(n, x, y)| (n.to_owned(), x, y)).collect();
             assert_eq!(placed, expected, "{count} cubes");
         }
@@ -10337,7 +10388,7 @@ mod cli_arrange_model_files_tests {
         for (count, expected) in cases {
             let mut model = load_cubes(count);
             let mut run_config = config.clone();
-            let placed = cli_arrange_model_files(&mut model, &mut run_config, true, "").expect("arranged");
+            let placed = cli_arrange_model_files(&mut model, &mut run_config, &BedArrangement { enable_timelapse: true, ..Default::default() }).expect("arranged");
             let expected: Vec<(String, f64, f64)> = expected.iter().map(|&(n, x, y)| (n.to_owned(), x, y)).collect();
             assert_eq!(placed, expected, "{count} cubes around the tower");
         }

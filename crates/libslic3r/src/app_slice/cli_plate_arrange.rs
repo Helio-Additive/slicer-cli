@@ -1,6 +1,6 @@
 //! src/cli_plate_arrange.cpp and src/cli_filament_map.cpp: the plate's bed check before its slice.
 
-use super::{cli_bed_size_text, cli_mm_text, emit_slicer_event, DynamicPrintConfig, PostSliceRefusal};
+use super::{cli_bed_fit, cli_bed_size_text, cli_mm_text, emit_slicer_event, BedArrangement, DynamicPrintConfig, PostSliceRefusal};
 use crate::bounding_box::BoundingBoxf3;
 use crate::build_volume::{BuildVolume, ObjectState};
 use crate::config::{ConfigOptionFloatsNullable, ConfigOptionPoints, ConfigOptionPointsGroups, ConfigOptionResolver};
@@ -39,9 +39,11 @@ fn refused(code: i32, detail: String, event: serde_json::Value) -> PostSliceRefu
 /// instance wholly outside keeps that state, and the print leaves it out. `model` holds the plate's instances in
 /// the plate's frame.
 ///
-/// FIDELITY-NOTE: the advice to turn an object that fits the bed only turned (`oversized_fitting_z_rotation`,
-/// `full_size_turn_advice`, src/cli_bed_fit.cpp) is not added to the sentence of an object over the edge.
-pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintConfig) -> Result<(), PostSliceRefusal> {
+/// `run` holds the arrangement's inputs for the replay behind the advice to turn an object that fits the bed only
+/// turned (gate CLI_BED_FIT_ADVICE).
+///
+/// FIDELITY-NOTE: the replay arranges as Bambu Studio's engine does on every engine.
+pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintConfig, run: &BedArrangement) -> Result<(), PostSliceRefusal> {
     let Some(area) = config.option("printable_area").and_then(|o| o.as_any().downcast_ref::<ConfigOptionPoints>()).filter(|a| a.values.len() >= 3)
     else {
         return Ok(()); // no bed to check against
@@ -76,13 +78,23 @@ pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintC
             if instance.print_volume_state != ModelInstanceEPrintVolumeState::ModelInstancePvsPartlyOutside {
                 continue;
             }
-            let detail = format!(
+            let mut detail = format!(
                 "Object '{}' ({}) crosses the edge of the {} bed. Give --arrange 1 to re-arrange the plate on this bed, or use a \
                  printer with a bigger bed.",
                 object.name,
                 object_size_text(&object.instance_bounding_box(i, false)),
                 cli_bed_size_text(config)
             );
+            if crate::faithful_gate("CLI_BED_FIT_ADVICE") {
+                if let Some(turn) = cli_bed_fit::oversized_fitting_z_rotation(object, i, config) {
+                    let turned_fits = |turned: &mut Model| passes_bed_checks(turned, config, &build_volume, extruder_count);
+                    let arrange_fits = || {
+                        let mut plate = model.clone();
+                        cli_bed_fit::plate_arranges(&mut plate, config, run, true) && passes_bed_checks(&mut plate, config, &build_volume, extruder_count)
+                    };
+                    detail += &cli_bed_fit::full_size_turn_advice(turn, object, i, run, turned_fits, arrange_fits);
+                }
+            }
             let event = serde_json::json!({"event": "plate_error", "tag": "ObjectPartlyOutsideBed", "object": object.name, "message": detail});
             return Err(refused(CLI_OBJECTS_PARTLY_INSIDE, detail, event));
         }
@@ -107,6 +119,15 @@ pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintC
         }
     }
     Ok(())
+}
+
+/// src/cli_bed_fit.cpp:104-120 `passes_bed_checks`: the inside-bed checks a run makes before slicing. Every copy is
+/// inside `build_volume`, and with more than one extruder area every mapped nozzle reaches its filament's parts.
+fn passes_bed_checks(model: &mut Model, config: &DynamicPrintConfig, build_volume: &BuildVolume, extruder_count: usize) -> bool {
+    model.update_print_volume_state(build_volume);
+    let inside = |instance: &crate::model::ModelInstance| instance.print_volume_state == ModelInstanceEPrintVolumeState::ModelInstancePvsInside;
+    model.objects.iter().all(|object| object.instances.iter().all(inside))
+        && (extruder_count <= 1 || extruder_reach_refusal(model, config, build_volume, extruder_count).is_none())
 }
 
 /// src/cli_filament_map.cpp:158-247 `extruder_reach_refusal`: nozzles that each reach only part of the bed. A

@@ -9,13 +9,14 @@ with that string and code. The port reported `Arranging failed: not all objects 
 event, the stderr lines, result.json's two values and the exit status must be the ones recorded from a slicer_cli
 build limited to one worker (data/arrange_does_not_fit.json). With CLI_ARRANGE_FAILED_REFUSAL=0 the port exits 156.
 
-R1055 CLI_OBJECT_LARGER_THAN_BED_REFUSAL: before it arranges, the command line checks each instance against the bed
-(main.cpp 4481-4511): one that fits in neither orientation, or is taller than the printable height, ends the plate
-with CLI_NO_SUITABLE_OBJECTS (-50, exit status 206), the `plate_error` event `ObjectLargerThanBed` with the object's
-name, and the sentence with the object's size and the bed's. The port arranged such a file and reported
-`ArrangeFailed` (exit status 235) for a box 300 mm wide, and failed in the slice (exit status 1) for one 300 mm tall.
-Cube_25.6.stl with each box, the same settings: the values recorded from the one-worker slicer_cli (the key
-`larger_than_bed` of the data file). With CLI_OBJECT_LARGER_THAN_BED_REFUSAL=0 the port exits 235 and 1.
+R1055 CLI_OBJECT_LARGER_THAN_BED_REFUSAL and CLI_BED_FIT_ADVICE: before it arranges, the command line refuses an
+instance taller than the printable height (src/cli_plate_arrange.cpp:846-862) with CLI_NO_SUITABLE_OBJECTS (-50, exit
+status 206) and the `plate_error` event `ObjectLargerThanBed`. One wider than the bed goes through the arrangement; when
+that fails, the refusal names the turn about Z that fits it at full size and the flags that turn it (523-583,
+src/cli_bed_fit.cpp), or is that of the object larger than the bed when no turn does. Cube_25.6.stl with a box 300 mm
+wide (exit status 235, turned 36 degrees), 300 mm tall and 400 mm wide, the same settings: the values recorded from the
+one-worker slicer_cli (the key `larger_than_bed` of the data file). With CLI_BED_FIT_ADVICE=0 the first is refused with
+exit status 206 and no refusal says what to do.
 
 Usage: python3 arrange_does_not_fit.py <slicer_cli-rust>
 """
@@ -100,8 +101,8 @@ def main():
     if failed:
         return 1
     print("ok twelve cubes by object with --slice 1: refused as slicer_cli refuses them (plate_error ArrangeFailed, "
-          "exit 235); a cube with a box larger than the bed, wider and taller: refused as slicer_cli refuses them "
-          "(plate_error ObjectLargerThanBed, exit 206)")
+          "exit 235); a cube with a box larger than the bed: refused as slicer_cli refuses it, with the turn that fits it "
+          "or the reason none does")
     return 0
 
 
