@@ -1,5 +1,5 @@
 // The Snapmaker Orca command line's plate pictures (plate_pictures_port.hpp),
-// from references/SnapmakerOrca/src/Snapmaker_Orca.cpp at e8f1aa0. Each block names
+// from references/SnapmakerOrca/src/Snapmaker_Orca.cpp at 4e2cec3. Each block names
 // the lines it is taken from; "slicer-cli:" marks an edit.
 #include "../plate_pictures_port.hpp"
 

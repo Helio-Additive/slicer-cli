@@ -271,7 +271,7 @@ if(ENGINE STREQUAL "bambu" OR ENGINE STREQUAL "snapmaker")
       NO_DEFAULT_PATH)
     if(NOT CGAL_FOUND AND ENGINE STREQUAL "snapmaker")
       message(FATAL_ERROR
-        "Snapmaker Orca v2.4.2 requires the Bambu-patched CGAL 5.4 it pins. "
+        "Snapmaker Orca v2.4.3 requires the Bambu-patched CGAL 5.4 it pins. "
         "Run ENGINE=snapmaker ./install_deps.sh, or set CGAL_DIR to its project-managed package.")
     elseif(NOT CGAL_FOUND)
       message(FATAL_ERROR
