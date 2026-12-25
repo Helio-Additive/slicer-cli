@@ -147,7 +147,7 @@ pub fn slice_warning_sentence(key: &str, config: &DynamicPrintConfig, used_extru
 
 /// cli_engine_events.cpp:286-315 `bed_temperature_detail`: the temperature the bed reaches and the filaments that soften at or
 /// under it, with a space after it; empty when none does.
-fn bed_temperature_detail(config: &DynamicPrintConfig, used_extruders: &[usize]) -> String {
+pub fn bed_temperature_detail(config: &DynamicPrintConfig, used_extruders: &[usize]) -> String {
     let bed = config.int("curr_bed_type");
     let (first, other) = (config.ints(get_bed_temp_1st_layer_key(bed)), config.ints(get_bed_temp_key(bed)));
     let soften = config.ints("temperature_vitrification");

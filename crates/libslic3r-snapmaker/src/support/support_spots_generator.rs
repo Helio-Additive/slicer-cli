@@ -93,7 +93,7 @@ fn external_perimeters<'a>(collection: &'a ExtrusionEntityCollection, out: &mut 
 }
 
 /// SupportSpotsGenerator.cpp:141-215 `void estimate_malformations(LayerPtrs &layers, const Params &params)`
-fn estimate_malformations(layers: &mut [Layer]) -> Result<()> {
+pub fn estimate_malformations(layers: &mut [Layer]) -> Result<()> {
     let mut prev_layer_lines = LinesDistancer32::new(Vec::new());
     let mut prev_curled_up_heights: Vec<f32> = Vec::new();
 

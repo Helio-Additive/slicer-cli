@@ -68,13 +68,6 @@ use ::libslic3r::engine::{AlreadyInstalled, Engine, OptionOf};
 use ::libslic3r::print_config::config_def::{DynamicPrintConfig, PrintConfigDef, StaticPrintConfigClass};
 use std::collections::BTreeMap;
 
-/// What the shared code asked and OrcaSlicer's source has not been ported for. `slicer_cli-rust` refuses
-/// `--engine orca` before it gets here; a run forced with `UNFINISHED_ENGINE=1` stops, rather than going on
-/// as another engine would.
-fn not_ported(what: &str) -> ! {
-    panic!("libslic3r-orca: OrcaSlicer's {what} is not ported yet")
-}
-
 /// OrcaSlicer's answers to what the shared code asks its engine.
 pub struct OrcaSlicer;
 
@@ -282,12 +275,13 @@ impl Engine for OrcaSlicer {
         ::libslic3r::engine::FrontEndNames { app: "OrcaSlicer", engine: "orcaslicer" }
     }
 
-    fn plate_times(&self, _stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
-        not_ported("cli_plate_report.cpp record_plate_statistics()")
+    fn plate_times(&self, stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
+        front_end::plate_times(stat)
     }
 
     fn slicing_status_percents(&self) -> &'static [usize] {
-        not_ported("PrintObjectSlice.cpp PrintObject::slice()")
+        // PrintObjectSlice.cpp:898
+        &[5]
     }
 
     fn with_spacing_exception(&self) -> (&'static str, &'static str) {
@@ -324,12 +318,12 @@ impl Engine for OrcaSlicer {
         ::libslic3r::model_arrange::first_directory(exe_dir, &places)?.parent().map(std::path::Path::to_path_buf)
     }
 
-    fn desktop_bed_type(&self, _printer: &::libslic3r::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
-        not_ported("desktop_presets.cpp desktop_bed_type()")
+    fn desktop_bed_type(&self, printer: &::libslic3r::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
+        front_end::desktop_bed_type(printer)
     }
 
-    fn slice_warning_sentence(&self, _key: &str, _config: &DynamicPrintConfig, _used_extruders: &[usize]) -> String {
-        not_ported("cli_engine_events.cpp slice_warning_sentence()")
+    fn slice_warning_sentence(&self, key: &str, config: &DynamicPrintConfig, used_extruders: &[usize]) -> String {
+        front_end::slice_warning_sentence(key, config, used_extruders)
     }
 
     /// Config.hpp:937-940.
@@ -525,7 +519,8 @@ impl Engine for OrcaSlicer {
     }
 
     fn apply_conical_overhang(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
-        not_ported("PrintObjectSlice.cpp PrintObject::apply_conical_overhang()")
+        // PrintObjectSlice.cpp:1596-1711, the same function.
+        Some(libslic3r_snapmaker::print_object_slice::apply_conical_overhang)
     }
 
     fn apply_mixed_region_surface_offsets(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
@@ -587,11 +582,13 @@ impl Engine for OrcaSlicer {
     }
 
     fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
-        not_ported("PrintObject.cpp PrintObject::is_support_necessary()")
+        // FIDELITY-NOTE: partial: PrintObject.cpp:5303-5317 `is_support_necessary()` waits for OrcaSlicer's TreeSupport.cpp and
+        // SupportParameters.hpp; the warning that an object needs supports is not given.
+        None
     }
 
     fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {
-        not_ported("cli_plate_print.cpp slice_plate() after Print::apply()")
+        Some(front_end::applied_plate::check_applied_plate)
     }
 
     fn model_default_filament(&self) -> i32 {
@@ -729,8 +726,7 @@ impl Engine for OrcaSlicer {
     }
 
     fn print_estimate_curled_extrusions(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
-        let _ = this;
-        not_ported("PrintObject.cpp PrintObject::estimate_curled_extrusions()")
+        print_object::estimate_curled_extrusions(this)
     }
 
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {

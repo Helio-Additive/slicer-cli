@@ -5,6 +5,13 @@ use crate::print_apply::object_config_from_model_object;
 use crate::print_config::variants::{FILAMENT_DEV_OPTIONS, FILAMENT_OPTIONS_WITH_VARIANT};
 use crate::print_config::{normalize_fdm_1, normalize_fdm_2};
 use crate::print_region::collect_object_printing_extruders;
+use crate::gcode::g_code_processor::{BED_TEMP_TOO_HIGH_THAN_FILAMENT, NOT_SUPPORT_TRADITIONAL_TIMELAPSE, NOZZLE_HRC_CHECKER};
+use crate::print_config::enums::BedType;
+use libslic3r::config::{c_atoi_str, ConfigEnum};
+use libslic3r::desktop_presets::{bed_type_name, offered_bed_types, PickedPrinter};
+use crate::g_code::role_to_string;
+use libslic3r::app_slice::plate_report::{feature_type_times, PlateTimes};
+use libslic3r::gcode::g_code_processor::{ETimeMode, PrintEstimatedStatistics, SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER};
 use libslic3r::config::{CfgResult, ConfigBase, ConfigOptionBools, ConfigOptionInts, ConfigOptionResolver, ConfigOptionStrings, ConfigurationError};
 use libslic3r::custom_g_code::Type;
 use libslic3r::engine::FrontEndJob;
@@ -14,7 +21,7 @@ use libslic3r::print_apply::{generate_print_object_regions, painting_extruders_o
 use libslic3r::print_config::config_def::{static_print_config_defaults, DynamicPrintConfig};
 use libslic3r::print_config::enums::TimelapseType;
 use libslic3r_snapmaker::config_access::ConfigAccess;
-use libslic3r_snapmaker::front_end::{plain_object, project_filament_count, sort_remove_duplicates};
+use libslic3r_snapmaker::front_end::{bed_temperature_detail, plain_object, project_filament_count, sort_remove_duplicates};
 use libslic3r_snapmaker::print_object::object_has_brim;
 
 /// Preset.cpp:1524-1587 `s_Preset_filament_options`
@@ -58,6 +65,64 @@ const PRESET_FILAMENT_OPTIONS: [&str; 154] = [
     "filament_dev_chamber_drying_time", "filament_dev_drying_softening_temperature", "filament_dev_drying_cooling_temperature",
 ];
 
+pub mod applied_plate;
+
+/// cli_plate_report.cpp:73-139 `record_plate_statistics`, OrcaSlicer: the time of the model keeps the purging, and the time of a
+/// feature is the sum of its moves' (`GCodeProcessor::update_estimated_times_stats` of this crate makes it).
+pub fn plate_times(stat: &PrintEstimatedStatistics) -> PlateTimes {
+    let mode = &stat.modes[ETimeMode::Normal as usize];
+    PlateTimes {
+        filament_change_times: stat.total_filament_changes as i32,
+        main_predication: mode.time - mode.prepare_time,
+        feature_type_times: feature_type_times(stat, role_to_string),
+    }
+}
+
+/// desktop_presets.cpp:442-468 `desktop_bed_type`: the printer's default plate, or the first one of the list when the list
+/// has not got it.
+pub fn desktop_bed_type(printer: &PickedPrinter<'_>) -> (i32, String) {
+    let list = offered_bed_types(printer.not_support_bed_types);
+    let wanted = get_default_bed_type(printer);
+    if list.contains(&wanted) {
+        return (wanted, "the printer's default plate".to_owned());
+    }
+    let first = list.first().copied().unwrap_or(BedType::BtPC as i32);
+    (first, format!("the printer does not offer its default plate ({}); the first plate it offers", bed_type_name(wanted)))
+}
+
+/// Preset.cpp:1140-1172 `BedType Preset::get_default_bed_type(PresetBundle* preset_bundle)`: the name of a plate, or its number
+/// as earlier versions had it.
+fn get_default_bed_type(printer: &PickedPrinter<'_>) -> i32 {
+    let known = BedType::BtDefault as i32 + 1..BedType::BtCount as i32;
+    if !printer.default_bed_type.is_empty() {
+        if let Some(&bed) = BedType::get_enum_values().get(printer.default_bed_type).filter(|bed| known.contains(bed)) {
+            return bed;
+        }
+        let bed = c_atoi_str(printer.default_bed_type);
+        return if known.contains(&bed) { bed } else { BedType::BtPEI as i32 };
+    }
+    let bed = match printer.model_id {
+        "BL-P001" | "BL-P002" | "C13" => BedType::BtPC,
+        _ => BedType::BtPEI,
+    };
+    bed as i32
+}
+
+/// cli_engine_events.cpp:277-299 `slice_warning_sentence`, OrcaSlicer's words (Plater.cpp:8558-8573) with the setting each one
+/// is about; a key the application has no sentence for is put in words.
+pub fn slice_warning_sentence(key: &str, config: &DynamicPrintConfig, used_extruders: &[usize]) -> String {
+    match key {
+        BED_TEMP_TOO_HIGH_THAN_FILAMENT => {
+            let sentence = "The current heatbed temperature is relatively high. The nozzle may clog when printing this filament in a closed environment. Please open the front door and/or remove the upper glass.";
+            format!("{}{sentence}", bed_temperature_detail(config, used_extruders))
+        }
+        NOZZLE_HRC_CHECKER => "The nozzle hardness required by the filament is higher than the default nozzle hardness of the printer. Please replace the hardened nozzle or filament, otherwise, the nozzle will be worn down or damaged. (The printer's nozzle_type against the filament's required_nozzle_HRC.)".to_owned(),
+        NOT_SUPPORT_TRADITIONAL_TIMELAPSE => "Enabling traditional timelapse photography may cause surface imperfections. It is recommended to change to smooth mode (timelapse_type = 1).".to_owned(),
+        SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER => "Smooth mode for timelapse is enabled, but the prime tower is off, which may cause print defects. Turn the prime tower on: enable_prime_tower = 1 (--enable-prime-tower=1).".to_owned(),
+        _ => libslic3r::app_slice::engine_events::slice_warning_in_words(key),
+    }
+}
+
 /// What the command line does with a plate's settings before it hands them to `Print::apply` (the front end's
 /// `normalize_plate_before_apply` of its cli_plate_print.cpp), and what `Print::apply` (PrintApply.cpp:1348-1500 and
 /// 2290-2330) changes in them.
@@ -67,8 +132,10 @@ pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEnd
         normalize_filament_config_vectors(config)?;
         normalize_fdm_1(config)?;
         filament_map_names_nozzles(config)?;
+        // `Print::apply` normalizes the settings once more when it knows the new regions (2260-2274), from the settings before the
+        // first time: only the second count of the filaments shows.
         let used_filaments = used_filaments(config, job.model);
-        normalize_fdm_2(config, job.objects as i32, used_filaments.len() as i32)?;
+        normalize_fdm_2(config, num_object_instances(job) as i32, used_filaments.len() as i32)?;
         Ok(())
     })()
     .map_err(|e: ConfigurationError| e.to_string())
@@ -139,8 +206,23 @@ pub fn resize_mixed_filament_metadata(config: &mut DynamicPrintConfig, old_slot_
     Ok(())
 }
 
-/// PrintApply.cpp:1424-1439, in `Print::apply()`: a value outside [1, nozzle count] means nozzle 1.
+/// Print.cpp:808-814 `unsigned int Print::num_object_instances() const`: every copy that prints.
+fn num_object_instances(job: &FrontEndJob<'_>) -> usize {
+    let Some(model) = job.model else { return job.objects };
+    model.objects.iter().map(|object| object.instances.iter().filter(|instance| instance.is_printable(object)).count()).sum()
+}
+
+/// PrintApply.cpp:1427-1447, in `Print::apply()`: no map is longer than the list of the filaments, and a value outside
+/// [1, nozzle count] means nozzle 1.
 fn filament_map_names_nozzles(config: &mut DynamicPrintConfig) -> CfgResult<()> {
+    let filaments = config.floats("filament_diameter").len();
+    for key in ["filament_map", "filament_volume_map", "filament_nozzle_map"] {
+        if let Some(map) = config.option_mut(key, false)?.and_then(|opt| opt.as_any_mut().downcast_mut::<ConfigOptionInts>()) {
+            if filaments > 0 {
+                map.values.truncate(filaments);
+            }
+        }
+    }
     let nozzle_count = (config.floats("nozzle_diameter").len() as i32).max(1);
     if let Some(filament_map) = config.option_mut("filament_map", false)?.and_then(|opt| opt.as_any_mut().downcast_mut::<ConfigOptionInts>()) {
         for nozzle in &mut filament_map.values {
@@ -242,7 +324,7 @@ pub fn has_wipe_tower(config: &DynamicPrintConfig) -> bool {
 /// Print.cpp:776-786 `std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const` at the end of
 /// `Print::apply`, which knows the objects' regions and has no slices yet. Without a model the print is one object with no
 /// settings of its own.
-fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32> {
+pub(crate) fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32> {
     let class = |name: &str| libslic3r::engine_options::EngineOptions::new(name, config).get().clone();
     let (default_object_config, default_region_config) = (class("PrintObjectConfig"), class("PrintRegionConfig"));
     let num_extruders = config.floats("filament_diameter").len();
