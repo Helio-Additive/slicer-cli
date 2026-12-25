@@ -18,10 +18,14 @@
 #   - the G-code header's bed temperature is the plate's in use;
 #   - --engine-info states each object's size, triangles, bodies and whether
 #     it is a closed solid, and the slice says when a file holds several bodies;
+#   - triangles the load took out of an STL are counted, and a mesh with open
+#     edges is not called closed, whatever its file type;
 #   - a PrusaSlicer project keeps each part's filament, and a part in a
 #     filament the run did not name gets that filament;
 #   - colours on single triangles, which no command line imports, are named;
 #   - the "needs support" warning states the layers and heights without support;
+#   - the two Orca engines, which do not check that tree supports reach every
+#     overhang, say so once on a plate that has overhangs to support;
 #   - the result states the start routine's time on its own;
 #   - OrcaSlicer's mixed-temperature refusal names the filaments and the flag;
 #   - --convert-unit says when it converted nothing;
@@ -445,6 +449,44 @@ info_case bambu "$B" "$X1C"
 [ -z "$O" ] || info_case orca "$O" "$X1C"
 [ -z "$S" ] || info_case snapmaker "$S" "$U1"
 
+# --- 9b. what the load took out of a mesh, and a mesh with holes -------------
+# A cube with two triangles of no area: the engines read 14 and keep 12. A cube
+# without its top: 10 triangles, 4 open edges, as an OBJ and as an STL.
+python3 - <<'PYEOF'
+v = [(x, y, z) for z in (0, 20) for y in (0, 20) for x in (0, 20)]
+f = [(0,2,1),(1,2,3),(4,5,6),(5,7,6),(0,1,4),(1,5,4),(2,6,3),(3,6,7),(0,4,2),(2,4,6),(1,3,5),(3,7,5)]
+def stl(path, faces):
+    with open(path, "w") as o:
+        o.write("solid t\n")
+        for t in faces:
+            o.write("facet normal 0 0 0\nouter loop\n" + "".join("vertex %g %g %g\n" % v[i] for i in t) + "endloop\nendfacet\n")
+        o.write("endsolid t\n")
+stl("extra.stl", f + [(0, 0, 1), (6, 7, 7)])
+holed = f[:2] + f[4:]
+stl("holed.stl", holed)
+with open("holed.obj", "w") as o:
+    o.write("".join("v %g %g %g\n" % p for p in v) + "".join("f %d %d %d\n" % tuple(i + 1 for i in t) for t in holed))
+PYEOF
+mesh_case() {   # NAME BINARY PRINTER
+    local e=$1 bin=$2 printer=$3 kind
+    info $e-info-extra "$bin" extra.stl
+    check $e-info-extra 'models[0]["number_of_facets"] == 12 and models[0]["repaired"].get("facets_removed") == 2' \
+        "$e: --engine-info does not say the load removed two of a file's triangles"
+    run $e-extra "$bin" extra.stl --printer-preset "$printer"
+    check $e-extra 'rc == 0 and "facets_removed 2" in msg.get("MeshRepaired", "") and "12 triangles" in msg["MeshRepaired"]' \
+        "$e: triangles the load removed were not reported"
+    for kind in obj stl; do
+        info $e-info-holed-$kind "$bin" holed.$kind
+        check $e-info-holed-$kind 'models[0]["open_edges"] == 4 and models[0]["manifold"] is False' \
+            "$e: --engine-info calls a mesh with open edges closed ($kind)"
+    done
+    check $e-info-cube 'models[0]["repaired"] == {}' "$e: --engine-info says a clean cube was repaired"
+    pass "$e states what the load took out of a mesh, and that a mesh with holes is not closed"
+}
+mesh_case bambu "$B" "$X1C"
+[ -z "$O" ] || mesh_case orca "$O" "$X1C"
+[ -z "$S" ] || mesh_case snapmaker "$S" "$U1"
+
 # --- 10. a PrusaSlicer project keeps each part's filament -------------------
 # Two cubes in one object, the second in filament 2, written the way
 # PrusaSlicer writes a project: no relationships file for the model part, its
@@ -617,9 +659,26 @@ arm_case() {   # NAME BINARY PRINTER
     check $e-arm '"UnsupportedRegions" in tags' "$e: no event names the unsupported layers"
     pass "$e says where a model needs support"
 }
+# With tree supports Bambu Studio checks that they reached the overhangs and
+# warns when not. The Orca engines have no such check: the run says so, once,
+# and only on a plate with overhangs to support.
+coverage_case() {   # NAME BINARY PRINTER
+    local e=$1 bin=$2 printer=$3
+    run $e-arm-tree "$bin" arm.stl --printer-preset "$printer" --enable-support=1 --support-type "tree(auto)"
+    check $e-arm-tree 'rc == 0 and sum(e.get("tag") == "SupportCoverageNotChecked" for e in events) == 1 and sum(w["tag"] == "SupportCoverageNotChecked" and "does not check" in w["message"] and "arm.stl" in w["message"] for w in warnings) == 1' \
+        "$e: a plate with tree supports does not say the engine did not check them"
+    run $e-cube-tree "$bin" cube.stl --printer-preset "$printer" --enable-support=1 --support-type "tree(auto)"
+    check $e-cube-tree 'rc == 0 and "SupportCoverageNotChecked" not in tags' "$e: a plate with nothing to support drew the note"
+    check $e-arm '"SupportCoverageNotChecked" not in tags' "$e: a plate without supports drew the note"
+    pass "$e says that it does not check its tree supports"
+}
 arm_case bambu "$B" "$X1C"
 [ -z "$O" ] || arm_case orca "$O" "$X1C"
 [ -z "$S" ] || arm_case snapmaker "$S" "$U1"
+[ -z "$O" ] || coverage_case orca "$O" "$X1C"
+[ -z "$S" ] || coverage_case snapmaker "$S" "$U1"
+run bambu-arm-tree "$B" arm.stl --printer-preset "$X1C" --enable-support=1 --support-type "tree(auto)"
+check bambu-arm-tree 'rc == 0 and "SupportCoverageNotChecked" not in tags' "bambu: the engine that checks its supports said it does not"
 
 # --- 12. the start routine has its own time ---------------------------------
 start_case() {   # NAME BINARY PRINTER

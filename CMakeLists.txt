@@ -277,7 +277,7 @@ if(ENGINE STREQUAL "bambu" OR ENGINE STREQUAL "snapmaker")
       NO_DEFAULT_PATH)
     if(NOT CGAL_FOUND AND ENGINE STREQUAL "snapmaker")
       message(FATAL_ERROR
-        "Snapmaker Orca v2.4.2 requires the Bambu-patched CGAL 5.4 it pins. "
+        "Snapmaker Orca v2.4.3 requires the Bambu-patched CGAL 5.4 it pins. "
         "Run ENGINE=snapmaker ./install_deps.sh, or set CGAL_DIR to its project-managed package.")
     elseif(NOT CGAL_FOUND)
       message(FATAL_ERROR
@@ -355,7 +355,8 @@ else()
     set(OpenCASCADE_DIR "/opt/slicer-cli/occt-8.0/lib/cmake/opencascade"
         CACHE PATH "Pinned OpenCASCADE 8.0.1 package directory")
   endif()
-  # OpenCASCADE — Homebrew installs as "opencascade"
+  # OpenCASCADE — Homebrew's keg is "opencascade" (macOS: the 7.9.3 that
+  # install_deps.sh pins for Bambu Studio and Snapmaker Orca)
   find_package(OpenCASCADE QUIET)
   if(NOT OpenCASCADE_FOUND)
     find_package(OpenCASCADE QUIET PATHS
@@ -364,7 +365,7 @@ else()
   endif()
 endif()
 if(NOT OpenCASCADE_FOUND)
-  message(FATAL_ERROR "OpenCASCADE (OCCT) not found. Install: brew install opencascade")
+  message(FATAL_ERROR "OpenCASCADE (OCCT) not found. macOS: ENGINE=${ENGINE} ./install_deps.sh. Windows: docs/building.md.")
 endif()
 
 # Qhull — cmake package ships as "Qhull" with targets like Qhull::qhullcpp
@@ -872,6 +873,12 @@ if(ENGINE STREQUAL "orca" AND NOT OpenCASCADE_VERSION VERSION_EQUAL "8.0.1")
   message(FATAL_ERROR
     "OrcaSlicer needs OpenCASCADE 8.0.1 with its patch; found ${OpenCASCADE_VERSION} at ${OpenCASCADE_DIR}. "
     "Linux and macOS: ENGINE=orca ./install_deps.sh. Windows: docs/building.md.")
+endif()
+# Format/STEP.cpp of the other two does not compile against OpenCASCADE 8 (TDF_LabelSequence).
+if(NOT ENGINE STREQUAL "orca" AND NOT OpenCASCADE_VERSION VERSION_LESS "8")
+  message(FATAL_ERROR
+    "ENGINE=${ENGINE} needs OpenCASCADE 7; found ${OpenCASCADE_VERSION} at ${OpenCASCADE_DIR}. "
+    "Linux and macOS: ENGINE=${ENGINE} ./install_deps.sh. Windows: docs/building.md.")
 endif()
 if(OpenCASCADE_VERSION VERSION_LESS "7.8")
   # Old OCCT layout (< 7.8)

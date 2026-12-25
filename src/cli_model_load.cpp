@@ -776,7 +776,7 @@ std::vector<std::string> loader_side_files(const std::string& path, bool model_f
     return out;
 }
 
-nlohmann::json object_mesh_facts(const Slic3r::ModelObject& object) {
+nlohmann::json object_mesh_facts(const Slic3r::ModelObject& object, const std::string& file) {
     using json = nlohmann::json;
     Slic3r::TriangleMesh mesh = object.raw_mesh();   // volume() is not const in these engines
     const Slic3r::BoundingBoxf3 box = mesh.bounding_box();
@@ -788,7 +788,10 @@ nlohmann::json object_mesh_facts(const Slic3r::ModelObject& object) {
                 {"min_x", box.min.x()}, {"min_y", box.min.y()}, {"min_z", box.min.z()},
                 {"max_x", box.max.x()}, {"max_y", box.max.y()}, {"max_z", box.max.z()},
                 {"number_of_facets", mesh.facets_count()},
-                {"manifold", stats.manifold()},
+                // Bambu Studio's manifold() leaves the open edges out, which it
+                // counts apart (TriangleMesh.hpp 89-91 at 7aff212); the Orca
+                // engines' is "no open edges".
+                {"manifold", stats.manifold() && stats.open_edges == 0},
                 {"open_edges", stats.open_edges},
                 {"number_of_parts", stats.number_of_parts},
                 {"volume", volume}};
@@ -800,7 +803,14 @@ nlohmann::json object_mesh_facts(const Slic3r::ModelObject& object) {
     const Slic3r::RepairedMeshErrors& fixed = stats.repaired_errors;
     if (fixed.degenerate_facets > 0) repaired["degenerate_facets"] = fixed.degenerate_facets;
     if (fixed.edges_fixed > 0)       repaired["edges_fixed"]       = fixed.edges_fixed;
-    if (fixed.facets_removed > 0)    repaired["facets_removed"]    = fixed.facets_removed;
+    int removed = fixed.facets_removed;
+    // The engines no longer keep what the STL import repairs (from_stl's counts
+    // are compiled out, TriangleMesh.cpp 209-228 at 7aff212, 202-221 at 74449c7,
+    // 186-205 at e8f1aa0). The import drops degenerate and unconnected
+    // triangles, so what is gone is the file's own count less the mesh's.
+    if (stl_file stl; removed == 0 && boost::algorithm::iends_with(file, ".stl") && stl_open(&stl, file.c_str()))
+        removed = std::max(0, stl.stats.original_num_facets - int(mesh.facets_count()));
+    if (removed > 0)                 repaired["facets_removed"]    = removed;
     if (fixed.facets_reversed > 0)   repaired["facets_reversed"]   = fixed.facets_reversed;
     if (fixed.backwards_edges > 0)   repaired["backwards_edges"]   = fixed.backwards_edges;
     out["repaired"] = repaired;
@@ -813,7 +823,7 @@ nlohmann::json object_mesh_facts(const Slic3r::ModelObject& object) {
 /// GUI_ObjectList.cpp 549 at 56a57d0, 633 at f92a7c0, 618 at bac6fd5) and
 /// the open edges beside it; a command line has only its events.
 static void note_mesh_state(const Slic3r::ModelObject& object, const std::string& file) {
-    const nlohmann::json facts = object_mesh_facts(object);
+    const nlohmann::json facts = object_mesh_facts(object, file);
     const std::string name = file_name(file);
     if (!facts["repaired"].empty()) {
         std::string list;
@@ -921,7 +931,7 @@ nlohmann::json model_file_facts(const std::string& path) {
                 delete p;
         }
         for (const Slic3r::ModelObject* object : m.objects)
-            out.push_back(object_mesh_facts(*object));
+            out.push_back(object_mesh_facts(*object, path));
     } catch (...) {
         return nlohmann::json::array();
     }

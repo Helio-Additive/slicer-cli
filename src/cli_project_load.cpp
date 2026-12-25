@@ -132,13 +132,35 @@ static bool narrowed_file_value_printed(const std::string& key, const Slic3r::Co
 }
 #endif
 
+bool same_setting_value(const std::string& key, const Slic3r::ConfigOption& stated, const Slic3r::ConfigOption& used,
+                        const std::map<std::string, std::vector<std::string>>& stated_variant_index,
+                        const Slic3r::DynamicPrintConfig& printed) {
+    if (stated == used || same_value_repeated(&stated, &used))
+        return true;
+#if !defined(ENGINE_SNAPMAKER)
+    return narrowed_file_value_printed(key, stated, used, stated_variant_index, printed);
+#else
+    // Snapmaker Orca has no per-variant settings.
+    (void)key; (void)stated_variant_index; (void)printed;
+    return false;
+#endif
+}
+
+std::map<std::string, std::vector<std::string>> variant_index_lists(const Slic3r::DynamicPrintConfig& config) {
+    std::map<std::string, std::vector<std::string>> lists;
+    for (const char* key : {"print_extruder_id", "print_extruder_variant", "printer_extruder_id",
+                            "printer_extruder_variant", "filament_self_index", "filament_extruder_variant"})
+        if (const auto* list = dynamic_cast<const Slic3r::ConfigOptionVectorBase*>(config.option(key)))
+            lists[key] = list->vserialize();
+    return lists;
+}
+
 void keep_replaced_printed_differently(std::vector<std::string>& replaced,
                                        const std::map<std::string, std::vector<std::string>>& file_values,
                                        const std::map<std::string, std::vector<std::string>>& file_variant_index,
                                        const Slic3r::DynamicPrintConfig& printed,
                                        const std::set<std::string>& command_line) {
     using namespace Slic3r;
-    (void)file_variant_index;   // Snapmaker Orca has no per-variant settings
     // The keys that index each preset type's per-variant lists, not settings
     // of the print: Preset::get_extruder_names_and_keysets (BambuStudio
     // Preset.cpp 957-980 at v02.09.01.70), and filament_self_index, which the
@@ -191,12 +213,8 @@ void keep_replaced_printed_differently(std::vector<std::string>& replaced,
                                           } catch (const std::exception&) {
                                               continue;
                                           }
-                                          if (*stated == *used || same_value_repeated(stated.get(), used))
+                                          if (same_setting_value(key, *stated, *used, file_variant_index, printed))
                                               return true;
-#if !defined(ENGINE_SNAPMAKER)
-                                          if (narrowed_file_value_printed(key, *stated, *used, file_variant_index, printed))
-                                              return true;
-#endif
                                       }
                                       return false;
                                   }),

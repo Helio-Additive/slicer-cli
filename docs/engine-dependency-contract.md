@@ -10,7 +10,7 @@ contract must retain that engine's upstream version and provenance.
 - OrcaSlicer uses CGAL 6.2.1 on Linux and in macOS CI builds (the archive and
   hash of deps/CGAL/CGAL.cmake at `74449c7`).
 - Snapmaker Orca uses the CGAL 5.4 archive and the `0001-clang19.patch` that
-  BambuStudio pins (deps/CGAL at `e8f1aa0`), and its own bundled Eigen 3.3.7.
+  BambuStudio pins (deps/CGAL at `4e2cec3`), and its own bundled Eigen 3.3.7.
 - Linux uses a static OpenCASCADE per engine, each matching its pinned recipe:
   7.6.0 for BambuStudio and Snapmaker Orca, and 8.0.1 with the
   `0001-BRepMesh-seam-pcurve-selection.patch` OrcaSlicer applies (deps/OCCT at
@@ -32,7 +32,7 @@ The CLI does not yet reproduce each upstream project's complete private
 dependency prefix. Ubuntu, Homebrew, and the pinned Windows vcpkg baseline
 provide non-core dependencies. For BambuStudio and Snapmaker Orca, Windows
 uses vcpkg OpenCASCADE 7.9.3 rather than upstream OpenCASCADE 7.6.0, and macOS
-takes Homebrew's OpenCASCADE. The Windows OrcaSlicer CGAL is the pinned 6.2.1,
+takes Homebrew's bottle of OpenCASCADE 7.9.3, pinned by `install_deps.sh`. The Windows OrcaSlicer CGAL is the pinned 6.2.1,
 through the overlay port `ci/vcpkg-overlays-orca/cgal`.
 Those combinations are compatibility-tested by CI but are not upstream parity.
 

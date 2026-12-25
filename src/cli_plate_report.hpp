@@ -35,6 +35,14 @@ void warn_purge_waste(PlateOutcome& outcome);
 /// that delivers the warning, while the object's step is waiting in it. The
 /// warning gets the first and last of those layers and their heights.
 void add_unsupported_heights(Slic3r::PrintObject& object, nlohmann::json& warning);
+#ifdef ENGINE_ORCA
+/// After the slice: says once for the plate that this engine does not check
+/// whether its tree supports reached the overhangs it found. Bambu Studio does
+/// (SlicingSupportIncomplete, PrintObject::warn_uncovered_overhangs,
+/// PrintObject.cpp 6230 at 7aff212); neither Orca engine has that check, and
+/// its silence read as "every overhang is supported".
+void note_support_coverage_not_checked(const Slic3r::Print& print, PlateOutcome& outcome);
+#endif
 void record_plate_for_export(CliRunContext& context, const Slic3r::Print& print, const Slic3r::Model& model,
                                     const Slic3r::DynamicPrintConfig& config,
                                     Slic3r::GCodeProcessorResult& result, const std::string& gcode_file,
