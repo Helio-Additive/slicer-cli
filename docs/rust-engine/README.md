@@ -166,6 +166,14 @@ object's first layer, Fill.cpp 701, 914), `WIPE_PATH_APPEND_RANGE` (GCode.cpp
 segmentation truncated as `coord_t(scale_())` gives them,
 MultiMaterialSegmentation.cpp 2205, 2288). `NARROW_BBOX_EARLYOUT` is opt-in
 now: Fill.cpp 156-164 finds a narrow area by the offset alone.
+The plates that warn, fail or print nothing brought `SEAM_ISLAND_WITHOUT_OUTER_WALL`
+(SeamPlacer.cpp 394-399), `PROCESSOR_UNCOUNTED_LINES` (GCodeProcessor.cpp
+701-721), `SLICING_STEP_WARNINGS`, `CLI_NOTED_WARNINGS_OF_PLATES`,
+`PROJECT_WITHOUT_PRINTABLE_ITEMS`, `REPLACED_SETTINGS_OF_FAILED_PLATE`,
+`PRINT_APPLY_PLATE_INDEX` (PrintApply.cpp 248-291),
+`PROJECT_FILE_LOAD_JSON_CONFIG`, `PROJECT_FLAT_CONFIG_EVENT`, and for the
+progress events `PROGRESS_OF_PRINT_OBJECTS`, `EXPORT_LAYER_STATUS` and
+`TREE_SUPPORT_STATUS`; `tests/rust-engine/project_edge_cases.py` checks them.
 `PROJECT_SETTINGS_PROBE=1` is a diagnostic and prints the settings of a
 project that the typed configs do not hold.
 

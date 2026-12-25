@@ -27,6 +27,12 @@ Projects are sliced from their model, part by part, as `Print::apply` and PrintO
 several parts, modifiers, negative parts, height ranges, instances, painted parts and brims, whose settings come from
 `--config`, are byte-identical too.
 
+A Snapmaker Orca project (3MF) with its own settings is loaded over the engine's presets as `slicer_cli-snapmaker` loads
+it, or as saved with `--project-settings-as-saved`. In 406 calls on projects made for the comparison (plain, `--slice` on
+one and on every plate, `--config`, printers and settings the engine does not have, files of other programs, warnings and
+refusals), 403 give the same G-code, exit status, error lines, events and `result.json`; the other three use flags
+`slicer_cli-rust` does not take. `tests/rust-engine/snapmaker_projects.py` checks a selection.
+
 Twelve further preset jobs (four processes made for another printer, on three models) are refused by both programs with
 the same sentence.
 
@@ -41,8 +47,8 @@ random numbers of fuzzy skin.
 
 What is left:
 
-- Snapmaker Orca projects (3MF) with their own settings;
-- the command line's reports, compared again with a `slicer_cli-snapmaker` built from today's source.
+- the flags `slicer_cli-snapmaker` takes and `slicer_cli-rust` does not, and the picture in the G-code;
+- a `--config` file that does not exist: refused, where the C++ warns and goes on.
 
 The presets and tables of 2.4.2 are in a submodule of its source, so the program reads them from `resources/snapmaker` beside
 it, as `slicer_cli-snapmaker` does. For a program built by cargo, make that folder once:
