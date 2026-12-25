@@ -7,6 +7,11 @@
 #   - the process settings the project's maker changed stay, over the process
 #     the new printer takes and over a process the run names; a setting the
 #     run gives as a flag still wins; the result says what stayed;
+#   - a setting the maker changed to the value the project's own preset has
+#     today, which the new printer's process changes, is reported as not kept;
+#   - the result states the file's and the printed value of each replaced setting;
+#   - a prime tower too big for the bed is named in the refusal, with its size
+#     and the settings that change it, not an object that fits;
 #   - a project saved for a printer the engine does not have is sliced for the
 #     printer the run names, and is still refused when the run names none;
 #   - the objects and the prime tower move onto the new bed when the run names
@@ -214,6 +219,42 @@ maker_case bambu "$B" "$A1M" "0.20mm Standard @BBL A1M" "Bambu PLA Basic @BBL A1
 [ -z "$O" ] || maker_case orca "$O" "$A1M" "0.20mm Standard @BBL A1M" "Bambu PLA Basic @BBL A1M"
 [ -z "$S" ] || maker_case snapmaker "$S" "$U1" "0.20mm Standard @Snapmaker U1 (0.4 nozzle)" "Snapmaker PLA Basic @U1"
 
+# A setting the maker changed to a value the project's own preset has too today:
+# the load takes it off the changed list, as the app does, so it is not carried
+# to the new printer's process. The run says so when that process changes it.
+dropped_case() {   # NAME BINARY PRINTER KEY SAVED NOW
+    local e=$1 bin=$2 printer=$3 key=$4 saved=$5 now=$6
+    python3 - "$e-preset-value.3mf" "$key" "$saved" <<'PYEOF'
+import json, sys, zipfile
+dst, key, saved = sys.argv[1:]
+with zipfile.ZipFile("maker.3mf") as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/project_settings.config":
+            d = json.loads(data)
+            d[key] = saved
+            d["different_settings_to_system"][0] += ";" + key
+            data = json.dumps(d, indent=4).encode("utf-8")
+        zout.writestr(item, data)
+PYEOF
+    run $e-dropped "$bin" $e-preset-value.3mf --printer-preset "$printer"
+    check $e-dropped "$with_presets and g.get(\"$key\") == \"$now\" and $kept" "$e: the new printer's process does not set $key to $now"
+    check $e-dropped "ev[\"MakerSettingsKept\"][0][\"not_kept_values\"].get(\"$key\") == {\"maker\": \"$saved\", \"now\": \"$now\"} and \"$key\" in r[\"settings_replaced_by_presets\"]" \
+        "$e: a maker's setting the printer change replaced ($key) was not reported"
+    # result.json states both values, for the run and for the plate, of every
+    # setting it names as replaced; the used one is the G-code's.
+    check $e-dropped "all({\"key\": \"$key\", \"file_value\": \"$saved\", \"used_value\": \"$now\"} in x[\"settings_replaced_values\"] and [v[\"key\"] for v in x[\"settings_replaced_values\"]] == x[\"settings_replaced_by_presets\"] and all(v[\"file_value\"] is not None and v[\"used_value\"] not in (None, v[\"file_value\"]) for v in x[\"settings_replaced_values\"]) for x in (r, r[\"sliced_plates\"][0]))" \
+        "$e: the result does not state the old and the new value of a replaced setting"
+    # On the project's own printer nothing replaced it.
+    run $e-same "$bin" $e-preset-value.3mf
+    check $e-same "rc == 0 and g.get(\"$key\") == \"$saved\" and \"$key\" not in r[\"settings_replaced_by_presets\"]" \
+        "$e: a maker's setting that printed was reported as replaced ($key)"
+    pass "$e reports a maker's setting the load took off the changed list"
+}
+dropped_case bambu "$B" "$A1M" elefant_foot_compensation 0.15 0
+[ -z "$O" ] || dropped_case orca "$O" "$A1M" elefant_foot_compensation 0.15 0
+[ -z "$S" ] || dropped_case snapmaker "$S" "$U1" enable_arc_fitting 1 0
+
 # --- 2. a two-colour project on a big bed, with the tower far right --------
 # Made by the BambuStudio engine for an H2D (350 mm wide, two nozzles): the
 # cube's sparse infill prints in filament 2, so both filaments are used.
@@ -223,7 +264,7 @@ run h2d-make "$B" cube.stl --printer-preset "$H2D" --filament-preset "Bambu PLA 
 [ "$(cat h2d-make/rc)" = 0 ] || { show h2d-make; fail "the two-filament H2D project was not made"; }
 python3 - <<'PYEOF'
 import json, zipfile
-def variant(dst, colours, tower, listed):
+def variant(dst, colours, tower, listed, tower_at=("300", "250")):
     with zipfile.ZipFile("h2d-make/out/h2d.3mf") as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
         for item in zin.infolist():
             data = zin.read(item.filename)
@@ -232,13 +273,14 @@ def variant(dst, colours, tower, listed):
             if item.filename == "Metadata/project_settings.config":
                 d = json.loads(data)
                 d.update({"sparse_infill_filament": "2", "enable_prime_tower": tower,
-                          "wipe_tower_x": ["300"], "wipe_tower_y": ["250"], "filament_colour": colours})
+                          "wipe_tower_x": [tower_at[0]], "wipe_tower_y": [tower_at[1]], "filament_colour": colours})
                 diff = list(d.get("different_settings_to_system") or [""])
                 diff[0] = ";".join(listed)
                 d["different_settings_to_system"] = diff
                 data = json.dumps(d, indent=4).encode("utf-8")
             zout.writestr(item, data)
 variant("two-colours.3mf", ["#FF0000", "#0000FF"], "1", ["sparse_infill_filament"])
+variant("tower-left.3mf", ["#FF0000", "#0000FF"], "1", ["sparse_infill_filament"], ("15", "250"))
 variant("one-colour.3mf", ["#FF0000", "#FF0000"], "1", ["sparse_infill_filament"])
 variant("tower-off.3mf", ["#FF0000", "#0000FF"], "0", ["sparse_infill_filament", "enable_prime_tower"])
 PYEOF
@@ -254,6 +296,61 @@ check colours 'g.get("enable_prime_tower") == "1" and "PrimeTowerOffOneFilament"
 check colours 'used() == [1, 2]' "two colours of one preset: both filaments were not used"
 check colours "$tower_inside" "the prime tower was left outside the P1S bed"
 pass "two colours of one preset keep the prime tower, inside the new bed"
+
+# A square frame, 240 mm outside and 220 mm inside, 4 mm high.
+python3 - <<'PYEOF'
+ring = [(0, 0), (240, 0), (240, 240), (0, 240)], [(10, 10), (230, 10), (230, 230), (10, 230)]
+faces = []
+def quad(a, b, c, d): faces.extend([(a, b, c), (a, c, d)])
+for i in range(4):
+    j = (i + 1) % 4
+    (o1, o2), (i1, i2) = [(r[i], r[j]) for r in ring]
+    quad(o1 + (0,), o2 + (0,), o2 + (4,), o1 + (4,))
+    quad(i2 + (0,), i1 + (0,), i1 + (4,), i2 + (4,))
+    quad(o1 + (4,), o2 + (4,), i2 + (4,), i1 + (4,))
+    quad(o2 + (0,), o1 + (0,), i1 + (0,), i2 + (0,))
+with open("frame.stl", "w") as f:
+    f.write("solid f\n")
+    for t in faces:
+        f.write("facet normal 0 0 0\nouter loop\n" + "".join("vertex %g %g %g\n" % p for p in t) + "endloop\nendfacet\n")
+    f.write("endsolid f\n")
+PYEOF
+# A prime tower wider than the bed: the move onto the bed centres the cube and
+# the tower together, which pushes the cube off it. The cube is not the cause.
+tower_case() {   # NAME BINARY ARGS...
+    local e=$1 bin=$2; shift 2
+    run $e-bigtower "$bin" two-colours.3mf "$@" --prime-tower-width 400
+    check $e-bigtower 'rc not in (0, None) and "PrimeTowerDoesNotFit" in tags and "The prime tower takes 4" in r["error_string"]' \
+        "$e: a prime tower wider than the bed is not what the refusal names"
+    check $e-bigtower 'all(w in r["error_string"] for w in ("prime_tower_width", "enable_prime_tower", "the bed is ")) and "cube" not in r["error_string"] and "nothing to slice" not in r["error_string"]' \
+        "$e: the refusal of a prime tower wider than the bed does not name its settings, or blames an object"
+    # The same tower beside a cube that stays on the bed. Snapmaker Orca checks
+    # no toolpath against the bed: the run says it. The others fail on the
+    # tower's own moves, and no other place would help.
+    if [ $e = snapmaker ]; then
+        run $e-bigtower-on "$bin" cube.stl cube.stl --load-filament-ids 1,2 "$@" --prime-tower-width 400
+        check $e-bigtower-on 'rc == 0 and "The prime tower takes 4" in ev["PrimeTowerDoesNotFit"][0]["message"] and any(w["tag"] == "PrimeTowerDoesNotFit" for w in r["sliced_plates"][0]["warnings"])' \
+            "$e: a prime tower wider than the bed was sliced without a word"
+        # A tower wider than the bed that fits across it, turned.
+        run $e-turned "$bin" cube.stl cube.stl --load-filament-ids 1,2 "$@" --prime-tower-width 300 --wipe-tower-rotation-angle 45
+        check $e-turned 'r is not None and "PrimeTowerDoesNotFit" not in tags and "The prime tower takes" not in r["error_string"]' \
+            "$e: a prime tower that fits across the bed was called too big"
+        # A tower with its place inside a hollow object fits.
+        run $e-frame "$bin" frame.stl "$@" --sparse-infill-filament 2 --wipe-tower-x 110 --wipe-tower-y 110
+        check $e-frame 'rc == 0 and used() == [1, 2] and g.get("enable_prime_tower") == "1" and "PrimeTowerDoesNotFit" not in tags' \
+            "$e: a prime tower that fits inside an object was called too big"
+        pass "$e names a prime tower too big for the bed"
+        return
+    fi
+    run $e-bigtower-on "$bin" tower-left.3mf "$@" --prime-tower-width 400
+    check $e-bigtower-on 'rc not in (0, None) and "The prime tower takes 4" in r["error_string"] and "prime_tower_width" in r["error_string"] and "--wipe-tower-x" not in r["error_string"]' \
+        "$e: a prime tower wider than the bed was to be moved, not made smaller"
+    pass "$e names a prime tower too big for the bed"
+}
+tower_case bambu "$B" "${to_p1s[@]}" --prime-tower-rib-wall=0
+[ -z "$O" ] || tower_case orca "$O" "${to_p1s[@]}" --wipe-tower-wall-type rectangle
+[ -z "$S" ] || tower_case snapmaker "$S" --printer-preset "$U1" --process-preset "0.20mm Standard @Snapmaker U1 (0.4 nozzle)" \
+    --filament-preset "Snapmaker PLA Basic @U1" --filament-preset "Snapmaker PLA Basic @U1" --wipe-tower-wall-type rectangle
 
 run onecolour "$B" one-colour.3mf "${to_p1s[@]}"
 check onecolour "$with_presets and g.get(\"enable_prime_tower\") == \"0\" and \"PrimeTowerOffOneFilament\" in tags" \

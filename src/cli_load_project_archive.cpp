@@ -390,11 +390,9 @@ static void load_desktop_project_presets(const CliOptions& o, LoadedProject& loa
                 }
             // The lists that index the file's per-variant values, for the
             // comparison with what printed (keep_replaced_printed_differently).
-            for (const char* key : {"print_extruder_id", "print_extruder_variant", "printer_extruder_id",
-                                    "printer_extruder_variant", "filament_self_index", "filament_extruder_variant"})
-                if (const auto* list = dynamic_cast<const Slic3r::ConfigOptionVectorBase*>(config.option(key));
-                    list != nullptr && file_settings.contains(key))
-                    outcome.file_variant_index[key] = list->vserialize();
+            for (auto& [key, list] : slicer_cli::variant_index_lists(config))
+                if (file_settings.contains(key))
+                    outcome.file_variant_index[key] = list;
             config = std::move(rebased);
             loaded_project.project_loaded_like_desktop = true;
             emit_event({{"event","config_normalized"},

@@ -32,8 +32,9 @@ std::string engine_reason_remedy(const std::string& text) {
     if (icontains(text, "No object can be printed") || icontains(text, "No layers were detected"))
         return "Check the model's size: scale it (--scale), or read it as inches (--convert-unit).";
     // The prime tower checks the engine makes while it slices (Print.cpp
-    // 5702-5706 at f92a7c0).
-    if (icontains(text, "Prime tower is"))
+    // 5702-5706 at f92a7c0). A tower too big for its bed has its own advice
+    // (prime_tower_misfit): no other place helps it.
+    if (icontains(text, "Prime tower is") && !icontains(text, "Make the tower smaller"))
         return "Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with "
                "--enable-prime-tower=0.";
     return {};

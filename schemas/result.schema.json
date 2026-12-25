@@ -108,6 +108,13 @@
       },
       "description": "Settings the project file states and that printed with the preset's value instead, because the file does not list them as changed by its maker (different_settings_to_system); the desktop app loads the project the same way. Only settings the app shows, not set by a flag, whose printed value differs from the file's. Empty with --project-settings-as-saved and for model files."
     },
+    "settings_replaced_values": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/replaced_value"
+      },
+      "description": "The settings of settings_replaced_by_presets with both values. A setting the plates printed with different values has one entry for each value."
+    },
     "plates_without_pictures": {
       "type": "array",
       "items": {
@@ -280,6 +287,40 @@
           "items": {
             "type": "string"
           }
+        },
+        "settings_replaced_values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/replaced_value"
+          }
+        }
+      }
+    },
+    "replaced_value": {
+      "type": "object",
+      "required": [
+        "key",
+        "file_value",
+        "used_value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "file_value": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The project file's value, as the engine reads it: a list is one text, its values separated as in the G-code's settings. Null when the file states none."
+        },
+        "used_value": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The value the plate printed with, as in the G-code's settings. Null when the plate failed before its settings were final."
         }
       }
     },

@@ -249,6 +249,39 @@ void add_unsupported_heights(Slic3r::PrintObject& object, nlohmann::json& warnin
                 {"message", name + " has regions without support in " + where.str() + "."}});
 }
 
+#ifdef ENGINE_ORCA
+void note_support_coverage_not_checked(const Slic3r::Print& print, PlateOutcome& outcome) {
+    // --no-check turns Bambu Studio's check off too.
+    if (print.get_no_check_flag())
+        return;
+    std::string names;
+    for (const Slic3r::PrintObject* object : print.objects()) {
+        // The objects Bambu Studio checks: supports on, of a tree type
+        // (PrintObject.cpp 1367 at 7aff212). loverhangs holds what the tree
+        // supports were to cover (TreeSupport::detect_overhangs).
+        if (!object->config().enable_support.value || !Slic3r::is_tree(object->config().support_type.value) ||
+            std::none_of(object->layers().begin(), object->layers().end(),
+                         [](const Slic3r::Layer* layer) { return !layer->loverhangs.empty(); }))
+            continue;
+        const std::string name = "'" + object->model_object()->name + "'";
+        if (names.find(name) == std::string::npos)
+            names += (names.empty() ? "" : ", ") + name;
+    }
+    if (names.empty())
+        return;
+#ifdef ENGINE_SNAPMAKER
+    const std::string engine = "Snapmaker Orca";
+#else
+    const std::string engine = "OrcaSlicer";
+#endif
+    const std::string message = "The " + engine + " engine does not check whether tree supports reach every overhang, and "
+                                "this plate has overhangs to support (" + names + "): no warning here does not mean that "
+                                "all of them are supported.";
+    emit_event({{"event","warning"}, {"tag","SupportCoverageNotChecked"}, {"plate_id", outcome.plate_id}, {"message", message}});
+    outcome.warnings.push_back(json{{"message", message}, {"level", "warning"}, {"tag", "SupportCoverageNotChecked"}});
+}
+#endif
+
 #ifdef ENGINE_BAMBU
 void correct_filament_volume_line(const std::string& gcode_path) {
     boost::nowide::fstream file(gcode_path, std::ios::in | std::ios::out | std::ios::binary);
@@ -560,6 +593,18 @@ bool post_slice_checks(const Slic3r::Print& print, const Slic3r::Model& model,
             return false;
         }
     }
+#ifdef ENGINE_SNAPMAKER
+    // This engine checks no toolpath against the bed (below), so a tower that
+    // cannot fit prints past the edge without a word. It is told, not refused:
+    // the engine's own command line slices it. Only a tower larger than the bed:
+    // the room beside the objects is judged by their boxes, and a tower can
+    // stand inside a hollow one.
+    if (print.has_wipe_tower() && outcome.tower_exceeds_bed) {
+        emit_event({{"event","warning"}, {"tag","PrimeTowerDoesNotFit"}, {"plate_id", outcome.plate_id},
+                    {"message", outcome.tower_misfit}});
+        outcome.warnings.push_back(json{{"message", outcome.tower_misfit}, {"level", "warning"}, {"tag", "PrimeTowerDoesNotFit"}});
+    }
+#endif
 #ifndef ENGINE_SNAPMAKER
     // The post-slice G-code check (gcode_check_result) and the unprintable
     // filament result are OrcaSlicer 2.4 only; the Snapmaker fork's
@@ -580,7 +625,9 @@ bool post_slice_checks(const Slic3r::Print& print, const Slic3r::Model& model,
             // A negative label is the prime tower, skirt or brim (label_names):
             // say what moves it, after the existing text.
             if (!labels.empty() && *labels.begin() < 0)
-                detail += " Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with --enable-prime-tower=0.";
+                detail += outcome.tower_misfit.empty()
+                    ? " Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with --enable-prime-tower=0."
+                    : " " + outcome.tower_misfit;
             set_outcome_failure(outcome, CLI_GCODE_PATH_OUTSIDE, detail);
         } else if (code & 0b10000) {
             set_outcome_failure(outcome, CLI_GCODE_IN_WRAPPING_DETECT_AREA,

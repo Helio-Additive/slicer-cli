@@ -79,7 +79,10 @@ them when it asks to transfer the modified settings, and a setting flag
 (`--wall-loops 2`) still wins over both. The `presets_resolved` event
 `MakerSettingsKept` lists the kept settings (`kept`) and those not kept
 (`not_kept`, with the maker's value and the run's in `not_kept_values`): a setting the named process file itself changes, and the prime
-tower switch when the new printer has another number of nozzles. A setting
+tower switch when the new printer has another number of nozzles, and a
+setting whose value the project's own preset has too today, when the new
+process has another (loading the project takes it off the changed list, as in
+the desktop app, which then has nothing to transfer). A setting
 not kept is also in `settings_replaced_by_presets`. The prime tower moves
 inside the new bed when its saved place is off it (`PrimeTowerMoved`), and a
 project whose filaments have more than one colour keeps its tower when the
@@ -175,7 +178,8 @@ and in `result.json`'s `error_reason` when the plate then fails);
 for meters or inches; `--scale 25.4` or `--scale 1000` converts any model). The test looks at the size the run slices: a
 model `--scale` brings to a normal size is not reported. The load also says
 what it did to a mesh and what the slice makes of it (`model_warning` events):
-`MeshRepaired` with the repair counts, `MeshNotClosed` with the open edges,
+`MeshRepaired` with the repair counts (for an STL, `facets_removed`: the
+triangles of the file the load dropped), `MeshNotClosed` with the open edges,
 and `ModelHasSeveralBodies` when one file holds several separate bodies,
 which are sliced as one object. An object larger than the bed is scaled down to
 fit when it is far too large, as the desktop does, and reported.
@@ -1007,12 +1011,14 @@ A run of `slicer_cli cube.stl --slice 1 --printer-preset "Bambu Lab A1 mini 0.4 
             "total_predication": 1133.287353515625,
             "triangle_count": 12,
             "settings_replaced_by_presets": [],
+            "settings_replaced_values": [],
             "unknown_settings": [],
             "warning_message": "",
             "warnings": []
         }
     ],
     "settings_replaced_by_presets": [],
+    "settings_replaced_values": [],
     "sparse_infill_density": 15.0,
     "unknown_settings": [],
     "wall_loops": 2
@@ -1033,6 +1039,7 @@ A run of `slicer_cli cube.stl --slice 1 --printer-preset "Bambu Lab A1 mini 0.4 
 | `strict_mode` | `slicer_cli-orcaslicer`: whether `--strict` was given |
 | `warnings` | `slicer_cli-orcaslicer`: one entry per warning with a fixed `class`: `config_value_substituted` (`file`, `key`, `old_value`, `new_value`: a value the engine did not know and replaced) and `slicing_warning_non_critical` (`plate_id`, `text`). The list is there with and without `--strict` |
 | `settings_replaced_by_presets` | Settings the project file states and that printed with the preset's value instead: the file does not list them as changed by its maker (`different_settings_to_system`), and the desktop app drops such a value the same way. Only settings the app shows (a labelled setting outside its developer mode), not set by a flag, whose printed value differs from the file's; a per-nozzle-variant list is compared after the print narrows it to the plate's own variants, the file's value by the file's own variant lists, so a list the print only shortened is not named. Also on each sliced plate. The `ProjectRebasedOnSystemPresets` event's `replaced_settings` is the load's own list, before that narrowing, and can name more. A caller that edits a project file lists its edits there, gives them as setting flags, or slices with `--project-settings-as-saved` |
+| `settings_replaced_values` | The settings of `settings_replaced_by_presets` with both values: a list of `{"key": "enable_arc_fitting", "file_value": "0", "used_value": "1"}`, the project file's value and the one that printed, both written as in the G-code's settings. `used_value` is null when the plate failed before its settings were final. Also on each sliced plate; the run's list has one entry for each value when plates printed a setting with different ones |
 | `plates_without_pictures` | Only when a project 3MF was exported: its plates that have no picture, by number (see "Plate pictures" above for why and how to add one) |
 | `plates_with_drawn_pictures` | Only when a project 3MF was exported: the plates whose main picture this run drew, by number |
 | `sliced_plates[]` | One entry per sliced plate |
@@ -1042,7 +1049,7 @@ A run of `slicer_cli cube.stl --slice 1 --printer-preset "Bambu Lab A1 mini 0.4 
 | `sliced_plates[].total_predication`, `main_predication`, `prepare_predication` | Estimated time, seconds. `total_predication` is the whole job as the engine estimates it. `prepare_predication` is the start routine inside it (heating, homing, bed probing: the engine's estimate of the printer's start G-code, which is long on some printers; the G-code header calls it the first layer's printing time on the OrcaSlicer engines). `main_predication` is the total without the start routine and, on slicer_cli, without the prime tower and flush times, as the official result states it. Compare printers on `main_predication` |
 | `sliced_plates[].filament_change_times` | Filament changes |
 | `sliced_plates[].feature_type_times` | Seconds per feature (walls, infill, ...), on every engine. `Travel` is also inside the features it happens in, so the entries add up to more than the print time by that much. OrcaSlicer from 2.5 keeps no such table; the entries are its preview's sums of each move's time by feature |
-| `sliced_plates[].warnings[]` | Every slicing warning of the plate: `message`, `level`, `tag`. The engine's "needs support" warning (`SlicingNeedSupportOn`) also states where, its `message` unchanged: `first_layer`, `last_layer`, `z_from`, `z_to` of the regions without support, and `unsupported_regions`, the same in words (the `warning` event `UnsupportedRegions` carries the same). `ExcessivePurgeWaste` is this command line's own: purging takes 30% or more of the plate's filament or of its print time. It carries `waste_g`, `waste_share`, `flush_time_s`, `flush_time_share` and `filament_changes` |
+| `sliced_plates[].warnings[]` | Every slicing warning of the plate: `message`, `level`, `tag`. The engine's "needs support" warning (`SlicingNeedSupportOn`) also states where, its `message` unchanged: `first_layer`, `last_layer`, `z_from`, `z_to` of the regions without support, and `unsupported_regions`, the same in words (the `warning` event `UnsupportedRegions` carries the same). `ExcessivePurgeWaste` is this command line's own: purging takes 30% or more of the plate's filament or of its print time. It carries `waste_g`, `waste_share`, `flush_time_s`, `flush_time_share` and `filament_changes`. `SupportCoverageNotChecked` too (slicer_cli-orcaslicer and slicer_cli-snapmaker): a plate with overhangs under tree supports, which those engines do not check for overhangs the supports missed, where Bambu Studio does and warns with `SlicingSupportIncomplete` |
 | `sliced_plates[].objects[]` | `id`, `name`, `triangle_count`, `bbox` (`x`, `y`, `z`, `width`, `depth`, `height`). The box is on the plate's own bed, in mm from the bed's origin, on every plate. (The official result file states it in the project's scene, where plate 2 and later sit at their place in the plate grid.) |
 | `sliced_plates[].filaments[]` | `id`, `filament_id`, `total_used_g`, `main_used_g`; on a printer with more than one nozzle also `extruder`, the nozzle the filament printed with (1 = left, 2 = right) |
 | `sliced_plates[].filament_maps` | Printers with more than one nozzle (slicer_cli and slicer_cli-orcaslicer): the nozzle each of the project's filaments printed with, in filament order (1 = left, 2 = right), the plate's `slice_info.config` `filament_maps`. Set by `--filament-map`, else by the engine's own grouping |
@@ -1119,7 +1126,7 @@ for -2):
 | -21 | Arrange failed |
 | -24 | The 3MF is from a newer app version |
 | -25 | Bambu Studio: unsupported feature in the 3MF (the official code; no slicer-cli check gives it since Bambu Studio 2.9.1 slices a mixed filament). OrcaSlicer from 2.5: the statistics of `--export-statistics` could not be written |
-| -50 | A plate is empty, or an object is larger than the bed |
+| -50 | A plate is empty, an object is larger than the bed, or a prime tower with no room on the bed pushed the objects off it (`PrimeTowerDoesNotFit`: the tower's size and the settings that change it) |
 | -51 | Invalid slicing settings |
 | -52 | An object is partly outside the bed |
 | -53, -54, -55 | Export or import of slicing data failed |
