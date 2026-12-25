@@ -1,0 +1,24 @@
+{
+    "type": "machine",
+    "name": "Piocreat G5 Ultra 3.0 nozzle",
+    "inherits": "fdm_piocreat_g5_ultra_common",
+    "from": "system",
+    "setting_id": "PG5U3",
+    "instantiation": "true",
+    "printer_settings_id": "Piocreat G5 Ultra 3.0 nozzle",
+    "printer_model": "Piocreat G5 Ultra",
+    "printer_variant": "3.0",
+    "nozzle_diameter": [
+        "3.0"
+    ],
+    "max_layer_height": [
+        "2.2"
+    ],
+    "retraction_length": [
+        "5"
+    ],
+    "retraction_minimum_travel": [
+        "10"
+    ],
+    "default_print_profile": "1.00mm Vase @Piocreat G5 Ultra 3.0"
+}

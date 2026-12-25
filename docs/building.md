@@ -283,6 +283,42 @@ The files the build leaves out of each engine, and why:
 | `LogSink.cpp` | logs into a GUI widget |
 | `NSVGUtils.cpp` (Bambu) | replaced by the override without the wxWidgets image path |
 
+## Pellet printers (OrcaSlicer engine)
+
+The features of [GingerSlicer](https://github.com/gingeradditive/GingerSlicer) for pellet printers are
+in `libslic3r/orcaslicer-pellet`:
+
+- `files/`: whole files that the engine does not have.
+- `patches/`: the hooks in the engine's own files, one patch per feature.
+
+`cmake/pellet_engine.cmake` copies the engine's `src/libslic3r` into the build tree (`engine-src`), adds
+the files and applies the patches in order. `references/` is only read. If a patch does not apply after
+an engine update, the configure step stops and names it: redo that patch against the new source.
+
+Every hook acts only when the printer profile sets `pellet_modded_printer`. For any other printer the
+G-code must stay byte for byte what it is without the patches, apart from the time in its first lines:
+its settings block does not list the pellet settings (`0007-settings-block.patch`, `is_pellet_setting`
+in `files/GCode/PelletGCode.hpp`; a new pellet setting goes in there too).
+
+What differs from GingerSlicer:
+
+| Setting or feature | Here |
+|-|-|
+| `use_extruder_rotation_volume` | off by default: its command replaces the calibration of the printer |
+| `adaptive_layer_height` | named `pellet_adaptive_layer_height`: the engine drops the old name from every profile |
+| `exclusion_volumes` | not ported: `bed_exclude_volumes` does the same |
+| Multi-line infill | the engine's own, which is newer |
+| Single path | fills every island of a surface, and leaves doubled lines at the wall |
+| Flow ramps | go below 1 mm/s, so a thick bead reaches the lowest flow asked for; the speed is rounded down, never up; a tower and custom G-code stay as they are; no arcs |
+| Heating zones and screw | also set at a change of filament, before its start G-code; the commands for the screw and the feeder are written for Klipper only |
+| Wall ribs | a rib rests only on walls that print ribs with the same line widths, so ribs that are on in the upper part only start where something solid is below them. A rib never crosses the walls of another height range or modifier. No ribs for a wall that OrcaSlicer prints after the infill, for walls of two filaments and with Z contouring |
+| Adaptive layers | never thinner than the printer allows; a height range keeps its own layer height, however thin it is; the checks for the prime tower and for organic supports see the adaptive layers |
+| Cooling by bead size | also counts for a filament that goes on at the layer height of the one before it |
+
+`profiles/orca` holds the printer profiles that we add to OrcaSlicer's. The package copies them into
+`resources/profiles-orca`. A binary run from a checkout reads `references/` and does not see them;
+`tests/test_g5_ultra_profile.sh` shows how to lay out a folder that does.
+
 ## Moving an engine pin
 
 Moving a submodule to a newer engine commit can change the dependencies and

@@ -1,0 +1,108 @@
+diff --git a/src/libslic3r/GCode/CoolingBuffer.cpp b/src/libslic3r/GCode/CoolingBuffer.cpp
+index 03ef4b344..350a6169e 100644
+--- a/src/libslic3r/GCode/CoolingBuffer.cpp
++++ b/src/libslic3r/GCode/CoolingBuffer.cpp
+@@ -238,7 +238,8 @@ struct PerExtruderAdjustments
+     // Used by non-proportional slow down.
+     void slow_down_to_feedrate(float min_feedrate) {
+         assert(this->slow_down_min_speed < min_feedrate + EPSILON);
+-        float time_total = 0.f;
++        // Pellet printers (GingerSlicer): count the lines that cannot be slowed down too.
++        float time_total = pellet_printer ? time_non_adjustable : 0.f;
+         for (size_t i = 0; i < n_lines_adjustable; ++ i) {
+             CoolingLine &line = lines[i];
+             if (line.feedrate > min_feedrate) {
+@@ -262,6 +263,11 @@ struct PerExtruderAdjustments
+     
+     bool                        dont_slow_down_outer_wall = false;
+ 
++    // Pellet printers (GingerSlicer): the layer time from the thickest bead of the layer.
++    bool                        pellet_printer = false;
++    bool                        volume_based_cooling = false;
++    float                       cooling_time_per_cross_section = 0.f;
++    float                       max_layer_height = 0.f;
+ 
+     // Parsed lines.
+     std::vector<CoolingLine>    lines;
+@@ -372,11 +378,18 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
+         adj.slow_down_min_speed           = float(m_config.slow_down_min_speed.get_at(extruder_id));
+         // ORCA: To enable dont slow down external perimeters feature per filament (extruder)
+         adj.dont_slow_down_outer_wall   = m_config.dont_slow_down_outer_wall.get_at(extruder_id);
++        adj.pellet_printer = m_config.pellet_modded_printer.value;
++        if (adj.pellet_printer) {
++            adj.volume_based_cooling           = m_config.volume_based_cooling.get_at(extruder_id);
++            adj.cooling_time_per_cross_section = float(m_config.cooling_time_per_cross_section.get_at(extruder_id));
++        }
+         map_extruder_to_per_extruder_adjustment[extruder_id] = i;
+     }
+ 
+     unsigned int      current_extruder  = m_current_extruder;
+     PerExtruderAdjustments *adjustment  = &per_extruder_adjustments[map_extruder_to_per_extruder_adjustment[current_extruder]];
++    float                   bead_height = 0.f; // Pellet printers (GingerSlicer)
++    const std::string       height_tag  = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height);
+     const char       *line_start = gcode.c_str();
+     const char       *line_end   = line_start;
+     // Index of an existing CoolingLine of the current adjustment, which holds the feedrate setting command
+@@ -397,6 +410,14 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
+         if (*line_end == '\n')
+             ++ line_end;
+         CoolingLine line(0, line_start - gcode.c_str(), line_end - gcode.c_str());
++        // Every change of height is stated, and counts for the filament that extrudes next: one that goes on at the
++        // height of the one before it states none.
++        if (adjustment->pellet_printer) {
++            if (boost::starts_with(sline, height_tag))
++                bead_height = float(atof(sline.c_str() + height_tag.size()));
++            else if ((boost::starts_with(sline, "G1 ") || boost::starts_with(sline, "G2 ") || boost::starts_with(sline, "G3 ")) && boost::contains(sline, " X") && boost::contains(sline, " E") && ! boost::contains(sline, " E-"))
++                adjustment->max_layer_height = std::max(adjustment->max_layer_height, bead_height);
++        }
+         if (boost::starts_with(sline, "G0 "))
+             line.type = CoolingLine::TYPE_G0;
+         else if (boost::starts_with(sline, "G1 "))
+@@ -410,6 +431,10 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
+         if (line.type) {
+             // G0, G1 or G92
+             // Parse the G-code line.
++            // Pellet printers (GingerSlicer): with relative E a line without E must not take over
++            // the E of the line before it.
++            if (adjustment->pellet_printer && (line.type & CoolingLine::TYPE_G92) == 0 && m_config.use_relative_e_distances.value)
++                current_pos[3] = 0.f;
+             std::vector<float> new_pos(current_pos);
+             const char *c = sline.data() + 3;
+             for (;;) {
+@@ -674,6 +699,10 @@ float CoolingBuffer::calculate_layer_slowdown(std::vector<PerExtruderAdjustments
+     // Collect total print time of non-adjustable extruders.
+     float elapsed_time_total0 = 0.f;
+     for (PerExtruderAdjustments &adj : per_extruder_adjustments) {
++        // Pellet printers (GingerSlicer): a bead of height h needs h^2 * k seconds, k from the material.
++        // Without a height (custom G-code only) slow_down_layer_time stays.
++        if (adj.volume_based_cooling && adj.max_layer_height > 0.f)
++            adj.slow_down_layer_time = adj.max_layer_height * adj.max_layer_height * adj.cooling_time_per_cross_section;
+         // Curren total time for this extruder.
+         adj.time_total  = adj.elapsed_time_total();
+         // Maximum time for this extruder, when all extrusion moves are slowed down to min_extrusion_speed.
+diff --git a/src/libslic3r/Preset.cpp b/src/libslic3r/Preset.cpp
+index 8c31fc7ab..240bfba36 100644
+--- a/src/libslic3r/Preset.cpp
++++ b/src/libslic3r/Preset.cpp
+@@ -1523,7 +1523,7 @@ static std::vector<std::string> s_Preset_print_options{
+     "ironing_expansion",
+ };
+ 
+-static std::vector<std::string> s_Preset_filament_options {/*"filament_colour", */ "default_filament_colour", "required_nozzle_HRC", "filament_diameter", "pellet_flow_coefficient", "volumetric_speed_coefficients", "filament_type",
++static std::vector<std::string> s_Preset_filament_options {"volume_based_cooling", "cooling_time_per_cross_section", /*"filament_colour", */ "default_filament_colour", "required_nozzle_HRC", "filament_diameter", "pellet_flow_coefficient", "volumetric_speed_coefficients", "filament_type",
+                                                           "filament_soluble", "filament_is_support", "filament_printable", "filament_extruder_compatibility",
+     "filament_max_volumetric_speed", "filament_adaptive_volumetric_speed",
+     "filament_flow_ratio", "filament_density", "filament_adhesiveness_category", "filament_cost", "filament_minimal_purge_on_wipe_tower",
+diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
+index 3a3414a86..3431c2007 100644
+--- a/src/libslic3r/PrintConfig.hpp
++++ b/src/libslic3r/PrintConfig.hpp
+@@ -1978,6 +1978,8 @@ PRINT_CONFIG_CLASS_DEFINE(
+     ((ConfigOptionPercent,               pellet_ers_rampup_flow))
+     ((ConfigOptionPercent,               pellet_ers_rampdown_flow))
+     ((ConfigOptionFloat,                 pellet_ers_pressure_tau))
++    ((ConfigOptionBools,                 volume_based_cooling))
++    ((ConfigOptionFloats,                cooling_time_per_cross_section))
+ )
+ 
+ // This object is mapped to Perl as Slic3r::Config::Print.

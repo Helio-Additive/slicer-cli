@@ -807,6 +807,16 @@ jobs:
           fi
           bash tests/test_simplify.sh --engine "${{ matrix.engine }}" "$SIMPLIFY_BINARY"
 
+      - name: Test pellet printer (${{ matrix.engine }})
+        if: runner.os != 'Windows' && matrix.engine == 'orca'
+        shell: bash
+        run: bash tests/test_pellet_printer.sh "$ENGINE_BINARY"
+
+      - name: Test the G5 Ultra profile (${{ matrix.engine }})
+        if: runner.os != 'Windows' && matrix.engine == 'orca'
+        shell: bash
+        run: bash tests/test_g5_ultra_profile.sh "$ENGINE_BINARY"
+
       - name: Test flag list (${{ matrix.engine }})
         if: runner.os != 'Windows'
         shell: bash
@@ -1575,6 +1585,11 @@ jobs:
           fi
           bash tests/test_simplify.sh --engine "${{ matrix.engine }}" "$SIMPLIFY_BINARY"
 
+      - name: Test pellet printer (${{ matrix.engine }})
+        if: runner.os != 'Windows' && matrix.engine == 'orca'
+        shell: bash
+        run: bash tests/test_pellet_printer.sh "$ENGINE_BINARY"
+
       - name: Test flag list (${{ matrix.engine }})
         if: runner.os != 'Windows'
         shell: bash
@@ -1829,6 +1844,8 @@ jobs:
           # slice-resolvable by name via the orca engine. The browse listing is
           # gated server-side to Snapmaker by default (orca_browse_vendors).
           cp -R references/OrcaSlicer/resources/profiles "$P/resources/profiles-orca"
+          # Our own printers for the orca engine (Piocreat G5 Ultra).
+          cp -R profiles/orca/. "$P/resources/profiles-orca/"
           # The Snapmaker engine's own tree (src/cli_snapmaker.cpp snapmaker_profiles_dir /
           # engine_resources_root, ENGINE_SNAPMAKER): its presets, defaults and
           # info/flush bytes are its own, so it never shares the Orca folders.
@@ -2032,6 +2049,8 @@ jobs:
           # slice-resolvable by name via the orca engine. Browse listing is
           # gated server-side to Snapmaker by default (orca_browse_vendors).
           Copy-Item -Recurse references\OrcaSlicer\resources\profiles "$P\resources\profiles-orca"
+          # Our own printers for the orca engine (Piocreat G5 Ultra).
+          Copy-Item -Recurse profiles\orca\* "$P\resources\profiles-orca"
           # The Snapmaker engine's own tree, as the macOS and Linux packages carry
           # it: snapmaker_profiles_dir() and engine_resources_root() look here.
           # From v2.4.2 Snapmaker Orca keeps its presets in submodules/Profiles; the
@@ -2258,6 +2277,8 @@ jobs:
           mkdir -p "$P/resources/orca/printers"
           cp references/OrcaSlicer/resources/printers/bambu_filament_ids.json "$P/resources/orca/printers/"
           cp -R references/OrcaSlicer/resources/profiles "$P/resources/profiles-orca"
+          # Our own printers for the orca engine (Piocreat G5 Ultra).
+          cp -R profiles/orca/. "$P/resources/profiles-orca/"
           # The Snapmaker engine's own tree (src/cli_snapmaker.cpp snapmaker_profiles_dir /
           # engine_resources_root, ENGINE_SNAPMAKER): its presets, defaults and
           # info/flush bytes are its own, so it never shares the Orca folders.
