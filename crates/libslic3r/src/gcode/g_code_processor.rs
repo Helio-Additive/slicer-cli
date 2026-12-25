@@ -2600,6 +2600,16 @@ pub struct TimeProcessor {
     pub machines: [TimeMachine; ETimeMode::COUNT],
 }
 
+/// GCodeProcessor.cpp 956-1124: the lines the first pass of `TimeProcessor::post_process` inserts.
+#[derive(Default)]
+pub struct FirstPassOffsets {
+    /// `offsets`: per input line id the number of lines inserted before it.
+    counted: Vec<(u32, u32)>,
+    /// The lines `process_placeholders` writes without counting them: with a second time mode enabled, the line of the
+    /// estimated printing time is written once for each (:701-721). Each with the number of lines written by then.
+    uncounted: Vec<(u32, u32)>,
+}
+
 impl TimeProcessor {
     fn printer_is_bbl(&self) -> bool {
         self.is_bbl_printer.unwrap_or_else(default_bbl_printer)
@@ -2633,7 +2643,7 @@ impl TimeProcessor {
     pub fn post_process_first_pass(
         &self,
         gcode: &str,
-        mut offsets: Option<&mut Vec<(u32, u32)>>,
+        mut offsets: Option<&mut FirstPassOffsets>,
         header_lines: &[(ETags, String)],
     ) -> String {
         use crate::g_code_reader::GCodeLine;
@@ -2705,6 +2715,7 @@ impl TimeProcessor {
                 // GCodeProcessor.cpp 701–720, 790–793. Each enabled mode contributes
                 // a line. Only the first/last M73 placeholders record an extra offset.
                 if printer_time && tag.trim_end_matches('\r') == reserved_tag(ETags::EstimatedPrintingTimePlaceholder) {
+                    let mut emitted = 0;
                     for (mode, machine) in machines.iter().enumerate() {
                         if mode == ETimeMode::Normal as usize || machine.enabled {
                             // GCodeProcessor.cpp 713-720: `get_time_dhms(float)` of the double and of the double difference.
@@ -2715,7 +2726,12 @@ impl TimeProcessor {
                             } else {
                                 out.push_str(&format!("; estimated printing time (normal mode) = {total}\n"));
                             }
+                            emitted += 1;
                         }
+                    }
+                    if let Some(offs) = offsets.as_deref_mut().filter(|_| emitted > 1) {
+                        let written = out.bytes().filter(|&b| b == b'\n').count() as u32;
+                        offs.uncounted.push((written, emitted - 1));
                     }
                     continue;
                 }
@@ -2741,7 +2757,7 @@ impl TimeProcessor {
                         // One output line replaces the input marker (:791-793, 1019-1022).
                         if emitted > 1 {
                             if let Some(offs) = offsets.as_deref_mut() {
-                                offs.push((line_id, emitted - 1));
+                                offs.counted.push((line_id, emitted - 1));
                             }
                         }
                         continue;
@@ -2839,7 +2855,7 @@ impl TimeProcessor {
                 if let Some(offs) = offsets.as_deref_mut() {
                     let extra_lines_count = out[out_len_before..].bytes().filter(|&b| b == b'\n').count() as u32;
                     if extra_lines_count > 0 {
-                        offs.push((line_id, extra_lines_count));
+                        offs.counted.push((line_id, extra_lines_count));
                     }
                 }
             }
@@ -9017,8 +9033,9 @@ impl TimeProcessor {
     ) -> String {
         use crate::g_code_reader::GCodeLine;
         // first pass: the M73 lines and their offsets
-        let mut offsets: Vec<(u32, u32)> = Vec::new();
-        let text1 = self.post_process_first_pass(gcode, Some(&mut offsets), &context.header_lines);
+        let mut first_pass = FirstPassOffsets::default();
+        let text1 = self.post_process_first_pass(gcode, Some(&mut first_pass), &context.header_lines);
+        let FirstPassOffsets { counted: offsets, uncounted } = first_pass;
 
         // :1318-1327 moves' gcode ids moved by the inserted lines
         let mut moves: Vec<MoveVertexTime> = moves_in.to_vec();
@@ -9036,7 +9053,9 @@ impl TimeProcessor {
 
         // The block collection of `gcode_time_handler` (:1001-1121), over the first pass's output: an
         // input line L sits at L + (lines inserted at or before L) there, which is the id
-        // `handle_offsets_of_first_process` gives every block (:1342-1364).
+        // `handle_offsets_of_first_process` gives every block (:1342-1364), less the lines the pass wrote without
+        // counting them (:701-721): after those a block's id is that many lines early.
+        let mut uncounted = uncounted.into_iter().filter(|_| crate::faithful_gate("PROCESSOR_UNCOUNTED_LINES")).peekable();
         let reserved = |t: ETags| -> String { format!(";{}", reserved_tag(t)) };
         let tag_machine_start_end = reserved_tag(ETags::MachineStartGCodeEnd);
         let tag_machine_end_start = reserved_tag(ETags::MachineEndGCodeStart);
@@ -9059,8 +9078,11 @@ impl TimeProcessor {
         let mut temp_construct_block = ExtruderUsageBlcok::default();
 
         let mut line_id: u32 = 0;
-        for gcode_line in text1.split_inclusive('\n') {
+        for (written, gcode_line) in text1.split_inclusive('\n').enumerate() {
             line_id += 1;
+            if let Some((_, extra)) = uncounted.next_if(|(last, _)| *last as usize == written) {
+                line_id -= extra;
+            }
             // :675-787 process_placeholders: the tags it records (the placeholders themselves are
             // already replaced in the port's header).
             let line = gcode_line.strip_suffix('\n').unwrap_or(gcode_line);

@@ -4533,6 +4533,10 @@ impl<'a> TreeSupport<'a> {
             // All nodes that are leaves on this layer that would result in unsupported ('mid-air') branches.
             let mut unsupported_branch_leaves: std::collections::VecDeque<(usize, NodeId)> = std::collections::VecDeque::new();
 
+            // TreeSupport.cpp 5514
+            let done = 60 + (10.0f32 * (1.0f32 - layer_nr as f32 / self.contact_nodes.len() as f32)) as i32;
+            self.m_print.base.base.set_status(done, "Generating support", 0, -1);
+
             let layer_contours: Polygons = self.m_ts_data.get_contours_with_holes(obj_layer_nr);
             let mut mst_line_x_layer_contour_cache: HashMap<(Point, Point), bool> = HashMap::new();
             let layer_contact_nodes = self.contact_nodes[layer_nr].clone();

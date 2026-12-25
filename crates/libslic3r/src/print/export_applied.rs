@@ -204,6 +204,14 @@ impl super::Print {
         let mut gcode = GCode::new();
         gcode.m_seam_placers = &seam_placers;
         gcode.set_gcode_offset(origin_x, origin_y);
+        // The lines of the layers are the print's (GCode.cpp 3888, 4033 `print.set_status(80, ...)`).
+        if let Some(status) = self.status_callback.clone() {
+            applied.base.base.set_status_callback(std::sync::Arc::new(move |line: &crate::print_base::SlicingStatus| {
+                if let Ok(percent) = usize::try_from(line.percent) {
+                    status(percent, &line.text);
+                }
+            }));
+        }
         let exported = gcode.do_export(applied, &self.config, tools).map_err(crate::Error::GCode)?;
         std::fs::write(output_path, exported.gcode)?;
 

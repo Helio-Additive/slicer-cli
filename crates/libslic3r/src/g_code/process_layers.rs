@@ -68,6 +68,11 @@ impl<'a> GCode<'a> {
         let count = to_print.layers.len();
         for (idx, (print_z, layers)) in to_print.layers.iter().enumerate() {
             let layer_tools = tool_ordering.tools_for_layer(*print_z);
+            // GCode.cpp 3888, 4033. Gate EXPORT_LAYER_STATUS (`=0`: not told).
+            if crate::faithful_gate("EXPORT_LAYER_STATUS") {
+                let message = format!("Generating G-code: layer {}", idx + 1);
+                print.base.base.set_status(80, &message, crate::print_base::SlicingStatus::DEFAULT, -1);
+            }
             if by_layer && layer_tools.has_wipe_tower {
                 if let Some(wipe_tower) = self.m_wipe_tower.as_mut() {
                     wipe_tower.next_layer();

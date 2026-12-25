@@ -1738,8 +1738,15 @@ pub fn extract_perimeter_polygons<'a>(
     let mut polygons: Polygons = Vec::new();
     // SeamPlacer.cpp:375
     for layer_region in layer.regions() {
+        // The walls of the islands without an outer wall (below); the crate keeps the walls flat.
+        let mut islands = layer_region
+            .perimeter_islands
+            .iter()
+            .map(|(range, _)| range)
+            .filter(|range| !range.is_empty() && crate::faithful_gate("SEAM_ISLAND_WITHOUT_OUTER_WALL"))
+            .peekable();
         // SeamPlacer.cpp:376
-        for ex_entity in &layer_region.perimeters.entities {
+        for (entity_idx, ex_entity) in layer_region.perimeters.entities.iter().enumerate() {
             // SeamPlacer.cpp:377
             if let ExtrusionEntityType::Collection(coll) = ex_entity {
                 // collection of inner, outer, and overhang perimeters
@@ -1797,6 +1804,18 @@ pub fn extract_perimeter_polygons<'a>(
                     collect_points(ex_entity, &mut p);
                     polygons.push(Polygon::from_points(p));
                     corresponding_regions_out.push(Some(layer_region));
+                }
+                // SeamPlacer.cpp 394-399: while the layer has no polygon yet, an island without an outer wall (a wall
+                // that is overhang all around) gives the points of all its walls as one polygon.
+                if let Some(island) = islands.next_if(|range| range.end <= entity_idx + 1) {
+                    if polygons.is_empty() {
+                        let mut p: Vec<Point> = Vec::new();
+                        for wall in &layer_region.perimeters.entities[island.clone()] {
+                            collect_points(wall, &mut p);
+                        }
+                        polygons.push(Polygon::from_points(p));
+                        corresponding_regions_out.push(Some(layer_region));
+                    }
                 }
             } else {
                 // SeamPlacer.cpp:400-405
