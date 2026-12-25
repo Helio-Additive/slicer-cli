@@ -76,26 +76,39 @@ fn catalog_printer_models(profiles_dir: Option<&Path>) -> BTreeSet<String> {
     models
 }
 
-/// src/cli_printer_catalog.cpp:159-207 `engine_fit_for`, the Bambu Studio build: this engine's catalog, OrcaSlicer's
-/// as the other and Snapmaker Orca's as the third.
+/// An engine of the package: its app, its program and where its profiles are.
+struct EngineOfPackage {
+    app: &'static str,
+    binary: &'static str,
+    profiles_dir: fn(&Path) -> Option<PathBuf>,
+}
+
+const BAMBU_STUDIO: EngineOfPackage = EngineOfPackage { app: "BambuStudio", binary: "slicer_cli", profiles_dir: libslic3r::model_arrange::engine_profiles_dir_bambu };
+const ORCA_SLICER: EngineOfPackage = EngineOfPackage { app: "OrcaSlicer", binary: "slicer_cli-orcaslicer", profiles_dir: orca_profiles_dir };
+const SNAPMAKER_ORCA: EngineOfPackage = EngineOfPackage { app: "Snapmaker Orca", binary: "slicer_cli-snapmaker", profiles_dir: snapmaker_profiles_dir };
+
+/// src/cli_printer_catalog.cpp:159-207 `engine_fit_for`: the catalog of the engine that runs, the one a refusal names, and
+/// the third.
 pub fn engine_fit_for(exe_dir: &Path, printer_model: &str) -> EngineFit {
-    let this_dir = libslic3r::model_arrange::engine_profiles_dir_bambu(exe_dir);
-    let other_dir = orca_profiles_dir(exe_dir);
+    let [this, other, third] = match libslic3r::engine::engine().front_end_names().engine {
+        "snapmaker" => [SNAPMAKER_ORCA, ORCA_SLICER, BAMBU_STUDIO],
+        "orcaslicer" => [ORCA_SLICER, BAMBU_STUDIO, SNAPMAKER_ORCA],
+        _ => [BAMBU_STUDIO, ORCA_SLICER, SNAPMAKER_ORCA],
+    };
     let mut fit = EngineFit {
-        this_app: "BambuStudio".to_owned(),
-        this_binary: "slicer_cli".to_owned(),
-        other_app: "OrcaSlicer".to_owned(),
-        other_binary: "slicer_cli-orcaslicer".to_owned(),
+        this_app: this.app.to_owned(),
+        this_binary: this.binary.to_owned(),
+        other_app: other.app.to_owned(),
+        other_binary: other.binary.to_owned(),
+        third_app: third.app.to_owned(),
+        third_binary: third.binary.to_owned(),
+        third_dir: (third.profiles_dir)(exe_dir),
         ..Default::default()
     };
-    fit.third_app = "Snapmaker Orca".to_owned();
-    fit.third_binary = "slicer_cli-snapmaker".to_owned();
-    fit.third_dir = snapmaker_profiles_dir(exe_dir);
+    let (this_dir, other_dir) = ((this.profiles_dir)(exe_dir), (other.profiles_dir)(exe_dir));
     let third_models = catalog_printer_models(fit.third_dir.as_deref());
     fit.third_catalog_found = !third_models.is_empty();
     fit.third_has = third_models.contains(printer_model);
-    // The Snapmaker Orca tree ships every vendor's printers, as OrcaSlicer's does; Snapmaker's own are the
-    // machine_model_list of its Snapmaker vendor file (the list catalog_printer_models reads).
     if let Some(snapmaker_dir) = snapmaker_profiles_dir(exe_dir).filter(|_| !printer_model.is_empty()) {
         let vendor = std::fs::read(snapmaker_dir.join("Snapmaker.json")).ok().and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
         if let Some(list) = vendor.as_ref().and_then(|vendor| vendor.get("machine_model_list")).and_then(|list| list.as_array()) {
@@ -113,4 +126,10 @@ pub fn engine_fit_for(exe_dir: &Path, printer_model: &str) -> EngineFit {
     fit.this_has = this_models.contains(printer_model);
     fit.other_has = other_models.contains(printer_model);
     fit
+}
+
+/// src/cli_printer_catalog.cpp:209-219 `engine_mismatch_sentence`
+pub fn engine_mismatch_sentence(fit: &EngineFit, printer_model: &str) -> String {
+    let which = if fit.other_has { format!("use {} ({}).", fit.other_binary, fit.other_app) } else { "neither engine in this package has it.".to_owned() };
+    format!("{} has no {printer_model} printer; {which}", fit.this_app)
 }

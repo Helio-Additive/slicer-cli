@@ -2600,6 +2600,12 @@ pub fn local_tag_name(name: &str) -> &str {
     }
 }
 
+/// The painted fuzzy skin of a triangle: the first of the attributes the engine reads that the triangle states.
+fn fuzzy_skin_of_triangle(attributes: &[(String, String)]) -> String {
+    let mut stated = crate::engine::engine().project_reader().fuzzy_skin_attributes.iter().map(|key| bbs_get_attribute_value_string(attributes, key));
+    stated.find(|value| !value.is_empty()).unwrap_or_default()
+}
+
 /// bbs_3mf.cpp:210-213 `static bool is_texture_resource_tag(const char* name)`
 pub fn is_texture_resource_tag(name: &str) -> bool {
     let local_name = local_tag_name(name);
@@ -3547,7 +3553,7 @@ impl ObjectImporter {
             ));
 
             current_object.geometry.custom_supports.push(bbs_get_attribute_value_string(attributes, CUSTOM_SUPPORTS_ATTR));
-            current_object.geometry.custom_fuzzy_skin.push(bbs_get_attribute_value_string(attributes, CUSTOM_FUZZY_SKIN_ATTR));
+            current_object.geometry.custom_fuzzy_skin.push(fuzzy_skin_of_triangle(attributes));
             current_object.geometry.custom_seam.push(bbs_get_attribute_value_string(attributes, CUSTOM_SEAM_ATTR));
             current_object.geometry.mmu_segmentation.push(bbs_get_attribute_value_string(attributes, MMU_SEGMENTATION_ATTR));
             // BBS
@@ -3824,6 +3830,8 @@ pub struct _BBS_3MF_Importer {
     m_objects_metadata: BTreeMap<i32, ObjectMetadata>,
     m_cut_object_infos: BTreeMap<i32, CutObjectInfo>,
     m_layer_heights_profiles: BTreeMap<i32, Vec<f64>>,
+    /// The profiles are keyed by the objects' ids in the 3MF.
+    m_layer_heights_profiles_keyed_by_object_id: bool,
     m_layer_config_ranges: BTreeMap<i32, crate::model::TLayerConfigRanges>,
     m_brim_ear_points: BTreeMap<i32, Vec<crate::brim_ears_point::BrimPoint>>,
     m_path_to_emboss_shape_files: BTreeMap<String, String>,
@@ -3913,6 +3921,7 @@ impl _BBS_3MF_Importer {
             m_objects_metadata: BTreeMap::new(),
             m_cut_object_infos: BTreeMap::new(),
             m_layer_heights_profiles: BTreeMap::new(),
+            m_layer_heights_profiles_keyed_by_object_id: false,
             m_layer_config_ranges: BTreeMap::new(),
             m_brim_ear_points: BTreeMap::new(),
             m_path_to_emboss_shape_files: BTreeMap::new(),
@@ -4032,6 +4041,7 @@ impl _BBS_3MF_Importer {
         self.m_curr_config.volume_id = -1;
         self.m_objects_metadata.clear();
         self.m_layer_heights_profiles.clear();
+        self.m_layer_heights_profiles_keyed_by_object_id = false;
         self.m_layer_config_ranges.clear();
         self.m_brim_ear_points.clear();
         self.m_curr_metadata_name.clear();
@@ -4518,7 +4528,8 @@ impl _BBS_3MF_Importer {
 
         //BBS: version check
         let mut dont_load_config = !self.m_load_config;
-        if self.m_bambuslicer_generator_version.is_some() {
+        let reader = crate::engine::engine().project_reader();
+        if self.m_bambuslicer_generator_version.is_some() || reader.settings_of_every_file {
             // bbs_3mf.cpp:2263-2266: the version comparison is commented out
         } else {
             self.m_bambuslicer_generator_version = crate::semver::Semver::parse("0.0.0.0");
@@ -4582,7 +4593,7 @@ impl _BBS_3MF_Importer {
                     self._extract_custom_gcode_per_print_z_from_archive(&mut archive, &stat, model)?;
                 } else if iequals(&name, BBS_MODEL_CONFIG_FILE) {
                     // extract slic3r model config file
-                    if !self._extract_xml_from_archive(&mut archive, &stat, XmlHandlers::Config, Some(model)) && self.m_is_bbl_3mf {
+                    if !self._extract_xml_from_archive(&mut archive, &stat, XmlHandlers::Config, Some(model)) && (self.m_is_bbl_3mf || reader.model_config_error_of_every_file) {
                         if let Some(e) = self.m_pending_exception.take() {
                             return Err(e);
                         }
@@ -4729,9 +4740,10 @@ impl _BBS_3MF_Importer {
             let model_object_idx = object_second as usize;
 
             // m_layer_heights_profiles are indexed by a 1 based model object index.
-            if let Some(profile) = self.m_layer_heights_profiles.remove(&(object_second + 1)) {
+            let profile_key = if self.m_layer_heights_profiles_keyed_by_object_id { object_first.1 } else { object_second + 1 };
+            if let Some(profile) = self.m_layer_heights_profiles.remove(&profile_key) {
                 model.objects[model_object_idx].layer_height_profile.set(&profile);
-                self.m_layer_heights_profiles.insert(object_second + 1, Vec::new());
+                self.m_layer_heights_profiles.insert(profile_key, Vec::new());
             }
 
             // m_layer_config_ranges are indexed by a 1 based model object index.
@@ -5596,7 +5608,16 @@ impl _BBS_3MF_Importer {
                 buffer.pop();
             }
 
-            let objects: Vec<&str> = buffer.split('\n').collect();
+            let mut objects: Vec<&str> = buffer.split('\n').collect();
+
+            // Newer files of an engine that writes one carry a format version, which says whether the keys below are the
+            // objects' ids in the 3MF or their places in the model, from 1.
+            if crate::engine::engine().project_reader().layer_heights_format_version {
+                if let Some(version) = objects[0].strip_prefix("layer_heights_profile_format_version=") {
+                    self.m_layer_heights_profiles_keyed_by_object_id = !version.contains('=') && atoi(version) >= 2;
+                    objects.remove(0);
+                }
+            }
 
             for object in objects {
                 let object_data: Vec<&str> = object.split('|').collect();
@@ -6543,7 +6564,7 @@ impl _BBS_3MF_Importer {
             ));
 
             current_object.geometry.custom_supports.push(bbs_get_attribute_value_string(attributes, CUSTOM_SUPPORTS_ATTR));
-            current_object.geometry.custom_fuzzy_skin.push(bbs_get_attribute_value_string(attributes, CUSTOM_FUZZY_SKIN_ATTR));
+            current_object.geometry.custom_fuzzy_skin.push(fuzzy_skin_of_triangle(attributes));
             current_object.geometry.custom_seam.push(bbs_get_attribute_value_string(attributes, CUSTOM_SEAM_ATTR));
             current_object.geometry.mmu_segmentation.push(bbs_get_attribute_value_string(attributes, MMU_SEGMENTATION_ATTR));
             // BBS
@@ -6676,9 +6697,11 @@ impl _BBS_3MF_Importer {
         } else if name == BBL_APPLICATION_TAG {
             // Generator application of the 3MF.
             // SLIC3R_APP_KEY - SLIC3R_VERSION
-            if chars.starts_with("BambuStudio-") {
-                self.m_is_bbl_3mf = true;
-                self.m_bambuslicer_generator_version = crate::semver::Semver::parse(&chars[12..]);
+            for application in crate::engine::engine().project_reader().applications {
+                if let Some(version) = chars.strip_prefix(application) {
+                    self.m_is_bbl_3mf = true;
+                    self.m_bambuslicer_generator_version = crate::semver::Semver::parse(version);
+                }
             }
         //TODO: currently use version 0, no need to load&&save this string
         } else if name == BBL_MODEL_ID_TAG {
@@ -7010,6 +7033,7 @@ impl _BBS_3MF_Importer {
             // FIDELITY-NOTE: the C++ dereferences `m_curr_plater` without a check in most branches
             // (undefined behaviour when a slice info carries those keys outside a known plate);
             // the port skips them.
+            let plate_filament_maps = crate::engine::engine().project_reader().plate_filament_maps;
             if key == PLATERID_ATTR {
                 if let Some(p) = self.curr_plater_mut() {
                     p.plate_index = atoi(&value);
@@ -7041,7 +7065,8 @@ impl _BBS_3MF_Importer {
             } else if key == OTHER_LAYERS_PRINT_SEQUENCE_ATTR {
                 if let Some(p) = self.curr_plater_mut() {
                     let mut values = get_vector_from_string(&value);
-                    if values.len() > 2 && values[0] > 0 && values[0] < i32::MAX && values[1] == i32::MAX {
+                    let below = crate::engine::engine().project_reader().other_layers_end_below_int_max;
+                    if below && values.len() > 2 && values[0] > 0 && values[0] < i32::MAX && values[1] == i32::MAX {
                         values[1] = i32::MAX - 1;
                     }
                     p.config.set_key_value("other_layers_print_sequence", Box::new(ConfigOptionInts::from_values(values)));
@@ -7065,7 +7090,7 @@ impl _BBS_3MF_Importer {
                 if let Some(p) = self.curr_plater_mut() {
                     p.config.set_key_value("spiral_mode", Box::new(ConfigOptionBool::with_value(spiral_mode)));
                 }
-            } else if key == FILAMENT_MAP_MODE_ATTR {
+            } else if key == FILAMENT_MAP_MODE_ATTR && plate_filament_maps {
                 let mut map_mode = FilamentMapMode::FmmAutoForFlush;
                 // handle old versions, only load manual params
                 if value != "Auto" {
@@ -7074,7 +7099,7 @@ impl _BBS_3MF_Importer {
                         p.config.set_key_value("filament_map_mode", Box::new(ConfigOptionEnum::<FilamentMapMode>::with_value(map_mode)));
                     }
                 }
-            } else if key == FILAMENT_MAP_ATTR {
+            } else if key == FILAMENT_MAP_ATTR && plate_filament_maps {
                 if let Some(p) = self.curr_plater_mut() {
                     let mut filament_map = get_vector_from_string(&value);
                     for v in filament_map.iter_mut() {
@@ -7085,7 +7110,7 @@ impl _BBS_3MF_Importer {
                     p.config.set_key_value("filament_map", Box::new(ConfigOptionInts::from_values(filament_map.clone())));
                     p.filament_maps = filament_map;
                 }
-            } else if key == FILAMENT_VOL_MAP_ATTR {
+            } else if key == FILAMENT_VOL_MAP_ATTR && plate_filament_maps {
                 if let Some(p) = self.curr_plater_mut() {
                     let mut filament_volume_map = get_vector_from_string(&value);
                     for v in filament_volume_map.iter_mut() {
@@ -7159,13 +7184,13 @@ impl _BBS_3MF_Importer {
                 if let Some(p) = self.curr_plater_mut() {
                     istream_boolalpha(&value, &mut p.support_material_on_wipe_tower);
                 }
-            } else if key == ENABLE_FILAMENT_DYNAMIC_MAP_ATTR {
+            } else if key == ENABLE_FILAMENT_DYNAMIC_MAP_ATTR && plate_filament_maps {
                 if let Some(p) = self.curr_plater_mut() {
                     let mut enable_filament_dynamic_map = false;
                     istream_boolalpha(&value, &mut enable_filament_dynamic_map);
                     p.config.set_key_value("enable_filament_dynamic_map", Box::new(ConfigOptionBool::with_value(enable_filament_dynamic_map)));
                 }
-            } else if key == HAS_FILAMENT_SWITCHER_ATTR {
+            } else if key == HAS_FILAMENT_SWITCHER_ATTR && plate_filament_maps {
                 if let Some(p) = self.curr_plater_mut() {
                     let mut has_filament_switcher = false;
                     istream_boolalpha(&value, &mut has_filament_switcher);
@@ -7765,7 +7790,7 @@ impl _BBS_3MF_Importer {
                 }
 
                 let is_text = !volume_data.text_info.m_text.is_empty();
-                let modify_to_center_geometry = !is_text; //text do not modify_to_center_geometry
+                let modify_to_center_geometry = !is_text || crate::engine::engine().project_reader().centers_text_parts; //text do not modify_to_center_geometry
                 model.objects[object_idx].add_volume_mesh(triangle_mesh, ModelVolumeType::ModelPart, modify_to_center_geometry);
                 volume_idx = model.objects[object_idx].volumes.len() - 1;
 

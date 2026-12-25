@@ -499,6 +499,28 @@ impl Engine for OrcaSlicer {
         true
     }
 
+    /// Format/bbs_3mf.cpp 4172-4188, 1980-1990, 2088-2095, 4682-4712, 4044. The version that the tag `OrcaSlicer` states
+    /// (4184-4188) is not read yet.
+    fn project_reader(&self) -> &'static ::libslic3r::engine::ProjectReader {
+        const READER: ::libslic3r::engine::ProjectReader = ::libslic3r::engine::ProjectReader {
+            applications: &["BambuStudio-", "OrcaSlicer-"],
+            settings_of_every_file: true,
+            other_layers_end_below_int_max: false,
+            centers_text_parts: true,
+            ..::libslic3r::engine::ProjectReader::BAMBU_STUDIO
+        };
+        &READER
+    }
+
+    /// Not ported yet: the load of src/cli_load_project_archive.cpp for this engine.
+    fn load_project_settings(&self) -> Option<::libslic3r::engine::LoadProjectSettings> {
+        None
+    }
+
+    fn front_end_unbound_gcode_placeholders(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
     fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
         not_ported("PrintObject.cpp PrintObject::is_support_necessary()")
     }

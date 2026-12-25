@@ -378,9 +378,10 @@ fn narrowed_file_value_printed(
 /// PIN_7AFF212_CLI).
 pub(super) fn keep_replaced_printed_differently(
     replaced: &mut Vec<String>, file_values: &BTreeMap<String, Vec<String>>, file_variant_index: &BTreeMap<String, Vec<String>>,
-    printed: &DynamicPrintConfig, command_line: &BTreeSet<String>,
+    printed: &DynamicPrintConfig, command_line: &BTreeSet<String>, project_options: Option<&[&str]>,
 ) {
-    let narrows = crate::faithful_gate("PIN_7AFF212_CLI");
+    // An engine with a load of its own has no settings per variant to narrow.
+    let narrows = project_options.is_none() && crate::faithful_gate("PIN_7AFF212_CLI");
     replaced.retain(|key| {
         if command_line.contains(key) || VARIANT_INDEX.contains(&key.as_str()) {
             return false;
@@ -389,7 +390,7 @@ pub(super) fn keep_replaced_printed_differently(
         if def.label.is_empty() || def.mode == crate::config::ConfigOptionMode::ComDevelop {
             return false;
         }
-        if crate::preset_bundle::S_PROJECT_OPTIONS.contains(&key.as_str()) {
+        if project_options.map_or_else(|| crate::preset_bundle::S_PROJECT_OPTIONS.contains(&key.as_str()), |options| options.contains(&key.as_str())) {
             return false;
         }
         let (Some(used), Some(file)) = (printed.option(key), file_values.get(key)) else { return false };

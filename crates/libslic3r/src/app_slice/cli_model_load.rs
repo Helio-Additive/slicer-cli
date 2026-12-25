@@ -65,6 +65,9 @@ pub fn classify_3mf(path: &Path) -> ThreeMfKind {
 /// is therefore geometry here.
 pub fn other_app_project(path: &Path) -> String {
     use quick_xml::events::Event;
+    if crate::engine::engine().project_reader().settings_of_every_file {
+        return String::new();
+    }
     if !path.to_string_lossy().to_ascii_lowercase().ends_with(".3mf") {
         return String::new();
     }

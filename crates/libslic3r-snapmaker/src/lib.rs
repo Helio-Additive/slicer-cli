@@ -118,6 +118,8 @@ pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
 pub mod perimeter_generator_extra;
 pub mod placeholder_parser;
+pub mod preset;
+pub mod preset_bundle;
 pub mod print;
 pub mod print_apply;
 pub mod print_config;
@@ -600,6 +602,30 @@ impl Engine for SnapmakerOrca {
 
     fn finishes_applied_print(&self) -> bool {
         false
+    }
+
+    /// Format/bbs_3mf.cpp 3827-3837, 1813-1824, 1897-1903, 4243-4305, 2763-2775, 3706, 4849.
+    fn project_reader(&self) -> &'static ::libslic3r::engine::ProjectReader {
+        const READER: ::libslic3r::engine::ProjectReader = ::libslic3r::engine::ProjectReader {
+            applications: &["BambuStudio-", "Snapmaker_Orca-"],
+            settings_of_every_file: true,
+            model_config_error_of_every_file: true,
+            plate_filament_maps: false,
+            other_layers_end_below_int_max: false,
+            layer_heights_format_version: true,
+            fuzzy_skin_attributes: &["paint_fuzzy_skin", "paint_fuzzy"],
+            centers_text_parts: true,
+        };
+        &READER
+    }
+
+    /// Off (`SNAPMAKER_PROJECT_LOAD=0`), a project is loaded as Bambu Studio's are.
+    fn load_project_settings(&self) -> Option<::libslic3r::engine::LoadProjectSettings> {
+        ::libslic3r::faithful_gate("SNAPMAKER_PROJECT_LOAD").then_some(front_end::load_project_archive::load_project_settings)
+    }
+
+    fn front_end_unbound_gcode_placeholders(&self) -> &'static [(&'static str, &'static str)] {
+        &[("nozzle_diameter_at_nozzle_id", "{nozzle_diameter[initial_extruder]}"), ("initial_nozzle_id", "{initial_extruder}")]
     }
 
     fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {

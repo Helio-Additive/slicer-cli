@@ -19,6 +19,45 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::OnceLock;
 
+/// The answer to [`Engine::load_project_settings`].
+pub type LoadProjectSettings =
+    fn(crate::app_slice::project_load::ProjectLoad<'_>) -> Result<crate::app_slice::project_load::LoadedSettings, crate::app_slice::project_load::ProjectRefusal>;
+
+/// What the readers of a 3MF project (Format/bbs_3mf.cpp `_BBS_3MF_Importer`) do differently.
+#[derive(Clone, Copy, Debug)]
+pub struct ProjectReader {
+    /// The prefixes of the metadata `Application` whose files are the engine's own kind of project, each before a version.
+    pub applications: &'static [&'static str],
+    /// The settings, the presets and the plates' G-code of a file are read whatever program wrote it.
+    pub settings_of_every_file: bool,
+    /// A model_settings.config that cannot be read refuses every file, not only one of `applications`.
+    pub model_config_error_of_every_file: bool,
+    /// The plates state a filament map, its mode and the filaments' flow types.
+    pub plate_filament_maps: bool,
+    /// The last layer of `other_layers_print_sequence` is kept one below INT_MAX.
+    pub other_layers_end_below_int_max: bool,
+    /// layer_heights_profile.txt may start with its format version, from 2 on with the profiles by the objects' ids.
+    pub layer_heights_format_version: bool,
+    /// The attributes of a triangle that hold the painted fuzzy skin, the first one stated counts.
+    pub fuzzy_skin_attributes: &'static [&'static str],
+    /// The mesh of a text part is centered as every other part's is.
+    pub centers_text_parts: bool,
+}
+
+impl ProjectReader {
+    /// Bambu Studio's.
+    pub const BAMBU_STUDIO: Self = Self {
+        applications: &["BambuStudio-"],
+        settings_of_every_file: false,
+        model_config_error_of_every_file: false,
+        plate_filament_maps: true,
+        other_layers_end_below_int_max: true,
+        layer_heights_format_version: false,
+        fuzzy_skin_attributes: &["paint_fuzzy_skin"],
+        centers_text_parts: false,
+    };
+}
+
 /// What the shared code asks its engine. Implementations cite their engine's file and line.
 pub trait Engine: Send + Sync {
     /// `SLIC3R_APP_NAME` (version.inc, into libslic3r_version.h): the name in the G-code header.
@@ -434,6 +473,17 @@ pub trait Engine: Send + Sync {
     /// `Print::apply` made of a loaded Model. An engine that says no has its own (`print_process_wipe_tower`,
     /// `print_process_skirt_brim`, `export_gcode`), which read the live print and its model.
     fn finishes_applied_print(&self) -> bool;
+
+    /// What the engine's reader of a 3MF project (Format/bbs_3mf.cpp) reads in its own way.
+    fn project_reader(&self) -> &'static ProjectReader;
+
+    /// What the command line makes of a project's settings once it has read the file (src/cli_load_project_archive.cpp), where
+    /// the engine has steps of its own. `None`: Bambu Studio's (`app_slice::project`).
+    fn load_project_settings(&self) -> Option<LoadProjectSettings>;
+
+    /// The placeholders of Bambu Studio's custom G-code the engine has no value for, each with what to write instead
+    /// (src/cli_legacy_gcode.cpp `bambu_only_gcode_placeholder`).
+    fn front_end_unbound_gcode_placeholders(&self) -> &'static [(&'static str, &'static str)];
 
     /// `PrintObject::is_support_necessary()` (PrintObject.cpp), which `generate_support_material()` asks for an object
     /// without supports. `None`: the print warns of no object that needs them.
@@ -1239,6 +1289,15 @@ mod bambu_pin {
         }
         fn finishes_applied_print(&self) -> bool {
             true
+        }
+        fn project_reader(&self) -> &'static super::ProjectReader {
+            &super::ProjectReader::BAMBU_STUDIO
+        }
+        fn load_project_settings(&self) -> Option<super::LoadProjectSettings> {
+            None
+        }
+        fn front_end_unbound_gcode_placeholders(&self) -> &'static [(&'static str, &'static str)] {
+            &[]
         }
 
         fn support_need_check(&self) -> Option<crate::support::support_need::SupportNeedCheck> {

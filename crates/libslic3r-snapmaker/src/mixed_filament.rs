@@ -887,6 +887,54 @@ impl MixedFilamentManager {
         }
     }
 
+    /// MixedFilament.cpp:2335-2373
+    pub fn serialize_custom_entries(&mut self) -> String {
+        use libslic3r::locales_utils::float_to_string_decimal_point;
+        // MixedFilament.cpp:245-255 `format_surface_offset_token`
+        let surface_offset = |value: f32| {
+            let out = float_to_string_decimal_point(f64::from(clamp_surface_offset(value)), 4);
+            let out = out.trim_end_matches('0').trim_end_matches('.');
+            if out == "-0" || out.is_empty() { "0".to_owned() } else { out.to_owned() }
+        };
+        let mut rows = Vec::with_capacity(self.m_mixed.len());
+        for i in 0..self.m_mixed.len() {
+            disable_pointillism_mode(&mut self.m_mixed[i]);
+            self.m_mixed[i].stable_id = self.normalize_stable_id(self.m_mixed[i].stable_id);
+            let mf = &self.m_mixed[i];
+            let ids = normalize_gradient_component_ids(&mf.gradient_component_ids);
+            let weights = normalize_gradient_component_weights(&mf.gradient_component_weights, decode_gradient_component_ids(&ids, 0).len());
+            let mut row = format!(
+                "{},{},{},{},{},{},g{ids},w{weights},m{},z{},xa{},xb{},d{},o{},u{}",
+                mf.component_a,
+                mf.component_b,
+                u8::from(mf.enabled),
+                u8::from(mf.custom),
+                mf.mix_b_percent.clamp(0, 100),
+                u8::from(mf.pointillism_all_filaments),
+                mf.distribution_mode.clamp(LAYER_CYCLE, SIMPLE),
+                mf.local_z_max_sublayers.max(0),
+                surface_offset(mf.component_a_surface_offset),
+                surface_offset(mf.component_b_surface_offset),
+                u8::from(mf.deleted),
+                u8::from(mf.origin_auto),
+                mf.stable_id,
+            );
+            if mf.ui_mode >= 0 {
+                row += &format!(",cm{}", mf.ui_mode);
+            }
+            if mf.gradient_enabled {
+                let text = |value: f32| float_to_string_decimal_point(f64::from(value), 4);
+                row += &format!(",r1/{}/{}", text(mf.gradient_start), text(mf.gradient_end));
+            }
+            let pattern = normalize_manual_pattern(&mf.manual_pattern);
+            if !pattern.is_empty() {
+                row += &format!(",{pattern}");
+            }
+            rows.push(row);
+        }
+        rows.join(";")
+    }
+
     /// MixedFilament.cpp:2375-2588. `n` is the number of colours, the physical filaments.
     pub fn load_custom_entries(&mut self, serialized: &str, n: usize) {
         if serialized.is_empty() || n < 2 {

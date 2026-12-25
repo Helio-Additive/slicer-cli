@@ -163,7 +163,7 @@ where
             let _ = out.flush();
             return (refusal.stderr_text(), 1);
         }
-        if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::ProjectFilamentRefusal>() {
+        if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::ProjectRefusal>() {
             // src/cli_load_project_archive.cpp 1287-1289, 1322-1324: the sentence on stderr, exit 1.
             return (format!("Error: {refusal}"), 1);
         }
@@ -414,6 +414,19 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         println!("[[SLICER_EVENT]] {event}");
         Some(choice.bed.to_owned())
     };
+    // cli_load_project_archive.cpp:662-697: a printer another engine of the package has is refused by that engine's name.
+    let printer_not_in_engine = |printer_model: &str| {
+        let exe_dir = std::env::current_exe().ok()?.canonicalize().ok()?.parent()?.to_path_buf();
+        let fit = crate::cli_printer_catalog::engine_fit_for(&exe_dir, printer_model);
+        if !fit.this_catalog_found || fit.this_has {
+            return None;
+        }
+        let sentence = crate::cli_printer_catalog::engine_mismatch_sentence(&fit, printer_model);
+        let fits: Vec<&str> = fit.other_has.then_some(fit.other_binary.as_str()).into_iter().collect();
+        libslic3r::app_slice::emit_event(&serde_json::json!({"event": "engine_mismatch", "tag": "PrinterModelNotInEngine",
+            "printer_model": printer_model, "engine": fit.this_binary, "fits": fits, "message": sentence}));
+        Some(sentence)
+    };
     let job = libslic3r::app_slice::CliJobSettings {
         overrides,
         nozzle: nozzle.as_ref(),
@@ -421,6 +434,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         printer_plate: Some(&printer_plate),
         no_check: request.no_check,
         project_settings_as_saved: request.project_settings_as_saved,
+        printer_not_in_engine: Some(&printer_not_in_engine),
     };
     let failed = engine_failure;
     match extension(&request.input).as_str() {
@@ -526,27 +540,27 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                     // src/cli_slice_run.cpp:368-371: no result document is a failed run.
                     Ok(false) => Err((String::new(), CLI_ENVIRONMENT_ERROR)),
                     Err(failure) => {
-                        let e = failure.error;
-                        let stated = e
-                            .downcast_ref::<libslic3r::app_slice::GcodePathConflictRefusal>()
-                            .map(|r| r.error_string())
-                            .or_else(|| e.downcast_ref::<libslic3r::app_slice::PostSliceRefusal>().map(|r| r.error_string()));
-                        // A file the load refused ends this mode with its own code, and the outcome's string follows
-                        // the sentence.
-                        let refused = e
-                            .downcast_ref::<libslic3r::app_slice::ProjectFilamentRefusal>()
-                            .map(|r| (format!("Error: {r}\nError: {}", r.error_string()), r.code, r.error_string()));
-                        let (stated, (sentence, code)) = match refused {
-                            Some((sentence, code, string)) => (Some(string), (sentence, code)),
-                            None => (stated, failed(e)),
-                        };
-                        // src/cli_slice_run.cpp:344-353: the failed plate's number, code and sentence, and the plates
-                        // sliced before it.
-                        // FIDELITY-NOTE: the official sentence alone where the engine gives no outcome string.
-                        let error_string = stated.unwrap_or_else(|| libslic3r::app_slice::cli_error_sentence(code).to_owned());
-                        let _ = libslic3r::app_slice::write_result_json(
-                            &outdir, code, failure.plate_id, &error_string, &failure.sliced, failure.prepare_time_ms, 0,
+                        // src/cli_slice_run.cpp:344-374: the failed plate's number, code and sentence, the plates sliced
+                        // before it, and the sentence once more on stderr. An error without an outcome of its own has the
+                        // code's sentence alone.
+                        let outcome = libslic3r::app_slice::cli_failure_reason::failure_outcome(&failure.error);
+                        let (said, status) = failed(failure.error);
+                        let code = outcome.as_ref().map_or(status, |outcome| outcome.code);
+                        let error_string =
+                            outcome.as_ref().map_or_else(|| libslic3r::app_slice::cli_error_sentence(code).to_owned(), |outcome| outcome.error_string.clone());
+                        let mut of_plate = failure.failed;
+                        let said_already = outcome.is_none_or(|outcome| {
+                            of_plate.error_reason = outcome.error_reason;
+                            !outcome.said && said == format!("Error: {error_string}")
+                        });
+                        let _ = libslic3r::app_slice::write_result_json_of_run(
+                            &outdir, code, failure.plate_id, &error_string, &of_plate, &failure.sliced, failure.prepare_time_ms, 0,
                         );
+                        let sentence = match (said_already, said.is_empty()) {
+                            (true, _) => said,
+                            (false, true) => format!("Error: {error_string}"),
+                            (false, false) => format!("{said}\nError: {error_string}"),
+                        };
                         Err((sentence, code))
                     }
                 };

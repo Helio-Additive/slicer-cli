@@ -490,6 +490,18 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn project_reader(&self) -> &'static ::libslic3r::engine::ProjectReader {
+        &::libslic3r::engine::ProjectReader::BAMBU_STUDIO
+    }
+
+    fn load_project_settings(&self) -> Option<::libslic3r::engine::LoadProjectSettings> {
+        None
+    }
+
+    fn front_end_unbound_gcode_placeholders(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
     fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
         // SUPPORT_NEED_CHECK (faithful): PrintObject.cpp 1335-1356, an object printed without supports is checked for
         // regions that nothing holds. `=0`: no check, as before.

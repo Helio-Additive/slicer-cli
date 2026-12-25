@@ -33,6 +33,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 
 pub mod applied_plate;
+pub mod load_project_archive;
 
 /// Preset.cpp:998-1041 `s_Preset_filament_options`
 #[rustfmt::skip]

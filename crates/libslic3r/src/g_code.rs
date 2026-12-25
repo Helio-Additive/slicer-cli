@@ -12233,6 +12233,11 @@ pub fn full_print_config_from_settings(
     let Some(map) = settings.as_object() else {
         return cfg;
     };
+    if map.contains_key(crate::print::SETTINGS_OF_CONFIG) {
+        let config = crate::print::full_print_config_from_settings(settings);
+        let _ = cfg.apply(&config, true);
+        return cfg;
+    }
     const META: [&str; 12] = [
         "version",
         "is_custom_defined",

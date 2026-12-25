@@ -5,12 +5,44 @@ use crate::gcode::g_code_processor::{NOT_GENERATE_TIMELAPSE, NOT_SUPPORT_TRADITI
 use crate::print::Print;
 use serde_json::{json, Value};
 
+/// `diagnostics::held_events` (src/diagnostic_output.hpp): the records of a step whose outcome decides whether they are said.
+static HELD_EVENTS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+fn held_events() -> std::sync::MutexGuard<'static, Option<Vec<String>>> {
+    HELD_EVENTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Hold the records from here on.
+pub(super) fn hold_events() {
+    *held_events() = Some(Vec::new());
+}
+
+/// The records held since [`hold_events`]; the next ones are said again.
+pub(super) fn take_held_events() -> Vec<String> {
+    held_events().take().unwrap_or_default()
+}
+
+/// diagnostic_output.hpp `write_event`: a record on stdout, or among the held ones.
+pub(super) fn write_record(record: &str) {
+    use std::io::Write;
+    if let Some(held) = held_events().as_mut() {
+        held.push(record.to_owned());
+        return;
+    }
+    let mut out = std::io::stdout();
+    let _ = out.write_all(record.as_bytes());
+    let _ = out.flush();
+}
+
 /// cli_events.hpp `emit_event`: one record on stdout.
 pub fn emit_event(event: &Value) {
-    use std::io::Write;
-    let mut out = std::io::stdout();
-    let _ = out.write_all(format!("\n[[SLICER_EVENT]] {event}\n").as_bytes());
-    let _ = out.flush();
+    write_record(&format!("\n[[SLICER_EVENT]] {}\n", super::nlohmann_to_chars::dump(event)));
+}
+
+/// src/cli_load_slice_inputs.cpp `announce_noted_warning`: the record of values out of range, and its sentence on stderr.
+pub(super) fn announce_noted_warning(event: &Value) {
+    emit_event(event);
+    eprintln!("Warning: {}", event["message"].as_str().unwrap_or_default());
 }
 
 /// cli_engine_events.cpp `emit_config_substitutions`: one record for every substitution, then one with the unknown keys.

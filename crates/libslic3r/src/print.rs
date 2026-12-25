@@ -9527,6 +9527,11 @@ pub fn print_object_has_brim_bambu(config: &crate::print_config::config_def::Dyn
         && config.opt_int("raft_layers") <= 0
 }
 
+/// The key that marks settings written from a configuration the engine has read (`true`): their names and words are the
+/// engine's own already, so its rules for old files (`PrintConfigDef::handle_legacy`) do not touch them again. They would
+/// drop an option the engine reads from no file, whose value comes from the presets.
+pub const SETTINGS_OF_CONFIG: &str = "settings of a configuration";
+
 /// The full configuration made from resolved settings the way
 /// `ConfigBase::load_from_json` reads a settings file (Config.cpp:885-1243): a
 /// string value is deserialized as it is and an array is joined as the engine's
@@ -9545,6 +9550,7 @@ pub fn full_print_config_from_settings(settings: &serde_json::Value) -> crate::p
     };
     let def = config.def();
     let mut ctxt = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::EnableSilent);
+    let of_config = map.contains_key(SETTINGS_OF_CONFIG);
     let mut entries: Vec<(&String, &serde_json::Value)> = map.iter().collect();
     entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     for (key, value) in entries {
@@ -9556,9 +9562,15 @@ pub fn full_print_config_from_settings(settings: &serde_json::Value) -> crate::p
             },
             _ => continue,
         };
-        let _ = config.set_deserialize_nothrow(key, &value_str, &mut ctxt, false);
+        if of_config {
+            let _ = config.set_deserialize_raw(key, &value_str, &mut ctxt, false);
+        } else {
+            let _ = config.set_deserialize_nothrow(key, &value_str, &mut ctxt, false);
+        }
     }
-    let _ = crate::engine::engine().handle_legacy_composite(&mut config);
+    if !of_config {
+        let _ = crate::engine::engine().handle_legacy_composite(&mut config);
+    }
     let missing: Vec<String> = defaults.keys().into_iter().filter(|k| !config.has(k)).collect();
     let _ = config.apply_only(&defaults, &missing, true);
     config
