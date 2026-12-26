@@ -35,6 +35,11 @@ impl EngineOptions {
         self.0.as_deref().expect("EngineOptions: the installed engine keeps no options of its own here")
     }
 
+    /// The options, of an engine that keeps them.
+    pub fn options(&self) -> Option<&DynamicPrintConfig> {
+        self.0.as_deref()
+    }
+
     /// The filaments a print of `num_extruders` filaments can name, with those an engine makes by mixing the real ones:
     /// `num_extruders` for an engine that keeps no options of its own.
     pub fn num_total_filaments(&self, num_extruders: usize) -> usize {

@@ -836,7 +836,7 @@ impl PrintObject {
         if let Some(object_layers) = self.object_layers.as_ref() {
             slicer.set_object_layers(object_layers.clone());
         }
-        let region_configs: Vec<_> = self.all_regions().iter().map(|region| region.config().engine_options.get().clone()).collect();
+        let region_configs: Vec<_> = self.all_regions().iter().filter_map(|region| region.config().engine_options.options().cloned()).collect();
         slicer.set_slice_z_offset(crate::engine::engine().object_slice_z_offset(&region_configs));
         // PrintObjectSlice.cpp:144 — slice-contour simplification resolution:
         //   params_base.resolution = print_config.resolution <= 0.001 ? 0.0f : 0.0025;
