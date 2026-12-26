@@ -149,6 +149,8 @@ pub struct GCodeLine {
     m_raw: String,
     /// GCodeReader.hpp:89: float m_axis[NUM_AXES];
     m_axis: [f32; NUM_AXES],
+    /// OrcaSlicer's `double m_axis_precise[NUM_AXES]`: the values before they are rounded to floats.
+    m_axis_precise: [f64; NUM_AXES],
     /// GCodeReader.hpp:90: uint32_t m_mask;
     m_mask: u32,
 }
@@ -159,6 +161,7 @@ impl GCodeLine {
         let mut g = Self {
             m_raw: String::new(),
             m_axis: [0.0; NUM_AXES],
+            m_axis_precise: [0.0; NUM_AXES],
             m_mask: 0,
         };
         g.reset();
@@ -169,6 +172,7 @@ impl GCodeLine {
     pub fn reset(&mut self) {
         self.m_mask = 0;
         self.m_axis = [0.0; NUM_AXES];
+        self.m_axis_precise = [0.0; NUM_AXES];
         self.m_raw.clear();
     }
 
@@ -213,6 +217,11 @@ impl GCodeLine {
     /// GCodeReader.hpp:31: float value(Axis axis) const { return m_axis[axis]; }
     pub fn value(&self, axis: Axis) -> f32 {
         self.m_axis[axis.index()]
+    }
+
+    /// The value of the axis as the line writes it, for OrcaSlicer's `GCodeProcessor::process_G1`.
+    pub fn precise_value(&self, axis: Axis) -> f64 {
+        self.m_axis_precise[axis.index()]
     }
 
     /// GCodeReader.hpp:32: bool has(char axis) const;
@@ -460,6 +469,7 @@ impl GCodeLine {
         }
         // m_axis[axis] = new_value;
         self.m_axis[axis.index()] = new_value;
+        self.m_axis_precise[axis.index()] = new_value as f64;
         // m_mask |= 1 << int(axis);
         self.m_mask |= 1 << axis.index();
     }
@@ -733,6 +743,7 @@ impl GCodeReader {
                         if axis != UNKNOWN_AXIS {
                             // gline.m_axis[int(axis)] = float(v);
                             gline.m_axis[axis] = v as f32;
+                            gline.m_axis_precise[axis] = v;
                         }
                         // gline.m_mask |= 1 << int(axis);
                         gline.m_mask |= 1 << axis;

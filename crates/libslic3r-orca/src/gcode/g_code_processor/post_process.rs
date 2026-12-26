@@ -8,11 +8,11 @@ use libslic3r::g_code_reader::{GCodeLine, GCodeReader};
 use libslic3r::gcode::g_code_processor::{parse_number, ETimeMode};
 use libslic3r::log_crate as log;
 use libslic3r::locales_utils::{float_to_string_decimal_point, string_to_double_decimal_point};
-use libslic3r::utils::get_time_dhms;
+use libslic3r::utils::{get_time_dhms, short_time};
 use std::collections::VecDeque;
 use std::f64::consts::PI;
 
-/// What sets the lines of one time machine apart: GCodeProcessor.cpp:688-694 and 4444-4461.
+/// What sets the lines of one time machine apart: GCodeProcessor.cpp:2852-2856 and 1286-1312.
 struct ModeText {
     /// `line_m73_main_mask`, the letters of the percentage and the remaining time
     main: [char; 2],
@@ -24,6 +24,7 @@ struct ModeText {
 const MODE_TEXTS: [ModeText; ETimeMode::COUNT] =
     [ModeText { main: ['P', 'R'], stop: 'C', name: "normal" }, ModeText { main: ['Q', 'S'], stop: 'D', name: "silent" }];
 
+/// The times are doubles, and are handed over as floats.
 fn time_in_minutes(time_in_seconds: f32) -> i32 {
     ((time_in_seconds + 0.5) / 60.0) as i32
 }
@@ -61,7 +62,7 @@ struct LineData {
     times: [f32; ETimeMode::COUNT],
 }
 
-/// GCodeProcessor.cpp:4115-4402 `class ExportLines`: helper class to modify and export gcode. The lines leave its cache
+/// GCodeProcessor.cpp:903-1167 `class ExportLines`: helper class to modify and export gcode. The lines leave its cache
 /// for the text that is returned in the end, not for a file.
 struct ExportLines<'a> {
     m_write_type: EWriteType,
@@ -95,26 +96,40 @@ impl<'a> ExportLines<'a> {
         }
     }
 
-    /// The C++ also returns the number of internal G1 lines (from G2/G3 splitting) processed. There are none: no arc is
-    /// split (see `TimeBlock`).
-    fn update(&mut self, line: &str, lines_counter: usize, g1_lines_counter: usize) {
+    /// GCodeProcessor.cpp:995-1036: the number of internal G1 lines (from G2/G3 splitting) processed.
+    fn update(&mut self, line: &str, lines_counter: usize, g1_lines_counter: usize) -> usize {
         self.m_gcode_lines_map.push((lines_counter, 0));
 
         if !["G0", "G1", "G2", "G3", "G28"].into_iter().any(|cmd| GCodeLine::cmd_is_str(line, cmd)) {
-            return;
+            return 0;
         }
-        let g1_lines_counter = g1_lines_counter + 1;
+        let first_g1_line = g1_lines_counter + 1;
 
         let cache = &self.m_machines[NORMAL].g1_times_cache;
-        while cache.get(self.m_times_cache_id).is_some_and(|item| (item.id as usize) < g1_lines_counter) {
+        while cache.get(self.m_times_cache_id).is_some_and(|item| (item.id as usize) < first_g1_line) {
             self.m_times_cache_id += 1;
         }
+        if cache.get(self.m_times_cache_id).is_none_or(|item| item.id as usize > first_g1_line) {
+            return 0;
+        }
+
+        // search for internal G1 lines
+        let mut internal_g1_lines = 0;
+        if GCodeLine::cmd_is_str(line, "G2") || GCodeLine::cmd_is_str(line, "G3") {
+            while cache.get(self.m_times_cache_id).is_some_and(|item| item.remaining_internal_g1_lines > 0) {
+                self.m_times_cache_id += 1;
+                internal_g1_lines += 1;
+            }
+        }
+
+        let g1_lines_counter = first_g1_line + internal_g1_lines;
         if let Some(item) = cache.get(self.m_times_cache_id).filter(|item| item.id as usize == g1_lines_counter) {
             self.m_times[NORMAL] = item.elapsed_time;
             if let Some(item) = self.m_machines[STEALTH].g1_times_cache.get(self.m_times_cache_id) {
                 self.m_times[STEALTH] = item.elapsed_time;
             }
         }
+        internal_g1_lines
     }
 
     /// add the given gcode line to the cache
@@ -240,11 +255,14 @@ impl<'a> ExportLines<'a> {
     }
 }
 
-/// The filament used, as the comments of the G-code list it (GCodeProcessor.cpp:4042-4057).
+/// The filament used, as the comments of the G-code list it (GCodeProcessor.cpp:1182-1199).
 struct UsedFilament {
     /// The text a comment begins with (`PrintStatistics::FilamentUsedMmMask` and so on, Print.cpp:3390-3401), and the
     /// numbers it is to hold.
     comments: [(&'static str, Vec<f64>); 6],
+    total_mm: f64,
+    total_g: f64,
+    total_cost: f64,
 }
 
 impl UsedFilament {
@@ -261,6 +279,9 @@ impl UsedFilament {
             total_cost += cost[id];
         }
         UsedFilament {
+            total_mm: mm.iter().fold(0.0, |total, mm| total + mm),
+            total_g,
+            total_cost,
             comments: [
                 ("; filament used [mm] =", mm),
                 ("; filament used [g] =", g),
@@ -272,7 +293,7 @@ impl UsedFilament {
         }
     }
 
-    /// The function `process_used_filament` (GCodeProcessor.cpp:4479-4506)
+    /// The function `process_used_filament` (GCodeProcessor.cpp:1328-1356)
     fn comment_for(&self, gcode_line: &str) -> Option<String> {
         let (tag, values) = self.comments.iter().find(|(tag, _)| gcode_line.starts_with(tag))?;
         let mut line = tag.to_string();
@@ -284,7 +305,7 @@ impl UsedFilament {
     }
 }
 
-/// What the `M73` lines last said (GCodeProcessor.cpp:4103-4113) and where the search for the next one goes on.
+/// What the `M73` lines last said (GCodeProcessor.cpp:1242-1252) and where the search for the next one goes on.
 struct Exported {
     /// percent, remaining time
     main: (i32, i32),
@@ -297,6 +318,9 @@ struct PostProcessor<'a> {
     processor: &'a GCodeProcessor,
     export_lines: ExportLines<'a>,
     exported: [Exported; ETimeMode::COUNT],
+    /// Orca: the current layer during the post-processing pass, so that preheat M104s emitted for tool changes on the first
+    /// layer use the correct first-layer temperature. 0 before the first layer.
+    current_layer_id: u32,
     warnings: Vec<String>,
 }
 
@@ -321,7 +345,7 @@ impl PostProcessor<'_> {
         format!("M73 {}{}\n", MODE_TEXTS[mode].stop, format_time_float(time))
     }
 
-    /// GCodeProcessor.cpp:4407-4477: replace placeholder lines with the proper final value
+    /// GCodeProcessor.cpp:1262-1326: replace placeholder lines with the proper final value
     fn process_placeholders(&mut self, gcode_line: &str) -> bool {
         let processor = self.processor;
         // remove trailing '\n' and the ';' the line begins with
@@ -338,7 +362,7 @@ impl PostProcessor<'_> {
             let mut processed = false;
             for (i, machine) in machines.iter().enumerate().filter(|(_, machine)| machine.enabled) {
                 // export pair <percent, remaining time>
-                let (percent, time) = if is_first_line { (0, time_in_minutes(machine.time)) } else { (100, 0) };
+                let (percent, time) = if is_first_line { (0, time_in_minutes(machine.time as f32)) } else { (100, 0) };
                 self.export_lines.append_line(self.format_line_m73_main(i, percent, time), false);
                 processed = true;
 
@@ -353,9 +377,9 @@ impl PostProcessor<'_> {
         } else if is_tag(ETags::EstimatedPrintingTimePlaceholder) {
             let written = || machines.iter().zip(&MODE_TEXTS).enumerate().filter(|(i, (machine, _))| *i == NORMAL || machine.enabled);
             for (_, (machine, text)) in written() {
-                let time = get_time_dhms(machine.time);
+                let time = get_time_dhms(machine.time as f32);
                 let line = if processor.s_is_bbl_printer {
-                    let model_time = get_time_dhms(machine.time - machine.prepare_time);
+                    let model_time = get_time_dhms((machine.time - machine.prepare_time as f64) as f32);
                     format!("; model printing time: {model_time}; total estimated time: {time}\n")
                 } else {
                     // Orca: compatibility with klipper_estimator
@@ -364,7 +388,7 @@ impl PostProcessor<'_> {
                 self.export_lines.append_line(line, false);
             }
             for (_, (machine, text)) in written() {
-                let time = get_time_dhms(machine.prepare_time);
+                let time = get_time_dhms(machine.first_layer_time);
                 self.export_lines.append_line(format!("; estimated first layer printing time ({} mode) = {time}\n", text.name), false);
             }
             true
@@ -378,8 +402,41 @@ impl PostProcessor<'_> {
         }
     }
 
-    /// GCodeProcessor.cpp:4527-4594: add lines M73 to exported gcode
-    fn process_line_g1(&mut self, g1_lines_counter: usize) {
+    /// GCodeProcessor.cpp:1358-1425: the placeholders within a line, for the times and the filament used, and for the print
+    /// statistics known only after export.
+    fn process_inline_placeholders(&self, gcode_line: &str, used_filament: &UsedFilament) -> String {
+        let processor = self.processor;
+        let time = processor.get_time(ETimeMode::Normal).max(0.0);
+        let total_seconds = time as i32;
+        let day_remainder_seconds = total_seconds % 86400;
+        let silent_time = if processor.is_stealth_time_estimator_enabled() {
+            processor.get_time_dhm(ETimeMode::Stealth)
+        } else {
+            short_time("N/A")
+        };
+        let costs = &processor.print_costs;
+        let decimal = |value: f64| float_to_string_decimal_point(value, 2);
+        let values = [
+            (ETags::PrintTimeTotalSecPlaceholder, decimal(time)),
+            (ETags::PrintTimeDayPlaceholder, (total_seconds / 86400).to_string()),
+            (ETags::PrintTimeHourPlaceholder, (day_remainder_seconds / 3600).to_string()),
+            (ETags::PrintTimeMinutePlaceholder, ((day_remainder_seconds % 3600) / 60).to_string()),
+            (ETags::PrintTimeSecPlaceholder, (day_remainder_seconds % 60).to_string()),
+            (ETags::UsedFilamentLengthPlaceholder, decimal(used_filament.total_mm / 1000.0)),
+            (ETags::NormalPrintTimePlaceholder, processor.get_time_dhm(ETimeMode::Normal)),
+            (ETags::SilentPrintTimePlaceholder, silent_time),
+            (ETags::TotalWeightPlaceholder, decimal(used_filament.total_g)),
+            (ETags::TotalCostPlaceholder, decimal(used_filament.total_cost + costs.time_cost * time / 3600.0)),
+            (ETags::TotalWipeTowerCostPlaceholder, decimal(costs.total_wipe_tower_cost)),
+            (ETags::TotalWipeTowerFilamentPlaceholder, decimal(costs.total_wipe_tower_filament)),
+        ];
+        values.into_iter().fold(gcode_line.to_string(), |line, (tag, value)| {
+            line.replace(reserved_tag(tag, processor.s_is_bbl_printer), &value)
+        })
+    }
+
+    /// GCodeProcessor.cpp:1444-1511: add lines M73 to exported gcode
+    fn process_line_move(&mut self, g1_lines_counter: usize) {
         let processor = self.processor;
         for (i, machine) in processor.m_time_processor.machines.iter().enumerate().filter(|(_, machine)| machine.enabled) {
             // export pair <percent, remaining time>
@@ -391,7 +448,10 @@ impl PostProcessor<'_> {
             let next_item = machine.g1_times_cache.get(*it + 1);
             let Some(item) = machine.g1_times_cache.get(*it).filter(|item| item.id as usize == g1_lines_counter) else { continue };
 
-            let to_export_main = ((100.0 * item.elapsed_time / machine.time) as i32, time_in_minutes(machine.time - item.elapsed_time));
+            let to_export_main = (
+                ((100.0 * item.elapsed_time) as f64 / machine.time) as i32,
+                time_in_minutes((machine.time - item.elapsed_time as f64) as f32),
+            );
             if self.exported[i].main != to_export_main {
                 self.export_lines.append_line(self.format_line_m73_main(i, to_export_main.0, to_export_main.1), true);
                 self.exported[i].main = to_export_main;
@@ -428,7 +488,7 @@ impl PostProcessor<'_> {
         }
     }
 
-    /// GCodeProcessor.cpp:4596-4671: add lines M104 to exported gcode
+    /// GCodeProcessor.cpp:1522-1603: add lines M104 to exported gcode
     fn process_line_t(&mut self, gcode_line: &str, backtrace: Backtrace) {
         let processor = self.processor;
         let cmd = GCodeLine::extract_cmd(gcode_line);
@@ -441,22 +501,23 @@ impl PostProcessor<'_> {
         if tool_number == -1 {
             return;
         }
-        let count = processor.m_extruder_temps_config.len();
+        let count = processor.m_filament_nozzle_temp.len();
         if tool_number < 0 || count as i32 <= tool_number {
             // Found an invalid value. The C++ means to clamp it to a valid one, but hands std::clamp the bounds first and
             // the number last: what comes out is the last extruder.
             tool_number = count as i32 - 1;
             // emit warning
             let warning = format!(
-                "GCode Post-Processor encountered an invalid toolchange, maybe from a custom gcode:\n> {gcode_line}Generated M104 lines may be incorrect."
+                "The G-code post-processor encountered an invalid tool change, maybe from custom G-code:\n> {gcode_line}Generated M104 lines may be incorrect."
             );
             log::error!("{warning}");
             self.warnings.push(warning);
         }
 
         let temperatures =
-            if processor.m_layer_id != 1 { &processor.m_extruder_temps_config } else { &processor.m_extruder_temps_first_layer_config };
-        let temperature = temperatures[tool_number as usize] as i32;
+            if self.current_layer_id > 1 { &processor.m_filament_nozzle_temp } else { &processor.m_filament_nozzle_temp_first_layer };
+        let temperature = temperatures[tool_number as usize];
+        let real_tool = processor.m_physical_extruder_map.get(tool_number as usize).copied().unwrap_or(tool_number);
         let line_inserter = |time_diffs: &[f32]| {
             let seconds = |time: f32| time.round() as i32;
             // Orca: M104.1 for XL printers, I can't find the documentation for this so I copied the C++ comments from
@@ -473,9 +534,8 @@ impl PostProcessor<'_> {
                 let times: String = ['P', 'Q'].iter().zip(time_diffs).map(|(letter, time)| format!(" {letter}{}", seconds(*time))).collect();
                 format!("M104.1 T{tool_number}{times} S{temperature}\n")
             } else {
-                let comment = format!("preheat T{tool_number} time: {}s", seconds(time_diffs[0]));
-                let temperature = (temperature + processor.m_delta_temperature) as u32;
-                GCodeWriter::set_temperature_flavor(temperature, processor.m_flavor, false, tool_number, &comment)
+                let comment = format!("preheat T{real_tool} time: {}s", seconds(time_diffs[0]));
+                GCodeWriter::set_temperature_flavor(temperature as u32, processor.m_flavor, false, real_tool, &comment)
             }
         };
         let line_replacer = |line: &str| {
@@ -484,7 +544,7 @@ impl PostProcessor<'_> {
             }
             let mut gline = GCodeLine::new();
             GCodeReader::new().parse_line_str(line, |_, l| gline = l.clone());
-            let cools_tool = gline.has_value(b'T').is_some_and(|val| val as i32 == tool_number) && gline.raw().contains("cooldown");
+            let cools_tool = gline.has_value(b'T').is_some_and(|val| val as i32 == real_tool) && gline.raw().contains("cooldown");
             cools_tool.then(|| "; removed M104\n".to_string())
         };
         self.export_lines.insert_lines(backtrace, &cmd, line_inserter, line_replacer);
@@ -504,7 +564,7 @@ fn next_line(gcode: &str, begin: usize) -> &str {
 }
 
 impl GCodeProcessor {
-    /// GCodeProcessor.cpp:4030-4769. The C++ rewrites the file it was initialized with; this takes its text and returns
+    /// GCodeProcessor.cpp:1169-1951. The C++ rewrites the file it was initialized with; this takes its text and returns
     /// the new one.
     pub(super) fn run_post_process(&mut self, gcode: &str) -> String {
         let used_filament = UsedFilament::new(&self.m_result);
@@ -515,9 +575,10 @@ impl GCodeProcessor {
             processor: self,
             export_lines: ExportLines::new(write_type, machines),
             exported: std::array::from_fn(|i| {
-                let time = time_in_minutes(machines[i].time);
+                let time = time_in_minutes(machines[i].time as f32);
                 Exported { main: (0, time), stop: time, g1_times_cache_it: 0 }
             }),
+            current_layer_id: 0,
             warnings: Vec::new(),
         };
 
@@ -534,17 +595,25 @@ impl GCodeProcessor {
             let gcode_line = next_line(gcode, begin);
             begin += gcode_line.len();
             line_id += 1;
-            post.export_lines.update(gcode_line, line_id, g1_lines_counter);
+            let internal_g1_lines = post.export_lines.update(gcode_line, line_id, g1_lines_counter);
+            let is_layer_change = |tag: &str| tag == reserved_tag(ETags::LayerChange, post.processor.s_is_bbl_printer);
+            if gcode_line.trim_end_matches(['\r', '\n']).strip_prefix(';').is_some_and(is_layer_change) {
+                post.current_layer_id += 1;
+            }
             // replace placeholder lines
             if !post.process_placeholders(gcode_line) {
+                // Every inline placeholder contains '@', so a line without one has nothing to replace.
+                let replaced = gcode_line.contains('@').then(|| post.process_inline_placeholders(gcode_line, &used_filament));
+                let gcode_line = replaced.as_deref().unwrap_or(gcode_line);
                 let is = |cmd: &str| GCodeLine::cmd_is_str(gcode_line, cmd);
                 if let Some(comment) = used_filament.comment_for(gcode_line) {
                     post.export_lines.append_line(comment, false);
                 } else if is("G0") || is("G1") || is("G2") || is("G3") {
+                    // An arc is as many lines as it has chords.
                     post.export_lines.append_line(gcode_line.to_string(), false);
                     // add lines M73 where needed
-                    post.process_line_g1(g1_lines_counter);
-                    g1_lines_counter += 1;
+                    post.process_line_move(g1_lines_counter + internal_g1_lines);
+                    g1_lines_counter += 1 + internal_g1_lines;
                 } else {
                     if is("G28") {
                         g1_lines_counter += 1;

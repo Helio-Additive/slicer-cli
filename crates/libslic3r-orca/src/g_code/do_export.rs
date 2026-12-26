@@ -20,7 +20,7 @@ use crate::gcode::adaptive_pa_processor::AdaptivePAProcessor;
 use crate::gcode::cooling_buffer::CoolingBuffer;
 use crate::gcode::fan_mover::FanMover;
 use crate::gcode::ordering_strategies::{chain_instances_best_of, chain_instances_snake};
-use crate::gcode::g_code_processor::{contains_reserved_tags, GCodeProcessor, GCodeProcessorResult};
+use crate::gcode::g_code_processor::{contains_reserved_tags, GCodeProcessor, GCodeProcessorResult, PrintCosts};
 use crate::gcode::pressure_equalizer::PressureEqualizer;
 use crate::gcode::small_area_infill_flow_compensator::SmallAreaInfillFlowCompensator;
 use crate::gcode::spiral_vase::SpiralVase;
@@ -589,6 +589,8 @@ impl<'a> GCode<'a> {
         let mut processor = GCodeProcessor::new(print.is_bbl_printer());
         processor.initialize("");
         processor.reset();
+        processor.initialize_from_context(print.get_layered_nozzle_group_result().cloned());
+        processor.initialize_result_moves();
         processor.apply_config(print.config());
 
         let mut file = GCodeOutputStream::default();
@@ -618,6 +620,12 @@ impl<'a> GCode<'a> {
         result.timelapse_warning_code = this.m_timelapse_warning_code;
         result.support_traditional_timelapse = this.m_support_traditional_timelapse;
         result.long_retraction_when_cut = activate_long_retraction_when_cut;
+        result.nozzle_group_result = print.get_layered_nozzle_group_result().cloned();
+        processor.print_costs = PrintCosts {
+            time_cost: print.config().float("time_cost"),
+            total_wipe_tower_cost: this.m_print_statistics.total_wipe_tower_cost,
+            total_wipe_tower_filament: this.m_print_statistics.total_wipe_tower_filament,
+        };
 
         // FIDELITY-NOTE: partial. `filament_printable_reuslt` (3015-3027) and what `check_multi_extruder_gcode_valid` finds
         // (3028-3036) are not filled in, nothing of a command line reads them.
@@ -667,7 +675,7 @@ impl<'a> GCode<'a> {
     /// GCode.cpp:2027-2070
     fn update_print_estimated_stats(&mut self, processor: &GCodeProcessor) {
         let result = processor.get_result();
-        let normal_print_time = result.print_statistics.modes[0].time as f64;
+        let normal_print_time = result.times[0];
 
         // update filament statictics
         let mut total_extruded_volume = 0.0;
