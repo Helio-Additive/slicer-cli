@@ -247,8 +247,16 @@ impl Engine for BambuStudio {
         ::libslic3r::engine::FrontEndNames { app: "BambuStudio", engine: "bambustudio" }
     }
 
-    fn plate_times(&self, stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
-        ::libslic3r::app_slice::plate_report::plate_times_bambu(stat)
+    fn plate_report_names_nozzles(&self) -> bool {
+        true
+    }
+
+    fn front_end_lists_classed_warnings(&self) -> bool {
+        false
+    }
+
+    fn print_slices_objects_first(&self) -> bool {
+        false
     }
 
     fn slicing_status_percents(&self) -> &'static [usize] {
@@ -671,6 +679,10 @@ impl Engine for BambuStudio {
         several_objects: bool,
     ) -> (Vec<::libslic3r::geometry::Polygon>, Vec<(::libslic3r::geometry::Polygon, f32)>) {
         ::libslic3r::print::by_object_collisions_bambu(model, config, several_objects)
+    }
+
+    fn layered_print_has_collisions(&self) -> bool {
+        false
     }
 
     fn print_extruders(&self, print: &::libslic3r::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {

@@ -2,14 +2,18 @@
 
 use crate::clipper_utils::diff;
 use crate::material_type;
-use crate::print_config::bed_exclude::get_bed_shape;
+use crate::print_config::bed_exclude::{get_bed_shape, BedExcludeRegion};
+use ::libslic3r::aabb_tree_indirect::intersect_triangle;
 use ::libslic3r::bounding_box::BoundingBoxf;
 use ::libslic3r::build_volume::{BuildVolume, ObjectState, SCENE_EPSILON};
-use ::libslic3r::geometry::geometry::Transform3d;
-use ::libslic3r::geometry::{Point, Polygon, Polygons, Vec2d};
-use ::libslic3r::libslic3r::{scaling_factor, PointRound};
-use ::libslic3r::model::{volume_print_state_bambu, ExtruderParams, GlobalSpeedMap, ModelObject, ModelVolume};
+use ::libslic3r::geometry::geometry::eigen::transform_inverse;
+use ::libslic3r::geometry::geometry::{Transform3d, Vec3d};
+use ::libslic3r::geometry::{ExPolygon, Point, Point3F, Polygon, Polygons, Vec2d};
+use ::libslic3r::libslic3r::{scaling_factor, PointRound, EPSILON};
+use ::libslic3r::model::{eigen_mul_affine, eigen_transform_point, volume_print_state_bambu, ExtruderParams, GlobalSpeedMap, ModelInstance, ModelObject, ModelVolume};
 use ::libslic3r::print_config::config_def::DynamicPrintConfig;
+use ::libslic3r::tesselate::triangulate_expolygon_2d;
+use ::libslic3r::triangle_mesh::{indexed_triangle_set, its_unnormalized_normal};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use std::collections::BTreeMap;
 
@@ -116,4 +120,197 @@ fn get_thermal_length(model_volume: &ModelVolume, object: &ModelObject, extruder
 /// of a group is decided by the volume with shortest thermal length.
 pub fn get_thermal_length_of_group(model_volumes: &[&ModelVolume], object: &ModelObject, extruder_params: &BTreeMap<usize, ExtruderParams>) -> f64 {
     model_volumes.iter().map(|volume| get_thermal_length(volume, object, extruder_params)).fold(1250., f64::min)
+}
+
+/// Model.cpp:3569-3574 `struct ExclusionPrismFootprintTriangle`
+struct ExclusionPrismFootprintTriangle {
+    vertices: [Vec2d; 3],
+    min: Vec2d,
+    max: Vec2d,
+}
+
+/// Model.cpp:3576-3579
+fn cross_2d(a: Vec2d, b: Vec2d) -> f64 {
+    a.x.mul_add(b.y, -(a.y * b.x))
+}
+
+/// Model.cpp:3581-3621 `clip_polygon_by_signed_distance(const std::vector<Vec3d> &input, DistanceFn distance)`
+fn clip_polygon_by_signed_distance(input: &[Vec3d], distance: impl Fn(&Vec3d) -> f64) -> Vec<Vec3d> {
+    const CLIP_EPSILON: f64 = 1e-8;
+    const DUPLICATE_EPSILON_SQ: f64 = 1e-16;
+
+    let mut output: Vec<Vec3d> = Vec::new();
+    let Some(mut prev) = input.last().copied() else { return output };
+    let mut append_point = |point: Vec3d| {
+        if output.last().is_none_or(|back| (back - point).norm_squared() > DUPLICATE_EPSILON_SQ) {
+            output.push(point);
+        }
+    };
+    let mut prev_distance = distance(&prev);
+    let mut prev_inside = prev_distance >= -CLIP_EPSILON;
+    for &curr in input {
+        let curr_distance = distance(&curr);
+        let curr_inside = curr_distance >= -CLIP_EPSILON;
+        if curr_inside != prev_inside {
+            let denom = prev_distance - curr_distance;
+            if denom.abs() > CLIP_EPSILON {
+                let t = prev_distance / denom;
+                append_point(prev + t * (curr - prev));
+            }
+        }
+        if curr_inside {
+            append_point(curr);
+        }
+        (prev, prev_distance, prev_inside) = (curr, curr_distance, curr_inside);
+    }
+    if output.len() > 1 && (output[0] - output[output.len() - 1]).norm_squared() <= DUPLICATE_EPSILON_SQ {
+        output.pop();
+    }
+    output
+}
+
+/// Model.cpp:3623-3662 `triangulated_prism_footprints(const Polygon &polygon)`
+fn triangulated_prism_footprints(polygon: &Polygon) -> Vec<ExclusionPrismFootprintTriangle> {
+    if polygon.points.len() < 3 {
+        return Vec::new();
+    }
+    let mut expolygon = ExPolygon::new(polygon.clone());
+    expolygon.contour.make_counter_clockwise();
+    let mut triangles: Vec<Vec2d> = triangulate_expolygon_2d(&expolygon, false).unwrap_or_default().iter().map(|v| Vec2d::new(v.x, v.y)).collect();
+    if triangles.is_empty() {
+        let unscaled = |point: &Point| Vec2d::new(point.x as f64 * scaling_factor(), point.y as f64 * scaling_factor());
+        for pair in polygon.points[1..].windows(2) {
+            triangles.extend([unscaled(&polygon.points[0]), unscaled(&pair[0]), unscaled(&pair[1])]);
+        }
+    }
+    let to = |from: Vec2d, to: Vec2d| Vec2d::new(to.x - from.x, to.y - from.y);
+    let mut out = Vec::with_capacity(triangles.len() / 3);
+    for tri in triangles.chunks_exact(3) {
+        let mut vertices = [tri[0], tri[1], tri[2]];
+        let area = cross_2d(to(vertices[0], vertices[1]), to(vertices[0], vertices[2]));
+        if area.abs() <= EPSILON {
+            continue;
+        }
+        if area < 0. {
+            vertices.swap(1, 2);
+        }
+        let extreme = |pick: fn(f64, f64) -> f64| {
+            Vec2d::new(pick(pick(vertices[0].x, vertices[1].x), vertices[2].x), pick(pick(vertices[0].y, vertices[1].y), vertices[2].y))
+        };
+        out.push(ExclusionPrismFootprintTriangle { min: extreme(f64::min), max: extreme(f64::max), vertices });
+    }
+    out
+}
+
+/// Model.cpp:3678-3702 `clip_model_triangle_to_prism(..)`
+fn clip_model_triangle_to_prism(triangle: &[Vec3d; 3], z_min: f64, z_max: f64, footprint: &ExclusionPrismFootprintTriangle) -> Vec<Vec3d> {
+    let mut clipped = clip_polygon_by_signed_distance(triangle, |p| p.z - z_min);
+    clipped = clip_polygon_by_signed_distance(&clipped, |p| z_max - p.z);
+    for i in 0..3 {
+        if clipped.len() < 3 {
+            break;
+        }
+        let (a, b) = (footprint.vertices[i], footprint.vertices[(i + 1) % 3]);
+        let edge = Vec2d::new(b.x - a.x, b.y - a.y);
+        clipped = clip_polygon_by_signed_distance(&clipped, |p| cross_2d(edge, Vec2d::new(p.x - a.x, p.y - a.y)));
+    }
+    clipped
+}
+
+/// Model.cpp:3704-3713
+fn polygon_3d_area2(polygon: &[Vec3d]) -> f64 {
+    if polygon.len() < 3 {
+        return 0.;
+    }
+    let mut normal = Vec3d::zeros();
+    for pair in polygon[1..].windows(2) {
+        normal += (pair[0] - polygon[0]).cross(&(pair[1] - polygon[0]));
+    }
+    normal.norm()
+}
+
+/// Model.cpp:3733-3762 `static bool mesh_contains_point_linear(const indexed_triangle_set &its, const Vec3d &point)`. For a
+/// consistently oriented closed mesh, the nearest face points along a ray leaving it.
+fn mesh_contains_point_linear(its: &indexed_triangle_set, point: &Vec3d) -> bool {
+    const RAY_EPSILON: f64 = 1e-6;
+    let ray_direction = Point3F::new(1., 0., 0.);
+    let origin = Point3F::new(point.x, point.y, point.z);
+    let vertex = |index: i32| {
+        let v = &its.vertices[index as usize];
+        Point3F::new(v.x as f64, v.y as f64, v.z as f64)
+    };
+    let mut nearest: Option<(f64, usize)> = None;
+    for (face_id, face) in its.indices.iter().enumerate() {
+        let hit = intersect_triangle(&origin, &ray_direction, &vertex(face[0]), &vertex(face[1]), &vertex(face[2]), RAY_EPSILON);
+        if let Some((distance, _, _)) = hit {
+            if distance > 0. && nearest.is_none_or(|(nearest_hit_distance, _)| distance < nearest_hit_distance) {
+                nearest = Some((distance, face_id));
+            }
+        }
+    }
+    nearest.is_some_and(|(_, face)| its_unnormalized_normal(its, face).x as f64 > 0.)
+}
+
+/// Model.cpp:3766-3844 `bool ModelInstance::intersects_bed_exclude_region(const BedExcludeRegion &region, indexed_triangle_set
+/// *intersection_mesh) const` without a mesh for the desktop's preview.
+pub fn intersects_bed_exclude_region(model_object: &ModelObject, instance: &ModelInstance, region: &BedExcludeRegion) -> bool {
+    if region.polygon.points.len() < 3 {
+        return false;
+    }
+    let (z_min, z_max) = if region.z_min > region.z_max { (region.z_max, region.z_min) } else { (region.z_min, region.z_max) };
+    if z_max <= z_min + EPSILON {
+        return false;
+    }
+    let footprints = triangulated_prism_footprints(&region.polygon);
+    let Some(first_footprint) = footprints.first() else { return false };
+
+    let instance_matrix = instance.get_matrix(false, false, false, false);
+    for volume in model_object.volumes.iter().filter(|volume| volume.is_model_part()) {
+        let its = &volume.mesh().its;
+        if its.vertices.is_empty() || its.indices.is_empty() {
+            continue;
+        }
+        let volume_matrix = eigen_mul_affine(&instance_matrix, &volume.get_matrix(false, false, false, false));
+        for face in &its.indices {
+            let triangle = [0, 1, 2].map(|i| eigen_transform_point(&volume_matrix, &its.vertices[face[i] as usize].cast::<f64>()));
+            let range = |axis: usize| {
+                let [a, b, c] = [triangle[0][axis], triangle[1][axis], triangle[2][axis]];
+                (a.min(b).min(c), a.max(b).max(c))
+            };
+            let (tri_min_z, tri_max_z) = range(2);
+            if tri_max_z < z_min || tri_min_z > z_max {
+                continue;
+            }
+            let ((tri_min_x, tri_max_x), (tri_min_y, tri_max_y)) = (range(0), range(1));
+            for footprint in &footprints {
+                // Model.cpp:3664-3676 `triangle_bbox_intersects_prism_footprint`
+                const BBOX_EPSILON: f64 = 1e-8;
+                let near = tri_max_x >= footprint.min.x - BBOX_EPSILON
+                    && tri_min_x <= footprint.max.x + BBOX_EPSILON
+                    && tri_max_y >= footprint.min.y - BBOX_EPSILON
+                    && tri_min_y <= footprint.max.y + BBOX_EPSILON;
+                if near && polygon_3d_area2(&clip_model_triangle_to_prism(&triangle, z_min, z_max, footprint)) > 1e-8 {
+                    return true;
+                }
+            }
+        }
+
+        // Surface clipping cannot detect a prism wholly enclosed by a
+        // solid. In that topology, with no boundary crossing, one point
+        // inside the connected prism is sufficient to test containment.
+        let [a, b, c] = first_footprint.vertices;
+        let probe_world = Vec3d::new((a.x + b.x + c.x) / 3., (a.y + b.y + c.y) / 3., 0.5f64.mul_add(z_max - z_min, z_min));
+        let probe_local = eigen_transform_point(&transform_inverse(&volume_matrix), &probe_world);
+        let bbox = volume.mesh().bounding_box();
+        let inside_box = probe_local.x >= bbox.min.x
+            && probe_local.x <= bbox.max.x
+            && probe_local.y >= bbox.min.y
+            && probe_local.y <= bbox.max.y
+            && probe_local.z >= bbox.min.z
+            && probe_local.z <= bbox.max.z;
+        if inside_box && mesh_contains_point_linear(its, &probe_local) {
+            return true;
+        }
+    }
+    false
 }

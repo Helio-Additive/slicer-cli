@@ -1,6 +1,9 @@
 //! The prime tower of the print: the step `psWipeTower` of `Print::process()` (Print.cpp:3645-3679) and what reads
 //! `m_wipe_tower_data` of it.
 
+use super::applied::wipe_tower_certain_before_slicing;
+use super::compacted_tower::validate_compacted_wipe_tower_clearance;
+use super::validate::{applied_print, validate_wipe_tower_layering};
 use super::{object_config, region_config, Print};
 use crate::g_code::{chain_print_object_instances, sort_object_instances_by_model_order};
 use crate::gcode::tool_ordering::{collect_sorted_used_filaments, get_flush_volumes_matrix, get_recommended_filament_maps, ToolOrdering, NO_EXTRUDER};
@@ -172,7 +175,7 @@ fn make_step(live: &libslic3r::print::Print) -> Result<(WipeTowerStep, MadeTower
     if print.config().boolean("belt_printer") {
         return Err("OrcaSlicer's belt printers are not ported yet (Print.cpp Print::_plan_belt_purge)".to_string());
     } else if print.has_wipe_tower() {
-        print._make_wipe_tower(&mut step, &mut made)?;
+        print._make_wipe_tower(live, &mut step, &mut made)?;
     } else if print.config().int("print_sequence") != PrintSequence::ByObject.to_int() {
         // Initialize the tool ordering, so it could be used by the G-code preview slider for planning tool changes and
         // filament switches.
@@ -403,16 +406,25 @@ fn tower_bottom(data: &WipeTowerData, height: f32, (rib_width, rib_length): (f32
     }
 }
 
+/// Print.cpp:5111-5125 `Polygons Print::get_extruder_shared_printable_polygon() const`. Region reachable by every extruder =
+/// intersection of all per-extruder printable areas. For single-nozzle printers, or whenever extruder_printable_area is unpopulated
+/// / degenerate (all current single/dual profiles), fall back to the full printable_area.
+pub(super) fn extruder_shared_printable_polygon(config: &DynamicPrintConfig) -> Vec<Polygon> {
+    let extruder_printable_areas = config.opt::<ConfigOptionPointsGroups>("extruder_printable_area").map_or(&[][..], |option| &option.values);
+    if config.floats("nozzle_diameter").len() < 2 || extruder_printable_areas.iter().any(|area| area.len() < 3) {
+        return vec![Polygon::new_scale(config.points("printable_area"))];
+    }
+    let mut areas = extruder_printable_areas.iter().map(|area| Polygon::new_scale(area));
+    let Some(first) = areas.next() else {
+        return vec![Polygon::new_scale(config.points("printable_area"))];
+    };
+    areas.fold(vec![first], |shared, area| intersection(&shared[..], std::slice::from_ref(&area)))
+}
+
 impl Print<'_> {
     /// Print.cpp:5325-5743
-    ///
-    /// PARTIAL: `validate_wipe_tower_layering` (1983-2052) comes with `Print::validate()`, and so do the clearances of a tower
-    /// without its sparse layers (`validate_compacted_wipe_tower_clearance`, 1505-1640), which is refused.
-    fn _make_wipe_tower(&mut self, step: &mut WipeTowerStep, made: &mut MadeTower) -> Result<(), String> {
+    fn _make_wipe_tower(&mut self, live: &libslic3r::print::Print, step: &mut WipeTowerStep, made: &mut MadeTower) -> Result<(), String> {
         let is_wipe_tower_type2 = self.wipe_tower_type() == WipeTowerType::Type2;
-        if wipe_tower_sparse_layers_skipped(self.config()) {
-            return Err("OrcaSlicer's prime tower without sparse layers is not ported yet (Print.cpp Print::validate_compacted_wipe_tower_clearance)".to_string());
-        }
         // The C++ reads the settings of a filament that does not exist.
         let (tower_filament, filaments) = (self.config().int("wipe_tower_filament"), self.config().floats("filament_diameter").len());
         if tower_filament > filaments as i32 {
@@ -424,11 +436,26 @@ impl Print<'_> {
         tool_ordering.sort_and_build_data(self, NO_EXTRUDER, is_wipe_tower_type2)?;
 
         if tool_ordering.has_wipe_tower() {
+            // What the two checks below read, where one of them can find something.
+            let checked = self.objects().len() > 1 || wipe_tower_sparse_layers_skipped(self.config());
+            let applied = checked.then(|| applied_print(live)).transpose()?;
+            // Orca: validate() leaves the layering unchecked when only the support could change filaments, since
+            // it cannot know before slicing whether there is any support. Now that there are tool changes, check it.
+            if let Some(applied) = applied.as_ref().filter(|applied| !wipe_tower_certain_before_slicing(applied)) {
+                let error = validate_wipe_tower_layering(applied);
+                if !error.string.is_empty() {
+                    return Err(error.string);
+                }
+            }
             made.tower_layers = mark_tower_layers(&mut tool_ordering, &self.objects()[0]);
             if is_wipe_tower_type2 {
                 self.make_wipe_tower2(&mut step.wipe_tower_data, &mut tool_ordering)?;
             } else {
                 made.outer_wall = Some(self.make_wipe_tower1(&mut step.wipe_tower_data, &mut tool_ordering)?);
+            }
+            // Print.cpp:3713-3723
+            if let Some(applied) = &applied {
+                validate_compacted_wipe_tower_clearance(applied, &step.wipe_tower_data, self.wipe_tower_type())?;
             }
         }
         // Without one, don't generate any wipe tower.
@@ -744,16 +771,7 @@ impl Print<'_> {
     /// For single-nozzle printers, or whenever extruder_printable_area is unpopulated / degenerate (all current single/dual
     /// profiles), fall back to the full printable_area.
     pub fn get_extruder_shared_printable_polygon(&self) -> Vec<Polygon> {
-        let config = self.config();
-        let extruder_printable_areas = config.opt::<ConfigOptionPointsGroups>("extruder_printable_area").map_or(&[][..], |option| &option.values);
-        if config.floats("nozzle_diameter").len() < 2 || extruder_printable_areas.iter().any(|area| area.len() < 3) {
-            return vec![Polygon::new_scale(config.points("printable_area"))];
-        }
-        let mut areas = extruder_printable_areas.iter().map(|area| Polygon::new_scale(area));
-        let Some(first) = areas.next() else {
-            return vec![Polygon::new_scale(config.points("printable_area"))];
-        };
-        areas.fold(vec![first], |shared, area| intersection(&shared[..], std::slice::from_ref(&area)))
+        extruder_shared_printable_polygon(self.config())
     }
 
     /// `m_fake_wipe_tower.pos`: the place of the tower on the bed with its rib offset, which is turned as the tower is for one of

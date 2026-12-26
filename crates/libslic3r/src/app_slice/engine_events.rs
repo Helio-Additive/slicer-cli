@@ -68,12 +68,24 @@ pub(super) fn noted_warning_of_plate(plate_id: i32) -> Option<Value> {
     noted_warnings().get(&i64::from(plate_id.max(1))).cloned()
 }
 
-/// cli_engine_events.cpp `emit_config_substitutions`: one record for every substitution, then one with the unknown keys.
+/// cli_engine_events.cpp:127-130 `recorded_config_substitutions`: the replaced settings, as result.json lists them.
+static RECORDED_CONFIG_SUBSTITUTIONS: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+
+pub(super) fn recorded_config_substitutions() -> std::sync::MutexGuard<'static, Vec<Value>> {
+    RECORDED_CONFIG_SUBSTITUTIONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// cli_engine_events.cpp:132-170 `emit_config_substitutions`: one record for every substitution, then one with the unknown keys.
 pub(super) fn emit_config_substitutions(context: &ConfigSubstitutionContext, source: &str) {
     for sub in &context.substitutions {
         let opt_key = sub.opt_def.map(|d| d.opt_key.clone()).unwrap_or_default();
         let shown = sub.opt_def.map_or("<unknown>", |d| d.opt_key.as_str());
         let new_value = sub.new_value.as_ref().and_then(|v| v.serialize().ok()).unwrap_or_default();
+        if crate::engine::engine().front_end_lists_classed_warnings() {
+            eprintln!("warning: {source}: value \"{}\" for {opt_key} is not valid, using \"{new_value}\" instead", sub.old_value);
+            recorded_config_substitutions().push(json!({"class": "config_value_substituted", "file": source, "key": opt_key,
+                "old_value": sub.old_value, "new_value": new_value}));
+        }
         emit_event(&json!({"event": "config_substituted", "tag": "ForwardCompatibilitySubstitution", "source": source,
             "opt_key": opt_key, "old_value": sub.old_value, "new_value": new_value,
             "message": format!("Setting '{shown}' had an unusable value '{}'; the engine substituted a default", sub.old_value)}));

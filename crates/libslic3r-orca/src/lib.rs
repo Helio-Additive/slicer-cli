@@ -297,8 +297,16 @@ impl Engine for OrcaSlicer {
         ::libslic3r::engine::FrontEndNames { app: "OrcaSlicer", engine: "orcaslicer" }
     }
 
-    fn plate_times(&self, stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
-        front_end::plate_times(stat)
+    fn plate_report_names_nozzles(&self) -> bool {
+        true
+    }
+
+    fn front_end_lists_classed_warnings(&self) -> bool {
+        true
+    }
+
+    fn print_slices_objects_first(&self) -> bool {
+        true
     }
 
     fn slicing_status_percents(&self) -> &'static [usize] {
@@ -754,9 +762,7 @@ impl Engine for OrcaSlicer {
         this: &::libslic3r::print::Print,
         warnings: Option<&mut Vec<::libslic3r::print_base::StringObjectException>>,
     ) -> ::libslic3r::print_base::StringObjectException {
-        // TODO(bring-up): Print::validate is not here yet.
-        let _ = (this, warnings);
-        ::libslic3r::print_base::StringObjectException::default()
+        print::validate::validate(this, warnings)
     }
 
     fn print_by_object_collisions(
@@ -766,8 +772,13 @@ impl Engine for OrcaSlicer {
         several_objects: bool,
     ) -> (Vec<::libslic3r::geometry::Polygon>, Vec<(::libslic3r::geometry::Polygon, f32)>) {
         let _ = several_objects;
-        let collisions = print::validate::by_object_collisions(model, config);
+        let collisions = print::validate::collisions(model, config);
         (collisions.polygons, collisions.height_polygons)
+    }
+
+    /// Print.cpp:2376-2385: the clearance of a compacted prime tower.
+    fn layered_print_has_collisions(&self) -> bool {
+        true
     }
 
     fn print_extruders(&self, print: &::libslic3r::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {

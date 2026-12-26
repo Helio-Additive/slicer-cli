@@ -259,11 +259,20 @@ pub trait Engine: Send + Sync {
     /// The names of the engine in the front end's sentences and records.
     fn front_end_names(&self) -> FrontEndNames;
 
-    /// The figures of `record_plate_statistics` (cli_plate_report.cpp) the engines count in different ways.
-    fn plate_times(&self, stat: &crate::gcode::g_code_processor::PrintEstimatedStatistics) -> crate::app_slice::plate_report::PlateTimes;
+    /// Whether result.json names the nozzle of each filament on a printer with several (cli_plate_report.cpp:152-170).
+    fn plate_report_names_nozzles(&self) -> bool;
+
+    /// Whether the front end lists the replaced settings and the warnings of the plates in result.json with a class of their
+    /// own (`strict_mode` and `warnings`, cli_result_json.cpp:278-306), and says each replaced setting on stderr
+    /// (cli_engine_events.cpp:129-147).
+    fn front_end_lists_classed_warnings(&self) -> bool;
 
     /// The percentages `PrintObject::slice()` reports (PrintObjectSlice.cpp).
     fn slicing_status_percents(&self) -> &'static [usize];
+
+    /// Whether `Print::process()` slices every object before it makes the walls of the first (Print.cpp:3506-3533 of
+    /// OrcaSlicer), or each object's walls after its slices (Print.cpp:1920-1931).
+    fn print_slices_objects_first(&self) -> bool;
 
     /// The exception of `Flow::with_spacing()` (Flow.cpp) for a line narrower than its layer is high: `typeid(e).name()` and
     /// `what()`.
@@ -657,6 +666,9 @@ pub trait Engine: Send + Sync {
         config: &crate::print_config::config_def::DynamicPrintConfig,
         several_objects: bool,
     ) -> (Vec<crate::geometry::Polygon>, Vec<(crate::geometry::Polygon, f32)>);
+
+    /// Whether `Print::validate()` hands back such hulls for a print by layer too.
+    fn layered_print_has_collisions(&self) -> bool;
 
     /// `Print::extruders()` (Print.cpp): the 0-based filaments the print uses, sorted.
     fn print_extruders(&self, print: &crate::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32>;
@@ -1274,8 +1286,14 @@ mod bambu_pin {
         fn front_end_names(&self) -> super::FrontEndNames {
             super::FrontEndNames { app: "BambuStudio", engine: "bambustudio" }
         }
-        fn plate_times(&self, stat: &crate::gcode::g_code_processor::PrintEstimatedStatistics) -> crate::app_slice::plate_report::PlateTimes {
-            crate::app_slice::plate_report::plate_times_bambu(stat)
+        fn plate_report_names_nozzles(&self) -> bool {
+            true
+        }
+        fn front_end_lists_classed_warnings(&self) -> bool {
+            false
+        }
+        fn print_slices_objects_first(&self) -> bool {
+            false
         }
         fn slicing_status_percents(&self) -> &'static [usize] {
             &[5, 10, 10, 12, 14]
@@ -1595,6 +1613,9 @@ mod bambu_pin {
             several_objects: bool,
         ) -> (Vec<crate::geometry::Polygon>, Vec<(crate::geometry::Polygon, f32)>) {
             crate::print::by_object_collisions_bambu(model, config, several_objects)
+        }
+        fn layered_print_has_collisions(&self) -> bool {
+            false
         }
         fn print_extruders(&self, print: &crate::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {
             print.extruders_bambu(conside_custom_gcode)

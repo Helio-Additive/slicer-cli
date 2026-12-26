@@ -52,6 +52,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub mod applied;
+mod compacted_tower;
 pub mod validate;
 pub(crate) mod wipe_tower;
 pub use libslic3r_snapmaker::print::EntityPlace;
@@ -95,6 +96,7 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
         result.filament_densities.clone(),
         result.warnings.clone(),
         result.timelapse_warning_code,
+        crate::front_end::plate_times(result),
     );
     Ok(())
 }

@@ -1741,6 +1741,17 @@ pub fn write_result_json_of_run(
     j.insert("prepare_time".into(), prepare_time_ms.into());
     j.insert("export_time".into(), export_time_ms.into());
     j.insert("engine".into(), crate::engine::engine().front_end_names().engine.into());
+    if crate::engine::engine().front_end_lists_classed_warnings() {
+        // src/cli_result_json.cpp:278-306. `--strict` is refused.
+        let of_plates = plates.iter().flat_map(|p| {
+            p.warnings.iter().filter(|warning| warning["level"] == "non_critical").map(|warning| {
+                json!({"class": "slicing_warning_non_critical", "plate_id": p.plate_id, "text": warning["message"].as_str().unwrap_or_default()})
+            })
+        });
+        let classes: Vec<Value> = engine_events::recorded_config_substitutions().iter().cloned().chain(of_plates).collect();
+        j.insert("strict_mode".into(), false.into());
+        j.insert("warnings".into(), classes.into());
+    }
     // The first plate's (src/cli_result_json.cpp:308-311).
     let summary = plates.first().map(|p| (p.layer_height, p.wall_loops, p.sparse_infill_density)).or(failed.summary);
     let (layer_height, wall_loops, sparse_infill_density) = summary.unwrap_or_default();
@@ -1845,7 +1856,7 @@ fn record_plate_statistics(print: &Print, plate: &mut SliceModePlate) {
         let mode = &stat.modes[crate::gcode::g_code_processor::ETimeMode::Normal as usize];
         plate.total_predication = mode.time;
         plate.prepare_predication = mode.prepare_time;
-        let times = crate::engine::engine().plate_times(&stat);
+        let times = print.export_plate_times();
         plate.main_predication = times.main_predication;
         plate.filament_change_times = times.filament_change_times;
         plate.feature_type_times = times.feature_type_times;
@@ -1937,7 +1948,7 @@ pub fn slice_mode_files_for_cli(
     plate.gcode_path = gcode_path.to_string_lossy().into_owned();
     // src/cli_plate_report.cpp:152-183: a plate of model files names the nozzle of each filament as a project's does.
     // Gate CLI_MODEL_FILES_NOZZLE_MAPS (`=0`: without it, as before).
-    if crate::engine::engine().front_end_maps_filaments_to_nozzles() && crate::faithful_gate("CLI_MODEL_FILES_NOZZLE_MAPS") {
+    if crate::engine::engine().plate_report_names_nozzles() && crate::faithful_gate("CLI_MODEL_FILES_NOZZLE_MAPS") {
         if let Some(config) = print.full_print_config_from_raw_settings() {
             use crate::gcode::wipe_tower::cfg_ints;
             let (maps, nozzle_maps) = (cfg_ints(config, "filament_map"), cfg_ints(config, "filament_nozzle_map"));
@@ -2286,31 +2297,7 @@ fn cli_emit_config_unknown_keys(settings_json: &Path) {
             let _ = scratch.set_deserialize(key, &value_str, &mut ctx, false);
         }
     }
-    emit_config_substitutions(&ctx, &format!("profile:bundle:{}", settings_json.to_string_lossy()));
-}
-
-/// src/cli_engine_events.cpp:132-170 `emit_config_substitutions`: one `config_substituted` event per
-/// substitution (R1035), then the keys the engine does not know in one `config_unknown_keys` event.
-fn emit_config_substitutions(ctx: &crate::config::ConfigSubstitutionContext, source: &str) {
-    use std::io::Write;
-    for sub in &ctx.substitutions {
-        let opt_key = sub.opt_def.map(|d| d.opt_key.clone()).unwrap_or_default();
-        let shown = sub.opt_def.map(|d| d.opt_key.clone()).unwrap_or_else(|| "<unknown>".to_owned());
-        let new_value = sub.new_value.as_ref().and_then(|v| v.serialize().ok()).unwrap_or_default();
-        let event = serde_json::json!({"event": "config_substituted",
-            "message": format!("Setting '{shown}' had an unusable value '{}'; the engine substituted a default", sub.old_value),
-            "new_value": new_value, "old_value": sub.old_value, "opt_key": opt_key, "source": source,
-            "tag": "ForwardCompatibilitySubstitution"});
-        engine_events::write_record(&format!("\n[[SLICER_EVENT]] {event}\n"));
-    }
-    if ctx.unrecogized_keys.is_empty() {
-        return;
-    }
-    let count = ctx.unrecogized_keys.len();
-    let event = serde_json::json!({"count": count, "event": "config_unknown_keys", "keys": ctx.unrecogized_keys,
-        "message": format!("The engine did not recognize {count} configuration key(s) from {source}; they were ignored"),
-        "source": source, "tag": "UnrecognizedConfigKeys"});
-    engine_events::write_record(&format!("\n[[SLICER_EVENT]] {event}\n"));
+    engine_events::emit_config_substitutions(&ctx, &format!("profile:bundle:{}", settings_json.to_string_lossy()));
 }
 
 /// `emit_event` (src/cli_events.hpp)
@@ -3451,7 +3438,7 @@ fn clearance_violation_event(
     {
         use crate::config::ConfigOptionResolver;
         let by_object = full.option("print_sequence").and_then(|o| o.serialize().ok()).is_some_and(|v| v == "by object");
-        if !by_object {
+        if !by_object && !crate::engine::engine().layered_print_has_collisions() {
             return None;
         }
     }

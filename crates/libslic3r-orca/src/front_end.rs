@@ -8,13 +8,12 @@ use crate::print_config::variants::{
 };
 use crate::print_config::{get_extruder_nozzle_volume_count, has_multi_variant_filament, normalize_fdm_1, normalize_fdm_2, support_different_extruders};
 use crate::print_region::collect_object_printing_extruders;
-use crate::gcode::g_code_processor::{BED_TEMP_TOO_HIGH_THAN_FILAMENT, NOT_SUPPORT_TRADITIONAL_TIMELAPSE, NOZZLE_HRC_CHECKER};
+use crate::gcode::g_code_processor::{GCodeProcessorResult, BED_TEMP_TOO_HIGH_THAN_FILAMENT, NOT_SUPPORT_TRADITIONAL_TIMELAPSE, NOZZLE_HRC_CHECKER};
 use crate::print_config::enums::BedType;
 use libslic3r::config::{c_atoi_str, ConfigEnum};
 use libslic3r::desktop_presets::{bed_type_name, offered_bed_types, PickedPrinter};
-use crate::g_code::role_to_string;
-use libslic3r::app_slice::plate_report::{feature_type_times, PlateTimes};
-use libslic3r::gcode::g_code_processor::{ETimeMode, PrintEstimatedStatistics, SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER};
+use libslic3r::app_slice::plate_report::PlateTimes;
+use libslic3r::gcode::g_code_processor::{EMoveType, ETimeMode, SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER};
 use libslic3r::config::{CfgResult, ConfigBase, ConfigOptionBools, ConfigOptionInts, ConfigOptionResolver, ConfigOptionStrings, ConfigurationError};
 use libslic3r::custom_g_code::Type;
 use libslic3r::engine::{FrontEndJob, PrintApplySettings};
@@ -73,13 +72,18 @@ pub mod load_project_archive;
 mod plate_arrange;
 
 /// cli_plate_report.cpp:73-139 `record_plate_statistics`, OrcaSlicer: the time of the model keeps the purging, and the time of a
-/// feature is the sum of its moves' (`GCodeProcessor::update_estimated_times_stats` of this crate makes it).
-pub fn plate_times(stat: &PrintEstimatedStatistics) -> PlateTimes {
-    let mode = &stat.modes[ETimeMode::Normal as usize];
+/// feature is the sum of its moves' (`GCodeProcessor::update_estimated_times_stats` of this crate makes it), the internal
+/// bridges apart from the others.
+pub fn plate_times(result: &GCodeProcessorResult) -> PlateTimes {
+    const NORMAL: usize = ETimeMode::Normal as usize;
+    let mode = &result.print_statistics.modes[NORMAL];
+    let travel = mode.moves_times.iter().find(|(kind, _)| *kind == EMoveType::Travel).map(|(_, time)| ("Travel".to_owned(), *time));
+    let roles = result.roles_times[NORMAL].iter().map(|(role, time)| (role.to_str().to_owned(), *time));
     PlateTimes {
-        filament_change_times: stat.total_filament_changes as i32,
-        main_predication: mode.time - mode.prepare_time,
-        feature_type_times: feature_type_times(stat, role_to_string),
+        filament_change_times: result.print_statistics.total_filament_changes as i32,
+        // GCodeProcessor.hpp:96: the time of a mode is a double here
+        main_predication: (result.times[NORMAL] - f64::from(mode.prepare_time)) as f32,
+        feature_type_times: roles.chain(travel).filter(|(_, time)| *time > 0.).collect(),
     }
 }
 

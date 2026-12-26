@@ -225,6 +225,8 @@ pub struct Print {
     /// R1034: the export's processor statistics (`GCodeProcessorResult::print_statistics`) and filament
     /// densities, what main.cpp `record_plate_statistics` (5097-5190) reads for the slice mode's result.json.
     export_statistics: std::sync::Mutex<Option<(crate::gcode::g_code_processor::PrintEstimatedStatistics, Vec<f32>)>>,
+    /// The times of the last export that result.json reports, as its engine counts them.
+    export_plate_times: std::sync::Mutex<crate::app_slice::plate_report::PlateTimes>,
     /// R1037 FILAMENT_MAP_LIMITED_PIN: the last export's `GCodeProcessorResult::limit_filament_maps` (GCode.cpp 2135-2139),
     /// which slicer_cli reports as the filament_map_limited event (main.cpp 371-379).
     export_limit_filament_maps: std::sync::Mutex<Option<(crate::gcode::g_code_processor::GCodeCheckResult, Vec<i32>, Option<(Vec<i32>, String)>)>>,
@@ -664,14 +666,16 @@ impl Print {
     /// instance each, its shift the object's instance shift or, on the STL path, its slice centre), with several
     /// objects under the gate CLI_SEVERAL_MODEL_FILES; the index order otherwise.
     /// What an export leaves of its `GCodeProcessorResult` for the command line: the statistics, the filament densities,
-    /// the warnings and `timelapse_warning_code`.
+    /// the warnings and `timelapse_warning_code`, and the times result.json reports.
     pub fn set_export_result(
         &self,
         statistics: crate::gcode::g_code_processor::PrintEstimatedStatistics,
         filament_densities: Vec<f32>,
         warnings: Vec<crate::gcode::g_code_processor::SliceWarning>,
         timelapse_warning_code: i32,
+        plate_times: crate::app_slice::plate_report::PlateTimes,
     ) {
+        self.set_export_plate_times(plate_times);
         if let Ok(mut slot) = self.export_statistics.lock() {
             *slot = Some((statistics, filament_densities));
         }
@@ -681,6 +685,21 @@ impl Print {
         if let Ok(mut slot) = self.export_timelapse_warning_code.lock() {
             *slot = Some(timelapse_warning_code);
         }
+    }
+
+    fn set_export_plate_times(&self, plate_times: crate::app_slice::plate_report::PlateTimes) {
+        if let Ok(mut slot) = self.export_plate_times.lock() {
+            *slot = plate_times;
+        }
+    }
+
+    pub fn export_plate_times(&self) -> crate::app_slice::plate_report::PlateTimes {
+        self.export_plate_times.lock().map(|times| times.clone()).unwrap_or_default()
+    }
+
+    /// The columns of the extruder variants the print's settings are read through (PrintApply.cpp:1438-1451).
+    pub fn print_variant_index(&self) -> &[i32] {
+        &self.print_variant_index
     }
 
     /// What the export's check of the finished G-code found: `gcode_check_result`, `limit_filament_maps` and
@@ -810,6 +829,7 @@ impl Print {
             applied_brims: None,
             instance_brims: Vec::new(),
             export_statistics: std::sync::Mutex::new(None),
+            export_plate_times: Default::default(),
             export_limit_filament_maps: std::sync::Mutex::new(None),
             export_slice_warnings: std::sync::Mutex::new(None),
             export_timelapse_warning_code: std::sync::Mutex::new(None),
@@ -1236,11 +1256,11 @@ impl Print {
     }
 
     /// What `Print::process()` tells before the slicing of the last object of `slicing_lines` throws: the objects before it are
-    /// sliced and have their walls (Print.cpp:1920-1931).
+    /// sliced and have their walls (Print.cpp:1920-1931), or are sliced only.
     pub(crate) fn tell_failed_slicing(&self, slicing_lines: Vec<Vec<crate::print_base::SlicingLine>>) {
         let status = |percent: usize, message: &str| self.set_status(percent, message);
         for (at, lines) in slicing_lines.iter().enumerate() {
-            if at > 0 {
+            if at > 0 && !crate::engine::engine().print_slices_objects_first() {
                 status(15, "Generating walls");
             }
             tell_slicing_lines(lines, &status, &self.step_warnings);
@@ -4801,6 +4821,7 @@ impl Print {
                 );
             }
             // R1034: the statistics the slice mode's result.json reports (main.cpp 5097-5190).
+            self.set_export_plate_times(crate::app_slice::plate_report::plate_times_bambu(&result.print_statistics));
             if let Ok(mut slot) = self.export_statistics.lock() {
                 *slot = Some((result.print_statistics.clone(), result.filament_densities.clone()));
             }
@@ -5842,6 +5863,30 @@ impl Print {
             // Print.cpp:1920-1931
             // R1035: the status callback, for the objects' status lines (PrintObject's m_print->set_status).
             let (status, telling, tells) = self.status_of_print_objects();
+            let status_of_object = |percent: usize, message: &str| {
+                if let Some(status) = status.as_ref() {
+                    status(percent, message);
+                }
+            };
+            // R1035: the slicing's and the walls' status lines (PrintObjectSlice.cpp 1098, 277 with one slicing
+            // job: min(5 + 5 * 1 / 1, 10), 2143, 1128, 1130; PrintObject.cpp 482).
+            let tell_slicing = |at: usize| match self.applied_objects.get(at).and_then(|&applied| self.slicing_lines.get(applied)) {
+                Some(lines) if tells[at] => tell_slicing_lines(lines, &status_of_object, &self.step_warnings),
+                Some(_) => {}
+                None => {
+                    for &percent in crate::engine::engine().slicing_status_percents() {
+                        status_of_object(percent, "Slicing mesh");
+                    }
+                }
+            };
+            // Print.cpp:3506-3525 of OrcaSlicer: a loop over the objects slices them, the next one makes their walls.
+            let slices_first = crate::engine::engine().print_slices_objects_first();
+            if slices_first {
+                for at in 0..tells.len() {
+                    telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
+                    tell_slicing(at);
+                }
+            }
             for (at, obj) in self.objects.iter_mut().enumerate() {
                 telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
                 // if (need_slicing_objects.count(obj) != 0) {
@@ -5854,21 +5899,8 @@ impl Print {
                 //         obj->set_done(posPerimeters);
                 // }
                 // TODO: Port make_perimeters with caching logic
-                // R1035: the slicing's and the walls' status lines (PrintObjectSlice.cpp 1098, 277 with one slicing
-                // job: min(5 + 5 * 1 / 1, 10), 2143, 1128, 1130; PrintObject.cpp 482).
-                let status_of_object = |percent: usize, message: &str| {
-                    if let Some(status) = status.as_ref() {
-                        status(percent, message);
-                    }
-                };
-                match self.applied_objects.get(at).and_then(|&applied| self.slicing_lines.get(applied)) {
-                    Some(lines) if tells[at] => tell_slicing_lines(lines, &status_of_object, &self.step_warnings),
-                    Some(_) => {}
-                    None => {
-                        for &percent in crate::engine::engine().slicing_status_percents() {
-                            status_of_object(percent, "Slicing mesh");
-                        }
-                    }
+                if !slices_first {
+                    tell_slicing(at);
                 }
                 status_of_object(15, "Generating walls");
                 phase!("perimeters(+slice)", {

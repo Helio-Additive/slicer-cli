@@ -1,7 +1,7 @@
 //! OrcaSlicer's `GCode/AdaptivePAProcessor.cpp`: processing G-code layers with adaptive pressure advance.
 
 use libslic3r_snapmaker::gcode::adaptive_pa_interpolator::AdaptivePAInterpolator;
-use libslic3r_snapmaker::c_str::{atof, atoi};
+use libslic3r_snapmaker::c_str::{atof, atoi, stod, strtod};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::g_code_writer::GCodeWriter;
 use libslic3r::libslic3r::EPSILON;
@@ -74,6 +74,64 @@ fn feedrate_word(line: &str) -> f64 {
         return 0.0;
     }
     atof(&line[pos + 2..]) / 60.0
+}
+
+/// AdaptivePAProcessor.cpp:334-350 `static std::string trim_adaptive_pa_model_fields(const std::string& line)`: the fields as
+/// `std::getline` gives them, so an empty one at the end is none.
+fn trim_adaptive_pa_model_fields(line: &str) -> String {
+    fields(line).map(|field| field.trim_matches([' ', '\t', '\r'])).collect::<Vec<_>>().join(",")
+}
+
+/// The fields `std::getline(stream, field, ',')` reads: nothing follows a last separator.
+fn fields(line: &str) -> impl Iterator<Item = &str> {
+    line.strip_suffix(',').or((!line.is_empty()).then_some(line)).into_iter().flat_map(|line| line.split(','))
+}
+
+/// AdaptivePAProcessor.cpp:352-422 `static std::string validate_adaptive_pa_model(const std::string& model_str)`: what is wrong
+/// with the model, empty when it is valid.
+pub fn validate_adaptive_pa_model(model_str: &str) -> String {
+    for (line_number, line) in model_str.split('\n').enumerate() {
+        let line_number = line_number + 1;
+        // Whitespace around each value is ignored, as std::stod ignores it when the model is parsed
+        let line = trim_adaptive_pa_model_fields(line);
+        if line.is_empty() {
+            continue; // Skip empty lines
+        }
+        // Only numbers, commas and dots are allowed (no letters or other characters)
+        if !line.bytes().all(|c| c.is_ascii_digit() || c == b',' || c == b'.') {
+            return format!("Line {line_number}: only numbers, commas and dots are allowed");
+        }
+        // Count commas to validate format (should be exactly 2 for 3 values)
+        if line.bytes().filter(|&c| c == b',').count() != 2 {
+            return format!("Line {line_number}: must contain exactly 3 comma-separated values (PA, flow, acceleration)");
+        }
+        // Parse and validate the values
+        let mut values = fields(&line);
+        let mut parsed = [0.; 3];
+        for (value, name) in parsed.iter_mut().zip(["PA", "flow", "acceleration"]) {
+            let Some(text) = values.next() else { return format!("Line {line_number}: missing {name} value") };
+            let Some(number) = stod(text) else { return format!("Line {line_number}: invalid numeric value") };
+            *value = number;
+        }
+        let [pa, flow, accel] = parsed;
+        // Validate constraints
+        if pa >= 2. {
+            return format!("Line {line_number}: PA value must be less than 2");
+        }
+        if flow <= pa {
+            return format!("Line {line_number}: flow value must be greater than PA value");
+        }
+        if accel <= flow {
+            return format!("Line {line_number}: acceleration value must be greater than flow value");
+        }
+    }
+    String::new() // All validations passed
+}
+
+/// AdaptivePAProcessor.cpp:424-440 `static bool adaptive_pa_model_has_measurements(const std::string& model_str)`. A field that
+/// is not a number is left to [`validate_adaptive_pa_model`].
+pub fn adaptive_pa_model_has_measurements(model_str: &str) -> bool {
+    model_str.split('\n').flat_map(fields).any(|value| strtod(value).0 != 0.)
 }
 
 impl AdaptivePAProcessor {

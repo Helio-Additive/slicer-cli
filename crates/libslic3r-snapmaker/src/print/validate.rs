@@ -359,15 +359,17 @@ fn validate_by_object(print: &Print, collisions: &mut Collisions) -> Result<Stri
 
 /// Print.cpp:1600-1602 `regex_g92e0`, `^[ \t]*[gG]92[ \t]*[eE](0(\.0*)?|\.0+)[ \t]*(;.*)?$`, searched in `gcode`: matches "G92
 /// E0" with various forms of writing the zero and with an optional comment.
-fn has_g92e0(gcode: &str) -> bool {
+///
+/// `upper_case_only` is OrcaSlicer's `regex_g92e0_correct`, which has `G92` and `E` alone.
+pub fn has_g92e0(gcode: &str, upper_case_only: bool) -> bool {
     fn skip(text: &[u8], chars: &[u8]) -> usize {
         text.iter().take_while(|c| chars.contains(c)).count()
     }
-    fn line_matches(line: &[u8]) -> Option<()> {
+    fn line_matches(line: &[u8], upper_case_only: bool) -> Option<()> {
         let line = &line[skip(line, b" \t")..];
-        let line = line.strip_prefix(b"G92").or_else(|| line.strip_prefix(b"g92"))?;
+        let line = line.strip_prefix(b"G92").or_else(|| line.strip_prefix(b"g92").filter(|_| !upper_case_only))?;
         let line = &line[skip(line, b" \t")..];
-        let line = line.strip_prefix(b"E").or_else(|| line.strip_prefix(b"e"))?;
+        let line = line.strip_prefix(b"E").or_else(|| line.strip_prefix(b"e").filter(|_| !upper_case_only))?;
         let line = if let Some(rest) = line.strip_prefix(b"0") {
             rest.strip_prefix(b".").map_or(rest, |zeros| &zeros[skip(zeros, b"0")..])
         } else {
@@ -382,7 +384,7 @@ fn has_g92e0(gcode: &str) -> bool {
         (rest.is_empty() || rest[0] == b';').then_some(())
     }
     // `^` and `$` match at \n, \r and \f (boost/regex/v5/perl_matcher_common.hpp, match_start_line and match_end_line).
-    gcode.as_bytes().split(|c| matches!(c, b'\n' | b'\r' | b'\x0c')).any(|line| line_matches(line).is_some())
+    gcode.as_bytes().split(|c| matches!(c, b'\n' | b'\r' | b'\x0c')).any(|line| line_matches(line, upper_case_only).is_some())
 }
 
 /// Config.cpp `double ConfigBase::get_abs_value(const t_config_option_key &opt_key) const` of the jerks and accelerations of
@@ -626,8 +628,8 @@ fn validate_print(print: &Print, is_bbl_printer: bool, warning: &mut StringObjec
     // Orca: G92 E0 is not supported when using absolute extruder addressing
     // This check is copied from PrusaSlicer, the original author is Vojtech Bubnik
     if !is_bbl_printer {
-        let before_layer_gcode_resets_extruder = has_g92e0(config.string("before_layer_change_gcode"));
-        let layer_gcode_resets_extruder = has_g92e0(config.string("layer_change_gcode"));
+        let before_layer_gcode_resets_extruder = has_g92e0(config.string("before_layer_change_gcode"), false);
+        let layer_gcode_resets_extruder = has_g92e0(config.string("layer_change_gcode"), false);
         if config.boolean("use_relative_e_distances") {
             // See GH issues #6336 #5073
             let flavor = config.int("gcode_flavor");
@@ -900,10 +902,10 @@ mod tests {
     #[test]
     fn g92e0_is_found_in_its_forms_and_on_any_line() {
         for gcode in ["G92 E0", "g92e0", " \tG92 \tE0.00 ; reset", "G92 E.0", "G92 E0.", "M117\nG92 E0\r\nG1 X1", "G92 E0;x"] {
-            assert!(has_g92e0(gcode), "{gcode:?}");
+            assert!(has_g92e0(gcode, false), "{gcode:?}");
         }
         for gcode in ["", "G92 E1", "G92 E0.01", "G92 E.", "G92 X0 E0", ";G92 E0", "G92 E0 X0", "G920 E0"] {
-            assert!(!has_g92e0(gcode), "{gcode:?}");
+            assert!(!has_g92e0(gcode, false), "{gcode:?}");
         }
     }
 }

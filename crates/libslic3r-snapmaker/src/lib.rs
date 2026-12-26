@@ -365,8 +365,16 @@ impl Engine for SnapmakerOrca {
         ::libslic3r::engine::FrontEndNames { app: "Snapmaker Orca", engine: "snapmaker" }
     }
 
-    fn plate_times(&self, stat: &::libslic3r::gcode::g_code_processor::PrintEstimatedStatistics) -> ::libslic3r::app_slice::plate_report::PlateTimes {
-        front_end::plate_times(stat)
+    fn plate_report_names_nozzles(&self) -> bool {
+        false
+    }
+
+    fn front_end_lists_classed_warnings(&self) -> bool {
+        false
+    }
+
+    fn print_slices_objects_first(&self) -> bool {
+        false
     }
 
     fn slicing_status_percents(&self) -> &'static [usize] {
@@ -821,6 +829,10 @@ impl Engine for SnapmakerOrca {
     }
 
     /// Print.cpp:992-1035.
+    fn layered_print_has_collisions(&self) -> bool {
+        false
+    }
+
     fn print_extruders(&self, print: &::libslic3r::print::faithful::Print, conside_custom_gcode: bool) -> Vec<u32> {
         print::applied::extruders(print, conside_custom_gcode)
     }

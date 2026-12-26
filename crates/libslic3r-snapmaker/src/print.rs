@@ -52,6 +52,7 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
         result.filament_densities.clone(),
         result.warnings.clone(),
         result.timelapse_warning_code,
+        crate::front_end::plate_times(&result.print_statistics),
     );
     Ok(())
 }

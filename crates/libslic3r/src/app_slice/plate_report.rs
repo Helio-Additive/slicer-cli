@@ -9,6 +9,7 @@ use crate::support::support_need::SupportNeed;
 use serde_json::{json, Value};
 
 /// The figures of `record_plate_statistics` the engines count in different ways.
+#[derive(Clone, Debug, Default)]
 pub struct PlateTimes {
     pub filament_change_times: i32,
     pub main_predication: f32,

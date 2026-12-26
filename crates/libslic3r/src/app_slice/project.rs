@@ -551,7 +551,7 @@ fn load_project(input: &Path, plate_id: i32, slice_mode: bool, job: &CliJobSetti
         return Ok(project);
     }
     if crate::faithful_gate("PROJECT_UNKNOWN_SETTINGS_EVENT") {
-        emit_config_substitutions(&project.substitutions, "3mf:project_settings.config");
+        engine_events::emit_config_substitutions(&project.substitutions, "3mf:project_settings.config");
     }
     Ok(project)
 }
@@ -571,7 +571,7 @@ fn load_settings_of_engine(
         emit_slicer_event(&serde_json::json!({"event": "config_normalized", "tag": "FlowTypeSpellingConverted", "source": "3mf:project_settings.config",
             "opt_key": converted.key, "old_value": converted.old_value, "new_value": converted.new_value, "message": converted.message}));
     }
-    emit_config_substitutions(&project.substitutions, "3mf:project_settings.config");
+    engine_events::emit_config_substitutions(&project.substitutions, "3mf:project_settings.config");
     let metadata = read_zip_member(input, "3D/3dmodel.model").map(|xml| model_metadata(&String::from_utf8_lossy(&xml))).unwrap_or_default();
     let application = metadata.get("Application").map_or("", String::as_str);
     let own_application = crate::engine::engine().project_reader().applications.iter().any(|prefix| application.starts_with(prefix));
@@ -1431,7 +1431,7 @@ fn slice_loaded_plate(
     if let Some(plate) = call.progress {
         cli_emit_progress(plate, None, 100, "Slicing finished");
     }
-    if crate::engine::engine().front_end_maps_filaments_to_nozzles() {
+    if crate::engine::engine().plate_report_names_nozzles() {
         record_plate_nozzle_maps(&full, applied.get_filament_maps(), applied.get_filament_nozzle_maps(), &mut report);
     }
     report.triangle_count = plate_objects_of_result.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();

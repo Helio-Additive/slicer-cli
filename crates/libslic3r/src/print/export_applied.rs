@@ -223,7 +223,8 @@ impl super::Print {
         let result = exported.result;
         let printable = exported.filament_printable;
         self.set_export_check(result.gcode_check_result, result.limit_filament_maps, (printable.conflict_filament, printable.plate_name));
-        self.set_export_result(result.print_statistics, result.filament_densities, result.warnings, result.timelapse_warning_code);
+        let plate_times = crate::app_slice::plate_report::plate_times_bambu(&result.print_statistics);
+        self.set_export_result(result.print_statistics, result.filament_densities, result.warnings, result.timelapse_warning_code, plate_times);
         Ok(())
     }
 }
