@@ -3,7 +3,7 @@
 use libslic3r_snapmaker::aabb_tree_lines::{Linef, LinesDistancer};
 use libslic3r_snapmaker::gcode::extrusion_processor::CurledExtrusions;
 use libslic3r::extrusion_entity::ExtrusionPath;
-use libslic3r::geometry::{ExPolygon, Point, Vec2d};
+use libslic3r::geometry::{ExPolygon, Point, Polyline, Vec2d};
 use libslic3r::layer::Layer;
 use libslic3r::libslic3r::scaling_factor;
 use libslic3r::libslic3r::EPSILON;
@@ -13,8 +13,16 @@ use std::collections::HashMap;
 /// `estimate_extrusion_quality` does not read.
 #[derive(Clone, Copy, Debug)]
 struct ExtendedPoint {
-    position: Vec2d,
+    position: Position,
     distance: f32,
+}
+
+/// The position of an `ExtendedPoint<3>`. The height is that of a path that follows the surface over its layer, 0 for others; the
+/// outline of the layer below lies at height 0 (`to_unscaled_linesf3`).
+#[derive(Clone, Copy, Debug)]
+struct Position {
+    xy: Vec2d,
+    z: f64,
 }
 
 pub(crate) fn unscaled(p: &Point) -> Vec2d {
@@ -26,14 +34,42 @@ fn scaled(p: Vec2d) -> Point {
     Point::new((p.x / scaling_factor()) as i64, (p.y / scaling_factor()) as i64)
 }
 
-fn distance(a: Vec2d, b: Vec2d) -> f64 {
-    let d = Vec2d::new(a.x - b.x, a.y - b.y);
-    (d.x * d.x + d.y * d.y).sqrt()
+fn distance(a: Position, b: Position) -> f64 {
+    let d = [a.xy.x - b.xy.x, a.xy.y - b.xy.y, a.z - b.z];
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
 /// `a + t * (b - a)`
-fn point_between(a: Vec2d, b: Vec2d, t: f64) -> Vec2d {
-    Vec2d::new(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y))
+fn point_between(a: Position, b: Position, t: f64) -> Position {
+    let xy = Vec2d::new(a.xy.x + t * (b.xy.x - a.xy.x), a.xy.y + t * (b.xy.y - a.xy.y));
+    Position { xy, z: a.z + t * (b.z - a.z) }
+}
+
+/// AABBTreeLines.hpp `distance_from_lines<true>` of a point over lines at height 0
+fn distance_from_lines(lines: &LinesDistancer, position: Position) -> f64 {
+    if position.z == 0.0 {
+        return lines.distance_from_lines::<true>(position.xy);
+    }
+    lines.squared_distance_from_lines(position.xy).map_or(f64::INFINITY, |squared| {
+        (squared + position.z * position.z).sqrt() * lines.outside(position.xy) as f64
+    })
+}
+
+/// AABBTreeLines.hpp `intersections_with_line<true>` of a line with lines at height 0. The box of a line that is above or below
+/// them from end to end touches no box of the tree.
+fn intersections_with_line(lines: &LinesDistancer, a: Position, b: Position) -> Vec<Position> {
+    if a.z.min(b.z) > 0.0 || a.z.max(b.z) < 0.0 {
+        return Vec::new();
+    }
+    let mut intersections = lines.intersections_with_line_at(&Linef { a: a.xy, b: b.xy });
+    let position = |&(xy, t): &(Vec2d, f64)| Position { xy, z: a.z + t * (b.z - a.z) };
+    let squared_distance = |p: &(Vec2d, f64)| {
+        let p = position(p);
+        let d = [p.xy.x - a.xy.x, p.xy.y - a.xy.y, p.z - a.z];
+        d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+    };
+    intersections.sort_by(|left, right| squared_distance(left).total_cmp(&squared_distance(right)));
+    intersections.iter().map(position).collect()
 }
 
 /// The speeds and the fan of the points that `estimate_points_properties` adds.
@@ -70,7 +106,7 @@ impl OverhangResponse<'_> {
 /// The C++ takes the distances of the input points from `PrecomputedOverhangLayer` when it has them. They are the distances
 /// computed here, measured ahead by several threads.
 fn estimate_points_properties(
-    input_points: &[Point],
+    polyline: &Polyline,
     unscaled_prev_layer: &LinesDistancer,
     flow_width: f32,
     min_distance: f32,
@@ -83,25 +119,26 @@ fn estimate_points_properties(
     // print quality.
     let min_spacing = flow_width as f64 * 0.25;
 
-    if input_points.is_empty() {
+    if polyline.points.is_empty() {
         return Vec::new();
     }
     let boundary_offset = (0.5 * flow_width as f64) as f32;
-    let extended_point = |position: Vec2d| ExtendedPoint {
+    let extended_point = |position: Position| ExtendedPoint {
         position,
-        distance: (unscaled_prev_layer.distance_from_lines::<true>(position) + boundary_offset as f64) as f32,
+        distance: (distance_from_lines(unscaled_prev_layer, position) + boundary_offset as f64) as f32,
     };
+    let input_position = |idx: usize| Position { xy: unscaled(&polyline.points[idx]), z: polyline.height(idx) as f64 * scaling_factor() };
 
-    let mut points: Vec<ExtendedPoint> = Vec::with_capacity(input_points.len() * 3 / 2);
-    points.push(extended_point(unscaled(&input_points[0])));
-    for input_point in &input_points[1..] {
-        let next_point = extended_point(unscaled(input_point));
+    let mut points: Vec<ExtendedPoint> = Vec::with_capacity(polyline.points.len() * 3 / 2);
+    points.push(extended_point(input_position(0)));
+    for idx in 1..polyline.points.len() {
+        let next_point = extended_point(input_position(idx));
 
         // Intersection handling
         let prev_point = points[points.len() - 1];
         let over = |point: &ExtendedPoint| point.distance as f64 > boundary_offset as f64 + EPSILON;
         if over(&prev_point) != over(&next_point) {
-            for position in unscaled_prev_layer.sorted_intersections_with_line(&Linef { a: prev_point.position, b: next_point.position }) {
+            for position in intersections_with_line(unscaled_prev_layer, prev_point.position, next_point.position) {
                 // ORCA: Filter out points that are introduced at intersections if their distance from the previous or next point is not meaningful
                 if distance(position, prev_point.position) > min_spacing && distance(next_point.position, position) > min_spacing {
                     points.push(ExtendedPoint { position, distance: boundary_offset });
@@ -182,7 +219,7 @@ fn estimate_points_properties(
 fn sample_interior(
     points: Vec<ExtendedPoint>,
     min_spacing: f64,
-    extended_point: &dyn Fn(Vec2d) -> ExtendedPoint,
+    extended_point: &dyn Fn(Position) -> ExtendedPoint,
     response: &OverhangResponse<'_>,
 ) -> Vec<ExtendedPoint> {
     // Probe at least this densely before treating matching samples as evidence that a span is uniform. The
@@ -252,6 +289,8 @@ fn sample_interior(
 #[derive(Clone, Copy, Debug)]
 pub struct ProcessedPoint {
     pub p: Point,
+    /// The height of `p` over its layer, not 0 only on a path that follows the surface.
+    pub z: i64,
     pub speed: f32,
     pub overlap: f32,
 }
@@ -365,7 +404,7 @@ impl ExtrusionQualityEstimator {
         let width_inv = 1.0 / path_width;
         let no_boundary = LinesDistancer::default();
         let extended_points = estimate_points_properties(
-            &path.polyline.points,
+            &path.polyline,
             self.prev_layer_boundaries.get(&self.current_object).unwrap_or(&no_boundary),
             path_width,
             smallest_distance_with_lower_speed,
@@ -377,7 +416,7 @@ impl ExtrusionQualityEstimator {
             let next = extended_points.get(i + 1).unwrap_or(curr);
 
             let artificial_distance_to_curled_lines = match self.prev_curled_extrusions.get(&self.current_object) {
-                Some(curled) if slowdown_for_curled_edges => curled.artificial_distance(curr.position, next.position, path),
+                Some(curled) if slowdown_for_curled_edges => curled.artificial_distance(curr.position.xy, next.position.xy, distance(next.position, curr.position), path),
                 _ => 0.0,
             };
 
@@ -394,7 +433,7 @@ impl ExtrusionQualityEstimator {
             let overlap_of = |point: &ExtendedPoint| (-(point.distance + artificial_distance_to_curled_lines)).mul_add(width_inv, 1.0);
             let overlap = overlap_of(curr).min(overlap_of(next));
 
-            processed_points.push(ProcessedPoint { p: scaled(curr.position), speed: extrusion_speed, overlap });
+            processed_points.push(ProcessedPoint { p: scaled(curr.position.xy), z: (curr.position.z / scaling_factor()) as i64, speed: extrusion_speed, overlap });
         }
         processed_points
     }

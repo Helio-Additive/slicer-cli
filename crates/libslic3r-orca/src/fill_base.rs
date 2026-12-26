@@ -2,6 +2,7 @@
 //! doubled and joined. `connect_base_support` and the graph of the line ends on the boundary are the shared crate's.
 
 use crate::clipper_utils::*;
+use crate::adaptive_infill_field::AdaptiveInfillField;
 use crate::fill_corner_smoothing::{corner_smoothing_tolerance, CornerSmoothing};
 use crate::infill_pattern::{AdaptiveInfillGradient, AdaptiveInfillMode, CenterOfSurfacePattern, InfillPattern, SurfaceFillOrder};
 use crate::libslic3r::SCALING_FACTOR;
@@ -186,6 +187,8 @@ pub struct Fill<'a> {
     pub fixed_angle: bool,
     /// Octree builds on mesh for usage in the adaptive cubic infill
     pub adapt_fill_octree: Option<&'a Octree>,
+    /// Orca: the density field of the object for the TPMS patterns
+    pub adaptive_infill_field: Option<&'a AdaptiveInfillField>,
     /// FillLightning.hpp:25 `Generator *generator`
     pub generator: Option<&'a Generator>,
     /// PrintConfig and PrintObjectConfig are used by infills that use Arachne (Concentric and FillEnsuring).
@@ -207,6 +210,7 @@ impl<'a> Fill<'a> {
             base: SharedFill::new(),
             fixed_angle: false,
             adapt_fill_octree: None,
+            adaptive_infill_field: None,
             generator: None,
             print_config: None,
             print_object_config: None,
@@ -345,7 +349,7 @@ impl<'a> Fill<'a> {
             ArchimedeanChords | HilbertCurve | OctagramSpiral => {
                 crate::fill_plane_path::fill_surface_single(self, params, direction, expolygon, polylines_out)
             }
-            AdaptiveCubic | SupportCubic => crate::fill_adaptive::fill_surface_single(self, params, expolygon, polylines_out),
+            AdaptiveCubic | SupportCubic => crate::fill_adaptive::fill_surface_single(self, params, thickness_layers, expolygon, polylines_out),
             Lightning => crate::fill_lightning::fill_surface_single(self, params, expolygon, polylines_out),
             Rectilinear | AlignedRectilinear | ZigZag | CrossZag | LockedZag | Monotonic | MonotonicLine | Grid | LateralLattice | Triangles
             | Stars | Cubic | QuarterCubic | LateralHoneycomb | SupportBase => unreachable!("FillRectilinear has its own fill_surface"),

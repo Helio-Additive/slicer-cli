@@ -455,12 +455,20 @@ impl ExtrusionPath {
 
     // ExtrusionEntity.cpp:34-37 `void ExtrusionPath::simplify(double tolerance)`
     pub fn simplify(&mut self, tolerance: f64) {
+        // A path that follows the surface keeps its points (OrcaSlicer's ExtrusionEntity.cpp:48-50)
+        if self.polyline.has_heights() {
+            return;
+        }
         // ExtrusionEntity.cpp:36
         self.polyline.simplify(tolerance);
     }
 
     // ExtrusionEntity.cpp:39-42 `void ExtrusionPath::simplify_by_fitting_arc(double tolerance)`
     pub fn simplify_by_fitting_arc(&mut self, tolerance: f64) {
+        // A path that follows the surface keeps its points (OrcaSlicer's ExtrusionEntity.cpp:56-58)
+        if self.polyline.has_heights() {
+            return;
+        }
         // ExtrusionEntity.cpp:41
         self.polyline.simplify_by_fitting_arc(tolerance);
     }
@@ -1100,11 +1108,7 @@ impl ExtrusionLoop {
                         .split_at_index(idx, &mut p1, &mut p2);
                     if p1.is_valid() && p2.is_valid() {
                         p2.append(&p1);
-                        std::mem::swap(self.paths[path_idx].polyline.points_mut(), p2.points_mut());
-                        std::mem::swap(
-                            &mut self.paths[path_idx].polyline.fitting_result,
-                            &mut p2.fitting_result,
-                        );
+                        std::mem::swap(&mut self.paths[path_idx].polyline, &mut p2);
                     }
                 } else {
                     // new paths list starts with the second half of current path
@@ -1120,8 +1124,7 @@ impl ExtrusionLoop {
                     // ExtrusionEntity.cpp:196-201
                     {
                         let mut p = self.paths[path_idx].clone();
-                        std::mem::swap(p.polyline.points_mut(), p2.points_mut());
-                        std::mem::swap(&mut p.polyline.fitting_result, &mut p2.fitting_result);
+                        std::mem::swap(&mut p.polyline, &mut p2);
                         if p.polyline.is_valid() {
                             new_paths.push(p);
                         }
@@ -1139,8 +1142,7 @@ impl ExtrusionLoop {
                     // ExtrusionEntity.cpp:210-215
                     {
                         let mut p = self.paths[path_idx].clone();
-                        std::mem::swap(p.polyline.points_mut(), p1.points_mut());
-                        std::mem::swap(&mut p.polyline.fitting_result, &mut p1.fitting_result);
+                        std::mem::swap(&mut p.polyline, &mut p1);
                         if p.polyline.is_valid() {
                             new_paths.push(p);
                         }
@@ -1188,7 +1190,7 @@ impl ExtrusionLoop {
         // ExtrusionEntity.cpp:232
         for (path_index, path) in self.paths.iter().enumerate() {
             // ExtrusionEntity.cpp:233 — std::pair<int, Point> foot_pt_ = foot_pt(path.polyline.points, point);
-            let foot_pt_ = foot_pt(path.polyline.points(), point);
+            let foot_pt_ = if path.polyline.has_heights() { path.polyline.foot_pt3(point) } else { foot_pt(path.polyline.points(), point) };
             // ExtrusionEntity.cpp:234 — d2 = (foot_pt_.second - point).cast<double>().squaredNorm();
             let dx = (foot_pt_.1.x - point.x) as f64;
             let dy = (foot_pt_.1.y - point.y) as f64;
@@ -1284,28 +1286,16 @@ impl ExtrusionLoop {
         if self.paths.len() == 1 {
             // ExtrusionEntity.cpp:284-287
             if !p1.polyline.is_valid() {
-                std::mem::swap(self.paths[0].polyline.points_mut(), p2.polyline.points_mut());
-                std::mem::swap(
-                    &mut self.paths[0].polyline.fitting_result,
-                    &mut p2.polyline.fitting_result,
-                );
+                std::mem::swap(&mut self.paths[0].polyline, &mut p2.polyline);
             }
             // ExtrusionEntity.cpp:288-291
             else if !p2.polyline.is_valid() {
-                std::mem::swap(self.paths[0].polyline.points_mut(), p1.polyline.points_mut());
-                std::mem::swap(
-                    &mut self.paths[0].polyline.fitting_result,
-                    &mut p1.polyline.fitting_result,
-                );
+                std::mem::swap(&mut self.paths[0].polyline, &mut p1.polyline);
             }
             // ExtrusionEntity.cpp:292-296
             else {
                 p2.polyline.append(&p1.polyline);
-                std::mem::swap(self.paths[0].polyline.points_mut(), p2.polyline.points_mut());
-                std::mem::swap(
-                    &mut self.paths[0].polyline.fitting_result,
-                    &mut p2.polyline.fitting_result,
-                );
+                std::mem::swap(&mut self.paths[0].polyline, &mut p2.polyline);
             }
         } else {
             // install the two paths

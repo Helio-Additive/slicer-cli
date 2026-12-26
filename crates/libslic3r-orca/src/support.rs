@@ -1,5 +1,6 @@
 //! Support/ of OrcaSlicer: the supports, which are its own where they differ from Bambu Studio's (`libslic3r::support`).
 
+pub mod belt_floor_context;
 pub mod support_common;
 pub mod support_material;
 pub mod support_parameters;

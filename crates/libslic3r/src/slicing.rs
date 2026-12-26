@@ -26,6 +26,21 @@ pub enum SlicingMode {
     PositiveLargestContour,
 }
 
+/// OrcaSlicer's Slicing.hpp 117-122 (and BeltTransform.hpp:120-124): the belt of a belt printer in the frame of the slices,
+/// `z = shear_factor * u + z_shift`, `u` the coordinate of `from_axis` (0 = X, 1 = Y). No belt: a `shear_factor` of 0.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct BeltFloorParams {
+    pub shear_factor: f64,
+    pub from_axis: usize,
+    pub z_shift: f64,
+}
+
+impl Default for BeltFloorParams {
+    fn default() -> Self {
+        BeltFloorParams { shear_factor: 0.0, from_axis: 1, z_shift: 0.0 }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 /// Parameters controlling the slicing process
 /// Slicing.hpp:29-105
@@ -158,6 +173,9 @@ pub struct SlicingParams {
     pub object_print_z_uncompensated_max: CoordF,
     /// OrcaSlicer and Snapmaker Orca: the scale that compensates the shrinkage of the filament in Z.
     pub object_shrinkage_compensation_z: CoordF,
+
+    /// The belt under the object, of a belt printer ([`crate::engine::Belt`]).
+    pub belt_floor: BeltFloorParams,
 }
 
 /// Implementation of SlicingParams methods
@@ -283,6 +301,7 @@ impl SlicingParams {
             object_print_z_max: 0.0,
             object_print_z_uncompensated_max: 0.0,
             object_shrinkage_compensation_z: 0.0,
+            belt_floor: BeltFloorParams::default(),
         }
     }
 }
@@ -329,6 +348,7 @@ impl Default for SlicingParams {
             object_print_z_max: 0.0,
             object_print_z_uncompensated_max: 0.0,
             object_shrinkage_compensation_z: 0.0,
+            belt_floor: BeltFloorParams::default(),
         }
     }
 }

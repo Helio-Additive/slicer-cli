@@ -6,12 +6,16 @@
 //! configuration classes are what is ported. With this engine installed the shared code does what
 //! Bambu Studio does everywhere else, so `slicer_cli-rust --engine orca` refuses to slice.
 
+pub mod adaptive_infill_field;
+pub mod belt_brim;
+pub mod belt_slice_strategy;
 pub mod belt_transform;
 pub mod brim;
 pub mod clipper_utils;
 pub mod clipper_z_utils;
 pub mod config;
 pub mod connected_bodies;
+pub mod contour_z;
 pub mod elephant_foot_compensation;
 pub mod exclusion_volume_geometry;
 pub mod ex_polygon;
@@ -42,6 +46,7 @@ pub mod g_code;
 pub mod g_code_writer;
 pub mod gcode;
 pub mod imex_helpers;
+pub mod imex_zones;
 pub mod infill_pattern;
 pub mod interlocking_generator;
 pub mod layer;
@@ -547,6 +552,10 @@ impl Engine for OrcaSlicer {
         true
     }
 
+    fn has_precise_seam_modifiers(&self) -> bool {
+        true
+    }
+
     /// A mixed filament of OrcaSlicer is one of the filaments of the project (`filament_is_mixed`).
     fn num_total_filaments(&self, num_extruders: usize, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> usize {
         let _ = config;
@@ -628,6 +637,7 @@ impl Engine for OrcaSlicer {
             settings_of_every_file: true,
             other_layers_end_below_int_max: false,
             centers_text_parts: true,
+            own_plate_setting: Some(front_end::load_project_archive::own_plate_setting),
             ..::libslic3r::engine::ProjectReader::BAMBU_STUDIO
         };
         &READER
@@ -764,8 +774,29 @@ impl Engine for OrcaSlicer {
         fill::print_object_infill(this)
     }
 
+    /// PrintObjectSlice.cpp:56-81.
+    fn belt(&self, print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn ::libslic3r::engine::Belt> {
+        belt_transform::belt(print_config)
+    }
+
+    /// PrintApply.cpp:435-464, 2220
+    fn height_ranges_follow_shrinkage(&self) -> bool {
+        true
+    }
+
+    /// PrintObject.cpp:4478
+    fn model_object_max_z(&self, object: &::libslic3r::model::ModelObject) -> f64 {
+        libslic3r_snapmaker::model::max_z(object, model::row_dot)
+    }
+
+    fn object_slice_z_offset(&self, region_configs: &[::libslic3r::print_config::config_def::DynamicPrintConfig]) -> Option<f64> {
+        contour_z::slice_z_offset(region_configs)
+    }
+
+    /// PrintObject.cpp:835-858, with the Z contouring that follows it in `Print::process` (Print.cpp:3579-3590).
     fn print_object_ironing(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
-        fill::print_object_ironing(this)
+        fill::print_object_ironing(this)?;
+        contour_z::print_object_contour_z(this)
     }
 
     fn print_validate(

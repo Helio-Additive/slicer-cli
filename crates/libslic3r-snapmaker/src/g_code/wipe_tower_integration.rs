@@ -20,6 +20,7 @@ use libslic3r::config::{ConfigOptionBool, ConfigOptionFloat, ConfigOptionInt, Co
 use libslic3r::extrusion_entity::ExtrusionRole;
 use libslic3r::geometry::{cross2f, Point, Vec2d, Vec3d};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
+use libslic3r::print_base::{SlicingNotificationType, StepWarning, WarningLevel};
 use libslic3r::placeholder_parser::PlaceholderParser;
 
 /// GCode.cpp:92-94
@@ -964,14 +965,6 @@ impl<'a> GCode<'a> {
         let primed = self.with_wipe_tower(|wipe_tower, gcodegen| wipe_tower.prime(gcodegen))?;
         file.write(&primed);
 
-        let flavor = gcode_flavor(self.print.config());
-        if !matches!(flavor, GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware) {
-            // This is not Marlin, M1 command is probably not supported.
-            // FIDELITY-NOTE: the C++ warns here when the print overlaps the priming regions: "Your print is very close to
-            // the priming regions. Make sure there is no collision."
-            return Ok(());
-        }
-
         // Verify, whether the print overaps the priming extrusions.
         let print = self.print;
         let mut bbox_print = print_extents::get_print_extrusions_extents(print);
@@ -984,6 +977,20 @@ impl<'a> GCode<'a> {
         let mut bbox_prime = print_extents::get_wipe_tower_priming_extrusions_extents(print);
         bbox_prime.offset(0.5);
         let overlap = bbox_prime.overlap(&bbox_print);
+
+        if !matches!(gcode_flavor(print.config()), GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware) {
+            // This is not Marlin, M1 command is probably not supported.
+            if overlap {
+                print.live.step_warnings.add(StepWarning {
+                    message: "Your print is very close to the priming regions. Make sure there is no collision.".to_string(),
+                    message_type: SlicingNotificationType::SlicingDefaultNotification,
+                    warning_level: WarningLevel::Critical,
+                    step: print.active_step(),
+                    object: None,
+                });
+            }
+            return Ok(());
+        }
 
         file.write(&self.retract_default());
         file.write("M300 S800 P500\n"); // Beep for 500ms, tone 800Hz.

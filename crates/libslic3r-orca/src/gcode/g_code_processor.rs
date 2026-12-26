@@ -6,7 +6,7 @@
 //!
 //! Partial. What only the preview reads is left out: the actual speed, travelled distance, acceleration, jerk and pressure
 //! advance of a move, and the statistics of the travels and of the loading times. So are
-//! what an export of this crate refuses: belt printers, the exclusion volumes and the masses of the objects.
+//! what an export of this crate refuses, belt printers, and the masses of the objects.
 //!
 //! Not here: the settings of Simplify3D's and SuperSlicer's G-code and the comments of the foreign slicers. `Producers` lists
 //! none of them, so the C++ never gets there either.
@@ -20,6 +20,7 @@ mod moves;
 mod post_process;
 mod pre_cooling_injector;
 
+use super::exclusion_volume_path_check::{ExclusionVolumePathChecker, ExclusionVolumePathHit};
 use crate::g_code_writer::{gcode_flavor, GCodeWriter};
 use crate::print_config::enums::{GCodeFlavor, WipeTowerType};
 use commands::KlipperGCodeState;
@@ -33,6 +34,7 @@ use libslic3r::gcode::g_code_processor::{
     self as shared, get_object_label_id, get_z_height, parse_number, skip_type_map, AxisCoords, CachedPosition, CpColor, EMoveType, EPositioningType, ETimeMode, EUnits,
     MachineLimits, Mode, MoveVertex, SeamsDetector, SkipType, SliceWarning, SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER,
 };
+use libslic3r::geometry::Vec3d;
 use libslic3r::libslic3r::EPSILON;
 use libslic3r::log_crate as log;
 use libslic3r::multi_nozzle_utils::{LayeredNozzleGroupResult, NozzleStatusRecorder};
@@ -622,6 +624,8 @@ pub struct GCodeProcessorResult {
     /// shared statistics, whose role is the shared one, count them as bridges, and so do the moves.
     pub roles_times: [Vec<(ExtrusionRole, f32)>; ETimeMode::COUNT],
     pub used_filaments_per_role: BTreeMap<ExtrusionRole, (f64, f64)>,
+    /// The members `exclusion_volume_*`: the first move through a volume that a nozzle must not enter
+    pub exclusion_volume_conflict: Option<ExclusionVolumePathHit>,
 }
 
 impl Deref for GCodeProcessorResult {
@@ -650,6 +654,7 @@ impl GCodeProcessorResult {
             times: [0.0; ETimeMode::COUNT],
             roles_times: Default::default(),
             used_filaments_per_role: BTreeMap::new(),
+            exclusion_volume_conflict: None,
         }
     }
 
@@ -661,6 +666,7 @@ impl GCodeProcessorResult {
         self.times = [0.0; ETimeMode::COUNT];
         self.roles_times = Default::default();
         self.used_filaments_per_role.clear();
+        self.exclusion_volume_conflict = None;
     }
 }
 
@@ -687,6 +693,23 @@ pub struct PrintCosts {
     pub total_wipe_tower_filament: f64,
 }
 
+/// GCodeProcessor.hpp:1447-1454 `struct PositionState`
+#[derive(Debug, Clone, Copy)]
+pub struct PositionState {
+    pub position: Vec3d,
+    pub axis_known: [bool; 3],
+}
+
+impl PositionState {
+    pub fn has_known_xy(&self) -> bool {
+        self.axis_known[X] && self.axis_known[Y]
+    }
+
+    pub fn has_known_z(&self) -> bool {
+        self.axis_known[Z]
+    }
+}
+
 /// GCodeProcessor.hpp:279-1000 `class GCodeProcessor`
 pub struct GCodeProcessor {
     m_parser: GCodeReader,
@@ -703,6 +726,11 @@ pub struct GCodeProcessor {
     m_start_position: AxisCoords,
     m_end_position: AxisCoords,
     m_origin: AxisCoords,
+    /// Whether the G-code has told where the head is on the axes X, Y and Z, and where their origin is
+    m_axis_position_known: [bool; 3],
+    m_axis_origin_known: [bool; 3],
+    m_processing_homing_move: bool,
+    m_exclusion_volume_path_checker: ExclusionVolumePathChecker,
     m_cached_position: CachedPosition,
     m_klipper_gcode_states: HashMap<String, KlipperGCodeState>,
     m_wiping: bool,
@@ -815,6 +843,10 @@ impl GCodeProcessor {
             m_start_position: [0.0; 4],
             m_end_position: [0.0; 4],
             m_origin: [0.0; 4],
+            m_axis_position_known: [false; 3],
+            m_axis_origin_known: [true; 3],
+            m_processing_homing_move: false,
+            m_exclusion_volume_path_checker: ExclusionVolumePathChecker::default(),
             m_cached_position: CachedPosition::default(),
             m_klipper_gcode_states: HashMap::new(),
             m_wiping: false,
@@ -1350,6 +1382,10 @@ impl GCodeProcessor {
         self.m_start_position = [0.0; 4];
         self.m_end_position = [0.0; 4];
         self.m_origin = [0.0; 4];
+        self.m_axis_position_known = [false; 3];
+        self.m_axis_origin_known = [true; 3];
+        self.m_processing_homing_move = false;
+        self.m_exclusion_volume_path_checker.clear();
         self.m_cached_position.reset();
         self.m_klipper_gcode_states.clear();
         self.m_wiping = false;
@@ -1513,6 +1549,16 @@ impl GCodeProcessor {
         self.m_parser = parser;
     }
 
+    /// GCodeProcessor.cpp:4014-4017
+    pub fn configure_exclusion_volume_path_check(&mut self, config: &DynamicPrintConfig) {
+        self.m_exclusion_volume_path_checker.configure(config);
+    }
+
+    /// GCodeProcessor.cpp:4019-4025
+    pub fn get_current_position(&self) -> PositionState {
+        let [x, y, z, _] = self.m_end_position;
+        PositionState { position: Vec3d::new(x, y, z), axis_known: self.m_axis_position_known }
+    }
 
     /// GCodeProcessor.cpp:4048-4091. The C++ is told whether to post-process the file it was initialized with; here the
     /// text of that file is given, and the finished one returned.
@@ -1550,6 +1596,8 @@ impl GCodeProcessor {
             (gcode, None) => gcode,
         });
 
+        // GCodeProcessor.cpp:4027-4046 `update_exclusion_volume_path_check_result`
+        self.m_result.exclusion_volume_conflict = self.m_exclusion_volume_path_checker.first_hit().copied();
         // BBS: update slice warning
         self.update_slice_warnings();
         gcode

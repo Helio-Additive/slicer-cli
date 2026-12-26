@@ -6,7 +6,7 @@ use crate::print_config::variants::{
     ensure_filament_variant_columns, update_values_to_printer_extruders, update_values_to_printer_extruders_for_multiple_filaments, FILAMENT_DEV_OPTIONS,
     FILAMENT_OPTIONS_WITH_VARIANT, PRINTER_OPTIONS_WITH_VARIANT_1, PRINTER_OPTIONS_WITH_VARIANT_2, PRINT_OPTIONS_WITH_VARIANT,
 };
-use crate::print_config::{get_extruder_nozzle_volume_count, has_multi_variant_filament, normalize_fdm_1, normalize_fdm_2, support_different_extruders};
+use crate::print_config::{effective_physical_extruder_map, get_extruder_nozzle_volume_count, has_multi_variant_filament, normalize_fdm_1, normalize_fdm_2, support_different_extruders};
 use crate::print_region::collect_object_printing_extruders;
 use crate::gcode::g_code_processor::{GCodeProcessorResult, BED_TEMP_TOO_HIGH_THAN_FILAMENT, NOT_SUPPORT_TRADITIONAL_TIMELAPSE, NOZZLE_HRC_CHECKER};
 use crate::print_config::enums::BedType;
@@ -226,6 +226,16 @@ fn values_of_extruder_variants(config: &mut DynamicPrintConfig) -> CfgResult<Pri
         applied.ori_full_print_config = Some(config.clone());
         update_values_to_printer_extruders_for_multiple_filaments(config, extruder_count, extruder_volume_type_count)?;
     }
+    // PrintApply.cpp:1521-1534: fill in physical_extruder_map when the printer profile has not authored one. It has one entry per
+    // logical extruder, so it is sized from the nozzle count. IMEX printers only.
+    if config.option("is_imex").is_some() && config.boolean("is_imex") {
+        let map = effective_physical_extruder_map(config, extruder_count);
+        let option = |map: &[i32]| Box::new(ConfigOptionInts::from_values(map.to_vec()));
+        if let Some(ori) = &mut applied.ori_full_print_config {
+            ori.set_key_value("physical_extruder_map", option(&map));
+        }
+        config.set_key_value("physical_extruder_map", option(&map));
+    }
     Ok(applied)
 }
 
@@ -316,7 +326,9 @@ fn filament_map_names_nozzles(config: &mut DynamicPrintConfig) -> CfgResult<()> 
 
 /// Model.cpp:2713-2743 `std::vector<int> ModelVolume::get_extruders() const`
 pub fn volume_extruders(volume: &ModelVolume, object: &ModelObject) -> Vec<i32> {
-    if matches!(volume.type_(), ModelVolumeType::Invalid | ModelVolumeType::NegativeVolume | ModelVolumeType::SupportBlocker | ModelVolumeType::SupportEnforcer) {
+    if matches!(volume.type_(), ModelVolumeType::Invalid | ModelVolumeType::NegativeVolume | ModelVolumeType::SupportBlocker | ModelVolumeType::SupportEnforcer)
+        || volume.is_precise_seam()
+    {
         return Vec::new();
     }
     let mut volume_extruders = Vec::new();

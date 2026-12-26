@@ -47,7 +47,12 @@ pub struct ProjectReader {
     pub fuzzy_skin_attributes: &'static [&'static str],
     /// The mesh of a text part is centered as every other part's is.
     pub centers_text_parts: bool,
+    /// The settings of a plate that only this engine's projects state: the option for the name and the text of a metadata.
+    pub own_plate_setting: Option<PlateSetting>,
 }
+
+/// The setting a metadata of a plate stands for, `None` for a metadata the engine does not know.
+pub type PlateSetting = fn(&str, &str) -> Option<(&'static str, Box<dyn crate::config::ConfigOption>)>;
 
 impl ProjectReader {
     /// Bambu Studio's.
@@ -60,7 +65,32 @@ impl ProjectReader {
         layer_heights_format_version: false,
         fuzzy_skin_attributes: &["paint_fuzzy_skin"],
         centers_text_parts: false,
+        own_plate_setting: None,
     };
+}
+
+/// What the slicing asks of a belt printer (OrcaSlicer's BeltTransform.cpp and BeltSliceStrategy.cpp).
+pub trait Belt: Sync {
+    /// `BeltTransformPipeline::has_rotation()`: the mesh is turned.
+    fn has_rotation(&self, print_config: &crate::print_config::config_def::DynamicPrintConfig) -> bool;
+
+    /// `build_forward_transform(config).linear() * v`
+    fn rotate(&self, print_config: &crate::print_config::config_def::DynamicPrintConfig, v: &crate::geometry::geometry::Vec3d) -> crate::geometry::geometry::Vec3d;
+
+    /// `BeltSliceStrategy::apply_preslice_transforms()`: the rotation, and the lift that starts the slices at the belt below the
+    /// object. Returns the lowest Z before the lift.
+    fn apply_preslice_transforms(
+        &self, print_config: &crate::print_config::config_def::DynamicPrintConfig, trafo: &mut crate::geometry::geometry::Transform3d,
+        model_volumes: &[crate::model::ModelVolume],
+    ) -> f64;
+
+    /// `BeltTransformPipeline::compute_belt_height_and_floor()`
+    fn compute_belt_height_and_floor(
+        &self, print_config: &crate::print_config::config_def::DynamicPrintConfig, bb: &crate::bounding_box::BoundingBoxf3, original_height: f64,
+    ) -> (f64, crate::slicing::BeltFloorParams);
+
+    /// `BeltTransformPipeline::physical_tilt()`: the tilt about X and about Y, in degrees.
+    fn physical_tilt(&self, print_config: &crate::print_config::config_def::DynamicPrintConfig) -> (f64, f64);
 }
 
 /// What the shared code asks its engine. Implementations cite their engine's file and line.
@@ -472,6 +502,10 @@ pub trait Engine: Send + Sync {
     /// `its_transform`): OrcaSlicer's SeamPlacer.cpp 958-1010 and 1098-1176.
     fn seam_placer_reads_exact_paint(&self) -> bool;
 
+    /// Whether a part of an object can say where its seam goes ("Precise Seam": the `PreciseSeam*` types of
+    /// [`crate::model::ModelVolumeType`]): OrcaSlicer's GCode/PreciseSeam.cpp.
+    fn has_precise_seam_modifiers(&self) -> bool;
+
     /// `slices_to_regions()` (PrintObjectSlice.cpp): which of two overlapping parts of an object keeps the overlap.
     fn overlap_carving(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> crate::print_object_slice::OverlapCarving;
 
@@ -655,6 +689,20 @@ pub trait Engine: Send + Sync {
     /// `PrintObject::infill()` (PrintObject.cpp) with `Layer::make_fills()` (Fill/Fill.cpp) below it: the fills of every
     /// layer.
     fn print_object_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()>;
+
+    /// The belt printer of these settings (OrcaSlicer's `belt_printer`): it slices in a frame turned by the tilt of its belt.
+    fn belt(&self, print_config: &crate::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn Belt>;
+
+    /// `LayerRanges` (PrintApply.cpp): the height ranges of an object are scaled by the filaments' shrinkage, as the object is.
+    fn height_ranges_follow_shrinkage(&self) -> bool;
+
+    /// The height of an object that its layers are made for (`PrintObject::update_slicing_parameters`): over all its instances, or
+    /// that of the first one in OrcaSlicer's `ModelObject::max_z`.
+    fn model_object_max_z(&self, object: &crate::model::ModelObject) -> f64;
+
+    /// The height over its bottom at which every layer of an object but the first is cut, where that is not its middle:
+    /// OrcaSlicer's `compute_slice_z` (PrintObjectSlice.cpp).
+    fn object_slice_z_offset(&self, region_configs: &[crate::print_config::config_def::DynamicPrintConfig]) -> Option<f64>;
 
     /// `PrintObject::ironing()` (PrintObject.cpp) with `Layer::make_ironing()` (Fill/Fill.cpp) below it.
     fn print_object_ironing(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()>;
@@ -1453,6 +1501,10 @@ mod bambu_pin {
             false
         }
 
+        fn has_precise_seam_modifiers(&self) -> bool {
+            false
+        }
+
         fn num_total_filaments(&self, num_extruders: usize, _config: &crate::print_config::config_def::DynamicPrintConfig) -> usize {
             num_extruders
         }
@@ -1613,6 +1665,18 @@ mod bambu_pin {
         }
         fn print_object_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()> {
             this.infill_bambu()
+        }
+        fn belt(&self, _print_config: &crate::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn Belt> {
+            None
+        }
+        fn height_ranges_follow_shrinkage(&self) -> bool {
+            false
+        }
+        fn model_object_max_z(&self, object: &crate::model::ModelObject) -> f64 {
+            object.bounding_box().max.z
+        }
+        fn object_slice_z_offset(&self, _region_configs: &[crate::print_config::config_def::DynamicPrintConfig]) -> Option<f64> {
+            None
         }
         fn print_object_ironing(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()> {
             this.ironing_bambu()

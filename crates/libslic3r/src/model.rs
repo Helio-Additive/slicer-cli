@@ -466,9 +466,39 @@ pub enum ModelVolumeType {
     SupportBlocker,
     /// Model.hpp:337
     SupportEnforcer,
+    // OrcaSlicer's Model.hpp 363-369, parts that say where the seam goes (Engine::has_precise_seam_modifiers).
+    // Order is critical: strong types first, then weak.
+    PreciseSeamCenter,
+    PreciseSeamLeft,
+    PreciseSeamRight,
+    PreciseSeamEnforced,
+    PreciseSeamBlocked,
+    PreciseSeamNeutral,
 }
 
 impl ModelVolumeType {
+    /// OrcaSlicer's Model.hpp 373
+    pub fn is_precise_seam(self) -> bool {
+        self >= ModelVolumeType::PreciseSeamCenter
+    }
+    /// OrcaSlicer's Model.hpp 374
+    pub fn is_precise_seam_strong(self) -> bool {
+        self.is_precise_seam() && self <= ModelVolumeType::PreciseSeamRight
+    }
+    /// The names of these types in OrcaSlicer's `ModelVolume::type_from_string` and `type_to_string` (Model.cpp 2924-2955).
+    const PRECISE_SEAM_NAMES: [(&'static str, ModelVolumeType); 6] = [
+        ("precise_seam_center", ModelVolumeType::PreciseSeamCenter),
+        ("precise_seam_left", ModelVolumeType::PreciseSeamLeft),
+        ("precise_seam_right", ModelVolumeType::PreciseSeamRight),
+        ("precise_seam_enforced", ModelVolumeType::PreciseSeamEnforced),
+        ("precise_seam_blocked", ModelVolumeType::PreciseSeamBlocked),
+        ("precise_seam_neutral", ModelVolumeType::PreciseSeamNeutral),
+    ];
+    /// The type of such a name, for the engine that has them.
+    pub(crate) fn precise_seam_from_string(s: &str) -> Option<ModelVolumeType> {
+        let (_, volume_type) = Self::PRECISE_SEAM_NAMES.into_iter().find(|(name, _)| *name == s)?;
+        crate::engine::engine().has_precise_seam_modifiers().then_some(volume_type)
+    }
     pub fn type_from_string(s: &str) -> ModelVolumeType {
         ModelVolume::type_from_string(s)
     }
@@ -1735,6 +1765,10 @@ impl ModelVolume {
     pub fn is_support_modifier(&self) -> bool {
         self.m_type == ModelVolumeType::SupportBlocker || self.m_type == ModelVolumeType::SupportEnforcer
     }
+    /// OrcaSlicer's Model.hpp 1032
+    pub fn is_precise_seam(&self) -> bool {
+        self.m_type.is_precise_seam()
+    }
     /// Model.hpp:1034
     pub fn is_svg(&self) -> bool {
         self.emboss_shape.is_some()
@@ -2055,6 +2089,7 @@ impl ModelVolume {
             || self.m_type == ModelVolumeType::NegativeVolume
             || self.m_type == ModelVolumeType::SupportBlocker
             || self.m_type == ModelVolumeType::SupportEnforcer
+            || self.is_precise_seam()
         {
             return Vec::new();
         }
@@ -2354,7 +2389,7 @@ impl ModelVolume {
             return ModelVolumeType::SupportBlocker;
         }
         // Default value if invalud type string received.
-        ModelVolumeType::ModelPart
+        ModelVolumeType::precise_seam_from_string(s).unwrap_or(ModelVolumeType::ModelPart)
     }
 
     /// Model.cpp:3685-3697
@@ -2365,7 +2400,7 @@ impl ModelVolume {
             ModelVolumeType::ParameterModifier => "modifier_part",
             ModelVolumeType::SupportEnforcer => "support_enforcer",
             ModelVolumeType::SupportBlocker => "support_blocker",
-            _ => "normal_part",
+            _ => ModelVolumeType::PRECISE_SEAM_NAMES.iter().find(|(_, seam)| *seam == t).map_or("normal_part", |(name, _)| name),
         }
     }
 
@@ -6092,12 +6127,15 @@ impl ModelObject {
     /// Model.cpp:1587-1601: "Model Part, Negative Volume, Modifier, Support Blocker and Support
     /// Enforcer"; with `full_sort` false only the support blockers/enforcers are placed.
     pub fn sort_volumes(&mut self, full_sort: bool) {
-        if full_sort {
-            self.volumes.sort_by(|vl, vr| vl.type_().cmp(&vr.type_()));
-        } else {
-            let key = |t: ModelVolumeType| if t > ModelVolumeType::ParameterModifier { t } else { ModelVolumeType::ParameterModifier };
-            self.volumes.sort_by(|vl, vr| key(vl.type_()).cmp(&key(vr.type_())));
-        }
+        // OrcaSlicer's Model.cpp 1518-1550: of the parts that place the seam the strong ones (center, left, right) come before the
+        // weak ones, and either group keeps its order.
+        let grouped = |t: ModelVolumeType| match t {
+            _ if t.is_precise_seam_strong() => ModelVolumeType::PreciseSeamCenter,
+            _ if t.is_precise_seam() => ModelVolumeType::PreciseSeamEnforced,
+            _ if !full_sort && t < ModelVolumeType::ParameterModifier => ModelVolumeType::ParameterModifier,
+            _ => t,
+        };
+        self.volumes.sort_by_key(|volume| grouped(volume.type_()));
     }
 
     /// Model.cpp:1603-1612 `add_instance()`

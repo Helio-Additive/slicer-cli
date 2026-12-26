@@ -132,7 +132,7 @@ struct SubLayerEmitEntry {
 }
 
 /// GCode.cpp:6118-6125 `gradient_ratios`
-fn gradient_ratios(g: &ObjectGradient) -> (f64, f64) {
+pub fn gradient_ratios(g: &ObjectGradient) -> (f64, f64) {
     let t = if g.total_layers > 0 { (2.0 * g.current_idx as f64 + 1.0) / (2.0 * g.total_layers as f64) } else { 0.5 };
     // Custom curve wins over linear range when present; OFF path stays bit-identical.
     let r1 = if g.curve.empty() { (g.gradient_end - g.gradient_start).mul_add(t, g.gradient_start) } else { sample_gradient_curve(&g.curve, t) };

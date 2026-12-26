@@ -1,8 +1,7 @@
 //! `Print::validate()` (Print.cpp:2087-3067) and the checks it calls. The front end calls it after `Print::apply()` and before
 //! `Print::process()`.
 //!
-//! PARTIAL: the checks of the parallel modes of printers with several gantries (Print.cpp:2130-2250) and of belt printers
-//! (2252-2310, 2388-2430) are not here: the export refuses both kinds of printers.
+//! PARTIAL: the checks of belt printers (Print.cpp:2252-2310, 2388-2430) are not here: the export refuses them.
 
 use super::applied::{
     append_painted_everywhere_extruders, extruders as print_extruders, object_extruders_of, printing_extruders, update_shrinkage_compensation,
@@ -17,6 +16,7 @@ use crate::front_end::has_wipe_tower;
 use crate::g_code::do_export::get_bed_temp_key;
 use crate::gcode::adaptive_pa_processor::{adaptive_pa_model_has_measurements, validate_adaptive_pa_model};
 use crate::gcode::wipe_tower_estimate::{estimate_wipe_tower_first_layer_outline, estimate_wipe_tower_footprint, resolve_wipe_tower_type};
+use crate::imex_helpers::{imex_multicolor_block_reason, imex_resolve_routing, is_parallel_mode};
 use crate::material_type::get_temperature_range;
 use crate::model::intersects_bed_exclude_region;
 use crate::print_config::bed_exclude::{
@@ -81,6 +81,50 @@ pub fn collisions(model: &Model, full_config: &DynamicPrintConfig) -> Collisions
     // An error leaves no hulls; validate() itself reports it.
     let _ = validate_print(&print, None, &mut collisions);
     collisions
+}
+
+/// Print.cpp:2128-2256: whether the colors and the filaments of the plate fit the parallel mode of independent carriages.
+fn check_parallel_mode(print: &Print) -> StringObjectException {
+    let config = print.config();
+    if !config.boolean("is_imex") {
+        return StringObjectException::default();
+    }
+    let object = &print.objects()[0];
+    let parallel_mode = object.config().string("imex_parallel_mode");
+    if !is_parallel_mode(parallel_mode) {
+        return StringObjectException::default();
+    }
+    // Tool changes added from the layer slider switch heads mid-print as a painted color does, so they count here.
+    let used_filaments = print_extruders(print, true);
+    let pem = config.ints("physical_extruder_map");
+    let routing = imex_resolve_routing(config, parallel_mode, &used_filaments, pem);
+    let error = |string: &str| error_of(string, Some(object.model_object(print).id()), "");
+
+    // A mixed filament is blended at the nozzle by its component toolheads, and a
+    // parallel mode is already using those toolheads to print copies or mirrors.
+    if used_filaments.iter().any(|&slot| config.booleans("filament_is_mixed").get(slot as usize).is_some_and(|&mixed| mixed != 0)) {
+        return error("Mixed filaments are not supported in IDEX/IQEX parallel modes. Switch this plate to Primary mode.");
+    }
+
+    // Multi-color has the more specific rule and its remedies are self-contained, so it runs ahead of the routing below.
+    let reason = imex_multicolor_block_reason(parallel_mode, &routing.active_tools, config.int("imex_tools_per_gantry"), &used_filaments, pem);
+    if !reason.is_empty() {
+        return error_text(&reason);
+    }
+
+    // The IMEX Primary tool prints the sliced paths directly, so it can only use a
+    // filament the printer's physical_extruder_map routes to it.
+    if routing.primary_unrouted {
+        let tool = routing.primary_phys + 1;
+        let routed_list = routing.routed_heads.iter().map(|head| format!("T{}", head + 1)).collect::<Vec<_>>().join(", ");
+        let where_they_are =
+            if routed_list.is_empty() { "none of this plate's filaments are on a configured tool".to_string() } else { format!("this plate's filaments are on {routed_list}") };
+        return error(&format!(
+            "IDEX/IQEX mode \"{parallel_mode}\" prints with T{tool}, but {where_they_are}. Assign a filament loaded on T{tool}, or switch this plate to \
+             Primary mode."
+        ));
+    }
+    StringObjectException::default()
 }
 
 fn error_text(string: &str) -> StringObjectException {
@@ -681,6 +725,11 @@ fn validate_print(print: &Print, warnings: Option<&mut Vec<StringObjectException
             continue;
         }
         return Ok(error_of(&format!("The flow ratio of filament {} must be greater than 0.", filament_id.wrapping_add(1)), None, "filament_flow_ratio"));
+    }
+
+    let error = check_parallel_mode(print);
+    if !error.string.is_empty() {
+        return Ok(error);
     }
 
     // "Leading edge only" describes where a part meets a moving belt, so it has no

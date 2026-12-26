@@ -2,13 +2,10 @@
 //!
 //! The parts that read the same in Bambu Studio's file (the sampled visibility of the mesh, the angles of a polygon, the
 //! corner penalty) are the shared `libslic3r::gcode::seam_placer`.
-//!
-//! PARTIAL: the Precise Seam modifiers (`GCode/PreciseSeam.cpp`) are not here. The shared `ModelVolume` has no volume of
-//! their types (`ModelVolumeType::PRECISE_SEAM_*`), so no print has one yet.
 
 mod paint;
 
-use super::seam_contour;
+use super::{precise_seam, seam_contour};
 use crate::g_code::entity_role;
 use crate::gcode::extrusion_processor::{to_unscaled_linesf, unscaled};
 use crate::print::{layer_object_config, object_config, raft_layers, Print};
@@ -59,56 +56,59 @@ impl SeamPosition {
 
 /// SeamPlacer.hpp:44-67 `struct Perimeter`
 #[derive(Clone, Debug, Default)]
-struct Perimeter {
+pub(super) struct Perimeter {
     /// Preserve boundary type before candidate polygons become CCW.
-    is_hole: bool,
+    pub(super) is_hole: bool,
     /// Open paths must retain the legacy continuation search.
-    contour_reliable: bool,
-    contour_index: usize,
-    start_index: usize,
-    end_index: usize,
-    seam_index: usize,
-    flow_width: f32,
+    pub(super) contour_reliable: bool,
+    pub(super) contour_index: usize,
+    pub(super) start_index: usize,
+    pub(super) end_index: usize,
+    pub(super) seam_index: usize,
+    pub(super) flow_width: f32,
     /// Enforced candidates span the painted ranges exactly, their ends included, instead of reaching flow_width around the
     /// paint.
-    exact_enforced_ends: bool,
+    pub(super) exact_enforced_ends: bool,
     /// Red paint is reconstructed on the contour; its edge samples remain Blocked.
-    exact_blocked_ends: bool,
+    pub(super) exact_blocked_ends: bool,
     /// Alignment and Random may store a final position here, then set finalized. It lies on the perimeter polygon, though
     /// not necessarily at a candidate point.
-    finalized: bool,
-    final_seam_position: Vec3f,
+    pub(super) finalized: bool,
+    pub(super) final_seam_position: Vec3f,
+    /// The point a strong Precise Seam modifier put on this loop, and its candidate.
+    pub(super) precise_seam_point: Option<Vec3f>,
+    pub(super) precise_seam_index: usize,
 }
 
 /// SeamPlacer.hpp:72-91 `struct SeamCandidate`
 #[derive(Clone, Debug)]
-struct SeamCandidate {
-    position: Vec3f,
+pub(super) struct SeamCandidate {
+    pub(super) position: Vec3f,
     /// The index of the loop of this point in the layer's perimeters.
-    perimeter: usize,
+    pub(super) perimeter: usize,
     /// `perimeter.flow_width`
-    flow_width: f32,
-    visibility: f32,
-    overhang: f32,
+    pub(super) flow_width: f32,
+    pub(super) visibility: f32,
+    pub(super) overhang: f32,
     /// FIDELITY-NOTE: the C++ leaves the value of the first layer uninitialized.
-    unsupported_dist: f32,
+    pub(super) unsupported_dist: f32,
     /// distance inside the merged layer regions, for detecting perimeter points which are hidden inside the print
-    embedded_distance: f32,
-    local_ccw_angle: f32,
-    r#type: EnforcedBlockedSeamPoint,
+    pub(super) embedded_distance: f32,
+    pub(super) local_ccw_angle: f32,
+    pub(super) r#type: EnforcedBlockedSeamPoint,
     /// marks this candidate as central point of enforced segment on the perimeter - important for alignment
-    central_enforcer: bool,
+    pub(super) central_enforcer: bool,
 }
 
 /// SeamPlacer.hpp:93-101 and 110: the tree reads the positions of the candidates.
-type SeamCandidatesTree = KDTreeIndirect<3, f32, Box<dyn Fn(usize, usize) -> f32 + Send + Sync>>;
+pub(super) type SeamCandidatesTree = KDTreeIndirect<3, f32, Box<dyn Fn(usize, usize) -> f32 + Send + Sync>>;
 
 /// SeamPlacer.hpp:112-117 `struct LayerSeams`
 #[derive(Default)]
-struct LayerSeams {
-    perimeters: Vec<Perimeter>,
-    points: Vec<SeamCandidate>,
-    points_tree: Option<SeamCandidatesTree>,
+pub(super) struct LayerSeams {
+    pub(super) perimeters: Vec<Perimeter>,
+    pub(super) points: Vec<SeamCandidate>,
+    pub(super) points_tree: Option<SeamCandidatesTree>,
 }
 
 impl LayerSeams {
@@ -130,7 +130,7 @@ struct PerimeterPolygon<'l> {
 
 /// SeamPlacer.cpp:473-544 `Polygons extract_perimeter_polygons(const Layer *layer, std::vector<const LayerRegion*>
 /// &corresponding_regions_out, std::vector<std::optional<bool>> &boundary_types_out, bool has_precise_seam_modifiers)`
-fn extract_perimeter_polygons<'l>(print: &Print<'_>, layer: &'l Layer) -> Vec<PerimeterPolygon<'l>> {
+fn extract_perimeter_polygons<'l>(print: &Print<'_>, layer: &'l Layer, has_precise_seam_modifiers: bool) -> Vec<PerimeterPolygon<'l>> {
     let mut polygons = Vec::new();
     for layer_region in layer.regions() {
         let polygon_of = |entity: &ExtrusionEntityType| {
@@ -163,6 +163,19 @@ fn extract_perimeter_polygons<'l>(print: &Print<'_>, layer: &'l Layer) -> Vec<Pe
                 }
             } else {
                 polygons.push(polygon_of(ex_entity));
+            }
+        }
+    }
+
+    if has_precise_seam_modifiers {
+        // Extrusion loops repeat their start point; Polygon closes the contour implicitly.
+        // Normalize here for Precise Seam without changing ordinary seam candidates.
+        for PerimeterPolygon { polygon, .. } in &mut polygons {
+            // Adjacent extrusion paths share endpoints; zero-length edges would prevent refinement at their junctions.
+            // Remove only consecutive duplicates, preserving distinct visits to a self-touching contour point.
+            polygon.points.dedup();
+            while polygon.points.len() > 1 && polygon.points.first() == polygon.points.last() {
+                polygon.points.pop();
             }
         }
     }
@@ -200,11 +213,15 @@ fn to_3f(p: &Vec2, z_coord: f32) -> Vec3f {
 /// SeamPlacer.cpp:670-956 `void process_perimeter_polygon(const Polygon &orig_polygon, float z_coord, const LayerRegion
 /// *region, const GlobalModelInfo &global_model_info, PrintObjectSeamData::LayerSeams &result, ...)`: a SeamCandidate for
 /// each vertex of the perimeter polygon, with its position, angle and type (Enforcer / Blocker / Neutral).
+/// When Precise Seam modifiers are present: inserts the strong seam point, oversamples enforcer edges, applies weak
+/// modifiers. `layer_idx` counts from the first layer of the object.
 fn process_perimeter_polygon(
     orig_polygon: &PerimeterPolygon<'_>,
+    layer_idx: usize,
     z_coord: f32,
     layer_height: f64,
     paint: Option<&PaintInfo>,
+    modifiers: &precise_seam::Modifiers<'_>,
     result: &mut LayerSeams,
 ) -> Result<(), String> {
     let PerimeterPolygon { polygon: orig_polygon, region, boundary_hole } = orig_polygon;
@@ -213,6 +230,21 @@ fn process_perimeter_polygon(
     }
     let mut polygon = orig_polygon.clone();
     let was_clockwise = polygon.make_counter_clockwise();
+
+    // Process Precise Seam modifiers to find seam placement
+    let mut seam_point = None;
+    let mut weak_segments = Vec::new();
+    if region.is_some() && !modifiers.is_empty() {
+        // Share validation, bounds and clipping line across all modifiers while the polygon is unchanged.
+        // A strong insertion ends processing; otherwise weak reads the same preparation before inserting.
+        let prepared = precise_seam::PreparedPerimeter::new(&polygon);
+        seam_point = modifiers.insert_strong_seam_point(&mut polygon, &prepared, layer_idx);
+        if seam_point.is_none() {
+            weak_segments = modifiers.collect_weak_modifier_segments(&mut polygon, &prepared, layer_idx);
+        }
+    }
+    // Store the inserted point position for marking as central_enforcer later.
+    let inserted_seam_position = seam_point.map(|seam_point| candidate_position(&seam_point, z_coord));
     let flow = region.map(|region| region.flow(FlowRole::ExternalPerimeter, layer_height)).transpose().map_err(|e| e.to_string())?;
     let angle_arm_len = flow.as_ref().map_or(0.5f32, |flow| flow.nozzle_diameter() as f32);
 
@@ -285,7 +317,11 @@ fn process_perimeter_polygon(
         let blocked_intervals = exact_painted_intervals(&loop_xy, &loop_arc, z_coord as f64, reach, &paint.blocker_contour);
         perimeter.exact_blocked_ends = !blocked_intervals.is_empty();
         let exact_marks = !intervals.is_empty() || perimeter.exact_blocked_ends;
-        let ignore_full_paint = intervals.is_empty() && fully_enforced_loop(&loop_xy, z_coord as f64, reach, paint);
+        // Keep active Precise Seam modifiers authoritative; normalize ordinary full paint only.
+        let ignore_full_paint = intervals.is_empty()
+            && inserted_seam_position.is_none()
+            && weak_segments.is_empty()
+            && fully_enforced_loop(&loop_xy, z_coord as f64, reach, paint);
         perimeter.exact_enforced_ends = !intervals.is_empty();
         let in_interval = |at: f64, ranges: &[PaintedInterval]| {
             ranges.iter().any(|interval| {
@@ -395,12 +431,39 @@ fn process_perimeter_polygon(
 
     perimeter.end_index = result.points.len();
     let end_index = perimeter.end_index;
-    result.perimeters.push(perimeter);
+
+    // Apply weak modifiers if no strong modifier was inserted
+    if inserted_seam_position.is_none() && !weak_segments.is_empty() {
+        modifiers.apply_weak_modifiers_to_perimeter(&weak_segments, &mut result.points[start_index..end_index], z_coord, &mut some_point_enforced);
+    }
 
     if some_point_enforced {
         choose_central_enforcer(&mut result.points, start_index, end_index, &interval_middles);
     }
+
+    // Apply precise seam point if it was inserted
+    if let Some(inserted) = inserted_seam_position {
+        // Set single point as Enforced, block all others
+        for (index, point) in result.points.iter_mut().enumerate().take(end_index).skip(start_index) {
+            point.central_enforcer = point.position == inserted;
+            if point.central_enforcer {
+                // Mark as the single enforced point with highest priority
+                point.r#type = EnforcedBlockedSeamPoint::Enforced;
+                perimeter.precise_seam_point = Some(inserted);
+                perimeter.precise_seam_index = index;
+            } else {
+                point.r#type = EnforcedBlockedSeamPoint::Blocked;
+            }
+        }
+    }
+    result.perimeters.push(perimeter);
     Ok(())
+}
+
+/// `Vec2f unscaled_p = unscale(p).cast<float>(); Vec3f(unscaled_p.x(), unscaled_p.y(), z_coord)`
+fn candidate_position(p: &Point, z_coord: f32) -> Vec3f {
+    let p = unscaled(p);
+    Vec3f::new(p.x as f32, p.y as f32, z_coord)
 }
 
 /// SeamPlacer.cpp:887-955: choose the continuous enforced patch with the most candidates, then select its middle candidate
@@ -889,16 +952,21 @@ fn for_each_layer(layers: &mut [LayerSeams], f: impl Fn(usize, &mut LayerSeams) 
 
 /// SeamPlacer.cpp:1668-1706 `void SeamPlacer::gather_seam_candidates(const PrintObject *po, const
 /// SeamPlacerImpl::GlobalModelInfo &global_model_info, PreciseSeam::PreciseSeamWarnings* warnings)`
-fn gather_seam_candidates(print: &Print<'_>, po: &PrintObject, paint: Option<&PaintInfo>) -> Result<Vec<LayerSeams>, String> {
+fn gather_seam_candidates(
+    print: &Print<'_>,
+    po: &PrintObject,
+    paint: Option<&PaintInfo>,
+    modifiers: &precise_seam::Modifiers<'_>,
+) -> Result<Vec<LayerSeams>, String> {
     let object_layers = po.layers();
-    let polygons: Vec<_> = object_layers.iter().map(|layer| extract_perimeter_polygons(print, layer)).collect();
+    let polygons: Vec<_> = object_layers.iter().map(|layer| extract_perimeter_polygons(print, layer, !modifiers.is_empty())).collect();
     let mut layers: Vec<LayerSeams> = Vec::new();
     layers.resize_with(object_layers.len(), LayerSeams::default);
     for_each_layer(&mut layers, |layer_idx, layer_seams| {
         let layer = &object_layers[layer_idx];
         let unscaled_z = layer.slice_z;
         for polygon in &polygons[layer_idx] {
-            process_perimeter_polygon(polygon, unscaled_z as f32, layer.height, paint, layer_seams)?;
+            process_perimeter_polygon(polygon, layer_idx, unscaled_z as f32, layer.height, paint, modifiers, layer_seams)?;
         }
         let positions: Arc<[Vec3f]> = layer_seams.points.iter().map(|point| point.position).collect();
         let functor: Box<dyn Fn(usize, usize) -> f32 + Send + Sync> = Box::new(move |index, dim| positions[index][dim]);
@@ -1236,12 +1304,20 @@ fn unscaled_f(p: &Point) -> Vec2f {
 pub struct SeamPlacer {
     /// The layers of each object.
     m_seam_per_object: Vec<Vec<LayerSeams>>,
+    m_precise_seam_warning: String,
 }
 
 impl SeamPlacer {
+    /// SeamPlacer.hpp:169
+    pub fn precise_seam_warning(&self) -> &str {
+        &self.m_precise_seam_warning
+    }
+
     /// SeamPlacer.cpp:2172-2333 `void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_canceled_func)`
     pub fn init(&mut self, print: &Print<'_>) -> Result<(), String> {
         self.m_seam_per_object.clear();
+        // Warning flags for Precise Seam processing, shared across all objects
+        let precise_seam_warnings = precise_seam::PreciseSeamWarnings::new(print.objects());
         // Share the largest nozzle diameter between contour bounds and corner protection.
         let max_nozzle_diameter = print.config().floats("nozzle_diameter").iter().fold(0.0f64, |max, diameter| max.max(*diameter));
         for po in print.objects() {
@@ -1250,6 +1326,7 @@ impl SeamPlacer {
             let uses_visibility = matches!(configured_seam_preference, SeamPosition::spAligned | SeamPosition::spNearest | SeamPosition::spAlignedBack);
 
             let paint = paint::gather_enforcers_blockers(po)?;
+            let modifiers = precise_seam::Modifiers::new(po, &precise_seam_warnings);
             let global_model_info = if uses_visibility {
                 // SeamPlacer.cpp:196-199
                 compute_global_occlusion_from(po, &|normal| {
@@ -1263,7 +1340,7 @@ impl SeamPlacer {
             } else {
                 GlobalModelInfo::default()
             };
-            let mut layers = gather_seam_candidates(print, po, paint.as_ref())?;
+            let mut layers = gather_seam_candidates(print, po, paint.as_ref(), &modifiers)?;
             if uses_visibility {
                 calculate_candidates_visibility(&mut layers, &global_model_info)?;
             }
@@ -1290,8 +1367,11 @@ impl SeamPlacer {
             if matches!(configured_seam_preference, SeamPosition::spAligned | SeamPosition::spRear | SeamPosition::spAlignedBack) {
                 align_seam_points(po, &mut layers, &comparator, max_nozzle_diameter);
             }
+            // Restore precise seam positions that were potentially modified
+            precise_seam::restore_precise_seam_positions(&mut layers);
             self.m_seam_per_object.push(layers);
         }
+        self.m_precise_seam_warning = precise_seam_warnings.message(print.objects());
         Ok(())
     }
 

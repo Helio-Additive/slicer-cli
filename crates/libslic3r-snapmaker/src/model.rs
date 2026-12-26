@@ -6,8 +6,28 @@ use libslic3r::bounding_box::BoundingBoxf;
 use libslic3r::build_volume::{BuildVolume, ObjectState, SCENE_EPSILON};
 use libslic3r::geometry::geometry::Transform3d;
 use libslic3r::geometry::Vec2d;
-use libslic3r::model::{volume_mesh_state, ExtruderParams, GlobalSpeedMap, ModelObject, ModelVolume};
+use libslic3r::model::{eigen_mul_affine, volume_mesh_state, ExtruderParams, GlobalSpeedMap, ModelObject, ModelVolume};
 use std::collections::BTreeMap;
+
+/// Model.cpp:1639-1674 `double ModelObject::max_z() const` with `update_min_max_z()`: the top of the parts where the first instance
+/// stands, whatever the scale of the others. `dot` is `row_z.dot(p.cast<double>())` as the engine's Eigen adds it.
+pub fn max_z(object: &ModelObject, dot: impl Fn(&[f64; 3], &[f64; 3]) -> f64) -> f64 {
+    let Some(instance) = object.instances.first() else { return 0. };
+    let mat_instance = instance.get_transformation().get_matrix(false, false, false, false);
+    let mut global_max_z = -f64::MAX;
+    for v in object.volumes.iter().filter(|v| v.is_model_part()) {
+        let m = eigen_mul_affine(&mat_instance, &v.get_matrix(false, false, false, false));
+        let row_z = [m[(2, 0)], m[(2, 1)], m[(2, 2)]];
+        let mut this_max_z = -f64::MAX;
+        for p in &v.mesh().its.vertices {
+            let z = dot(&row_z, &[p.x as f64, p.y as f64, p.z as f64]);
+            this_max_z = if this_max_z < z { z } else { this_max_z };
+        }
+        this_max_z += m[(2, 3)];
+        global_max_z = if global_max_z < this_max_z { this_max_z } else { global_max_z };
+    }
+    global_max_z
+}
 
 /// Model.cpp:3467-3505 `double Model::findMaxSpeed(const ModelObject* object)`; `print_speed_map` is `Model::printSpeedMap`.
 /// Update the maxSpeed of an object if it is different from the global configuration.

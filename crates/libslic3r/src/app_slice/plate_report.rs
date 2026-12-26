@@ -98,6 +98,8 @@ fn slicing_notification_tag(kind: SlicingNotificationType) -> &'static str {
         SlicingNotificationType::SlicingSupportIncomplete => "SlicingSupportIncomplete",
         SlicingNotificationType::SlicingSupportIncompleteOnBuildPlate => "SlicingSupportIncompleteOnBuildPlate",
         SlicingNotificationType::SlicingInfillHighAccelNoise => "SlicingUnknown",
+        SlicingNotificationType::SlicingExclusionVolumeToolpath => "SlicingExclusionVolumeToolpath",
+        SlicingNotificationType::SlicingPreciseSeamWarning => "SlicingPreciseSeamWarning",
     }
 }
 

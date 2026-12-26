@@ -1,6 +1,8 @@
 //! Fill/FillGyroid.cpp. The waves are anchored to the grid of the pattern and cover the box of the island; the optimized
 //! gyroid is cut out of its field by marching squares.
 
+use crate::adaptive_infill_field::{fill_adaptive_infill_shells, make_adaptive_tpms, AdaptiveTpms};
+use crate::infill_pattern::AdaptiveInfillMode;
 use crate::clipper_utils::*;
 use crate::fill_base::{join_close_ends, multiline_fill, remove_short, rotate_back, Fill, FillParams};
 use crate::marching_squares::{self, Coord as RasterCoord, Raster};
@@ -171,6 +173,10 @@ fn make_gyroid_waves(grid_z: f64, density_adjusted: f64, line_spacing: f64, bbox
 
 /// FillGyroid.cpp:325-432 `FillGyroid::_fill_surface_single`
 pub(crate) fn fill_surface_single(this: &Fill, params: &FillParams, mut expolygon: ExPolygon, polylines_out: &mut Polylines) {
+    if fill_adaptive_infill_shells(this, params, &expolygon, polylines_out, fill_surface_single) {
+        return;
+    }
+
     let infill_angle = (this.base.angle as f64 + ((CORRECTION_ANGLE * 2.) as f64 * PI) / 360.) as f32;
     if infill_angle.abs() as f64 >= EPSILON {
         expolygon.rotate(-infill_angle as f64);
@@ -194,7 +200,17 @@ pub(crate) fn fill_surface_single(this: &Fill, params: &FillParams, mut expolygo
     bb.offset(scale_(spacing * multiline));
 
     // generate pattern
-    let mut polylines = if params.gyroid_optimized {
+    let mut polylines = if let Some(field) = this.adaptive_infill_field.filter(|_| params.adaptive_infill_mode != AdaptiveInfillMode::Disabled) {
+        // Radians per mm of the regular pattern at a density.
+        let frequency = |density: f32| density as f64 * DENSITY_ADJUST / (multiline * spacing);
+        let tpms = AdaptiveTpms {
+            equation: gyroid,
+            surface_frequency: frequency(params.density),
+            interior_frequency: frequency(params.adaptive_infill_interior_density),
+            gradient: params.adaptive_infill_gradient,
+        };
+        make_adaptive_tpms(&tpms, field, bb, this.base.z, params.layer_height, spacing, infill_angle)
+    } else if params.gyroid_optimized {
         // Marching-squares path on the gyroid implicit field. Base period matches
         // the standard parametric path's wavelength: 2*pi * spacing / density_adj.
         // omega >= 1 always, so fz >= baseline -> shorter vertical wavelength ->

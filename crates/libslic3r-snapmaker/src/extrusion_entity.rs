@@ -64,9 +64,18 @@ pub fn add_slope(
 
     // Ensure `slope_max_segment_length`
     let mut detailed_poly = Polyline::new();
-    detailed_poly.append_point(poly.first_point());
-    for line in poly.lines() {
-        handle_line(slope_max_segment_length, &mut detailed_poly, &line);
+    if poly.has_heights() {
+        // OrcaSlicer's paths that follow the surface
+        detailed_poly.append_point3(poly.first_point(), poly.height(0));
+        for idx in 1..poly.len() {
+            let (a, b) = ((poly.points[idx - 1], poly.height(idx - 1)), (poly.points[idx], poly.height(idx)));
+            handle_line3(slope_max_segment_length, &mut detailed_poly, a, b);
+        }
+    } else {
+        detailed_poly.append_point(poly.first_point());
+        for line in poly.lines() {
+            handle_line(slope_max_segment_length, &mut detailed_poly, &line);
+        }
     }
 
     let slope = |z_ratio: f64, e_ratio: f64| Slope { z_ratio, e_ratio, speed_record: 0.0 };
@@ -103,6 +112,18 @@ fn handle_line(slope_max_segment_length: f64, detailed_poly: &mut Polyline, line
         handle_line(slope_max_segment_length, detailed_poly, &Line { a: line.a, b: line.midpoint() });
         // Then process right half
         handle_line(slope_max_segment_length, detailed_poly, &Line { a: line.midpoint(), b: line.b });
+    }
+}
+
+/// `handle_line` of a line in three dimensions, OrcaSlicer's `Line3`
+fn handle_line3(slope_max_segment_length: f64, detailed_poly: &mut Polyline, a: (Point, i64), b: (Point, i64)) {
+    let (x, y, z) = ((a.0.x - b.0.x) as f64, (a.0.y - b.0.y) as f64, (a.1 - b.1) as f64);
+    if (x * x + y * y + z * z).sqrt() <= slope_max_segment_length {
+        detailed_poly.append_point3(b.0, b.1);
+    } else {
+        let midpoint = (Point::new((a.0.x + b.0.x) / 2, (a.0.y + b.0.y) / 2), (a.1 + b.1) / 2);
+        handle_line3(slope_max_segment_length, detailed_poly, a, midpoint);
+        handle_line3(slope_max_segment_length, detailed_poly, midpoint, b);
     }
 }
 

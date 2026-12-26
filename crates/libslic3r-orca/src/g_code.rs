@@ -19,12 +19,14 @@ pub use wipe::{OozePrevention, Wipe};
 pub use wipe_tower_integration::WipeTowerIntegration;
 
 pub use crate::gcode::g_code_processor::{reserved_tag, ETags};
+use crate::gcode::g_code_processor::PositionState;
 
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::g_code_writer::{GCodeWriter, LiftType};
 use crate::gcode::adaptive_pa_processor::AdaptivePAProcessor;
 use crate::gcode::avoid_crossing_perimeters::AvoidCrossingPerimeters;
 use crate::gcode::cooling_buffer::CoolingBuffer;
+use crate::gcode::exclusion_volume_travel_avoidance::ExclusionVolumeTravelAvoidance;
 use crate::gcode::extrusion_processor::ExtrusionQualityEstimator;
 use crate::gcode::fan_mover::FanMover;
 use crate::gcode::pressure_equalizer::PressureEqualizer;
@@ -38,6 +40,7 @@ use libslic3r::config::{ConfigBase, DynamicConfig};
 use libslic3r::extrusion_entity::ExtrusionRole;
 use libslic3r::geometry::{Point, Vec2d};
 use libslic3r::layer::Layer;
+use libslic3r::print_base::{SlicingNotificationType, WarningLevel};
 use libslic3r::print_config::config_def::{static_print_config_defaults, DynamicPrintConfig};
 use libslic3r::libslic3r::scaling_factor;
 use libslic3r::libslic3r::EPSILON;
@@ -48,8 +51,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// libslic3r.h:65
 pub const MAXIMUM_EXTRUDER_NUMBER: usize = 64;
 
-/// The message of the exception a function of the C++ throws.
-pub type ExportResult<T> = Result<T, String>;
+pub use libslic3r_snapmaker::g_code::{ExportResult, Thrown};
 
 /// ExtrusionEntity.cpp:562-588 `ExtrusionEntity::role_to_string`
 pub fn role_to_string(role: ExtrusionRole) -> &'static str {
@@ -262,6 +264,9 @@ pub struct GCode<'a> {
     m_next_wipe_y: f32,
     m_last_pos: Point,
     m_last_pos_defined: bool,
+    m_exclusion_volume_travel_avoidance: ExclusionVolumeTravelAvoidance,
+    /// Where the start G-code left the head, until the first position in the model is known.
+    m_pending_start_gcode_position: Option<PositionState>,
     m_cooling_buffer: Option<CoolingBuffer>,
     m_spiral_vase: Option<SpiralVase>,
     m_pressure_equalizer: Option<PressureEqualizer>,
@@ -295,6 +300,9 @@ pub struct GCode<'a> {
     m_toolchange_count: u32,
     m_nominal_z: f64,
     m_need_change_layer_lift_z: bool,
+    /// The sub-layer of a mixed colour that is printed: its share of the layer's height, 0 outside of one, and its height.
+    m_sub_layer_flow_ratio: f64,
+    m_sub_layer_height: f64,
     m_start_gcode_filament: i32,
     /// `travel_point_1..3` of `_do_export`, where the printer travels during a tool change.
     m_travel_points: [Vec2d; 3],
@@ -307,6 +315,8 @@ pub struct GCode<'a> {
     m_multi_flow_segment_path_pa_set: bool,
     /// The mode of independent carriages the plate prints in (GCode.hpp:895).
     m_imex_parallel_mode: String,
+    /// The filament, counted from 1, the plate gives each physical head (GCode.hpp:899).
+    m_imex_head_filament_map: BTreeMap<i32, i32>,
     /// The objects the filament that goes out has printed, for `M624` (GCode.hpp:945).
     m_filament_instances_code: String,
     /// The layer the configuration columns are resolved at (GCode.hpp:949).
@@ -358,6 +368,8 @@ impl<'a> GCode<'a> {
             m_next_wipe_y: 0.0,
             m_last_pos: Point::new(0, 0),
             m_last_pos_defined: false,
+            m_exclusion_volume_travel_avoidance: ExclusionVolumeTravelAvoidance::new(print.config(), print.get_plate_origin()),
+            m_pending_start_gcode_position: None,
             m_cooling_buffer: None,
             m_spiral_vase: None,
             m_pressure_equalizer: None,
@@ -381,12 +393,15 @@ impl<'a> GCode<'a> {
             m_toolchange_count: 0,
             m_nominal_z: 0.0,
             m_need_change_layer_lift_z: false,
+            m_sub_layer_flow_ratio: 0.0,
+            m_sub_layer_height: 0.0,
             m_start_gcode_filament: -1,
             m_travel_points: [Vec2d::new(0.0, 0.0); 3],
             m_initial_layer_extruders: BTreeSet::new(),
             m_multi_flow_segment_path_average_mm3_per_mm: 0.0,
             m_multi_flow_segment_path_pa_set: false,
             m_imex_parallel_mode: String::new(),
+            m_imex_head_filament_map: BTreeMap::new(),
             m_filament_instances_code: String::new(),
             m_cur_layer_idx: 0,
             m_calib_config: DynamicConfig::default(),
@@ -418,6 +433,7 @@ impl<'a> GCode<'a> {
     pub fn set_last_pos(&mut self, pos: Point) {
         self.m_last_pos = pos;
         self.m_last_pos_defined = true;
+        self.m_pending_start_gcode_position = None;
     }
 
     pub fn last_pos_defined(&self) -> bool {
@@ -567,7 +583,7 @@ impl<'a> GCode<'a> {
             // Check that there are extrusions on the very first layer. The case with empty
             // first layer may result in skirt/brim in the air and maybe other issues.
             if layers_to_print.len() == 1 && !has_extrusions {
-                return Err("One object has an empty first layer and can't be printed. Please Cut the bottom or enable supports.".to_string());
+                return Err(Thrown::slicing_error("One object has an empty first layer and can't be printed. Please Cut the bottom or enable supports."));
             }
 
             // In case there are extrusions on this layer, check there is a layer to lay it on.
@@ -608,9 +624,10 @@ impl<'a> GCode<'a> {
                     libslic3r::g_code_writer::format_g(*to, 6)
                 );
             }
-            warning += &format!("Object: {}\n", print.instances()[object_idx].model_object.name);
+            let model_object = print.instances().iter().find(|instance| instance.object_idx == object_idx).map(|instance| instance.model_object);
+            warning += &format!("Object: {}\n", model_object.map_or("", |object| object.name.as_str()));
             warning += "Parts of the object at these heights may be too thin or the object may have a faulty mesh.";
-            eprintln!("{warning}");
+            print.export_step_add_warning(WarningLevel::Critical, warning, SlicingNotificationType::SlicingEmptyGcodeLayers);
         }
 
         Ok(layers_to_print)
@@ -635,7 +652,9 @@ impl<'a> GCode<'a> {
             let layers = match Self::collect_layers_to_print(print, object_idx) {
                 Ok(layers) => layers,
                 Err(e) => {
-                    errors.push(e);
+                    // cli_plate_print.cpp:1196-1209 `slicing_errors_text`
+                    let name = print.instances().iter().find(|instance| instance.object_idx == object_idx).map_or("", |instance| instance.model_object.name.as_str());
+                    errors.push(if name.is_empty() { e.message } else { format!("{name}: {}", e.message) });
                     Vec::new()
                 }
             };
@@ -643,7 +662,7 @@ impl<'a> GCode<'a> {
             per_object.push(layers);
         }
         if !errors.is_empty() {
-            return Err(errors.join("\n"));
+            return Err(Thrown { kind: "SlicingErrors", message: errors.join("\n") });
         }
 
         ordering.sort_by(|a, b| a.print_z.total_cmp(&b.print_z));

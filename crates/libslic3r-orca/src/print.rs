@@ -5,6 +5,8 @@
 
 use crate::brim::{brim_exclusion_clearance, collision_volumes_by_extruder};
 use crate::clipper_utils::{diff, diff_ex, intersection, intersection_ex, union_2, union_ex};
+use crate::imex_helpers::compute_imex_slice_offset;
+use crate::imex_zones::primary_zone_box;
 use crate::exclusion_volume_geometry::{active_bed_exclusion_footprints_by_extruder, bed_exclusion_physical_extruders};
 use crate::extruder::{Extruder, SharedExtrusion};
 use crate::flow::new_from_config_width;
@@ -24,7 +26,7 @@ use crate::print_region::collect_object_printing_extruders;
 use libslic3r::multi_nozzle_utils::LayeredNozzleGroupResult;
 use libslic3r_snapmaker::brim::make_brim_infill;
 use libslic3r_snapmaker::config_access::ConfigAccess;
-use libslic3r::bounding_box::{BoundingBox, BoundingBoxf3};
+use libslic3r::bounding_box::{BoundingBox, BoundingBoxf, BoundingBoxf3};
 use libslic3r::brim::InstanceBrim;
 use libslic3r::clipper::JoinType;
 use libslic3r::clipper_utils::cpp::{Offset, Offset2Ex, OffsetEx};
@@ -42,6 +44,7 @@ use libslic3r::layer::{Layer, LayerRegion};
 use libslic3r::libslic3r::{sort_remove_duplicates, EPSILON};
 use libslic3r::model::{Model, ModelInstance, ModelObject};
 use libslic3r::placeholder_parser::PlaceholderParser;
+use libslic3r::print_base::{SlicingNotificationType, StepWarning, WarningLevel};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_object::PrintObject;
 use libslic3r::print_region::PrintRegion;
@@ -58,6 +61,9 @@ pub(crate) mod wipe_tower;
 pub use libslic3r_snapmaker::print::EntityPlace;
 use libslic3r_snapmaker::print::{entity_places, region_key, region_perimeters};
 pub use wipe_tower::{process_wipe_tower, WipeTowerData, WipeTowerStep};
+
+/// Print.hpp:108-121 `enum PrintStep`: `psGCodeExport`
+pub const PS_GCODE_EXPORT: i32 = 2;
 
 /// `tlSmooth` (PrintConfig.hpp:249-252 `enum TimelapseType`)
 pub const TL_SMOOTH: i32 = 1;
@@ -86,7 +92,8 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
     if print.config().boolean("belt_printer") {
         return Err(libslic3r::Error::GCode("OrcaSlicer's BeltGCode is not ported yet".to_string()));
     }
-    let exported = crate::g_code::GCode::do_export(&print).map_err(libslic3r::Error::GCode)?;
+    let exported = crate::g_code::GCode::do_export(&print)
+        .map_err(|thrown| libslic3r::Error::Export(libslic3r::app_slice::ExportSlicingError { kind: thrown.kind, message: thrown.message }))?;
     std::fs::write(output_path, exported.gcode)?;
     let result = &exported.result;
     let printable = exported.filament_printable;
@@ -214,6 +221,9 @@ pub struct Print<'a> {
     /// `Print::m_tool_ordering` and `Print::m_wipe_tower_data`
     m_wipe_tower: Arc<WipeTowerStep>,
     m_skirt_brim: SkirtBrimStep,
+    /// `Print::m_imex_slice_offset` (Print.hpp:1583): the center of the primary tool's zone where the firmware manages the zones
+    /// of independent carriages, zero everywhere else.
+    m_imex_slice_offset: Vec2d,
 }
 
 /// What the step `psSkirtBrim` leaves in the print. The live print keeps it from the step to the export.
@@ -366,7 +376,9 @@ impl<'a> Print<'a> {
             m_perimeters: Arc::new(m_perimeters),
             m_wipe_tower: Arc::default(),
             m_skirt_brim: SkirtBrimStep::default(),
+            m_imex_slice_offset: Vec2d::new(0.0, 0.0),
         };
+        this.update_imex_slice_offset();
         // PrintApply.cpp:1709
         this.update_filament_self_index_cache();
         Ok(this)
@@ -480,6 +492,20 @@ impl<'a> Print<'a> {
             for volume in &instance.model_object.volumes {
                 extruders.extend(volume_extruders(volume, instance.model_object).into_iter().map(|extruder| (extruder - 1) as u32));
             }
+        }
+        sort_remove_duplicates(&mut extruders);
+        extruders
+    }
+
+    /// PrintObject.cpp:4597-4615 `std::vector<unsigned int> PrintObject::printing_extruders() const`
+    pub fn printing_extruders_of(&self, object_idx: usize) -> Vec<u32> {
+        let mut extruders = self.object_extruders_of(object_idx);
+        let object = &self.objects()[object_idx];
+        if object_has_support_material(object) {
+            append_support_extruders(object_config(object), self.m_config.floats("filament_diameter").len() as u32, &mut extruders);
+        }
+        if extruders.is_empty() {
+            extruders.push(0);
         }
         sort_remove_duplicates(&mut extruders);
         extruders
@@ -998,13 +1024,36 @@ impl<'a> Print<'a> {
         Vec3d::new(0.0, 0.0, 0.0)
     }
 
-    /// Print.cpp:3064-3067
-    pub fn translate_to_print_space(&self, point: Vec2d) -> Vec2d {
-        let origin = self.get_plate_origin();
-        Vec2d::new(point.x - origin.x, point.y - origin.y)
+    /// PrintBase.hpp `active_step_add_warning(warning_level, message, message_id)` within the step `psGCodeExport`.
+    pub fn export_step_add_warning(&self, warning_level: WarningLevel, message: String, message_type: SlicingNotificationType) {
+        self.live.step_warnings.add(StepWarning { message, message_type, warning_level, step: PS_GCODE_EXPORT, object: None });
     }
 
-    /// Print.cpp:3069-3071
+    /// Print.hpp:1313
+    pub fn get_imex_slice_offset(&self) -> Vec2d {
+        self.m_imex_slice_offset
+    }
+
+    /// Print.cpp:4611-4625 `void Print::update_imex_slice_offset()`
+    fn update_imex_slice_offset(&mut self) {
+        let Some(object) = self.live.objects().first() else { return };
+        if !self.m_config.boolean("is_imex") || !self.m_config.boolean("imex_firmware_managed_zones") {
+            return;
+        }
+        // Already the resolved plate-or-process mode: the plate config overrides the process preset's key on the way in.
+        let active_mode = object_config(object).string("imex_parallel_mode");
+        let bed = BoundingBoxf::new_from_points_slice(self.m_config.points("printable_area"));
+        let zone = primary_zone_box(&self.m_full_print_config, active_mode, &bed);
+        self.m_imex_slice_offset = compute_imex_slice_offset(active_mode, zone.as_ref());
+    }
+
+    /// Print.cpp:4632-4636
+    pub fn translate_to_print_space(&self, point: Vec2d) -> Vec2d {
+        let (origin, shift) = (self.get_plate_origin(), self.m_imex_slice_offset);
+        Vec2d::new(point.x - origin.x - shift.x, point.y - origin.y - shift.y)
+    }
+
+    /// Print.cpp:4638-4641
     pub fn translate_point_to_print_space(&self, point: &Point) -> Vec2d {
         self.translate_to_print_space(Vec2d::new(point.x as f64 * scaling_factor(), point.y as f64 * scaling_factor()))
     }

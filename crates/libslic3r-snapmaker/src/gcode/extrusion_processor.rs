@@ -280,7 +280,8 @@ impl CurledExtrusions {
     }
 
     /// ExtrusionProcessor.cpp:68-117: what the curled lines around the middle of a piece of `path` add to its distance.
-    pub fn artificial_distance(&self, curr: Vec2d, next: Vec2d, path: &ExtrusionPath) -> f32 {
+    /// `len` is the length of the line from `curr` to `next`, which in OrcaSlicer may rise.
+    pub fn artificial_distance(&self, curr: Vec2d, next: Vec2d, len: f64, path: &ExtrusionPath) -> f32 {
         let path_width = path.width as f32;
         let dist_limit = 10.0 * path_width as f64;
         let middle = scaled(Vec2d::new(0.5 * (curr.x + next.x), 0.5 * (curr.y + next.y)));
@@ -288,7 +289,6 @@ impl CurledExtrusions {
         if line_indices.is_empty() {
             return 0.0;
         }
-        let len = distance(next, curr);
         if len > 2.0 {
             // For long lines, there is a problem with the additional slowdown. If by accident, there is small curled line near the
             // middle of this long line, the whole segment gets unnecessarily slower, and large slowdown is then applied
@@ -439,7 +439,7 @@ impl ExtrusionQualityEstimator {
             let next = extended_points.get(i + 1).unwrap_or(curr);
 
             let artificial_distance_to_curled_lines = match self.prev_curled_extrusions.get(&self.current_object) {
-                Some(curled) if slowdown_for_curled_edges => curled.artificial_distance(curr.position, next.position, path),
+                Some(curled) if slowdown_for_curled_edges => curled.artificial_distance(curr.position, next.position, distance(next.position, curr.position), path),
                 _ => 0.0,
             };
 

@@ -10,9 +10,14 @@ use super::nozzle_placeholders::{
 };
 use super::process_layer::chain_print_object_instances;
 use super::{
-    role_to_string, sort_object_instances_by_model_order, unscale_point, ETags, ExportResult, GCode, GCodeOutputStream, LayerResult, LayerToPrint,
+    role_to_string, sort_object_instances_by_model_order, unscale_point, ETags, ExportResult, Thrown, GCode, GCodeOutputStream, LayerResult, LayerToPrint,
     PrintStatistics, WipeTowerIntegration, MAXIMUM_EXTRUDER_NUMBER,
 };
+use crate::imex_helpers::{
+    find_imex_mode, imex_secondary_logical_slots, is_parallel_mode, parse_imex_active_tools, parse_imex_head_filament_map, physical_head_of,
+    resolve_filament_for_head, ImexMode, IMEX_PRIMARY_MODE,
+};
+use libslic3r::print_base::{SlicingNotificationType, WarningLevel};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::extruder::{cpp_max, cpp_min};
 use crate::g_code_writer::{gcode_flavor, set_full_gcode_comment, GCodeWriter};
@@ -21,7 +26,7 @@ use crate::gcode::cooling_buffer::CoolingBuffer;
 use crate::gcode::fan_mover::FanMover;
 use crate::gcode::ordering_strategies::{chain_instances_best_of, chain_instances_snake};
 use crate::gcode::g_code_processor::{
-    contains_reserved_tags, GCodeProcessor, GCodeProcessorResult, PrintCosts, MACHINE_END_GCODE_START_TAG, MACHINE_START_GCODE_END_TAG,
+    contains_reserved_tags, GCodeProcessor, GCodeProcessorResult, PositionState, PrintCosts, MACHINE_END_GCODE_START_TAG, MACHINE_START_GCODE_END_TAG,
 };
 use crate::gcode::pressure_equalizer::PressureEqualizer;
 use crate::gcode::small_area_infill_flow_compensator::SmallAreaInfillFlowCompensator;
@@ -29,7 +34,6 @@ use crate::gcode::spiral_vase::SpiralVase;
 use crate::gcode::tool_ordering::{ToolOrdering, NO_EXTRUDER};
 use crate::gcode::wipe_tower::Vec2f;
 use crate::print::{object_config, region_config, Print, PrintInstance, TL_SMOOTH};
-use crate::print_config::bed_exclude::has_bed_exclude_volumes;
 use crate::gcode::timelapse_pos_picker::TimelapsePosPicker;
 use crate::print_config::enums::{BedType, GCodeFlavor, InputShaperType, PowerLossRecoveryMode, PrintOrder, WipeTowerType};
 use crate::print_config::variants::PRINTER_OPTIONS_WITH_VARIANT_2;
@@ -52,6 +56,19 @@ use std::fmt::Write;
 
 /// PrintConfig.hpp:656-660 `PrimeVolumeMode::pvmFast`
 const PVM_FAST: i32 = 2;
+
+/// GCode.cpp:3404-3426 `static std::vector<int> get_imex_active_tools(const Print& print)`: the PHYSICAL tool indices the active
+/// IMEX mode drives, its primary head too, none in primary mode.
+pub(super) fn get_imex_active_tools(print: &Print) -> Vec<i32> {
+    let config = print.config();
+    let Some(object) = print.objects().first().filter(|_| config.boolean("is_imex")) else { return Vec::new() };
+    let active_mode = object_config(object).string("imex_parallel_mode");
+    if !is_parallel_mode(active_mode) {
+        return Vec::new();
+    }
+    let active_tools = find_imex_mode(config, active_mode).map(|mode| mode.active_tools).unwrap_or_default();
+    parse_imex_active_tools(&active_tools).into_iter().map(|(phys, _)| phys).collect()
+}
 
 /// What `GCode::do_export()` leaves: the text of the file, the processor's result and `Print::m_print_statistics`.
 pub struct Exported {
@@ -241,7 +258,7 @@ fn validate_custom_gcode(print: &Print<'_>) -> Vec<(&'static str, String)> {
 }
 
 /// Flow.cpp:214-223
-fn support_material_flow(print: &Print<'_>, object: &PrintObject) -> ExportResult<Flow> {
+fn support_material_flow(print: &Print<'_>, object: &PrintObject) -> Result<Flow, String> {
     let config = object_config(object);
     let support_line_width = config.float_or_percent("support_line_width");
     crate::flow::new_from_config_width(
@@ -354,7 +371,7 @@ fn append_full_config(print: &Print<'_>, out: &mut String) -> ExportResult<()> {
             set(&mut config, "flush_volumes_matrix", floats(&flush_volumes_matrix));
         } else if filament_count != 1 {
             // flush_volumes_matrix value count error?
-            return Err("Flush volumes matrix do not match to the correct size!".to_string());
+            return Err(Thrown::slicing_error("Flush volumes matrix do not match to the correct size!"));
         }
     }
     // filament_map_2 (the per-filament (extruder x volume-type) slot map) is computed during apply /
@@ -586,6 +603,18 @@ struct LayersToPrint<'p, 'a> {
     single_object_instance_idx: Option<usize>,
 }
 
+/// GCode.cpp:3143-3157 `DoExport::init_gcode_processor`
+fn init_gcode_processor(print: &Print<'_>) -> GCodeProcessor {
+    let mut processor = GCodeProcessor::new(print.is_bbl_printer());
+    processor.initialize("");
+    processor.reset();
+    processor.initialize_from_context(print.get_layered_nozzle_group_result().cloned());
+    processor.initialize_result_moves();
+    processor.apply_config(print.config());
+    processor.configure_exclusion_volume_path_check(print.config());
+    processor
+}
+
 impl<'a> GCode<'a> {
     /// GCode.cpp:3824-3839. Position where the nozzle waits to heat, just outside the wipe tower. The tower side is chosen from
     /// the full-bed midpoint, then X is clamped to the region every extruder can reach.
@@ -613,6 +642,9 @@ impl<'a> GCode<'a> {
     pub fn do_export(print: &'a Print<'a>) -> ExportResult<Exported> {
         let mut this = GCode::new(print)?;
         this.refuse_what_is_not_ported()?;
+        // Print.cpp:4097-4099 `gcode->set_gcode_offset_with_imex_shift(..)`: the processor keeps the origin of the plate.
+        let (origin, imex_off) = (print.get_plate_origin(), print.get_imex_slice_offset());
+        this.m_writer.set_xy_offset(origin.x + imex_off.x, origin.y + imex_off.y);
         set_full_gcode_comment(print.config().boolean("gcode_comments"));
 
         // check if any custom gcode contains keywords used by the gcode processor to
@@ -623,14 +655,7 @@ impl<'a> GCode<'a> {
             eprintln!("Dangerous keywords in custom Gcode: {reports}\nThis may cause problems in g-code visualization and printing time estimation.");
         }
 
-        // GCode.cpp:3143-3156 `DoExport::init_gcode_processor`
-        let mut processor = GCodeProcessor::new(print.is_bbl_printer());
-        processor.initialize("");
-        processor.reset();
-        processor.initialize_from_context(print.get_layered_nozzle_group_result().cloned());
-        processor.initialize_result_moves();
-        processor.apply_config(print.config());
-
+        let mut processor = init_gcode_processor(print);
         let mut file = GCodeOutputStream::default();
         this._do_export(&mut file)?;
         processor.process_buffer(&file.text);
@@ -684,6 +709,8 @@ impl<'a> GCode<'a> {
 
         let gcode = processor.finalize(Some(&file.text)).ok_or("the G-code processor gave no text back")?;
         this.update_print_estimated_stats(&processor);
+        this.warn_of_exclusion_volume_conflict(&processor);
+        this.check_printed_mass(&mut processor);
 
         // Orca: label_object_enabled reflects whether objects are labeled in the g-code (EXCLUDE_OBJECT /
         // M486), which is driven by exclude_object for every printer
@@ -693,29 +720,52 @@ impl<'a> GCode<'a> {
 
     /// What of the C++ is not here yet: the export says so instead of writing another file than the C++ would.
     fn refuse_what_is_not_ported(&self) -> ExportResult<()> {
-        let refuse = |what: &str| Err(format!("slicer_cli-rust does not write G-code with {what} for OrcaSlicer yet"));
+        let refuse = |what: &str| Err(format!("slicer_cli-rust does not write G-code with {what} for OrcaSlicer yet").into());
         let config = self.print.config();
         for (key, what) in [
             ("belt_printer", "a belt printer"),
-            ("is_imex", "independent carriages"),
         ] {
             if config.boolean(key) {
                 return refuse(what);
             }
         }
-        if has_bed_exclude_volumes(config) {
-            return refuse("exclusion volumes of the bed");
-        }
-        if config.float("machine_max_printed_mass") > EPSILON {
-            return refuse("a limit of the printed mass");
-        }
-        if config.booleans("filament_is_mixed").iter().any(|on| *on != 0) {
-            return refuse("mixed filaments");
-        }
-        if (0..self.print.num_print_regions()).any(|id| region_config(self.print.get_print_region(id)).boolean("zaa_enabled")) {
-            return refuse("Z contouring");
-        }
         Ok(())
+    }
+
+    /// GCode.cpp:3057-3075
+    fn warn_of_exclusion_volume_conflict(&self, processor: &GCodeProcessor) {
+        let Some(conflict) = &processor.get_result().exclusion_volume_conflict else { return };
+        let mut warning = if conflict.extruder_id >= 0 {
+            format!("A G-code move intersects a collision volume for extruder {}. This may cause a printer collision.", conflict.extruder_id + 1)
+        } else {
+            "A G-code move intersects a collision volume. This may cause a printer collision.".to_string()
+        };
+        if conflict.used_unknown_z {
+            warning += &format!(
+                "\nThe intersecting move is at G-code line {}. Its Z position is unknown after homing, so Orca checked it against every height.",
+                conflict.gcode_id
+            );
+        }
+        self.print.export_step_add_warning(WarningLevel::Critical, warning, SlicingNotificationType::SlicingExclusionVolumeToolpath);
+    }
+
+    /// GCode.cpp:4586-4599. Preserve the startup
+    /// endpoint before the generator establishes its first model-space point,
+    /// so that first travel can be planned from the position the G-code actually
+    /// left the machine at rather than the default last_pos value.
+    /// The C++ reads the file while it is written; here what is written so far is read once more, where the position is needed.
+    fn set_pending_start_gcode_position(&mut self, file: &GCodeOutputStream) {
+        self.m_pending_start_gcode_position = None;
+        if self.m_exclusion_volume_travel_avoidance.is_empty() || self.m_last_pos_defined {
+            return;
+        }
+        let mut processor = init_gcode_processor(self.print);
+        processor.process_buffer(&file.text);
+        let mut startup_position = processor.get_current_position();
+        let plate_offset = self.m_writer.get_xy_offset();
+        startup_position.position.x += plate_offset.0 as f64;
+        startup_position.position.y += plate_offset.1 as f64;
+        self.m_pending_start_gcode_position = Some(startup_position).filter(PositionState::has_known_xy);
     }
 
     /// GCode.cpp:2027-2070
@@ -745,6 +795,24 @@ impl<'a> GCode<'a> {
         self.m_print_statistics.total_used_filament = total_used_filament;
         self.m_print_statistics.total_weight = total_weight;
         self.m_print_statistics.total_cost = total_cost;
+    }
+
+    /// GCode.cpp:3074-3091: printed-mass safety check. Flushed filament leaves the bed, so subtract it from the total to get the
+    /// mass actually resting on the plate. Gated on machine_max_printed_mass (>0 only for A2L machines).
+    fn check_printed_mass(&self, processor: &mut GCodeProcessor) {
+        let machine_max_printed_mass = self.print.config().float("machine_max_printed_mass");
+        if machine_max_printed_mass <= EPSILON {
+            return;
+        }
+        let mut mass_on_bed_total = self.m_print_statistics.total_weight;
+        for (&extruder_id, &volume) in &processor.get_result().print_statistics.flush_per_filament {
+            let Some(extruder) = self.m_writer.extruders().iter().find(|extruder| extruder.id() as usize == extruder_id) else { continue };
+            // one expression of the C++, fused
+            mass_on_bed_total = (-(volume * extruder.filament_density())).mul_add(0.001, mass_on_bed_total);
+        } // flushed weight will not be keeped on the hot bed, exclude it
+        if mass_on_bed_total > machine_max_printed_mass {
+            processor.result().gcode_check_result.error_code |= 1 << 11; // printed weight over limit
+        }
     }
 
     /// GCode.cpp:7119-7149
@@ -850,7 +918,7 @@ impl<'a> GCode<'a> {
             }
             if start.initial_extruder_id == NO_EXTRUDER {
                 // No object to print was found, cancel the G-code export.
-                return Err(NOTHING_TO_PRINT.to_string());
+                return Err(Thrown::slicing_error(NOTHING_TO_PRINT));
             }
             // We don't allow switching of extruders per layer by Model::custom_gcode_per_print_z in sequential mode.
             // Use the extruder IDs collected from Regions.
@@ -865,7 +933,7 @@ impl<'a> GCode<'a> {
             start.max_additional_fan = cpp_max(start.max_additional_fan, tool_ordering.cal_max_additional_fan(config));
             let Some(&last_extruder) = tool_ordering.all_extruders().last() else {
                 // No object to print was found, cancel the G-code export.
-                return Err(NOTHING_TO_PRINT.to_string());
+                return Err(Thrown::slicing_error(NOTHING_TO_PRINT));
             };
             has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
             // Orca: support all extruder priming
@@ -931,6 +999,8 @@ impl<'a> GCode<'a> {
 
         self.set_start_placeholders(&tool_ordering, &start, has_wipe_tower)?;
 
+        let imex_processed_gcode = self.set_imex_mode(initial_extruder_id);
+
         // Orca: the filament's "activate_chamber_temp_control" only takes effect when the printer supports chamber
         // temperature control. The filament option is hidden when the printer option is off, but keeps its stored value.
         let extruder_ids = self.m_writer.extruder_ids();
@@ -971,6 +1041,11 @@ impl<'a> GCode<'a> {
         // Orca: set chamber temperature at the beginning of gcode file
         if activate_chamber_temp_control && max_chamber_temp > 0 && !custom_gcode_sets_temperature(&machine_start_gcode, 141, 191, false).0 {
             file.write(&self.m_writer.set_chamber_temperature(max_chamber_temp, true)); // set chamber_temperature
+        }
+
+        // Write IMEX mode G-code first (processed above), then machine_start_gcode.
+        if !imex_processed_gcode.is_empty() {
+            file.writeln(&imex_processed_gcode);
         }
 
         // Write the custom start G-code
@@ -1031,6 +1106,11 @@ impl<'a> GCode<'a> {
 
         // Collect custom seam data from all objects.
         self.m_seam_placer.init(print)?;
+        // Precise Seam: init() only prepares its warning; issue it here, inside the active export step.
+        let precise_seam_warning = self.m_seam_placer.precise_seam_warning();
+        if !precise_seam_warning.is_empty() {
+            print.export_step_add_warning(WarningLevel::NonCritical, precise_seam_warning.to_string(), SlicingNotificationType::SlicingPreciseSeamWarning);
+        }
 
         // BBS: get path for change filament
         if self.m_writer.multiple_extruders {
@@ -1043,10 +1123,11 @@ impl<'a> GCode<'a> {
             // Ugly hack: Do not set the initial extruder if the extruder is primed using the MMU priming towers at the edge
             // of the print bed.
             file.write(&self.set_extruder(initial_extruder_id, 0.0, false, -1, false));
+            // IMEX parallel modes only: emit PA for all secondary active tools.
+            file.write(&self.imex_pressure_advance(initial_extruder_id));
         }
 
-        // FIDELITY-NOTE: `m_pending_start_gcode_position` (4566-4577) is only read for a bed with exclusion volumes, which are
-        // refused.
+        self.set_pending_start_gcode_position(file);
 
         self.m_brim_done = false;
         // Orca: Track brims by instance. When a combined brim is printed, all of
@@ -1467,6 +1548,20 @@ impl<'a> GCode<'a> {
         for &extruder in tool_ordering.all_extruders() {
             is_extruder_used[extruder as usize] = 1;
         }
+        // Orca IMEX: mark the LOGICAL filament slot each active SECONDARY carriage will load during the print. The primary is
+        // intentionally SKIPPED here: its filament is already covered by tool_ordering.all_extruders() above.
+        if config.boolean("is_imex") {
+            if let Some(object) = print.objects().first() {
+                let plate_head_map = parse_imex_head_filament_map(object_config(object).string("imex_head_filament_map"));
+                let pem = config.ints("physical_extruder_map");
+                let primary_physical = physical_head_of(pem, initial_extruder_id);
+                for logical in imex_secondary_logical_slots(&get_imex_active_tools(print), primary_physical, &plate_head_map, pem) {
+                    if let Some(used) = is_extruder_used.get_mut(logical as usize) {
+                        *used = 1;
+                    }
+                }
+            }
+        }
         self.set_placeholder("is_extruder_used", bools(&is_extruder_used));
 
         self.set_bed_placeholders()?;
@@ -1547,12 +1642,84 @@ impl<'a> GCode<'a> {
         // Sync variant-mapped params into placeholder_parser before processing start gcode
         self.update_placeholder_parser_with_variant_params();
 
-        // The modes of independent carriages (4155-4230): a printer that has them is refused.
-        self.m_imex_parallel_mode.clear();
-        self.set_placeholder("imex_mode", "");
-        self.set_placeholder("imex_mode_index", 0);
-        self.set_placeholder("imex_mode_gcode", "");
         Ok(())
+    }
+
+    /// GCode.cpp:4155-4251: the mode of independent carriages the plate prints in, its placeholders and its G-code. An unresolved
+    /// mode name, and a mode without tools, fall back to Primary.
+    fn set_imex_mode(&mut self, initial_extruder_id: u32) -> String {
+        let print = self.print;
+        let config = print.config();
+        self.m_imex_parallel_mode.clear();
+        self.m_imex_head_filament_map.clear();
+        let mut mode = ImexMode::default();
+        if let Some(object) = print.objects().first().filter(|_| config.boolean("is_imex")) {
+            let object_config = object_config(object);
+            let raw = object_config.string("imex_parallel_mode");
+            let active_mode = if raw.is_empty() { IMEX_PRIMARY_MODE } else { raw };
+            self.m_imex_head_filament_map = parse_imex_head_filament_map(object_config.string("imex_head_filament_map"));
+            let resolved = find_imex_mode(config, active_mode);
+            if active_mode != IMEX_PRIMARY_MODE && resolved.as_ref().map_or(true, |mode| mode.active_tools.is_empty()) {
+                let message = if resolved.is_some() {
+                    format!(
+                        "The IDEX/IQEX mode \"{active_mode}\" has no tools assigned on the selected printer. Printing in Primary mode instead. Assign \
+                         the mode's tools in Printer Settings, or pick another mode from the plate's IDEX/IQEX button."
+                    )
+                } else {
+                    format!(
+                        "This plate is set to the IDEX/IQEX mode \"{active_mode}\", which the selected printer does not define. Printing in Primary \
+                         mode instead. Pick a mode from the plate's IDEX/IQEX button, or restore the mode in Printer Settings."
+                    )
+                };
+                print.export_step_add_warning(WarningLevel::NonCritical, message, SlicingNotificationType::SlicingDefaultNotification);
+                // Primary is a real row in the table (always the first one), so it may carry its own setup script.
+                mode = find_imex_mode(config, IMEX_PRIMARY_MODE).unwrap_or_default();
+                self.m_imex_parallel_mode = IMEX_PRIMARY_MODE.to_string();
+            } else {
+                self.m_imex_parallel_mode = active_mode.to_string();
+                mode = resolved.unwrap_or_default();
+            }
+        }
+        let active_mode = self.m_imex_parallel_mode.clone();
+        self.set_placeholder("imex_mode", active_mode.as_str());
+        self.set_placeholder("imex_mode_index", mode.index);
+        self.set_placeholder("imex_mode_gcode", mode.gcode.as_str());
+
+        // IDEX/IQEX: process mode G-code BEFORE machine_start_gcode so that any
+        // {global abc = 1} declarations in the mode script are visible to machine_start_gcode.
+        if mode.gcode.is_empty() {
+            return String::new();
+        }
+        self.placeholder_parser_process("imex_mode_gcode", &mode.gcode, initial_extruder_id, None)
+    }
+
+    /// GCode.cpp:4546-4588: the pressure advance of the secondary tools of a parallel mode, which no tool change tells.
+    fn imex_pressure_advance(&self, initial_extruder_id: u32) -> String {
+        let pem = self.m_config.ints("physical_extruder_map");
+        if !is_parallel_mode(&self.m_imex_parallel_mode) || pem.is_empty() {
+            return String::new();
+        }
+        let config = self.print.config();
+        let initial_physical = physical_head_of(pem, initial_extruder_id);
+        // filament_diameter is one entry per slot and is never variant-expanded, so it is the slot-space bound
+        let num_pa_filament_slots = config.floats("filament_diameter").len() as i32;
+        let mut gcode = String::new();
+        for tool_idx in get_imex_active_tools(self.print) {
+            // Unlike the second-layer temperature loop, the primary is skipped here:
+            // set_extruder() already emitted its PA with the pem tool qualifier.
+            if tool_idx == initial_physical {
+                continue;
+            }
+            let logical = resolve_filament_for_head(&self.m_imex_head_filament_map, pem, tool_idx);
+            if logical < 0 || logical >= num_pa_filament_slots {
+                continue;
+            }
+            let pa_fi = self.get_filament_config_index(logical);
+            if config.bool_at("enable_pressure_advance", pa_fi) {
+                gcode += &self.m_writer.set_pressure_advance(config.float_at("pressure_advance", pa_fi), tool_idx);
+            }
+        }
+        gcode
     }
 
     /// GCode.cpp:4090-4126: hold chamber temp for flat print

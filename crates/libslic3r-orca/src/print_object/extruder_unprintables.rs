@@ -2,7 +2,9 @@
 //! extrusions an extruder of a printer with several cannot reach.
 
 use crate::clipper_utils::{diff_ex, intersection};
-use crate::print::{region_config, Print};
+use crate::model::intersects_bed_exclude_regions;
+use crate::print::applied::printing_extruders;
+use crate::print::{region_config, Print, PrintInstance};
 use crate::print_config::bed_exclude::get_bed_excluded_regions_by_extruder;
 use libslic3r::bounding_box::BoundingBox;
 use libslic3r::geometry::{ExPolygon, Point, Polygon};
@@ -46,9 +48,7 @@ fn extents_of_polygons(polygons: &[Polygon]) -> BoundingBox {
     bbox
 }
 
-/// PrintObject.cpp:349-515. The instances that touch an excluded region of the bed (366-374,
-/// `ModelInstance::intersects_bed_exclude_regions`) are not ported: a printer with several extruders and such a region is
-/// refused.
+/// PrintObject.cpp:349-515
 pub fn detect_extruder_geometric_unprintables(print: &Print<'_>, object_idx: usize) -> Result<Vec<BTreeSet<i32>>, String> {
     let config = print.config();
     let extruder_size = config.floats("nozzle_diameter").len();
@@ -56,10 +56,21 @@ pub fn detect_extruder_geometric_unprintables(print: &Print<'_>, object_idx: usi
     if extruder_size == 1 {
         return Ok(geometric_unprintables);
     }
-    if get_bed_excluded_regions_by_extruder(config).iter().any(|regions| !regions.is_empty()) {
-        return Err("OrcaSlicer's excluded regions of the bed of a printer with several extruders are not ported yet (PrintObject.cpp PrintObject::detect_extruder_geometric_unprintables)".to_string());
+    let object = &print.objects()[object_idx];
+    let layers = &object.layers;
+
+    // the filaments of an object that touches a region its extruder must keep out of
+    let origin = print.get_plate_origin();
+    let plate_origin = Point::new(scale_(origin.x) as i64, scale_(origin.y) as i64);
+    for (unprintables, mut regions) in geometric_unprintables.iter_mut().zip(get_bed_excluded_regions_by_extruder(config)) {
+        for region in &mut regions {
+            region.polygon.translate(plate_origin);
+        }
+        let touches = |instance: &PrintInstance<'_>| intersects_bed_exclude_regions(instance.model_object, instance.model_instance, &regions);
+        if print.instances_of(object_idx).iter().any(touches) {
+            unprintables.extend(print.printing_extruders_of(object_idx).into_iter().map(|id| id as i32));
+        }
     }
-    let layers = &print.objects()[object_idx].layers;
 
     // check unprintable filaments caused by printable height limit
     for (unprintables, &printable_height) in geometric_unprintables.iter_mut().zip(config.floats("extruder_printable_height")) {
@@ -79,10 +90,9 @@ pub fn detect_extruder_geometric_unprintables(print: &Print<'_>, object_idx: usi
     // transform the unprintable areas to obj coord is cheaper than thransform obj into world coord
     let mut unprintable_areas = print.get_extruder_unprintable_polygons();
     unprintable_areas.truncate(extruder_size);
-    let origin = print.get_plate_origin();
     if let Some(instance) = print.instances_of(object_idx).first() {
         // Print.cpp:7230-7235 `Point PrintInstance::shift_without_plate_offset() const`
-        let shift = Point::new(instance.shift.x - scale_(origin.x) as i64, instance.shift.y - scale_(origin.y) as i64);
+        let shift = instance.shift - plate_origin;
         for polygon in unprintable_areas.iter_mut().flatten() {
             polygon.translate(Point::new(-shift.x, -shift.y));
         }

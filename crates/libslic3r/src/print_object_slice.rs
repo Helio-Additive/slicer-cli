@@ -25,7 +25,7 @@ use crate::clipper_calls as calls;
 use crate::clipper_utils as cu;
 use crate::config::{ConfigOptionFloat, ConfigOptionResolver};
 use crate::flow::{Flow, FlowRole};
-use crate::geometry::geometry::{eigen, Transform3d};
+use crate::geometry::geometry::{eigen, Transform3d, Vec3d};
 use crate::geometry::{BoundingBox, ExPolygon, ExPolygons, Point, Polygon, Polygons, Polyline};
 use crate::layer::{zs_from_layers, Layer, LayerRegion};
 use crate::libslic3r::{EPSILON};
@@ -58,6 +58,8 @@ pub enum PrintObjectSliceError {
     SlicingError(String),
     /// `Slic3r::InvalidArgument` (PrintRegion::flow, Flow::new_from_config_width)
     InvalidArgument(String),
+    /// `Slic3r::RuntimeError` (OrcaSlicer's `compute_slice_z`)
+    RuntimeError(String),
 }
 
 impl From<CanceledException> for PrintObjectSliceError {
@@ -70,7 +72,7 @@ impl std::fmt::Display for PrintObjectSliceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PrintObjectSliceError::Canceled(e) => write!(f, "{}", e),
-            PrintObjectSliceError::SlicingError(s) | PrintObjectSliceError::InvalidArgument(s) => write!(f, "{}", s),
+            PrintObjectSliceError::SlicingError(s) | PrintObjectSliceError::InvalidArgument(s) | PrintObjectSliceError::RuntimeError(s) => write!(f, "{}", s),
         }
     }
 }
@@ -265,6 +267,7 @@ impl ModelGeometryRegions {
                 sliced,
                 clip_multipart_objects.load(Ordering::Relaxed),
                 crate::engine::engine().overlap_carving(&self.full),
+                true,
                 cancel,
             )?;
             for (by_layer, &id) in regions.into_iter().zip(&instance.live_indices) {
@@ -686,7 +689,9 @@ pub(crate) fn warn_of_unused_xy_compensation(print: &Print, object: &mut PrintOb
 
 /// PrintObjectSlice.cpp:37-60 `LayerPtrs new_layers(PrintObject *print_object, const std::vector<coordf_t>
 /// &object_layers)`. `object_layers`: object layers (pairs of bottom/top Z coordinate), without the raft.
-pub fn new_layers(print_object: &PrintObject, object_layers: &[f64]) -> Vec<Layer> {
+pub fn new_layers(print_object: &PrintObject, object_layers: &[f64]) -> Result<Vec<Layer>, PrintObjectSliceError> {
+    let region_configs: Vec<_> = print_object.all_regions().iter().map(|region| region.borrow().config().clone()).collect();
+    let slice_z_offset = crate::engine::engine().object_slice_z_offset(&region_configs);
     let mut out: Vec<Layer> = Vec::with_capacity(object_layers.len());
     let mut id = print_object.slicing_parameters().raft_layers() as i32;
     let zmin = print_object.slicing_parameters().object_print_z_min;
@@ -695,7 +700,10 @@ pub fn new_layers(print_object: &PrintObject, object_layers: &[f64]) -> Vec<Laye
     while i_layer < object_layers.len() {
         let lo = object_layers[i_layer];
         let hi = object_layers[i_layer + 1];
-        let slice_z = 0.5 * (lo + hi);
+        let slice_z = match slice_z_offset {
+            Some(z_offset) if i_layer > 0 => offset_slice_z(z_offset, lo, hi)?,
+            _ => 0.5 * (lo + hi),
+        };
         let mut layer = Layer::new(id as usize, print_object.m_model_object, hi - lo, hi + zmin, slice_z);
         id += 1;
         let k = out.len();
@@ -706,7 +714,17 @@ pub fn new_layers(print_object: &PrintObject, object_layers: &[f64]) -> Vec<Laye
         out.push(layer);
         i_layer += 2;
     }
-    out
+    Ok(out)
+}
+
+/// The end of OrcaSlicer's `compute_slice_z` (PrintObjectSlice.cpp:76-80): where a layer after the first is cut.
+fn offset_slice_z(z_offset: f64, lo: f64, hi: f64) -> Result<f64, PrintObjectSliceError> {
+    let is_approx = |a: f64, b: f64| (a - b).abs() < EPSILON;
+    let slice_z = lo + z_offset;
+    if (slice_z < lo && !is_approx(slice_z, lo)) || (slice_z > hi && !is_approx(slice_z, hi)) {
+        return Err(PrintObjectSliceError::RuntimeError("Bad min Z value".into()));
+    }
+    Ok(slice_z)
 }
 
 /// TriangleMeshSlicer.hpp:11-47 `struct MeshSlicingParamsEx`, as this file fills it. The slicer of
@@ -1116,6 +1134,8 @@ pub enum OverlapCarving {
 /// `overlap_carving`: which of two overlapping parts loses the overlap. The forks (OrcaSlicer PrintObjectSlice.cpp 338-560,
 /// Snapmaker Orca PrintObjectSlice.cpp 265-520) clip every pair of volumes and have none of Bambu Studio's shortcuts, which
 /// leave the points of a polygon as they were where the forks' Boolean operation orders them anew.
+///
+/// `bbox_z_in_layer_frame`: the Z of the volumes' boxes compares with the layers', which it does not on a belt printer.
 #[allow(clippy::too_many_arguments)]
 pub fn slices_to_regions(
     model_volumes: &[ModelVolume],
@@ -1124,6 +1144,7 @@ pub fn slices_to_regions(
     volume_slices: Vec<VolumeSlices>,
     clip_multipart_objects_: bool,
     overlap_carving: OverlapCarving,
+    bbox_z_in_layer_frame: bool,
     throw_on_cancel_callback: ThrowOnCancel,
 ) -> Result<Vec<Vec<ExPolygons>>, CanceledException> {
     let order_independent_overlap_carving = overlap_carving == OverlapCarving::Volumes { order_independent: true };
@@ -1157,14 +1178,24 @@ pub fn slices_to_regions(
                 }
             } else {
                 zs_complex.reserve(zs.len());
+                // OrcaSlicer's PrintObjectSlice.cpp 346-372: the boxes are those of the volumes before a belt printer turns them, so
+                // their Z does not compare with a layer's, and the first part of several would hide the others.
+                let force_complex_for_belt =
+                    !bbox_z_in_layer_frame && (0..layer_range.volume_regions.len()).filter(|&i| mv(layer_range, i).is_model_part()).count() > 1;
+                let at_z = |bbox: &AlignedBox3f, z: f32| !bbox_z_in_layer_frame || (bbox.min[2] <= z && bbox.max[2] >= z);
                 while z_idx < zs.len() && (zs[z_idx] as f64) < layer_range.layer_height_range.1 {
                     let z = zs[z_idx];
+                    if force_complex_for_belt {
+                        zs_complex.push((z_idx, z));
+                        z_idx += 1;
+                        continue;
+                    }
                     let mut idx_first_printable_region: i32 = -1;
                     let mut complex = false;
                     let mut printable_region_ids: Vec<i32> = Vec::new();
                     for idx_region in 0..layer_range.volume_regions.len() as i32 {
                         let bbox = volume_region_bbox(layer_range, idx_region as usize);
-                        if bbox.min[2] <= z && bbox.max[2] >= z {
+                        if at_z(bbox, z) {
                             let is_model_part = mv(layer_range, idx_region as usize).is_model_part();
                             if is_model_part {
                                 printable_region_ids.push(idx_region);
@@ -1175,7 +1206,7 @@ pub fn slices_to_regions(
                                 // Test for overlap with some other region.
                                 for idx_region2 in idx_first_printable_region..idx_region {
                                     let bbox2 = volume_region_bbox(layer_range, idx_region2 as usize);
-                                    if bbox2.min[2] <= z && bbox2.max[2] >= z && overlap_in_xy(bbox, bbox2) {
+                                    if at_z(bbox2, z) && overlap_in_xy(bbox, bbox2) {
                                         complex = true;
                                         break;
                                     }
@@ -2426,8 +2457,35 @@ impl PrintObject {
         self.m_layers = new_layers(
             self,
             &crate::slicing::generate_object_layers(&self.m_slicing_params, &layer_height_profile, cfg_bool(&self.m_config, "precise_z_height")),
-        );
+        )?;
         Ok(())
+    }
+
+    /// OrcaSlicer's PrintObjectSlice.cpp:916-927 and 967-1064, the end of `slice()`: the layers of an object on a belt printer lie at
+    /// its place along the belt, and the belt under them with them.
+    pub fn place_layers_on_belt(&mut self, print: &Print) {
+        let Some(belt) = crate::engine::engine().belt(print.config()) else { return };
+        // Mirrors the lift of `apply_preslice_transforms()`, which is not negative.
+        if self.m_slicing_params.belt_floor.shear_factor.abs() > EPSILON {
+            self.m_slicing_params.belt_floor.z_shift = if self.m_belt_min_z < 0. { -self.m_belt_min_z } else { 0. };
+        }
+        let mut global_z_offset = self.m_belt_min_z.min(0.);
+        let unscaled = |v: i64| v as f64 * crate::libslic3r::scaling_factor();
+        let offset = self.m_center_offset;
+        // Centering correction: `trafo_centered()` moves the mesh in XY, which the rotation turns into Z.
+        global_z_offset += belt.rotate(print.config(), &Vec3d::new(unscaled(offset.x), unscaled(offset.y), 0.)).z;
+        // The correction c = (T.linear() - I) * d of an object at `d` on the bed.
+        let shift = self.m_instances.first().map_or((0, 0), |instance| (instance.shift.x - offset.x, instance.shift.y - offset.y));
+        let d = Vec3d::new(unscaled(shift.0), unscaled(shift.1), 0.);
+        global_z_offset += (belt.rotate(print.config(), &d) - d).z;
+        self.m_belt_global_z_offset = global_z_offset;
+        if global_z_offset.abs() > EPSILON {
+            for layer in &mut self.m_layers {
+                layer.print_z += global_z_offset;
+            }
+            // Keep the belt floor in sync with the shifted print_z values.
+            self.m_slicing_params.belt_floor.z_shift += global_z_offset;
+        }
     }
 
     /// PrintObjectSlice.cpp:2100-2196, the start of `slice_volumes()`: the slices of every part and modifier, assigned to the
@@ -2451,11 +2509,16 @@ impl PrintObject {
 
         let slice_zs: Vec<f32> = zs_from_layers(&self.m_layers);
         let mut obj_slice_by_volume: Vec<VolumeSlices> = Vec::new();
+        let belt = crate::engine::engine().belt(print.config());
         if !slice_zs.is_empty() {
+            let mut trafo = self.trafo_centered();
+            if let Some(belt) = belt {
+                self.m_belt_min_z = belt.apply_preslice_transforms(print.config(), &mut trafo, &self.model_object(print).volumes);
+            }
             obj_slice_by_volume = slice_volumes_inner(
                 print.config(),
                 self.config(),
-                &self.trafo_centered(),
+                &trafo,
                 &self.model_object(print).volumes,
                 &shared.borrow().layer_ranges,
                 &slice_zs,
@@ -2475,6 +2538,7 @@ impl PrintObject {
             obj_slice_by_volume,
             clip_multipart_objects.load(Ordering::Relaxed),
             crate::engine::engine().overlap_carving(print.config()),
+            !belt.is_some_and(|belt| belt.has_rotation(print.config())),
             &throw_on_cancel_callback,
         )?;
 
@@ -2951,7 +3015,7 @@ impl PrintObject {
             let mut merge = false;
             let throw_on_cancel_callback = || print.base.base.throw_if_canceled();
             let mut params = MeshSlicingParamsEx::default();
-            params.trafo = self.trafo_centered();
+            params.trafo = self.trafo_sliced(print);
             while it_volume != it_volume_end {
                 if volumes[it_volume].type_() == model_volume_type {
                     let slices2 = slice_volume(&volumes[it_volume], &zs, &params, &throw_on_cancel_callback)?;

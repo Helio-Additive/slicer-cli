@@ -1,9 +1,8 @@
 //! OrcaSlicer's `GCode/ToolOrdering.cpp`: the filaments of each layer in the order they are printed.
 //!
-//! Not here: mixed filaments (`resolve_mixed_filaments`, `enforce_mixed_component_order` and what
-//! `collect_extruders` records for them), the selector's plan for each layer, and belt printers. The front end refuses
-//! the jobs that need them.
+//! Not here: the selector's plan for each layer, and belt printers. The front end refuses the jobs that need them.
 
+mod mixed_filaments;
 mod nozzle_grouping;
 
 pub use nozzle_grouping::{get_recommended_filament_maps, shared_nozzle_volume_type, Unprintables};
@@ -14,6 +13,8 @@ use crate::print::{object_config, region_config, Print, TL_SMOOTH};
 use libslic3r::custom_g_code::{custom_tool_changes, Item, Mode, Type};
 use libslic3r::extrusion_entity::{is_infill, is_solid_infill, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionRole};
 use libslic3r::filament_group_utils::update_used_filament_values;
+pub use libslic3r::gcode::tool_ordering::{MixedSubLayerGroup, ObjectGradient, VolumeKey};
+use mixed_filaments::{MixedLayers, MixedSlots};
 use libslic3r::gcode::tool_order_utils::{reorder_filaments_for_minimum_flush_volume, FlushMatrix};
 use libslic3r::geometry::ExPolygon;
 use libslic3r::layer::Layer;
@@ -69,6 +70,8 @@ pub struct LayerTools {
     pub custom_gcode: Option<Item>,
     /// 0-based mixed filament slot to the 0-based physical filament of this layer. Empty without mixed filaments.
     pub mixed_filament_resolution: BTreeMap<u32, u32>,
+    /// The mixed slots whose components each print a part of this layer's height.
+    pub mixed_sub_layer_groups: Vec<MixedSubLayerGroup>,
     pub wiping_extrusions: WipingExtrusions,
 }
 
@@ -151,6 +154,7 @@ impl LayerTools {
             wipe_tower_layer_ends: true,
             custom_gcode: None,
             mixed_filament_resolution: BTreeMap::new(),
+            mixed_sub_layer_groups: Vec::new(),
             wiping_extrusions: WipingExtrusions::default(),
         }
     }
@@ -170,6 +174,11 @@ impl LayerTools {
 
     pub fn joins_wipe_tower_layer_below(&self) -> bool {
         self.has_wipe_tower && self.wipe_tower_print_z != self.print_z
+    }
+
+    /// ToolOrdering.hpp:255-257
+    pub fn is_mixed_slot(&self, slot_id: u32) -> bool {
+        self.mixed_sub_layer_groups.iter().any(|group| group.mixed_slot_0based == slot_id)
     }
 
     pub fn resolve_mixed(&self, filament_0based: u32) -> u32 {
@@ -551,6 +560,7 @@ pub struct ToolOrdering {
     /// `PrintObject::object_first_layer_wall_extruders` of each object collected, by its index: the 1-based filaments of the
     /// walls on its first layer.
     object_first_layer_wall_extruders: HashMap<usize, Vec<u32>>,
+    m_mixed: MixedLayers,
 }
 
 impl Default for ToolOrdering {
@@ -564,6 +574,7 @@ impl Default for ToolOrdering {
             most_used_extruder: 0,
             m_nozzle_group_result: LayeredNozzleGroupResult::default(),
             object_first_layer_wall_extruders: HashMap::new(),
+            m_mixed: MixedLayers::default(),
         }
     }
 }
@@ -690,11 +701,16 @@ impl ToolOrdering {
         // if first extruder is -1, we can decide the first layer tool order before doing reorder function
         // so we shouldn't reorder first layer in reorder function
         let reorder_first_layer = first_extruder != NO_EXTRUDER;
+        self.resolve_mixed_filaments(print);
         self.reorder_extruders_for_minimum_flush_volume(print, reorder_first_layer)?;
+        self.enforce_mixed_component_order();
 
         self.fill_wipe_tower_partitions(print.config(), object_bottom_z, max_layer_height);
         if self.insert_wipe_tower_extruder(print.config()) {
             self.reorder_extruders_for_minimum_flush_volume(print, reorder_first_layer)?;
+            // Orca reorders a second time here (BBS has no such path); re-enforce so the
+            // mixed sub-layer component order survives the extra pass.
+            self.enforce_mixed_component_order();
             self.fill_wipe_tower_partitions(print.config(), object_bottom_z, max_layer_height);
         }
 
@@ -810,6 +826,7 @@ impl ToolOrdering {
 
         // BBS: collect first layer extruders of an object's wall, which will be used by brim generator
         let mut first_layer_extruders: Vec<u32> = Vec::new();
+        let mixed_slots = MixedSlots::of(config);
 
         // Collect the object extruders.
         for (layer_count, layer) in object.layers.iter().enumerate() {
@@ -823,6 +840,9 @@ impl ToolOrdering {
 
             // Store the current extruder override (set to zero if no overriden), so that layer_tools.wiping_extrusions().is_overridable_and_mark() will use it.
             layer_tools.extruder_override = extruder_override;
+
+            // Snapshot extruders before this object's regions to track new additions.
+            let ext_snapshot = layer_tools.extruders.len();
 
             // What extruders are required to print this object layer?
             for layerm in layer.regions() {
@@ -878,6 +898,8 @@ impl ToolOrdering {
                     layer_tools.has_object = true;
                 }
             }
+
+            self.m_mixed.record(&mixed_slots, object_idx, layer_tools_idx, &layer_tools.extruders[ext_snapshot..], layer);
         }
 
         sort_remove_duplicates(&mut first_layer_extruders);

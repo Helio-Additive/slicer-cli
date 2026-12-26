@@ -1,6 +1,7 @@
 //! PrintObject.cpp:3062-4274 `PrintObject::bridge_over_infill()`. What OrcaSlicer's does as Snapmaker Orca's is there.
 
 use super::adaptive_infill::prepare_adaptive_infill_data;
+use crate::adaptive_infill_field::prepare_adaptive_infill_fields;
 use crate::clipper_utils::*;
 use crate::fill::{generate_sparse_infill_polylines_for_anchoring, FilledObject};
 use crate::infill_pattern::InfillPattern;
@@ -86,6 +87,7 @@ pub fn bridge_over_infill(this: &mut PrintObject) -> Result<()> {
         }
         prepare_adaptive_infill_data(this, &surfaces_w_layer)?
     };
+    this.engine_infill_fields = prepare_adaptive_infill_fields(this)?;
     let infill_lines = generate_infill_lines(this, &surfaces_by_layer, &octrees, lightning_generator.as_ref())?;
     this.region_fill_octrees = Some(std::sync::Arc::new(octrees));
     throw_if_canceled(this)?;

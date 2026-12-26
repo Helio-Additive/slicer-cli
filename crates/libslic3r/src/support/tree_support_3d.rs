@@ -10837,6 +10837,14 @@ fn assemble_print_of_size(
     if crate::faithful_gate("PRINT_APPLY_SCARF_SEAM") && crate::print_apply::model_uses_scarf_seam(model, &new_full_config) {
         new_full_config.set_bool("has_scarf_joint_seam", true, true).unwrap();
     }
+    // OrcaSlicer's PrintApply.cpp:1392-1402: the support tilt of a belt printer follows its slicing rotation.
+    let belt = crate::engine::engine().belt(&new_full_config);
+    if let Some(belt) = belt {
+        let (tilt_x, tilt_y) = belt.physical_tilt(&new_full_config);
+        for (key, tilt) in [("build_plate_tilt_x", tilt_x), ("build_plate_tilt_y", tilt_y)] {
+            new_full_config.set_key_value(key, Box::new(crate::config::ConfigOptionFloat::with_value(tilt)));
+        }
+    }
     let mut print_variant_index: Vec<i32> = print_variant_index.to_vec();
     print.base.base.m_ori_full_print_config = new_full_config.clone();
     let filament_maps: Vec<i32> = new_full_config
@@ -10894,6 +10902,10 @@ fn assemble_print_of_size(
     let mut statuses: Vec<(usize, Vec<PrintObjectTrafoAndInstances>)> = Vec::new();
     for (mo_idx, model_object) in print.m_model.objects.iter().enumerate() {
         let print_instances = match shrinkage_compensation {
+            _ if belt.is_some() => {
+                let none = crate::geometry::geometry::Vec3d::new(1., 1., 1.);
+                crate::print_apply::print_objects_of_separate_instances(model_object, shrinkage_compensation.unwrap_or(&none))
+            }
             Some(compensation) => print_objects_from_model_object_compensated(model_object, compensation),
             None => print_objects_from_model_object(model_object),
         };
@@ -10927,6 +10939,12 @@ fn assemble_print_of_size(
         }
     }
     // PrintApply.cpp:2116-2272: the regions, shared by the PrintObjects of one ModelObject.
+    // OrcaSlicer scales the height ranges as the objects; a belt printer slices in a frame the ranges do not follow.
+    let ranges_compensation = match shrinkage_compensation {
+        Some(compensation) if belt.is_none() && crate::engine::engine().height_ranges_follow_shrinkage() => compensation.z,
+        _ => 1.,
+    };
+    let slot_per_part_enabled = crate::print_apply::slots_with_per_part_gradient(&print.m_config);
     let mut i = 0;
     while i < n_objects {
         let mo_idx = print.m_objects[i].m_model_object;
@@ -10949,7 +10967,7 @@ fn assemble_print_of_size(
             None,
             model_object,
             Some(&print.m_model),
-            &LayerRanges::new(&model_object.layer_config_ranges),
+            &LayerRanges::new_compensated(&model_object.layer_config_ranges, ranges_compensation),
             &print.m_default_region_config,
             &trafo,
             num_total_filaments,
@@ -10957,7 +10975,7 @@ fn assemble_print_of_size(
             &painting_extruders,
             &mut print_variant_index,
             model_object.is_fuzzy_skin_painted(),
-            &[],
+            &slot_per_part_enabled,
         );
         for k in i..end {
             regions.borrow_mut().ref_cnt_inc();

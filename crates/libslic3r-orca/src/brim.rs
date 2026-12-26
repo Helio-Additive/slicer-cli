@@ -141,8 +141,8 @@ fn getadhesion_coeff(print: &Print, print_object: &PrintObject, extruder_params:
         .map(|region| print_object.printing_region(region.region_id()).borrow().extruder(FlowRole::ExternalPerimeter) as usize)
         .collect();
     let mut adhesion_coeff = 1.;
-    // FIDELITY-NOTE: the C++ leaves out the helper volumes of a precise seam (172), a type the shared model does not have.
-    for model_volume in &model_object.volumes {
+    // non-printing helper geometry
+    for model_volume in model_object.volumes.iter().filter(|volume| !volume.is_precise_seam()) {
         let extruder_id = model_volume.extruder_id(model_object) as isize as usize;
         if extruders_first_layer.contains(&extruder_id) {
             if let Some(params) = extruder_params.get(&extruder_id) {

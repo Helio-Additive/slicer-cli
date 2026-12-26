@@ -476,6 +476,10 @@ impl Engine for BambuStudio {
         false
     }
 
+    fn has_precise_seam_modifiers(&self) -> bool {
+        false
+    }
+
     /// A mixed filament of Bambu Studio is one of the filaments of the project (`filament_is_mixed`).
     fn num_total_filaments(&self, num_extruders: usize, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> usize {
         let _ = config;
@@ -668,6 +672,23 @@ impl Engine for BambuStudio {
 
     fn print_object_infill(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
         this.infill_bambu()
+    }
+
+    fn belt(&self, _print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn ::libslic3r::engine::Belt> {
+        None
+    }
+
+    fn height_ranges_follow_shrinkage(&self) -> bool {
+        false
+    }
+
+    /// PrintObject.cpp:4002
+    fn model_object_max_z(&self, object: &::libslic3r::model::ModelObject) -> f64 {
+        object.bounding_box().max.z
+    }
+
+    fn object_slice_z_offset(&self, _region_configs: &[::libslic3r::print_config::config_def::DynamicPrintConfig]) -> Option<f64> {
+        None
     }
 
     fn print_object_ironing(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {

@@ -135,6 +135,9 @@ pub enum SlicingNotificationType {
     SlicingSupportIncompleteOnBuildPlate,
     // PrintBase.hpp 69 (pin 7aff212)
     SlicingInfillHighAccelNoise,
+    // OrcaSlicer's PrintBase.hpp 73-74
+    SlicingExclusionVolumeToolpath,
+    SlicingPreciseSeamWarning,
 }
 
 // PrintBase.hpp:69 : typedef size_t TimeStamp;

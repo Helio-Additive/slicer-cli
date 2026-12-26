@@ -1,28 +1,51 @@
 //! Fill/FillAdaptive.cpp. The octree and the lines in it are the shared crate's; every region has the line spacing of its own
 //! settings, and the octrees of the bodies of an object are separate.
 
+mod multiline_paths;
+
 use crate::clipper_utils::*;
-use crate::fill_base::{join_cut_outlines, Fill, FillParams};
+use crate::fill_base::{join_cut_outlines, multiline_fill, Fill, FillParams};
 use crate::infill_pattern::{is_octree_infill_pattern, InfillPattern};
 use libslic3r::fill::fill_adaptive::{connect_lines_using_hooks, make_cubes_properties as cubes_of_spacing, CubeProperties, Filler};
 use libslic3r::flow::{Flow, FlowRole};
-use libslic3r::geometry::{ExPolygon, Polylines};
+use libslic3r::geometry::{ExPolygon, Line, Polylines};
 use libslic3r::print_object::PrintObject;
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::fill_adaptive::max_nozzle_diameter;
 use libslic3r_snapmaker::libslic3r::scale_;
 
-/// FillAdaptive.cpp:1844-1957 `Filler::_fill_surface_single` with one line to each line of the pattern. Several of them run
-/// through `multiline_paths` (FillAdaptive.cpp:1468-1842), which is not ported: `group_fills` refuses them.
-pub(crate) fn fill_surface_single(this: &Fill, params: &FillParams, expolygon: ExPolygon, polylines_out: &mut Polylines) {
-    assert_eq!(params.multiline, 1, "multiline_paths");
+/// FillAdaptive.cpp:1844-1957 `Filler::_fill_surface_single`
+pub(crate) fn fill_surface_single(this: &Fill, params: &FillParams, thickness_layers: usize, expolygon: ExPolygon, polylines_out: &mut Polylines) {
     let octree = this.adapt_fill_octree.expect("assert (this->adapt_fill_octree)");
     let spacing = this.base.spacing;
-    let all_polylines = Filler { z: this.base.z, spacing, adapt_fill_octree: Some(octree) }.lines_of_octree(octree);
+    let mut all_polylines = Filler { z: this.base.z, spacing, adapt_fill_octree: Some(octree) }.lines_of_octree(octree);
+
+    if params.multiline > 1 {
+        let d1 = scale_(spacing) * params.multiline as f64;
+        let mut cover = expolygon.bounding_box();
+        cover.offset((4.0 * d1).trunc());
+        // Rotate the family the paths run along with the layer, like the other multiline patterns.
+        let sweep = (this.base.layer_id / thickness_layers.max(1) % 3) as i32;
+        // Line ends overlap the walls they stop on by half a line, so that they bond.
+        let lines: Vec<Line> = all_polylines.iter().map(|line| Line::new(line.points[0], line.points[1])).collect();
+        let paths = multiline_paths::multiline_paths(&lines, d1, 0.5 * scale_(spacing), sweep, &cover);
+        if !paths.is_empty() {
+            all_polylines = paths;
+        }
+    }
+
+    // Apply multiline offset if needed
+    multiline_fill(&mut all_polylines, params, spacing as f32);
 
     // Crop all polylines
     let mut all_polylines = intersection_pl(all_polylines.as_slice(), &expolygon);
     join_cut_outlines(&mut all_polylines, params);
+
+    if params.multiline != 1 {
+        // if multiline is > 1 infill is ready to connect
+        Fill::chain_or_connect_infill(all_polylines, &expolygon, polylines_out, spacing, params);
+        return;
+    }
 
     // After intersection_pl some polylines with only one line are split into more lines
     for polyline in &mut all_polylines {

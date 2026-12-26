@@ -895,6 +895,9 @@ pub const PART_TYPE: &str = "part"; // bbs_3mf.cpp:348
 pub const NAME_KEY: &str = "name"; // bbs_3mf.cpp:350
 pub const VOLUME_TYPE_KEY: &str = "volume_type"; // bbs_3mf.cpp:351
 pub const PART_TYPE_KEY: &str = "part_type"; // bbs_3mf.cpp:352
+/// OrcaSlicer's bbs_3mf.cpp 428-431: a part that places the seam is a modifier to an older reader, and its settings sleep.
+pub const PRECISE_SEAM_TYPE_KEY: &str = "precise_seam_type";
+pub const PRECISE_SEAM_CONFIG_PREFIX: &str = "precise_seam_config:";
 pub const MATRIX_KEY: &str = "matrix"; // bbs_3mf.cpp:353
 pub const SOURCE_FILE_KEY: &str = "source_file"; // bbs_3mf.cpp:354
 pub const SOURCE_OBJECT_ID_KEY: &str = "source_object_id"; // bbs_3mf.cpp:355
@@ -1133,6 +1136,36 @@ pub fn bbs_get_attribute_value_bool(attributes: &[(String, String)], attribute_k
 // C runtime helpers (atoi/atof used throughout bbs_3mf.cpp; same adaptation as
 // `format::three_mf` / `format::amf`)
 // ---------------------------------------------------------------------------
+
+/// Whether a metadata of a part is read by [`apply_precise_seam_metadata`] instead of the loop over the metadata.
+pub(crate) fn is_precise_seam_key(key: &str) -> bool {
+    (key == PRECISE_SEAM_TYPE_KEY || key.starts_with(PRECISE_SEAM_CONFIG_PREFIX)) && crate::engine::engine().has_precise_seam_modifiers()
+}
+
+/// OrcaSlicer's bbs_3mf.cpp 5471-5485 and 3mf.cpp 2267-2281. Apply the seam mode after all base-type metadata, regardless of
+/// XML key order.
+pub(crate) fn apply_precise_seam_metadata<'m, E>(
+    volume: &mut ModelVolume,
+    metadata: impl Iterator<Item = (&'m str, &'m str)> + Clone,
+    mut set_deserialize: impl FnMut(&mut crate::model::ModelConfigObject, &str, &str) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut seam_metadata = metadata.filter(|(key, _)| is_precise_seam_key(key));
+    let modes = seam_metadata.clone().filter(|(key, _)| *key == PRECISE_SEAM_TYPE_KEY);
+    let precise_seam_type = modes.last().map(|(_, value)| ModelVolume::type_from_string(value));
+    // Missing or unknown seam modes retain the ordinary modifier fallback.
+    // Ignore seam metadata on other base types; legacy inline seam types still load above.
+    if let Some(precise_seam_type) = precise_seam_type.filter(|t| volume.is_modifier() && t.is_precise_seam()) {
+        volume.set_type(precise_seam_type);
+    }
+    // Unknown seam modes must remain inert modifiers, even when dormant settings are present.
+    if volume.is_precise_seam() {
+        seam_metadata.try_for_each(|(key, value)| match key.strip_prefix(PRECISE_SEAM_CONFIG_PREFIX) {
+            Some(key) if !key.is_empty() => set_deserialize(&mut volume.config, key, value),
+            _ => Ok(()),
+        })?;
+    }
+    Ok(())
+}
 
 /// C `atof(nptr)` == `strtod(nptr, NULL)`.
 fn atof(s: &str) -> f64 {
@@ -7033,7 +7066,8 @@ impl _BBS_3MF_Importer {
             // FIDELITY-NOTE: the C++ dereferences `m_curr_plater` without a check in most branches
             // (undefined behaviour when a slice info carries those keys outside a known plate);
             // the port skips them.
-            let plate_filament_maps = crate::engine::engine().project_reader().plate_filament_maps;
+            let reader = crate::engine::engine().project_reader();
+            let (plate_filament_maps, own_plate_setting) = (reader.plate_filament_maps, reader.own_plate_setting);
             if key == PLATERID_ATTR {
                 if let Some(p) = self.curr_plater_mut() {
                     p.plate_index = atoi(&value);
@@ -7089,6 +7123,10 @@ impl _BBS_3MF_Importer {
                 istream_boolalpha(&value, &mut spiral_mode);
                 if let Some(p) = self.curr_plater_mut() {
                     p.config.set_key_value("spiral_mode", Box::new(ConfigOptionBool::with_value(spiral_mode)));
+                }
+            } else if let Some((option_key, option)) = own_plate_setting.and_then(|setting| setting(&key, &value)) {
+                if let Some(p) = self.curr_plater_mut() {
+                    p.config.set_key_value(option_key, option);
                 }
             } else if key == FILAMENT_MAP_MODE_ATTR && plate_filament_maps {
                 let mut map_mode = FilamentMapMode::FmmAutoForFlush;
@@ -7882,6 +7920,9 @@ impl _BBS_3MF_Importer {
 
             // apply the remaining volume's metadata
             for metadata in &volume_data.metadata {
+                if is_precise_seam_key(&metadata.key) {
+                    continue; // apply_precise_seam_metadata, once the final volume type is known
+                }
                 if metadata.key == NAME_KEY {
                     volume.name = metadata.value.clone();
                 }
@@ -7914,6 +7955,9 @@ impl _BBS_3MF_Importer {
                     volume.config.set_deserialize(&metadata.key, &metadata.value, config_substitutions, false)?;
                 }
             }
+            apply_precise_seam_metadata(volume, volume_data.metadata.iter().map(|m| (m.key.as_str(), m.value.as_str())), |config, key, value| {
+                config.set_deserialize(key, value, config_substitutions, false)
+            })?;
 
             // this may happen for 3mf saved by 3rd part softwares
             if volume.name.is_empty() {
@@ -8058,6 +8102,9 @@ impl _BBS_3MF_Importer {
 
             // apply the remaining volume's metadata
             for metadata in &volume_data.metadata {
+                if is_precise_seam_key(&metadata.key) {
+                    continue; // apply_precise_seam_metadata, once the final volume type is known
+                }
                 if metadata.key == NAME_KEY {
                     volume.name = metadata.value.clone();
                 }
@@ -8088,6 +8135,9 @@ impl _BBS_3MF_Importer {
                     volume.config.set_deserialize(&metadata.key, &metadata.value, config_substitutions, false)?;
                 }
             }
+            apply_precise_seam_metadata(volume, volume_data.metadata.iter().map(|m| (m.key.as_str(), m.value.as_str())), |config, key, value| {
+                config.set_deserialize(key, value, config_substitutions, false)
+            })?;
 
             // this may happen for 3mf saved by 3rd part softwares
             if volume.name.is_empty() {
@@ -10295,11 +10345,17 @@ impl _BBS_3MF_Exporter {
                     }
                     stream.push_str(&format!("{}=\"{}\" ", ID_ATTR, volume_id));
 
-                    stream.push_str(&format!("{}=\"{}\"", SUBTYPE_ATTR, ModelVolume::type_to_string(volume.type_())));
+                    // Older slicers must recognize the base type even when they ignore seam metadata (OrcaSlicer's bbs_3mf.cpp 8351-8356).
+                    let stored_type = if volume.is_precise_seam() { ModelVolumeType::ParameterModifier } else { volume.type_() };
+                    stream.push_str(&format!("{}=\"{}\"", SUBTYPE_ATTR, ModelVolume::type_to_string(stored_type)));
                     if !volume.part_guid().is_empty() {
                         stream.push_str(&format!(" {}=\"{}\"", PART_GUID_KEY, xml_escape(&volume.part_guid(), false)));
                     }
                     stream.push_str(">\n");
+                    if volume.is_precise_seam() {
+                        let mode = ModelVolume::type_to_string(volume.type_());
+                        stream.push_str(&format!("      <{METADATA_TAG} {KEY_ATTR}=\"{PRECISE_SEAM_TYPE_KEY}\" {VALUE_ATTR}=\"{mode}\"/>\n"));
+                    }
 
                     // stores volume's name
                     if !volume.name.is_empty() {
@@ -10374,8 +10430,10 @@ impl _BBS_3MF_Exporter {
                     // stores volume's config data
                     for key in volume.config.keys() {
                         use crate::config::ConfigBase;
+                        // Seam settings are inactive but must survive changing the helper back into a part/modifier.
+                        let dormant = if volume.is_precise_seam() { PRECISE_SEAM_CONFIG_PREFIX } else { "" };
                         stream.push_str(&format!(
-                            "      <{} {}=\"{}\" {}=\"{}\"/>\n",
+                            "      <{} {}=\"{dormant}{}\" {}=\"{}\"/>\n",
                             METADATA_TAG,
                             KEY_ATTR,
                             key,

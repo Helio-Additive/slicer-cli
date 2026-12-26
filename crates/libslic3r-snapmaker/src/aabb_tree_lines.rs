@@ -57,8 +57,13 @@ fn distance_to_squared(line: &Linef, point: Vec2d) -> f64 {
     }
 }
 
-/// Line.hpp:123-148 `line_alg::intersection`
-fn intersection(l1: &Linef, l2: &Linef) -> Option<Vec2d> {
+/// Line.hpp:82-86 `line_alg::distance_to`
+pub fn distance_to_segment(line: &Linef, point: Vec2d) -> f64 {
+    distance_to_squared(line, point).sqrt()
+}
+
+/// Line.hpp:123-148 `line_alg::intersection`: the point and its place on the first line, from 0 to 1.
+fn intersection(l1: &Linef, l2: &Linef) -> Option<(Vec2d, f64)> {
     let v1 = Vec2d::new(l1.b.x - l1.a.x, l1.b.y - l1.a.y);
     let v2 = Vec2d::new(l2.b.x - l2.a.x, l2.b.y - l2.a.y);
     // Point.hpp `cross2`, whose first product is fused into the difference
@@ -73,7 +78,7 @@ fn intersection(l1: &Linef, l2: &Linef) -> Option<Vec2d> {
     let t1 = nume_a / denom;
     let t2 = nume_b / denom;
     // Get the intersection point.
-    ((0.0..=1.0).contains(&t1) && (0.0..=1.0).contains(&t2)).then(|| Vec2d::new(l1.a.x + t1 * v1.x, l1.a.y + t1 * v1.y))
+    ((0.0..=1.0).contains(&t1) && (0.0..=1.0).contains(&t2)).then(|| (Vec2d::new(l1.a.x + t1 * v1.x, l1.a.y + t1 * v1.y), t1))
 }
 
 /// AABBTreeLines.hpp:299-363 `class LinesDistancer`
@@ -207,13 +212,48 @@ impl LinesDistancer {
         distance
     }
 
+    /// The square of the distance to the nearest line, nothing without lines.
+    pub fn squared_distance_from_lines(&self, point: Vec2d) -> Option<f64> {
+        (!self.tree.empty()).then(|| self.squared_distance(0, point, f64::INFINITY))
+    }
+
+    /// AABBTreeLines.hpp:361-364 `all_lines_in_radius`
+    pub fn all_lines_in_radius(&self, point: Vec2d, radius: f64) -> Vec<usize> {
+        let mut found_lines = Vec::new();
+        if !self.tree.empty() {
+            self.lines_within_distance_squared(0, point, radius * radius, &mut found_lines);
+        }
+        found_lines
+    }
+
+    /// AABBTreeIndirect.hpp `detail::indexed_primitives_within_distance_squared_recurisve`
+    fn lines_within_distance_squared(&self, node_idx: usize, origin: Vec2d, squared_distance_limit: f64, found: &mut Vec<usize>) {
+        let node = self.tree.node(node_idx);
+        if node.is_leaf() {
+            if distance_to_squared(&self.lines[node.idx], origin) < squared_distance_limit {
+                found.push(node.idx);
+            }
+            return;
+        }
+        for child in [node_idx * 2 + 1, node_idx * 2 + 2] {
+            if self.tree.node(child).bbox.squared_exterior_distance([origin.x, origin.y]) < squared_distance_limit {
+                self.lines_within_distance_squared(child, origin, squared_distance_limit, found);
+            }
+        }
+    }
+
+    /// AABBTreeLines.hpp:269-297 `get_intersections_with_line<false>`: the intersection points and their places on the line.
+    pub fn intersections_with_line_at(&self, line: &Linef) -> Vec<(Vec2d, f64)> {
+        let mut intersections = Vec::new();
+        if !self.tree.empty() {
+            self.intersections_recursive(0, line, &line_bounding_box(line), &mut intersections);
+        }
+        intersections
+    }
+
     /// AABBTreeLines.hpp:269-297 `get_intersections_with_line<true>`: the intersection points from `line.a` on.
     pub fn sorted_intersections_with_line(&self, line: &Linef) -> Vec<Vec2d> {
-        if self.tree.empty() {
-            return Vec::new();
-        }
-        let mut intersections = Vec::new();
-        self.intersections_recursive(0, line, &line_bounding_box(line), &mut intersections);
+        let mut intersections: Vec<Vec2d> = self.intersections_with_line_at(line).into_iter().map(|(point, _)| point).collect();
         let squared_distance = |p: &Vec2d| {
             let d = Vec2d::new(p.x - line.a.x, p.y - line.a.y);
             d.x * d.x + d.y * d.y
@@ -223,7 +263,7 @@ impl LinesDistancer {
     }
 
     /// AABBTreeLines.hpp:121-161 `detail::get_intersections_with_line`
-    fn intersections_recursive(&self, node_idx: usize, line: &Linef, line_bb: &tree2d::BoundingBox, out: &mut Vec<Vec2d>) {
+    fn intersections_recursive(&self, node_idx: usize, line: &Linef, line_bb: &tree2d::BoundingBox, out: &mut Vec<(Vec2d, f64)>) {
         let node = self.tree.node(node_idx);
         if node.is_leaf() {
             out.extend(intersection(line, &self.lines[node.idx]));

@@ -813,6 +813,7 @@ dependencies = [
 name = "libslic3r-orca"
 version = "0.1.0"
 dependencies = [
+ "eigen-min",
  "flate2",
  "libnoise-min",
  "libslic3r",

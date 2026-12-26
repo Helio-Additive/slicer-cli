@@ -1,12 +1,12 @@
 //! GCode.cpp:8422-9135 and 9195-10407: layer changes and the extrusion of loops, paths, infill and support.
 
-use super::{role_number, role_to_string, ETags, ExportResult, GCode};
+use super::{role_number, role_to_string, ETags, ExportResult, GCode, Thrown};
 use libslic3r_snapmaker::config_access::ConfigAccess;
-use crate::extruder::cpp_min;
+use crate::extruder::{cpp_max, cpp_min};
 use crate::extrusion_entity::extrusion_loop_sloped;
 use crate::g_code_writer::{full_gcode_comment, GCodeFormatter};
 use crate::gcode::extrusion_processor::ProcessedPoint;
-use crate::gcode::wipe_path_helpers::wipe_on_loops_destination;
+use crate::gcode::wipe_path_helpers::{offset_wipe_path_toward_support, wipe_offset_direction, wipe_on_loops_destination, WipeInwardSupport};
 use crate::print::region_config;
 use crate::print_config::enums::{ArcFittingMode, GCodeFlavor, InfillPattern, WallDirection};
 use crate::shortest_path::chain_and_reorder_extrusion_entities;
@@ -21,7 +21,7 @@ use libslic3r::extrusion_entity::{
 use libslic3r::g_code_writer::format_g;
 use libslic3r::geometry::{Line, Point, Polyline, Vec2d, Vec3d};
 use libslic3r::libslic3r::{lerp, scaled_epsilon, scaling_factor, EPSILON};
-use libslic3r::print_config::enums::SupportType;
+use libslic3r::print_config::enums::{SupportType, WallSequence};
 use std::f64::consts::PI;
 
 /// PrintConfig.hpp:184 `enum class SeamScarfType`
@@ -65,7 +65,7 @@ fn entity_as_polyline(entity: &ExtrusionEntityType) -> ExportResult<Polyline> {
         ExtrusionEntityType::MultiPath(multipath) => ExtrusionEntity::as_polyline(multipath),
         ExtrusionEntityType::Loop(extrusion_loop) => ExtrusionEntity::as_polyline(extrusion_loop),
         // ExtrusionEntityCollection.hpp:155-158
-        ExtrusionEntityType::Collection(_) => return Err("Calling as_polyline() on a ExtrusionEntityCollection".to_string()),
+        ExtrusionEntityType::Collection(_) => return Err("Calling as_polyline() on a ExtrusionEntityCollection".into()),
     })
 }
 
@@ -154,6 +154,7 @@ impl<'a> GCode<'a> {
         speed: f64,
         region_perimeters: &[&ExtrusionEntityType],
         start_point: Option<Point>,
+        wipe_support: Option<&WipeInwardSupport>,
     ) -> ExportResult<String> {
         // get a copy; don't modify the orientation of the original loop object otherwise
         // next copies (if any) would not detect the correct orientation
@@ -334,6 +335,15 @@ impl<'a> GCode<'a> {
         // Orca: store loop paths in print order because inward offsets use this orientation.
         if self.m_wipe.enable && self.filament_bool("wipe") {
             self.m_wipe.update_path(&paths, false);
+
+            if let Some(wipe_support) = wipe_support {
+                let inward_path = self.inward_wipe_path(&paths, wipe_support, wipe_on_loops_dest, is_ccw, is_hole, nozzle_diameter);
+                if let Some(inward_path) = inward_path {
+                    // Only the stored geometry changes. Like the regular wipe, the path
+                    // runs when travel planning retracts and is skipped on short travels.
+                    self.m_wipe.path = inward_path;
+                }
+            }
         }
 
         // Orca: make the configured inward move before leaving the loop.
@@ -343,6 +353,71 @@ impl<'a> GCode<'a> {
         }
 
         Ok(gcode)
+    }
+
+    /// GCode.cpp:8811-8862, of `extrude_loop`: the stored wipe path of an external wall, moved onto the material beside it.
+    fn inward_wipe_path(
+        &self,
+        paths: &[ExtrusionPath],
+        wipe_support: &WipeInwardSupport,
+        wipe_on_loops_dest: Option<Point>,
+        is_ccw: bool,
+        is_hole: bool,
+        nozzle_diameter: f64,
+    ) -> Option<Polyline> {
+        // A loop's role is its first path's role. An overhanging start must
+        // not hide ordinary external-wall segments elsewhere in the loop.
+        let external_path = paths.iter().find(|path| path.role == ExtrusionRole::ExternalPerimeter)?;
+        // Orca: loop wipe paths retain print direction. Their material side is
+        // therefore left for CCW contours and right for CW contours, with the
+        // result inverted for holes. Only external perimeters are eligible.
+        let wipe_inward_distance = self.m_config.float_or_percent("wipe_inward_distance");
+        if !self.m_config.boolean("wipe_inward")
+            || !(wipe_inward_distance.value > 0.0)
+            || wipe_support.inner_lines.is_empty()
+            || self.m_wipe.path.points.len() < 2
+        {
+            return None;
+        }
+        // Orca: use the actual extrusion width of the external wall, not the config
+        // value — outer_wall_line_width=0 (Auto) would make get_abs_value
+        // return 0 and silently disable the feature, and Arachne may produce
+        // a different width than the config default. An overhanging start
+        // may have another width, so it does not set the offset.
+        let outer_wall_line_width = external_path.width as f32 as f64;
+        let requested_offset = wipe_inward_distance.get_abs_value(outer_wall_line_width);
+        // Outer/Inner and sandwich order print the adjacent inner wall after
+        // this one. Only the outer bead's own inner half is available for wiping now.
+        let max_offset = outer_wall_line_width * if self.prints_inner_walls_first() { 1.0 } else { 0.5 };
+        let offset_dist = cpp_min(requested_offset, max_offset) / scaling_factor();
+        if !(offset_dist > scaled_epsilon()) {
+            return None;
+        }
+        let seam_start = paths[0].first_point();
+        let seam_end = paths[paths.len() - 1].last_point();
+        // Orca: a configured wall count does not guarantee that Arachne
+        // generated an adjacent wall for this particular loop. Inner walls
+        // determine the material side; with Outer/Inner and sandwich order
+        // they include walls printed later. Only printed walls validate
+        // the executable wipe path.
+        offset_wipe_path_toward_support(
+            &self.m_wipe.path,
+            seam_start,
+            seam_end,
+            wipe_on_loops_dest.unwrap_or(seam_end),
+            wipe_offset_direction(is_ccw, is_hole),
+            offset_dist,
+            self.filament_float("wipe_distance") / scaling_factor(),
+            &wipe_support.inner_lines,
+            &wipe_support.printed_lines,
+            &self.m_wipe.path.lines(),
+            cpp_max(nozzle_diameter, outer_wall_line_width) / scaling_factor(),
+        )
+    }
+
+    /// `m_config.wall_sequence == WallSequence::InnerOuter`
+    fn prints_inner_walls_first(&self) -> bool {
+        self.m_config.int("wall_sequence") == WallSequence::InnerOuter as i32
     }
 
     /// GCode.cpp:8645-8715
@@ -453,12 +528,15 @@ impl<'a> GCode<'a> {
         description: &str,
         speed: f64,
         region_perimeters: &[&ExtrusionEntityType],
+        wipe_support: Option<&WipeInwardSupport>,
     ) -> ExportResult<String> {
         match entity {
             ExtrusionEntityType::Path(path) => self.extrude_path(path.clone(), description, speed),
             ExtrusionEntityType::MultiPath(multipath) => self.extrude_multi_path(multipath, description, speed),
-            ExtrusionEntityType::Loop(extrusion_loop) => self.extrude_loop(extrusion_loop.clone(), description, speed, region_perimeters, None),
-            ExtrusionEntityType::Collection(_) => Err("Invalid argument supplied to extrude()".to_string()),
+            ExtrusionEntityType::Loop(extrusion_loop) => {
+                self.extrude_loop(extrusion_loop.clone(), description, speed, region_perimeters, None, wipe_support)
+            },
+            ExtrusionEntityType::Collection(_) => Err(Thrown::invalid_argument("Invalid argument supplied to extrude()".to_string())),
         }
     }
 
@@ -473,7 +551,7 @@ impl<'a> GCode<'a> {
             let support_type = self.m_config.int("support_type");
             let is_tree = support_type == SupportType::StTreeAuto as i32 || support_type == SupportType::StTree as i32;
             let is_support_role = is_support(path.role);
-            self.m_wipe.path = path.polyline;
+            self.m_wipe.path = Polyline::from_points(path.polyline.points);
             if is_tree && is_support_role {
                 let scaled_0_2 = 0.2 / scaling_factor();
                 let wipe_path = &mut self.m_wipe.path;
@@ -517,13 +595,31 @@ impl<'a> GCode<'a> {
                 continue;
             }
 
+            // Build the printed prefix once in emission order, scoped to this
+            // region. Disabled or zero-length wipes need no support geometry.
+            let mut wipe_support = None;
             if self.m_wipe.enable
                 && self.filament_bool("wipe")
                 && self.m_config.boolean("wipe_inward")
                 && self.m_config.float_or_percent("wipe_inward_distance").value > 0.0
                 && self.filament_float("wipe_distance") / scaling_factor() > scaled_epsilon()
             {
-                return Err("wipe_inward is not ported yet".to_string());
+                wipe_support = Some(WipeInwardSupport::default());
+            }
+
+            // Outer/Inner and sandwich order print the adjacent inner wall after the
+            // external wall. Its geometry still identifies the inward side and whether
+            // the external wall has a neighbour, while the half-width limit in
+            // extrude_loop() keeps the wipe on the outer bead.
+            if let Some(wipe_support) = &mut wipe_support {
+                if !self.prints_inner_walls_first() {
+                    let mut all_walls = WipeInwardSupport::default();
+                    for ee in &region.perimeters {
+                        all_walls.append(ee, entity_as_polyline(ee)?.lines());
+                    }
+                    wipe_support.inner_lines = all_walls.inner_lines;
+                    wipe_support.inner_lines_complete = true;
+                }
             }
 
             // ORCA: loops flagged as extruded in mid air, out of reach of the layer below, are held back
@@ -531,11 +627,22 @@ impl<'a> GCode<'a> {
             let defer_unsupported = !is_infill_first;
             let waits_for_infill = |ee: &ExtrusionEntityType| matches!(ee, ExtrusionEntityType::Loop(extrusion_loop) if extrusion_loop.print_after_infill);
 
+            // The deferred pass runs after the infill, so the loops the first pass emitted are
+            // already down and belong in the prefix an inward wipe may land on.
+            if let (Some(wipe_support), true) = (&mut wipe_support, defer_unsupported && unsupported_loops_only) {
+                for ee in region.perimeters.iter().filter(|ee| !waits_for_infill(ee)) {
+                    wipe_support.append(ee, entity_as_polyline(ee)?.lines());
+                }
+            }
+
             for ee in &region.perimeters {
                 if defer_unsupported && waits_for_infill(ee) != unsupported_loops_only {
                     continue;
                 }
-                gcode += &self.extrude_entity(ee, "perimeter", -1.0, &region.perimeters)?;
+                gcode += &self.extrude_entity(ee, "perimeter", -1.0, &region.perimeters, wipe_support.as_ref())?;
+                if let Some(wipe_support) = &mut wipe_support {
+                    wipe_support.append(ee, entity_as_polyline(ee)?.lines());
+                }
             }
         }
         Ok(gcode)
@@ -560,10 +667,10 @@ impl<'a> GCode<'a> {
                         chain_and_reorder_extrusion_entities(&mut entities, &self.m_last_pos);
                     }
                     for ee in &entities {
-                        gcode += &self.extrude_entity(ee, extrusion_name, -1.0, &[])?;
+                        gcode += &self.extrude_entity(ee, extrusion_name, -1.0, &[], None)?;
                     }
                 } else {
-                    gcode += &self.extrude_entity(&fill, extrusion_name, -1.0, &[])?;
+                    gcode += &self.extrude_entity(&fill, extrusion_name, -1.0, &[], None)?;
                 }
             }
         }
@@ -635,7 +742,7 @@ impl<'a> GCode<'a> {
                     self.extrude_multi_path(multipath, label, self.support_speed_for_path(multipath.length(), role))?
                 }
                 ExtrusionEntityType::Loop(extrusion_loop) => {
-                    self.extrude_loop(extrusion_loop.clone(), label, self.support_speed_for_path(extrusion_loop.length(), role), &[], None)?
+                    self.extrude_loop(extrusion_loop.clone(), label, self.support_speed_for_path(extrusion_loop.length(), role), &[], None, None)?
                 }
                 ExtrusionEntityType::Collection(collection) => self.extrude_support(collection, support_extrusion_role)?,
             };
@@ -755,9 +862,6 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:9514-9563: the volume a path extrudes per millimetre, `_mm3_per_mm`.
-    ///
-    /// FIDELITY-NOTE: partial. The share of a sub-layer of a mixed colour (`m_sub_layer_flow_ratio`) is left out: the
-    /// layers of mixed filaments are not split yet.
     fn mm3_per_mm_of(&self, path: &ExtrusionPath, sloped: bool) -> f64 {
         let role = path.role;
         // We set _mm3_per_mm to effectove flow = Geometric volume * print flow ratio * filament flow ratio * role-based-flow-ratios
@@ -793,6 +897,12 @@ impl<'a> GCode<'a> {
                 mm3_per_mm *= self.m_config.float("first_layer_flow_ratio");
             }
         }
+
+        // Mixed-color sublayer: this path belongs to one sub-layer of a split layer, so scale the
+        // flow down to that sub-layer's share of the nominal layer height.
+        if self.m_sub_layer_flow_ratio > 0.0 {
+            mm3_per_mm *= self.m_sub_layer_flow_ratio;
+        }
         mm3_per_mm
     }
 
@@ -826,7 +936,7 @@ impl<'a> GCode<'a> {
             ExtrusionRole::GapFill => self.nozzle_float("gap_infill_speed"),
             ExtrusionRole::SupportMaterial => self.nozzle_float("support_speed"),
             ExtrusionRole::SupportMaterialInterface => self.nozzle_float("support_interface_speed"),
-            _ => return Err("Invalid speed".to_string()),
+            _ => return Err(Thrown::invalid_argument("Invalid speed".to_string())),
         })
     }
 
@@ -953,8 +1063,8 @@ impl<'a> GCode<'a> {
 
     /// GCode.cpp:9264-10375 `_extrude` and `_extrude_piece`. `sloped` is the path itself when it is an `ExtrusionPathSloped`.
     ///
-    /// FIDELITY-NOTE: partial. Left out are the pieces of a path over a belt (`belt_cut_at_band_edges`), paths whose height
-    /// follows the surface (`z_contoured`) and `m_config.apply(m_calib_config)`. The export refuses the prints that need them.
+    /// FIDELITY-NOTE: partial. Left out are the pieces of a path over a belt (`belt_cut_at_band_edges`) and
+    /// `m_config.apply(m_calib_config)`. The export refuses the prints that need them.
     pub(super) fn _extrude(&mut self, path: &ExtrusionPath, sloped: Option<&ExtrusionPathSloped>, description: &str, mut speed: f64) -> ExportResult<String> {
         let mut gcode = String::new();
         let role = path.role;
@@ -964,6 +1074,10 @@ impl<'a> GCode<'a> {
         let path_height = path.height as f32;
         let nominal_z = self.m_nominal_z;
         let get_sloped_z = |z_ratio: f64| lerp(&(nominal_z - path_height as f64), &nominal_z, z_ratio);
+
+        // The height of the first point of a path that follows the surface (`z_contoured`)
+        let contour_z = (path.polyline.has_heights() && path.polyline.len() >= 2)
+            .then(|| path.polyline.height(0) as f64 * scaling_factor() + nominal_z);
 
         let mut slope_need_z_travel = false;
         if let Some(sloped) = sloped.filter(|sloped| !sloped.is_flat()) {
@@ -975,7 +1089,7 @@ impl<'a> GCode<'a> {
         if !self.m_last_pos_defined || self.m_last_pos != path.first_point() || self.m_need_change_layer_lift_z || slope_need_z_travel {
             let last_pos_undefined = !self.m_last_pos_defined;
             let comment = format!("move to first {description} point");
-            let z = sloped.map(|sloped| get_sloped_z(sloped.slope_begin.z_ratio));
+            let z = sloped.map(|sloped| get_sloped_z(sloped.slope_begin.z_ratio)).or(contour_z);
             gcode += &self.travel_to(path.first_point(), role, &comment, z);
             // Orca: ensure Z matches planned layer height
             if !slope_need_z_travel && (last_pos_undefined || self.m_need_change_layer_lift_z) {
@@ -986,9 +1100,14 @@ impl<'a> GCode<'a> {
             self.m_need_change_layer_lift_z = false;
         }
 
-        if sloped.is_none() {
-            let high_precision = self.m_config.boolean("high_precision_gcode");
-            let quantized = |z: f64| GCodeFormatter::quantize_xyz(z, high_precision);
+        let high_precision = self.m_config.boolean("high_precision_gcode");
+        let quantized = |z: f64| GCodeFormatter::quantize_xyz(z, high_precision);
+        if let Some(first_z) = contour_z {
+            if quantized(first_z) != quantized(self.m_writer.get_position().z) {
+                gcode += &self.m_writer.travel_to_z(first_z, "set Z for contouring", true);
+            }
+        }
+        if !path.polyline.has_heights() && sloped.is_none() {
             if quantized(self.m_writer.get_position().z) != quantized(self.m_nominal_z) {
                 gcode += &self.m_writer.travel_to_z(self.m_nominal_z, "reset Z after contouring", true);
             }
@@ -1167,9 +1286,11 @@ impl<'a> GCode<'a> {
             gcode += &self.tag_line(ETags::Width, &format_g(path_width as f64, 6));
         }
 
-        if last_was_wipe_tower || (self.m_last_height - path_height).abs() as f64 > EPSILON {
-            self.m_last_height = path_height;
-            gcode += &self.tag_line(ETags::Height, &format_g(path_height as f64, 6));
+        // Report the sub-height of a sub-layer of a mixed colour as the effective extrusion height. (GCode.cpp:9558-9562)
+        let effective_height = if self.m_sub_layer_flow_ratio > 0.0 { self.m_sub_layer_height as f32 } else { path_height };
+        if last_was_wipe_tower || (self.m_last_height - effective_height).abs() as f64 > EPSILON {
+            self.m_last_height = effective_height;
+            gcode += &self.tag_line(ETags::Height, &format_g(effective_height as f64, 6));
         }
 
         // Orca: Dynamic PA
@@ -1214,6 +1335,18 @@ impl<'a> GCode<'a> {
         let needs_safc = self.need_safc(path);
         let adaptive_pa_overhangs = adaptive_pa && self.filament_bool("adaptive_pressure_advance_overhangs");
         let gcode_comments = self.m_config.boolean("gcode_comments");
+        // ZAA: Z anti-aliased extrusion with variable Z per point: the height of a point and the share of the extrusion of the
+        // line to it
+        let contoured = |height: i64| -> ExportResult<(f64, f64)> {
+            let z_diff = height as f64 * scaling_factor();
+            let layer_height = path_height as f64;
+            let extrusion_ratio = if role == ExtrusionRole::Ironing { 1.0 } else { (layer_height + z_diff) / layer_height };
+            let z = nominal_z + z_diff;
+            if z < 0.1 {
+                return Err("GCode: very low z".into());
+            }
+            Ok((z, extrusion_ratio))
+        };
 
         if !requires_segmented_extrusion {
             // F is mm per minute.
@@ -1256,12 +1389,13 @@ impl<'a> GCode<'a> {
                 || path.polyline.fitting_result.is_empty()
                 || self.m_config.boolean("spiral_mode")
                 || sloped.is_some()
+                || path.polyline.has_heights()
                 || !self.m_writer.kinematics().supports_arc_moves()
             {
                 let mut path_length = 0.0;
                 let total_length = if sloped.is_none() { 0.0 } else { path.polyline.length() * scaling_factor() };
-                for line in path.polyline.lines() {
-                    let line_length = line.length() * scaling_factor();
+                for (line_idx, line) in path.polyline.lines().into_iter().enumerate() {
+                    let line_length = path.polyline.segment_length3(line_idx) * scaling_factor();
                     if line_length < EPSILON {
                         continue;
                     }
@@ -1269,6 +1403,10 @@ impl<'a> GCode<'a> {
                     let (d_e, line_comment) = self.segment_extrusion(path, needs_safc, e_per_mm, line_length, &description);
                     let dest2d = self.point_to_gcode(line.b);
                     gcode += &match sloped {
+                        _ if path.polyline.has_heights() => {
+                            let (z, extrusion_ratio) = contoured(path.polyline.height(line_idx + 1))?;
+                            self.m_writer.extrude_to_xyz(Vec3d::new(dest2d.x, dest2d.y, z), d_e * extrusion_ratio, &line_comment, false)
+                        }
                         // Normal extrusion
                         None => self.m_writer.extrude_to_xy(dest2d, d_e, &line_comment, path.is_force_no_extrusion()),
                         // Sloped extrusion
@@ -1327,10 +1465,17 @@ impl<'a> GCode<'a> {
             let mut total_length = 0.0;
             if sloped.is_some() {
                 // Calculate total extrusion length
-                total_length = Polyline::from_points(new_points.iter().map(|pp| pp.p).collect()).length() * scaling_factor();
+                let mut polyline = Polyline::from_points(new_points.iter().map(|pp| pp.p).collect());
+                if path.polyline.has_heights() {
+                    polyline.heights = new_points.iter().map(|pp| pp.z).collect();
+                }
+                total_length = polyline.length() * scaling_factor();
             }
             gcode += &self.m_writer.set_speed(last_set_speed, "", &comment);
+            let high_precision = self.m_writer.high_precision();
+            let quantized_z = |point: &ProcessedPoint| GCodeFormatter::quantize_xyz(point.z as f64 * scaling_factor(), high_precision);
             let mut prev = self.point_to_gcode_quantized(new_points[0].p);
+            let mut prev_z = quantized_z(&new_points[0]);
             let mut pre_fan_enabled = false;
             if self.m_enable_cooling_markers && enable_overhang_bridge_fan {
                 pre_fan_enabled = overhang_fan_active(new_points[0].overlap, overhang_fan_threshold, role);
@@ -1345,6 +1490,7 @@ impl<'a> GCode<'a> {
             for pair in new_points.windows(2) {
                 let (pre_processed_point, processed_point) = (&pair[0], &pair[1]);
                 let p = self.point_to_gcode_quantized(processed_point.p);
+                let p_z = quantized_z(processed_point);
                 if self.m_enable_cooling_markers {
                     if enable_overhang_bridge_fan {
                         let cur_fan_enabled = overhang_fan_active(processed_point.overlap, overhang_fan_threshold, role);
@@ -1359,7 +1505,8 @@ impl<'a> GCode<'a> {
                 }
 
                 let delta = Vec2d::new(p.x - prev.x, p.y - prev.y);
-                let line_length = (delta.x * delta.x + delta.y * delta.y).sqrt();
+                let delta_z = p_z - prev_z;
+                let line_length = (delta.x * delta.x + delta.y * delta.y + delta_z * delta_z).sqrt();
                 if line_length < EPSILON {
                     continue;
                 }
@@ -1391,6 +1538,10 @@ impl<'a> GCode<'a> {
                 }
                 let (d_e, line_comment) = self.segment_extrusion(path, needs_safc, e_per_mm, line_length, &description);
                 gcode += &match sloped {
+                    _ if path.polyline.has_heights() => {
+                        let (z, extrusion_ratio) = contoured(processed_point.z)?;
+                        self.m_writer.extrude_to_xyz(Vec3d::new(p.x, p.y, z), d_e * extrusion_ratio, &line_comment, false)
+                    }
                     // Normal extrusion
                     None => self.m_writer.extrude_to_xy(p, d_e, &line_comment, false),
                     // Sloped extrusion
@@ -1402,7 +1553,7 @@ impl<'a> GCode<'a> {
                 };
                 self.check_and_insert_timelapse(&mut gcode, processed_point.p)?;
 
-                prev = p;
+                (prev, prev_z) = (p, p_z);
             }
         }
         if self.m_enable_cooling_markers {

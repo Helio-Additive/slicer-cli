@@ -589,6 +589,10 @@ impl Engine for SnapmakerOrca {
         false
     }
 
+    fn has_precise_seam_modifiers(&self) -> bool {
+        false
+    }
+
     fn num_total_filaments(&self, num_extruders: usize, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> usize {
         mixed_filament::mixed_filament_manager(config).total_filaments(num_extruders)
     }
@@ -675,6 +679,7 @@ impl Engine for SnapmakerOrca {
             layer_heights_format_version: true,
             fuzzy_skin_attributes: &["paint_fuzzy_skin", "paint_fuzzy"],
             centers_text_parts: true,
+            own_plate_setting: None,
         };
         &READER
     }
@@ -804,6 +809,23 @@ impl Engine for SnapmakerOrca {
     /// PrintObject.cpp:545-572.
     fn print_object_infill(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
         fill::print_object_infill(this)
+    }
+
+    fn belt(&self, _print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn ::libslic3r::engine::Belt> {
+        None
+    }
+
+    fn height_ranges_follow_shrinkage(&self) -> bool {
+        false
+    }
+
+    /// PrintObject.cpp:3333
+    fn model_object_max_z(&self, object: &::libslic3r::model::ModelObject) -> f64 {
+        model::max_z(object, |row, p| row[0] * p[0] + (row[1] * p[1] + row[2] * p[2]))
+    }
+
+    fn object_slice_z_offset(&self, _region_configs: &[::libslic3r::print_config::config_def::DynamicPrintConfig]) -> Option<f64> {
+        None
     }
 
     /// PrintObject.cpp:574-594.

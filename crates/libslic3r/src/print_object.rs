@@ -264,6 +264,18 @@ pub struct SeamPainting {
     pub non_enforcers: crate::triangle_mesh::indexed_triangle_set,
 }
 
+/// A part that says where the seam goes ("Precise Seam" of OrcaSlicer, `ModelVolume::is_precise_seam()`).
+#[derive(Clone, Debug)]
+pub struct SeamModifier {
+    /// The object of the model and the part in it.
+    pub volume: (usize, usize),
+    pub object_name: String,
+    pub name: String,
+    pub mode: crate::model::ModelVolumeType,
+    /// `PrintObject::slice_single_volume_regions()`: a slice for each layer of the object.
+    pub slices: std::sync::Arc<Vec<crate::geometry::ExPolygons>>,
+}
+
 /// PrintObject - Individual object to be printed
 /// Print.hpp:378-693 (316 lines)
 pub struct PrintObject {
@@ -439,6 +451,8 @@ pub struct PrintObject {
     /// The painted seam as an engine that reads the exact edges of the paint takes it
     /// ([`crate::engine::Engine::seam_placer_reads_exact_paint`]).
     pub seam_painting: Option<SeamPainting>,
+    /// The parts of the object that say where the seam goes, in the order of the object's parts.
+    pub seam_modifiers: Vec<SeamModifier>,
     /// R805 — negative volumes as (volume-local mesh, exact 4x4 slicing transform).
     pub negative_volumes_raw: Vec<(crate::triangle_mesh::TriangleMesh, [f64; 16])>,
 
@@ -471,6 +485,10 @@ pub struct PrintObject {
 
     /// Print.hpp of OrcaSlicer, `FillAdaptive::RegionOctrees m_adaptive_fill_octrees`.
     pub region_fill_octrees: Option<std::sync::Arc<crate::fill::fill_adaptive::RegionOctrees>>,
+    /// Print.hpp:710 of OrcaSlicer, `AdaptiveInfillFields m_adaptive_infill_fields`, whose type only its crate knows.
+    pub engine_infill_fields: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    /// A brim that belongs to the object and lies in its frame, of an engine that has one: the type is the engine's.
+    pub engine_brim: Option<Arc<dyn std::any::Any + Send + Sync>>,
     /// What only one of the engines keeps of an object after slicing it, for its own later steps. Only that engine's crate
     /// knows the type.
     pub engine_plan: Option<Arc<dyn std::any::Any + Send + Sync>>,
@@ -545,11 +563,14 @@ impl PrintObject {
             default_shell_layers: None,
             seam_facets: None,
             seam_painting: None,
+            seam_modifiers: Vec::new(),
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
             adaptive_fill_octrees: (None, None),
             region_fill_octrees: None,
+            engine_infill_fields: None,
+            engine_brim: None,
             engine_plan: None,
         }
     }
@@ -603,11 +624,14 @@ impl PrintObject {
             default_shell_layers: None,
             seam_facets: None,
             seam_painting: None,
+            seam_modifiers: Vec::new(),
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
             adaptive_fill_octrees: (None, None),
             region_fill_octrees: None,
+            engine_infill_fields: None,
+            engine_brim: None,
             engine_plan: None,
         }
     }
@@ -812,6 +836,8 @@ impl PrintObject {
         if let Some(object_layers) = self.object_layers.as_ref() {
             slicer.set_object_layers(object_layers.clone());
         }
+        let region_configs: Vec<_> = self.all_regions().iter().map(|region| region.config().engine_options.get().clone()).collect();
+        slicer.set_slice_z_offset(crate::engine::engine().object_slice_z_offset(&region_configs));
         // PrintObjectSlice.cpp:144 — slice-contour simplification resolution:
         //   params_base.resolution = print_config.resolution <= 0.001 ? 0.0f : 0.0025;
         // (BBS: 0.0025mm safe to speed slicing; separate from arc-fit resolution.)
@@ -3104,6 +3130,38 @@ impl PrintObject {
         &self,
     ) -> Option<(Vec<[f32; 3]>, Vec<[usize; 3]>, crate::geometry::geometry::eigen::Transform3d)> {
         use crate::geometry::geometry::eigen;
+        let (volumes, trafo_centered) = self.model_parts_and_trafo_centered()?;
+        let mut vertices: Vec<[f32; 3]> = Vec::new();
+        let mut indices: Vec<[usize; 3]> = Vec::new();
+        // RAW_MESH_INDICES_PIN (faithful): the engine's own indices; `=0`: each volume's triangles at its own vertices.
+        let offsets = crate::engine::engine().raw_indexed_triangle_set_offsets_volumes() || !crate::faithful_gate("RAW_MESH_INDICES_PIN");
+        for (mesh, m) in volumes {
+            // Model.cpp 1723-1731
+            let i0 = if offsets { vertices.len() } else { 0 };
+            for v in mesh.vertices() {
+                let p = eigen::transform_mul_vec(&m, &eigen::Vec3d::new(v.x as f32 as f64, v.y as f32 as f64, v.z as f32 as f64));
+                vertices.push([p.x as f32, p.y as f32, p.z as f32]);
+            }
+            // ModelVolume::is_left_handed (Transformation::is_left_handed: the linear part's determinant < 0).
+            let left_handed = eigen::determinant3(&eigen::linear(&m)) < 0.0;
+            for i in 0..mesh.triangle_count() {
+                let t = mesh.triangle_indices(i);
+                let mut tri = [t[0] as usize + i0, t[1] as usize + i0, t[2] as usize + i0];
+                if left_handed {
+                    tri.swap(0, 1);
+                }
+                indices.push(tri);
+            }
+        }
+        Some((vertices, indices, trafo_centered))
+    }
+
+    /// The meshes of the model parts with their matrices, and Print.hpp 421-422 `trafo_centered()`, from what the live object
+    /// keeps of its ModelObject. None when it keeps nothing.
+    pub fn model_parts_and_trafo_centered(
+        &self,
+    ) -> Option<(Vec<(&crate::triangle_mesh::TriangleMesh, crate::geometry::geometry::eigen::Transform3d)>, crate::geometry::geometry::eigen::Transform3d)> {
+        use crate::geometry::geometry::eigen;
         let from12 = |m: &[f64; 12]| -> eigen::Transform3d {
             let mut t = eigen::identity();
             for r in 0..3 {
@@ -3136,29 +3194,7 @@ impl PrintObject {
         } else {
             return None;
         };
-        let mut vertices: Vec<[f32; 3]> = Vec::new();
-        let mut indices: Vec<[usize; 3]> = Vec::new();
-        // RAW_MESH_INDICES_PIN (faithful): the engine's own indices; `=0`: each volume's triangles at its own vertices.
-        let offsets = crate::engine::engine().raw_indexed_triangle_set_offsets_volumes() || !crate::faithful_gate("RAW_MESH_INDICES_PIN");
-        for (mesh, m) in volumes {
-            // Model.cpp 1723-1731
-            let i0 = if offsets { vertices.len() } else { 0 };
-            for v in mesh.vertices() {
-                let p = eigen::transform_mul_vec(&m, &eigen::Vec3d::new(v.x as f32 as f64, v.y as f32 as f64, v.z as f32 as f64));
-                vertices.push([p.x as f32, p.y as f32, p.z as f32]);
-            }
-            // ModelVolume::is_left_handed (Transformation::is_left_handed: the linear part's determinant < 0).
-            let left_handed = eigen::determinant3(&eigen::linear(&m)) < 0.0;
-            for i in 0..mesh.triangle_count() {
-                let t = mesh.triangle_indices(i);
-                let mut tri = [t[0] as usize + i0, t[1] as usize + i0, t[2] as usize + i0];
-                if left_handed {
-                    tri.swap(0, 1);
-                }
-                indices.push(tri);
-            }
-        }
-        Some((vertices, indices, trafo_centered))
+        Some((volumes, trafo_centered))
     }
 
     /// PrintObject.cpp 1430-1465 — `std::pair<FillAdaptive::OctreePtr, FillAdaptive::OctreePtr>
@@ -9035,19 +9071,39 @@ pub mod faithful {
                     cfg_float(&self.m_config, "layer_height") / (1.max(subdivision) as f64),
                 ) as i32;
             }
+            let shrinkage_compensation = crate::engine::engine().print_shrinkage_compensation(print);
+            let mut object_height = crate::engine::engine().model_object_max_z(self.model_object(print));
+            // OrcaSlicer's PrintObject.cpp:4479-4505: a belt printer slices the turned mesh.
+            let mut belt_floor = crate::slicing::BeltFloorParams::default();
+            if let Some(belt) = crate::engine::engine().belt(print.config()) {
+                // The box of the mesh in the frame it is sliced in, with its Z as placed on the bed: the belt under a point moves
+                // against the point's Z under the rotation.
+                let trafo = self.trafo_centered();
+                let mut bb = crate::bounding_box::BoundingBoxf3::new();
+                for v in self.model_object(print).volumes.iter().filter(|v| v.is_model_part()) {
+                    let matrix = crate::geometry::geometry::eigen::transform_mul(&trafo, &v.get_matrix(false, false, false, false));
+                    bb.merge_bb(&v.mesh().transformed_bounding_box(&matrix));
+                }
+                // trafo() already carries the shrinkage compensation, which create_from_config() applies to a height without it.
+                let (height, floor) = belt.compute_belt_height_and_floor(print.config(), &bb, object_height * shrinkage_compensation.z);
+                object_height = height / shrinkage_compensation.z;
+                belt_floor = floor;
+            }
             // PrintObject.cpp 4000-4004 (7aff212): `automatic_raft_filament(*this), primary_nozzle_diameter(full_config)`.
-            SlicingParams::create_from_config_with_raft(
+            let mut params = SlicingParams::create_from_config_with_raft(
                 print.config(),
                 &self.m_config,
-                self.model_object(print).bounding_box().max.z,
+                object_height,
                 &self.object_extruders(print),
                 subdivision,
                 multiplier,
                 single_diameter_layering_nozzle,
-                &crate::engine::engine().print_shrinkage_compensation(print),
+                &shrinkage_compensation,
                 self.automatic_raft_filament(print),
                 crate::print_config::config_def::primary_nozzle_diameter(full_config),
-            )
+            );
+            params.belt_floor = belt_floor;
+            params
         }
 
         /// PrintObject.cpp 3943-3989 (7aff212) `static int automatic_raft_filament(const PrintObject &object)`: the

@@ -10,8 +10,9 @@ pub use crate::preset_bundle::PROJECT_OPTIONS;
 use crate::preset_bundle::PresetBundle;
 use libslic3r::app_slice::emit_event;
 use libslic3r::app_slice::project_load::{LoadedSettings, ProjectLoad, ProjectRefusal};
-use libslic3r::config::{CfgResult, ConfigBase, ConfigOption, ConfigOptionBools, ConfigOptionResolver, ConfigOptionStrings};
+use libslic3r::config::{CfgResult, ConfigBase, ConfigOption, ConfigOptionBools, ConfigOptionFloat, ConfigOptionResolver, ConfigOptionString, ConfigOptionStrings};
 use libslic3r::engine::engine;
+use libslic3r::locales_utils::string_to_double_decimal_point;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::utils::CLI_INVALID_VALUES_IN_3MF;
 use libslic3r_snapmaker::front_end::load_project_archive::{
@@ -30,6 +31,21 @@ const FEATURE_FILAMENTS: [&str; 6] = [
     "outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id", "internal_solid_filament_id",
     "top_surface_filament_id", "bottom_surface_filament_id",
 ];
+
+/// Format/bbs_3mf.cpp:4669-4681: the settings of a plate no other engine's projects have. The mode of independent carriages is
+/// read under its earlier name too.
+pub fn own_plate_setting(key: &str, value: &str) -> Option<(&'static str, Box<dyn ConfigOption>)> {
+    match key {
+        // plate override of the skirt start point, ignored when it is not a valid angle
+        "skirt_start_angle" => {
+            let (angle, parsed) = string_to_double_decimal_point(value);
+            (parsed > 0 && (-180. ..=180.).contains(&angle)).then(|| ("skirt_start_angle", Box::new(ConfigOptionFloat::with_value(angle)) as Box<dyn ConfigOption>))
+        }
+        "imex_parallel_mode" | "ixex_parallel_mode" => Some(("imex_parallel_mode", Box::new(ConfigOptionString::with_value(value.to_string())))),
+        "imex_head_filament_map" => Some(("imex_head_filament_map", Box::new(ConfigOptionString::with_value(value.to_string())))),
+        _ => None,
+    }
+}
 
 /// The rest of `read_3mf_archive` (132-191) and `load_project_archive` (1109-1360) once the file is read.
 pub fn load_project_settings(load: ProjectLoad<'_>) -> Result<LoadedSettings, ProjectRefusal> {

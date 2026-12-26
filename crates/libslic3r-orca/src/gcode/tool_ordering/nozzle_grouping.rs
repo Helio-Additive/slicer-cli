@@ -36,8 +36,7 @@ pub struct Unprintables {
     pub volumes: BTreeMap<i32, BTreeSet<SharedNozzleVolumeType>>,
 }
 
-/// The volume type of a nozzle as the shared `MultiNozzleUtils` keeps it. Its enumeration is Bambu Studio's, which has
-/// no `nvtExtraHighFlow` (PrintConfig.hpp:619-631).
+/// The volume type of a nozzle (PrintConfig.hpp:618-630) as the shared `MultiNozzleUtils` keeps it.
 pub fn shared_nozzle_volume_type(volume_type: i32) -> Result<SharedNozzleVolumeType, String> {
     use SharedNozzleVolumeType as Shared;
     match volume_type {
@@ -46,7 +45,8 @@ pub fn shared_nozzle_volume_type(volume_type: i32) -> Result<SharedNozzleVolumeT
         2 => Ok(Shared::NvtHybrid),
         3 => Ok(Shared::NvtTPUHighFlow),
         5 => Ok(Shared::NvtE3DHighFlow),
-        _ => Err("OrcaSlicer's nozzles of the volume type \"Extra High Flow\" are not ported yet (MultiNozzleUtils.cpp)".to_string()),
+        6 => Ok(Shared::NvtExtraHighFlow),
+        _ => Err(format!("{volume_type} is no volume type of a nozzle")),
     }
 }
 

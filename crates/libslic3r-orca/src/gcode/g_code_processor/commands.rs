@@ -1,8 +1,7 @@
 //! The commands of the G-code (GCodeProcessor.cpp:2861-2950, 4252-4320, 6493-7305), apart from the moves and the changes of
 //! the filament.
 //!
-//! The pressure advance (`M900`, `M572`, `SET_PRESSURE_ADVANCE`) is not read: only the preview shows it. Neither is which axes
-//! have a known position (`m_axis_position_known`): only the check of the exclusion volumes, which are refused, asks.
+//! The pressure advance (`M900`, `M572`, `SET_PRESSURE_ADVANCE`) is not read: only the preview shows it.
 
 use super::filament_change::nozzle_of;
 use super::moves::G1DiscretizationOrigin;
@@ -13,7 +12,9 @@ use libslic3r::locales_utils::string_to_double_decimal_point;
 #[derive(Clone, Copy)]
 pub(super) struct KlipperGCodeState {
     origin: AxisCoords,
+    axis_origin_known: [bool; 3],
     position: AxisCoords,
+    axis_position_known: [bool; 3],
     global_positioning_type: EPositioningType,
     e_local_positioning_type: EPositioningType,
     feedrate: f32,
@@ -288,7 +289,18 @@ impl GCodeProcessor {
 
         let mut new_gline = GCodeLine::new();
         GCodeReader::new().parse_line_str(&new_line_raw, |_, gline| new_gline = gline.clone());
+        self.m_processing_homing_move = true;
         self.process_g1(&new_gline);
+        self.m_processing_homing_move = false;
+
+        // G28's physical endpoint is printer-specific even though the preview uses
+        // zero. Wait for a subsequent explicit absolute coordinate before checking
+        // a path from any homed axis.
+        let homes_all = !homed.contains(&true);
+        for axis in (X..=Z).filter(|&axis| homes_all || homed[axis]) {
+            self.m_axis_position_known[axis] = false;
+            self.m_axis_origin_known[axis] = true;
+        }
     }
 
     /// GCodeProcessor.cpp:6668-6722
@@ -298,6 +310,7 @@ impl GCodeProcessor {
 
         for (a, axis) in [Axis::X, Axis::Y, Axis::Z].into_iter().enumerate() {
             if line.has(axis) {
+                self.m_axis_origin_known[a] = self.m_axis_position_known[a];
                 self.m_origin[a] = self.m_end_position[a] - (line.value(axis) * lengths_scale_factor) as f64;
                 any_found = true;
             }
@@ -315,6 +328,7 @@ impl GCodeProcessor {
         if !any_found && !line.has_unknown_axis() {
             // The G92 may be called for axes that PrusaSlicer does not recognize, for example see GH issue #3510,
             // where G92 A0 B0 is called although the extruder axis is till E.
+            self.m_axis_origin_known = self.m_axis_position_known;
             self.m_origin = self.m_end_position;
         }
     }
@@ -342,7 +356,9 @@ impl GCodeProcessor {
         let name = klipper_param(line.raw(), "NAME").unwrap_or("default").to_string();
         let state = KlipperGCodeState {
             origin: self.m_origin,
+            axis_origin_known: self.m_axis_origin_known,
             position: self.m_end_position,
+            axis_position_known: self.m_axis_position_known,
             global_positioning_type: self.m_global_positioning_type,
             e_local_positioning_type: self.m_e_local_positioning_type,
             feedrate: self.m_feedrate,
@@ -358,6 +374,7 @@ impl GCodeProcessor {
 
         // Klipper restores the G92 offsets, so later moves use the coordinates in force at save time.
         self.m_origin[..E].copy_from_slice(&state.origin[..E]);
+        self.m_axis_origin_known = state.axis_origin_known;
 
         // MOVE=1 travels back to the saved position, at MOVE_SPEED (mm/s) or the restored speed.
         if klipper_param(line.raw(), "MOVE").unwrap_or("0") != "0" {
@@ -368,6 +385,7 @@ impl GCodeProcessor {
             let target = |a: usize| Some(state.position[a] - self.m_origin[a]);
             let axes = [target(X), target(Y), target(Z), None];
             self.process_g1_axes(axes, Some(speed as f64 / MMMIN_TO_MMSEC as f64), G1DiscretizationOrigin::G1, None);
+            self.m_axis_position_known = state.axis_position_known;
         }
 
         self.m_global_positioning_type = state.global_positioning_type;

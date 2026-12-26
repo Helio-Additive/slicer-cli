@@ -2489,7 +2489,7 @@ fn cfg_ints(config: &ToolOrderingPrintConfig, key: &str) -> Vec<i32> {
 
 /// `config.<key>.values` of a bool vector option, as the C++ `unsigned char`s.
 #[track_caller]
-fn cfg_bools(config: &ToolOrderingPrintConfig, key: &str) -> Vec<u8> {
+pub(crate) fn cfg_bools(config: &ToolOrderingPrintConfig, key: &str) -> Vec<u8> {
     use crate::config::ConfigOptionResolver;
     let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
     if let Some(o) = opt.as_any().downcast_ref::<crate::config::ConfigOptionBools>() {
@@ -2503,7 +2503,7 @@ fn cfg_bools(config: &ToolOrderingPrintConfig, key: &str) -> Vec<u8> {
 
 /// `config.<key>.values` of a string vector option.
 #[track_caller]
-fn cfg_strings(config: &ToolOrderingPrintConfig, key: &str) -> Vec<String> {
+pub(crate) fn cfg_strings(config: &ToolOrderingPrintConfig, key: &str) -> Vec<String> {
     use crate::config::ConfigOptionResolver;
     let opt = config.option(key).unwrap_or_else(|| crate::engine_options::missing_option(key));
     opt.as_any()

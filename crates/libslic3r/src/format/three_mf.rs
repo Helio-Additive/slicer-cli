@@ -27,7 +27,7 @@ use log::error;
 use crate::print_config::config_def::DynamicPrintConfig;
 /// R1045: the exporter takes the reflective config (3mf.cpp 2334, 3051-3069: `config.keys()` / `opt_serialize`).
 use crate::print_config::config_def::DynamicPrintConfig as FullDynamicPrintConfig;
-use crate::format::bbs_3mf::ConfigSubstitutionContext;
+use crate::format::bbs_3mf::{apply_precise_seam_metadata, is_precise_seam_key, ConfigSubstitutionContext, PRECISE_SEAM_TYPE_KEY};
 use crate::format::objparser;
 use crate::gcode::thumbnail_data::ThumbnailData;
 use crate::geometry::geometry::{transform3d_from_string, Transform3d, Transformation, Vec3d};
@@ -794,8 +794,8 @@ pub fn type_from_string(s: &str) -> ModelVolumeType {
         return ModelVolumeType::SupportBlocker;
     }
     // Default value if invalud type string received.
-    // 3mf.cpp:371
-    ModelVolumeType::ModelPart
+    // 3mf.cpp:371; OrcaSlicer's 3mf.cpp 406-412 for the parts that place the seam
+    ModelVolumeType::precise_seam_from_string(s).unwrap_or(ModelVolumeType::ModelPart)
 }
 
 // ---------------------------------------------------------------------------
@@ -3222,7 +3222,8 @@ impl<'a> _3MF_Importer<'a> {
         ];
 
         // 3mf.cpp:2045-2049
-        if !valid_keys.contains(&key.as_str()) {
+        let seam_key = is_precise_seam_key(&key) && (type_ == VOLUME_TYPE || key == PRECISE_SEAM_TYPE_KEY);
+        if !valid_keys.contains(&key.as_str()) && !seam_key {
             // do nothing if not valid keys
             return true;
         }
@@ -3413,6 +3414,9 @@ impl<'a> _3MF_Importer<'a> {
             let mut volume_substitutions =
                 crate::config::ConfigSubstitutionContext::new(crate::config::ForwardCompatibilitySubstitutionRule::Enable);
             for metadata in &volume_data.metadata {
+                if is_precise_seam_key(&metadata.key) {
+                    continue; // apply_precise_seam_metadata, once the final volume type is known
+                }
                 if metadata.key == NAME_KEY {
                     volume.name = metadata.value.clone();
                 } else if metadata.key == MODIFIER_KEY && metadata.value == "1" {
@@ -3439,6 +3443,9 @@ impl<'a> _3MF_Importer<'a> {
                     let _ = volume.config.set_deserialize(&metadata.key, &metadata.value, &mut volume_substitutions, false);
                 }
             }
+            let _ = apply_precise_seam_metadata(volume, volume_data.metadata.iter().map(|m| (m.key.as_str(), m.value.as_str())), |config, key, value| {
+                config.set_deserialize(key, value, &mut volume_substitutions, false)
+            });
 
             // this may happen for 3mf saved by 3rd part softwares
             // 3mf.cpp:2207-2213

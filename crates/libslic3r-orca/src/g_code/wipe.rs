@@ -45,7 +45,8 @@ impl Wipe {
     pub fn update_path<'p>(&mut self, paths: impl IntoIterator<Item = &'p ExtrusionPath>, reverse: bool) {
         self.reset_path();
         for extrusion_path in paths {
-            self.path.append(&extrusion_path.polyline);
+            // `Polyline3::to_polyline`: without arcs and heights
+            self.path.append(&Polyline::from_points(extrusion_path.polyline.points.clone()));
         }
         if reverse {
             self.path.reverse();

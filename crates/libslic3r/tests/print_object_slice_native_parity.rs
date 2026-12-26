@@ -703,7 +703,8 @@ fn run_scenario(r: &mut Run, scenario: i32) {
             let layers = new_layers(
                 &obj,
                 &libslic3r::slicing::generate_object_layers(&obj.m_slicing_params, &layer_height_profile, obj.m_config.opt_bool("precise_z_height")),
-            );
+            )
+            .unwrap();
             {
                 let mut body = String::new();
                 let link = |id: Option<usize>| id.map(|k| layers[k].id() as i64).unwrap_or(-1);
@@ -762,7 +763,7 @@ fn run_scenario(r: &mut Run, scenario: i32) {
             // slices_to_regions: the four combinations of its two flags.
             for flags in 0..4 {
                 let by_region =
-                    slices_to_regions(&mo.volumes, &shared.borrow(), &zs, by_volume.clone(), (flags & 1) != 0, OverlapCarving::Volumes { order_independent: (flags & 2) != 0 }, &no_cancel).unwrap();
+                    slices_to_regions(&mo.volumes, &shared.borrow(), &zs, by_volume.clone(), (flags & 1) != 0, OverlapCarving::Volumes { order_independent: (flags & 2) != 0 }, true, &no_cancel).unwrap();
                 r.out(format!("{t} slices_to_regions {flags} {}", by_region.len()));
                 for (k, layers) in by_region.iter().enumerate() {
                     dump_by_layer(r, &format!("{t} slices_to_regions {flags} region {k}"), layers);

@@ -112,6 +112,13 @@ pub fn make_perimeters(this: &mut Layer, object_layers: Option<&[Layer]>) -> Res
                 continue;
             }
             let config = |i: usize| this.regions()[i].region().config().engine_options.get();
+            // Per-part gradient tags a region with its owning ModelVolume; merging two
+            // differently-tagged regions would collapse volumes that need independent
+            // gradient runs. Both tags are invalid unless per-part gradient is on, so
+            // this is a no-op for every other configuration. (Layer.cpp:238-243)
+            if this.regions()[region_id].region().gradient_volume_id() != this.regions()[it].region().gradient_volume_id() {
+                continue;
+            }
             let print_config = this.regions()[region_id].print_config().engine_options.get();
             if is_perimeter_compatible(print_config, config(region_id), config(it)) {
                 clear_generated_extrusions(this, it);

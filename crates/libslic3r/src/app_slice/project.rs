@@ -224,6 +224,30 @@ fn seam_painting(object: &ModelObject, trafo: &Transform3d) -> Option<crate::pri
     Some(out)
 }
 
+/// OrcaSlicer's PrintObjectSlice.cpp 1807-1818 `PrintObject::slice_single_volume_regions()` for each part of the object that
+/// places the seam: at the existing slicing heights and in the frame the layers were sliced in, without flattening holes.
+fn seam_modifiers(
+    object: &pf::PrintObject,
+    model_object: &ModelObject,
+    layers: &[crate::layer::Layer],
+) -> Result<Vec<crate::print_object::SeamModifier>> {
+    let volumes = model_object.volumes.iter().enumerate().filter(|(_, volume)| volume.is_precise_seam());
+    volumes
+        .map(|(index, volume)| {
+            let params = crate::print_object_slice::MeshSlicingParamsEx { trafo: object.trafo_centered(), ..Default::default() };
+            let zs = crate::layer::zs_from_layers(layers);
+            let slices = crate::print_object_slice::slice_volume(volume, &zs, &params, &|| Ok(())).map_err(|e| anyhow::anyhow!("{}", e.what()))?;
+            Ok(crate::print_object::SeamModifier {
+                volume: (object.m_model_object, index),
+                object_name: model_object.name.clone(),
+                name: volume.name.clone(),
+                mode: volume.type_(),
+                slices: std::sync::Arc::new(slices),
+            })
+        })
+        .collect()
+}
+
 /// Diagnostic only (PROJECT_SETTINGS_PROBE=1): a setting of an object or a region that the typed configs have no field for.
 fn not_read(scope: &str, key: &str) {
     if crate::probe_enabled("PROJECT_SETTINGS_PROBE") {
@@ -279,6 +303,7 @@ fn slice_with_steps_of_engine(
     live.finish_model_slices()?;
     object.m_layers = std::mem::take(&mut live.layers);
     crate::print_object_slice::groupingVolumesForBrim(print, object, live.first_layer_replaced_by);
+    object.place_layers_on_belt(print);
     Ok(())
 }
 
@@ -287,6 +312,7 @@ fn slice_error(error: crate::print_object_slice::PrintObjectSliceError) -> anyho
     match error {
         PrintObjectSliceError::Canceled(_) => anyhow::Error::from(crate::Error::Cancelled),
         PrintObjectSliceError::SlicingError(message) => crate::Error::Process(ExportSlicingError { kind: ExportSlicingError::SLICING_ERROR, message }).into(),
+        PrintObjectSliceError::RuntimeError(message) => crate::Error::ProcessRuntime(crate::exception::RuntimeError::new(message)).into(),
         PrintObjectSliceError::InvalidArgument(message) => crate::Error::Process(ExportSlicingError { kind: ExportSlicingError::INVALID_ARGUMENT, message }).into(),
     }
 }
@@ -312,8 +338,13 @@ pub(super) fn sliced_objects(
             .map(|region| live_region_config(region.borrow().config(), &print.m_default_region_config, region_config))
             .collect::<Result<_>>()?;
         let config = live_object_config(object.config(), &print.m_default_object_config, object_config)?;
-        let live_regions: Vec<Arc<crate::print_region::PrintRegion>> =
-            regions.iter().enumerate().map(|(i, c)| Arc::new(crate::print::live_print_region(c.clone(), i as i32))).collect();
+        let gradient_volume_ids: Vec<_> = object.all_regions().iter().map(|region| region.borrow().gradient_volume_id()).collect();
+        let live_region = |(i, config): (usize, &PrintRegionConfig)| {
+            let mut region = crate::print::live_print_region(config.clone(), i as i32);
+            region.set_gradient_volume_id(gradient_volume_ids[i]);
+            Arc::new(region)
+        };
+        let live_regions: Vec<Arc<crate::print_region::PrintRegion>> = regions.iter().enumerate().map(live_region).collect();
         let mut sliced = PrintObject::new();
         sliced.config = config.clone();
         sliced.num_total_filaments = filaments;
@@ -356,6 +387,7 @@ pub(super) fn sliced_objects(
             .collect();
         let seam = seam_facets(model_object, &trafo_centered);
         let painting = if crate::engine::engine().seam_placer_reads_exact_paint() { seam_painting(model_object, &trafo_centered) } else { None };
+        let seam_modifiers = seam_modifiers(&object, model_object, &layers)?;
         let params = object.slicing_parameters();
         let shares_regions = k > 0
             && match (&print.m_objects[k - 1].m_shared_regions, &object.m_shared_regions) {
@@ -386,6 +418,7 @@ pub(super) fn sliced_objects(
             live.occlusion_volumes = Some((volumes.clone(), rows12(&trafo_centered)));
             live.seam_facets = seam.clone();
             live.seam_painting = painting.clone();
+            live.seam_modifiers = seam_modifiers.clone();
             live.num_total_filaments = filaments;
             live.engine_plan = sliced.engine_plan.clone();
             live.object_size = Some(object.m_size);
@@ -399,6 +432,7 @@ pub(super) fn sliced_objects(
                 object: live,
                 applied: k,
                 regions: regions.clone(),
+                gradient_volume_ids: gradient_volume_ids.clone(),
                 layers: layers.clone(),
                 shares_regions,
                 bounding_box: object.bounding_box(),

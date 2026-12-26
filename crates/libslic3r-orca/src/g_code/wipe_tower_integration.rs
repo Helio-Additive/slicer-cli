@@ -6,7 +6,7 @@
 mod append_tcr;
 
 use super::travel::check_add_eol;
-use super::{ExportResult, GCode, GCodeOutputStream, LayerToPrint};
+use super::{ExportResult, GCode, GCodeOutputStream, LayerToPrint, Thrown};
 use crate::g_code_writer::{gcode_flavor, is_approx, LiftType};
 use crate::gcode::g_code_processor::{reserved_tag, ETags};
 use crate::gcode::print_extents;
@@ -25,6 +25,7 @@ use libslic3r::extrusion_entity::ExtrusionRole;
 use libslic3r::g_code_writer::format_g;
 use libslic3r::geometry::polygon::contains_polygons;
 use libslic3r::geometry::{cross2f, get_extents_polygons, Point, Polygon, Vec2d, Vec3d};
+use libslic3r::print_base::{SlicingNotificationType, WarningLevel};
 use libslic3r::libslic3r::EPSILON;
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::libslic3r::{scale_, scaled_coord_of_float};
@@ -552,9 +553,10 @@ impl<'a> WipeTowerIntegration<'a> {
     /// GCode.cpp:1683-1998. `z` is -1 to print at the current height.
     fn append_tcr2(&self, gcodegen: &mut GCode<'_>, tcr: &ToolChangeResult, new_extruder_id: i32, z: f64) -> ExportResult<String> {
         if new_extruder_id != -1 && new_extruder_id != tcr.new_tool as i32 {
-            return Err("Error: WipeTowerIntegration::append_tcr was asked to do a toolchange it didn't expect.".to_string());
+            return Err(Thrown::invalid_argument("Error: WipeTowerIntegration::append_tcr was asked to do a toolchange it didn't expect.".to_string()));
         }
         let new_id = new_extruder_id as u32;
+        let position_before_toolchange = gcodegen.capture_toolchange_position();
 
         let mut gcode = String::new();
 
@@ -753,6 +755,7 @@ impl<'a> WipeTowerIntegration<'a> {
 
         // Let the planner know we are traveling between objects.
         gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
+        gcodegen.synchronize_toolchange_position(position_before_toolchange, &gcode);
         Ok(gcode)
     }
 
@@ -844,7 +847,7 @@ impl<'a> WipeTowerIntegration<'a> {
 
         if gcodegen.m_writer.need_toolchange(extruder_id as u32) || finish_layer {
             if self.m_tool_change_idx >= tool_changes.len() {
-                return Err(GENERATION_FAILED.to_string());
+                return Err(GENERATION_FAILED.into());
             }
 
             if !ignore_sparse {
@@ -895,14 +898,6 @@ impl<'a> GCode<'a> {
         let primed = self.with_wipe_tower(|wipe_tower, gcodegen| wipe_tower.prime(gcodegen))?;
         file.write(&primed);
 
-        let flavor = gcode_flavor(self.print.config());
-        if !matches!(flavor, GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware) {
-            // This is not Marlin, M1 command is probably not supported.
-            // FIDELITY-NOTE: the C++ warns here when the print overlaps the priming regions: "Your print is very close to
-            // the priming regions. Make sure there is no collision."
-            return Ok(());
-        }
-
         // Verify, whether the print overaps the priming extrusions.
         let print = self.print;
         let mut bbox_print = print_extents::get_print_extrusions_extents(print);
@@ -915,6 +910,18 @@ impl<'a> GCode<'a> {
         let mut bbox_prime = print_extents::get_wipe_tower_priming_extrusions_extents(print);
         bbox_prime.offset(0.5);
         let overlap = bbox_prime.overlap(&bbox_print);
+
+        if !matches!(gcode_flavor(print.config()), GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware) {
+            // This is not Marlin, M1 command is probably not supported.
+            if overlap {
+                print.export_step_add_warning(
+                    WarningLevel::Critical,
+                    "Your print is very close to the priming regions. Make sure there is no collision.".to_string(),
+                    SlicingNotificationType::SlicingDefaultNotification,
+                );
+            }
+            return Ok(());
+        }
 
         file.write(&self.retract_default());
         file.write("M300 S800 P500\n"); // Beep for 500ms, tone 800Hz.

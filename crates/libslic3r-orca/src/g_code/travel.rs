@@ -7,9 +7,11 @@ use super::{unscale_point, ETags, GCode};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::extruder::{cpp_max, cpp_min};
 use crate::g_code_writer::{gcode_flavor, GCodeFormatter, GCodeWriter, LiftType};
+use crate::gcode::g_code_processor::PositionState;
 use crate::gcode::tool_ordering::get_flush_volumes_matrix;
 use crate::imex_helpers::{imex_pem_tool_for, imex_suppresses_bare_toolchange};
 use crate::print::{scaled_epsilon, Print, PrintInstance};
+use crate::print_config::bed_exclude::point_scaled;
 use crate::print_config::enums::{GCodeFlavor, InfillPattern, RetractLiftEnforceType};
 use libslic3r::print_config::enums::PrimeVolumeMode;
 use libslic3r::clipper::libcxx_sort;
@@ -20,6 +22,7 @@ use libslic3r::config::{
 };
 use libslic3r::flow::Flow;
 use libslic3r::extrusion_entity::{is_perimeter, ExtrusionRole};
+use libslic3r::g_code_reader::GCodeReader;
 use libslic3r::g_code_writer::ostream_double;
 use libslic3r::geometry::{BoundingBox, ExPolygon, Point, Polygon, Polyline, Vec2d, Vec3d};
 use libslic3r::layer::Layer;
@@ -48,6 +51,38 @@ pub(super) fn set_flush_length_keys(config: &mut DynamicConfig, volume: f32, len
     for flush_idx in 0..G_MAX_FLUSH_COUNT {
         float(&format!("flush_length_{}", flush_idx + 1), if flush_idx < flush_count { flush_unit } else { 0.0 });
     }
+}
+
+/// GCode.cpp:158-199. Follow XY commands in a generated G-code block. This deliberately handles
+/// only standard motion/modal commands: an opaque macro that moves the head is
+/// already outside the position guarantees made by GCodeWriter.
+fn emitted_xy_after_gcode(gcode: &str, initial_xy: Vec2d) -> Option<Vec2d> {
+    let mut position = initial_xy;
+    let mut absolute = true;
+    let mut coordinate_frame_known = true;
+
+    GCodeReader::new().parse_buffer(gcode, |_, line| {
+        if line.cmd_is("G90") || line.cmd_is("G91") {
+            absolute = line.cmd_is("G90");
+        } else if ["G0", "G1", "G2", "G3"].into_iter().any(|cmd| line.cmd_is(cmd)) {
+            let moved = |from: f64, by: f32| if absolute { by as f64 } else { from + by as f64 };
+            if line.has_x() {
+                position.x = moved(position.x, line.x());
+            }
+            if line.has_y() {
+                position.y = moved(position.y, line.y());
+            }
+        } else if line.cmd_is("G92") || (line.cmd_is("G28") && (line.has_x() || line.has_y() || line.has_z())) {
+            // G92 changes the coordinate system without moving the machine, and
+            // G28 moves to a firmware-defined position. Do not invent a position
+            // if either command affects XY.
+            coordinate_frame_known = coordinate_frame_known && !line.has_x() && !line.has_y();
+        } else if line.cmd_is("G28") {
+            coordinate_frame_known = false;
+        }
+    });
+
+    coordinate_frame_known.then_some(position)
 }
 
 /// GCode.cpp:217-222. Only add a newline in case the current G-code does not end with a newline.
@@ -153,14 +188,20 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:10473-10730.
-    /// FIDELITY-NOTE: partial. The routes around the exclusion volumes of the bed (`ExclusionVolumeTravelAvoidance`,
-    /// 10475-10479, 10524-10556, 10618-10624, 10654-10656 and 10690-10709) are not ported.
     /// This method accepts &point in print coordinates. `z` is `None` for the default `DBL_MAX`.
     pub fn travel_to(&mut self, point: Point, role: ExtrusionRole, comment: &str, z: Option<f64>) -> String {
+        let start_gcode_position = self
+            .m_pending_start_gcode_position
+            .filter(|_| !self.m_exclusion_volume_travel_avoidance.is_empty() && !self.m_last_pos_defined && !self.m_writer.is_current_position_clear());
+
         // Define the travel move as a line between current position and the taget point.
         // This is expressed in print coordinates, so it will need to be translated by
         // this->origin in order to get G-code coordinates.
-        let mut travel = Polyline::from_points(vec![self.last_pos(), point]);
+        let travel_start = match start_gcode_position {
+            Some(start) => self.gcode_to_point(Vec2d::new(start.position.x, start.position.y)),
+            None => self.last_pos(),
+        };
+        let mut travel = Polyline::from_points(vec![travel_start, point]);
 
         // check whether a straight travel move would need retraction
         let mut lift_type = LiftType::SpiralLift;
@@ -227,6 +268,12 @@ impl<'a> GCode<'a> {
             needs_retraction = self.needs_retraction(&travel, role, &mut lift_type);
         }
 
+        let start_gcode_z = start_gcode_position.filter(PositionState::has_known_z).map(|start| start.position.z);
+        let mut exclusion_volume_travel_rerouted = self.route_around_exclusion_volumes(&mut travel, z, start_gcode_z, false);
+        if exclusion_volume_travel_rerouted {
+            needs_retraction = self.needs_retraction(&travel, role, &mut lift_type);
+        }
+
         // Re-allow reduce_crossing_wall for the next travel moves
         self.m_avoid_crossing_perimeters.reset_once_modifiers();
 
@@ -254,6 +301,9 @@ impl<'a> GCode<'a> {
                     }
                 }
             }
+
+            exclusion_volume_travel_rerouted = self.route_around_exclusion_volumes(&mut travel, z, None, true)
+                || (last_post_before_retract == self.last_pos() && exclusion_volume_travel_rerouted);
         } else {
             // Reset the wipe path when traveling, so one would not wipe along an old path.
             self.m_wipe.reset_path();
@@ -269,6 +319,15 @@ impl<'a> GCode<'a> {
             // A lifted nozzle keeps its height over the whole detour and descends only at the last
             // point, so it never sinks over the print.
             let stay_lifted = self.m_writer.get_zhop() > EPSILON && self.m_writer.get_position().z > target_z + EPSILON;
+            // A lift left pending by the retraction happens on the first leg, so that detour is lifted too.
+            let first2d = self.point_to_gcode(travel.points[1]);
+            let first = Vec3d::new(first2d.x, first2d.y, target_z);
+            let lift_pending = self.m_writer.planned_travel_z(first, self.m_need_change_layer_lift_z).1 > target_z + EPSILON;
+            if let Some(z) = z.filter(|_| exclusion_volume_travel_rerouted && !stay_lifted && !lift_pending) {
+                gcode += &self.travel_with_sloped_z(&travel, z, comment);
+                self.set_last_pos(travel.last_point());
+                return gcode;
+            }
             // Extra movements emitted by avoid_crossing_perimeters move to the layer height at the first point,
             // unless the nozzle stays lifted. The target Z is applied at the last point.
             let layer_z_first = travel.size() > 2 && !stay_lifted;
@@ -288,6 +347,100 @@ impl<'a> GCode<'a> {
         }
 
         gcode
+    }
+
+    /// GCode.cpp:10688-10709: the original sloped-Z move over the longer detour.
+    /// The router activates every volume touched by the complete Z
+    /// range, so this interpolation remains conservative.
+    fn travel_with_sloped_z(&mut self, travel: &Polyline, z: f64, comment: &str) -> String {
+        let mut gcode = String::new();
+        let start_z = self.m_writer.get_position().z;
+        let total_length = travel.length().max(1.0);
+        let mut traveled = 0.0;
+        for i in 1..travel.size() {
+            traveled += travel.points[i].distance(&travel.points[i - 1]);
+            let dest2d = self.point_to_gcode(travel.points[i]);
+            // one expression of the C++, fused
+            let dest_z = (z - start_z).mul_add((traveled / total_length).min(1.0), start_z);
+            let force_z = i == 1 && self.m_need_change_layer_lift_z;
+            gcode += &self.m_writer.travel_to_xyz(Vec3d::new(dest2d.x, dest2d.y, dest_z), comment, force_z);
+            if i == 1 {
+                self.m_need_change_layer_lift_z = false;
+            }
+        }
+        gcode
+    }
+
+    /// GCode.cpp:10495-10556, the functions `active_extruder_id`, `to_gcode_polyline`, `to_local_polyline` and
+    /// `route_around_exclusion_volumes` of `travel_to`: whether the path was changed to go around the volumes of the printer that
+    /// a nozzle must not enter. `z` is that of `travel_to`.
+    fn route_around_exclusion_volumes(&mut self, path: &mut Polyline, z: Option<f64>, start_z_override: Option<f64>, include_planned_lift: bool) -> bool {
+        if self.m_exclusion_volume_travel_avoidance.is_empty() || path.size() < 2 {
+            return false;
+        }
+
+        let target_z = z.unwrap_or(self.m_nominal_z);
+        // A lifted nozzle travels at its lifted height, so the route is checked from there.
+        let (mut route_start_z, mut route_end_z) = (start_z_override.unwrap_or(self.m_writer.get_position().z), target_z);
+        if include_planned_lift {
+            let destination_xy = self.point_to_gcode(path.last_point());
+            let destination = Vec3d::new(destination_xy.x, destination_xy.y, target_z);
+            (route_start_z, route_end_z) = self.m_writer.planned_travel_z(destination, self.m_need_change_layer_lift_z);
+        }
+
+        let nozzles = self.m_config.floats("nozzle_diameter").len();
+        let active_extruder_id = self.m_writer.filament().map(|filament| filament.extruder_id()).filter(|&id| id < nozzles).map_or(-1, |id| id as i32);
+        // `Polyline::append(const Point &)` leaves out a point that is the last one already
+        let through = |points: &[Point], to_point: &dyn Fn(Point) -> Point| {
+            let mut result: Vec<Point> = points.iter().map(|&point| to_point(point)).collect();
+            result.dedup();
+            Polyline::from_points(result)
+        };
+        let gcode_path = through(&path.points, &|local_point| {
+            let point = self.point_to_gcode(local_point);
+            point_scaled(point.x, point.y)
+        });
+        let result = self.m_exclusion_volume_travel_avoidance.route(&gcode_path, route_start_z, route_end_z, active_extruder_id);
+        if !result.rerouted() {
+            return false;
+        }
+
+        *path = through(&result.path.points, &|gcode_point| self.gcode_to_point(unscale_point(gcode_point)));
+        true
+    }
+
+    /// GCode.cpp:8435-8444. The position the head has in the file, before a tool change.
+    pub(super) fn capture_toolchange_position(&self) -> Option<Vec2d> {
+        if self.m_exclusion_volume_travel_avoidance.is_empty() || !self.m_last_pos_defined || self.m_writer.filament().is_none() {
+            return None;
+        }
+        let plate_offset = self.m_writer.get_xy_offset();
+        let position = self.point_to_gcode(self.m_last_pos);
+        Some(Vec2d::new(position.x - plate_offset.0 as f64, position.y - plate_offset.1 as f64))
+    }
+
+    /// GCode.cpp:8446-8468. `before` is what `capture_toolchange_position` gave.
+    pub(super) fn synchronize_toolchange_position(&mut self, before: Option<Vec2d>, emitted_gcode: &str) {
+        let Some(before) = before else { return };
+        if self.m_writer.filament().is_none() {
+            return;
+        }
+        let Some(emitted_xy) = emitted_xy_after_gcode(emitted_gcode, before) else { return };
+
+        // GCodeWriter stores coordinates before applying the per-plate output
+        // offset. Convert the parsed file coordinates back into that space, then
+        // into model space using the newly active nozzle offset.
+        let plate_offset = self.m_writer.get_xy_offset();
+        let writer_xy = Vec2d::new(emitted_xy.x + plate_offset.0 as f64, emitted_xy.y + plate_offset.1 as f64);
+        let z = self.m_writer.get_position().z;
+        self.m_writer.set_position(Vec3d::new(writer_xy.x, writer_xy.y, z));
+        // Updating the known XY origin must not cancel Orca's deliberate
+        // post-toolchange Z restore. set_last_pos() normally marks the entire
+        // position as defined, so preserve the caller's state across the XY sync.
+        let last_pos_defined = self.m_last_pos_defined;
+        let last_pos = self.gcode_to_point(writer_xy);
+        self.set_last_pos(last_pos);
+        self.m_last_pos_defined = last_pos_defined;
     }
 
     /// GCode.cpp:10733-10746
@@ -739,14 +892,13 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:11024-11519. `toolchange_temp_override` is -1 and `defer_temp_wait` false by default (GCode.hpp).
-    /// FIDELITY-NOTE: partial. The position the head has after the custom G-code is only read back
-    /// (`capture_toolchange_position`, 8435-8468) for a bed with exclusion volumes, which are not ported.
     pub fn set_extruder(&mut self, new_filament_id: u32, print_z: f64, by_object: bool, toolchange_temp_override: i32, defer_temp_wait: bool) -> String {
         let new_extruder_id = self.get_extruder_id(new_filament_id) as i32;
         if !self.m_writer.need_toolchange(new_filament_id) {
             return String::new();
         }
         let idx = new_filament_id as usize;
+        let position_before_toolchange = self.capture_toolchange_position();
 
         // if we are running a single-extruder setup, just set the extruder and return nothing
         if !self.m_writer.multiple_extruders {
@@ -789,6 +941,7 @@ impl<'a> GCode<'a> {
             }
             // In IMEX parallel modes each carriage needs an explicit tool address.
             gcode += &self.set_filament_pressure_advance(new_filament_id);
+            self.synchronize_toolchange_position(position_before_toolchange, &gcode);
             return gcode;
         }
 
@@ -1072,6 +1225,7 @@ impl<'a> GCode<'a> {
         gcode += &self.set_filament_pressure_advance(new_filament_id);
         // Orca: tool changer or IDEX's firmware may change Z position, so we set it to unknown/undefined
         self.m_last_pos_defined = false;
+        self.synchronize_toolchange_position(position_before_toolchange, &gcode);
 
         gcode
     }

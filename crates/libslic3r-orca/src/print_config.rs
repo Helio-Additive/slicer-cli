@@ -1098,6 +1098,18 @@ fn split_compress(variant: &str) -> Vec<String> {
     variants_list
 }
 
+/// PrintConfig.cpp:157-169 `ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count)`
+pub fn effective_physical_extruder_map(config: &DynamicPrintConfig, nozzle_count: i32) -> Vec<i32> {
+    // One entry per logical extruder, so a profile has authored a map only when its length
+    // matches. The single-element PrintConfig default does not, and is replaced rather than
+    // treated as a one-extruder machine.
+    let explicit_pem = config.option("physical_extruder_map").map(|_| config.ints("physical_extruder_map"));
+    match explicit_pem {
+        Some(map) if nozzle_count > 0 && map.len() == nozzle_count as usize => map.to_vec(),
+        _ => (0..nozzle_count.max(1)).collect(),
+    }
+}
+
 /// PrintConfig.cpp:10809-10830 `bool DynamicPrintConfig::support_different_extruders(int& extruder_count) const`
 pub fn support_different_extruders(this: &DynamicPrintConfig, extruder_count: &mut i32) -> bool {
     let mut variant_set = std::collections::BTreeSet::new();

@@ -11,6 +11,7 @@ serde_json = "1.0"
 libslic3r = { path = "../libslic3r" }
 libslic3r-snapmaker = { path = "../libslic3r-snapmaker" }
 libnoise-min = { path = "../libnoise-min" }
+eigen-min = { path = "../eigen-min" }
 
 [dev-dependencies]
 libslic3r-bambu = { path = "../libslic3r-bambu" }

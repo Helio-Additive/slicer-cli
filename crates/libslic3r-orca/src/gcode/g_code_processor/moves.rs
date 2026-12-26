@@ -5,6 +5,7 @@ use super::kinematics::{max_allowable_speed, State, TimeBlock, TimeMachine, PLAN
 use super::limits::{dot4, Limits};
 use super::*;
 use crate::g_code_writer::arc_discretization_steps;
+use crate::gcode::exclusion_volume_path_check::{ExclusionVolumeMotionType, MotionEnd, MotionSource};
 use libslic3r::fill::fill_rectilinear::sin_cos_f32;
 
 /// `enum class G1DiscretizationOrigin`: whether a move is a line's own or a chord of an arc.
@@ -128,8 +129,47 @@ impl GCodeProcessor {
         self.process_g1_axes(AXES.map(value), value(Axis::F), G1DiscretizationOrigin::G1, None);
     }
 
-    /// GCodeProcessor.cpp:5303-5844. The masses of the objects (`add_object_mass`) and the paths through the exclusion
-    /// volumes are left out: a print that needs them is refused.
+    /// GCodeProcessor.cpp:5258-5280 `update_position_known_from_move`: an absolute move tells where the axes are that it names.
+    fn update_position_known_from_move(&mut self, has_axis: [bool; 3]) {
+        if self.m_global_positioning_type != EPositioningType::Absolute {
+            return;
+        }
+        for axis in (X..=Z).filter(|&axis| has_axis[axis]) {
+            self.m_axis_position_known[axis] = self.m_axis_origin_known[axis];
+        }
+    }
+
+    /// GCodeProcessor.cpp:5377-5411: whether the move goes through a volume that a nozzle must not enter.
+    fn check_exclusion_volumes(&mut self, move_type: EMoveType, start_axis_known: [bool; 3]) {
+        if self.m_processing_homing_move {
+            return;
+        }
+        let motion_type = match move_type {
+            EMoveType::Travel => ExclusionVolumeMotionType::Travel,
+            EMoveType::Extrude | EMoveType::Wipe => ExclusionVolumeMotionType::Extrude,
+            EMoveType::Retract | EMoveType::Unretract => ExclusionVolumeMotionType::Other,
+            _ => return,
+        };
+        let end = |position: &AxisCoords, known: [bool; 3]| MotionEnd {
+            position: Vec3d::new(position[X], position[Y], position[Z]),
+            xy_known: known[X] && known[Y],
+            z_known: known[Z],
+        };
+        self.m_exclusion_volume_path_checker.check_motion(
+            end(&self.m_start_position, start_axis_known),
+            end(&self.m_end_position, self.m_axis_position_known),
+            MotionSource {
+                extruder_id: self.m_extruder_id.map_or(-1, i32::from),
+                motion_type,
+                move_type,
+                gcode_id: self.m_line_id,
+                move_id: self.m_result.moves.len(),
+            },
+        );
+    }
+
+    /// GCodeProcessor.cpp:5303-5844. The masses of the objects (`add_object_mass`) are left out: a print that needs them is
+    /// refused.
     pub(super) fn process_g1_axes(
         &mut self,
         axes: [Option<f64>; 4],
@@ -137,6 +177,7 @@ impl GCodeProcessor {
         origin: G1DiscretizationOrigin,
         remaining_internal_g1_lines: Option<u32>,
     ) {
+        let start_axis_known = self.m_axis_position_known;
         self.m_g1_line_id = self.m_g1_line_id.wrapping_add(1);
 
         // enable processing of lines M201/M203/M204/M205
@@ -145,6 +186,9 @@ impl GCodeProcessor {
         // updates axes positions from line
         for (a, value) in axes.into_iter().enumerate() {
             self.m_end_position[a] = self.extract_absolute_position_on_axis(a, value);
+        }
+        if origin == G1DiscretizationOrigin::G1 {
+            self.update_position_known_from_move([axes[X], axes[Y], axes[Z]].map(|value| value.is_some()));
         }
 
         // updates feedrate from line, if present
@@ -156,6 +200,7 @@ impl GCodeProcessor {
         let Some(delta_pos) = self.delta_pos() else { return };
 
         let move_type = self.move_type(&delta_pos);
+        self.check_exclusion_volumes(move_type, start_axis_known);
         self.process_volume(move_type, delta_pos[E]);
         if move_type == EMoveType::Extrude {
             let delta_xyz = squared_xyz_length(&delta_pos).sqrt() as f32;
@@ -753,6 +798,10 @@ impl GCodeProcessor {
         self.internal_only_g1_line(target, delta_z != 0.0, feedrate.filter(|_| segments == 1), extrusion, None);
 
         self.m_smooth_arc = None;
+
+        // Internal linearized arc segments inherit the arc's starting certainty.
+        // Only the original absolute command may establish a newly known endpoint.
+        self.update_position_known_from_move([Axis::X, Axis::Y, Axis::Z].map(|axis| line.has(axis)));
     }
 
     /// The function `adjust_target` of `process_G2_G3`: the target as a line of the G-code would write it.

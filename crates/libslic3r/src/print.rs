@@ -390,6 +390,8 @@ pub(crate) struct SlicedObject {
     pub applied: usize,
     /// The configs of its regions, in the order of `PrintObjectRegions::all_regions`.
     pub regions: Vec<crate::region_config::PrintRegionConfig>,
+    /// `PrintRegion::gradient_volume_id()` of each of them.
+    pub gradient_volume_ids: Vec<crate::object_id::ObjectID>,
     pub layers: Vec<crate::layer::Layer>,
     /// Whether its regions are those of the object before it: the print objects of one ModelObject share theirs.
     pub shares_regions: bool,
@@ -1241,7 +1243,7 @@ impl Print {
         self.print_regions.clear();
         self.region_filaments_resolved = true;
         self.applied_objects.clear();
-        for SlicedObject { mut object, applied, regions: configs, layers, shares_regions, bounding_box } in objects {
+        for SlicedObject { mut object, applied, regions: configs, gradient_volume_ids, layers, shares_regions, bounding_box } in objects {
             self.applied_objects.push(applied);
             object.set_canceled(self.canceled.clone());
             object.set_print_config(Arc::new(self.config.clone()));
@@ -1254,10 +1256,12 @@ impl Print {
             let base = self.print_regions.len();
             let regions: Vec<Arc<PrintRegion>> = configs
                 .into_iter()
+                .zip(gradient_volume_ids)
                 .enumerate()
-                .map(|(i, config)| {
+                .map(|(i, (config, gradient_volume_id))| {
                     let mut region = live_print_region(config, i as i32);
                     region.set_print_region_id((base + i) as i32);
+                    region.set_gradient_volume_id(gradient_volume_id);
                     Arc::new(region)
                 })
                 .collect();
@@ -13571,6 +13575,10 @@ pub mod faithful {
         pub firstLayerObjSliceByGroups: Vec<groupedVolumeSlices>,
         /// Print.hpp:685 `SlicingParameters m_slicing_params`
         pub m_slicing_params: crate::slicing::SlicingParams,
+        /// OrcaSlicer's Print.hpp:720-725, of a belt printer: how far the layers of this object are shifted in Z, for its place along
+        /// the belt, and the lowest Z of the mesh in the frame it is sliced in.
+        pub m_belt_global_z_offset: f64,
+        pub m_belt_min_z: f64,
         /// Print.hpp:694 `bool m_typed_slices = false`
         pub m_typed_slices: bool,
         /// Print.hpp:690 `std::shared_ptr<TreeSupportData> m_tree_support_preview_cache` (PrintObject.cpp:73 nullptr)
@@ -13612,6 +13620,8 @@ pub mod faithful {
                 firstLayerObjSliceByVolume: Vec::new(),
                 firstLayerObjSliceByGroups: Vec::new(),
                 m_slicing_params: crate::slicing::SlicingParams::zero_initialized(),
+                m_belt_global_z_offset: 0.0,
+                m_belt_min_z: 0.0,
                 m_typed_slices: false,
                 m_tree_support_preview_cache: None,
                 m_skirt: crate::extrusion_entity::ExtrusionEntityCollection::new(),
@@ -13696,6 +13706,15 @@ pub mod faithful {
         /// Print.hpp:409
         pub fn trafo(&self) -> &crate::geometry::geometry::Transform3d {
             &self.m_trafo
+        }
+        /// OrcaSlicer's PrintObjectSlice.cpp:1747 `Transform3d PrintObject::trafo_sliced() const`: [`Self::trafo_centered`] in the
+        /// frame the layers are sliced in, which is another one on a belt printer alone.
+        pub fn trafo_sliced(&self, print: &Print) -> crate::geometry::geometry::Transform3d {
+            let mut trafo = self.trafo_centered();
+            if let Some(belt) = crate::engine::engine().belt(print.config()) {
+                belt.apply_preslice_transforms(print.config(), &mut trafo, &self.model_object(print).volumes);
+            }
+            trafo
         }
         /// Print.hpp:420-422 `Transform3d trafo_centered() const`
         pub fn trafo_centered(&self) -> crate::geometry::geometry::Transform3d {

@@ -32,6 +32,10 @@ pub struct Polyline {
     /// fitting, so it is skipped for serde and defaults to empty.
     #[serde(skip)]
     pub fitting_result: Vec<PathFittingData>,
+    /// OrcaSlicer's `Polyline3` (Polyline.hpp:297-357), whose points have a height over the layer: the Z of every point of a
+    /// path that follows the surface of the model (`ExtrusionPath::z_contoured`). Empty for every other path, whose heights are 0.
+    #[serde(skip)]
+    pub heights: Vec<Coord>,
 }
 
 // Polyline.hpp:144 `inline bool operator==(const Polyline &lhs, const Polyline &rhs) { return lhs.points == rhs.points; }`
@@ -49,6 +53,7 @@ impl Polyline {
         Self {
             points: Vec::new(),
             fitting_result: Vec::new(),
+            heights: Vec::new(),
         }
     }
 
@@ -58,6 +63,7 @@ impl Polyline {
         Self {
             points,
             fitting_result: Vec::new(),
+            heights: Vec::new(),
         }
     }
 
@@ -94,6 +100,7 @@ impl Polyline {
         Self {
             points: Vec::with_capacity(capacity),
             fitting_result: Vec::new(),
+            heights: Vec::new(),
         }
     }
 
@@ -143,11 +150,13 @@ impl Polyline {
     #[inline]
     pub fn push(&mut self, point: Point) {
         self.points.push(point);
+        self.pad_heights();
     }
 
     /// Rust-only convenience.
     #[inline]
     pub fn pop(&mut self) -> Option<Point> {
+        self.heights.pop();
         self.points.pop()
     }
 
@@ -156,6 +165,100 @@ impl Polyline {
     pub fn clear(&mut self) {
         self.points.clear();
         self.fitting_result.clear();
+        self.heights.clear();
+    }
+
+    /// Whether the points have heights of their own: OrcaSlicer's `ExtrusionPath::z_contoured`.
+    #[inline]
+    pub fn has_heights(&self) -> bool {
+        !self.heights.is_empty()
+    }
+
+    /// The Z of a point of OrcaSlicer's `Polyline3`.
+    #[inline]
+    pub fn height(&self, idx: usize) -> Coord {
+        self.heights.get(idx).copied().unwrap_or(0)
+    }
+
+    /// OrcaSlicer's `Polyline3::to_polyline`
+    pub fn drop_heights(&mut self) {
+        self.heights.clear();
+    }
+
+    /// Points added without a height lie at the height of the layer.
+    #[inline]
+    fn pad_heights(&mut self) {
+        if !self.heights.is_empty() {
+            self.heights.resize(self.points.len(), 0);
+        }
+    }
+
+    /// The vector from one point to another, as the C++ `Vec3d` of two `Point3`.
+    fn vector3(&self, from: usize, to: usize) -> [f64; 3] {
+        [
+            (self.points[to].x - self.points[from].x) as f64,
+            (self.points[to].y - self.points[from].y) as f64,
+            (self.height(to) - self.height(from)) as f64,
+        ]
+    }
+
+    /// OrcaSlicer's `Line3::length` of the line that starts at a point.
+    pub fn segment_length3(&self, idx: usize) -> f64 {
+        let [x, y, z] = self.vector3(idx, idx + 1);
+        (x * x + y * y + z * z).sqrt()
+    }
+
+    /// OrcaSlicer's `Polyline3::append(const Point3 &)`
+    pub fn append_point3(&mut self, point: Point, height: Coord) {
+        if self.points.last() == Some(&point) && self.height(self.points.len() - 1) == height {
+            return;
+        }
+        self.heights.resize(self.points.len(), 0);
+        self.heights.push(height);
+        self.points.push(point);
+        self.append_fitting_result_after_append_points();
+    }
+
+    /// OrcaSlicer's `Polyline3::append_before(const Point3 &)`
+    pub fn append_before3(&mut self, point: Point, height: Coord) {
+        if self.points.first() == Some(&point) && self.height(0) == height {
+            return;
+        }
+        if self.points.len() == 1 {
+            self.fitting_result.clear();
+        }
+        self.reverse();
+        self.append_point3(point, height);
+        self.reverse();
+    }
+
+    /// Puts a `Point3` in the place of another.
+    pub fn set_point3(&mut self, idx: usize, (point, height): (Point, Coord)) {
+        self.points[idx] = point;
+        if self.has_heights() || height != 0 {
+            self.heights.resize(self.points.len(), 0);
+            self.heights[idx] = height;
+        }
+    }
+
+    /// Takes a point and its height out.
+    pub fn remove_point(&mut self, idx: usize) {
+        self.points.remove(idx);
+        if self.has_heights() {
+            self.heights.remove(idx);
+        }
+    }
+
+    /// Polyline.cpp:236-264, OrcaSlicer's `Polyline3::split_at`: a point put between two others takes the height of the end
+    /// it is put at.
+    fn append_split_point(&self, point: Point, p1: &mut Polyline, p2: &mut Polyline) {
+        if self.has_heights() {
+            p1.append_point3(point, p1.height(p1.points.len() - 1));
+            p2.append_before3(point, p2.height(0));
+        } else {
+            p1.append_point(point);
+            p2.append_before(point);
+        }
     }
 
     /// Rust-only convenience.
@@ -206,6 +309,9 @@ impl Polyline {
         if self.points.len() < 2 {
             return 0.0;
         }
+        if self.has_heights() {
+            return (0..self.points.len() - 1).fold(0.0, |total, i| total + self.segment_length3(i));
+        }
         let mut total = 0.0;
         for i in 0..(self.points.len() - 1) {
             total += self.points[i].distance(&self.points[i + 1]);
@@ -255,6 +361,7 @@ impl Polyline {
     pub fn reverse(&mut self) {
         // Polyline.cpp:37 BBS: reverse points -> MultiPoint::reverse()
         self.points.reverse();
+        self.heights.reverse();
         // Polyline.cpp:38-39 BBS: reverse the fitting_result
         if !self.fitting_result.is_empty() {
             let size = self.points.len();
@@ -287,6 +394,10 @@ impl Polyline {
     /// Polyline.cpp:51-92 `void Polyline::clip_end(double distance)`
     /// removes the given distance from the end of the polyline
     pub fn clip_end(&mut self, mut distance: f64) {
+        if self.has_heights() {
+            self.clip_end3(distance);
+            return;
+        }
         // Polyline.cpp:54
         let mut last_point_inserted = false;
         // Polyline.cpp:55
@@ -363,6 +474,31 @@ impl Polyline {
             // Polyline.cpp:90
             self.fitting_result.last_mut().unwrap().end_point_index = self.points.len() - 1;
         }
+    }
+
+    /// OrcaSlicer's `Polyline3::clip_end` (Polyline.cpp:692-732). A path that follows the surface has no arcs.
+    fn clip_end3(&mut self, mut distance: f64) {
+        while distance > 0.0 {
+            let last = self.points.len() - 1;
+            if last == 0 {
+                self.clear();
+                return;
+            }
+            let v = self.vector3(last, last - 1);
+            let last_point = [self.points[last].x as f64, self.points[last].y as f64, self.heights[last] as f64];
+            self.points.pop();
+            self.heights.pop();
+            let lsqr = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+            if lsqr > distance * distance {
+                let s = distance / lsqr.sqrt();
+                let at = |k: usize| (last_point[k] + v[k] * s) as Coord;
+                self.points.push(Point::new(at(0), at(1)));
+                self.heights.push(at(2));
+                break;
+            }
+            distance -= lsqr.sqrt();
+        }
+        self.fitting_result.clear();
     }
 
     /// Polyline.cpp:94-101 `void Polyline::clip_start(double distance)`
@@ -664,15 +800,13 @@ impl Polyline {
         if index != -1 {
             // Polyline.cpp:255-257
             self.split_at_index(index as usize, p1, p2);
-            p1.append_point(*point);
-            p2.append_before(*point);
+            self.append_split_point(*point, p1, p2);
         } else {
             // Polyline.cpp:259-263
             let mut temp = Polyline::new();
             self.split_at_index(line_idx, p1, &mut temp);
-            p1.append_point(*point);
             self.split_at_index(line_idx + 1, &mut temp, p2);
-            p2.append_before(*point);
+            self.append_split_point(*point, p1, p2);
         }
     }
 
@@ -687,11 +821,13 @@ impl Polyline {
         if index == 0 {
             p1.clear();
             p1.append_point(self.first_point());
+            p1.heights.extend(self.heights.first());
             *p2 = self.clone();
         // Polyline.cpp:277-280
         } else if index == self.size() - 1 {
             p2.clear();
             p2.append_point(self.last_point());
+            p2.heights.extend(self.heights.last());
             *p1 = self.clone();
         } else {
             // Polyline.cpp:282-288 BBS: spilit first part
@@ -719,6 +855,10 @@ impl Polyline {
             {
                 *p2.points.first_mut().unwrap() = new_startpoint;
             }
+            if self.has_heights() {
+                p1.heights.extend_from_slice(&self.heights[..index + 1]);
+                p2.heights.extend_from_slice(&self.heights[index..]);
+            }
         }
         // Polyline.cpp:297
         true
@@ -739,13 +879,17 @@ impl Polyline {
         if length < crate::libslic3r::scaled_epsilon() {
             p1.clear();
             p1.append_point(self.first_point());
+            p1.heights.extend(self.heights.first());
             *p2 = self.clone();
         // Polyline.cpp:309-312 — is_approx(length, this->length(), SCALED_EPSILON)
         // libslic3r.h:288 is_approx(a, b, precision) = fabs(a - b) < precision
         } else if (length - self.length()).abs() < crate::libslic3r::scaled_epsilon() {
             p2.clear();
             p2.append_point(self.last_point());
+            p2.heights.extend(self.heights.last());
             *p1 = self.clone();
+        } else if self.has_heights() {
+            self.split_at_length3(length, p1, p2);
         } else {
             // Polyline.cpp:314-315 1 find the line to split at
             let mut line_idx: usize = 0;
@@ -796,6 +940,69 @@ impl Polyline {
         true
     }
 
+    /// OrcaSlicer's `Polyline3::split_at_length` (Polyline.cpp:926-956): the lengths and the point between two others have
+    /// three dimensions.
+    fn split_at_length3(&self, length: f64, p1: &mut Polyline, p2: &mut Polyline) {
+        // 1 find the line to split at
+        let mut line_idx = 0;
+        let mut acc_length = 0.0_f64;
+        let mut p = (self.points[0], self.heights[0]);
+        for idx in 0..self.points.len() - 1 {
+            let (a, b) = (self.points[idx], self.points[idx + 1]);
+            p = (b, self.heights[idx + 1]);
+            let current_length = self.segment_length3(idx);
+            if acc_length + current_length >= length {
+                let t = (length - acc_length) / current_length;
+                let lerp = |a: Coord, b: Coord| ((1.0 - t) * a as CoordF + t * b as CoordF) as Coord;
+                p = (Point::new(lerp(a.x, b.x), lerp(a.y, b.y)), lerp(self.heights[idx], self.heights[idx + 1]));
+                break;
+            }
+            acc_length += current_length;
+            line_idx += 1;
+        }
+
+        // 2 judge whether the cloest point is one vertex of polyline.
+        //   and spilit the polyline at different index
+        let vertex = (0..self.points.len()).find(|&idx| (self.points[idx], self.heights[idx]) == p);
+        if let Some(index) = vertex {
+            self.split_at_index(index, p1, p2);
+        } else {
+            let mut temp = Polyline::new();
+            self.split_at_index(line_idx, p1, &mut temp);
+            p1.append_point3(p.0, p.1);
+            self.split_at_index(line_idx + 1, &mut temp, p2);
+            p2.append_before3(p.0, p.1);
+        }
+    }
+
+    /// OrcaSlicer's `foot_pt(const Points3 &, const Point3 &)` (Polyline.cpp:624-644) for a point at the height of the layer:
+    /// the projection is that of the plane, and the nearest is chosen by the distance in three dimensions.
+    pub fn foot_pt3(&self, pt: &Point) -> (i32, Point) {
+        let mut d2_min = f64::MAX;
+        let mut nearest = (-1, Point::new(0, 0));
+        for idx in 0..self.points.len().saturating_sub(1) {
+            let (a, b) = (self.points[idx], self.points[idx + 1]);
+            let (z_a, z_b) = (self.heights[idx], self.heights[idx + 1]);
+            let foot = pt.project_onto_segment(a, b);
+            // Point.cpp:336-354 `Point3::projection_onto(const Line3 &)`
+            let line_len = self.segment_length3(idx);
+            let z = if line_len < crate::libslic3r::EPSILON {
+                z_a
+            } else {
+                let (dx, dy) = ((foot.x - a.x) as f64, (foot.y - a.y) as f64);
+                let t = ((dx * dx + dy * dy).sqrt() / line_len).clamp(0.0, 1.0);
+                t.mul_add((z_b - z_a) as f64, z_a as f64) as Coord
+            };
+            let (dx, dy, dz) = ((foot.x - pt.x) as f64, (foot.y - pt.y) as f64, z as f64);
+            let d2 = dx * dx + dy * dy + dz * dz;
+            if d2 < d2_min {
+                d2_min = d2;
+                nearest = (idx as i32, foot);
+            }
+        }
+        nearest
+    }
+
     /// Polyline.cpp:346-356 `bool Polyline::is_straight() const`
     pub fn is_straight(&self) -> bool {
         // Check that each segment's direction is equal to the line connecting
@@ -817,6 +1024,10 @@ impl Polyline {
     pub fn append(&mut self, src: &Polyline) {
         // Polyline.cpp:360
         if !src.is_valid() {
+            return;
+        }
+        if self.has_heights() || src.has_heights() {
+            self.append3(src);
             return;
         }
 
@@ -852,6 +1063,10 @@ impl Polyline {
         if !src.is_valid() {
             return;
         }
+        if self.has_heights() || src.has_heights() {
+            self.append3(&src);
+            return;
+        }
 
         // Polyline.cpp:385-387
         if self.points.is_empty() {
@@ -879,6 +1094,21 @@ impl Polyline {
         }
     }
 
+    /// OrcaSlicer's `Polyline3::append(const Polyline3 &)` (Polyline.cpp:829-851) of paths of which one has heights.
+    fn append3(&mut self, src: &Polyline) {
+        if self.points.is_empty() {
+            *self = src.clone();
+            return;
+        }
+        self.append_point3(src.points[0], src.height(0));
+        if self.fitting_result.is_empty() && !src.fitting_result.is_empty() {
+            self.fitting_result.push(PathFittingData::new(0, self.points.len() - 1, EMovePathType::LinearMove, ArcSegment::new()));
+        }
+        self.multipoint_append_iter(&src.points[1..]);
+        self.heights.extend((1..src.points.len()).map(|idx| src.height(idx)));
+        self.append_fitting_result_after_append_polyline(src);
+    }
+
     /// Polyline.hpp:59-65 `void append(const Point &point)`
     pub fn append_point(&mut self, point: Point) {
         // Polyline.hpp:61-62 BBS: don't need to append same point
@@ -887,6 +1117,7 @@ impl Polyline {
         }
         // Polyline.hpp:63 MultiPoint::append(point)
         self.points.push(point);
+        self.pad_heights();
         // Polyline.hpp:64
         self.append_fitting_result_after_append_points();
     }
@@ -901,7 +1132,9 @@ impl Polyline {
         if self.size() == 1 {
             self.fitting_result.clear();
             self.points.push(point);
+            self.pad_heights();
             self.points.reverse();
+            self.heights.reverse();
         } else {
             // Polyline.hpp:76-78
             self.reverse();
@@ -928,6 +1161,7 @@ impl Polyline {
         } else {
             self.points.extend_from_slice(src);
         }
+        self.pad_heights();
         // Polyline.hpp:95
         self.append_fitting_result_after_append_points();
     }

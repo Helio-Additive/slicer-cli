@@ -1,6 +1,6 @@
 //! Model.cpp of OrcaSlicer at 74449c7: what differs from Bambu Studio.
 
-use crate::clipper_utils::diff;
+use crate::clipper_utils::{diff, intersection};
 use crate::material_type;
 use crate::print_config::bed_exclude::{get_bed_shape, BedExcludeRegion};
 use ::libslic3r::aabb_tree_indirect::intersect_triangle;
@@ -16,6 +16,12 @@ use ::libslic3r::tesselate::triangulate_expolygon_2d;
 use ::libslic3r::triangle_mesh::{indexed_triangle_set, its_unnormalized_normal};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use std::collections::BTreeMap;
+
+/// `row_z.dot(p.cast<double>())` in `ModelObject::update_min_max_z()` (Model.cpp:1657): x and y are one packet of Eigen's, and z is
+/// added to their sum in one fused step.
+pub fn row_dot(row_z: &[f64; 3], p: &[f64; 3]) -> f64 {
+    row_z[2].mul_add(p[2], row_z[0] * p[0] + row_z[1] * p[1])
+}
 
 /// Model.cpp 4000-4023 `ModelInstance::calc_print_volume_state`: a part whose box does not meet the bed's is outside; then
 /// the box on a rectangular bed and the mesh on any other.
@@ -313,4 +319,16 @@ pub fn intersects_bed_exclude_region(model_object: &ModelObject, instance: &Mode
         }
     }
     false
+}
+
+/// Model.cpp:3846-3876 `bool ModelInstance::intersects_bed_exclude_regions(const std::vector<BedExcludeRegion> &regions,
+/// indexed_triangle_set *intersection_mesh) const` without a mesh for the desktop's preview.
+pub fn intersects_bed_exclude_regions(model_object: &ModelObject, instance: &ModelInstance, regions: &[BedExcludeRegion]) -> bool {
+    if regions.is_empty() {
+        return false;
+    }
+    let hull = instance.convex_hull_2d(model_object);
+    regions
+        .iter()
+        .any(|region| !intersection(&region.polygon, &hull).is_empty() && intersects_bed_exclude_region(model_object, instance, region))
 }

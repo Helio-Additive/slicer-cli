@@ -25,7 +25,7 @@ fn to_points(dpts: &[Vec2d]) -> Vec<Point> {
 }
 
 /// `Point(scale_(x), scale_(y))`: the constructor from doubles, which rounds half away from zero (Point.hpp:208).
-fn point_scaled(x: f64, y: f64) -> Point {
+pub(crate) fn point_scaled(x: f64, y: f64) -> Point {
     Point::new((x / scaling_factor()).round() as Coord, (y / scaling_factor()).round() as Coord)
 }
 

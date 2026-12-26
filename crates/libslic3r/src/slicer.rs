@@ -40,6 +40,8 @@ pub struct Slicer {
     /// coordinates), as Slicing.cpp generate_object_layers lays them; None
     /// keeps the constant-height series of `compute_layer_heights`.
     object_layers: Option<Vec<f64>>,
+    /// Where over its bottom a layer after the first is cut, when not in its middle (OrcaSlicer's `compute_slice_z`).
+    slice_z_offset: Option<f64>,
 }
 
 /// Implementation of Slicer methods
@@ -59,6 +61,7 @@ impl Slicer {
             slicing_mode_normal_below_layer: 0,
             slicing_mode_below: triangle_mesh_slicer::SlicingMode::Regular,
             object_layers: None,
+            slice_z_offset: None,
         }
     }
 
@@ -67,6 +70,25 @@ impl Slicer {
     /// layer height (PrintObjectSlice.cpp:1109, new_layers 37-60).
     pub fn set_object_layers(&mut self, object_layers: Vec<f64>) {
         self.object_layers = Some(object_layers);
+    }
+
+    /// `Engine::object_slice_z_offset`
+    pub fn set_slice_z_offset(&mut self, slice_z_offset: Option<f64>) {
+        self.slice_z_offset = slice_z_offset;
+    }
+
+    /// The height a layer is cut at, over the bottom of the object: the middle of the layer, or OrcaSlicer's `compute_slice_z`
+    /// (PrintObjectSlice.cpp:56-81).
+    fn slice_z(&self, i_layer: usize, lo: f64, hi: f64) -> Result<f64> {
+        let Some(z_offset) = self.slice_z_offset.filter(|_| i_layer > 0) else {
+            return Ok(0.5 * (lo + hi));
+        };
+        let is_approx = |a: f64, b: f64| (a - b).abs() < crate::libslic3r::EPSILON;
+        let slice_z = lo + z_offset;
+        if (slice_z < lo && !is_approx(slice_z, lo)) || (slice_z > hi && !is_approx(slice_z, hi)) {
+            return Err(Error::ProcessRuntime(crate::exception::RuntimeError::new("Bad min Z value".into())));
+        }
+        Ok(slice_z)
     }
 
     /// Set the slice-contour simplification resolution (mm). See
@@ -258,15 +280,17 @@ impl Slicer {
         // height hi - lo, print_z hi + object_print_z_min (0 without a raft),
         // slice_z 0.5 * (lo + hi). The mesh frame starts at min_z.
         if let Some(object_layers) = self.object_layers.as_ref() {
-            let heights: Vec<LayerHeight> = object_layers
+            return object_layers
                 .chunks_exact(2)
-                .map(|pair| LayerHeight {
-                    bottom_z: min_z + pair[0],
-                    top_z: min_z + pair[1],
-                    slice_z: min_z + 0.5 * (pair[0] + pair[1]),
+                .enumerate()
+                .map(|(i_layer, pair)| {
+                    Ok(LayerHeight {
+                        bottom_z: min_z + pair[0],
+                        top_z: min_z + pair[1],
+                        slice_z: min_z + self.slice_z(i_layer, pair[0], pair[1])?,
+                    })
                 })
                 .collect();
-            return Ok(heights);
         }
 
         // Slicing.cpp:738
@@ -317,7 +341,7 @@ impl Slicer {
             heights.push(LayerHeight {
                 bottom_z,
                 top_z: print_z,
-                slice_z,
+                slice_z: if self.slice_z_offset.is_some() { self.slice_z(heights.len(), bottom_z, print_z)? } else { slice_z },
             });
 
             // Slicing.cpp:766

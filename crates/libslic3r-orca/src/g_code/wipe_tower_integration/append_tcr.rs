@@ -2,7 +2,7 @@
 
 use super::super::nozzle_placeholders::{hotend_id_for_gcode_placeholder, nozzle_id_for_gcode_placeholder};
 use super::super::travel::{check_add_eol, custom_gcode_changes_tool, set_flush_length_keys};
-use super::super::{ExportResult, GCode};
+use super::super::{ExportResult, GCode, Thrown};
 use super::{
     for_each_line, generate_path_to_wipe_tower, get_last_position_from_gcode, moved_line, take_position, unscale, Rotation2Df, WipeTowerIntegration,
 };
@@ -230,9 +230,10 @@ impl WipeTowerIntegration<'_> {
     /// GCode.cpp:1102-1681. `z` is -1 to print at the current height.
     pub(super) fn append_tcr(&self, gcodegen: &mut GCode<'_>, tcr: &ToolChangeResult, new_filament_id: i32, z: f64) -> ExportResult<String> {
         if new_filament_id != -1 && new_filament_id != tcr.new_tool {
-            return Err("Error: WipeTowerIntegration::append_tcr was asked to do a toolchange it didn't expect.".to_string());
+            return Err(Thrown::invalid_argument("Error: WipeTowerIntegration::append_tcr was asked to do a toolchange it didn't expect.".to_string()));
         }
         let print = gcodegen.print;
+        let position_before_toolchange = gcodegen.capture_toolchange_position();
         let new_filament = new_filament_id as u32;
         let new_extruder_id = get_extruder_index(print.config(), new_filament) as i32;
 
@@ -404,6 +405,12 @@ impl WipeTowerIntegration<'_> {
             // We have informed the m_writer about the current extruder_id, we can ignore the generated G-code.
         }
 
+        // The change G-code may move the carriage even when the incoming
+        // filament uses the same physical nozzle (the common AMS case).
+        // Synchronize before planning the tower-entry travel so exclusion
+        // avoidance starts from the emitted position, not the stale one.
+        gcodegen.synchronize_toolchange_position(position_before_toolchange, &toolchange_gcode_str);
+
         let start_wipe_pos = gcodegen.wipe_tower_point_to_object_point(tool_change_start_pos + plate_origin_2d);
         let move_to = |gcodegen: &mut GCode<'_>, point: Point| {
             let mut travel = gcodegen.travel_to(point, ExtrusionRole::Mixed, "Move to start pos", None);
@@ -520,6 +527,7 @@ impl WipeTowerIntegration<'_> {
 
         // Let the planner know we are traveling between objects.
         gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
+        gcodegen.synchronize_toolchange_position(position_before_toolchange, &gcode);
         Ok(gcode)
     }
 }

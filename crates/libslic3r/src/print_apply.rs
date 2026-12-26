@@ -552,13 +552,19 @@ pub struct PrintObjectTrafoAndInstances {
 /// print_objects_from_model_object(const ModelObject &model_object)`: a list of trafos and XY
 /// offsets for instances of a ModelObject.
 pub fn print_objects_from_model_object(model_object: &ModelObject) -> Vec<PrintObjectTrafoAndInstances> {
-    print_objects_of_matrices(model_object, |matrix| matrix)
+    print_objects_of_matrices(model_object, false, |matrix| matrix)
 }
 
 /// OrcaSlicer and Snapmaker Orca, PrintApply.cpp `print_objects_from_model_object(const ModelObject &model_object, const Vec3d
 /// &shrinkage_compensation)`: [`print_objects_from_model_object`] of instances that make up for the filaments' shrinkage.
 pub fn print_objects_from_model_object_compensated(model_object: &ModelObject, shrinkage_compensation: &Vec3d) -> Vec<PrintObjectTrafoAndInstances> {
-    print_objects_of_matrices(model_object, |matrix| matrix_with_applied_shrinkage_compensation(&matrix, shrinkage_compensation))
+    print_objects_of_matrices(model_object, false, |matrix| matrix_with_applied_shrinkage_compensation(&matrix, shrinkage_compensation))
+}
+
+/// OrcaSlicer's PrintApply.cpp `print_objects_from_model_object(.., force_separate_instances = true)` for a belt printer: each
+/// instance is a print object of its own, as its layers lie at its place along the belt.
+pub fn print_objects_of_separate_instances(model_object: &ModelObject, shrinkage_compensation: &Vec3d) -> Vec<PrintObjectTrafoAndInstances> {
+    print_objects_of_matrices(model_object, true, |matrix| matrix_with_applied_shrinkage_compensation(&matrix, shrinkage_compensation))
 }
 
 /// OrcaSlicer and Snapmaker Orca, Geometry.cpp `Transform3d Transformation::get_matrix_with_applied_shrinkage_compensation(
@@ -574,7 +580,10 @@ pub fn matrix_with_applied_shrinkage_compensation(matrix: &Transform3d, shrinkag
     trafo_after_shrinkage
 }
 
-fn print_objects_of_matrices(model_object: &ModelObject, matrix_of: impl Fn(Transform3d) -> Transform3d) -> Vec<PrintObjectTrafoAndInstances> {
+fn print_objects_of_matrices(
+    model_object: &ModelObject, force_separate_instances: bool, matrix_of: impl Fn(Transform3d) -> Transform3d,
+) -> Vec<PrintObjectTrafoAndInstances> {
+    let mut unique_counter = 0;
     // std::set<PrintObjectTrafoAndInstances> ordered by transform3d_lower(trafo)
     let mut trafos: Vec<PrintObjectTrafoAndInstances> = Vec::new();
     for (model_instance_idx, model_instance) in model_object.instances.iter().enumerate() {
@@ -589,6 +598,11 @@ fn print_objects_of_matrices(model_object: &ModelObject, matrix_of: impl Fn(Tran
             // Reset the XY axes of the transformation.
             trafo[(0, 3)] = 0.0;
             trafo[(1, 3)] = 0.0;
+            if force_separate_instances {
+                // A tiny unique perturbation of the existing Z.
+                unique_counter += 1;
+                trafo[(2, 3)] += 1e-10 * f64::from(unique_counter);
+            }
             // Search or insert a trafo.
             let pos = trafos.partition_point(|t| transform3d_lower(&t.trafo, &trafo));
             let it = if pos < trafos.len() && !transform3d_lower(&trafo, &trafos[pos].trafo) {
@@ -809,6 +823,19 @@ pub struct LayerRanges {
 }
 
 impl LayerRanges {
+    /// OrcaSlicer's PrintApply.cpp:430-464 `LayerRanges(const t_layer_config_ranges &in, double shrinkage_compensation_z)`: the
+    /// input ranges are uncompensated print heights, the intervals are scaled like the PrintObject trafo.
+    pub fn new_compensated(input: &TLayerConfigRanges, shrinkage_compensation_z: f64) -> Self {
+        let mut r = Self::new(input);
+        for range in &mut r.m_ranges {
+            range.layer_height_range.0 *= shrinkage_compensation_z;
+            if range.layer_height_range.1 != f64::MAX {
+                range.layer_height_range.1 *= shrinkage_compensation_z;
+            }
+        }
+        r
+    }
+
     /// PrintApply.cpp:360 `LayerRanges(const t_layer_config_ranges &in) { this->assign(in); }`
     pub fn new(input: &TLayerConfigRanges) -> Self {
         let mut r = LayerRanges::default();
@@ -1951,6 +1978,28 @@ pub fn painting_extruders_of_states(states: &[u8], num_extruders: usize, options
     painting_extruders.into_iter().map(|filament| filament as u8).collect()
 }
 
+/// PrintApply.cpp of Bambu Studio 2094-2119, of OrcaSlicer 2110-2130. Per-part gradient: the per-slot enable bit vector, used by
+/// `generate_print_object_regions` to decide which volumes deserve their own PrintRegion. `config` is the print's `m_config`.
+///
+/// Gate PRINT_APPLY_GRADIENT_PER_PART (`=0`: no slot, so the parts of an object share the gradient of their mixed filament).
+pub fn slots_with_per_part_gradient(config: &DynamicPrintConfig) -> Vec<bool> {
+    use crate::gcode::tool_ordering::{cfg_bools, cfg_strings};
+    if !crate::faithful_gate("PRINT_APPLY_GRADIENT_PER_PART") {
+        return Vec::new();
+    }
+    let gradient = cfg_bools(config, "filament_mixed_gradient");
+    let per_part = cfg_bools(config, "filament_mixed_gradient_per_part");
+    let components = cfg_strings(config, "filament_mixed_components");
+    let is_set = |flags: &[u8], i: usize| flags.get(i).is_some_and(|&flag| flag != 0);
+    let is_enabled = |(i, &is_mixed): (usize, &u8)| {
+        is_mixed != 0
+            && crate::filament_mixer::parse_mixed_components(components.get(i).map_or("", |components| components)).len() == 2
+            && is_set(&gradient, i)
+            && is_set(&per_part, i)
+    };
+    cfg_bools(config, "filament_is_mixed").iter().enumerate().map(is_enabled).collect()
+}
+
 /// PrintApply.cpp:973-1185 `static PrintObjectRegions* generate_print_object_regions(PrintObjectRegions
 /// *print_object_regions_old, const ModelVolumePtrs &model_volumes, const LayerRanges
 /// &model_layer_ranges, const PrintRegionConfig &default_region_config, const Transform3d &trafo,
@@ -2056,8 +2105,8 @@ pub fn generate_print_object_regions(
             }
             let range_cfg = if out.layer_ranges.is_empty() { None } else { layer_range_config(out.layer_ranges[0].config) };
             let vol_cfg = region_config_from_model_volume(default_region_config, range_cfg, mv, model_object, model, num_extruders, variant_index);
-            for s_1based in [vol_cfg.opt_int("wall_filament"), vol_cfg.opt_int("sparse_infill_filament"), vol_cfg.opt_int("solid_infill_filament")] {
-                let s = s_1based as u32;
+            for key in crate::engine::engine().painted_region_filament_keys() {
+                let s = vol_cfg.opt_int(key) as u32;
                 if s >= 1 && ((s - 1) as usize) < slot_per_part_enabled.len() && slot_per_part_enabled[(s - 1) as usize] {
                     per_part_volume_users[(s - 1) as usize] += 1;
                 }
@@ -2074,10 +2123,7 @@ pub fn generate_print_object_regions(
                 && slot_per_part_enabled[(s_1based - 1) as usize]
                 && per_part_volume_users[(s_1based - 1) as usize] >= 2
         };
-        if qualifies(cfg.opt_int("wall_filament") as u32)
-            || qualifies(cfg.opt_int("sparse_infill_filament") as u32)
-            || qualifies(cfg.opt_int("solid_infill_filament") as u32)
-        {
+        if crate::engine::engine().painted_region_filament_keys().iter().any(|key| qualifies(cfg.opt_int(key) as u32)) {
             return mv.id();
         }
         ObjectID::default_invalid()

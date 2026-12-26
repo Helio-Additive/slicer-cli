@@ -1,6 +1,7 @@
 //! Fill/Fill.cpp: which surfaces of a layer are filled with which pattern, flow and density, the fills themselves, the
 //! lines of the sparse infill the bridges are anchored on, and the ironing.
 
+use crate::adaptive_infill_field::AdaptiveInfillFields;
 use crate::clipper_utils::*;
 use crate::fill_base::{Fill, FillParams, LockRegionParam};
 use crate::infill_pattern::*;
@@ -420,9 +421,6 @@ fn group_fills(layer: &Layer, object: &FilledObject, lock_param: &mut LockRegion
             let is_sparse_infill = params.extrusion_role == ExtrusionRole::InternalInfill;
             // Orca: apply fill multiline only for sparse infill
             params.multiline = if is_sparse_infill { region_config.int("fill_multiline") } else { 1 };
-            if params.multiline > 1 && is_octree_infill_pattern(params.pattern) {
-                return Err(Error::Config("--engine orca does not yet fill with adaptive cubic or support cubic infill of several lines: set fill_multiline to 1 or choose another sparse_infill_pattern".into()));
-            }
 
             // Orca: Pass through separated_infills only where it can move the pattern.
             params.separated_infills = region_config.boolean("separated_infills")
@@ -436,11 +434,12 @@ fn group_fills(layer: &Layer, object: &FilledObject, lock_param: &mut LockRegion
                 AdaptiveInfillMode::Disabled
             };
             let adaptive_infill_mode = params.adaptive_infill_mode != AdaptiveInfillMode::Disabled;
-            if adaptive_infill_mode {
-                return Err(Error::Config("--engine orca does not yet grade the density of the sparse infill: set adaptive_infill_mode to disabled".into()));
-            }
-            params.adaptive_infill_interior_density = 0.;
-            params.adaptive_infill_gradient = AdaptiveInfillGradient::Linear;
+            params.adaptive_infill_interior_density = if adaptive_infill_mode { 1f32.max(region_config.float("adaptive_infill_interior_density") as f32) } else { 0. };
+            params.adaptive_infill_gradient = if adaptive_infill_mode {
+                AdaptiveInfillGradient::from_int(region_config.int("adaptive_infill_gradient"))
+            } else {
+                AdaptiveInfillGradient::Linear
+            };
 
             // Pass through gyroid_optimized only when the effective pattern is Gyroid,
             // so non-Gyroid fills do not differ in SurfaceFillParams by an irrelevant flag
@@ -673,7 +672,7 @@ fn infill_body(layer: &Layer, fill: &SurfaceFill, expoly: &ExPolygon) -> Option<
 
 /// The filler of a surface fill as `Layer::make_fills` (Fill.cpp:1370-1425) and
 /// `Layer::generate_sparse_infill_polylines_for_anchoring` (Fill.cpp:1599-1640) make it.
-fn new_filler<'a>(layer: &'a Layer, object: &FilledObject, surface_fill: &SurfaceFill, layer_id: usize, lightning_generator: Option<&'a Generator>) -> Fill<'a> {
+fn new_filler<'a>(layer: &'a Layer, object: &FilledObject<'a>, surface_fill: &SurfaceFill, layer_id: usize, lightning_generator: Option<&'a Generator>) -> Fill<'a> {
     let params = &surface_fill.params;
     let layerm = &layer.regions()[surface_fill.region_id];
     let region_config = layerm.region().config().engine_options.get();
@@ -685,6 +684,7 @@ fn new_filler<'a>(layer: &'a Layer, object: &FilledObject, surface_fill: &Surfac
     f.base.z = layer.print_z;
     f.base.angle = params.angle;
     f.fixed_angle = params.fixed_angle;
+    f.adaptive_infill_field = AdaptiveInfillFields::of_object(object.object, params.adaptive_infill_mode);
     f.print_config = Some(layer.object().print().config().engine_options.get());
     f.print_object_config = Some(layer.object().config().engine_options.get());
     if params.pattern == InfillPattern::Lightning {

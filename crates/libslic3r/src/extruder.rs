@@ -65,6 +65,8 @@ pub enum NozzleVolumeType {
     NvtTPUHighFlow = 3,
     NvtTPU285 = 4,
     NvtE3DHighFlow = 5,
+    /// OrcaSlicer's `nvtExtraHighFlow` (its PrintConfig.hpp:627), which `from_i32` never gives.
+    NvtExtraHighFlow = 6,
 }
 
 pub const NVT_MAX_NOZZLE_VOLUME_TYPE: i32 = NozzleVolumeType::NvtE3DHighFlow as i32;

@@ -1,7 +1,7 @@
 //! OrcaSlicer's `ExtrusionEntity.cpp`: the scarf joint of a loop, where it differs from Snapmaker Orca's.
 
 use libslic3r::extrusion_entity::{ExtrusionLoop, ExtrusionLoopRole, ExtrusionLoopSloped, ExtrusionPath};
-use libslic3r::geometry::{Line, Point, Polyline};
+use libslic3r::geometry::Polyline;
 use libslic3r::libslic3r::{lerp, scaled_epsilon, scaling_factor};
 use libslic3r_snapmaker::extrusion_entity::add_slope;
 
@@ -15,20 +15,20 @@ fn seam_path_tolerance() -> f64 {
 /// ends, and the planner nearly halts on a block that short. Drop the vertex next to the seam point instead, so the loop still
 /// starts and ends at the seam. A trimmed path loses its arc fitting; its geometry is unchanged, it just prints as line segments.
 fn trim_seam_ends(paths: &mut Vec<ExtrusionPath>, tolerance: f64) {
-    let shorter = |a: Point, b: Point| Line { a, b }.length() < tolerance;
+    let shorter = |polyline: &Polyline, idx: usize| polyline.segment_length3(idx) < tolerance;
 
     while !paths.is_empty() {
         let count = paths.len();
-        let points = &mut paths[0].polyline.points;
-        if points.len() < 2 || !shorter(points[0], points[1]) {
+        let polyline = &mut paths[0].polyline;
+        if polyline.len() < 2 || !shorter(polyline, 0) {
             break;
         }
-        if points.len() > 2 {
-            points.remove(1);
+        if polyline.len() > 2 {
+            polyline.remove_point(1);
         } else if count > 1 {
-            let seam = points[0];
+            let seam = (polyline.points[0], polyline.height(0));
             paths.remove(0);
-            paths[0].polyline.points[0] = seam;
+            paths[0].polyline.set_point3(0, seam);
         } else {
             break;
         }
@@ -37,17 +37,18 @@ fn trim_seam_ends(paths: &mut Vec<ExtrusionPath>, tolerance: f64) {
 
     while !paths.is_empty() {
         let last = paths.len() - 1;
-        let points = &mut paths[last].polyline.points;
-        let size = points.len();
-        if size < 2 || !shorter(points[size - 2], points[size - 1]) {
+        let polyline = &mut paths[last].polyline;
+        let size = polyline.len();
+        if size < 2 || !shorter(polyline, size - 2) {
             break;
         }
         if size > 2 {
-            points.remove(size - 2);
+            polyline.remove_point(size - 2);
         } else if last > 0 {
-            let seam = points[size - 1];
+            let seam = (polyline.points[size - 1], polyline.height(size - 1));
             paths.pop();
-            *paths[last - 1].polyline.points.last_mut().expect("a path has points") = seam;
+            let previous = &mut paths[last - 1].polyline;
+            previous.set_point3(previous.len() - 1, seam);
         } else {
             break;
         }
@@ -64,25 +65,32 @@ fn split_at_slope_end(polyline: &Polyline, length: f64, slope_max_segment_length
     let snap_distance = (0.5 * slope_max_segment_length).min(1.0 / scaling_factor());
     let mut acc_length = 0.0;
     for (line_idx, line) in polyline.lines().into_iter().enumerate() {
-        let end_length = acc_length + line.length();
+        let line_length = polyline.segment_length3(line_idx);
+        let end_length = acc_length + line_length;
         if end_length >= length {
             if end_length - length < snap_distance {
                 let after = line_idx + 2;
                 if length >= scaled_epsilon() && after < polyline.size() {
-                    // Distance of the skipped vertex from the chord
-                    let ratio = (length - acc_length) / line.length();
-                    let a = (lerp_coord(line.a.x, line.b.x, ratio), lerp_coord(line.a.y, line.b.y, ratio));
-                    let b = (polyline.points[after].x as f64, polyline.points[after].y as f64);
-                    let p = (line.b.x as f64, line.b.y as f64);
-                    let ab = (b.0 - a.0, b.1 - a.1);
-                    let squared = ab.0 * ab.0 + ab.1 * ab.1;
-                    let t = if squared > 0.0 { (((p.0 - a.0) * ab.0 + (p.1 - a.1) * ab.1) / squared).clamp(0.0, 1.0) } else { 0.0 };
-                    let off = (p.0 - a.0 - t * ab.0, p.1 - a.1 - t * ab.1);
-                    if (off.0 * off.0 + off.1 * off.1).sqrt() <= seam_path_tolerance() {
+                    // Distance of the skipped vertex from the chord, in 3D so that a Z contour is kept too.
+                    let ratio = (length - acc_length) / line_length;
+                    let (z_a, z_b) = (polyline.height(line_idx), polyline.height(line_idx + 1));
+                    let a = [lerp_coord(line.a.x, line.b.x, ratio), lerp_coord(line.a.y, line.b.y, ratio), lerp_coord(z_a, z_b, ratio)];
+                    let b = [polyline.points[after].x as f64, polyline.points[after].y as f64, polyline.height(after) as f64];
+                    let p = [line.b.x as f64, line.b.y as f64, z_b as f64];
+                    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                    let ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+                    let dot = |v: [f64; 3], w: [f64; 3]| v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
+                    let t = if dot(ab, ab) > 0.0 { (dot(ap, ab) / dot(ab, ab)).clamp(0.0, 1.0) } else { 0.0 };
+                    let off = [ap[0] - t * ab[0], ap[1] - t * ab[1], ap[2] - t * ab[2]];
+                    if dot(off, off).sqrt() <= seam_path_tolerance() {
                         let mut rest = Polyline::new();
                         polyline.split_at_length(length, slope, &mut rest);
                         polyline.split_at_index(after, &mut rest, flat);
-                        flat.append_before(slope.last_point());
+                        if slope.has_heights() {
+                            flat.append_before3(slope.last_point(), slope.height(slope.len() - 1));
+                        } else {
+                            flat.append_before(slope.last_point());
+                        }
                         return;
                     }
                 }

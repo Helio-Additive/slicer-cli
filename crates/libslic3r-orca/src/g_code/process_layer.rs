@@ -1,20 +1,23 @@
 //! GCode.cpp:5650-6050 and 6140-8266: one layer of the print, its extrusions grouped by extruder, object and island.
 //!
 //! FIDELITY-NOTE: partial. Left out of `process_layer` are the apron of a belt printer (6655-6660, 7489-7497, 7660-7668,
-//! 8120-8147), the calibration prints (6796-6935) and the sublayers of mixed filaments (7319-7322, 7535-7544, 7866-8117). The
-//! export refuses a print that uses them (do_export.rs).
+//! 8120-8147) and the calibration prints (6796-6935). The export refuses a print that uses them (do_export.rs).
 
+mod mixed_sub_layers;
+
+use mixed_sub_layers::MixedSlotToPrint;
 use super::extrude::{entity_role, Region};
 use super::nozzle_placeholders::nozzle_id_for_gcode_placeholder;
 use super::timelapse::SupportFilaments;
 use super::travel::get_instance_name;
-use super::{ETags, ExportResult, GCode, LayerResult, LayerToPrint};
+use super::{ETags, ExportResult, GCode, LayerResult, LayerToPrint, Thrown};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::extruder::cpp_max;
-use crate::g_code_writer::gcode_flavor;
+use crate::g_code_writer::{gcode_flavor, GCodeWriter};
 use crate::gcode::tool_ordering::{is_inner_wall, LayerTools};
 use crate::gcode::ordering_strategies::order_points_with_strategy;
-use crate::imex_helpers::IMEX_PRIMARY_MODE;
+use super::do_export::get_imex_active_tools;
+use crate::imex_helpers::{is_parallel_mode, physical_head_of, resolve_filament_for_head};
 use crate::print::{layer_object_config, object_config, region_config, PrintInstance};
 use crate::print_config::enums::{BedExcludeVolumeMode, GCodeFlavor, PowerLossRecoveryMode, PrintOrder, SkirtType};
 use crate::g_code_writer::LiftType;
@@ -135,6 +138,27 @@ struct InstanceToPrint<'a> {
 struct FilamentPlan<'a> {
     instances: Vec<InstanceToPrint<'a>>,
     visits: Vec<InstanceVisit>,
+}
+
+/// The name, id and copy of an instance in the comments around its extrusions
+fn object_label(inst: &PrintInstance<'_>) -> String {
+    format!("object {} id:{} copy {}\n", inst.model_object.name, inst.object_idx, inst.id)
+}
+
+/// The flavors that tell the objects apart with M486
+fn labels_objects_like_marlin(flavor: GCodeFlavor) -> bool {
+    matches!(flavor, GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware | GCodeFlavor::GcfRepRapFirmware)
+}
+
+/// What the islands of a layer have in common.
+struct IslandContext<'c> {
+    first_layer: bool,
+    print_z: f64,
+    most_used_extruder: usize,
+    layer_object_label_ids: &'c BTreeSet<usize>,
+    auto_lift_type: LiftType,
+    /// Whether the timelapse picture of the layer is taken before its first infill.
+    timelapse_before_infill: bool,
 }
 
 impl InstanceToPrint<'_> {
@@ -307,11 +331,11 @@ impl<'a> GCode<'a> {
         for id in ids {
             match self.m_label_objects_ids.binary_search(id) {
                 Ok(index) => bitset |= 1 << index,
-                Err(_) => return Err("Unknown label object id!".to_string()),
+                Err(_) => return Err(Thrown::logic_error("Unknown label object id!")),
             }
         }
         if bitset == 0 {
-            return Err("Label object id error!".to_string());
+            return Err(Thrown::logic_error("Label object id error!"));
         }
         Ok(encode_base64(bitset))
     }
@@ -438,7 +462,7 @@ impl<'a> GCode<'a> {
             // set skirt start point location
             let start_point = (first_layer && i == 0).then(|| find_start_point(&skirt_loop, skirt_start_angle));
             let speed = self.nozzle_float("support_speed");
-            gcode += &self.extrude_loop(skirt_loop, "skirt", speed, &[], start_point)?;
+            gcode += &self.extrude_loop(skirt_loop, "skirt", speed, &[], start_point, None)?;
 
             // If we only want a single wall on non-first layers, break now
             if single_loop {
@@ -503,7 +527,7 @@ impl<'a> GCode<'a> {
             self.m_avoid_crossing_perimeters.use_external_mp(true);
             for ee in &brim.brim.entities {
                 let speed = self.nozzle_float("support_speed");
-                gcode += &self.extrude_entity(ee, "brim", speed, &[])?;
+                gcode += &self.extrude_entity(ee, "brim", speed, &[], None)?;
             }
             self.m_avoid_crossing_perimeters.use_external_mp(false);
             self.m_avoid_crossing_perimeters.disable_once();
@@ -649,6 +673,94 @@ impl<'a> GCode<'a> {
         self.set_origin_to(instance.shift);
     }
 
+    /// GCode.cpp:7664-7722: the settings, the labels and the origin of the instance that is printed next. Gives whether its layer
+    /// lies over the raft.
+    fn start_instance(&mut self, gcode: &mut String, instance_to_print: &InstanceToPrint<'a>, layer_to_print: &LayerToPrint<'a>) -> ExportResult<bool> {
+        let print = self.print;
+        let inst = &instance_to_print.instance;
+        // To control print speed of the 1st object layer printed over raft interface.
+        let object_layer_over_raft = layer_to_print.object_layer.is_some_and(|layer| layer.id() > 0 && crate::print::raft_layers(inst.print_object) == layer.id());
+        self.m_config.apply(print.default_region_config(), true).map_err(|e| e.to_string())?;
+        self.m_config.apply(object_config(inst.print_object), true).map_err(|e| e.to_string())?;
+        self.m_layer = layer_to_print.layer();
+        self.m_layer_object_idx = inst.object_idx;
+        self.m_object_layer_over_raft = object_layer_over_raft;
+        if self.m_config.boolean("reduce_crossing_wall") {
+            if let Some(layer) = self.m_layer {
+                self.m_avoid_crossing_perimeters.init_layer(print, layer, inst.object_idx);
+            }
+        }
+
+        if self.m_config.boolean("gcode_label_objects") {
+            *gcode += "; printing ";
+            *gcode += &object_label(inst);
+        }
+        // exclude objects
+        if self.m_enable_exclude_object {
+            let gflavor = gcode_flavor(print.config());
+            if self.is_bbl_printer() {
+                let id = instance_to_print.label_object_id();
+                let encoded = self._encode_label_ids_to_base64(&[id])?;
+                self.m_writer.set_object_start_str(format!("; start printing object, unique label id: {id}\nM624 {encoded}\n"));
+            } else if gflavor == GCodeFlavor::GcfKlipper {
+                self.m_writer.set_object_start_str(format!("EXCLUDE_OBJECT_START NAME={}\n", get_instance_name(inst)));
+            } else if labels_objects_like_marlin(gflavor) {
+                self.m_writer.set_object_start_str(format!("M486 S{}\n", inst.unique_id));
+            }
+        }
+
+        // Orca(#7946): set current obj regardless of the `enable_overhang_speed` value, because
+        // `enable_overhang_speed` is a PrintRegionConfig and here we don't have a region yet.
+        // And no side effect doing this even if `enable_overhang_speed` is off, so don't bother
+        // checking anything here.
+        self.m_extrusion_quality_estimator.set_current_object(inst.object_idx);
+
+        self.start_object_copy(inst);
+        Ok(object_layer_over_raft)
+    }
+
+    /// GCode.cpp:7823-7843: the end label of an instance.
+    fn end_instance(&mut self, instance_to_print: &InstanceToPrint<'a>) {
+        let gflavor = gcode_flavor(self.print.config());
+        // exclude objects
+        // Don't set m_gcode_label_objects_end if you don't had to write the m_gcode_label_objects_start.
+        if !self.m_writer.is_object_start_str_empty() {
+            self.m_writer.set_object_start_str(String::new());
+        } else if self.m_enable_exclude_object {
+            if self.is_bbl_printer() {
+                let id = instance_to_print.label_object_id();
+                self.m_writer.set_object_end_str(format!("; stop printing object, unique label id: {id}\nM625\n"));
+            } else if gflavor == GCodeFlavor::GcfKlipper {
+                self.m_writer.set_object_end_str(format!("EXCLUDE_OBJECT_END NAME={}\n", get_instance_name(&instance_to_print.instance)));
+            } else if labels_objects_like_marlin(gflavor) {
+                self.m_writer.set_object_end_str("M486 S-1\n".to_string());
+            }
+        }
+    }
+
+    /// GCode.cpp:7788-7815: the extrusions of an island.
+    fn extrude_island(&mut self, gcode: &mut String, by_region: &[Region<'a>], context: &IslandContext<'_>, has_insert_timelapse_gcode: &mut bool) -> ExportResult<()> {
+        // FIXME the following code prints regions in the order they are defined, the path is not optimized in any way.
+
+        // Print perimeters of regions that has is_infill_first == false
+        *gcode += &self.extrude_perimeters(by_region, context.first_layer, false, false)?;
+        if context.timelapse_before_infill && !*has_insert_timelapse_gcode && by_region.iter().any(|region| !region.infills.is_empty()) {
+            *gcode += &self.retract(false, false, context.auto_lift_type, true, ExtrusionRole::None);
+
+            *gcode += &self.generate_timelapse_gcode(context.print_z, context.most_used_extruder, context.layer_object_label_ids, false)?;
+            *has_insert_timelapse_gcode = true;
+        }
+        // Then print infill
+        *gcode += &self.extrude_infill(by_region, false)?;
+        // Then the walls left hanging in mid air, now that the infill can anchor them
+        *gcode += &self.extrude_perimeters(by_region, context.first_layer, false, true)?;
+        // Then print perimeters of regions that has is_infill_first == true
+        *gcode += &self.extrude_perimeters(by_region, context.first_layer, true, false)?;
+        // ironing
+        *gcode += &self.extrude_infill(by_region, true)?;
+        Ok(())
+    }
+
     /// GCode.cpp:6937-7001: the settings that change with the first and the second layer.
     fn first_and_second_layer_settings(&mut self, gcode: &mut String, first_layer: bool, first_extruder_id: u32) {
         let print = self.print;
@@ -699,12 +811,33 @@ impl<'a> GCode<'a> {
         }
 
         // Transition from 1st to 2nd layer: set non-initial-layer nozzle temperatures.
-        // FIDELITY-NOTE: partial. The parallel modes of independent carriages (6968-7000) are refused by the export.
-        debug_assert!(self.m_imex_parallel_mode.is_empty() || self.m_imex_parallel_mode == IMEX_PRIMARY_MODE);
+        // IMEX parallel modes: secondary carriages never receive tool-change commands, so all active tools need explicit temps.
+        let parallel = is_parallel_mode(&self.m_imex_parallel_mode);
+        if parallel {
+            let num_filament_slots = print.config().floats("filament_diameter").len() as i32;
+            let pem = self.m_config.ints("physical_extruder_map");
+            let initial_physical = physical_head_of(pem, first_extruder_id);
+            for tool_idx in get_imex_active_tools(print) {
+                let logical = if tool_idx == initial_physical {
+                    first_extruder_id as i32
+                } else {
+                    resolve_filament_for_head(&self.m_imex_head_filament_map, pem, tool_idx)
+                };
+                if logical < 0 || logical >= num_filament_slots {
+                    continue;
+                }
+                // Variant-expanded printers column each filament; index as the standard path does.
+                let temperature = print.config().int_at("nozzle_temperature", self.get_filament_config_index(logical));
+                if temperature > 0 {
+                    let flavor = gcode_flavor(print.config());
+                    *gcode += &GCodeWriter::set_temperature_flavor(temperature as u32, flavor, false, tool_idx, "set IMEX tool temperature");
+                }
+            }
+        }
         // Adjust nozzle temperatures as prescribed by the nozzle dependent
         // nozzle_temperature_initial_layer vs. temperature settings.
         let current_only = print.config().boolean("single_extruder_multi_material") || self.m_ooze_prevention.enable;
-        for extruder_id in self.m_writer.extruder_ids() {
+        for extruder_id in self.m_writer.extruder_ids().into_iter().filter(|_| !parallel) {
             if current_only && extruder_id != self.filament_id() {
                 // In single extruder multi material mode, set the temperature for the current extruder only.
                 continue;
@@ -875,7 +1008,12 @@ impl<'a> GCode<'a> {
                     let mut process_extrusions = |current_extrusions: &ExtrusionEntityCollection, added: &[&'a ExtrusionEntityType], use_overrides: bool| {
                         // This extrusion is part of certain Region, which tells us which extruder should be used for it.
                         let mut correct_extruder_id = layer_tools.extruder(current_extrusions, region);
-                        if !layer_tools.has_extruder(correct_extruder_id) {
+                        // A mixed-color slot is absent from layer_tools.extruders by design:
+                        // resolve_mixed_filaments() replaced it with its physical components,
+                        // and the sublayer block emits its geometry separately. Reassigning it
+                        // to the last extruder here would print it in the wrong colour, so only
+                        // fall back for genuinely stale (dontcare) extruders.
+                        if !layer_tools.has_extruder(correct_extruder_id) && !layer_tools.is_mixed_slot(correct_extruder_id) {
                             // this entity is not overridden, but its extruder is not in layer_tools - we'll print it
                             // by last extruder on this layer (could happen e.g. when a wiping object is taller than others - dontcare
                             // extruders are eradicated from layer_tools)
@@ -1110,7 +1248,7 @@ impl<'a> GCode<'a> {
             .find_map(|l| l.object_layer.map(|layer| (layer, l.object_idx)))
             .or_else(|| layers.iter().find_map(|l| l.support_layer.map(|layer| (layer, l.object_idx))))
         else {
-            return Err("a layer of the print has neither an object nor a support layer".to_string());
+            return Err("a layer of the print has neither an object nor a support layer".into());
         };
         self.m_cur_layer_idx = layer.id();
         // A per-layer nozzle grouping can move the active filament to another variant column on a
@@ -1260,7 +1398,17 @@ impl<'a> GCode<'a> {
         }
 
         let mut filament_to_print_instances: BTreeMap<u32, FilamentPlan<'a>> = BTreeMap::new();
-        for &filament_id in &layer_tools.extruders {
+        // A mixed-color slot is absent from layer_tools.extruders by design: resolve_mixed_filaments()
+        // replaced it with its physical components. Its geometry is still keyed under the slot in
+        // by_extruder though, and the sublayer emitter looks the plan up by slot id, so append the
+        // slots here. Appending rather than merging leaves the flush-optimized order untouched.
+        let mut plan_filaments = layer_tools.extruders.clone();
+        for grp in &layer_tools.mixed_sub_layer_groups {
+            if !plan_filaments.contains(&grp.mixed_slot_0based) {
+                plan_filaments.push(grp.mixed_slot_0based);
+            }
+        }
+        for filament_id in plan_filaments {
             if let Some(objects_by_extruder) = by_extruder.get(&filament_id) {
                 let plan = self.plan_filament(filament_id, objects_by_extruder, layers, ordering, single_object_instance_idx);
                 filament_to_print_instances.insert(filament_id, plan);
@@ -1299,6 +1447,15 @@ impl<'a> GCode<'a> {
         // Extrude the skirt, brim, support, perimeters, infill ordered by the extruders.
         self.m_skirt_group_done.resize(print.skirt_brim_groups().len(), Vec::new());
 
+        let island_context = IslandContext {
+            first_layer,
+            print_z,
+            most_used_extruder,
+            layer_object_label_ids: &layer_object_label_ids,
+            auto_lift_type,
+            timelapse_before_infill: !has_wipe_tower && need_insert_timelapse_gcode_for_traditional && printer_structure_i3,
+        };
+
         for &extruder_id in &layer_tools.extruders {
             if print_config.int("skirt_type") == SkirtType::StCombined.to_int() {
                 for (group_idx, group) in print.skirt_brim_groups().iter().enumerate() {
@@ -1324,8 +1481,16 @@ impl<'a> GCode<'a> {
             }
 
             if print_config.int("print_sequence") == BY_LAYER && self.m_enable_exclude_object && print_config.boolean("support_object_skip_flush") {
-                let all_label_ids: BTreeSet<usize> =
-                    filament_to_print_instances.get(&extruder_id).map(|plan| plan.instances.iter().map(InstanceToPrint::label_object_id).collect()).unwrap_or_default();
+                // This extruder may also be printing sub-layers on behalf of a mixed slot, whose
+                // instances live under the slot id. Their labels belong in the same skip set, or
+                // exclude-object would not skip that geometry.
+                let mixed_slots = layer_tools.mixed_sub_layer_groups.iter().filter(|grp| grp.components_0based.contains(&extruder_id));
+                let all_label_ids: BTreeSet<usize> = std::iter::once(extruder_id)
+                    .chain(mixed_slots.map(|grp| grp.mixed_slot_0based))
+                    .filter_map(|filament| filament_to_print_instances.get(&filament))
+                    .flat_map(|plan| &plan.instances)
+                    .map(InstanceToPrint::label_object_id)
+                    .collect();
                 // Orca: A scheduled extruder may have no object instances on this layer.
                 // Clear any pending mask so it cannot be emitted for the wrong toolchange.
                 self.m_filament_instances_code.clear();
@@ -1420,47 +1585,7 @@ impl<'a> GCode<'a> {
                     }
 
                     let layer_to_print = &layers[instance_to_print.layer_id];
-                    // To control print speed of the 1st object layer printed over raft interface.
-                    let object_layer_over_raft =
-                        layer_to_print.object_layer.is_some_and(|layer| layer.id() > 0 && crate::print::raft_layers(inst.print_object) == layer.id());
-                    self.m_config.apply(print.default_region_config(), true).map_err(|e| e.to_string())?;
-                    self.m_config.apply(object_config(inst.print_object), true).map_err(|e| e.to_string())?;
-                    self.m_layer = layer_to_print.layer();
-                    self.m_layer_object_idx = inst.object_idx;
-                    self.m_object_layer_over_raft = object_layer_over_raft;
-                    if self.m_config.boolean("reduce_crossing_wall") {
-                        if let Some(layer) = self.m_layer {
-                            self.m_avoid_crossing_perimeters.init_layer(print, layer, inst.object_idx);
-                        }
-                    }
-
-                    let object_label = format!("object {} id:{} copy {}\n", inst.model_object.name, inst.object_idx, inst.id);
-                    if self.m_config.boolean("gcode_label_objects") {
-                        gcode += "; printing ";
-                        gcode += &object_label;
-                    }
-                    // exclude objects
-                    let gflavor = gcode_flavor(print_config);
-                    let marlin = matches!(gflavor, GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware | GCodeFlavor::GcfRepRapFirmware);
-                    if self.m_enable_exclude_object {
-                        if self.is_bbl_printer() {
-                            let id = instance_to_print.label_object_id();
-                            let encoded = self._encode_label_ids_to_base64(&[id])?;
-                            self.m_writer.set_object_start_str(format!("; start printing object, unique label id: {id}\nM624 {encoded}\n"));
-                        } else if gflavor == GCodeFlavor::GcfKlipper {
-                            self.m_writer.set_object_start_str(format!("EXCLUDE_OBJECT_START NAME={}\n", get_instance_name(inst)));
-                        } else if marlin {
-                            self.m_writer.set_object_start_str(format!("M486 S{}\n", inst.unique_id));
-                        }
-                    }
-
-                    // Orca(#7946): set current obj regardless of the `enable_overhang_speed` value, because
-                    // `enable_overhang_speed` is a PrintRegionConfig and here we don't have a region yet.
-                    // And no side effect doing this even if `enable_overhang_speed` is off, so don't bother
-                    // checking anything here.
-                    self.m_extrusion_quality_estimator.set_current_object(inst.object_idx);
-
-                    self.start_object_copy(inst);
+                    let object_layer_over_raft = self.start_instance(&mut gcode, instance_to_print, layer_to_print)?;
                     if let Some(support) = object_by_extruder.support.filter(|_| visit.first_visit) {
                         self.m_layer = layer_to_print.support_layer;
                         self.m_object_layer_over_raft = false;
@@ -1498,50 +1623,32 @@ impl<'a> GCode<'a> {
                             std::borrow::Cow::Borrowed(&island.by_region[..])
                         };
                         self.start_object_copy(inst);
-                        // FIXME the following code prints regions in the order they are defined, the path is not optimized in any way.
-
-                        // Print perimeters of regions that has is_infill_first == false
-                        gcode += &self.extrude_perimeters(&by_region_specific, first_layer, false, false)?;
-                        if !has_wipe_tower
-                            && need_insert_timelapse_gcode_for_traditional
-                            && printer_structure_i3
-                            && !has_insert_timelapse_gcode
-                            && by_region_specific.iter().any(|region| !region.infills.is_empty())
-                        {
-                            gcode += &self.retract(false, false, auto_lift_type, true, ExtrusionRole::None);
-
-                            gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids, false)?;
-                            has_insert_timelapse_gcode = true;
-                        }
-                        // Then print infill
-                        gcode += &self.extrude_infill(&by_region_specific, false)?;
-                        // Then the walls left hanging in mid air, now that the infill can anchor them
-                        gcode += &self.extrude_perimeters(&by_region_specific, first_layer, false, true)?;
-                        // Then print perimeters of regions that has is_infill_first == true
-                        gcode += &self.extrude_perimeters(&by_region_specific, first_layer, true, false)?;
-                        // ironing
-                        gcode += &self.extrude_infill(&by_region_specific, true)?;
+                        self.extrude_island(&mut gcode, &by_region_specific, &island_context, &mut has_insert_timelapse_gcode)?;
                     }
 
                     if self.m_config.boolean("gcode_label_objects") {
                         gcode += "; stop printing ";
-                        gcode += &object_label;
+                        gcode += &object_label(inst);
                     }
-                    // exclude objects
-                    // Don't set m_gcode_label_objects_end if you don't had to write the m_gcode_label_objects_start.
-                    if !self.m_writer.is_object_start_str_empty() {
-                        self.m_writer.set_object_start_str(String::new());
-                    } else if self.m_enable_exclude_object {
-                        if self.is_bbl_printer() {
-                            let id = instance_to_print.label_object_id();
-                            self.m_writer.set_object_end_str(format!("; stop printing object, unique label id: {id}\nM625\n"));
-                        } else if gflavor == GCodeFlavor::GcfKlipper {
-                            self.m_writer.set_object_end_str(format!("EXCLUDE_OBJECT_END NAME={}\n", get_instance_name(inst)));
-                        } else if marlin {
-                            self.m_writer.set_object_end_str("M486 S-1\n".to_string());
-                        }
-                    }
+                    self.end_instance(instance_to_print);
                 }
+            }
+
+            // Mixed-color sublayer extrusion: if this extruder is a component of a mixed sublayer
+            // group, extrude the mixed slot's geometry at the appropriate sub-Z with scaled flow.
+            for grp in &layer_tools.mixed_sub_layer_groups {
+                let Some(sub_idx) = grp.components_0based.iter().position(|&component| component == extruder_id) else { continue };
+                let Some(plan) = filament_to_print_instances.get(&grp.mixed_slot_0based).filter(|plan| !plan.instances.is_empty()) else { continue };
+                let slot = MixedSlotToPrint { grp, sub_idx, instances: &plan.instances, objects: &by_extruder[&grp.mixed_slot_0based] };
+                self.print_mixed_group(&mut gcode, layers, &slot, height, &island_context, &mut has_insert_timelapse_gcode)?;
+            }
+            // Flush any pending object end label before leaving the sublayer block, otherwise the
+            // wipe tower's add_object_end_labels may consume it into a local temp string and the
+            // M625 would be lost for BBL printers.
+            if !layer_tools.mixed_sub_layer_groups.is_empty() {
+                self.m_writer.add_object_end_labels(&mut gcode);
+                self.m_nominal_z = print_z;
+                self.m_need_change_layer_lift_z = true;
             }
         }
         if first_layer {

@@ -969,7 +969,8 @@ pub(crate) fn volume_extruders(volume: &ModelVolume, object: &ModelObject) -> Ve
     if matches!(
         volume.type_(),
         ModelVolumeType::Invalid | ModelVolumeType::NegativeVolume | ModelVolumeType::SupportBlocker | ModelVolumeType::SupportEnforcer
-    ) {
+    ) || volume.is_precise_seam()
+    {
         return Vec::new();
     }
 
