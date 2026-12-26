@@ -166,13 +166,13 @@ pub fn printer_options() -> impl Iterator<Item = &'static str> {
 }
 
 /// `config.opt_string(key, true)` for a setting that holds text: its value, empty where the configuration has none.
-pub(crate) fn string_mut<'a>(config: &'a mut DynamicPrintConfig, key: &str) -> CfgResult<&'a mut String> {
+pub fn string_mut<'a>(config: &'a mut DynamicPrintConfig, key: &str) -> CfgResult<&'a mut String> {
     let opt = config.option_mut(key, true)?.and_then(|opt| opt.as_any_mut().downcast_mut::<ConfigOptionString>());
     Ok(&mut opt.unwrap_or_else(|| panic!("option {key} holds no text")).value)
 }
 
 /// `config.option<ConfigOptionStrings>(key, true)->values`
-pub(crate) fn strings_mut<'a>(config: &'a mut DynamicPrintConfig, key: &str) -> CfgResult<&'a mut Vec<String>> {
+pub fn strings_mut<'a>(config: &'a mut DynamicPrintConfig, key: &str) -> CfgResult<&'a mut Vec<String>> {
     let opt = config.option_mut(key, true)?.and_then(|opt| opt.as_any_mut().downcast_mut::<ConfigOptionStrings>());
     Ok(&mut opt.unwrap_or_else(|| panic!("option {key} holds no list of text")).values)
 }
@@ -183,7 +183,7 @@ pub fn text(config: &DynamicPrintConfig, key: &str) -> String {
 }
 
 /// Config.cpp:521-533 `t_config_option_keys ConfigBase::diff(const ConfigBase &other) const`
-pub(crate) fn diff(this: &DynamicPrintConfig, other: &DynamicPrintConfig) -> CfgResult<Vec<String>> {
+pub fn diff(this: &DynamicPrintConfig, other: &DynamicPrintConfig) -> CfgResult<Vec<String>> {
     let mut diff = Vec::new();
     for key in this.keys() {
         if let (Some(this_opt), Some(other_opt)) = (this.option(&key), other.option(&key)) {
@@ -608,7 +608,7 @@ impl PresetCollection {
 }
 
 /// Preset.cpp:2067-2081 `static bool profile_print_params_same(const DynamicPrintConfig &cfg_old, const DynamicPrintConfig &cfg_new)`
-fn profile_print_params_same(cfg_old: &DynamicPrintConfig, cfg_new: &DynamicPrintConfig) -> CfgResult<bool> {
+pub fn profile_print_params_same(cfg_old: &DynamicPrintConfig, cfg_new: &DynamicPrintConfig) -> CfgResult<bool> {
     // Following keys are used by the UI, not by the slicing core, therefore they are not important
     // when comparing profiles for equality. Ignore them.
     const IGNORED: [&str; 16] = [
@@ -667,7 +667,7 @@ pub(crate) fn default_config(r#type: Type) -> CfgResult<DynamicPrintConfig> {
 
 /// Preset.cpp:2797-2800: `^(?:.*?\b(?:\w+_)?)(Generic)\b\s+([^@]+?)\s*(?:@.*)?$` replaced by "Generic $2 @System"; a name
 /// the expression does not match stays as it is.
-fn generic_of_library(name: &str) -> String {
+pub fn generic_of_library(name: &str) -> String {
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     for (at, word) in name.match_indices("Generic") {
         let before = name[..at].chars().next_back();

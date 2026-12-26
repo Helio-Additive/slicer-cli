@@ -37,19 +37,7 @@ pub fn load_project_settings(load: ProjectLoad<'_>) -> Result<LoadedSettings, Pr
     let mut loaded = LoadedSettings::default();
     if is_project && !as_saved {
         let rebased = load_desktop_project_presets(input, &config, file_settings, file_version);
-        match rebased {
-            Ok(rebased) => {
-                loaded.replace(&config, &rebased, file_settings);
-                config = rebased;
-                emit_event(&json!({"event": "config_normalized", "tag": "ProjectRebasedOnSystemPresets",
-                    "printer_settings_id": text(&config, "printer_settings_id"), "print_settings_id": text(&config, "print_settings_id"),
-                    "replaced_settings": loaded.replaced,
-                    "message": "The project was loaded over this engine's system presets, as the desktop loads it: every key the maker did not change takes the preset's value"}));
-            }
-            // The engine ships no preset to load the project over, so the file's own settings are sliced.
-            Err(unavailable) => emit_event(&json!({"event": "config_normalized", "tag": "ProjectPresetRebaseSkipped", "reason": unavailable,
-                "message": format!("The project keeps the values the file states: {unavailable}")})),
-        }
+        take_rebased(&mut loaded, &mut config, rebased, file_settings);
     }
     let with_replaced = |refusal: ProjectRefusal| ProjectRefusal { replaced: loaded.replaced.clone(), ..refusal };
     let actions = |raw: &RawValues, support_type: &str, _: bool| bambu_value_actions(raw, support_type, made_by_bambustudio);
@@ -89,6 +77,29 @@ pub fn snapmaker_engine_made(metadata: &BTreeMap<String, String>) -> bool {
     metadata.contains_key("OrcaSlicer") || app.starts_with("Snapmaker_Orca-") || app.starts_with("OrcaSlicer-")
 }
 
+/// 366-417: the settings a project was loaded with over the engine's own presets, or why the file's own are kept.
+pub fn take_rebased(loaded: &mut LoadedSettings, config: &mut DynamicPrintConfig, rebased: Result<DynamicPrintConfig, String>, file_settings: &Value) {
+    match rebased {
+        Ok(rebased) => {
+            loaded.replace(config, &rebased, file_settings);
+            *config = rebased;
+            emit_event(&json!({"event": "config_normalized", "tag": "ProjectRebasedOnSystemPresets",
+                "printer_settings_id": text(config, "printer_settings_id"), "print_settings_id": text(config, "print_settings_id"),
+                "replaced_settings": loaded.replaced,
+                "message": "The project was loaded over this engine's system presets, as the desktop loads it: every key the maker did not change takes the preset's value"}));
+        }
+        // The engine ships no preset to load the project over, so the file's own settings are sliced.
+        Err(unavailable) => emit_event(&json!({"event": "config_normalized", "tag": "ProjectPresetRebaseSkipped", "reason": unavailable,
+            "message": format!("The project keeps the values the file states: {unavailable}")})),
+    }
+}
+
+/// The printer and the process preset the file names, not the ones the configuration carries.
+pub fn project_preset_names(config: &DynamicPrintConfig, file_settings: &Value) -> (String, String) {
+    let name = |key: &str| Some(json_scalar_text(file_settings, key)).filter(|name| !name.is_empty()).unwrap_or_else(|| text(config, key));
+    (name("printer_settings_id"), name("print_settings_id"))
+}
+
 /// 193-418 `load_desktop_project_presets`: the project's settings over the engine's own presets, as the desktop loads them.
 /// The error is the reason the file's own settings are kept for.
 fn load_desktop_project_presets(input: &str, config: &DynamicPrintConfig, file_settings: &Value, file_version: &Semver) -> Result<DynamicPrintConfig, String> {
@@ -96,9 +107,7 @@ fn load_desktop_project_presets(input: &str, config: &DynamicPrintConfig, file_s
     let profiles = program.as_deref().and_then(|exe| super::snapmaker_profiles_dir(exe.parent()?));
     let profiles = profiles.ok_or("No profiles tree was found beside this binary.")?;
     let mut bundle = PresetBundle::new(&profiles).map_err(|e| e.to_string())?;
-    // The names the file states, not the ones the configuration carries.
-    let name = |key: &str| Some(json_scalar_text(file_settings, key)).filter(|name| !name.is_empty()).unwrap_or_else(|| text(config, key));
-    let (file_printer, file_process) = (name("printer_settings_id"), name("print_settings_id"));
+    let (file_printer, file_process) = project_preset_names(config, file_settings);
     let shipped = !file_printer.is_empty()
         && !file_process.is_empty()
         && bundle.printers.shipped_or_renamed(&file_printer).map_err(|e| e.to_string())?
@@ -108,20 +117,24 @@ fn load_desktop_project_presets(input: &str, config: &DynamicPrintConfig, file_s
     }
     let mut rebased = (|| -> CfgResult<DynamicPrintConfig> {
         let mut for_bundle = config.clone();
-        widen_filament_settings(&mut for_bundle, config, file_settings)?;
+        widen_filament_settings(&mut for_bundle, config, file_settings, filament_options())?;
         bundle.load_config_model(input, for_bundle, file_version)?;
         bundle.full_config()
     })()
     .map_err(|e| e.to_string())?;
+    keep_rebased(config, &mut rebased)?;
+    Ok(rebased)
+}
 
-    // The load is kept only when it describes the filaments and the extruders the file states.
-    let (file_filaments, rebased_filaments) = (project_filament_count(config), project_filament_count(&rebased));
+/// 317-352: the load is kept only when it describes the filaments and the extruders the file states.
+pub fn keep_rebased(config: &DynamicPrintConfig, rebased: &mut DynamicPrintConfig) -> Result<(), String> {
+    let (file_filaments, rebased_filaments) = (project_filament_count(config), project_filament_count(rebased));
     let mut unavailable = None;
     if file_filaments != 0 && rebased_filaments != file_filaments {
         unavailable = Some(format!("the system presets the project names describe {rebased_filaments} filament(s) where the file states {file_filaments}"));
     }
     let extruder_count = |config: &DynamicPrintConfig| config.option("nozzle_diameter").and_then(|opt| opt.as_vector_base()).map_or(0, |vec| vec.size());
-    let (file_extruders, rebased_extruders) = (extruder_count(config), extruder_count(&rebased));
+    let (file_extruders, rebased_extruders) = (extruder_count(config), extruder_count(rebased));
     if unavailable.is_none() && file_extruders != 0 && rebased_extruders != file_extruders {
         unavailable = Some(format!("the printer preset the project names has {rebased_extruders} extruder(s) where the file states {file_extruders}"));
     }
@@ -134,18 +147,23 @@ fn load_desktop_project_presets(input: &str, config: &DynamicPrintConfig, file_s
             rebased.set_key_value(key, ConfigOption::clone(positions));
         }
     }
-    Ok(rebased)
+    Ok(())
 }
 
 /// 273-305 with cli_project_values.cpp:25-39 `filament_keys_split_reads_empty`: a filament setting that reads as a list
 /// without entries takes the file's one value for each filament.
-fn widen_filament_settings(for_bundle: &mut DynamicPrintConfig, config: &DynamicPrintConfig, file_settings: &Value) -> CfgResult<()> {
+pub fn widen_filament_settings(
+    for_bundle: &mut DynamicPrintConfig,
+    config: &DynamicPrintConfig,
+    file_settings: &Value,
+    filament_options: impl Iterator<Item = &'static str>,
+) -> CfgResult<()> {
     let filaments = config.strings("filament_colour").len();
     if filaments <= 1 {
         return Ok(());
     }
     let mut widened = Vec::new();
-    for key in filament_options().filter(|key| !["compatible_printers", "compatible_prints"].contains(key)) {
+    for key in filament_options.filter(|key| !["compatible_printers", "compatible_prints"].contains(key)) {
         if config.option(key).and_then(|opt| opt.as_vector_base()).is_none_or(|vec| vec.size() != 0) {
             continue;
         }

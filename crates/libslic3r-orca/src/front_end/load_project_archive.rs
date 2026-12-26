@@ -5,30 +5,25 @@
 //! PresetBundle.cpp and Preset.cpp. Only `--project-settings-as-saved`, which does without it, goes on.
 
 use crate::libslic3r_version::{SLIC3R_VERSION, SOFTFEVER_VERSION};
+use crate::preset::filament_options;
+pub use crate::preset_bundle::PROJECT_OPTIONS;
+use crate::preset_bundle::PresetBundle;
 use libslic3r::app_slice::emit_event;
 use libslic3r::app_slice::project_load::{LoadedSettings, ProjectLoad, ProjectRefusal};
-use libslic3r::config::{ConfigOptionBools, ConfigOptionResolver, ConfigOptionStrings};
+use libslic3r::config::{CfgResult, ConfigBase, ConfigOption, ConfigOptionBools, ConfigOptionResolver, ConfigOptionStrings};
+use libslic3r::engine::engine;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::utils::CLI_INVALID_VALUES_IN_3MF;
 use libslic3r_snapmaker::front_end::load_project_archive::{
-    check_printer, check_project_version, convert_project_object_values, normalize_project_support_filaments, normative_check, snapmaker_engine_made,
-    BambuValueAction, RawValues,
+    check_printer, check_project_version, convert_project_object_values, keep_rebased, normalize_project_support_filaments, normative_check,
+    project_preset_names, snapmaker_engine_made, take_rebased, widen_filament_settings, BambuValueAction, RawValues,
 };
 use libslic3r_snapmaker::preset::text;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 /// Utils.hpp:90
 const CLI_MIXED_FILAMENT_INVALID: i32 = -69;
-
-/// PresetBundle.cpp:327-371 `s_project_options`
-pub const PROJECT_OPTIONS: [&str; 25] = [
-    "flush_volumes_vector", "flush_volumes_matrix", "filament_colour", "filament_colour_type", "filament_multi_colour", "wipe_tower_x",
-    "wipe_tower_y", "curr_bed_type", "flush_multiplier", "flush_multiplier_fast", "prime_volume_mode", "nozzle_volume_type",
-    "filament_map_mode", "filament_map", "filament_volume_map", "filament_nozzle_map", "has_filament_switcher",
-    "enable_filament_dynamic_map", "filament_is_mixed", "filament_mixed_components", "filament_mixed_sublayer_ratios",
-    "filament_mixed_gradient", "filament_mixed_gradient_range", "filament_mixed_gradient_curve", "filament_mixed_gradient_per_part",
-];
 
 /// normalize_project_support_filaments (586-629): the feature filaments it resets.
 const FEATURE_FILAMENTS: [&str; 6] = [
@@ -47,20 +42,51 @@ pub fn load_project_settings(load: ProjectLoad<'_>) -> Result<LoadedSettings, Pr
     refuse_mixed_filament_without_slot(&config)?;
     // 1241-1262: the maker decides only a warning of `bambu_value_actions`.
     let made_by_bambustudio = is_project && !snapmaker_engine_made(metadata);
+    let mut loaded = LoadedSettings::default();
     if is_project && !as_saved {
-        return Err(ProjectRefusal::new(
-            CLI_INVALID_VALUES_IN_3MF,
-            "The Rust program does not load a project over OrcaSlicer's system presets yet; pass --project-settings-as-saved to slice the settings the file states, or use slicer_cli-orcaslicer",
-        ));
+        let rebased = load_desktop_project_presets(input, &config, file_settings);
+        take_rebased(&mut loaded, &mut config, rebased, file_settings);
     }
+    let with_replaced = |refusal: ProjectRefusal| ProjectRefusal { replaced: loaded.replaced.clone(), ..refusal };
 
-    // `maker_changed_key` (cli_project_settings.cpp:90-97) reads the settings that the load over the presets kept: none here.
     let actions = |raw: &RawValues, support_type: &str, is_object_or_part: bool| bambu_value_actions(raw, support_type, is_object_or_part, made_by_bambustudio);
-    convert_project_object_values(input, file_settings, &mut config, model, substitutions, &actions)?;
+    convert_project_object_values(input, file_settings, &mut config, model, substitutions, &actions).map_err(with_replaced)?;
     normalize_project_support_filaments(&mut config, &FEATURE_FILAMENTS);
-    check_printer(file_settings, &config, printer_not_in_engine)?;
-    check_project_version(file_version, metadata, &substitutions.unrecogized_keys, orca_made(metadata), SOFTFEVER_VERSION, SLIC3R_VERSION)?;
-    Ok(LoadedSettings { config, project_options: &PROJECT_OPTIONS, ..Default::default() })
+    check_printer(file_settings, &config, printer_not_in_engine).map_err(with_replaced)?;
+    check_project_version(file_version, metadata, &substitutions.unrecogized_keys, orca_made(metadata), SOFTFEVER_VERSION, SLIC3R_VERSION).map_err(with_replaced)?;
+    loaded.project_options = &PROJECT_OPTIONS;
+    loaded.config = config;
+    Ok(loaded)
+}
+
+/// 193-418 `load_desktop_project_presets`: the project's settings over the engine's own presets, as the desktop loads them.
+/// The error is the reason the file's own settings are kept for.
+fn load_desktop_project_presets(input: &str, config: &DynamicPrintConfig, file_settings: &Value) -> Result<DynamicPrintConfig, String> {
+    let program = std::env::current_exe().and_then(|exe| exe.canonicalize()).ok();
+    let profiles = program.as_deref().and_then(|exe| engine().engine_profiles_dir(exe.parent()?));
+    let profiles = profiles.ok_or("No profiles tree was found beside this binary.")?;
+    let mut rebased = (|| -> CfgResult<Result<DynamicPrintConfig, String>> {
+        let mut bundle = PresetBundle::new(&profiles)?;
+        let (file_printer, file_process) = project_preset_names(config, file_settings);
+        let shipped = !file_printer.is_empty()
+            && !file_process.is_empty()
+            && bundle.printers.find_preset(&file_printer, false)?.is_some()
+            && bundle.prints.find_preset(&file_process, false)?.is_some();
+        if !shipped {
+            return Ok(Err(format!("this engine ships no '{file_printer}' / '{file_process}' system preset")));
+        }
+        let mut for_bundle = config.clone();
+        widen_filament_settings(&mut for_bundle, config, file_settings, filament_options())?;
+        bundle.load_config_model(input, for_bundle)?;
+        bundle.full_config().map(Ok)
+    })()
+    .map_err(|e| e.to_string())??;
+    keep_rebased(config, &mut rebased)?;
+    // 353-363: the nozzle rack the project's printer had is no preset setting.
+    if let Some(stats) = config.option("extruder_nozzle_stats").filter(|opt| opt.as_vector_base().is_some_and(|stats| stats.size() != 0)) {
+        rebased.set_key_value("extruder_nozzle_stats", ConfigOption::clone(stats));
+    }
+    Ok(rebased)
 }
 
 /// 1174-1195. OrcaSlicer from 2.5 (OrcaSlicer.cpp 4244-4259 at f92a7c0): a mixed filament slot is virtual but needs a filament

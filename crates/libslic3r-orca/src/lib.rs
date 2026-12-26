@@ -57,6 +57,8 @@ pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
 pub mod perimeter_generator_no_bridge;
 pub mod placeholder_parser;
+pub mod preset;
+pub mod preset_bundle;
 pub mod print;
 pub mod print_apply;
 pub mod print_config;

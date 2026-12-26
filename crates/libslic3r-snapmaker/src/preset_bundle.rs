@@ -193,12 +193,12 @@ impl SystemPresets {
     }
 }
 
-fn read_json(path: &Path) -> Option<serde_json::Value> {
+pub fn read_json(path: &Path) -> Option<serde_json::Value> {
     parse_json(&std::fs::read_to_string(path).ok()?)
 }
 
 /// The byte order mark some of the profiles start with is no part of the text.
-fn parse_json(text: &str) -> Option<serde_json::Value> {
+pub fn parse_json(text: &str) -> Option<serde_json::Value> {
     serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
 }
 

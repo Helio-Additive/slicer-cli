@@ -9,7 +9,7 @@ pub mod variants;
 use bed_exclude::{has_bed_exclude_volumes, is_valid_bed_exclude_volumes_string};
 use enums::BedExcludeVolumeMode;
 use libslic3r::config::{
-    ostream_double, BadOptionTypeException, CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionBool, ConfigOptionDef, ConfigOptionEnumsGeneric,
+    ostream_double, BadOptionTypeException, CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionBool, ConfigOptionBools, ConfigOptionDef, ConfigOptionEnumsGeneric,
     ConfigOptionEnumsGenericNullable, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts, ConfigOptionPercent, ConfigOptionResolver,
     ConfigOptionStrings, ConfigOptionType, PrinterTechnology, UnknownOptionException,
 };
@@ -1037,6 +1037,40 @@ pub fn get_extruder_nozzle_stats(strs: &[String]) -> Vec<BTreeMap<i32, i32>> {
         extruder_nozzle_counts.push(nozzle_count_map);
     }
     extruder_nozzle_counts
+}
+
+/// PrintConfig.cpp:97-124 `const std::vector<std::string> filament_extruder_override_keys`
+const FILAMENT_EXTRUDER_OVERRIDE_KEYS: [&str; 19] = [
+    "filament_retraction_length", "filament_z_hop", "filament_z_hop_types", "filament_retract_lift_above", "filament_retract_lift_below",
+    "filament_retract_lift_enforce", "filament_retraction_speed", "filament_deretraction_speed", "filament_retract_restart_extra",
+    "filament_retraction_minimum_travel", "filament_retract_length_toolchange", "filament_retract_restart_extra_toolchange",
+    "filament_wipe_distance", "filament_retract_when_changing_layer", "filament_wipe", "filament_retract_before_wipe",
+    "filament_retract_after_wipe", "filament_long_retractions_when_cut", "filament_retraction_distances_when_cut",
+];
+
+/// PrintConfig.cpp:130-138 `bool is_filament_extruder_override_key(const std::string &opt_key)`
+pub fn is_filament_extruder_override_key(opt_key: &str) -> bool {
+    const ELSEWHERE: [&str; 5] =
+        ["filament_retract_length_nc", "filament_ironing_flow", "filament_ironing_spacing", "filament_ironing_inset", "filament_ironing_speed"];
+    FILAMENT_EXTRUDER_OVERRIDE_KEYS.contains(&opt_key) || ELSEWHERE.contains(&opt_key)
+}
+
+/// PrintConfig.cpp:11502-11515 `void resize_mixed_filament_metadata(DynamicPrintConfig &config, size_t old_slot_count, size_t new_slot_count)`
+pub fn resize_mixed_filament_metadata(config: &mut DynamicPrintConfig, old_slot_count: usize, new_slot_count: usize) -> CfgResult<()> {
+    for key in [
+        "filament_is_mixed", "filament_mixed_components", "filament_mixed_sublayer_ratios", "filament_mixed_gradient",
+        "filament_mixed_gradient_range", "filament_mixed_gradient_curve", "filament_mixed_gradient_per_part",
+    ] {
+        let opt = created(config, key)?.as_any_mut();
+        if let Some(opt) = opt.downcast_mut::<ConfigOptionBools>() {
+            opt.values.truncate(old_slot_count);
+            opt.values.resize(new_slot_count, 0);
+        } else if let Some(opt) = opt.downcast_mut::<ConfigOptionStrings>() {
+            opt.values.truncate(old_slot_count);
+            opt.values.resize(new_slot_count, String::new());
+        }
+    }
+    Ok(())
 }
 
 /// PrintConfig.cpp:10802-10807 `bool DynamicPrintConfig::has_multi_variant_filament() const`

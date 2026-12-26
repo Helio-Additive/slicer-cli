@@ -1,9 +1,10 @@
 //! PrintConfig.cpp: which settings hold one value per nozzle variant, and the values of the variants in use.
 
-use super::{get_extruder_variant_string, get_index_for_extruder, split_compress, ET_DIRECT_DRIVE};
+use super::{get_extruder_variant_string, get_index_for_extruder, map_variant_indices, split_compress, ET_DIRECT_DRIVE};
 use crate::print_config::enums::NozzleVolumeType;
 use libslic3r::config::{
-    CfgResult, ConfigBase, ConfigOption, ConfigOptionEnumsGeneric, ConfigOptionInts, ConfigOptionResolver, ConfigOptionStrings, FloatOrPercent,
+    CfgResult, ConfigBase, ConfigOption, ConfigOptionEnumsGeneric, ConfigOptionFloats, ConfigOptionInts, ConfigOptionResolver, ConfigOptionStrings,
+    ConfigurationError, FloatOrPercent,
 };
 use libslic3r::print_config::config_def::{print_config_def, DynamicPrintConfig};
 use std::collections::BTreeSet;
@@ -264,6 +265,124 @@ pub fn ensure_filament_variant_columns(config: &mut DynamicPrintConfig, filament
     let variants = super::created_value::<ConfigOptionStrings>(config, "filament_extruder_variant")?;
     if variants.values.len() < filament_count {
         variants.values.resize(filament_count, get_extruder_variant_string(ET_DIRECT_DRIVE, NozzleVolumeType::NvtStandard as i32));
+    }
+    Ok(())
+}
+
+/// PrintConfig.cpp:12143-12181 `static void normalize_stride2_floats(ConfigOptionFloats &opt, size_t expected_size)`
+fn normalize_stride2_floats(v: &mut Vec<f64>, expected_size: usize) {
+    if expected_size == 0 {
+        v.clear();
+        return;
+    }
+    if v.is_empty() {
+        // Fallback: keep behavior predictable instead of crashing. This should be rare.
+        v.resize(expected_size, 0.0);
+        return;
+    }
+    let first = v[0];
+    let second = v.get(1).copied().unwrap_or(first);
+    // Ensure we have at least one (normal,silent) pair to replicate, and keep pair alignment if some legacy preset produced odd length.
+    if v.len() % 2 != 0 {
+        v.push(second);
+    }
+    v.truncate(expected_size);
+    while v.len() < expected_size {
+        v.push(if v.len() % 2 == 0 { first } else { second });
+    }
+}
+
+/// PrintConfig.cpp:12195-12323 `void DynamicPrintConfig::update_non_diff_values_to_base_config(new_config, keys, different_keys,
+/// extruder_id_name, extruder_variant_name, key_set1, key_set2)`: `this` takes the values of `base` for the settings that are not
+/// among `different_keys`; the others keep their values, laid out over the variants of the base.
+#[allow(clippy::too_many_arguments)]
+pub fn update_non_diff_values_to_base_config(
+    this: &mut DynamicPrintConfig,
+    base: &DynamicPrintConfig,
+    keys: &[String],
+    different_keys: &BTreeSet<String>,
+    extruder_id_name: &str,
+    extruder_variant_name: &str,
+    key_set1: &BTreeSet<&'static str>,
+    key_set2: &BTreeSet<&'static str>,
+) -> CfgResult<()> {
+    let variants_of = |config: &DynamicPrintConfig| {
+        config.option(extruder_variant_name).and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionStrings>()).map_or(Vec::new(), |opt| opt.values.clone())
+    };
+    let ids_of = |config: &DynamicPrintConfig| if extruder_id_name.is_empty() { Vec::new() } else { ints_of(config, extruder_id_name).unwrap_or_default() };
+    let (cur_extruder_ids, target_extruder_ids) = (ids_of(this), ids_of(base));
+    let (cur_extruder_variants, target_extruder_variants) = (variants_of(this), variants_of(base));
+    let (cur_variant_count, target_variant_count) = (cur_extruder_variants.len(), target_extruder_variants.len());
+
+    // A base variant this config does not list (the base gained it after the config was saved, or the
+    // config lists none) takes this config's first variant of the same extruder, as a user preset's
+    // values do in update_diff_values_to_child_config. Left unmatched, the base's value would silently
+    // replace the user's.
+    let mut variant_index = vec![-1; target_variant_count];
+    if cur_variant_count == 0 {
+        if !variant_index.is_empty() {
+            // This config's one value belongs to the extruder of the base's first variant.
+            let first_id = &target_extruder_ids[..target_extruder_ids.len().min(1)];
+            variant_index = map_variant_indices(&target_extruder_variants, &target_extruder_ids, &[], first_id);
+        }
+    } else if (cur_extruder_ids.is_empty() || cur_variant_count == cur_extruder_ids.len())
+        && (target_extruder_ids.is_empty() || target_variant_count == target_extruder_ids.len())
+    {
+        variant_index = map_variant_indices(&target_extruder_variants, &target_extruder_ids, &cur_extruder_variants, &cur_extruder_ids);
+    }
+
+    for opt in keys {
+        let Some(opt_target) = base.option(opt) else { continue };
+        let Some(opt_src) = this.option_mut(opt, false)? else { continue };
+        if !opt_src.operator_ne(opt_target)? {
+            continue;
+        }
+        if !different_keys.contains(opt) {
+            opt_src.set(opt_target)?;
+            continue;
+        }
+        let name = opt.as_str();
+        if opt_target.is_scalar() || (!key_set1.contains(name) && !key_set2.contains(name)) {
+            // nothing to do, keep the original one
+            continue;
+        }
+        // Guard: set_with_restore is parent-shaped and would truncate the child's
+        // vector when the child has more extruders than the parent (e.g. an IDEX
+        // preset inheriting from a single-nozzle base). The child's saved value is
+        // authoritative for its own extruder count, so skip the merge for this key.
+        if cur_variant_count > target_variant_count {
+            continue;
+        }
+        // The variant lists are the base's layout itself, which every other value is
+        // carried onto: a variant this config lacks keeps its own name and id.
+        if name == extruder_id_name || name == extruder_variant_name {
+            opt_src.set(opt_target)?;
+            continue;
+        }
+        let stride = if key_set2.contains(name) { 2 } else { 1 };
+        let expected_size = variant_index.len() * stride;
+        let mut rhs = opt_target.clone();
+        if stride == 2 {
+            // Options in key_set2 are machine limits stored as (normal,silent) pairs per printer variant.
+            for side in [&mut *opt_src, &mut *rhs] {
+                let floats = side.as_any_mut().downcast_mut::<ConfigOptionFloats>().ok_or_else(|| {
+                    ConfigurationError::new(format!(
+                        "update_non_diff_values_to_base_config: key '{name}' is expected to be ConfigOptionFloats for stride=2."
+                    ))
+                })?;
+                normalize_stride2_floats(&mut floats.values, expected_size);
+            }
+        } else {
+            for side in [&mut *opt_src, &mut *rhs] {
+                let side = side.as_vector_base_mut().ok_or_else(|| {
+                    ConfigurationError::new(format!("update_non_diff_values_to_base_config: key '{name}' is expected to be a vector option."))
+                })?;
+                if side.size() != expected_size {
+                    side.resize(expected_size, Some(opt_target))?;
+                }
+            }
+        }
+        opt_src.as_vector_base_mut().expect("a list").set_with_restore(&*rhs, &mut variant_index, stride as i32)?;
     }
     Ok(())
 }
