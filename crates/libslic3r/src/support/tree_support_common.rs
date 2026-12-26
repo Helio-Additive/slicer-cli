@@ -925,7 +925,9 @@ impl TreeSupportSettings {
             if dist_to_go > EPSILON {
                 // TreeSupportCommon.hpp:333-334  Layers between the raft contacts and bottom of the object.
                 // auto nsteps = int(ceil(dist_to_go / slicing_params.max_suport_layer_height));
-                let nsteps = (dist_to_go / slicing_params.max_suport_layer_height).ceil() as i32;
+                // (OrcaSlicer takes EPSILON off the distance; the engine says.)
+                let bias = crate::engine::engine().tree_support_rules().raft_gap_layer_bias;
+                let nsteps = ((dist_to_go - bias) / slicing_params.max_suport_layer_height).ceil() as i32;
                 // TreeSupportCommon.hpp:335  double step = dist_to_go / nsteps;
                 let step = dist_to_go / nsteps as f64;
                 // TreeSupportCommon.hpp:336  for (int i = 0; i < nsteps; ++ i) {
@@ -1373,9 +1375,17 @@ impl<'a> InterfacePlacer<'a> {
         // SupportGeneratorLayersPtr &layers =
         //     dtt_roof == 0 ? this->top_contacts :
         //     dtt_roof <= support_parameters.num_top_interface_layers_only() ? this->top_interfaces : this->top_base_interfaces;
+        let mut interface_threshold = self.support_parameters.num_top_interface_layers_only();
+        // (OrcaSlicer's, TreeSupportCommon.hpp:765-773; the engine says.)
+        if interface_threshold > 0
+            && self.support_parameters.num_top_base_interface_layers > 0
+            && crate::engine::engine().tree_support_rules().base_interface_takes_one_layer
+        {
+            interface_threshold -= 1;
+        }
         let layers: &mut SupportGeneratorLayersPtr = if dtt_roof == 0 {
             top_contacts
-        } else if dtt_roof <= self.support_parameters.num_top_interface_layers_only() {
+        } else if dtt_roof <= interface_threshold {
             top_interfaces
         } else {
             top_base_interfaces

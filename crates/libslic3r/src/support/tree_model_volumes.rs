@@ -32,6 +32,7 @@ use crate::build_volume::BuildVolume;
 use crate::clipper_utils::{self, OffsetJoinType};
 use crate::geometry::{to_polygons, ExPolygon, ExPolygons, Point, Polygon};
 use crate::print::faithful as pf;
+use crate::support::support_common::cu;
 use crate::support::tree_support_common::{
     tree_supports_show_error, LayerIndex, TreeSupportMeshGroupSettings, TreeSupportSettings,
 };
@@ -117,6 +118,12 @@ impl Default for AvoidanceType {
 // arm, which ran them through the `geo` crate on a grid of a micrometre.
 // =============================================================================
 
+/// Whether the engine's polygon operations run on Clipper2, which `support_common::cu` goes to.
+#[inline]
+fn on_clipper2() -> bool {
+    crate::clipper_utils::cpp::clipper2().is_some()
+}
+
 #[inline]
 fn tmv_clipper() -> bool {
     crate::faithful_gate("TREE_MODEL_VOLUMES_CLIPPER")
@@ -131,6 +138,9 @@ fn to_expolys(polygons: &[Polygon]) -> Vec<ExPolygon> {
 // `_clipper(ctUnion, PolygonsProvider(subject), EmptyPathsProvider(), ApplySafetyOffset::No)`, one
 // union with the non-zero rule, the paths as Clipper puts them out.
 fn union_(subject: &[Polygon]) -> Vec<Polygon> {
+    if on_clipper2() {
+        return cu::union_(subject);
+    }
     if tmv_clipper() {
         return clipper_utils::union_flat_clib(subject);
     }
@@ -150,6 +160,9 @@ fn union_2(subject: &[Polygon], subject2: &[Polygon]) -> Vec<Polygon> {
 
 // ClipperUtils.cpp:813-814  `ExPolygons union_ex(const Polygons &subject, ClipperLib::PolyFillType fill_type = pftNonZero)`
 fn union_ex(subject: &[Polygon]) -> Vec<ExPolygon> {
+    if on_clipper2() {
+        return cu::union_ex(subject);
+    }
     if tmv_clipper() {
         // ClipperLib::pftNonZero
         return clipper_utils::union_ex_clib(subject, 1);
@@ -177,6 +190,9 @@ fn tmv_join_code(jt: OffsetJoinType) -> i32 {
 //   { return to_polygons(expolygons_offset(expolygons, delta, joinType, miterLimit)); }
 // `delta` is the `float` of the C++ signature.
 fn offset_ex(subject: &[ExPolygon], delta: f32, jt: OffsetJoinType, miter_limit: f64) -> Vec<Polygon> {
+    if on_clipper2() {
+        return cu::offset_expolygons(subject, delta, clipper_utils::clib_join_type(tmv_join_code(jt)), miter_limit);
+    }
     if !crate::faithful_gate("TREE_MODEL_VOLUMES_OFFSET") {
         return to_polygons(&clipper_utils::offset_expolygons(subject, delta as CoordF, jt));
     }
@@ -200,6 +216,9 @@ fn offset_ex(subject: &[ExPolygon], delta: f32, jt: OffsetJoinType, miter_limit:
 // ClipperUtils.cpp:413-414  `Polygons offset(const Polygons&, const float delta, JoinType, double miterLimit)`
 //   { return to_polygons(offset_paths<ClipperLib::Paths>(PolygonsProvider(polygons), delta, joinType, miterLimit)); }
 fn offset_polys(subject: &[Polygon], delta: f32, jt: OffsetJoinType, miter_limit: f64) -> Vec<Polygon> {
+    if on_clipper2() {
+        return cu::offset(subject, delta, clipper_utils::clib_join_type(tmv_join_code(jt)), miter_limit);
+    }
     if !crate::faithful_gate("TREE_MODEL_VOLUMES_OFFSET") {
         return to_polygons(&clipper_utils::offset_polygons(subject, delta as CoordF, jt));
     }
@@ -224,6 +243,9 @@ fn offset_polygon_raw(polygon: &Polygon, delta: f32) -> Vec<Polygon> {
 
 // ClipperUtils.cpp:677-678  `Polygons diff(const Polygons &subject, const Polygons &clip)`
 fn diff(subject: &[Polygon], clip: &[Polygon]) -> Vec<Polygon> {
+    if on_clipper2() {
+        return cu::diff(subject, clip, cu::ApplySafetyOffset::No);
+    }
     if tmv_clipper() {
         return clipper_utils::diff_polygons_raw_clib(subject, clip);
     }
@@ -232,6 +254,9 @@ fn diff(subject: &[Polygon], clip: &[Polygon]) -> Vec<Polygon> {
 
 // ClipperUtils.cpp:701-702  `Polygons intersection(const Polygons &subject, const Polygons &clip)`
 fn intersection(subject: &[Polygon], clip: &[Polygon]) -> Vec<Polygon> {
+    if on_clipper2() {
+        return cu::intersection(subject, clip, cu::ApplySafetyOffset::No);
+    }
     if tmv_clipper() {
         return clipper_utils::intersection_polygons_raw_clib(subject, clip);
     }
@@ -268,6 +293,19 @@ pub fn polygons_simplify_pin(source_polygons: &[Polygon], tolerance: f64) -> Vec
         let mut simplified = crate::multi_point::douglas_peucker(&polyline, tolerance);
         // then remove the last (repeated) point.
         simplified.pop();
+        if on_clipper2() {
+            // OrcaSlicer's Polygon.cpp:694-703: simplify the decimated contour by a union.
+            let decimated = Polygon::from_points(simplified);
+            let ccw = decimated.area() > 0.;
+            for mut polygon in cu::union_(std::slice::from_ref(&decimated)) {
+                if !ccw {
+                    // The union reorients negative area contours to become positive. Reverse holes back to CW.
+                    polygon.reverse();
+                }
+                out.push(polygon);
+            }
+            continue;
+        }
         // Simplify the decimated contour by ClipperLib.
         // SinglePathProvider hands the coord_t points over: 32 bits wide where the engine's coord_t is.
         let int32 = crate::engine::engine().coord_t_is_int32();
@@ -906,8 +944,8 @@ impl TreeModelVolumes {
     ///
     /// Over the classes of `crate::print::faithful`; `print_object.print()` is `print`. An exception of
     /// the C++ (a flow that cannot be made, a canceled slicing of the support blockers) is the `Err`.
-    /// `current_mesh_idx` and `additional_excluded_areas` are read only by code the C++ compiles out
-    /// (`#if 0`).
+    /// `current_mesh_idx` is read only by code the C++ compiles out (`#if 0`), and so is `additional_excluded_areas`
+    /// but in OrcaSlicer, whose callers alone pass any.
     pub fn from_print_object(
         print_object: &pf::PrintObject,
         print: &pf::Print,
@@ -915,7 +953,7 @@ impl TreeModelVolumes {
         max_move: Coord,
         max_move_slow: Coord,
         _current_mesh_idx: usize,
-        _additional_excluded_areas: &[Vec<Polygon>],
+        additional_excluded_areas: &[Vec<Polygon>],
     ) -> Result<Self, String> {
         let mut this = Self::new(TreeModelVolumesConfig::default());
         // -2 to avoid rounding errors
@@ -979,6 +1017,12 @@ impl TreeModelVolumes {
             this.m_increase_until_radius = config.increase_radius_until_radius;
             this.m_radius_0 = config.get_radius(0, 0.);
             this.m_raft_layers = config.raft_layers.clone();
+            // OrcaSlicer's TreeModelVolumes.cpp:120-134: the blockers come by the layers of the object, the outlines count
+            // those of the raft too.
+            if crate::engine::engine().tree_support_rules().blockers_start_above_raft && !this.m_anti_overhang.is_empty() {
+                let num_raft = this.m_raft_layers.len();
+                this.m_anti_overhang.splice(0..0, std::iter::repeat_n(Vec::new(), num_raft));
+            }
             this.m_current_outline_idx = 0;
             let num_raft_layers = this.m_raft_layers.len();
             let num_layers = print_object.layer_count() + num_raft_layers;
@@ -1041,6 +1085,16 @@ impl TreeModelVolumes {
         for data_pair in &this.m_layer_outlines {
             this.m_support_rests_on_model |= !data_pair.0.support_material_buildplate_only;
             this.m_min_resolution = std::cmp::min(this.m_min_resolution, data_pair.0.resolution);
+        }
+
+        // OrcaSlicer's TreeModelVolumes.cpp:197-206
+        if !additional_excluded_areas.is_empty() {
+            let num_layers = std::cmp::max(this.m_anti_overhang.len(), additional_excluded_areas.len());
+            this.m_anti_overhang.resize(num_layers, Vec::new());
+            for (layer_idx, excluded) in additional_excluded_areas.iter().enumerate() {
+                append(&mut this.m_anti_overhang[layer_idx], excluded.clone());
+                this.m_anti_overhang[layer_idx] = union_(&this.m_anti_overhang[layer_idx]);
+            }
         }
         Ok(this)
     }
@@ -1495,7 +1549,7 @@ impl TreeModelVolumes {
             data_placeable.allocate(data.begin(), data.end());
         }
 
-        for &outline_idx in &layer_outline_indices {
+        for (outline_pos, &outline_idx) in layer_outline_indices.iter().enumerate() {
             let outlines = &self.m_layer_outlines[outline_idx].1;
             if outlines.is_empty() {
                 continue;
@@ -1547,8 +1601,13 @@ impl TreeModelVolumes {
 
             // 2) Sum over top / bottom ranges.
             // `outline_idx == layer_outline_indices.size()` never holds: the anti overhangs are not
-            // added and the layers are not simplified here.
-            let processing_last_mesh = outline_idx == layer_outline_indices.len();
+            // added and the layers are not simplified here. (OrcaSlicer's TreeModelVolumes.cpp:525 looks at the place
+            // of the outline; the engine says.)
+            let processing_last_mesh = if crate::engine::engine().tree_support_rules().last_outline_is_found {
+                outline_pos + 1 == layer_outline_indices.len()
+            } else {
+                outline_idx == layer_outline_indices.len()
+            };
             for layer_idx in data.begin()..data.end() {
                 let mut collisions: Vec<Polygon> = Vec::new();
                 for i in -z_distance_bottom_layers..=0 {

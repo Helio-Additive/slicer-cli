@@ -2971,6 +2971,9 @@ pub struct SupportElementState {
     pub last_area_increase: AreaIncreaseSettings,
     /// Amount of roof layers that were not yet added, because the branch needed to move.
     pub missing_roof_layers: u32,
+    /// OrcaSlicer's TreeSupport3D.hpp:216-219: the depth below the contact this node recovers when `missing_roof_layers`
+    /// is above zero. Zero in the other engines.
+    pub roof_recovery_dtt: u32,
 }
 
 impl Default for SupportElementState {
@@ -2994,6 +2997,7 @@ impl Default for SupportElementState {
             dont_move_until: 0,
             last_area_increase: AreaIncreaseSettings::default(),
             missing_roof_layers: 0,
+            roof_recovery_dtt: 0,
         }
     }
 }
@@ -3029,10 +3033,26 @@ impl SupportElementState {
         let mut dst = src.clone();
         dst.distance_to_top = dst.distance_to_top.wrapping_add(1);
         dst.layer_idx -= 1;
+        // OrcaSlicer's TreeSupport3D.hpp:233-236
+        if dst.has_pending_roof_recovery() && crate::engine::engine().tree_support_rules().pending_roof_recovery {
+            dst.missing_roof_layers -= 1;
+            dst.roof_recovery_dtt += 1;
+        }
         // set to invalid as we are a new node on a new layer
         dst.result_on_layer_reset();
         dst.skip_ovalisation = false;
         dst
+    }
+
+    /// OrcaSlicer's TreeSupport3D.hpp:221-225
+    pub fn set_pending_roof_recovery(&mut self, pending_layers: u32, recovery_depth: u32) {
+        self.missing_roof_layers = pending_layers;
+        self.roof_recovery_dtt = if pending_layers > 0 { recovery_depth } else { 0 };
+    }
+
+    /// OrcaSlicer's TreeSupport3D.hpp:243
+    pub fn has_pending_roof_recovery(&self) -> bool {
+        self.missing_roof_layers > 0
     }
 }
 
@@ -4002,7 +4022,10 @@ pub fn generate_support_infill_lines(
         //fixme support_layer.interface_id() instead of layer_idx
         // `(support_params.interface_angle + (layer_idx & 1) ? float(- M_PI / 4.) : float(+ M_PI / 4.))`: the sum is
         // the condition.
-        if support_params.interface_angle + (layer_idx & 1) as f32 != 0. {
+        if crate::engine::engine().tree_support_rules().interface_lines_turn_about_their_angle {
+            // OrcaSlicer's: `(support_params.interface_angle + ((layer_idx & 1) ? float(- M_PI_4) : float(+ M_PI_4)))`
+            support_params.interface_angle + if layer_idx & 1 != 0 { -std::f32::consts::FRAC_PI_4 } else { std::f32::consts::FRAC_PI_4 }
+        } else if support_params.interface_angle + (layer_idx & 1) as f32 != 0. {
             (-std::f64::consts::PI / 4.) as f32
         } else {
             (std::f64::consts::PI / 4.) as f32
@@ -4316,6 +4339,7 @@ impl<'a, 'b> RichInterfacePlacer<'a, 'b> {
                             roof_tip_layers - dtt_roof_tip,
                             // supports roof
                             dtt_roof_tip + supports_roof_layers > 0,
+                            dtt_roof_tip + supports_roof_layers,
                             // disable ovalization
                             false,
                             xy_min_distance,
@@ -4356,6 +4380,7 @@ impl<'a, 'b> RichInterfacePlacer<'a, 'b> {
                     if dont_move_until > dtt_roof_tip { dont_move_until - dtt_roof_tip } else { 0 },
                     // supports roof
                     dtt_roof_tip + supports_roof_layers > 0,
+                    dtt_roof_tip + supports_roof_layers,
                     disable_ovalistation,
                     xy_min_distance,
                 );
@@ -4364,7 +4389,8 @@ impl<'a, 'b> RichInterfacePlacer<'a, 'b> {
     }
 
     /// TreeSupport3D.cpp:870-919 `void add_point_as_influence_area(std::pair<Point, LineStatus> p, LayerIndex
-    /// insert_layer, size_t dont_move_until, bool roof, bool skip_ovalisation, coord_t xy_min_distance)`
+    /// insert_layer, size_t dont_move_until, bool roof, bool skip_ovalisation, coord_t xy_min_distance)`.
+    /// `roof_recovery_dtt` is a parameter of OrcaSlicer's: the depth of the point below the contact.
     // called by this->add_points_along_lines()
     fn add_point_as_influence_area(
         &mut self,
@@ -4372,6 +4398,7 @@ impl<'a, 'b> RichInterfacePlacer<'a, 'b> {
         insert_layer: LayerIndex,
         dont_move_until: usize,
         roof: bool,
+        roof_recovery_dtt: usize,
         skip_ovalisation: bool,
         xy_min_distance: Coord,
     ) {
@@ -4411,6 +4438,9 @@ impl<'a, 'b> RichInterfacePlacer<'a, 'b> {
                 state.dont_move_until = dont_move_until as u32;
                 state.can_use_safe_radius = safe_radius;
                 state.missing_roof_layers = if self.force_tip_to_roof { dont_move_until as u32 } else { 0 };
+                if crate::engine::engine().tree_support_rules().pending_roof_recovery {
+                    state.set_pending_roof_recovery(state.missing_roof_layers, roof_recovery_dtt as u32);
+                }
                 state.skip_ovalisation = skip_ovalisation;
                 self.move_bounds[insert_layer as usize].push(SupportElement::new(state, circle));
             }
@@ -5078,6 +5108,16 @@ fn area(polygons: &[Polygon]) -> f64 {
     crate::geometry::area_polygons(polygons)
 }
 
+/// The step of an area's growth, kept above zero in OrcaSlicer (TreeSupport3D.cpp:1660-1664 and 1880-1884) where the
+/// distances of the settings are zero; the engine says.
+fn step_with_clearance(safe_movement_distance: Coord) -> Coord {
+    if safe_movement_distance == 0 {
+        crate::engine::engine().tree_support_rules().step_without_clearance
+    } else {
+        safe_movement_distance
+    }
+}
+
 /// TreeSupport3D.cpp:1559-1695 `static std::optional<SupportElementState> increase_single_area(const TreeModelVolumes
 /// &volumes, const TreeSupportSettings &config, const AreaIncreaseSettings &settings, const LayerIndex layer_idx,
 /// const SupportElement &parent, const Polygons &relevant_offset, Polygons &to_bp_data, Polygons &to_model_data,
@@ -5114,6 +5154,7 @@ pub fn increase_single_area(
         if overspeed > 0 {
             let safe_movement_distance: Coord = (if current_elem.use_min_xy_dist { current_elem.xy_min_distance } else { config.xy_distance })
                 + if std::cmp::min(config.z_distance_top_layers, config.z_distance_bottom_layers) > 0 { config.min_feature_size } else { 0 };
+            let safe_movement_distance = step_with_clearance(safe_movement_distance);
             // The difference to ensure that the result not only conforms to wall_restriction, but collision/avoidance is done later.
             // The higher last_safe_step_movement_distance comes exactly from the fact that the collision will be subtracted later.
             *increased = safe_offset_inc(
@@ -5427,6 +5468,7 @@ pub fn increase_areas_one_layer(
          */
         let safe_movement_distance: Coord = (if elem.use_min_xy_dist { elem.xy_min_distance } else { config.xy_distance })
             + if std::cmp::min(config.z_distance_top_layers, config.z_distance_bottom_layers) > 0 { config.min_feature_size } else { 0 };
+        let safe_movement_distance = step_with_clearance(safe_movement_distance);
         if ceiled_parent_radius
             == volumes.ceil_radius_min_xy(
                 projected_radius_increased
@@ -5747,6 +5789,13 @@ pub fn merge_support_element_states(
     out.dont_move_until = std::cmp::max(first.dont_move_until, second.dont_move_until);
     out.can_use_safe_radius = first.can_use_safe_radius || second.can_use_safe_radius;
     out.missing_roof_layers = std::cmp::min(first.missing_roof_layers, second.missing_roof_layers);
+    if crate::engine::engine().tree_support_rules().pending_roof_recovery {
+        // OrcaSlicer's: preserve the deepest outstanding roof recovery request across merged sub-branches.
+        out.set_pending_roof_recovery(
+            std::cmp::max(first.missing_roof_layers, second.missing_roof_layers),
+            std::cmp::max(first.roof_recovery_dtt, second.roof_recovery_dtt),
+        );
+    }
     out.skip_ovalisation = false;
     if first.target_height > second.target_height {
         out.target_height = first.target_height;
@@ -6187,8 +6236,10 @@ pub fn merge_influence_areas(
         let num_buckets_min: usize = (input_size + 2) / 4;
         // 2 buckets per thread otherwise.
         let num_buckets_max: usize = input_size / 2;
-        num_buckets_initial = if num_buckets_min >= num_threads { num_buckets_min } else { num_buckets_max };
-        let bucket_size: usize = if num_buckets_min >= num_threads { 4 } else { 2 };
+        // (OrcaSlicer's buckets hold four on every machine; the engine says.)
+        let buckets_of_four = num_buckets_min >= num_threads || crate::engine::engine().tree_support_rules().merge_buckets_of_four;
+        num_buckets_initial = if buckets_of_four { num_buckets_min } else { num_buckets_max };
+        let bucket_size: usize = if buckets_of_four { 4 } else { 2 };
         // Fill in the buckets.
         let mut it: usize = 0;
         // Reserve one more bucket to keep a single influence area which will not be merged in the first iteration.

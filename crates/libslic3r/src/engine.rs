@@ -788,6 +788,10 @@ pub trait Engine: Send + Sync {
     /// Where the steps of the normal supports (Support/SupportMaterial.cpp) the engines share part.
     fn support_material_rules(&self) -> SupportMaterialRules;
 
+    /// Where the steps of the organic tree supports (Support/TreeSupport3D.cpp, TreeModelVolumes.cpp and
+    /// TreeSupportCommon.hpp) the engines share part.
+    fn tree_support_rules(&self) -> TreeSupportRules;
+
     /// `PrintObjectSupportMaterial::trim_support_layers_by_object()` (Support/SupportMaterial.cpp): takes the object and the
     /// gap around it out of the support layers.
     fn trim_support_layers_by_object(
@@ -894,6 +898,32 @@ pub struct FrontEndJob<'a> {
     pub plate_id: i32,
     /// `filament_volume_type` was given with the job.
     pub filament_volume_type_given: bool,
+}
+
+/// What the engines do differently in the steps of the organic tree supports they share ([`Engine::tree_support_rules`]).
+/// The default is what Bambu Studio and Snapmaker Orca do.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TreeSupportRules {
+    /// `TreeSupportSettings`: taken off the gap between the raft and the object before it is cut into layers of the largest
+    /// height, so that rounding does not add a layer.
+    pub raft_gap_layer_bias: f64,
+    /// `TreeModelVolumes`: the support blockers of the object's layers are moved up by the layers of the raft.
+    pub blockers_start_above_raft: bool,
+    /// `TreeModelVolumes::calculateCollision()`: the last of the outlines is known by its place, so the support blockers are
+    /// added and the areas simplified. The others compare its index with the number of outlines, which it never is.
+    pub last_outline_is_found: bool,
+    /// `generate_support_infill_lines()`: the lines of an interface are turned by an eighth of a circle to either side of
+    /// the interface angle. The others turn them to one side or the other of zero.
+    pub interface_lines_turn_about_their_angle: bool,
+    /// The interface layers a tip could not make are kept with their depth, counted down along the branch and made from the
+    /// slices of the branch (`SupportElementState::set_pending_roof_recovery()`).
+    pub pending_roof_recovery: bool,
+    /// `increase_single_area()` and `increase_areas_one_layer()`: the step of an area's growth where the settings give none.
+    pub step_without_clearance: crate::Coord,
+    /// `merge_influence_areas()`: the first buckets hold four areas on every machine.
+    pub merge_buckets_of_four: bool,
+    /// `InterfacePlacer::add_roof_unguarded()`: with base interface layers, one interface layer fewer is a top interface.
+    pub base_interface_takes_one_layer: bool,
 }
 
 /// What the engines do differently in the steps of the normal supports they share ([`Engine::support_material_rules`]).
@@ -1676,6 +1706,10 @@ mod bambu_pin {
 
         fn path_is_fitted_with_arcs(&self, print_config: &crate::print_config::PrintConfig, _role: crate::extrusion_entity::ExtrusionRole) -> bool {
             print_config.arc_fitting_enabled
+        }
+
+        fn tree_support_rules(&self) -> super::TreeSupportRules {
+            super::TreeSupportRules::default()
         }
 
         fn support_material_rules(&self) -> super::SupportMaterialRules {

@@ -143,7 +143,7 @@ impl Engine for OrcaSlicer {
         print_object: &::libslic3r::print::faithful::PrintObject,
         print: &::libslic3r::print::faithful::Print,
     ) -> ::libslic3r::flow::FlowResult<::libslic3r::support::tree_support_common::TreeSupportMeshGroupSettings> {
-        libslic3r_snapmaker::support::tree_support_common::tree_support_mesh_group_settings(print_object, print)
+        support::tree_support_common::tree_support_mesh_group_settings(print_object, print)
     }
 
     fn tree_support_polygons_strictly_simple(&self) -> bool {
@@ -611,9 +611,7 @@ impl Engine for OrcaSlicer {
     }
 
     fn support_need_check(&self) -> Option<::libslic3r::support::support_need::SupportNeedCheck> {
-        // FIDELITY-NOTE: partial: PrintObject.cpp:5303-5317 `is_support_necessary()` waits for OrcaSlicer's TreeSupport.cpp and
-        // SupportParameters.hpp; the warning that an object needs supports is not given.
-        None
+        Some(support::is_support_necessary)
     }
 
     fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {
@@ -867,8 +865,8 @@ impl Engine for OrcaSlicer {
         fill_factory: &dyn ::libslic3r::support::support_common::SupportFillFactory,
     ) -> ::libslic3r::Result<()> {
         // The support code makes OrcaSlicer's own fillers (FillBase.cpp:65-104), not the ones it is handed.
-        let _ = (idx, fill_factory);
-        support::generate_support_material(this, print)
+        let _ = fill_factory;
+        support::generate_support_material(this, idx, print)
     }
 
     /// LayerRegion.cpp:1102-1115
@@ -878,6 +876,20 @@ impl Engine for OrcaSlicer {
         let arc_fitting = print_config.engine_options.get().int("enable_arc_fitting");
         arc_fitting == ArcFittingMode::Enabled as i32
             || (arc_fitting == ArcFittingMode::SparseInfill as i32 && role == ::libslic3r::extrusion_entity::ExtrusionRole::InternalInfill)
+    }
+
+    fn tree_support_rules(&self) -> ::libslic3r::engine::TreeSupportRules {
+        ::libslic3r::engine::TreeSupportRules {
+            raft_gap_layer_bias: ::libslic3r::libslic3r::EPSILON, // TreeSupportCommon.hpp:361-364
+            blockers_start_above_raft: true,                      // TreeModelVolumes.cpp:120-134
+            last_outline_is_found: true,                          // TreeModelVolumes.cpp:525
+            interface_lines_turn_about_their_angle: true,         // TreeSupport3D.cpp:754-756
+            pending_roof_recovery: true,                          // TreeSupport3D.hpp:210-245
+            // TreeSupport3D.cpp:1656-1664 and 1874-1884: `scaled<coord_t>(0.1)`
+            step_without_clearance: (0.1 / ::libslic3r::libslic3r::scaling_factor()) as ::libslic3r::Coord,
+            merge_buckets_of_four: true,          // TreeSupport3D.cpp:2430-2436
+            base_interface_takes_one_layer: true, // TreeSupportCommon.hpp:765-776
+        }
     }
 
     /// SupportMaterial.cpp:2770, 3036-3055, 759-760; Fill/FillBase.cpp:2730-2736

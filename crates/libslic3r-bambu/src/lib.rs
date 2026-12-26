@@ -810,6 +810,10 @@ impl Engine for BambuStudio {
         print_config.arc_fitting_enabled
     }
 
+    fn tree_support_rules(&self) -> ::libslic3r::engine::TreeSupportRules {
+        ::libslic3r::engine::TreeSupportRules::default()
+    }
+
     fn support_material_rules(&self) -> ::libslic3r::engine::SupportMaterialRules {
         ::libslic3r::engine::SupportMaterialRules { layer_count_bias: 0., grid_pixel_of_rounded_resolution: false, enforcers_reach_the_model: true, arch_costs_of_each_call: false }
     }

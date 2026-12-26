@@ -358,7 +358,9 @@ pub mod cx {
     use crate::libslic3r::PointRound;
     use crate::clipper::{ClipType, EndType, IntPoint, JoinType, Path, Paths, PolyFillType, PolyTree};
     use crate::clipper_utils as u;
+    use crate::clipper_utils::cpp as c;
     use crate::clipper_utils::ApplySafetyOffset;
+    use crate::support::support_common::cu;
     use crate::geometry::{BoundingBox, ExPolygon, ExPolygons, Point, Polygon, Polygons, Polyline, Polylines};
 
     const NON_ZERO: PolyFillType = PolyFillType::pftNonZero;
@@ -366,6 +368,12 @@ pub mod cx {
     pub const DEFAULT_JOIN_TYPE: JoinType = JoinType::jtMiter;
     /// ClipperUtils.hpp:37 `DefaultMiterLimit = 3.`
     pub const DEFAULT_MITER_LIMIT: f64 = 3.;
+
+    /// Whether the engine's polygon operations run on Clipper2, which `support_common::cu` goes to.
+    #[inline]
+    fn on_clipper2() -> bool {
+        c::clipper2().is_some()
+    }
 
     fn path_of(points: &[Point]) -> Path {
         points.iter().map(|p| IntPoint::new(p.x as _, p.y as _)).collect()
@@ -405,27 +413,45 @@ pub mod cx {
 
     /// ClipperUtils.cpp:755 `diff_ex(const ExPolygons &subject, const ExPolygons &clip)`
     pub fn diff_ex(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
+        if on_clipper2() {
+            return cu::diff_ex_ee(subject, clip, ApplySafetyOffset::No);
+        }
         u::_clipper_ex(ClipType::ctDifference, &expolygons_provider(subject), &expolygons_provider(clip), ApplySafetyOffset::No, NON_ZERO)
     }
     /// ClipperUtils.cpp:753 `diff_ex(const ExPolygons &subject, const Polygons &clip)`
     pub fn diff_ex_polygons(subject: &[ExPolygon], clip: &[Polygon]) -> ExPolygons {
+        if on_clipper2() {
+            return cu::diff_ex_ep(subject, clip, ApplySafetyOffset::No);
+        }
         u::_clipper_ex(ClipType::ctDifference, &expolygons_provider(subject), &polygons_provider(clip), ApplySafetyOffset::No, NON_ZERO)
     }
     /// ClipperUtils.cpp:802 `intersection_ex(const ExPolygons &subject, const ExPolygons &clip)` and
     /// ClipperUtils.cpp:798 `intersection_ex(const ExPolygons &subject, const ExPolygon &clip)` on a slice of one.
     pub fn intersection_ex(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
+        if on_clipper2() {
+            return c::IntersectionEx::intersection_ex(subject, clip, ApplySafetyOffset::No);
+        }
         u::_clipper_ex(ClipType::ctIntersection, &expolygons_provider(subject), &expolygons_provider(clip), ApplySafetyOffset::No, NON_ZERO)
     }
     /// ClipperUtils.cpp:796 `intersection_ex(const ExPolygons &subject, const Polygons &clip)`
     pub fn intersection_ex_polygons(subject: &[ExPolygon], clip: &[Polygon]) -> ExPolygons {
+        if on_clipper2() {
+            return c::IntersectionEx::intersection_ex(subject, clip, ApplySafetyOffset::No);
+        }
         u::_clipper_ex(ClipType::ctIntersection, &expolygons_provider(subject), &polygons_provider(clip), ApplySafetyOffset::No, NON_ZERO)
     }
     /// ClipperUtils.cpp:815 `union_ex(const ExPolygons &subject)`
     pub fn union_ex(subject: &[ExPolygon]) -> ExPolygons {
+        if on_clipper2() {
+            return cu::union_ex_expolygons(subject);
+        }
         u::poly_tree_to_ex_polygons(&u::clipper_do_polytree(ClipType::ctUnion, &expolygons_provider(subject), &Paths::new(), NON_ZERO))
     }
     /// ClipperUtils.cpp:813 `union_ex(const Polygons &subject, PolyFillType fill_type = pftNonZero)`
     pub fn union_ex_polygons(subject: &[Polygon]) -> ExPolygons {
+        if on_clipper2() {
+            return cu::union_ex(subject);
+        }
         u::_clipper_ex(ClipType::ctUnion, &polygons_provider(subject), &Paths::new(), ApplySafetyOffset::No, NON_ZERO)
     }
     /// ClipperUtils.cpp:825-831 `union_ex(const ExPolygons &poly1, const ExPolygons &poly2, bool safety_offset_ = false)`
@@ -439,6 +465,9 @@ pub mod cx {
     }
     /// ClipperUtils.cpp:721 `union_(const Polygons &subject)`
     pub fn union_(subject: &[Polygon]) -> Polygons {
+        if on_clipper2() {
+            return cu::union_(subject);
+        }
         to_polygons(&u::clipper_do_safety_offset::<Paths>(ClipType::ctUnion, &polygons_provider(subject), &Paths::new(), NON_ZERO, ApplySafetyOffset::No))
     }
     /// ClipperUtils.cpp:727-734 `union_(const Polygons &subject, const Polygons &subject2)` (BBS: the two
@@ -452,20 +481,32 @@ pub mod cx {
     }
     /// ClipperUtils.cpp:570 `offset_ex(const ExPolygons &expolygons, const float delta, JoinType, double miterLimit)`
     pub fn offset_ex(expolygons: &[ExPolygon], delta: f32, join_type: JoinType, miter_limit: f64) -> ExPolygons {
+        if on_clipper2() {
+            return cu::offset_ex_expolygons(expolygons, delta, join_type, miter_limit);
+        }
         u::poly_tree_to_ex_polygons(&u::expolygons_offset_pt(&expolygon_paths(expolygons), delta as f64, join_type, miter_limit))
     }
     /// ClipperUtils.cpp:567-569 `offset_ex(const ExPolygon &expolygon, const float delta, JoinType, double miterLimit)`:
     /// `ClipperPaths_to_Slic3rExPolygons(expolygon_offset(...))`, an even-odd union.
     pub fn offset_ex_expolygon(expolygon: &ExPolygon, delta: f32, join_type: JoinType, miter_limit: f64) -> ExPolygons {
+        if on_clipper2() {
+            return c::OffsetEx::offset_ex(expolygon, delta, join_type, miter_limit);
+        }
         let (contour, holes) = expolygon_paths(std::slice::from_ref(expolygon)).pop().unwrap();
         u::clipper_paths_to_slic3r_ex_polygons(&u::expolygon_offset(&contour, &holes, delta as f64, join_type, miter_limit), false)
     }
     /// ClipperUtils.cpp:410 `offset(const Polygon &polygon, const float delta, JoinType, double miterLimit)`
     pub fn offset_polygon(polygon: &Polygon, delta: f32, join_type: JoinType, miter_limit: f64) -> Polygons {
+        if on_clipper2() {
+            return cu::offset_polygon(polygon, delta, join_type, miter_limit);
+        }
         to_polygons(&u::raw_offset(&vec![path_of(&polygon.points)], delta as f64, join_type, miter_limit, EndType::etClosedPolygon))
     }
     /// ClipperUtils.cpp:420 `offset(const Polylines &polylines, const float delta, JoinType, double miterLimit, EndType)`
     pub fn offset_polylines(polylines: &[Polyline], delta: f32, join_type: JoinType, miter_limit: f64, end_type: EndType) -> Polygons {
+        if on_clipper2() {
+            return cu::offset_polylines(polylines, delta, join_type, miter_limit, end_type);
+        }
         to_polygons(&u::clipper_union::<Paths>(
             &u::raw_offset_polyline(&polylines_provider(polylines), delta as f64, join_type, miter_limit, end_type),
             NON_ZERO,
@@ -474,6 +515,9 @@ pub mod cx {
     /// ClipperUtils.cpp:581-584 `offset2_ex(const ExPolygons &expolygons, const float delta1, const float delta2, JoinType,
     /// double miterLimit)`
     pub fn offset2_ex(expolygons: &[ExPolygon], delta1: f32, delta2: f32, join_type: JoinType, miter_limit: f64) -> ExPolygons {
+        if on_clipper2() {
+            return cu::offset2_ex(expolygons, delta1, delta2, join_type, miter_limit);
+        }
         u::poly_tree_to_ex_polygons(&u::offset_paths::<PolyTree>(
             &u::expolygons_offset(&expolygon_paths(expolygons), delta1 as f64, join_type, miter_limit),
             delta2 as f64,
@@ -510,6 +554,9 @@ pub mod cx {
     }
     /// ClipperUtils.cpp:927 `intersection_pl(const Polylines &subject, const ExPolygon &clip)`
     pub fn intersection_pl(subject: &[Polyline], clip: &ExPolygon) -> Polylines {
+        if on_clipper2() {
+            return cu::intersection_pl_ex(subject, std::slice::from_ref(clip));
+        }
         to_polylines_of_paths(&u::_clipper_pl_open(ClipType::ctIntersection, &polylines_provider(subject), &expolygons_provider(std::slice::from_ref(clip))))
     }
     /// ExPolygon.cpp:109-119 `ExPolygon::contains(const Point &point, bool border_result = true)`

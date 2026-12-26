@@ -8,8 +8,10 @@ use crate::exclusion_volume_geometry::{active_bed_exclusion_footprints_by_extrud
 use crate::material_type::get_adhesion_coefficient;
 use crate::model::{bed_polygon, find_max_speed, get_thermal_length_of_group};
 use crate::print_config::bed_exclude::{get_bed_excluded_regions_by_extruder, has_bed_exclude_volumes, BedExcludeRegion};
-use crate::print_config::enums::BrimType;
+use crate::print::is_tree;
+use crate::print_config::enums::{BrimType, SupportMaterialStyle};
 use crate::print_config::is_bbl_printer;
+use crate::support::support_parameters::SupportParameters;
 use libslic3r::brim::areas::append_and_translate;
 use libslic3r::brim::InstanceBrim;
 use libslic3r::clipper::JoinType;
@@ -27,7 +29,7 @@ use libslic3r::object_id::ObjectID;
 use libslic3r::print::faithful::{Print, PrintObject};
 use libslic3r::print_config::enums::PrintSequence;
 use libslic3r_snapmaker::brim::{
-    config_brim_width_by_volume_groups, ear_circle, first_support_layer_is_inner_tree, make_brim_ears_auto, make_brim_infill,
+    config_brim_width_by_volume_groups, ear_circle, make_brim_ears_auto, make_brim_infill,
 };
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::fill_base::polygons_covered_by_spacing;
@@ -53,6 +55,12 @@ fn brim_flow(print: &Print) -> FlowResult<Flow> {
 /// Print.cpp:3097-3100 `double Print::skirt_first_layer_height() const`
 fn skirt_first_layer_height(print: &Print) -> f64 {
     print.config().float("initial_layer_print_height")
+}
+
+/// `object->support_layers().front()->support_type == stInnerTree`: what `add_tree_support_layer()` (PrintObject.cpp) sets,
+/// which the organic trees do not use (SupportCommon.cpp).
+fn first_support_layer_is_inner_tree(print: &Print, object: &PrintObject) -> FlowResult<bool> {
+    Ok(is_tree(object.config().int("support_type")) && SupportParameters::new(object, print)?.support_style != SupportMaterialStyle::SmsTreeOrganic as i32)
 }
 
 /// Brim.cpp:55-59

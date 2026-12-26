@@ -39,14 +39,14 @@ fn scale_(v: f64) -> f64 {
 }
 
 // `unscale(p)`: `Vec2d(unscale<double>(p.x()), unscale<double>(p.y()))`
-fn unscale(p: &Point) -> PointF {
+pub fn unscale(p: &Point) -> PointF {
     let f = libslic3r::libslic3r::scaling_factor();
     PointF::new(p.x as f64 * f, p.y as f64 * f)
 }
 
 /// Polygon.cpp:780-797 `Polygon make_circle(double radius, double error)`. The cosine and the sine of one angle are
 /// a single call in the reference build.
-fn make_circle(radius: f64, error: f64) -> Polygon {
+pub fn make_circle(radius: f64, error: f64) -> Polygon {
     let angle: f64 = 2. * (1. - error / radius).acos();
     let num_segments: usize = (2. * std::f64::consts::PI / angle).ceil() as usize;
     let mut out = Polygon::new();

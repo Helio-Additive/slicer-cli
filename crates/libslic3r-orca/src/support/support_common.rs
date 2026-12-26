@@ -1950,6 +1950,15 @@ fn new_filler(pattern: InfillPattern) -> Box<dyn SupportFill> {
     new_own_filler(own_infill_pattern(pattern))
 }
 
+/// `Fill::new_from_type()` for the code of the shared crate that asks for a filler.
+pub struct FillFactory;
+
+impl libslic3r::support::support_common::SupportFillFactory for FillFactory {
+    fn new_from_type(&self, pattern: InfillPattern) -> Box<dyn SupportFill> {
+        new_filler(pattern)
+    }
+}
+
 /// OrcaSlicer's name of the patterns `SupportParameters` holds as the shared crate's.
 fn own_infill_pattern(pattern: InfillPattern) -> OwnInfillPattern {
     match pattern {
