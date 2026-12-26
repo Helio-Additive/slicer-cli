@@ -1209,7 +1209,7 @@ impl WipeTower2 {
         let (sin, cos) = (angle.sin(), angle.cos());
         let park_pt_on_bed = |side_x: f32| {
             let pt = writer.rotated(Vec2f::new(side_x, writer.y())) + self.m_rib_offset;
-            let bed_pt = Vec2f::new(cos * pt.x + -sin * pt.y, sin * pt.x + cos * pt.y) + self.m_wipe_tower_pos;
+            let bed_pt = Vec2f::new(pt.y.mul_add(-sin, cos * pt.x), pt.y.mul_add(cos, sin * pt.x)) + self.m_wipe_tower_pos;
             self.m_bed_polygon.contains_point(&new_scale(bed_pt))
         };
         if park_pt_on_bed(near_x) {

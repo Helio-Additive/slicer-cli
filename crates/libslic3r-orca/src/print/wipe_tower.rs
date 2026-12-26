@@ -553,8 +553,8 @@ impl Print<'_> {
         let plate_index = self.get_plate_index();
         footprint.rotate(deg2rad(config.float("wipe_tower_rotation_angle")));
         footprint.translate(Point::new(
-            scale_(config.float_at("wipe_tower_x", plate_index)) as i64,
-            scale_(config.float_at("wipe_tower_y", plate_index)) as i64,
+            scale_(config.float_at("wipe_tower_x", plate_index)).round() as i64,
+            scale_(config.float_at("wipe_tower_y", plate_index)).round() as i64,
         ));
         let printable_polys = self.get_extruder_shared_printable_polygon();
         if !printable_polys.is_empty() && !diff(std::slice::from_ref(&footprint), &printable_polys[..]).is_empty() {
@@ -632,7 +632,7 @@ impl Print<'_> {
                 //Orca: offset the wipe tower to the plate origin
                 let x = x + (config.float_at("wipe_tower_x", plate_index) + origin.x);
                 let y = y + (config.float_at("wipe_tower_y", plate_index) + origin.y);
-                Point::new(scale_(x).round_ties_even() as i64, scale_(y).round_ties_even() as i64)
+                Point::new(scale_(x).round() as i64, scale_(y).round() as i64)
             })
             .collect()
     }

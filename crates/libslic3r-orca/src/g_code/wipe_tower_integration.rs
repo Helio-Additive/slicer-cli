@@ -48,9 +48,9 @@ impl Rotation2Df {
         Rotation2Df { sin: angle.sin(), cos: angle.cos() }
     }
 
-    /// `rotation * p`: Eigen's product of a matrix and a vector, which adds two products that are functions of their own.
+    /// `rotation * p`: Eigen 5 multiplies a matrix by a vector of two floats column by column, the second one fused to the first.
     pub(crate) fn rotate(self, p: Vec2f) -> Vec2f {
-        Vec2f::new(self.cos * p.x + -self.sin * p.y, self.sin * p.x + self.cos * p.y)
+        Vec2f::new(p.y.mul_add(-self.sin, self.cos * p.x), p.y.mul_add(self.cos, self.sin * p.x))
     }
 }
 
@@ -887,8 +887,8 @@ impl<'a> GCode<'a> {
         fn wipe_tower_point_to_object_point(&self, wipe_tower_pt: Vec2f) -> Point {
         let origin = self.origin();
         Point::new(
-            scale_(wipe_tower_pt.x as f64 - origin.x).round_ties_even() as i64,
-            scale_(wipe_tower_pt.y as f64 - origin.y).round_ties_even() as i64,
+            scale_(wipe_tower_pt.x as f64 - origin.x).round() as i64,
+            scale_(wipe_tower_pt.y as f64 - origin.y).round() as i64,
         )
     }
 
