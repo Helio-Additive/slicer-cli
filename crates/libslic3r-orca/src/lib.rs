@@ -770,9 +770,8 @@ impl Engine for OrcaSlicer {
         crate::print::process_wipe_tower(this)
     }
 
-    /// Print.cpp:3692-3959: the skirt and the brim are made from the print the export reads (`print::Print::new`).
-    fn print_process_skirt_brim(&self, _this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
-        Ok(())
+    fn print_process_skirt_brim(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        print::process_skirt_brim(this)
     }
 
     /// Print.hpp:419-423, as in Snapmaker Orca.

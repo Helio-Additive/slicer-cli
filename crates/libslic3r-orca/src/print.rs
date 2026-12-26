@@ -61,11 +61,26 @@ pub use wipe_tower::{process_wipe_tower, WipeTowerData, WipeTowerStep};
 /// `tlSmooth` (PrintConfig.hpp:249-252 `enum TimelapseType`)
 pub const TL_SMOOTH: i32 = 1;
 
+/// Print.cpp:3692-3959, the step `psSkirtBrim` of `Print::process()`. The toolpaths are not simplified yet: the skirt goes
+/// around the supports as they were made.
+pub fn process_skirt_brim(live: &mut libslic3r::print::Print) -> libslic3r::Result<()> {
+    let step = || -> Result<_, String> {
+        let mut print = Print::new(live, live.extruders_model().ok_or("the print has no model")?)?;
+        print.process_skirt_brim()?;
+        Ok(print.m_skirt_brim)
+    };
+    let step = step().map_err(libslic3r::Error::Slicing)?;
+    live.engine_skirt_brim = Some(Arc::new(step));
+    Ok(())
+}
+
 /// Print.cpp:4033-4079 `Print::export_gcode`. The output path is the command line's, not a template.
 pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Path) -> libslic3r::Result<()> {
     live.set_status(80, "Generating G-code");
     let model = model_with_convex_hulls(live).map_err(libslic3r::Error::Slicing)?;
-    let print = Print::new(live, &model).map_err(libslic3r::Error::Slicing)?;
+    let mut print = Print::new(live, &model).map_err(libslic3r::Error::Slicing)?;
+    let step = live.engine_skirt_brim.as_ref().and_then(|step| step.downcast_ref::<SkirtBrimStep>());
+    print.m_skirt_brim = step.cloned().ok_or_else(|| libslic3r::Error::Slicing("the step psSkirtBrim of the print is not done".to_string()))?;
     // Factory: use BeltGCode for belt printers, plain GCode otherwise.
     if print.config().boolean("belt_printer") {
         return Err(libslic3r::Error::GCode("OrcaSlicer's BeltGCode is not ported yet".to_string()));
@@ -176,9 +191,6 @@ pub struct Print<'a> {
     m_has_auto_filament_map_result: bool,
     /// `Print::m_geometric_unprintable_filaments`: the filaments whose extrusions each extruder cannot reach
     m_geometric_unprintable_filaments: Vec<BTreeSet<i32>>,
-    /// `Print::m_slice_used_filaments` and `Print::m_slice_used_filaments_first_layer` (Print.hpp:1249-1253)
-    m_slice_used_filaments: Vec<u32>,
-    m_slice_used_filaments_first_layer: Vec<u32>,
     /// `Print::m_filament_self_index` (Print.cpp:5130-5162)
     m_filament_self_index: Vec<i32>,
     /// `Print::m_default_object_config`, `Print::m_default_region_config`
@@ -196,6 +208,12 @@ pub struct Print<'a> {
     m_entity_places: Arc<HashMap<usize, EntityPlace>>,
     /// `Print::m_tool_ordering` and `Print::m_wipe_tower_data`
     m_wipe_tower: Arc<WipeTowerStep>,
+    m_skirt_brim: SkirtBrimStep,
+}
+
+/// What the step `psSkirtBrim` leaves in the print. The live print keeps it from the step to the export.
+#[derive(Clone, Default)]
+struct SkirtBrimStep {
     /// Ordered collections of extrusion paths to build skirt loops, in print coordinates.
     m_skirt: ExtrusionEntityCollection,
     /// The skirts and brims by the objects they go around.
@@ -208,6 +226,9 @@ pub struct Print<'a> {
     /// purge line.
     m_first_layer_convex_hull: Polygon,
     m_skirt_convex_hull: Vec<Point>,
+    /// `Print::m_slice_used_filaments` and `Print::m_slice_used_filaments_first_layer` (Print.hpp:1249-1253)
+    m_slice_used_filaments: Vec<u32>,
+    m_slice_used_filaments_first_layer: Vec<u32>,
 }
 
 /// PrintApply.cpp:1612-1640, in `Print::apply()`: `filament_map_2`, the place of each filament's extruder variant in the values of
@@ -240,8 +261,8 @@ fn slots_of_filaments(full_config: &DynamicPrintConfig, filament_maps: &[i32]) -
 }
 
 impl<'a> Print<'a> {
-    /// The print whose toolpaths are done, for the export.
-    pub fn new(live: &'a libslic3r::print::Print, model: &'a Model) -> Result<Self, String> {
+    /// The print whose step `psWipeTower` is done.
+    fn new(live: &'a libslic3r::print::Print, model: &'a Model) -> Result<Self, String> {
         let mut this = Self::view(live, model)?;
         let step = live.engine_wipe_tower.clone().ok_or("the step psWipeTower of the print is not done")?;
         this.m_wipe_tower = step.downcast::<WipeTowerStep>().map_err(|_| "the prime tower of the print is another engine's")?;
@@ -259,7 +280,6 @@ impl<'a> Print<'a> {
             // Print.cpp:4808
             this.update_filament_self_index_cache();
         }
-        this.process_skirt_brim()?;
         Ok(this)
     }
 
@@ -333,8 +353,6 @@ impl<'a> Print<'a> {
             m_layered_nozzle_group_result: None,
             m_has_auto_filament_map_result: false,
             m_geometric_unprintable_filaments: Vec::new(),
-            m_slice_used_filaments: Vec::new(),
-            m_slice_used_filaments_first_layer: Vec::new(),
             m_filament_self_index: Vec::new(),
             m_filament_overrides,
             instances,
@@ -342,11 +360,7 @@ impl<'a> Print<'a> {
             m_entity_places: Arc::new(entity_places(live.objects(), &m_perimeters)),
             m_perimeters: Arc::new(m_perimeters),
             m_wipe_tower: Arc::default(),
-            m_skirt: ExtrusionEntityCollection::new(),
-            m_skirt_brim_groups: Vec::new(),
-            m_brim_map: Vec::new(),
-            m_first_layer_convex_hull: Polygon::default(),
-            m_skirt_convex_hull: Vec::new(),
+            m_skirt_brim: SkirtBrimStep::default(),
         };
         // PrintApply.cpp:1709
         this.update_filament_self_index_cache();
@@ -700,9 +714,9 @@ impl<'a> Print<'a> {
     /// Print.hpp:1253 `std::vector<unsigned int> get_slice_used_filaments(bool first_layer) const`
     pub fn get_slice_used_filaments(&self, first_layer: bool) -> &[u32] {
         if first_layer {
-            &self.m_slice_used_filaments_first_layer
+            &self.m_skirt_brim.m_slice_used_filaments_first_layer
         } else {
-            &self.m_slice_used_filaments
+            &self.m_skirt_brim.m_slice_used_filaments
         }
     }
 
@@ -991,34 +1005,30 @@ impl<'a> Print<'a> {
     }
 
     pub fn first_layer_convex_hull(&self) -> &Polygon {
-        &self.m_first_layer_convex_hull
+        &self.m_skirt_brim.m_first_layer_convex_hull
     }
 
     /// Print.cpp:3692-3959, the step `psSkirtBrim` of `Print::process()`.
     fn process_skirt_brim(&mut self) -> Result<(), String> {
-        self.m_skirt.entities.clear();
-        self.m_skirt_convex_hull.clear();
-        self.m_first_layer_convex_hull.points.clear();
-        self.m_skirt_brim_groups.clear();
-        self.m_brim_map = vec![ExtrusionEntityCollection::new(); self.objects().len()];
+        self.m_skirt_brim = SkirtBrimStep { m_brim_map: vec![ExtrusionEntityCollection::new(); self.objects().len()], ..Default::default() };
 
         let step = self.m_wipe_tower.clone();
         if let Some(sequential) = &step.sequential {
             // Print.cpp:3753-3889, done before the brim.
-            self.m_slice_used_filaments_first_layer = sequential.first_layer_used_filaments.clone();
-            self.m_slice_used_filaments = sequential.used_filaments.clone();
+            self.m_skirt_brim.m_slice_used_filaments_first_layer = sequential.first_layer_used_filaments.clone();
+            self.m_skirt_brim.m_slice_used_filaments = sequential.used_filaments.clone();
         } else {
             // Print.cpp:3890-3902
             let mut tool_ordering = self.tool_ordering().clone();
             tool_ordering.assign_custom_gcodes(self);
 
             let first_layer_used_filaments = tool_ordering.layer_tools().first().map(|layer_tools| layer_tools.extruders.clone()).unwrap_or_default();
-            self.m_slice_used_filaments_first_layer = first_layer_used_filaments;
-            self.m_slice_used_filaments = tool_ordering.all_extruders().to_vec();
+            self.m_skirt_brim.m_slice_used_filaments_first_layer = first_layer_used_filaments;
+            self.m_skirt_brim.m_slice_used_filaments = tool_ordering.all_extruders().to_vec();
         }
 
         if self.has_brim() {
-            for (brim_map, brims) in self.m_brim_map.iter_mut().zip(&self.live.instance_brims) {
+            for (brim_map, brims) in self.m_skirt_brim.m_brim_map.iter_mut().zip(&self.live.instance_brims) {
                 brim_map.entities.extend(brims.instances.values().flat_map(|instance| instance.brim.entities.iter().cloned()));
             }
             let mut islands_area = self.live.brim_islands_area().to_vec();
@@ -1026,7 +1036,7 @@ impl<'a> Print<'a> {
                 poly_ex.douglas_peucker(scaled_resolution());
             }
             for poly in union_2(&self.first_layer_islands(), &islands_area) {
-                self.m_first_layer_convex_hull.points.extend(poly.points);
+                self.m_skirt_brim.m_first_layer_convex_hull.points.extend(poly.points);
             }
         }
 
@@ -1225,10 +1235,10 @@ impl<'a> Print<'a> {
                 group_skirt.reverse();
                 // Orca: Keep m_skirt filled for code that still reads a flat
                 // skirt collection.
-                self.m_skirt.entities.extend(group_skirt.entities.iter().cloned());
+                self.m_skirt_brim.m_skirt.entities.extend(group_skirt.entities.iter().cloned());
             }
             if !group_skirt.entities.is_empty() || !group_brims.is_empty() {
-                self.m_skirt_brim_groups.push(SkirtBrimGroup { skirt: group_skirt, instances: group.instances, brims: group_brims });
+                self.m_skirt_brim.m_skirt_brim_groups.push(SkirtBrimGroup { skirt: group_skirt, instances: group.instances, brims: group_brims });
             }
         }
         Ok(has_shared_per_object_skirt)
@@ -1294,7 +1304,7 @@ impl<'a> Print<'a> {
 
         let outer = distance + 0.5_f32 * scale_(spacing as f64) as f32;
         for poly in hull.offset(outer, JoinType::jtRound, arc_tolerance) {
-            self.m_skirt_convex_hull.extend(poly.points);
+            self.m_skirt_brim.m_skirt_convex_hull.extend(poly.points);
         }
         Ok(())
     }
@@ -1408,14 +1418,14 @@ impl<'a> Print<'a> {
 
     /// Print.cpp:3144-3155
     fn finalize_first_layer_convex_hull(&mut self) {
-        let mut points = std::mem::take(&mut self.m_first_layer_convex_hull.points);
-        points.extend_from_slice(&self.m_skirt_convex_hull);
+        let mut points = std::mem::take(&mut self.m_skirt_brim.m_first_layer_convex_hull.points);
+        points.extend_from_slice(&self.m_skirt_brim.m_skirt_convex_hull);
         if points.is_empty() {
             // Neither skirt nor brim was extruded. Collect points of printed objects from 1st layer.
             points.extend(self.first_layer_islands().into_iter().flat_map(|poly| poly.points));
         }
         points.extend(self.first_layer_wipe_tower_corners());
-        self.m_first_layer_convex_hull = convex_hull_points(points);
+        self.m_skirt_brim.m_first_layer_convex_hull = convex_hull_points(points);
     }
 
     /// Print.cpp:3004-3027
@@ -1453,11 +1463,11 @@ impl<'a> Print<'a> {
     }
 
     pub fn skirt(&self) -> &ExtrusionEntityCollection {
-        &self.m_skirt
+        &self.m_skirt_brim.m_skirt
     }
 
     pub fn skirt_brim_groups(&self) -> &[SkirtBrimGroup] {
-        &self.m_skirt_brim_groups
+        &self.m_skirt_brim.m_skirt_brim_groups
     }
 
     /// The tool ordering of an object printed by itself: `ToolOrdering(object, first_extruder)` and `sort_and_build_data`.
@@ -1497,7 +1507,7 @@ impl<'a> Print<'a> {
 
     /// `m_brimMap` of an object
     pub fn brim(&self, object_idx: usize) -> &ExtrusionEntityCollection {
-        &self.m_brim_map[object_idx]
+        &self.m_skirt_brim.m_brim_map[object_idx]
     }
 
     /// Print.cpp:3530-3538
