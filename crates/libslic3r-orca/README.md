@@ -5,8 +5,10 @@ What the three engines share is in [`crates/libslic3r`](../libslic3r); nothing s
 
 ## Status
 
-Not a slicer yet. `slicer_cli-rust` carries this crate and picks it with `--engine orca`, and refuses to
-slice with it until the port follows OrcaSlicer; use `slicer_cli-orcaslicer` until then. `UNFINISHED_ENGINE=1` lets the
+Of 974 jobs, compared with OrcaSlicer's own C++ at `74449c7`, 929 are byte-identical and 43 are refused by both programs; the
+two others have random fuzzy skin. Belt printers, the choice of a nozzle per layer and the calibration prints are not
+compared yet. `slicer_cli-rust` carries this crate and picks it with `--engine orca`, and still
+refuses to slice with it; use `slicer_cli-orcaslicer`. `UNFINISHED_ENGINE=1` lets the
 run through, for work on the port.
 
 Here today, from the pin (`references/OrcaSlicer`, `f92a7c0`, OrcaSlicer 2.5.2), each checked against the C++:

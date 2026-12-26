@@ -34,7 +34,10 @@ read, because the option table is the engine's too.
 Only Bambu Studio slices without a switch. A run with `--engine orca` or `--engine snapmaker` is refused (return
 code -2) with the name of the C++ program to use, until the port follows that engine. Snapmaker Orca is close: 480 of 488
 jobs and 1,077 jobs over its shipped presets are byte-identical to its C++ ([its README](../../crates/libslic3r-snapmaker/README.md) has what is
-left). OrcaSlicer's G-code is not that engine's yet. `UNFINISHED_ENGINE=1` lets it run, for work on the port, and `slicer-parity`
+left). OrcaSlicer is as close: of 974 jobs over its fills, walls, supports, mixed filaments, carriages and collision volumes,
+929 are byte-identical and 43 are refused by both; the two others have random fuzzy skin. 421 command lines over its
+projects give the C++'s result too. Fourteen real projects, sliced with the values of the presets and with their own, give
+the G-code or the refusal of the C++ on both engines. `UNFINISHED_ENGINE=1` lets them run, for work on the port, and `slicer-parity`
 always does, for a job with `"engine": "orca"` or `"snapmaker"`.
 
 What is ported for the two is checked against their own C++: the option tables (881 settings of
@@ -421,6 +424,23 @@ settings move with the engine pin.
 C++ binary moved the Majora score by about 900 lines and Benchy arachne by 19.
 One Majora run scored against another reaches 99.87% to 99.92% in order (R855);
 the multi-material segmentation differs between runs on 80 of its 656 layers.
+
+## Fuzzing the settings
+
+`scripts/parity/benchy_fuzz.py` slices the Benchy with a C++ program and with `slicer_cli-rust` under settings nobody chose:
+it takes the values from the C++ program's own `--list-settings`, on top of a printer preset, and deals them 1 to 32 a job.
+A job passes when the G-code is identical or both programs refuse it with the same sentence; one that differs is reduced to
+the smallest set of settings that still does. The same seed gives the same jobs.
+
+```sh
+python3 scripts/parity/benchy_fuzz.py --engine orca --cpp <slicer_cli-orcaslicer> --rust target/release/slicer_cli-rust \
+    --printer "Voron 2.4 350 0.4 nozzle" --seed 1 --count 200 --out target/fuzz-orca
+python3 scripts/parity/benchy_fuzz.py --out target/fuzz-orca --again    # after a fix: the jobs that did not pass
+python3 scripts/parity/benchy_fuzz.py --out target/fuzz-orca --report   # what differs, and how many settings are covered
+```
+
+The C++ program must run on one worker thread, and random fuzzy skin is left out unless both programs take a fixed seed
+(`--fuzzy-skin`).
 
 ## Scores
 
