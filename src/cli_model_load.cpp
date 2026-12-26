@@ -835,10 +835,28 @@ static void note_mesh_state(const Slic3r::ModelObject& object, const std::string
                           "); the slice uses the repaired mesh of " + std::to_string(facts["number_of_facets"].get<size_t>()) +
                           " triangles."}});
     }
-    if (!facts["manifold"].get<bool>() || facts["open_edges"].get<int>() > 0)
+    if (facts["open_edges"].get<int>() > 0)
         emit({{"event", "model_warning"}, {"tag", "MeshNotClosed"}, {"path", file}, {"open_edges", facts["open_edges"]},
               {"message", "The mesh from " + name + " is not a closed solid (" +
                           std::to_string(facts["open_edges"].get<int>()) + " open edges); the slice may miss or fill in parts of it."}});
+#ifdef ENGINE_BAMBU
+    // A closed mesh can still be no solid body: an edge of more than two
+    // triangles, or a point where surfaces touch. Only this engine counts them
+    // (MeshDiagnostics.cpp 419 and 450 at 7aff212); the Orca engines count open
+    // edges alone (TriangleMesh.hpp 89 at 74449c7, 83 at 4e2cec3).
+    const int edges = facts["non_manifold_edges"].get<int>(), vertices = facts["non_manifold_vertices"].get<int>();
+    if (edges > 0 || vertices > 0) {
+        std::string what;
+        if (edges > 0)
+            what = std::to_string(edges) + " edge(s) shared by more than two triangles";
+        if (vertices > 0)
+            what += (what.empty() ? "" : " and ") + std::to_string(vertices) + " point(s) where surfaces touch";
+        emit({{"event", "model_warning"}, {"tag", "MeshNotManifold"}, {"path", file},
+              {"non_manifold_edges", edges}, {"non_manifold_vertices", vertices},
+              {"message", "The mesh from " + name + " is non-manifold: it has " + what +
+                          "; the slice may miss or fill in parts of it there."}});
+    }
+#endif
     if (object.volumes.size() == 1 && facts["number_of_parts"].get<int>() > 1)
         emit({{"event", "model_warning"}, {"tag", "ModelHasSeveralBodies"}, {"path", file},
               {"number_of_parts", facts["number_of_parts"]},

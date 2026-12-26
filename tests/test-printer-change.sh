@@ -9,6 +9,8 @@
 #     run gives as a flag still wins; the result says what stayed;
 #   - a setting the maker changed to the value the project's own preset has
 #     today, which the new printer's process changes, is reported as not kept;
+#   - a value for which the new printer's preset only adds another nozzle
+#     variant's value is not reported as replaced;
 #   - the result states the file's and the printed value of each replaced setting;
 #   - a prime tower too big for the bed is named in the refusal, with its size
 #     and the settings that change it, not an object that fits;
@@ -251,6 +253,41 @@ PYEOF
         "$e: a maker's setting that printed was reported as replaced ($key)"
     pass "$e reports a maker's setting the load took off the changed list"
 }
+# A filament value for which the new printer's preset only adds a value for
+# another nozzle variant (21 becomes 21,29) printed as the file states it and is
+# not reported; one whose own variant prints with another value is.
+variant_case() {   # NAME BINARY
+    local e=$1 bin=$2
+    # A project saved for the X1 Carbon by this command line states the standard
+    # nozzle's values only; the fixture states both nozzles' values.
+    run $e-variant-one "$bin" cube.stl --printer-preset "Bambu Lab X1 Carbon 0.4 nozzle" --export-3mf one.3mf
+    python3 - "$e" <<'PYEOF'
+import json, sys, zipfile
+e = sys.argv[1]
+one = e + "-variant-one/out/one.3mf"
+key = "filament_max_volumetric_speed"
+for src, name, stated, value in ((one, "same", 1, None), (one, "other", 1, ["17"]), ("maker.3mf", "second", 2, ["21", "17"])):
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile("%s-variant-%s.3mf" % (e, name), "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "Metadata/project_settings.config":
+                d = json.loads(data)
+                assert len(d[key]) == stated, d[key]
+                d[key] = value or d[key]
+                data = json.dumps(d, indent=4).encode("utf-8")
+            zout.writestr(item, data)
+PYEOF
+    run $e-variant-same "$bin" $e-variant-same.3mf --printer-preset "$A1M"
+    check $e-variant-same 'rc == 0 and g.get("filament_max_volumetric_speed", "").count(",") == 1 and "filament_max_volumetric_speed" not in r["settings_replaced_by_presets"] and "filament_retraction_length" not in r["settings_replaced_by_presets"]' \
+        "$e: a value the new printer's preset only adds a nozzle variant to was reported as replaced"
+    local stated='[v["file_value"] for v in r["settings_replaced_values"] if v["key"] == "filament_max_volumetric_speed"]'
+    run $e-variant-other "$bin" $e-variant-other.3mf --printer-preset "$A1M"
+    check $e-variant-other "rc == 0 and $stated == [\"17\"]" "$e: a replaced value was not reported beside an added nozzle variant"
+    run $e-variant-second "$bin" $e-variant-second.3mf --printer-preset "$A1M"
+    check $e-variant-second "rc == 0 and $stated == [\"21,17\"]" "$e: a value replaced in one of two nozzle variants was not reported"
+    pass "$e reports a filament value the preset replaced, not one it adds a nozzle variant to"
+}
+variant_case bambu "$B"
 dropped_case bambu "$B" "$A1M" elefant_foot_compensation 0.15 0
 [ -z "$O" ] || dropped_case orca "$O" "$A1M" elefant_foot_compensation 0.15 0
 [ -z "$S" ] || dropped_case snapmaker "$S" "$U1" enable_arc_fitting 1 0

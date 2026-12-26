@@ -18,7 +18,7 @@
     "multi_zone": "0",
     "use_extruder_rotation_volume": "0",
     "use_active_pellet_feeding": "0",
-    "machine_start_gcode": "G90 ; use absolute coordinates\nM83 ; extruder relative mode\nM104 S[nozzle_temperature_initial_layer] ; lower zone: the nozzle\nM104 T1 S{multi_zone_1_initial_layer[0]} ; upper zone: melts the pellets in the screw\nM140 S[bed_temperature_initial_layer_single]\nM190 S[bed_temperature_initial_layer_single]\nM109 S[nozzle_temperature_initial_layer]\nG28 ; home all axes\nG1 Z50 F240\nG1 X2.0 Y10 F3000\nG1 Z0.28 F240\n",
+    "machine_start_gcode": "G90 ; use absolute coordinates\nM83 ; extruder relative mode\nM104 S[nozzle_temperature_initial_layer] ; lower zone: the nozzle\nM104 T1 S{multi_zone_1_initial_layer[0]} ; upper zone: melts the pellets in the screw\nM140 S[bed_temperature_initial_layer_single]\nM190 S[bed_temperature_initial_layer_single]\nM109 S[nozzle_temperature_initial_layer]\nTEMPERATURE_WAIT SENSOR=\"heater_generic extruder1\" MINIMUM={multi_zone_1_initial_layer[0]-2} MAXIMUM={multi_zone_1_initial_layer[0]+3} ; wait for the upper zone\nG28 ; home all axes\nG1 Z50 F240\nG1 X2.0 Y10 F3000\nG1 Z0.28 F240\n",
     "machine_end_gcode": "G1 Z{min(max_layer_z+10, printable_height)} F600 ; lift the nozzle off the print\nG1 X5 Y425 F3000 ; present the print\nG1 Z{max(min(max_layer_z+70, printable_height-10), min(max_layer_z+10, printable_height))} F600\nM140 S0\nM104 S0\nM104 T1 S0\nM107\nM84 X Y E\n",
     "before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;[layer_z]\n",
     "layer_change_gcode": ";AFTER_LAYER_CHANGE\n;[layer_z]\n{if layer_num==1 && multi_zone_1_temperature[0]!=multi_zone_1_initial_layer[0]}M104 T1 S{multi_zone_1_temperature[0]}\n{endif}",
