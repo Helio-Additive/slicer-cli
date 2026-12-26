@@ -1,8 +1,9 @@
 //! `class WipeTowerIntegration` (GCode.hpp:103-226, GCode.cpp:878-2198): the prime tower's G-code among the print's.
 //!
-//! PARTIAL: `append_tcr` (GCode.cpp:1102-1681), the tool change on a tower of type 1, comes with that tower
-//! (`GCode/WipeTower.cpp`); `Print::_make_wipe_tower` refuses it. `capture_toolchange_position` (8435-8444) has nothing to
-//! capture without the travel around the exclusion volumes of a bed, which the export refuses.
+//! PARTIAL: `capture_toolchange_position` (8435-8444) has nothing to capture without the travel around the exclusion volumes of
+//! a bed, which the export refuses.
+
+mod append_tcr;
 
 use super::travel::check_add_eol;
 use super::{ExportResult, GCode, GCodeOutputStream, LayerToPrint};
@@ -10,7 +11,7 @@ use crate::g_code_writer::{gcode_flavor, is_approx, LiftType};
 use crate::gcode::g_code_processor::{reserved_tag, ETags};
 use crate::gcode::print_extents;
 use crate::gcode::wipe_tower::{
-    flush_planner_queue_command, wipe_tower_layer_is_combined_away, wipe_tower_layer_is_sparse,
+    compute_compacted_wipe_tower_z, flush_planner_queue_command, wipe_tower_layer_is_combined_away, wipe_tower_layer_is_sparse,
     wipe_tower_sparse_layers_combined, wipe_tower_sparse_layers_skipped, ToolChangeResult, Vec2f,
 };
 use crate::gcode::wipe_tower2::{never_skip_tag, use_gap_wall, wait_for_temp_enabled, wait_for_temp_tag};
@@ -54,8 +55,10 @@ impl Rotation2Df {
     }
 }
 
-/// The parsing of a move in `post_process_wipe_tower_moves` (GCode.cpp:2025-2046).
+/// The parsing of a move in `post_process_wipe_tower_moves` (GCode.cpp:2025-2046) and in `transform_gcode` (619-637).
 struct MoveLine {
+    /// The line without its tag.
+    line: String,
     /// The line without its X and Y.
     rest: String,
     never_skip: bool,
@@ -90,7 +93,7 @@ fn take_position(mut line: String, pos: &mut Vec2f) -> MoveLine {
         }
         left = &left[len..];
     }
-    MoveLine { rest, never_skip }
+    MoveLine { line, rest, never_skip }
 }
 
 /// The lines of `while (stream) { std::getline(stream, line); ... }`: one more than there are, empty after a line end.
@@ -334,6 +337,8 @@ pub struct WipeTowerIntegration<'a> {
     m_sparse_layers_skipped: bool,
     /// Combined tower layers are thicker than the object layer they sit on, the only case where the tower's height needs a tag.
     m_sparse_layers_combined: bool,
+    /// Print z of the compacted tower per planned layer. Empty when the tower is not compacted.
+    m_compacted_tower_z: Vec<f32>,
 }
 
 impl<'a> WipeTowerIntegration<'a> {
@@ -342,6 +347,7 @@ impl<'a> WipeTowerIntegration<'a> {
         let plate_idx = print.get_plate_index();
         let data = print.wipe_tower_data();
         let z_offset = config.float("z_offset");
+        let sparse_layers_skipped = wipe_tower_sparse_layers_skipped(config);
         let extruder_offset = |filament_map: &i32| {
             let offset = config.point_at("extruder_offset", (filament_map - 1) as usize);
             Vec2f::new(offset.x as f32, offset.y as f32)
@@ -364,8 +370,9 @@ impl<'a> WipeTowerIntegration<'a> {
                 && print.get_slice_used_filaments(false).len() <= 1,
             m_is_first_print: true,
             m_z_offset: z_offset,
-            m_sparse_layers_skipped: wipe_tower_sparse_layers_skipped(config),
+            m_sparse_layers_skipped: sparse_layers_skipped,
             m_sparse_layers_combined: wipe_tower_sparse_layers_combined(config),
+            m_compacted_tower_z: if sparse_layers_skipped { compute_compacted_wipe_tower_z(&data.tool_changes, z_offset as f32) } else { Vec::new() },
         }
     }
 
@@ -464,6 +471,17 @@ impl<'a> WipeTowerIntegration<'a> {
         bed_polygons
     }
 
+    /// The corners of a box of the tower in object coordinates, `transform` being that of the points of a tool change.
+    fn tower_polygon(&self, gcodegen: &GCode<'_>, min: Vec2d, max: Vec2d, transform: impl Fn(Vec2f) -> Vec2f) -> Polygon {
+        let mut poly = BoundingBox::new_from_points(scaled(min), scaled(max)).polygon();
+        for p in &mut poly.points {
+            let corner = unscale(*p);
+            let corner = transform(Vec2f::new(corner.x as f32, corner.y as f32));
+            *p = gcodegen.wipe_tower_point_to_object_point(corner + self.plate_origin_2d());
+        }
+        poly
+    }
+
     /// GCode.cpp:1022-1069. With skip points enabled the Type2 tower wall has an opening at each toolchange's
     /// entry (tcr.start_pos): route the approach around the tower's bounding box so the
     /// nozzle enters through that opening instead of dragging across the printed wall
@@ -478,15 +496,7 @@ impl<'a> WipeTowerIntegration<'a> {
         }
         // Transform tower-local corners exactly like the tcr points; a rotated tower gets a
         // conservative axis-aligned envelope from the result.
-        let tower_polygon = |gcodegen: &GCode<'_>, min: Vec2d, max: Vec2d| {
-            let mut poly = BoundingBox::new_from_points(scaled(min), scaled(max)).polygon();
-            for p in &mut poly.points {
-                let corner = unscale(*p);
-                let corner = self.transform_wt2_pt(Vec2f::new(corner.x as f32, corner.y as f32));
-                *p = gcodegen.wipe_tower_point_to_object_point(corner + self.plate_origin_2d());
-            }
-            poly
-        };
+        let tower_polygon = |gcodegen: &GCode<'_>, min: Vec2d, max: Vec2d| self.tower_polygon(gcodegen, min, max, |pt| self.transform_wt2_pt(pt));
         // The avoid envelope covers the first-layer brim (and rib flare), which a travel may
         // cross freely: early-out only when the approach already starts over the tower body
         // itself, so a start between the wall and the brim edge still gets routed in through
@@ -746,7 +756,7 @@ impl<'a> WipeTowerIntegration<'a> {
         Ok(gcode)
     }
 
-    /// GCode.cpp:2086-2096
+    /// GCode.cpp:2086-2096. Only a tower of type 2 primes the filaments.
     fn prime(&self, gcodegen: &mut GCode<'_>) -> ExportResult<String> {
         let mut gcode = String::new();
         for tcr in self.m_data.priming.iter().filter(|tcr| !tcr.extrusions.is_empty()) {
@@ -755,10 +765,44 @@ impl<'a> WipeTowerIntegration<'a> {
         Ok(gcode)
     }
 
-    /// GCode.cpp:2098-2158, for a tower of type 2.
+    /// GCode.hpp:170. The current tower layer's z in the G-code frame, where a joined layer prints its purges.
+    fn joined_tower_z(&self, tool_changes: &[ToolChangeResult]) -> f64 {
+        tool_changes[0].print_z as f64 + self.m_z_offset
+    }
+
+    /// GCode.cpp:2098-2158
     fn tool_change(&mut self, gcodegen: &mut GCode<'_>, extruder_id: i32, finish_layer: bool) -> ExportResult<String> {
         let mut gcode = String::new();
         let Some(tool_changes) = self.layer_tool_changes() else { return Ok(gcode) };
+        if gcodegen.print.wipe_tower_type_is_type1() {
+            // Calculate where the wipe tower layer will be printed. -1 means that print z will not change,
+            // resulting in a wipe tower with sparse layers.
+            let mut wipe_tower_z = -1.;
+            // Folded into a later, thicker layer that prints at its own z: nothing to emit.
+            let mut ignore_sparse = wipe_tower_layer_is_combined_away(tool_changes);
+            if self.m_sparse_layers_skipped {
+                ignore_sparse = wipe_tower_layer_is_sparse(tool_changes);
+                wipe_tower_z = self.m_compacted_tower_z[self.m_layer_idx as usize] as f64;
+            } else if self.m_layer_joined {
+                wipe_tower_z = self.joined_tower_z(tool_changes);
+            }
+
+            if (self.m_enable_timelapse_print || self.m_enable_wrapping_detection) && self.m_is_first_print {
+                let first = tool_changes.first().ok_or(GENERATION_FAILED)?;
+                gcode += &self.append_tcr(gcodegen, first, first.new_tool, wipe_tower_z)?;
+                self.m_tool_change_idx += 1;
+                self.m_is_first_print = false;
+            }
+
+            if gcodegen.m_writer.need_toolchange(extruder_id as u32) || finish_layer {
+                let tcr = tool_changes.get(self.m_tool_change_idx).ok_or(GENERATION_FAILED)?;
+                if !ignore_sparse {
+                    gcode += &self.append_tcr(gcodegen, tcr, extruder_id, wipe_tower_z)?;
+                    self.m_tool_change_idx += 1;
+                }
+            }
+            return Ok(gcode);
+        }
         if !gcodegen.m_writer.need_toolchange(extruder_id as u32) && !finish_layer {
             return Ok(gcode);
         }
@@ -776,8 +820,7 @@ impl<'a> WipeTowerIntegration<'a> {
                 wipe_tower_z = self.m_last_wipe_tower_print_z + tool_changes[0].layer_height as f64;
             }
         } else if self.m_layer_joined {
-            // The current tower layer's z in the G-code frame, where a joined layer prints its purges.
-            wipe_tower_z = tool_changes[0].print_z as f64 + self.m_z_offset;
+            wipe_tower_z = self.joined_tower_z(tool_changes);
         }
 
         if !ignore_sparse {
@@ -812,10 +855,11 @@ impl<'a> WipeTowerIntegration<'a> {
         Ok(true)
     }
 
-    /// GCode.cpp:2187-2198. Print is finished. Now it remains to unload the filament safely with ramming over the wipe tower.
+    /// GCode.cpp:2187-2198. Print is finished. Now it remains to unload the filament safely with ramming over the wipe tower,
+    /// which one of type 1 leaves to the end G-code.
     fn finalize(&self, gcodegen: &mut GCode<'_>) -> ExportResult<String> {
         let mut gcode = String::new();
-        if let Some(final_purge) = self.m_data.final_purge.as_ref().filter(|purge| !purge.gcode.is_empty()) {
+        if let Some(final_purge) = self.m_data.final_purge.as_ref().filter(|purge| !gcodegen.print.wipe_tower_type_is_type1() && !purge.gcode.is_empty()) {
             if (gcodegen.m_writer.get_position().z - final_purge.print_z as f64).abs() > EPSILON {
                 gcode += &gcodegen.change_layer(final_purge.print_z as f64);
             }
@@ -884,7 +928,8 @@ impl<'a> GCode<'a> {
         Ok(())
     }
 
-        fn wipe_tower_point_to_object_point(&self, wipe_tower_pt: Vec2f) -> Point {
+    /// GCode.cpp:751-754
+    fn wipe_tower_point_to_object_point(&self, wipe_tower_pt: Vec2f) -> Point {
         let origin = self.origin();
         Point::new(
             scale_(wipe_tower_pt.x as f64 - origin.x).round() as i64,

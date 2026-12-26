@@ -6,8 +6,8 @@
 //! the fill of a layer, its walls and its brim.
 
 mod plan;
-mod wall;
-mod writer;
+pub(super) mod wall;
+pub(super) mod writer;
 
 use crate::gcode::g_code_processor::ETags;
 use crate::gcode::wipe_tower::{
@@ -63,10 +63,10 @@ pub fn wait_for_temp_enabled(config: &DynamicPrintConfig) -> bool {
 }
 
 /// `1.f - float(M_PI) / 4.f`
-const SQUISH: f32 = 1. - std::f32::consts::PI / 4.;
+pub(super) const SQUISH: f32 = 1. - std::f32::consts::PI / 4.;
 
 /// WipeTower2.cpp:319-322: the length of the extrusion line that holds the given volume.
-fn volume_to_length(volume: f32, line_width: f32, layer_height: f32) -> f32 {
+pub(super) fn volume_to_length(volume: f32, line_width: f32, layer_height: f32) -> f32 {
     cpp_max(0., volume / (layer_height * (-layer_height).mul_add(SQUISH, line_width)))
 }
 
@@ -76,7 +76,7 @@ fn length_to_volume(length: f32, line_width: f32, layer_height: f32) -> f32 {
 }
 
 /// `Point::new_scale(Vec2f)`: a division of doubles, truncated.
-fn new_scale(v: Vec2f) -> Point {
+pub(super) fn new_scale(v: Vec2f) -> Point {
     Point::new(scale_(v.x as f64) as i64, scale_(v.y as f64) as i64)
 }
 

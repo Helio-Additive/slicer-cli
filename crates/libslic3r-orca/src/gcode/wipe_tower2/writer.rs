@@ -19,7 +19,7 @@ pub(super) fn tag(tag: ETags) -> &'static str {
 }
 
 /// `unscaled<float>(Point)`
-pub(super) fn unscaled_f(p: &Point) -> Vec2f {
+pub(crate) fn unscaled_f(p: &Point) -> Vec2f {
     let sf = scaling_factor() as f32;
     Vec2f::new(p.x as f32 * sf, p.y as f32 * sf)
 }
@@ -30,7 +30,7 @@ pub(crate) fn hypot_f(dx: f32, dy: f32) -> f32 {
 }
 
 /// `(a - b).squaredNorm()` of two `Vec2f`
-fn squared_distance(a: Vec2f, b: Vec2f) -> f32 {
+pub(crate) fn squared_distance(a: Vec2f, b: Vec2f) -> f32 {
     let d = a - b;
     d.x * d.x + d.y * d.y
 }

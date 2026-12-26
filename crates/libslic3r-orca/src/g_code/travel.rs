@@ -36,6 +36,20 @@ const ZHT_NORMAL: i32 = 1;
 const ZHT_SLOPE: i32 = 2;
 const ZHT_SPIRAL: i32 = 3;
 
+/// GCode.cpp:1412-1413, 1452 and 1457-1470, and the same of `set_extruder`: the purge of a filament change, in one piece and
+/// in the pieces that the custom G-code flushes.
+pub(super) fn set_flush_length_keys(config: &mut DynamicConfig, volume: f32, length: f32) {
+    let mut float = |key: &str, value: f32| config.set_key_value(key, Box::new(ConfigOptionFloat::with_value(value as f64)));
+    float("first_flush_volume", length / 2.0);
+    float("second_flush_volume", length / 2.0);
+    float("flush_length", length);
+    let flush_count = cpp_min(G_MAX_FLUSH_COUNT, (volume / G_PURGE_VOLUME_ONE_TIME).round() as i32);
+    let flush_unit = length / flush_count as f32;
+    for flush_idx in 0..G_MAX_FLUSH_COUNT {
+        float(&format!("flush_length_{}", flush_idx + 1), if flush_idx < flush_count { flush_unit } else { 0.0 });
+    }
+}
+
 /// GCode.cpp:217-222. Only add a newline in case the current G-code does not end with a newline.
 pub(super) fn check_add_eol(gcode: &mut String) {
     if !gcode.is_empty() && !gcode.ends_with('\n') {
@@ -533,7 +547,7 @@ impl<'a> GCode<'a> {
     }
 
     /// The column of every filament at the current layer.
-    fn columns_of_filaments(&self) -> Vec<usize> {
+    pub(super) fn columns_of_filaments(&self) -> Vec<usize> {
         (0..self.m_config.strings("filament_type").len()).map(|i| self.get_filament_config_index(i as i32)).collect()
     }
 
@@ -679,6 +693,51 @@ impl<'a> GCode<'a> {
         parser.set("current_hotend", hotend_id);
     }
 
+    /// The retractions of a cut and of a change of the extruder in the placeholder parser, for the options at column `fi`.
+    pub(super) fn set_cut_placeholders(&mut self, fi: usize) {
+        let parser = &mut self.m_placeholder_parser_integration.parser;
+        parser.set("retraction_distance_when_cut", self.m_config.float_at("retraction_distances_when_cut", fi));
+        parser.set("long_retraction_when_cut", self.m_config.bool_at("long_retractions_when_cut", fi));
+        parser.set("retraction_distance_when_ec", self.m_config.float_at("retraction_distances_when_ec", fi));
+        parser.set("long_retraction_when_ec", self.m_config.bool_at("long_retractions_when_ec", fi));
+    }
+
+    /// `float((M_PI / 4.f) * pow(filament_diameter, 2))`
+    pub(super) fn filament_area(&self, filament_id: usize) -> f32 {
+        (std::f64::consts::PI / 4.0 * self.m_config.float_at("filament_diameter", filament_id).powi(2)) as f32
+    }
+
+    /// `old_filament_e_feedrate` and `new_filament_e_feedrate` of the filament change, for the options at column `fi`.
+    pub(super) fn filament_e_feedrate(&self, fi: usize, filament_area: f32) -> i32 {
+        match (60.0 * self.m_config.float_at("filament_max_volumetric_speed", fi) / filament_area as f64) as i32 {
+            0 => 100,
+            rate => rate,
+        }
+    }
+
+    /// Orca: nozzle-volume variant of the old/new extruder (e.g. "Direct Drive TPU High Flow"), consumed by H2D's
+    /// variant-aware change_filament_gcode. `old_extruder_id` may be -1.
+    pub(super) fn set_extruder_variant_keys(&self, config: &mut DynamicConfig, old_extruder_id: i32, new_extruder_id: i32) {
+        let variants = self.m_config.strings("printer_extruder_variant");
+        for (key, extruder_id) in [("old_extruder_variant", old_extruder_id), ("new_extruder_variant", new_extruder_id)] {
+            let variant = usize::try_from(extruder_id).ok().and_then(|id| variants.get(id)).cloned().unwrap_or_default();
+            config.set_key_value(key, Box::new(ConfigOptionString::with_value(variant)));
+        }
+    }
+
+    pub(super) fn set_nozzle_table_keys(&self, config: &mut DynamicConfig) {
+        config.set_key_value("nozzle_diameter_at_nozzle_id", Box::new(ConfigOptionFloats::from_values(get_nozzle_diameters_by_nozzle_id(self.print))));
+        config.set_key_value("nozzle_volume_types", Box::new(ConfigOptionStrings::from_values(get_nozzle_volume_types_by_nozzle_id(self.print))));
+    }
+
+    pub(super) fn set_travel_point_keys(&self, config: &mut DynamicConfig) {
+        for (i, point) in self.m_travel_points.iter().enumerate() {
+            for (axis, value) in [("x", point.x), ("y", point.y)] {
+                config.set_key_value(&format!("travel_point_{}_{axis}", i + 1), Box::new(ConfigOptionFloat::with_value(value as f32 as f64)));
+            }
+        }
+    }
+
     /// GCode.cpp:11024-11519. `toolchange_temp_override` is -1 and `defer_temp_wait` false by default (GCode.hpp).
     /// FIDELITY-NOTE: partial. The position the head has after the custom G-code is only read back
     /// (`capture_toolchange_position`, 8435-8468) for a bed with exclusion volumes, which are not ported.
@@ -815,16 +874,7 @@ impl<'a> GCode<'a> {
         }
 
         let nozzle_pos = self.m_writer.get_position();
-        // `float((M_PI / 4.f) * pow(diameter, 2))`
-        let filament_area = (std::f64::consts::PI / 4.0 * self.m_config.float_at("filament_diameter", idx).powi(2)) as f32;
-        let e_feedrate = |this: &Self, fi: usize| {
-            let rate = (60.0 * this.m_config.float_at("filament_max_volumetric_speed", fi) / filament_area as f64) as i32;
-            if rate == 0 {
-                100
-            } else {
-                rate
-            }
-        };
+        let filament_area = self.filament_area(idx);
         // BBS: add handling for filament change in start gcode
         let (mut old_filament_id, mut old_extruder_id) = (-1_i32, -1_i32);
         let (mut old_retract_length, mut old_retract_length_toolchange, mut wipe_volume) = (0.0_f32, 0.0_f32, 0.0_f32);
@@ -866,12 +916,12 @@ impl<'a> GCode<'a> {
             }
             wipe_volume = cpp_max(0.0, wipe_volume - grab_purge_volume);
 
-            old_filament_e_feedrate = e_feedrate(self, old_fi);
+            old_filament_e_feedrate = self.filament_e_feedrate(old_fi, filament_area);
             // BBS: must clean m_start_gcode_filament
             self.m_start_gcode_filament = -1;
         }
         let wipe_length = wipe_volume / filament_area;
-        let new_filament_e_feedrate = e_feedrate(self, new_fi);
+        let new_filament_e_feedrate = self.filament_e_feedrate(new_fi, filament_area);
 
         // set volumetric speed of outer wall ,ignore per obejct,just use default setting
         let outer_wall_volumetric_speed = self.get_outer_wall_volumetric_speed(idx, new_fi, new_extruder_id as usize);
@@ -906,13 +956,8 @@ impl<'a> GCode<'a> {
             int("new_filament_e_feedrate", new_filament_e_feedrate);
             int("filament_tower_interface_print_temp", interface_temp);
         }
-        // Orca: nozzle-volume variant of the old/new extruder (see append_tcr). Null-safe: old_extruder_id may be -1.
-        let variants = self.m_config.strings("printer_extruder_variant");
-        let variant_of = |extruder_id: i32| usize::try_from(extruder_id).ok().and_then(|id| variants.get(id)).cloned().unwrap_or_default();
-        dyn_config.set_key_value("old_extruder_variant", Box::new(ConfigOptionString::with_value(variant_of(old_extruder_id))));
-        dyn_config.set_key_value("new_extruder_variant", Box::new(ConfigOptionString::with_value(variant_of(new_extruder_id))));
-        dyn_config.set_key_value("nozzle_diameter_at_nozzle_id", Box::new(ConfigOptionFloats::from_values(get_nozzle_diameters_by_nozzle_id(self.print))));
-        dyn_config.set_key_value("nozzle_volume_types", Box::new(ConfigOptionStrings::from_values(get_nozzle_volume_types_by_nozzle_id(self.print))));
+        self.set_extruder_variant_keys(&mut dyn_config, old_extruder_id, new_extruder_id);
+        self.set_nozzle_table_keys(&mut dyn_config);
         for (key, value) in [("relative_e_axis", self.m_config.boolean("use_relative_e_distances")), ("wipe_avoid_perimeter", false), ("is_prime_tower_interface", false)] {
             dyn_config.set_key_value(key, Box::new(ConfigOptionBool::with_value(value)));
         }
@@ -938,21 +983,11 @@ impl<'a> GCode<'a> {
             float("x_after_toolchange", nozzle_pos.x);
             float("y_after_toolchange", nozzle_pos.y);
             float("z_after_toolchange", nozzle_pos.z);
-            float("first_flush_volume", (wipe_length / 2.0) as f64);
-            float("second_flush_volume", (wipe_length / 2.0) as f64);
-            for (i, point) in self.m_travel_points.iter().enumerate() {
-                float(&format!("travel_point_{}_x", i + 1), point.x as f32 as f64);
-                float(&format!("travel_point_{}_y", i + 1), point.y as f32 as f64);
-            }
             float("wipe_avoid_pos_x", wipe_avoid_pos_x);
             float("filament_tower_interface_purge_volume", self.m_config.float_at("filament_tower_interface_purge_volume", idx));
-            float("flush_length", wipe_length as f64);
-            let flush_count = cpp_min(G_MAX_FLUSH_COUNT, (wipe_volume / G_PURGE_VOLUME_ONE_TIME).round() as i32);
-            let flush_unit = wipe_length / flush_count as f32;
-            for flush_idx in 0..G_MAX_FLUSH_COUNT {
-                float(&format!("flush_length_{}", flush_idx + 1), if flush_idx < flush_count { flush_unit as f64 } else { 0.0 });
-            }
         }
+        self.set_travel_point_keys(&mut dyn_config);
+        set_flush_length_keys(&mut dyn_config, wipe_volume, wipe_length);
         if toolchange_temp_override > 0 {
             self.set_overridden_temperatures(&mut dyn_config, idx, toolchange_temp_override);
         }
@@ -1011,11 +1046,7 @@ impl<'a> GCode<'a> {
 
         // Orca: keep the global current-tool identity coherent for later contexts (see append_tcr).
         self.set_current_tool_placeholders(new_filament_id, new_extruder_id, layer_index);
-        let parser = &mut self.m_placeholder_parser_integration.parser;
-        parser.set("retraction_distance_when_cut", self.m_config.float_at("retraction_distances_when_cut", new_fi));
-        parser.set("long_retraction_when_cut", self.m_config.bool_at("long_retractions_when_cut", new_fi));
-        parser.set("retraction_distance_when_ec", self.m_config.float_at("retraction_distances_when_ec", new_fi));
-        parser.set("long_retraction_when_ec", self.m_config.bool_at("long_retractions_when_ec", new_fi));
+        self.set_cut_placeholders(new_fi);
 
         // Append the filament start G-code.
         let filament_start_gcode = self.m_config.string_at("filament_start_gcode", idx).to_string();

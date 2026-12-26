@@ -17,7 +17,7 @@ fn unscale_cast_f(p: &Point) -> Vec2f {
 }
 
 /// Polygon.hpp `to_polyline(const Polygon&)`: the first point is added again at the end.
-fn to_polyline(polygon: &Polygon) -> Polyline {
+pub(crate) fn to_polyline(polygon: &Polygon) -> Polyline {
     let mut polyline = Polyline::new();
     polyline.points.extend_from_slice(polygon.points());
     polyline.points.extend(polygon.points().first().copied());
@@ -31,6 +31,38 @@ enum PointType {
     Corner,
     ArcStart,
     ArcEnd,
+}
+
+/// What the outline of a tower with ribs depends on. Both towers have the same function for it.
+pub(crate) struct RibTower {
+    pub width: f32,
+    pub depth: f32,
+    pub height: f32,
+    pub rib_width: f32,
+    pub rib_length: f32,
+}
+
+impl RibTower {
+    /// WipeTower.cpp:5304-5338 and WipeTower2.cpp:2649-2688 `generate_rib_polygon`
+    pub fn generate_rib_polygon(&self, wt_box: &BoxCoordinates, z_pos: f32, y_shift: f32) -> Polygon {
+        let diagonal_width = scaled_coord_of_float(self.rib_width) / 2;
+        let (a, b) = (self.width, self.depth);
+        let mut line_1 = Line::new(new_scale(Vec2f::zero()), new_scale(Vec2f::new(a, b)));
+        let mut line_2 = Line::new(new_scale(Vec2f::new(a, 0.)), new_scale(Vec2f::new(0., b)));
+        let diagonal_extra_length = cpp_max(0., self.rib_length - unscale_(line_1.length()) as f32) / 2.;
+        // `get_current_layer_rib_len`
+        let rib_len = (self.height - z_pos).abs() / self.height * diagonal_extra_length;
+        let diagonal_extra_length = scaled_coord_of_float(rib_len) as f32;
+        let y_shift = Point::new(0, scaled_coord_of_float(y_shift));
+
+        line_1.extend(diagonal_extra_length as f64);
+        line_2.extend(diagonal_extra_length as f64);
+        let (line_1, line_2) = (line_1.translate(-y_shift), line_2.translate(-y_shift));
+
+        let poly = Polygon::from_points([wt_box.ld, wt_box.rd, wt_box.ru, wt_box.lu].map(new_scale).to_vec());
+        let polygons = [generate_rectange(&line_1, diagonal_width), generate_rectange(&line_2, diagonal_width), poly];
+        union_(polygons.as_slice()).swap_remove(0)
+    }
 }
 
 impl WipeTower2 {
@@ -204,24 +236,14 @@ impl WipeTower2 {
 
     /// WipeTower2.cpp:2649-2688
     pub(super) fn generate_rib_polygon(&self, wt_box: &BoxCoordinates) -> Polygon {
-        let diagonal_width = scaled_coord_of_float(self.m_rib_width) / 2;
-        let (a, b) = (self.m_wipe_tower_width, self.m_wipe_tower_depth);
-        let mut line_1 = Line::new(new_scale(Vec2f::zero()), new_scale(Vec2f::new(a, b)));
-        let mut line_2 = Line::new(new_scale(Vec2f::new(a, 0.)), new_scale(Vec2f::new(0., b)));
-        let diagonal_extra_length = cpp_max(0., self.m_rib_length - unscale_(line_1.length()) as f32) / 2.;
-        // `get_current_layer_rib_len`
-        let max_height = self.m_wipe_tower_height;
-        let rib_len = (max_height - self.m_z_pos).abs() / max_height * diagonal_extra_length;
-        let diagonal_extra_length = scaled_coord_of_float(rib_len) as f32;
-        let y_shift = Point::new(0, scaled_coord_of_float(self.m_y_shift));
-
-        line_1.extend(diagonal_extra_length as f64);
-        line_2.extend(diagonal_extra_length as f64);
-        let (line_1, line_2) = (line_1.translate(-y_shift), line_2.translate(-y_shift));
-
-        let poly = Polygon::from_points([wt_box.ld, wt_box.rd, wt_box.ru, wt_box.lu].map(new_scale).to_vec());
-        let polygons = [generate_rectange(&line_1, diagonal_width), generate_rectange(&line_2, diagonal_width), poly];
-        union_(polygons.as_slice()).swap_remove(0)
+        let tower = RibTower {
+            width: self.m_wipe_tower_width,
+            depth: self.m_wipe_tower_depth,
+            height: self.m_wipe_tower_height,
+            rib_width: self.m_rib_width,
+            rib_length: self.m_rib_length,
+        };
+        tower.generate_rib_polygon(wt_box, self.m_z_pos, self.m_y_shift)
     }
 
     /// WipeTower2.cpp:2690-2737

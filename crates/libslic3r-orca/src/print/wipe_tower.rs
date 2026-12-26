@@ -3,23 +3,24 @@
 
 use super::{object_config, region_config, Print};
 use crate::g_code::{chain_print_object_instances, sort_object_instances_by_model_order};
-use crate::gcode::tool_ordering::{collect_sorted_used_filaments, get_recommended_filament_maps, ToolOrdering, NO_EXTRUDER};
+use crate::gcode::tool_ordering::{collect_sorted_used_filaments, get_flush_volumes_matrix, get_recommended_filament_maps, ToolOrdering, NO_EXTRUDER};
 use crate::clipper_utils::{diff, intersection, offset, union_};
-use crate::gcode::wipe_tower::{wipe_tower_sparse_layers_skipped, ToolChangeResult};
+use crate::extruder::cpp_max;
+use crate::gcode::wipe_tower::{wipe_tower_sparse_layers_skipped, ToolChangeResult, WipeTower as WipeTower1, WipeTowerSetup};
 use crate::gcode::wipe_tower2::WipeTower2;
 use crate::print_config::bed_exclude::get_bed_excluded_area;
 use crate::print_config::enums::{FilamentMapMode, NozzleVolumeType, WipeTowerType, WipeTowerWallType};
 use libslic3r::bounding_box::BoundingBoxf;
-use libslic3r::config::{ConfigEnum, ConfigOptionPointsGroups};
+use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionPointsGroups};
 use libslic3r::filament_group_utils::update_used_filament_values;
 use libslic3r::filament_mixer::{expand_mixed_filaments, has_any_mixed_filament};
 use libslic3r::gcode::wipe_tower::WipeTower;
-use libslic3r::geometry::{deg2rad, Point, Polygon, Vec2d};
+use libslic3r::geometry::{deg2rad, Point, Polygon, Polyline, Vec2d};
 use libslic3r::libslic3r::{sort_remove_duplicates, EPSILON};
-use libslic3r::multi_nozzle_utils::LayeredNozzleGroupResult;
+use libslic3r::multi_nozzle_utils::{LayeredNozzleGroupResult, NozzleStatusRecorder};
 use libslic3r::print::BrimFilaments;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
-use libslic3r::print_config::enums::PrintSequence;
+use libslic3r::print_config::enums::{PrimeVolumeMode, PrintSequence};
 use libslic3r::print_object::PrintObject;
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::gcode::wipe_tower::Vec2f;
@@ -121,6 +122,8 @@ struct TowerLayer {
 struct MadeTower {
     /// Layers to insert into the support layers of the first object, from the bottom up.
     tower_layers: Vec<TowerLayer>,
+    /// `m_fake_wipe_tower.outer_wall`, which only a tower of type 1 has.
+    outer_wall: Option<Vec<(f32, Vec<Polyline>)>>,
     brim_filaments: Option<BrimFilaments>,
 }
 
@@ -141,9 +144,10 @@ pub fn process_wipe_tower(live: &mut libslic3r::print::Print) -> libslic3r::Resu
         }
     }
 
-    // `m_fake_wipe_tower`: only a tower of type 1 has an outer wall, which the brim reads. The rib offset of a tower of type 2
-    // is turned with the tower (`fake_wipe_tower_pos`).
-    live.fake_wipe_tower_outer_wall = None;
+    // `m_fake_wipe_tower`: the brim and the conflict check take its outer wall at the tower's place. The rib offset is that of a
+    // tower of type 1, since a tower of type 2 has no outer wall.
+    live.wipe_tower_rib_offset = step.wipe_tower_data.rib_offset;
+    live.fake_wipe_tower_outer_wall = made.outer_wall;
     live.brim_filaments = made.brim_filaments;
     live.engine_wipe_tower = Some(Arc::new(step));
     Ok(())
@@ -159,7 +163,7 @@ fn make_step(live: &libslic3r::print::Print) -> Result<(WipeTowerStep, MadeTower
     if print.config().boolean("belt_printer") {
         return Err("OrcaSlicer's belt printers are not ported yet (Print.cpp Print::_plan_belt_purge)".to_string());
     } else if print.has_wipe_tower() {
-        made.tower_layers = print._make_wipe_tower(&mut step)?;
+        print._make_wipe_tower(&mut step, &mut made)?;
     } else if print.config().int("print_sequence") != PrintSequence::ByObject.to_int() {
         // Initialize the tool ordering, so it could be used by the G-code preview slider for planning tool changes and
         // filament switches.
@@ -365,15 +369,14 @@ fn cone_base_polygon(width: f64, depth: f64, height: f64, angle_deg: f64) -> Pol
 
 /// Print.cpp:7308-7344 `WipeTowerData::construct_mesh`: `wipe_tower_mesh_data->bottom`, the outline of the tower with its brim.
 /// The meshes are for the desktop's 3D view.
-fn tower_bottom(data: &WipeTowerData, wipe_tower: &WipeTower2, config: &DynamicPrintConfig, cone_angle: f32) -> Polygon {
-    let (width, depth, height, brim_width) = (data.width, data.depth, data.height, data.brim_width);
+fn tower_bottom(data: &WipeTowerData, height: f32, (rib_width, rib_length): (f32, f32), config: &DynamicPrintConfig, cone_angle: f32) -> Polygon {
+    let (width, depth, brim_width) = (data.width, data.depth, data.brim_width);
     if (width as f64) < EPSILON || (depth as f64) < EPSILON || (height as f64) < EPSILON {
         return Polygon::new();
     }
     let scaled = |x: f32, y: f32| Point::new(scaled_coord_of_float(x), scaled_coord_of_float(y));
     let with_brim = |bottom: Polygon| offset(&bottom, scaled_coord_of_float(brim_width) as f32).into_iter().next().unwrap_or(bottom);
     let is_rib_wipe_tower = config.int("wipe_tower_wall_type") == WipeTowerWallType::WtwRib.to_int();
-    let (rib_width, rib_length) = (wipe_tower.get_rib_width(), wipe_tower.get_rib_length());
     if is_rib_wipe_tower && rib_length as f64 >= EPSILON {
         let mut bottom = with_brim(WipeTower::rib_section(width, depth, rib_length, rib_width, config.boolean("wipe_tower_fillet_wall")));
         bottom.translate(scaled(data.rib_offset.x, data.rib_offset.y));
@@ -391,15 +394,12 @@ fn tower_bottom(data: &WipeTowerData, wipe_tower: &WipeTower2, config: &DynamicP
 }
 
 impl Print<'_> {
-    /// Print.cpp:5325-5743. Returns the layers of the tower that need a support layer.
+    /// Print.cpp:5325-5743
     ///
     /// PARTIAL: `validate_wipe_tower_layering` (1983-2052) comes with `Print::validate()`, and so do the clearances of a tower
     /// without its sparse layers (`validate_compacted_wipe_tower_clearance`, 1505-1640), which is refused.
-    fn _make_wipe_tower(&mut self, step: &mut WipeTowerStep) -> Result<Vec<TowerLayer>, String> {
+    fn _make_wipe_tower(&mut self, step: &mut WipeTowerStep, made: &mut MadeTower) -> Result<(), String> {
         let is_wipe_tower_type2 = self.wipe_tower_type() == WipeTowerType::Type2;
-        if !is_wipe_tower_type2 {
-            return Err("OrcaSlicer's prime tower of type 1 is not ported yet (GCode/WipeTower.cpp)".to_string());
-        }
         if wipe_tower_sparse_layers_skipped(self.config()) {
             return Err("OrcaSlicer's prime tower without sparse layers is not ported yet (Print.cpp Print::validate_compacted_wipe_tower_clearance)".to_string());
         }
@@ -413,14 +413,176 @@ impl Print<'_> {
         let mut tool_ordering = ToolOrdering::new(self, NO_EXTRUDER, is_wipe_tower_type2);
         tool_ordering.sort_and_build_data(self, NO_EXTRUDER, is_wipe_tower_type2)?;
 
-        let mut tower_layers = Vec::new();
         if tool_ordering.has_wipe_tower() {
-            tower_layers = mark_tower_layers(&mut tool_ordering, &self.objects()[0]);
-            self.make_wipe_tower2(&mut step.wipe_tower_data, &mut tool_ordering)?;
+            made.tower_layers = mark_tower_layers(&mut tool_ordering, &self.objects()[0]);
+            if is_wipe_tower_type2 {
+                self.make_wipe_tower2(&mut step.wipe_tower_data, &mut tool_ordering)?;
+            } else {
+                made.outer_wall = Some(self.make_wipe_tower1(&mut step.wipe_tower_data, &mut tool_ordering)?);
+            }
         }
         // Without one, don't generate any wipe tower.
         step.tool_ordering = tool_ordering;
-        Ok(tower_layers)
+        Ok(())
+    }
+
+    /// Print.cpp:5381-5586, the tower of type 1. Returns its walls.
+    fn make_wipe_tower1(&self, data: &mut WipeTowerData, tool_ordering: &mut ToolOrdering) -> Result<Vec<(f32, Vec<Polyline>)>, String> {
+        let config = self.config();
+        let object_config_floats = |key: &str| self.default_object_config().floats(key).to_vec();
+        // Per-layer filament->nozzle grouping. sort_and_build_data() above publishes it on the Print
+        // for by-layer prints; by-object prints publish only later (psSkirtBrim), so fall back to the
+        // ToolOrdering's own copy there.
+        let nozzle_group_result =
+            self.get_layered_nozzle_group_result().cloned().unwrap_or_else(|| Arc::new(tool_ordering.get_layered_nozzle_group_result().clone()));
+        // Orca: initial_layer_travel_acceleration is FloatOrPercent over travel_acceleration and needs the full config to resolve.
+        let accelerations = config.floats_or_percents("initial_layer_travel_acceleration").len();
+        let first_layer_travel_accelerations = (0..accelerations)
+            .map(|i| self.full_print_config().get_abs_value_at("initial_layer_travel_acceleration", i))
+            .collect::<Result<Vec<f64>, _>>()
+            .map_err(|e| e.to_string())?;
+        // Orca: the tower's first-layer flow follows the user's first-layer flow ratio. Honor the set_other_flow_ratios gate
+        // that governs the option everywhere else.
+        let first_layer_flow_ratio = if self.default_object_config().boolean("set_other_flow_ratios") {
+            self.default_region_config().float("first_layer_flow_ratio") as f32
+        } else {
+            1.
+        };
+        let mut current_filament_id = tool_ordering.first_extruder();
+        // in BBL machine, wipe tower is only use to prime extruder. So just use a global wipe volume.
+        let mut wipe_tower = WipeTower1::new(
+            config,
+            self.get_plate_index(),
+            current_filament_id as usize,
+            tool_ordering.layer_tools().last().map_or(0., |back| back.print_z as f32),
+            tool_ordering.all_extruders().len(),
+            WipeTowerSetup {
+                first_layer_flow_ratio,
+                nozzle_group_result: nozzle_group_result.clone(),
+                normal_accelerations: object_config_floats("default_acceleration"),
+                first_layer_normal_accelerations: object_config_floats("initial_layer_acceleration"),
+                travel_accelerations: object_config_floats("travel_acceleration"),
+                first_layer_travel_accelerations,
+                has_filament_switcher: self.has_filament_switcher(),
+                shared_print_bed: self.get_extruder_shared_printable_polygon(),
+            },
+        );
+        // Set the extruder & material properties at the wipe tower object.
+        let number_of_extruders = config.strings("filament_colour").len();
+        for i in 0..number_of_extruders {
+            wipe_tower.set_extruder(i, config);
+        }
+
+        // Lets go through the wipe tower layers and determine pairs of extruder changes for each
+        // to pass to wipe_tower (so that it can use it for planning the layout of the tower)
+        let nozzle_nums = config.floats("nozzle_diameter").len();
+        let flush_matrices: Vec<&[f64]> =
+            (0..nozzle_nums).map(|nozzle_id| get_flush_volumes_matrix(config.floats("flush_volumes_matrix"), nozzle_id, nozzle_nums)).collect();
+        let prime_volume_mode = config.int("prime_volume_mode");
+        // Fast purge mode uses flush_multiplier_fast; Default is inert.
+        let flush_multiplier = if prime_volume_mode == PrimeVolumeMode::PvmFast as i32 { "flush_multiplier_fast" } else { "flush_multiplier" };
+
+        // Per-carousel-slot purge tracking via NozzleStatusRecorder (BBS pattern); the layered
+        // group result resolves each filament to its nozzle slot per layer.
+        let mut nozzle_recorder = NozzleStatusRecorder::new();
+        if let Some(nozzle) = nozzle_group_result.get_nozzle_for_filament(current_filament_id as i32, -1) {
+            nozzle_recorder.set_nozzle_status(nozzle.group_id, current_filament_id as i32, nozzle.extruder_id);
+        }
+
+        let filament_maps = self.get_filament_maps();
+        for layer_idx in 0..tool_ordering.m_layer_tools.len() {
+            let no_tower_above = tool_ordering.m_layer_tools.get(layer_idx + 1).is_none_or(|above| above.wipe_tower_partitions == 0);
+            let layer_tools = &mut tool_ordering.m_layer_tools[layer_idx];
+            if !layer_tools.has_wipe_tower {
+                continue;
+            }
+            let print_z = layer_tools.wipe_tower_print_z as f32;
+            let layer_height = layer_tools.wipe_tower_layer_height as f32;
+            let current = current_filament_id as usize;
+            wipe_tower.plan_toolchange(print_z, layer_height, current, current, 0., 0., 0.);
+
+            for filament_id in layer_tools.extruders.clone() {
+                if filament_id == current_filament_id {
+                    continue;
+                }
+                let filament = filament_id as usize;
+
+                let mut volume_to_purge = 0.;
+                if let Some(nozzle) = nozzle_group_result.get_nozzle_for_filament(filament_id as i32, layer_idx as i32) {
+                    let extruder_id = nozzle.extruder_id as usize;
+                    let prev_nozzle_filament = nozzle_recorder.get_filament_in_nozzle(nozzle.group_id);
+                    if !nozzle_recorder.is_nozzle_empty(nozzle.group_id) && filament_id as i32 != prev_nozzle_filament {
+                        volume_to_purge = flush_matrices[extruder_id][prev_nozzle_filament as usize * number_of_extruders + filament] as f32;
+                        volume_to_purge *= config.float_at(flush_multiplier, extruder_id) as f32;
+                        volume_to_purge = layer_tools.mark_wiping_extrusions(self, current_filament_id, filament_id, volume_to_purge);
+                    }
+                    nozzle_recorder.set_nozzle_status(nozzle.group_id, filament_id as i32, nozzle.extruder_id);
+                }
+
+                //During the filament change, the extruder will extrude an extra length of grab_length for the corresponding detection, so the purge can reduce this length.
+                let grab_extruder_id = (filament_maps[filament] - 1) as usize;
+                let grab_purge_volume = (config.float_at("grab_length", grab_extruder_id) * 2.4) as f32; //(diameter/2)^2*PI=2.4
+                volume_to_purge = cpp_max(0., volume_to_purge - grab_purge_volume);
+
+                // Prime volume per-filament: the tower now picks extruder-change vs nozzle-change
+                // (carousel) internally per plan layer, so pass both candidates (BBS pattern).
+                let prime_volume = |key: &str| {
+                    if prime_volume_mode == PrimeVolumeMode::PvmSaving as i32 {
+                        return 15.;
+                    }
+                    config.floats(key).get(filament).copied().unwrap_or_else(|| config.float("prime_volume")) as f32
+                };
+                let (wipe_volume_ec, wipe_volume_nc) = (prime_volume("filament_prime_volume"), prime_volume("filament_prime_volume_nc"));
+                wipe_tower.plan_toolchange(print_z, layer_height, current_filament_id as usize, filament, wipe_volume_ec, wipe_volume_nc, volume_to_purge);
+                current_filament_id = filament_id;
+            }
+            layer_tools.ensure_perimeters_infills_order(self);
+
+            // if enable timelapse, slice all layer
+            if config.boolean("enable_wrapping_detection") || self.enable_timelapse_print() {
+                if layer_tools.wipe_tower_partitions == 0 {
+                    wipe_tower.set_last_layer_extruder_fill(false);
+                }
+                continue;
+            }
+
+            if no_tower_above {
+                break;
+            }
+        }
+
+        // Generate the wipe tower layers.
+        data.tool_changes = wipe_tower.generate_new();
+        data.depth = wipe_tower.get_depth();
+        data.width = wipe_tower.width();
+        data.brim_width = wipe_tower.get_brim_width();
+        data.bbx = wipe_tower.get_bbx();
+        data.rib_offset = wipe_tower.get_rib_offset();
+
+        // Unload the current filament over the purge tower.
+        let layer_height = object_config(&self.objects()[0]).float("layer_height");
+        let back = &tool_ordering.m_layer_tools[tool_ordering.m_layer_tools.len() - 1];
+        data.final_purge = Some(if back.wipe_tower_partitions > 0 {
+            // The wipe tower goes up to the last layer of the print.
+            if wipe_tower.layer_finished() {
+                // The wipe tower is printed to the top of the print and it has no space left for the final extruder purge.
+                // Lift Z to the next layer.
+                wipe_tower.set_layer((back.print_z + layer_height) as f32, layer_height as f32);
+            } else {
+                // There is yet enough space at this layer of the wipe tower for the final purge.
+            }
+            wipe_tower.final_purge()
+        } else {
+            // The wipe tower does not reach the last print layer.
+            // Skip final purge to avoid generating purge lines in mid-air.
+            ToolChangeResult::default()
+        });
+
+        data.used_filament = wipe_tower.get_used_filament();
+        data.number_of_toolchanges = wipe_tower.get_number_of_toolchanges();
+        let rib = (wipe_tower.get_rib_width(), wipe_tower.get_rib_length());
+        self.check_tower_footprint(tower_bottom(data, wipe_tower.get_height(), rib, config, 0.))?;
+        Ok(wipe_tower.into_outer_wall())
     }
 
     /// Print.cpp:5588-5742, the tower of type 2.
@@ -543,7 +705,8 @@ impl Print<'_> {
         // Only a cone wall prints the stabilization cone, whatever cone angle the config holds.
         let is_cone = config.int("wipe_tower_wall_type") == WipeTowerWallType::WtwCone.to_int();
         let cone_angle = if is_cone { config.float("wipe_tower_cone_angle") as f32 } else { 0. };
-        self.check_tower_footprint(tower_bottom(data, &wipe_tower, config, cone_angle))
+        let rib = (wipe_tower.get_rib_width(), wipe_tower.get_rib_length());
+        self.check_tower_footprint(tower_bottom(data, data.height, rib, config, cone_angle))
     }
 
     /// Print.cpp:5720-5742. The clamps and checks above work from estimates; re-test the exact generated footprint so an
@@ -583,13 +746,16 @@ impl Print<'_> {
         areas.fold(vec![first], |shared, area| intersection(&shared[..], std::slice::from_ref(&area)))
     }
 
-    /// `m_fake_wipe_tower.pos` of a tower of type 2: its place on the bed, with the rib offset turned as the tower is
-    /// (Print.cpp:5706-5712 and 3716).
+    /// `m_fake_wipe_tower.pos`: the place of the tower on the bed with its rib offset, which is turned as the tower is for one of
+    /// type 2 (Print.cpp:5580-5583, 5706-5712 and 3716).
     pub fn fake_wipe_tower_pos(&self) -> Vec2f {
         let config = self.config();
         let plate_index = self.get_plate_index();
-        let angle = (config.float("wipe_tower_rotation_angle") as f32) * std::f32::consts::PI / 180.;
-        let rib_offset = crate::g_code::wipe_tower_integration::Rotation2Df::new(angle).rotate(self.wipe_tower_data().rib_offset);
+        let mut rib_offset = self.wipe_tower_data().rib_offset;
+        if !self.wipe_tower_type_is_type1() {
+            let angle = (config.float("wipe_tower_rotation_angle") as f32) * std::f32::consts::PI / 180.;
+            rib_offset = crate::g_code::wipe_tower_integration::Rotation2Df::new(angle).rotate(rib_offset);
+        }
         Vec2f::new(config.float_at("wipe_tower_x", plate_index) as f32, config.float_at("wipe_tower_y", plate_index) as f32) + rib_offset
     }
 

@@ -14458,8 +14458,8 @@ impl WipeTower {
 #[derive(Debug, Clone)]
 pub struct LibcxxHashMapI32<V> {
     /// node 0 is the node before the first (`__p1_`); its key is not read
-    keys: Vec<i32>,
-    vals: Vec<V>,
+    pub keys: Vec<i32>,
+    pub vals: Vec<V>,
     next: Vec<usize>,
     /// `__bucket_list_`: for each bucket the node before its first node
     buckets: Vec<usize>,
@@ -14565,7 +14565,7 @@ impl<V: Clone + Default> LibcxxHashMapI32<V> {
     }
 
     /// `find(k)`: the node of the key, or `LIBCXX_NIL`.
-    fn find_node(&self, k: i32) -> usize {
+    pub fn find_node(&self, k: i32) -> usize {
         let bc = self.buckets.len();
         if bc != 0 {
             let chash = Self::constrain_hash(Self::hash(k), bc);
@@ -14586,7 +14586,7 @@ impl<V: Clone + Default> LibcxxHashMapI32<V> {
     }
 
     /// `count(k)`
-    fn count(&self, k: i32) -> usize {
+    pub fn count(&self, k: i32) -> usize {
         (self.find_node(k) != LIBCXX_NIL) as usize
     }
 
@@ -14676,7 +14676,7 @@ impl<V: Clone + Default> LibcxxHashMapI32<V> {
 
     /// The copy assignment `*this = src` (`__assign_multi`): the bucket count
     /// is kept, the nodes are emptied and the source inserted in its order.
-    fn assign_from(&mut self, src: &Self) {
+    pub fn assign_from(&mut self, src: &Self) {
         let items = src.items();
         for b in self.buckets.iter_mut() {
             *b = LIBCXX_NIL;
@@ -14703,7 +14703,7 @@ impl<V: Clone + Default> LibcxxHashMapI32<V> {
     }
 
     /// The node indices in iteration order.
-    fn nodes_in_order(&self) -> Vec<usize> {
+    pub fn nodes_in_order(&self) -> Vec<usize> {
         let mut out = Vec::with_capacity(self.size);
         let mut nd = self.next[0];
         while nd != LIBCXX_NIL {

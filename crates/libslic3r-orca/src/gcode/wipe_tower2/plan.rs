@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::gcode::tool_ordering::get_flush_volumes_matrix;
-use crate::gcode::wipe_tower::combine_sparse_wipe_tower_layers;
+use crate::gcode::wipe_tower::combine_sparse_wipe_tower_plan;
 use libslic3r::gcode::wipe_tower::align_ceil;
 
 /// WipeTower2.hpp:414-424 `struct WipeTowerInfo::ToolChange`
@@ -325,19 +325,10 @@ impl WipeTower2 {
 
     /// WipeTower.hpp:746-774 `combine_sparse_wipe_tower_plan(m_plan, m_filpar, m_first_layer_idx, m_current_tool)`
     fn combine_sparse_wipe_tower_plan(&mut self) {
-        // A layer with no toolchange prints with the filament the layer below left loaded.
-        let mut tool = self.m_plan.iter().find_map(|layer| layer.tool_changes.first()).map_or(self.m_current_tool, |tch| tch.old_tool);
         let mut heights: Vec<f32> = self.m_plan.iter().map(|layer| layer.height).collect();
-        let sparse: Vec<bool> = self.m_plan.iter().map(|layer| layer.tool_changes.is_empty()).collect();
-        let mut caps = Vec::with_capacity(self.m_plan.len());
-        for layer in &self.m_plan {
-            caps.push(self.m_filpar.get(tool).map_or(0., |par| par.max_layer_height));
-            if let Some(last) = layer.tool_changes.last() {
-                tool = last.new_tool;
-            }
-        }
-
-        let combined_away = combine_sparse_wipe_tower_layers(&mut heights, &sparse, &caps, self.m_first_layer_idx);
+        let tools: Vec<_> = self.m_plan.iter().map(|layer| Some((layer.tool_changes.first()?.old_tool, layer.tool_changes.last()?.new_tool))).collect();
+        let cap = |tool: usize| self.m_filpar.get(tool).map_or(0., |par| par.max_layer_height);
+        let combined_away = combine_sparse_wipe_tower_plan(&mut heights, &tools, cap, self.m_first_layer_idx, self.m_current_tool);
         for ((layer, height), combined_away) in self.m_plan.iter_mut().zip(heights).zip(combined_away) {
             layer.height = height;
             layer.combined_away = combined_away;

@@ -344,6 +344,11 @@ impl<'a> Print<'a> {
         &self.m_full_print_config
     }
 
+    /// The key of a device, which no static class has, read from the full configuration (Print.cpp:5421-5424).
+    pub fn has_filament_switcher(&self) -> bool {
+        self.m_full_print_config.option("has_filament_switcher").is_some() && self.m_full_print_config.boolean("has_filament_switcher")
+    }
+
     pub fn default_object_config(&self) -> &DynamicPrintConfig {
         &self.m_default_object_config
     }
