@@ -8812,7 +8812,7 @@ impl<'a> PreCoolingInjector<'a> {
 
 /// `std::istringstream >> int` over `s`: leading whitespace, an optional sign and digits; `None`
 /// when no digit follows (the stream's fail state). Returns the value and the rest of the string.
-fn istream_int(s: &str) -> Option<(i32, &str)> {
+pub fn istream_int(s: &str) -> Option<(i32, &str)> {
     let t = s.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
     let b = t.as_bytes();
     let mut k = 0;
@@ -8846,7 +8846,7 @@ fn istream_nozzle_after(rest: &str) -> i32 {
 
 /// GCodeProcessor.cpp:904-922 `handle_nozzle_change_line`: the regex
 /// `OF(\d+)\s+NF(\d+)\s+ON(\d+)\s+NN(\d+)` searched in the line.
-fn nozzle_change_fields(line: &str) -> Option<(i32, i32, i32, i32)> {
+pub fn nozzle_change_fields(line: &str) -> Option<(i32, i32, i32, i32)> {
     let b = line.as_bytes();
     let digits = |mut k: usize| -> Option<(i32, usize)> {
         let s = k;
@@ -8889,7 +8889,7 @@ fn nozzle_change_fields(line: &str) -> Option<(i32, i32, i32, i32)> {
 }
 
 /// GCodeProcessor.cpp:923-932 `handle_toolchange_wipe_line`: the regex `CT(\d)(?:\s+FL(\d))?`.
-fn toolchange_wipe_fields(line: &str) -> Option<(bool, bool)> {
+pub fn toolchange_wipe_fields(line: &str) -> Option<(bool, bool)> {
     let b = line.as_bytes();
     for start in 0..b.len().saturating_sub(2) {
         if b[start] == b'C' && b[start + 1] == b'T' && b[start + 2].is_ascii_digit() {

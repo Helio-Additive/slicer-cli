@@ -3084,6 +3084,9 @@ pub fn reorder_filaments_for_multi_nozzle_extruder(
     // ToolOrderUtils.cpp:1634  // max_element on an empty extruder list is undefined and used to corrupt the heap.
     // ToolOrderUtils.cpp:1635-1636  if (extruders.empty()) return cost;
     if extruders.is_empty() {
+        if crate::engine::engine().layers_without_nozzle_keep_their_filaments() {
+            filament_sequences.clone_from_slice(layer_filaments);
+        }
         return cost;
     }
 

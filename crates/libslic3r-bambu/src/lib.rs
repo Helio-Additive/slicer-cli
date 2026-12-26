@@ -564,6 +564,14 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn filament_group_knows_nozzle_capacity(&self) -> bool {
+        true
+    }
+
+    fn layers_without_nozzle_keep_their_filaments(&self) -> bool {
+        false
+    }
+
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         true
     }

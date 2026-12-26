@@ -6,7 +6,8 @@
 
 use super::{sqr, sqr_f64, ExtrusionRole, NORMAL};
 use libslic3r::custom_g_code::Type as CustomGCodeType;
-use libslic3r::gcode::g_code_processor::{AxisCoords, CustomGCodeTime, EMoveType, GCodeProcessorResult, SkipType};
+use libslic3r::gcode::g_code_processor::{AxisCoords, CustomGCodeTime, EMoveType, GCodeProcessorResult, MoveVertex, SkipType};
+use libslic3r::libslic3r::EPSILON;
 
 pub use libslic3r::gcode::g_code_processor::StopTime;
 
@@ -90,6 +91,44 @@ impl Trapezoid {
 
     fn deceleration_time(&self, distance: f32, acceleration: f32) -> f32 {
         acceleration_time_from_distance(self.cruise_feedrate, distance - self.decelerate_after, -acceleration)
+    }
+}
+
+/// `TimeMachine::ActualSpeedMove`, all of one block: where in the move of the block it begins to cruise and to brake.
+pub struct ActualSpeedMoves {
+    pub move_id: usize,
+    pub positions: [Option<[f32; 3]>; 2],
+}
+
+impl ActualSpeedMoves {
+    /// GCodeProcessor.cpp:657-749. None for a move that does not travel.
+    fn new(block: &TimeBlock, moves: &[MoveVertex]) -> Option<Self> {
+        let curr_move = moves.get(block.move_id)?;
+        if !matches!(curr_move.move_type, EMoveType::Extrude | EMoveType::Travel | EMoveType::Wipe) {
+            return None;
+        }
+        let (curr, prev) = (curr_move.position, moves[block.move_id - 1].position);
+        let position_at = |distance: f32| {
+            let t = distance / block.distance;
+            let position: [f32; 3] = std::array::from_fn(|i| (1.0 - t) * prev[i] + t * curr[i]);
+            let is_away_from = |other: [f32; 3]| {
+                let [x, y, z]: [f32; 3] = std::array::from_fn(|i| position[i] - other[i]);
+                ((x * x + y * y) + z * z).sqrt() as f64 > EPSILON
+            };
+            (is_away_from(prev) && is_away_from(curr)).then_some(position)
+        };
+        let Trapezoid { accelerate_until, decelerate_after, .. } = block.trapezoid;
+        let distance = block.distance as f64;
+        let accelerates = EPSILON < accelerate_until as f64 && (accelerate_until as f64) < distance - EPSILON;
+        let has_deceleration = (block.distance - decelerate_after) as f64 > EPSILON;
+        let decelerates = has_deceleration && decelerate_after as f64 > accelerate_until as f64 + EPSILON;
+        Some(ActualSpeedMoves {
+            move_id: block.move_id,
+            positions: [
+                accelerates.then(|| position_at(accelerate_until)).flatten(),
+                decelerates.then(|| position_at(decelerate_after)).flatten(),
+            ],
+        })
     }
 }
 
@@ -425,8 +464,8 @@ impl TimeMachine {
         flush_count
     }
 
-    /// GCodeProcessor.cpp:578-790. The moves it adds where the actual speed changes, and the actual speed of the moves,
-    /// are left out: only the preview reads them.
+    /// GCodeProcessor.cpp:578-790: returns the moves to add where the actual speed changes, for the first mode. The actual speed
+    /// itself is left out: only the preview reads it.
     pub fn calculate_time(
         &mut self,
         result: &mut GCodeProcessorResult,
@@ -435,9 +474,10 @@ impl TimeMachine {
         additional_time: f32,
         target_move_type: EMoveType,
         is_final: bool,
-    ) {
+    ) -> Vec<ActualSpeedMoves> {
+        let mut actual_speed_moves = Vec::new();
         if !self.enabled {
-            return;
+            return actual_speed_moves;
         }
         // Drain buffered delays on the final pass, even with no motion left.
         // A trailing filament change has no later move to receive its time.
@@ -448,7 +488,7 @@ impl TimeMachine {
             if additional_time > 0.0 {
                 self.m_additional_time_buffer.push((target_move_type, additional_time));
             }
-            return;
+            return actual_speed_moves;
         }
 
         // Merge any previously buffered extra time with this call's extra time. Each
@@ -502,8 +542,9 @@ impl TimeMachine {
                 let time = result.skippable_part_time.entry(block.skippable_type).or_insert(0.0);
                 *time = (*time as f64 + motion_time) as f32;
             }
-            let curr_move = &mut result.moves[block.move_id];
-            curr_move.time[mode] = block_time as f32;
+            if let Some(curr_move) = result.moves.get_mut(block.move_id) {
+                curr_move.time[mode] = block_time as f32;
+            }
             let add = |time: &mut f32| *time = (*time as f64 + block_time) as f32;
             add(&mut self.gcode_time.cache);
             // BBS
@@ -514,9 +555,13 @@ impl TimeMachine {
                 add(&mut self.first_layer_time);
             }
 
-            // The first mode goes on here to the moves of the actual speed, and has no more to do for the others.
-            if mode == NORMAL && !matches!(curr_move.move_type, EMoveType::Extrude | EMoveType::Travel | EMoveType::Wipe) {
-                continue;
+            // detect actual speed moves required to render toolpaths using actual speed
+            if mode == NORMAL {
+                match ActualSpeedMoves::new(&block, &result.moves) {
+                    Some(moves) => actual_speed_moves.push(moves),
+                    // The C++ goes on with the next block, and has no more to do for this one.
+                    None => continue,
+                }
             }
 
             self.g1_times_cache.push(G1LinesCacheItem {
@@ -553,6 +598,7 @@ impl TimeMachine {
                 first_block.max_entry_speed = first_block.feedrate_profile.entry;
             }
         }
+        actual_speed_moves
     }
 
     /// The times of `gcode_time` up to now belong to `code` (`process_custom_gcode_time`).

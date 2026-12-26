@@ -9,6 +9,7 @@ use crate::extruder::cpp_max;
 use crate::gcode::wipe_tower::{wipe_tower_sparse_layers_skipped, ToolChangeResult, WipeTower as WipeTower1, WipeTowerSetup};
 use crate::gcode::wipe_tower2::WipeTower2;
 use crate::print_config::bed_exclude::get_bed_excluded_area;
+use crate::print_object::detect_extruder_geometric_unprintables;
 use crate::print_config::enums::{FilamentMapMode, NozzleVolumeType, WipeTowerType, WipeTowerWallType};
 use libslic3r::bounding_box::BoundingBoxf;
 use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionPointsGroups};
@@ -17,7 +18,7 @@ use libslic3r::filament_mixer::{expand_mixed_filaments, has_any_mixed_filament};
 use libslic3r::gcode::wipe_tower::WipeTower;
 use libslic3r::geometry::{deg2rad, Point, Polygon, Polyline, Vec2d};
 use libslic3r::libslic3r::{sort_remove_duplicates, EPSILON};
-use libslic3r::multi_nozzle_utils::{LayeredNozzleGroupResult, NozzleStatusRecorder};
+use libslic3r::multi_nozzle_utils::{LayeredNozzleGroupResult, NozzleStatusRecorder, UnorderedMapInt};
 use libslic3r::print::BrimFilaments;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_config::enums::{PrimeVolumeMode, PrintSequence};
@@ -26,7 +27,7 @@ use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::gcode::wipe_tower::Vec2f;
 use libslic3r_snapmaker::gcode::wipe_tower2::plan::get_wipe_tower_cone_base;
 use libslic3r_snapmaker::libslic3r::{scale_, scaled_coord_of_float};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Print.hpp:724-777 `struct WipeTowerData`
@@ -108,6 +109,7 @@ pub(crate) struct ConfigsAfterWipeTower {
     pub m_filament_overrides: DynamicPrintConfig,
     pub m_layered_nozzle_group_result: Option<Arc<LayeredNozzleGroupResult>>,
     pub m_has_auto_filament_map_result: bool,
+    pub m_geometric_unprintable_filaments: Vec<BTreeSet<i32>>,
 }
 
 /// A layer that has the tower and neither an object nor a support, nor a support layer at its height.
@@ -158,7 +160,14 @@ fn make_step(live: &libslic3r::print::Print) -> Result<(WipeTowerStep, MadeTower
     let mut print = Print::view(live, model)?;
     let mut step = WipeTowerStep::default();
     let mut made = MadeTower::default();
-    // Print.cpp:3646-3656 `set_geometric_unprintable_filaments`: what the grouping of filaments on several nozzles reads.
+    // Print.cpp:3679-3690 `set_geometric_unprintable_filaments`: what the grouping of filaments on several nozzles reads.
+    let mut geometric_unprintables = vec![BTreeSet::new(); print.config().floats("nozzle_diameter").len()];
+    for object_idx in 0..print.objects().len() {
+        for (all, of_object) in geometric_unprintables.iter_mut().zip(detect_extruder_geometric_unprintables(&print, object_idx)?) {
+            all.extend(of_object);
+        }
+    }
+    print.m_geometric_unprintable_filaments = geometric_unprintables;
     // `has_belt_purge_tower()` is true on a belt printer alone.
     if print.config().boolean("belt_printer") {
         return Err("OrcaSlicer's belt printers are not ported yet (Print.cpp Print::_plan_belt_purge)".to_string());
@@ -222,11 +231,12 @@ fn sequential_orderings(print: &mut Print<'_>) -> Result<SequentialOrderings, St
     // Selector (per-layer regroup) prints skip the static grouping: their print-wide result
     // is stitched from the per-object plans after the ordering loop below.
     if !print.is_dynamic_group_reorder() {
+        let unprintables = print.unprintables(&used_filaments)?;
         let map_mode = print.get_filament_map_mode();
         // Grouping returns a nozzle-aware result; the 1-based extruder map for the by-object
         // path is derived from it. It is computed in every static map mode (in manual modes it
         // mirrors the user's assignment) and published print-wide.
-        let grouping_result = get_recommended_filament_maps(&all_filaments, print, map_mode)?;
+        let grouping_result = get_recommended_filament_maps(&all_filaments, print, map_mode, &unprintables, &UnorderedMapInt::new())?;
         print.set_nozzle_group_result(Arc::new(grouping_result.clone()));
         // Orca: the sequential write-back stays gated to auto modes.
         if map_mode < FilamentMapMode::FmmManual.to_int() {

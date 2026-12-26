@@ -1,9 +1,13 @@
 //! OrcaSlicer's `GCode/ToolOrdering.cpp`: the filaments of each layer in the order they are printed.
 //!
 //! Not here: mixed filaments (`resolve_mixed_filaments`, `enforce_mixed_component_order` and what
-//! `collect_extruders` records for them), the grouping of filaments on the nozzles of a Bambu Lab printer
-//! (`build_filament_group_context` and `FilamentGroup`), the selector's plan for each layer, and belt printers. The
-//! front end refuses the jobs that need them.
+//! `collect_extruders` records for them), the selector's plan for each layer, and belt printers. The front end refuses
+//! the jobs that need them.
+
+mod nozzle_grouping;
+
+pub use nozzle_grouping::{get_recommended_filament_maps, shared_nozzle_volume_type, Unprintables};
+use nozzle_grouping::{build_group_result_from_map, check_filament_printable_after_group};
 
 use crate::clipper_utils::offset_ex;
 use crate::print::{object_config, region_config, Print, TL_SMOOTH};
@@ -14,7 +18,7 @@ use libslic3r::gcode::tool_order_utils::{reorder_filaments_for_minimum_flush_vol
 use libslic3r::geometry::ExPolygon;
 use libslic3r::layer::Layer;
 use libslic3r::libslic3r::{sort_remove_duplicates, EPSILON};
-use libslic3r::multi_nozzle_utils::{LayeredNozzleGroupResult, NozzleInfo};
+use libslic3r::multi_nozzle_utils::{LayeredNozzleGroupResult, UnorderedMapInt};
 use libslic3r::parameter_utils::LayerPrintSequence;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use crate::print_config::enums::FilamentMapMode;
@@ -527,75 +531,8 @@ pub fn parse_cyclic_order(str: &str, number_of_extruders: u32) -> Vec<u32> {
     order
 }
 
-/// ToolOrdering.cpp:1946-1963: one nozzle for each extruder
-fn build_default_nozzle_list(print_config: &DynamicPrintConfig, extruder_nums: usize) -> Result<Vec<NozzleInfo>, String> {
-    let volume_types = print_config.ints("nozzle_volume_type");
-    let mut nozzle_list = Vec::with_capacity(extruder_nums);
-    for idx in 0..extruder_nums {
-        // nozzle_volume_type may be shorter than nozzle_diameter on some Orca profiles; default to Standard.
-        let volume_type = volume_types.get(idx).copied().unwrap_or(NVT_STANDARD);
-        nozzle_list.push(NozzleInfo {
-            diameter: libslic3r::utils::format_diameter_to_str_default(print_config.floats("nozzle_diameter")[idx]),
-            volume_type: shared_nozzle_volume_type(volume_type)?,
-            extruder_id: idx as i32,
-            group_id: idx as i32,
-            installed: true,
-        });
-    }
-    Ok(nozzle_list)
-}
-
 /// `nvtStandard` (PrintConfig.hpp:619-631 `enum NozzleVolumeType`)
 const NVT_STANDARD: i32 = 0;
-
-/// The volume type of a nozzle as the shared `MultiNozzleUtils` keeps it. Its enumeration is Bambu Studio's, which has
-/// no `nvtExtraHighFlow` (PrintConfig.hpp:619-631).
-fn shared_nozzle_volume_type(volume_type: i32) -> Result<libslic3r::extruder::NozzleVolumeType, String> {
-    use libslic3r::extruder::NozzleVolumeType as Shared;
-    match volume_type {
-        0 => Ok(Shared::NvtStandard),
-        1 => Ok(Shared::NvtHighFlow),
-        2 => Ok(Shared::NvtHybrid),
-        3 => Ok(Shared::NvtTPUHighFlow),
-        5 => Ok(Shared::NvtE3DHighFlow),
-        _ => Err("OrcaSlicer's nozzles of the volume type \"Extra High Flow\" are not ported yet (MultiNozzleUtils.cpp)".to_string()),
-    }
-}
-
-/// ToolOrdering.cpp:1797-1926, for printers with one nozzle on each extruder that need no grouping: those of other makers
-/// than Bambu Lab, and those with one extruder. A group result without filaments is empty.
-pub fn get_recommended_filament_maps(layer_filaments: &[Vec<u32>], print: &Print<'_>, mode: i32) -> Result<LayeredNozzleGroupResult, String> {
-    if layer_filaments.is_empty() {
-        return Ok(LayeredNozzleGroupResult::default());
-    }
-
-    let print_config = print.config();
-    let filament_nums = print_config.strings("filament_colour").len();
-    let extruder_nums = print_config.floats("nozzle_diameter").len();
-    let used_filaments = collect_sorted_used_filaments(layer_filaments);
-    let has_multiple_nozzle = print_config.ints("extruder_max_nozzle_count").iter().any(|&v| v > 1);
-    let has_multiple_extruder = extruder_nums > 1;
-
-    let nozzle_list = build_default_nozzle_list(print_config, extruder_nums)?;
-
-    let maps = if mode == FilamentMapMode::FmmManual as i32 && !has_multiple_nozzle {
-        // Manual mode: build directly from the user's filament->extruder map.
-        print_config.ints("filament_map").iter().map(|v| v - 1).collect()
-    } else if mode == FilamentMapMode::FmmNozzleManual as i32 || has_multiple_nozzle || (has_multiple_extruder && print.is_bbl_printer()) {
-        return Err("the grouping of filaments on the nozzles of this printer is not in the Rust program yet; slicer_cli-orcaslicer does it".into());
-    } else {
-        let master_extruder_id = print_config.int("master_extruder_id") - 1;
-        let mut ret = vec![master_extruder_id; filament_nums];
-        // Non-BBL multi-extruder printers do not support filament grouping: filament id == extruder id.
-        if has_multiple_extruder {
-            for (i, extruder) in ret.iter_mut().enumerate().take(extruder_nums) {
-                *extruder = i as i32;
-            }
-        }
-        ret
-    };
-    Ok(LayeredNozzleGroupResult::create(&maps, &nozzle_list, &used_filaments).unwrap_or_default())
-}
 
 /// ToolOrdering.hpp:267-470 `class ToolOrdering`
 #[derive(Clone)]
@@ -1449,6 +1386,10 @@ impl ToolOrdering {
         if self.m_layer_tools.is_empty() {
             return Ok(());
         }
+        let layer_filaments: Vec<Vec<u32>> = self.m_layer_tools.iter().map(|lt| lt.extruders.clone()).collect();
+        let used_filaments = collect_sorted_used_filaments(&layer_filaments);
+        let unprintables = print.unprintables(&used_filaments)?;
+
         // The C++ reads the configuration of the print by a pointer while `update_filament_maps_to_config` writes the
         // maps of the filaments into it; nothing below reads those after they are written.
         let print_config = &print.config().clone();
@@ -1476,9 +1417,6 @@ impl ToolOrdering {
                 *v = (*v as f64 * multiplier) as f32;
             }
         }
-
-        let layer_filaments: Vec<Vec<u32>> = self.m_layer_tools.iter().map(|lt| lt.extruders.clone()).collect();
-        let used_filaments = collect_sorted_used_filaments(&layer_filaments);
 
         let mut filament_maps = print_config.ints("filament_map").to_vec();
         let map_mode = print_config.int("filament_map_mode");
@@ -1549,7 +1487,7 @@ impl ToolOrdering {
 
         // only check and map in sequence mode, in by object mode, we check the map in print.cpp
         let grouping_result = if not_sequential {
-            let grouping_result = get_recommended_filament_maps(&layer_filaments, print, map_mode)?;
+            let grouping_result = get_recommended_filament_maps(&layer_filaments, print, map_mode, &unprintables, &UnorderedMapInt::new())?;
             let derived_maps = grouping_result.get_extruder_map(false, -1); // 1-based extruder map
 
             if map_mode < FilamentMapMode::FmmManual as i32 {
@@ -1585,19 +1523,13 @@ impl ToolOrdering {
             filament_maps.iter_mut().for_each(|value| *value -= 1);
 
             if print.is_bbl_printer() {
-                // `check_filament_printable_after_group` (ToolOrdering.cpp:2807-2880) reads the areas that the extruders of
-                // a Bambu Lab printer with several of them cannot reach; with one extruder it has nothing to check.
-                if nozzle_nums > 1 {
-                    return Err("OrcaSlicer's check of the filaments on the extruders of a printer with several is not ported yet (ToolOrdering.cpp check_filament_printable_after_group)".into());
-                }
+                check_filament_printable_after_group(&used_filaments, &filament_maps, print_config)?;
             }
             grouping_result
         } else {
             // by-object: grouping was decided in Print.cpp; just wrap the (0-based) config map.
             filament_maps.iter_mut().for_each(|value| *value -= 1);
-            // ToolOrdering.cpp:1965-1983 `build_group_result_from_map`
-            let nozzle_list = build_default_nozzle_list(print_config, nozzle_nums)?;
-            LayeredNozzleGroupResult::create(&filament_maps, &nozzle_list, &used_filaments).unwrap_or_default()
+            build_group_result_from_map(print_config, &filament_maps, &used_filaments)?
         };
 
         // The grouping result comes from the nozzle-centric engine. For single-nozzle-per-extruder printers

@@ -645,6 +645,16 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    /// FilamentGroup.cpp:103-121, 320-415, 955-978.
+    fn filament_group_knows_nozzle_capacity(&self) -> bool {
+        false
+    }
+
+    /// ToolOrderUtils.cpp:1409-1418.
+    fn layers_without_nozzle_keep_their_filaments(&self) -> bool {
+        true
+    }
+
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         false
     }

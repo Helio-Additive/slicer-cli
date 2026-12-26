@@ -694,6 +694,16 @@ impl Engine for SnapmakerOrca {
         false
     }
 
+    /// It has no FilamentGroup.cpp of this kind: nothing asks.
+    fn filament_group_knows_nozzle_capacity(&self) -> bool {
+        false
+    }
+
+    /// It has no `reorder_filaments_for_multi_nozzle_extruder`: nothing asks.
+    fn layers_without_nozzle_keep_their_filaments(&self) -> bool {
+        false
+    }
+
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         false
     }

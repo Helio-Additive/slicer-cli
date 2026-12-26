@@ -2,6 +2,7 @@
 //! writes the remaining time (`M73`), the estimated times, the filament used and the preheating of the next tool.
 
 use super::kinematics::TimeMachine;
+use super::pre_cooling_injector::UsageBlocks;
 use super::{reserved_tag, sqr_f64, ETags, GCodeProcessor, GCodeProcessorResult, NORMAL, STEALTH};
 use crate::g_code_writer::GCodeWriter;
 use libslic3r::g_code_reader::{GCodeLine, GCodeReader};
@@ -552,7 +553,7 @@ impl PostProcessor<'_> {
 }
 
 /// The next line of `gcode` from `begin` on, with its line end: `\r`, `\n` or both.
-fn next_line(gcode: &str, begin: usize) -> &str {
+pub(super) fn next_line(gcode: &str, begin: usize) -> &str {
     let bytes = &gcode.as_bytes()[begin..];
     let mut end = bytes.iter().position(|c| matches!(c, b'\r' | b'\n')).unwrap_or(bytes.len());
     for eol in [b'\r', b'\n'] {
@@ -563,10 +564,15 @@ fn next_line(gcode: &str, begin: usize) -> &str {
     &gcode[begin..begin + end]
 }
 
+/// `GCodeProcessorResult::lines_ends`: the place after each line end.
+pub(super) fn lines_ends(gcode: &str) -> Vec<usize> {
+    gcode.bytes().enumerate().filter(|(_, c)| *c == b'\n').map(|(i, _)| i + 1).collect()
+}
+
 impl GCodeProcessor {
     /// GCodeProcessor.cpp:1169-1951. The C++ rewrites the file it was initialized with; this takes its text and returns
-    /// the new one.
-    pub(super) fn run_post_process(&mut self, gcode: &str) -> String {
+    /// the new one, and what the pass that preheats the next nozzle needs to know, on a printer that has it.
+    pub(super) fn run_post_process(&mut self, gcode: &str) -> (String, Option<UsageBlocks>) {
         let used_filament = UsedFilament::new(&self.m_result);
         let backtrace_enabled = self.m_result.backtrace_enabled;
         let machines = &self.m_time_processor.machines;
@@ -588,6 +594,9 @@ impl GCodeProcessor {
         // to flush the backtrace cache accordingly
         let mut max_backtrace_time = 120.0f32;
 
+        let mut usage_blocks = self.m_enable_pre_heating.then(UsageBlocks::new);
+        let nozzle_group_result = self.m_nozzle_group_result.as_deref();
+
         let mut g1_lines_counter = 0;
         let mut line_id = 0;
         let mut begin = 0;
@@ -599,6 +608,9 @@ impl GCodeProcessor {
             let is_layer_change = |tag: &str| tag == reserved_tag(ETags::LayerChange, post.processor.s_is_bbl_printer);
             if gcode_line.trim_end_matches(['\r', '\n']).strip_prefix(';').is_some_and(is_layer_change) {
                 post.current_layer_id += 1;
+            }
+            if let Some(blocks) = &mut usage_blocks {
+                blocks.read_line(nozzle_group_result, gcode_line, line_id as u32, post.current_layer_id as i32);
             }
             // replace placeholder lines
             if !post.process_placeholders(gcode_line) {
@@ -632,8 +644,13 @@ impl GCodeProcessor {
         let PostProcessor { export_lines: ExportLines { out, m_gcode_lines_map, .. }, warnings, .. } = post;
         self.print_warnings.extend(warnings);
 
-        self.m_result.lines_ends = out.bytes().enumerate().filter(|(_, c)| *c == b'\n').map(|(i, _)| i + 1).collect();
+        if let Some(blocks) = &mut usage_blocks {
+            blocks.close(self.m_nozzle_group_result.as_deref());
+            blocks.remap(&m_gcode_lines_map);
+        }
+
+        self.m_result.lines_ends = lines_ends(&out);
         ExportLines::synchronize_moves(&m_gcode_lines_map, &mut self.m_result);
-        out
+        (out, usage_blocks)
     }
 }

@@ -995,6 +995,22 @@ pub fn get_extruder_variant_string(extruder_type: i32, nozzle_volume_type: i32) 
     variant_string
 }
 
+/// PrintConfig.cpp:926-949 `NozzleVolumeType convert_to_nvt_type(const std::string &variant_str)`
+pub fn convert_to_nvt_type(variant_str: &str) -> i32 {
+    use libslic3r::config::ConfigEnum;
+    let is_blank = |c: char| matches!(c, ' ' | '\t' | '\r' | '\n');
+    for ext_type in libslic3r::print_config::enums::ExtruderType::get_enum_names() {
+        if !variant_str.contains(ext_type.as_str()) {
+            continue;
+        }
+        let result = variant_str.replacen(ext_type.as_str(), "", 1);
+        if let Some(&volume_type) = enums::s_keys_map_NozzleVolumeType.get(result.trim_matches(is_blank)) {
+            return volume_type;
+        }
+    }
+    enums::NozzleVolumeType::NvtHybrid as i32
+}
+
 /// PrintConfig.cpp:940-973 `std::vector<std::map<NozzleVolumeType, int>> get_extruder_nozzle_stats(const
 /// std::vector<std::string> &strs)`. Parses the extruder_nozzle_stats option: one "|"-separated token list per extruder,
 /// each token "<volume_type_name>#<count>". Empty string => no per-type stats for that extruder.

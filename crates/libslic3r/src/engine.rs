@@ -556,6 +556,15 @@ pub trait Engine: Send + Sync {
     /// Whether a filament can ask for a nozzle of its own diameter (`filament_diameter_map`).
     fn filaments_select_nozzle_diameter(&self) -> bool;
 
+    /// Whether the grouping of filaments on nozzles (FilamentGroup.cpp) knows the diameter of each nozzle and how many
+    /// filaments it can take, leaves out the nozzles that can take none, and limits a group to the filaments of the print
+    /// where nothing else limits it.
+    fn filament_group_knows_nozzle_capacity(&self) -> bool;
+
+    /// Whether the layers of a print whose filaments all lack a nozzle keep their filaments in the order given
+    /// (ToolOrderUtils.cpp `reorder_filaments_for_multi_nozzle_extruder`).
+    fn layers_without_nozzle_keep_their_filaments(&self) -> bool;
+
     /// Whether the front end turns off the prime tower of a plate that prints one filament (cli_plate_settings.cpp
     /// `disable_unused_prime_tower`).
     fn front_end_disables_unused_prime_tower(&self) -> bool;
@@ -1457,6 +1466,12 @@ mod bambu_pin {
         }
         fn filaments_select_nozzle_diameter(&self) -> bool {
             true
+        }
+        fn filament_group_knows_nozzle_capacity(&self) -> bool {
+            true
+        }
+        fn layers_without_nozzle_keep_their_filaments(&self) -> bool {
+            false
         }
         fn front_end_disables_unused_prime_tower(&self) -> bool {
             true

@@ -587,6 +587,17 @@ pub fn full_evaluate(
     evaluate_score(flush as f64, change_time + print_time, true)
 }
 
+/// The hash of a nozzle when the ways to group are counted and tried. Where the engine knows no capacity of a nozzle
+/// (`Engine::filament_group_knows_nozzle_capacity`), the hash has neither that nor the diameter, and the first nozzle of all
+/// stands apart, not those of the first extruder.
+fn hash_of_nozzle(nozzle: &mnu::NozzleInfo, loaded_filament: i32, nozzle_capacity: i32) -> u64 {
+    if crate::engine::engine().filament_group_knows_nozzle_capacity() {
+        fnv_hash_nozzle(&nozzle.diameter, nozzle.volume_type as i32, (nozzle.extruder_id > 0) as i32, loaded_filament, nozzle_capacity)
+    } else {
+        fnv_hash_nozzle("", nozzle.volume_type as i32, (nozzle.group_id > 0) as i32, loaded_filament, -1)
+    }
+}
+
 /// FilamentGroup.cpp:220-250 `static long long estimate_dedup_enum_count(int k, int n, const FilamentGroupContext& ctx)`
 pub fn estimate_dedup_enum_count(k: i32, n: i32, ctx: &FilamentGroupContext) -> i64 {
     if n <= 0 || k <= 0 {
@@ -617,7 +628,7 @@ pub fn estimate_dedup_enum_count(k: i32, n: i32, ctx: &FilamentGroupContext) -> 
         } else {
             -1
         };
-        let hash = fnv_hash_nozzle(&nozzle.diameter, nozzle.volume_type as i32, (nozzle.extruder_id > 0) as i32, loaded_filament, nozzle_capacity);
+        let hash = hash_of_nozzle(nozzle, loaded_filament, nozzle_capacity);
         *nozzle_type_count.entry(hash).or_insert(0) += 1;
     }
 
@@ -933,9 +944,10 @@ impl FilamentGroup {
             } else {
                 -1
             };
-            nozzles_hash[nozzle_idx as usize] =
-                fnv_hash_nozzle(&nozzle.diameter, nozzle.volume_type as i32, (nozzle.extruder_id > 0) as i32, loaded_filament, nozzle_capacity);
+            nozzles_hash[nozzle_idx as usize] = hash_of_nozzle(nozzle, loaded_filament, nozzle_capacity);
         }
+
+        let knows_nozzle_capacity = crate::engine::engine().filament_group_knows_nozzle_capacity();
 
         let mut best_full_map: Vec<i32> = vec![self.ctx.machine_info.master_extruder_id; self.ctx.group_info.total_filament_num as usize];
         let mut best_score = f64::MAX;
@@ -989,7 +1001,7 @@ impl FilamentGroup {
             prefer_level += placeable_count.wrapping_mul(UNPLACEABLE_LIMIT_REWARD);
 
             // Per-nozzle capacity (indexed by nozzle group_id), provided by ctx for every machine.
-            let nozzle_caps = &self.ctx.nozzle_info.per_nozzle_capacity;
+            let nozzle_caps = if knows_nozzle_capacity { &self.ctx.nozzle_info.per_nozzle_capacity } else { &self.ctx.machine_info.max_group_size };
             let mut size_ok = true;
             for g in 0..k {
                 if g < nozzle_caps.len() as i32 && groups_count[g as usize] > nozzle_caps[g as usize] {
@@ -1981,8 +1993,14 @@ impl FilamentGroup {
 
         // 分组只在可用喷嘴上进行：enum/kmedoids 把容量当软奖励，空槽位必须从候选里剔除（也缩小 k^n）。
         // available_only 会把 nozzle_info 与按喷嘴id 使用的 machine 字段一并转到紧凑空间。
+        // An engine that knows no capacity of a nozzle takes every nozzle.
         let mut full_nozzle_ids: Vec<i32> = Vec::new(); // 紧凑id -> 原始id
-        let available_ctx = self.ctx.available_only(&mut full_nozzle_ids);
+        let available_ctx = if crate::engine::engine().filament_group_knows_nozzle_capacity() {
+            self.ctx.available_only(&mut full_nozzle_ids)
+        } else {
+            full_nozzle_ids.extend(0..self.ctx.nozzle_info.nozzle_list.len() as i32);
+            self.ctx.clone()
+        };
         if full_nozzle_ids.is_empty() {
             return Err(runtime_error("No valid nozzle found. Please check nozzle count."));
         }
@@ -2427,7 +2445,9 @@ impl FilamentGroup {
             ungrouped_filaments
         };
 
-        let mut group: Vec<i32> = vec![0; self.ctx.group_info.total_filament_num as usize];
+        // The filaments that match nothing go to the first extruder, or to the master where the engine knows no capacity.
+        let default_group = if crate::engine::engine().filament_group_knows_nozzle_capacity() { 0 } else { self.ctx.machine_info.master_extruder_id };
+        let mut group: Vec<i32> = vec![default_group; self.ctx.group_info.total_filament_num as usize];
         let mut ungrouped_filaments: Vec<i32>;
 
         let unlink_limits_full = build_unlink_limits(&l_nodes, &r_nodes, &|used_filament_idx: i32, machine_filament_idx: i32| {
@@ -2619,6 +2639,11 @@ impl FilamentGroup {
     }
 }
 
+/// The size of a group that nothing limits: `std::numeric_limits<int>::max()` where the engine knows no capacity of a nozzle.
+fn no_group_limit(total_filament_num: i32) -> i32 {
+    if crate::engine::engine().filament_group_knows_nozzle_capacity() { std::cmp::max(1, total_filament_num) } else { i32::MAX }
+}
+
 /// FilamentGroup.cpp:1510-1525 `std::vector<int> calc_filament_group_for_match_multi_nozzle(const FilamentGroupContext& ctx)`
 pub fn calc_filament_group_for_match_multi_nozzle(ctx: &FilamentGroupContext) -> Result<Vec<i32>, FilamentGroupError> {
     let mut fg1 = FilamentGroup::new(ctx);
@@ -2631,7 +2656,7 @@ pub fn calc_filament_group_for_match_multi_nozzle(ctx: &FilamentGroupContext) ->
     }
     // Finite "no extra limit" value, see calc_filament_group_for_manual_multi_nozzle: INT_MAX
     // overflows have_enough_size() and disables the per-nozzle capacity that spreads fixed nozzles.
-    let group_cap = std::cmp::max(1, new_ctx.group_info.total_filament_num);
+    let group_cap = no_group_limit(new_ctx.group_info.total_filament_num);
     let len = new_ctx.machine_info.max_group_size.len();
     new_ctx.machine_info.max_group_size = vec![group_cap; len];
     let mut fg = FilamentGroup::new(&new_ctx);
@@ -3107,7 +3132,7 @@ pub fn calc_filament_group_for_manual_multi_nozzle(filament_map_manual: &[i32], 
         new_ctx.model_info.unprintable_filaments[(1 - filament_map_manual[used_filaments[idx] as usize]) as usize].insert(used_filaments[idx] as i32);
     }
 
-    let group_cap = std::cmp::max(1, new_ctx.group_info.total_filament_num);
+    let group_cap = no_group_limit(new_ctx.group_info.total_filament_num);
     let len = new_ctx.machine_info.max_group_size.len();
     new_ctx.machine_info.max_group_size = vec![group_cap; len];
     let mut fg = FilamentGroup::new(&new_ctx);

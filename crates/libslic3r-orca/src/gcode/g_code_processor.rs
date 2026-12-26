@@ -4,11 +4,9 @@
 //! Bambu Studio's processor is another one by now (its printers have several extruders and nozzles), so this one is
 //! ported whole. The plain types of the result are the shared crate's, whose `total_filament_changes` it uses.
 //!
-//! Partial. What only the preview reads is left out: the moves with the actual speed that `calculate_time` adds, the
-//! travelled distance, acceleration, jerk, pressure advance and print height of a move, the objects' labels, and the
-//! statistics of the travels and of the loading times. (On a Bambu Lab printer the added moves shift the place a block of a
-//! virtual move, a `VG1`, writes its time to, when it waits for a later pass.) So are what an export of this crate refuses:
-//! belt printers, the exclusion volumes, the masses of the objects and the second pass that preheats the next nozzle.
+//! Partial. What only the preview reads is left out: the actual speed, travelled distance, acceleration, jerk, pressure
+//! advance and print height of a move, the objects' labels, and the statistics of the travels and of the loading times. So are
+//! what an export of this crate refuses: belt printers, the exclusion volumes and the masses of the objects.
 //!
 //! Not here: the settings of Simplify3D's and SuperSlicer's G-code and the comments of the foreign slicers. `Producers` lists
 //! none of them, so the C++ never gets there either.
@@ -19,11 +17,12 @@ mod kinematics;
 mod limits;
 mod moves;
 mod post_process;
+mod pre_cooling_injector;
 
 use crate::g_code_writer::{gcode_flavor, GCodeWriter};
 use crate::print_config::enums::{GCodeFlavor, WipeTowerType};
 use commands::KlipperGCodeState;
-use kinematics::{TimeBlock, TimeMachine};
+use kinematics::{ActualSpeedMoves, TimeBlock, TimeMachine};
 use libslic3r::config::{ConfigBase, ConfigOptionInts, ConfigOptionPoints, ConfigOptionResolver, ForwardCompatibilitySubstitutionRule};
 use libslic3r::custom_g_code::{Item, Type as CustomGCodeType};
 use libslic3r::extruder::ExtruderType;
@@ -39,6 +38,7 @@ use libslic3r::multi_nozzle_utils::{LayeredNozzleGroupResult, NozzleStatusRecord
 use libslic3r::print_config::config_def::{static_print_config_defaults, DynamicPrintConfig};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use moves::SmoothArc;
+pub use pre_cooling_injector::{MACHINE_END_GCODE_START_TAG, MACHINE_START_GCODE_END_TAG};
 use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::PI;
 use std::ops::{Deref, DerefMut};
@@ -79,8 +79,6 @@ const VFLUSH_END_TAG: &str = " VFLUSH_END";
 const SKIPPABLE_START_TAG: &str = " SKIPPABLE_START";
 const SKIPPABLE_END_TAG: &str = " SKIPPABLE_END";
 const SKIPPABLE_TYPE_TAG: &str = " SKIPTYPE: ";
-/// Where the end G-code of the printer begins
-const MACHINE_END_GCODE_START_TAG: &str = " MACHINE_END_GCODE_START";
 /// Orca: External device purge tag
 const EXTERNAL_PURGE_TAG: &str = " EXTERNAL_PURGE";
 
@@ -579,6 +577,17 @@ impl OptionsZCorrector {
         self.custom_gcode_per_print_z_id = Some(result.custom_gcode_per_print_z.len() - 1);
     }
 
+    /// The time pass inserts actual speed moves in front of the moves of its blocks, and the stored vertex has no block of its
+    /// own, so it shifts with every insertion made before it.
+    fn on_moves_inserted(&mut self, id_map: &[(usize, usize)]) {
+        if let Some(move_id) = &mut self.move_id {
+            let before = id_map.partition_point(|(id, _)| id < move_id);
+            if let Some((id, new_id)) = id_map[..before].last() {
+                *move_id += new_id - id;
+            }
+        }
+    }
+
     /// The place the move had, when it was put to the end.
     fn update(&mut self, result: &mut GCodeProcessorResult, height: f32) -> Option<usize> {
         let (move_id, custom_gcode_id) = (self.move_id?, self.custom_gcode_per_print_z_id?);
@@ -742,6 +751,14 @@ pub struct GCodeProcessor {
     m_physical_extruder_map: Vec<i32>,
     m_extruder_max_nozzle_count: Vec<i32>,
     m_nozzle_diameter: Vec<f64>,
+    // What the pass that preheats the next nozzle estimates with
+    m_hotend_cooling_rate: Vec<f64>,
+    m_hotend_heating_rate: Vec<f64>,
+    m_filament_pre_cooling_temp: Vec<i32>,
+    m_filament_preheat_temperature_delta: Vec<f64>,
+    m_enable_pre_heating: bool,
+    m_handle_hotend_as_extruder: bool,
+    m_has_filament_switcher: bool,
     m_extruder_colors: Vec<u8>,
     m_extruder_temps: Vec<f32>,
     m_filament_nozzle_temp: Vec<i32>,
@@ -832,6 +849,13 @@ impl GCodeProcessor {
             m_physical_extruder_map: Vec::new(),
             m_extruder_max_nozzle_count: Vec::new(),
             m_nozzle_diameter: Vec::new(),
+            m_hotend_cooling_rate: Vec::new(),
+            m_hotend_heating_rate: Vec::new(),
+            m_filament_pre_cooling_temp: Vec::new(),
+            m_filament_preheat_temperature_delta: Vec::new(),
+            m_enable_pre_heating: false,
+            m_handle_hotend_as_extruder: false,
+            m_has_filament_switcher: false,
             m_extruder_colors: Vec::new(),
             m_extruder_temps: Vec::new(),
             m_filament_nozzle_temp: Vec::new(),
@@ -910,9 +934,16 @@ impl GCodeProcessor {
 
         self.m_nozzle_volume = config.floats("nozzle_volume").iter().map(|volume| *volume as f32).collect();
         self.m_physical_extruder_map = config.ints("physical_extruder_map").to_vec();
-        // Multi-nozzle context state, consumed by the multi-nozzle time model.
+        // Multi-nozzle context state, consumed by the multi-nozzle time model and pre-heat injector.
         self.m_extruder_max_nozzle_count = config.ints("extruder_max_nozzle_count").to_vec();
+        // Pre-heat / pre-cool injector estimator inputs. The C++ looks for `has_filament_switcher` too, which is no option
+        // of a `PrintConfig`: it stays off, as does `handle_hotend_as_extruder`, which only the other overload reads.
         self.m_nozzle_diameter = config.floats("nozzle_diameter").to_vec();
+        self.m_hotend_cooling_rate = config.floats("hotend_cooling_rate").to_vec();
+        self.m_hotend_heating_rate = config.floats("hotend_heating_rate").to_vec();
+        self.m_filament_pre_cooling_temp = config.ints("filament_pre_cooling_temperature").to_vec();
+        self.m_filament_preheat_temperature_delta = config.floats("filament_preheat_temperature_delta").to_vec();
+        self.m_enable_pre_heating = config.boolean("enable_pre_heating");
         self.m_result.extruder_types = config.ints("extruder_type").iter().map(|ty| ExtruderType::from_i32(*ty)).collect();
         self.m_result.printer_extruder_variant = config.strings("printer_extruder_variant").to_vec();
         self.m_result.printer_extruder_id = config.ints("printer_extruder_id").to_vec();
@@ -1044,6 +1075,7 @@ impl GCodeProcessor {
         for (key, target) in [
             ("physical_extruder_map", &mut self.m_physical_extruder_map),
             ("extruder_max_nozzle_count", &mut self.m_extruder_max_nozzle_count),
+            ("filament_pre_cooling_temperature", &mut self.m_filament_pre_cooling_temp),
             ("printer_extruder_id", &mut self.m_result.shared.printer_extruder_id),
             ("nozzle_type", &mut self.m_result.nozzle_type),
         ] {
@@ -1051,8 +1083,24 @@ impl GCodeProcessor {
                 *target = values.to_vec();
             }
         }
-        if let Some(nozzle_diameter) = values::<f64>(config, "nozzle_diameter") {
-            self.m_nozzle_diameter = nozzle_diameter.to_vec();
+        for (key, target) in [
+            ("nozzle_diameter", &mut self.m_nozzle_diameter),
+            ("hotend_cooling_rate", &mut self.m_hotend_cooling_rate),
+            ("hotend_heating_rate", &mut self.m_hotend_heating_rate),
+            ("filament_preheat_temperature_delta", &mut self.m_filament_preheat_temperature_delta),
+        ] {
+            if let Some(values) = values::<f64>(config, key) {
+                *target = values.to_vec();
+            }
+        }
+        for (key, target) in [
+            ("enable_pre_heating", &mut self.m_enable_pre_heating),
+            ("handle_hotend_as_extruder", &mut self.m_handle_hotend_as_extruder),
+            ("has_filament_switcher", &mut self.m_has_filament_switcher),
+        ] {
+            if let Some(&value) = single::<bool>(config, key) {
+                *target = value;
+            }
         }
         if let Some(extruder_type) = values::<i32>(config, "extruder_type") {
             self.m_result.extruder_types = extruder_type.iter().map(|ty| ExtruderType::from_i32(*ty)).collect();
@@ -1333,6 +1381,13 @@ impl GCodeProcessor {
         self.m_physical_extruder_map.clear();
         self.m_extruder_max_nozzle_count = vec![1];
         self.m_nozzle_diameter.clear();
+        self.m_hotend_cooling_rate = vec![2.0];
+        self.m_hotend_heating_rate = vec![2.0];
+        self.m_filament_pre_cooling_temp = vec![0];
+        self.m_filament_preheat_temperature_delta.clear();
+        self.m_enable_pre_heating = false;
+        self.m_handle_hotend_as_extruder = false;
+        self.m_has_filament_switcher = false;
         self.m_highest_bed_temp = 0;
 
         self.m_extruded_last_z = 0.0;
@@ -1484,7 +1539,10 @@ impl GCodeProcessor {
         self.m_result.initial_layer_time = self.m_time_processor.machines[NORMAL].first_layer_time;
         self.update_summary();
 
-        let gcode = post_process.map(|gcode| self.run_post_process(gcode));
+        let gcode = post_process.map(|gcode| match self.run_post_process(gcode) {
+            (gcode, Some(usage)) => self.run_second_pass_injection(gcode, &usage),
+            (gcode, None) => gcode,
+        });
 
         // BBS: update slice warning
         self.update_slice_warnings();
@@ -1807,13 +1865,72 @@ impl GCodeProcessor {
         }
     }
 
-    /// GCodeProcessor.cpp:8298-8379. The moves with the actual speed that it adds to the result are left out.
+    /// GCodeProcessor.cpp:8298-8379. The actual speed of the moves is left out, but not the moves it adds where that changes:
+    /// they shift the others, and a block of a virtual move (`VG1`), which has none of its own, tells its time to the move at
+    /// its place.
     fn calculate_time(&mut self, keep_last_n_blocks: usize, additional_time: f32, target_move_type: EMoveType, is_final: bool) {
         let klipper = self.m_flavor == GCodeFlavor::GcfKlipper;
+        let mut actual_speed_moves = Vec::new();
         for (mode, machine) in self.m_time_processor.machines.iter_mut().enumerate() {
             machine.klipper = klipper;
-            machine.calculate_time(&mut self.m_result.shared, mode, keep_last_n_blocks, additional_time, target_move_type, is_final);
+            let result = &mut self.m_result.shared;
+            let added = machine.calculate_time(result, mode, keep_last_n_blocks, additional_time, target_move_type, is_final);
+            if mode == NORMAL {
+                actual_speed_moves = added;
+            }
         }
+        // The moves of a block that has none of its own can fall behind the previous block's or point past the list.
+        let count = self.m_result.moves.len();
+        let mut last = None;
+        actual_speed_moves.retain(|block| {
+            let kept = block.move_id < count && last.is_none_or(|last| block.move_id > last);
+            if kept {
+                last = Some(block.move_id);
+            }
+            kept
+        });
+        if !actual_speed_moves.is_empty() {
+            self.insert_actual_speed_moves(&actual_speed_moves);
+        }
+    }
+
+    /// The end of `calculate_time` (GCodeProcessor.cpp:8334-8378)
+    fn insert_actual_speed_moves(&mut self, blocks: &[ActualSpeedMoves]) {
+        // Walks the blocks back to front, so each shifted move is moved once, into its final slot.
+        let inserted: usize = blocks.iter().map(|block| block.positions.iter().flatten().count()).sum();
+        let mut id_map = Vec::with_capacity(blocks.len());
+        if inserted == 0 {
+            id_map.extend(blocks.iter().map(|block| (block.move_id, block.move_id)));
+        } else {
+            let result = &mut self.m_result;
+            let first = blocks[0].move_id;
+            let mut tail = result.shared.moves.split_off(first).into_iter();
+            let mut tail_roles = result.move_roles.split_off(first).into_iter();
+            for block in blocks {
+                let before = block.move_id - id_map.last().map_or(first, |(id, _)| id + 1);
+                result.shared.moves.extend(tail.by_ref().take(before));
+                result.move_roles.extend(tail_roles.by_ref().take(before));
+                let (Some(block_move), Some(role)) = (tail.next(), tail_roles.next()) else { break };
+                for position in block.positions.iter().flatten() {
+                    result.shared.moves.push(MoveVertex { time: [0.0; 2], position: *position, interpolation_points: Vec::new(), ..block_move.clone() });
+                    result.move_roles.push(role);
+                }
+                id_map.push((block.move_id, result.shared.moves.len()));
+                result.shared.moves.push(block_move);
+                result.move_roles.push(role);
+            }
+            result.shared.moves.extend(tail);
+            result.move_roles.extend(tail_roles);
+        }
+
+        // synchronize blocks' move_ids with after moves for actual speed insertion
+        for block in self.m_time_processor.machines.iter_mut().flat_map(|machine| &mut machine.blocks) {
+            block.move_id = match id_map.binary_search_by_key(&block.move_id, |(id, _)| *id) {
+                Ok(entry) => id_map[entry].1,
+                Err(_) => block.move_id + inserted,
+            };
+        }
+        self.m_options_z_corrector.on_moves_inserted(&id_map);
     }
 
     /// GCodeProcessor.cpp:8381-8393: simulates firmware st_synchronize() call

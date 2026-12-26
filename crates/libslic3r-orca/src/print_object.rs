@@ -4,9 +4,11 @@ mod adaptive_infill;
 mod bridge_over_infill;
 mod detect_surfaces_type;
 mod discover_vertical_shells;
+mod extruder_unprintables;
 mod polyholes;
 mod prepare_infill;
 
+pub use extruder_unprintables::detect_extruder_geometric_unprintables;
 pub use polyholes::transform_hole_to_polyholes;
 pub use prepare_infill::prepare_infill;
 

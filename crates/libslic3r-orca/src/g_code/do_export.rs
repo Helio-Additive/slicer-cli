@@ -20,7 +20,9 @@ use crate::gcode::adaptive_pa_processor::AdaptivePAProcessor;
 use crate::gcode::cooling_buffer::CoolingBuffer;
 use crate::gcode::fan_mover::FanMover;
 use crate::gcode::ordering_strategies::{chain_instances_best_of, chain_instances_snake};
-use crate::gcode::g_code_processor::{contains_reserved_tags, GCodeProcessor, GCodeProcessorResult, PrintCosts};
+use crate::gcode::g_code_processor::{
+    contains_reserved_tags, GCodeProcessor, GCodeProcessorResult, PrintCosts, MACHINE_END_GCODE_START_TAG, MACHINE_START_GCODE_END_TAG,
+};
 use crate::gcode::pressure_equalizer::PressureEqualizer;
 use crate::gcode::small_area_infill_flow_compensator::SmallAreaInfillFlowCompensator;
 use crate::gcode::spiral_vase::SpiralVase;
@@ -667,7 +669,6 @@ impl<'a> GCode<'a> {
         for (key, what) in [
             ("belt_printer", "a belt printer"),
             ("is_imex", "independent carriages"),
-            ("enable_pre_heating", "the preheating of the next nozzle"),
         ] {
             if config.boolean(key) {
                 return refuse(what);
@@ -945,6 +946,11 @@ impl<'a> GCode<'a> {
 
         // Write the custom start G-code
         file.writeln(&machine_start_gcode);
+        // Mark the end of the machine start g-code so the GCodeProcessor usage-block builder knows where user
+        // g-code ends and can start attributing filament/extruder usage.
+        if config.boolean("enable_pre_heating") {
+            file.write(&format!(";{MACHINE_START_GCODE_END_TAG}\n"));
+        }
 
         // BBS: gcode writer doesn't know where the real position of extruder is after inserting custom gcode
         self.m_writer.set_current_position_clear(false);
@@ -1144,6 +1150,12 @@ impl<'a> GCode<'a> {
 
         // adds tag for processor
         file.write(&self.tag_line(ETags::Role, role_to_string(ExtrusionRole::Custom)));
+
+        // Mark the start of the machine end g-code so the usage-block builder closes its open blocks here and
+        // ignores filament changes inside the end g-code.
+        if config.boolean("enable_pre_heating") {
+            file.write(&format!(";{MACHINE_END_GCODE_START_TAG}\n"));
+        }
 
         // Process filament-specific gcode in extruder order.
         {

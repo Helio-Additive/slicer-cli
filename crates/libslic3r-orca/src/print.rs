@@ -4,20 +4,20 @@
 //! the engine's own configuration classes and answers under the names of the C++.
 
 use crate::brim::{brim_exclusion_clearance, collision_volumes_by_extruder};
-use crate::clipper_utils::{diff_ex, intersection, intersection_ex, union_2, union_ex};
+use crate::clipper_utils::{diff, diff_ex, intersection, intersection_ex, union_2, union_ex};
 use crate::exclusion_volume_geometry::{active_bed_exclusion_footprints_by_extruder, bed_exclusion_physical_extruders};
 use crate::extruder::{Extruder, SharedExtrusion};
 use crate::flow::new_from_config_width;
 use crate::front_end::{
     append_model_object_extruders, append_support_extruders, append_tool_change_extruders, append_wipe_tower_extruder, has_wipe_tower, volume_extruders,
 };
-use crate::gcode::tool_ordering::ToolOrdering;
+use crate::gcode::tool_ordering::{shared_nozzle_volume_type, ToolOrdering, Unprintables};
 use crate::print_apply::print_config_diffs;
 use crate::print_config::bed_exclude::active_bed_exclude_volume_mode;
 use crate::print_config::enums::{BedExcludeVolumeMode, BrimType, DraftShield, NozzleVolumeType, SkirtType, WipeTowerType};
 use crate::print_config::variants::{update_values_to_printer_extruders_for_multiple_filaments, FILAMENT_OPTIONS_WITH_VARIANT};
 use crate::print_config::{
-    compute_filament_override_value, get_extruder_nozzle_volume_count, get_index_for_extruder, has_multi_variant_filament, is_bbl_printer,
+    compute_filament_override_value, convert_to_nvt_type, get_extruder_nozzle_volume_count, get_index_for_extruder, has_multi_variant_filament, is_bbl_printer,
     nozzle_diameter_for_filament, support_different_extruders,
 };
 use crate::print_region::collect_object_printing_extruders;
@@ -30,11 +30,12 @@ use libslic3r::clipper::JoinType;
 use libslic3r::clipper_utils::cpp::{Offset, Offset2Ex, OffsetEx};
 use libslic3r::clipper_utils;
 use libslic3r::config::{
-    CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionEnumsGeneric, ConfigOptionInt, ConfigOptionInts, ConfigOptionResolver, ConfigOptionString,
+    CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionEnumsGeneric, ConfigOptionInt, ConfigOptionInts, ConfigOptionPointsGroups, ConfigOptionResolver, ConfigOptionString,
     ConfigOptionStrings, DynamicConfig,
 };
 use libslic3r::extrusion_entity::{ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole, ExtrusionPath, ExtrusionRole};
 use libslic3r::extrusion_entity_collection::ExtrusionEntityCollection;
+use libslic3r::filament_mixer::{expand_mixed_slots_in_unprintables, has_any_mixed_filament};
 use libslic3r::flow::{Flow, FlowResult, FlowRole};
 use libslic3r::geometry::{convex_hull_points, ExPolygons, Point, Polygon, Vec2d, Vec3d};
 use libslic3r::layer::{Layer, LayerRegion};
@@ -45,7 +46,7 @@ use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_object::PrintObject;
 use libslic3r::print_region::PrintRegion;
 use libslic3r::libslic3r::scaling_factor;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -173,6 +174,8 @@ pub struct Print<'a> {
     m_layered_nozzle_group_result: Option<Arc<LayeredNozzleGroupResult>>,
     /// `Print::m_has_auto_filament_map_result`
     m_has_auto_filament_map_result: bool,
+    /// `Print::m_geometric_unprintable_filaments`: the filaments whose extrusions each extruder cannot reach
+    m_geometric_unprintable_filaments: Vec<BTreeSet<i32>>,
     /// `Print::m_slice_used_filaments` and `Print::m_slice_used_filaments_first_layer` (Print.hpp:1249-1253)
     m_slice_used_filaments: Vec<u32>,
     m_slice_used_filaments_first_layer: Vec<u32>,
@@ -252,6 +255,7 @@ impl<'a> Print<'a> {
             this.m_filament_overrides = configs.m_filament_overrides.clone();
             this.m_layered_nozzle_group_result = configs.m_layered_nozzle_group_result.clone();
             this.m_has_auto_filament_map_result = configs.m_has_auto_filament_map_result;
+            this.m_geometric_unprintable_filaments = configs.m_geometric_unprintable_filaments.clone();
             // Print.cpp:4808
             this.update_filament_self_index_cache();
         }
@@ -328,6 +332,7 @@ impl<'a> Print<'a> {
             m_full_print_config,
             m_layered_nozzle_group_result: None,
             m_has_auto_filament_map_result: false,
+            m_geometric_unprintable_filaments: Vec::new(),
             m_slice_used_filaments: Vec::new(),
             m_slice_used_filaments_first_layer: Vec::new(),
             m_filament_self_index: Vec::new(),
@@ -607,6 +612,86 @@ impl<'a> Print<'a> {
         self.m_config.int("filament_map_mode")
     }
 
+    /// What the grouping of filaments on the nozzles must keep apart (ToolOrdering.cpp:2990-3006, Print.cpp:3782-3786).
+    pub fn unprintables(&self, used_filaments: &[u32]) -> Result<Unprintables, String> {
+        // Unprintable sets are keyed by filament id, but a mixed-color slot is virtual: what actually
+        // reaches the nozzle are its components. No-op without mixed filaments.
+        let mut geometric = self.m_geometric_unprintable_filaments.clone();
+        let is_mixed = self.m_config.booleans("filament_is_mixed");
+        if has_any_mixed_filament(is_mixed) {
+            expand_mixed_slots_in_unprintables(&mut geometric, is_mixed, self.m_config.strings("filament_mixed_components"));
+        }
+        Ok(Unprintables {
+            physical: self.get_physical_unprintable_filaments(used_filaments),
+            geometric,
+            volumes: self.get_filament_unprintable_flow(used_filaments)?,
+        })
+    }
+
+    /// Print.cpp:4997-5031
+    fn get_physical_unprintable_filaments(&self, used_filaments: &[u32]) -> Vec<BTreeSet<i32>> {
+        let extruder_num = self.m_config.floats("nozzle_diameter").len();
+        let mut physical_unprintables = vec![BTreeSet::new(); extruder_num];
+        if extruder_num < 2 {
+            return physical_unprintables;
+        }
+        for &f in used_filaments {
+            // filament_printable may be shorter than the filament count; get_at() clamps.
+            let status = self.m_config.int_at("filament_printable", f as usize);
+            // An int has bits for the first 32 extruders only.
+            if let Some(extruder_id) = (0..extruder_num.min(32)).find(|&i| status >> i & 1 == 0) {
+                physical_unprintables[extruder_id].insert(f as i32);
+            }
+        }
+        physical_unprintables
+    }
+
+    /// Print.cpp:5033-5066
+    fn get_filament_unprintable_flow(&self, used_filaments: &[u32]) -> Result<BTreeMap<i32, BTreeSet<libslic3r::extruder::NozzleVolumeType>>, String> {
+        let mut ret: BTreeMap<i32, BTreeSet<libslic3r::extruder::NozzleVolumeType>> = BTreeMap::new();
+        let nvt_hybrid = NozzleVolumeType::NvtHybrid.to_int();
+        let config = &self.m_ori_full_print_config;
+        // A filament that declares no extruder variants carries no flow restriction.
+        if config.option("filament_extruder_variant").is_none() {
+            return Ok(ret);
+        }
+        let filament_variant_list = config.strings("filament_extruder_variant");
+        let filament_self_index =
+            if config.option("filament_self_index").is_none() { vec![1; filament_variant_list.len()] } else { config.ints("filament_self_index").to_vec() };
+
+        let mut filament_variant_map: BTreeMap<i32, BTreeSet<i32>> = BTreeMap::new();
+        for (variant, &filament) in filament_variant_list.iter().zip(&filament_self_index) {
+            let volume = convert_to_nvt_type(variant);
+            if volume != nvt_hybrid {
+                filament_variant_map.entry(filament).or_default().insert(volume);
+            }
+        }
+
+        for (filament, volumes) in filament_variant_map {
+            let fil_idx = filament - 1;
+            if !used_filaments.iter().any(|&f| f as i32 == fil_idx) {
+                continue;
+            }
+            for variant in self.m_config.strings("printer_extruder_variant") {
+                let exd_volume = convert_to_nvt_type(variant);
+                if !volumes.contains(&exd_volume) && exd_volume != nvt_hybrid {
+                    ret.entry(fil_idx).or_default().insert(shared_nozzle_volume_type(exd_volume)?);
+                }
+            }
+        }
+        Ok(ret)
+    }
+
+    /// Print.cpp:5085-5096
+    pub fn get_extruder_unprintable_polygons(&self) -> Vec<Vec<Polygon>> {
+        let printable_poly = Polygon::new_scale(self.m_config.points("printable_area"));
+        let extruder_printable_areas = self.m_config.opt::<ConfigOptionPointsGroups>("extruder_printable_area").map_or(&[][..], |option| &option.values);
+        extruder_printable_areas
+            .iter()
+            .map(|area| diff(std::slice::from_ref(&printable_poly), std::slice::from_ref(&Polygon::new_scale(area))))
+            .collect()
+    }
+
     /// Print.cpp:5065-5072
     pub fn get_extruder_id(&self, filament_id: u32) -> usize {
         get_extruder_id(&self.m_config, filament_id)
@@ -737,6 +822,7 @@ impl<'a> Print<'a> {
             m_filament_overrides: self.m_filament_overrides.clone(),
             m_layered_nozzle_group_result: self.m_layered_nozzle_group_result.clone(),
             m_has_auto_filament_map_result: self.m_has_auto_filament_map_result,
+            m_geometric_unprintable_filaments: self.m_geometric_unprintable_filaments.clone(),
         }
     }
 
@@ -863,6 +949,11 @@ impl<'a> Print<'a> {
                 }
             }
 
+            if expand_filaments {
+                let mut keys: Vec<String> = FILAMENT_OPTIONS_WITH_VARIANT.iter().map(|key| key.to_string()).collect();
+                keys.push("filament_self_index".to_string());
+                self.m_config.apply_only(&self.m_full_print_config, &keys, true).map_err(err)?;
+            }
             if !print_diff.is_empty() {
                 self.m_filament_overrides.apply(&filament_overrides, true).map_err(err)?;
                 self.m_config.apply(&filament_overrides, true).map_err(err)?;
