@@ -5,8 +5,9 @@ use libslic3r::extrusion_entity::{ExtrusionEntityType, ExtrusionLoop, ExtrusionL
 use libslic3r::geometry::Point;
 use libslic3r::shortest_path::entity_first_point;
 use libslic3r_orca::gcode::ordering_strategies::{
-    order_points_with_strategy, snake_core, tsp_2opt_improve, tsp_remove_crossings, tsp_rotate_minimize_closing, PrintOrder,
+    order_points_with_strategy, snake_core, tsp_2opt_improve, tsp_remove_crossings, tsp_rotate_minimize_closing,
 };
+use libslic3r_orca::print_config::enums::PrintOrder;
 use libslic3r_orca::shortest_path::{chain_and_reorder_extrusion_entities, chain_points_with_postprocessing};
 
 fn numbers<T: std::str::FromStr>(line: &str) -> Vec<T> {

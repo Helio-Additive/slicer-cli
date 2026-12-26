@@ -1666,7 +1666,7 @@ mod bambu_pin {
         fn print_object_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()> {
             this.infill_bambu()
         }
-        fn belt(&self, _print_config: &crate::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn Belt> {
+        fn belt(&self, _print_config: &crate::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn crate::engine::Belt> {
             None
         }
         fn height_ranges_follow_shrinkage(&self) -> bool {
