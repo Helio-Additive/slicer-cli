@@ -862,6 +862,7 @@ mod tests {
                 string: "Layer height cannot exceed nozzle diameter".to_string(),
                 ..Default::default()
             },
+            sentence: String::new(),
         };
         // main.cpp:11541-11543
         assert_eq!(

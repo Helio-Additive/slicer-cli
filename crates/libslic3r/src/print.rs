@@ -227,6 +227,8 @@ pub struct Print {
     export_statistics: std::sync::Mutex<Option<(crate::gcode::g_code_processor::PrintEstimatedStatistics, Vec<f32>)>>,
     /// The times of the last export that result.json reports, as its engine counts them.
     export_plate_times: std::sync::Mutex<crate::app_slice::plate_report::PlateTimes>,
+    /// `Print::get_filament_maps()` after the last export, where the step `psWipeTower` does not write it into the live print.
+    export_filament_maps: std::sync::Mutex<Option<Vec<i32>>>,
     /// R1037 FILAMENT_MAP_LIMITED_PIN: the last export's `GCodeProcessorResult::limit_filament_maps` (GCode.cpp 2135-2139),
     /// which slicer_cli reports as the filament_map_limited event (main.cpp 371-379).
     export_limit_filament_maps: std::sync::Mutex<Option<(crate::gcode::g_code_processor::GCodeCheckResult, Vec<i32>, Option<(Vec<i32>, String)>)>>,
@@ -693,6 +695,16 @@ impl Print {
         }
     }
 
+    pub fn set_export_filament_maps(&self, filament_maps: Vec<i32>) {
+        if let Ok(mut slot) = self.export_filament_maps.lock() {
+            *slot = Some(filament_maps);
+        }
+    }
+
+    pub fn export_filament_maps(&self) -> Option<Vec<i32>> {
+        self.export_filament_maps.lock().ok().and_then(|maps| maps.clone())
+    }
+
     pub fn export_plate_times(&self) -> crate::app_slice::plate_report::PlateTimes {
         self.export_plate_times.lock().map(|times| times.clone()).unwrap_or_default()
     }
@@ -830,6 +842,7 @@ impl Print {
             instance_brims: Vec::new(),
             export_statistics: std::sync::Mutex::new(None),
             export_plate_times: Default::default(),
+            export_filament_maps: Default::default(),
             export_limit_filament_maps: std::sync::Mutex::new(None),
             export_slice_warnings: std::sync::Mutex::new(None),
             export_timelapse_warning_code: std::sync::Mutex::new(None),

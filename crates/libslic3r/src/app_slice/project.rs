@@ -1389,7 +1389,7 @@ fn slice_loaded_plate(
     }
     let validation = no_check_layer_height_warning(validate_and_emit_warnings(&print), job.no_check);
     if !validation.string.is_empty() && !validation.is_warning {
-        return Err(validation_refusal(validation));
+        return Err(validation_refusal(&print, validation));
     }
     if let Some(no_check) = job.no_check {
         print.no_check = no_check;
@@ -1432,7 +1432,8 @@ fn slice_loaded_plate(
         cli_emit_progress(plate, None, 100, "Slicing finished");
     }
     if crate::engine::engine().plate_report_names_nozzles() {
-        record_plate_nozzle_maps(&full, applied.get_filament_maps(), applied.get_filament_nozzle_maps(), &mut report);
+        let filament_maps = print.export_filament_maps().unwrap_or_else(|| applied.get_filament_maps());
+        record_plate_nozzle_maps(&full, filament_maps, applied.get_filament_nozzle_maps(), &mut report);
     }
     report.triangle_count = plate_objects_of_result.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
     report.objects = plate_objects_of_result;

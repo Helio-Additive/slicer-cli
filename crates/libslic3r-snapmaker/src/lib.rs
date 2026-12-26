@@ -405,6 +405,16 @@ impl Engine for SnapmakerOrca {
         front_end::desktop_bed_type(printer)
     }
 
+    fn add_validation_advice(
+        &self, _validation: &::libslic3r::print_base::StringObjectException, _config: &DynamicPrintConfig,
+        _applied: &dyn Fn() -> Option<::libslic3r::print::faithful::Print>, _message: &mut String,
+    ) {
+    }
+
+    fn bed_temp_key(&self, bed_type: i32) -> String {
+        g_code::do_export::get_bed_temp_key(bed_type).to_owned()
+    }
+
     fn slice_warning_sentence(&self, key: &str, config: &DynamicPrintConfig, used_extruders: &[usize]) -> String {
         front_end::slice_warning_sentence(key, config, used_extruders)
     }

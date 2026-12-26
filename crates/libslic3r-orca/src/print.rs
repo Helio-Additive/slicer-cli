@@ -90,6 +90,7 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
     std::fs::write(output_path, exported.gcode)?;
     let result = &exported.result;
     let printable = exported.filament_printable;
+    live.set_export_filament_maps(print.get_filament_maps());
     live.set_export_check(result.gcode_check_result.clone(), result.limit_filament_maps.clone(), (printable.conflict_filament, printable.plate_name));
     live.set_export_result(
         result.print_statistics.clone(),

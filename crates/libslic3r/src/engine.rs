@@ -297,6 +297,16 @@ pub trait Engine: Send + Sync {
     /// `Print::full_print_config()`.
     fn slice_warning_sentence(&self, key: &str, config: &DynamicPrintConfig, used_extruders: &[usize]) -> String;
 
+    /// What the front end adds to the sentence of a check that refused the print, where only this engine has it
+    /// (cli_plate_print.cpp:903-957). `applied` makes the print as `Print::apply()` left it.
+    fn add_validation_advice(
+        &self, validation: &crate::print_base::StringObjectException, config: &DynamicPrintConfig,
+        applied: &dyn Fn() -> Option<crate::print::faithful::Print>, message: &mut String,
+    );
+
+    /// PrintConfig.hpp `get_bed_temp_key`: the setting with the temperature of a plate, empty for one without.
+    fn bed_temp_key(&self, bed_type: i32) -> String;
+
     /// Whether `ConfigOptionFloatsTempl::deserialize` (Config.hpp) reads an empty text as one 0.
     fn config_option_floats_reads_empty_as_zero(&self) -> bool;
 
@@ -1312,6 +1322,14 @@ mod bambu_pin {
         }
         fn desktop_bed_type(&self, printer: &crate::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
             crate::desktop_presets::desktop_bed_type_bambu(printer)
+        }
+        fn add_validation_advice(
+            &self, _validation: &crate::print_base::StringObjectException, _config: &super::DynamicPrintConfig,
+            _applied: &dyn Fn() -> Option<crate::print::faithful::Print>, _message: &mut String,
+        ) {
+        }
+        fn bed_temp_key(&self, bed_type: i32) -> String {
+            crate::print_config::config_def::get_bed_temp_key(crate::print_config::enums::BedType::from_i32(bed_type))
         }
         fn slice_warning_sentence(&self, key: &str, _config: &super::DynamicPrintConfig, _used_extruders: &[usize]) -> String {
             crate::app_slice::engine_events::slice_warning_sentence_bambu(key)

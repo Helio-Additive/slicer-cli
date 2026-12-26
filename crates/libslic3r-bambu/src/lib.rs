@@ -283,6 +283,16 @@ impl Engine for BambuStudio {
         ::libslic3r::desktop_presets::desktop_bed_type_bambu(printer)
     }
 
+    fn add_validation_advice(
+        &self, _validation: &::libslic3r::print_base::StringObjectException, _config: &DynamicPrintConfig,
+        _applied: &dyn Fn() -> Option<::libslic3r::print::faithful::Print>, _message: &mut String,
+    ) {
+    }
+
+    fn bed_temp_key(&self, bed_type: i32) -> String {
+        ::libslic3r::print_config::config_def::get_bed_temp_key(::libslic3r::print_config::enums::BedType::from_i32(bed_type))
+    }
+
     fn slice_warning_sentence(&self, key: &str, _config: &DynamicPrintConfig, _used_extruders: &[usize]) -> String {
         ::libslic3r::app_slice::engine_events::slice_warning_sentence_bambu(key)
     }

@@ -13,6 +13,9 @@ use crate::print_config::enums::BedType;
 use libslic3r::config::{c_atoi_str, ConfigEnum};
 use libslic3r::desktop_presets::{bed_type_name, offered_bed_types, PickedPrinter};
 use libslic3r::app_slice::plate_report::PlateTimes;
+use libslic3r::app_slice::validation_refusal::{filament_label, trim_end};
+use libslic3r::print::faithful::Print;
+use libslic3r::print_base::{StringExceptionType, StringObjectException};
 use libslic3r::gcode::g_code_processor::{EMoveType, ETimeMode, SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER};
 use libslic3r::config::{CfgResult, ConfigBase, ConfigOptionBools, ConfigOptionInts, ConfigOptionResolver, ConfigOptionStrings, ConfigurationError};
 use libslic3r::custom_g_code::Type;
@@ -115,6 +118,42 @@ fn get_default_bed_type(printer: &PickedPrinter<'_>) -> i32 {
         _ => BedType::BtPEI,
     };
     bed as i32
+}
+
+/// cli_plate_print.cpp:903-957: the flags that move the prime tower or turn it off, and the two filaments whose temperatures do not
+/// go together. The engine's sentence sends the user to a preference of the application; `--allow-mix-temp` is this program's.
+pub fn add_validation_advice(
+    validation: &StringObjectException, config: &DynamicPrintConfig, applied: &dyn Fn() -> Option<Print>, message: &mut String,
+) {
+    if message.starts_with("Prime tower is") {
+        trim_end(message, &['\n', ' ']);
+        *message += " Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with --enable-prime-tower=0.";
+    }
+    if validation.r#type != StringExceptionType::StringExceptFilamentsDifferentTemp {
+        return;
+    }
+    if let Some(preference) = message.find("If you still want to print") {
+        message.truncate(preference);
+    }
+    trim_end(message, &['\n', ' ']);
+    if let Some(print) = applied() {
+        let used = print.extruders(false);
+        let of = |key: &str, filament: u32| print.config().int_at(key, filament as usize);
+        let pairs = used.iter().flat_map(|&one| used.iter().map(move |&other| (one, other))).filter(|(one, other)| one != other);
+        for (one, other) in pairs {
+            let temperature = of("nozzle_temperature", one);
+            let (low, high) = (of("nozzle_temperature_range_low", other), of("nozzle_temperature_range_high", other));
+            if low > 0 && high > 0 && !(low..=high).contains(&temperature) {
+                *message += &format!(
+                    " Here {} prints at {temperature} C, and {} has a range of {low} to {high} C.",
+                    filament_label(config, one),
+                    filament_label(config, other)
+                );
+                break;
+            }
+        }
+    }
+    *message += " Pass --allow-mix-temp to slice anyway.";
 }
 
 /// cli_engine_events.cpp:277-299 `slice_warning_sentence`, OrcaSlicer's words (Plater.cpp:8558-8573) with the setting each one

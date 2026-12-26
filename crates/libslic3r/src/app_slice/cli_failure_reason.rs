@@ -76,7 +76,7 @@ pub fn failure_outcome(error: &anyhow::Error) -> Option<FailureOutcome> {
             return Some(FailureOutcome::new(refusal.return_code(), &refusal.sentence));
         }
         if let Some(refusal) = error.downcast_ref::<ValidationRefusal>() {
-            return Some(FailureOutcome::new(refusal.return_code(), &refusal.exception.string));
+            return Some(FailureOutcome::new(refusal.return_code(), &refusal.sentence));
         }
         if let Some(refusal) = error.downcast_ref::<PlateRefusal>() {
             return Some(FailureOutcome::new(refusal.code, &refusal.sentence));

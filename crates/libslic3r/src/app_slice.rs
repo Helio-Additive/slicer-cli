@@ -165,6 +165,7 @@ pub use project_load::ProjectRefusal;
 pub mod engine_events;
 pub mod plate_checks;
 pub mod plate_report;
+pub mod validation_refusal;
 mod settings_file;
 pub use engine_events::emit_event;
 pub use plate_filament_map::ManualMapRefusal;
@@ -1949,9 +1950,10 @@ pub fn slice_mode_files_for_cli(
     // src/cli_plate_report.cpp:152-183: a plate of model files names the nozzle of each filament as a project's does.
     // Gate CLI_MODEL_FILES_NOZZLE_MAPS (`=0`: without it, as before).
     if crate::engine::engine().plate_report_names_nozzles() && crate::faithful_gate("CLI_MODEL_FILES_NOZZLE_MAPS") {
+        let exported_maps = print.export_filament_maps();
         if let Some(config) = print.full_print_config_from_raw_settings() {
             use crate::gcode::wipe_tower::cfg_ints;
-            let (maps, nozzle_maps) = (cfg_ints(config, "filament_map"), cfg_ints(config, "filament_nozzle_map"));
+            let (maps, nozzle_maps) = (exported_maps.unwrap_or_else(|| cfg_ints(config, "filament_map")), cfg_ints(config, "filament_nozzle_map"));
             project::record_plate_nozzle_maps(config, maps, nozzle_maps, &mut plate);
         }
     }
@@ -3242,7 +3244,7 @@ fn slice_stl_print_files(
         }
         let validation = no_check_layer_height_warning(validate_and_emit_warnings(&print), no_check);
         if !validation.string.is_empty() && !validation.is_warning {
-            return Err(validation_refusal(validation));
+            return Err(validation_refusal(&print, validation));
         }
         if let Some(no_check) = no_check {
             print.no_check = no_check;
@@ -3279,7 +3281,7 @@ fn slice_stl_print_files(
     }
     let validation = no_check_layer_height_warning(validate_and_emit_warnings(&print), no_check);
     if !validation.string.is_empty() && !validation.is_warning {
-        return Err(validation_refusal(validation));
+        return Err(validation_refusal(&print, validation));
     }
     // main.cpp 11893-11894: Print::set_no_check_flag when `--no-check` is given (Print.cpp 2810, PrintObject.cpp
     // 1335 and 1367 read it).
@@ -3304,6 +3306,8 @@ fn slice_stl_print_files(
 #[derive(Debug, Clone)]
 pub struct ValidationRefusal {
     pub exception: crate::print_base::StringObjectException,
+    /// What result.json says: the exception's sentence with the front end's advice.
+    pub sentence: String,
 }
 
 impl std::fmt::Display for ValidationRefusal {
@@ -3409,7 +3413,7 @@ fn validate_and_emit_warnings(print: &Print) -> crate::print_base::StringObjectE
     if !validation_warning.string.is_empty() {
         use std::io::Write;
         let text = validation_warning.string.clone();
-        let record = ValidationRefusal { exception: validation_warning }.event_record();
+        let record = ValidationRefusal { exception: validation_warning, sentence: String::new() }.event_record();
         engine_events::write_record(&record);
         engine_events::write_record(&format!("Validation warning: {text}\n"));
     }
@@ -3493,7 +3497,7 @@ fn no_check_layer_height_warning(
     {
         use std::io::Write;
         let text = validation.string.clone();
-        let record = ValidationRefusal { exception: validation }.event_record();
+        let record = ValidationRefusal { exception: validation, sentence: String::new() }.event_record();
         let mut out = std::io::stdout();
         let _ = out.write_all(record.as_bytes());
         engine_events::write_record(&format!("Validation warning: {text}\n"));
@@ -3502,9 +3506,10 @@ fn no_check_layer_height_warning(
     validation
 }
 
-fn validation_refusal(validation: crate::print_base::StringObjectException) -> anyhow::Error {
+fn validation_refusal(print: &Print, validation: crate::print_base::StringObjectException) -> anyhow::Error {
     if crate::faithful_gate("FRONT_END_VALIDATE_REFUSAL_PIN") {
-        return ValidationRefusal { exception: validation }.into();
+        let sentence = validation_refusal::refusal_sentence(print, &validation);
+        return ValidationRefusal { exception: validation, sentence }.into();
     }
     anyhow::anyhow!("validation error: {}", validation.string)
 }
@@ -5396,7 +5401,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     }
     let validation = no_check_layer_height_warning(validate_and_emit_warnings(&print), no_check);
     if !validation.string.is_empty() && !validation.is_warning {
-        return Err(validation_refusal(validation));
+        return Err(validation_refusal(&print, validation));
     }
     // main.cpp 11893-11894: Print::set_no_check_flag when `--no-check` is given (Print.cpp 2810, PrintObject.cpp
     // 1335 and 1367 read it).
