@@ -421,7 +421,7 @@ fn make_belt_brim(print: &Print<'_>, idx: usize) -> Result<Option<BeltBrim>, Str
     if !has_belt_brim(print.config(), cfg) || object.layers.is_empty() {
         return Ok(None);
     }
-    let Some(ctx) = BeltFloorContext::new(object.slicing_parameters(), print.config()) else { return Ok(None) };
+    let Some(ctx) = BeltFloorContext::new(&object.belt_floor, print.config()) else { return Ok(None) };
     let frame = BeltBrimFrame { shear: ctx.shear_factor, from_axis: ctx.from_axis };
     let nlayers = object.layers.len();
 

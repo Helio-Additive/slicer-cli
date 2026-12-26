@@ -567,7 +567,10 @@ pub fn generate_raft_base(
 
     // How much to inflate the support columns to be stable. This also applies to the 1st layer, if no raft layers are to be printed.
     let inflate_factor_fine: f32 = scale_(if slicing_params.raft_layers() > 1 { 0.5 } else { EPSILON }) as f32;
-    let inflate_factor_1st_layer: f32 = (scale_(object.config().float("raft_first_layer_expansion")) as f32 - inflate_factor_fine).max(0.);
+    // On a belt the first support layer is the leading tip of the support, a sliver where the belt crosses the layer, not a flange on
+    // a flat bed. The belt brim takes the adhesion role instead.
+    let belt_floor_active = slicing_params.belt_floor.shear_factor.abs() > EPSILON;
+    let inflate_factor_1st_layer: f32 = if belt_floor_active { 0. } else { (scale_(object.config().float("raft_first_layer_expansion")) as f32 - inflate_factor_fine).max(0.) };
     let front = |layers: &SupportGeneratorLayersPtr| -> Option<usize> { layers.first().copied() };
     let mut contacts = front(top_contacts);
     let mut interfaces = front(interface_layers);
@@ -1786,8 +1789,9 @@ pub fn generate_support_toolpaths(
                 let mut sheath: bool = support_params.with_sheath;
                 let mut no_sort: bool = false;
                 let mut done: bool = false;
-                // Belt printers have no flat bed first layer; support z is never negative for the others. The belt is refused before.
-                if base_bottom_z < EPSILON {
+                // Belt printers have no flat bed first layer, so the dense raft_first_layer_density flange must not fire anywhere.
+                let is_belt_printer = slicing_params.belt_floor.shear_factor.abs() > EPSILON;
+                if !is_belt_printer && base_bottom_z < EPSILON {
                     // Base flange (the 1st layer).
                     use_first_layer_filler = true;
                     let filler = fillers.filler_first_layer();

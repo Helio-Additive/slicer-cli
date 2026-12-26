@@ -3058,9 +3058,10 @@ fn slice_stl_print_files(
     // MODEL_FILES_GCODE_CLASS (opt-in): the model files as one plate of a Model, which goes the way a project's plate
     // goes: `Print::apply` on the Model, the slice of its print objects, and after `Print::process` the class `GCode`
     // (project.rs `slice_loaded_plate`). Off: the live objects made of the placed meshes and the export of
-    // `Print::export_gcode`.
+    // `Print::export_gcode`. A belt printer slices the turned Model, which the live objects are not made for.
+    let on_belt = || crate::engine::engine().belt(&crate::print::full_print_config_from_settings(&settings_value)).is_some();
     let class_plate = match &desktop_place {
-        Some(place) if crate::engine::engine().slices_project_from_model() && crate::opt_in_gate("MODEL_FILES_GCODE_CLASS") => {
+        Some(place) if crate::engine::engine().slices_project_from_model() && (crate::opt_in_gate("MODEL_FILES_GCODE_CLASS") || on_belt()) => {
             let mut all = vec![(place, file_name_of(input))];
             all.extend(more_places.iter().map(|(p, n)| (p, n.clone())));
             Some(live_model_from_desktop_placements(&all, true))
@@ -10031,6 +10032,10 @@ fn cli_arrange_add_wipe_tower_item(
     // BambuStudio.cpp 4183-4187: --enable-timelapse with a smooth timelapse_type
     let is_smooth_timelapse = run.enable_timelapse && config.option("timelapse_type").and_then(|o| o.get_int().ok()) == Some(1);
     if !(config.has("wipe_tower_x") && (is_smooth_timelapse || !is_seq_print || selected_count <= 1)) {
+        return;
+    }
+    // OrcaSlicer.cpp 4320-4322: a belt printer never gets the tower.
+    if crate::engine::engine().belt(config).is_some() {
         return;
     }
     let mut x = cli_arrange_get_at(&cli_arrange_floats(config.option("wipe_tower_x")), plate_index) as f32;

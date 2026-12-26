@@ -3,6 +3,7 @@
 //! The objects, layers and toolpaths are the shared `libslic3r::print::Print`'s. [`Print`] is a view of it that has
 //! the engine's own configuration classes and answers under the names of the C++.
 
+use crate::belt_brim::belt_brim_prologue;
 use crate::brim::{brim_exclusion_clearance, collision_volumes_by_extruder};
 use crate::clipper_utils::{diff, diff_ex, intersection, intersection_ex, union_2, union_ex};
 use crate::imex_helpers::compute_imex_slice_offset;
@@ -88,10 +89,7 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
     let mut print = Print::new(live, &model).map_err(libslic3r::Error::Slicing)?;
     let step = live.engine_skirt_brim.as_ref().and_then(|step| step.downcast_ref::<SkirtBrimStep>());
     print.m_skirt_brim = step.cloned().ok_or_else(|| libslic3r::Error::Slicing("the step psSkirtBrim of the print is not done".to_string()))?;
-    // Factory: use BeltGCode for belt printers, plain GCode otherwise.
-    if print.config().boolean("belt_printer") {
-        return Err(libslic3r::Error::GCode("OrcaSlicer's BeltGCode is not ported yet".to_string()));
-    }
+    // BeltGCode of a belt printer and the plain GCode are one here, see belt_g_code.rs.
     let exported = crate::g_code::GCode::do_export(&print)
         .map_err(|thrown| libslic3r::Error::Export(libslic3r::app_slice::ExportSlicingError { kind: thrown.kind, message: thrown.message }))?;
     std::fs::write(output_path, exported.gcode)?;
@@ -281,21 +279,30 @@ impl<'a> Print<'a> {
         let mut this = Self::view(live, model)?;
         let step = live.engine_wipe_tower.clone().ok_or("the step psWipeTower of the print is not done")?;
         this.m_wipe_tower = step.downcast::<WipeTowerStep>().map_err(|_| "the prime tower of the print is another engine's")?;
-        // What the step `psWipeTower` wrote into the print (`Print::update_filament_maps_to_config`,
-        // `Print::set_nozzle_group_result`).
         let step = this.m_wipe_tower.clone();
-        if let Some(configs) = &step.configs {
-            this.m_config = configs.m_config.clone();
-            this.m_full_print_config = configs.m_full_print_config.clone();
-            this.m_ori_full_print_config = configs.m_ori_full_print_config.clone();
-            this.m_filament_overrides = configs.m_filament_overrides.clone();
-            this.m_layered_nozzle_group_result = configs.m_layered_nozzle_group_result.clone();
-            this.m_has_auto_filament_map_result = configs.m_has_auto_filament_map_result;
-            this.m_geometric_unprintable_filaments = configs.m_geometric_unprintable_filaments.clone();
-            // Print.cpp:4808
-            this.update_filament_self_index_cache();
-        }
+        this.take_configs_of(&step);
         Ok(this)
+    }
+
+    /// The print within the step `psWipeTower`, with the configuration as `step` left it.
+    pub(crate) fn with_configs_of(live: &'a libslic3r::print::Print, step: &WipeTowerStep) -> Result<Self, String> {
+        let mut this = Self::view(live, live.extruders_model().ok_or("the print has no model")?)?;
+        this.take_configs_of(step);
+        Ok(this)
+    }
+
+    /// What the step `psWipeTower` wrote into the print (`Print::update_filament_maps_to_config`, `Print::set_nozzle_group_result`).
+    fn take_configs_of(&mut self, step: &WipeTowerStep) {
+        let Some(configs) = &step.configs else { return };
+        self.m_config = configs.m_config.clone();
+        self.m_full_print_config = configs.m_full_print_config.clone();
+        self.m_ori_full_print_config = configs.m_ori_full_print_config.clone();
+        self.m_filament_overrides = configs.m_filament_overrides.clone();
+        self.m_layered_nozzle_group_result = configs.m_layered_nozzle_group_result.clone();
+        self.m_has_auto_filament_map_result = configs.m_has_auto_filament_map_result;
+        self.m_geometric_unprintable_filaments = configs.m_geometric_unprintable_filaments.clone();
+        // Print.cpp:4808
+        self.update_filament_self_index_cache();
     }
 
     /// The print before the step `psWipeTower`.
@@ -307,7 +314,9 @@ impl<'a> Print<'a> {
         // PrintApply.cpp:1474: the full configuration before the filaments' values were reduced to those of their extruders.
         let mut m_ori_full_print_config = m_full_print_config.clone();
         if let Some(ori) = &live.ori_full_print_config {
-            let keys: Vec<String> = FILAMENT_OPTIONS_WITH_VARIANT.iter().copied().chain(["filament_self_index"]).map(str::to_owned).collect();
+            // A project of another program may lack some of them, and stays without them.
+            let keys: Vec<String> =
+                FILAMENT_OPTIONS_WITH_VARIANT.iter().copied().chain(["filament_self_index"]).filter(|key| ori.option(key).is_some()).map(str::to_owned).collect();
             m_ori_full_print_config.apply_only(ori, &keys, true).map_err(|e| e.to_string())?;
         }
         // PrintApply.cpp:1529-1541, 1687-1708: `m_config` gets the values that changed, then the filaments' retraction
@@ -995,8 +1004,14 @@ impl<'a> Print<'a> {
             }
 
             if expand_filaments {
-                let mut keys: Vec<String> = FILAMENT_OPTIONS_WITH_VARIANT.iter().map(|key| key.to_string()).collect();
-                keys.push("filament_self_index".to_string());
+                // `m_config` is a PrintConfig, which has no more options than its class.
+                let keys: Vec<String> = FILAMENT_OPTIONS_WITH_VARIANT
+                    .iter()
+                    .copied()
+                    .chain(["filament_self_index"])
+                    .filter(|key| self.m_config.option(key).is_some())
+                    .map(str::to_owned)
+                    .collect();
                 self.m_config.apply_only(&self.m_full_print_config, &keys, true).map_err(err)?;
             }
             if !print_diff.is_empty() {
@@ -1093,6 +1108,19 @@ impl<'a> Print<'a> {
                 self.m_skirt_brim.m_first_layer_convex_hull.points.extend(poly.points);
             }
         }
+
+        // Print.cpp:3958-3975: bound the first-layer convex hull by the lowest apron band of the belt brims, so bed levelling and
+        // the initial purge line account for brim that reaches ahead of every object.
+        let mut apron = Vec::new();
+        for (object_idx, object) in self.objects().iter().enumerate() {
+            let Some(lowest) = belt_brim_prologue(object).first() else { continue };
+            for instance in self.instances_of(object_idx) {
+                for ex in &lowest.areas {
+                    apron.extend(ex.contour.points.iter().map(|pt| Point::new(pt.x + instance.shift.x, pt.y + instance.shift.y)));
+                }
+            }
+        }
+        self.m_skirt_brim.m_first_layer_convex_hull.points.extend(apron);
 
         if self.has_skirt() || self.has_infinite_skirt() || self.has_brim() {
             // Generate skirt/brim groups after brim so per-object and draft-shield footprints

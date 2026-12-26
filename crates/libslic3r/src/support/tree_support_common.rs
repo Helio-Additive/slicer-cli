@@ -1176,6 +1176,9 @@ pub fn layer_initialize<'a>(
     // TreeSupportCommon.hpp:625  layer_new.bottom_z = layer_idx > 0 ? layer_z(slicing_params, config, layer_idx - 1) : 0;
     layer_new.bottom_z = if layer_idx > 0 {
         layer_z(slicing_params, config, layer_idx - 1)
+    } else if layer_new.print_z < 0. {
+        // OrcaSlicer's TreeSupportCommon.hpp:670-686: the support layers of a belt extend below zero. A flat bed has none there.
+        layer_new.print_z - slicing_params.layer_height
     } else {
         0.
     };

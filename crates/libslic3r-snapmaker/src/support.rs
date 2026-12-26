@@ -41,6 +41,7 @@ pub fn generate_support_material(this: &mut pf::PrintObject, idx: usize, print: 
         layer_sharp_tails: Vec::new(),
         layer_sharp_tails_height: Vec::new(),
         layer_cantilevers: Vec::new(),
+        support_floor: None,
         custom_facets_projector: Some(&crate::print_object::PaintedSupports),
     };
     support_material::generate(&mut support_material, &support_params, this, fill_factory)

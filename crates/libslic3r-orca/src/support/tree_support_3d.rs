@@ -2,6 +2,7 @@
 //! Bambu Studio's are the shared crate's (`libslic3r::support::tree_support_3d`); the smoothing and the tubes of the
 //! branches are the ones of Snapmaker Orca, which has the same code there.
 
+use super::belt_floor_context::BeltFloorContext;
 use super::support_common::{
     generate_interface_layers, generate_raft_base, generate_support_toolpaths, support_exclusion_areas_for_layers, trim_support_layers_by_exclusion_volumes, FillFactory,
 };
@@ -18,6 +19,7 @@ use libslic3r::stage_dump;
 use libslic3r::support::support_common::cu::{self, ApplySafetyOffset};
 use libslic3r::support::support_common::generate_support_layers;
 use libslic3r::support::support_layer::{SupporLayerType, SupportGeneratorLayerStorage, SupportGeneratorLayersPtr};
+use libslic3r::support::support_material::material::SupportFloor;
 use libslic3r::support::support_parameters::SupportParameters as SharedSupportParameters;
 use libslic3r::support::tree_model_volumes::{polygons_simplify_pin, ThrowOnCancel, TreeModelVolumes};
 use libslic3r::support::tree_support::{TreeSupport, TreeSupport3DGenerator};
@@ -111,8 +113,6 @@ fn exclusion_areas(print: &pf::Print, print_object: &pf::PrintObject, config: &T
 /// TreeSupport3D.cpp:3449-3738 `static void generate_support_areas(Print &print, TreeSupport* tree_support, const
 /// BuildVolume &build_volume, const std::vector<size_t> &print_object_ids, std::function<void()> throw_on_cancel)`.
 /// The object is `tree_support.m_object`, the `idx`-th of `tree_support.m_print`.
-///
-/// FIDELITY-NOTE: partial: the belt floor (3691-3707); `support.rs` refuses the belt printers.
 fn generate_support_areas(tree_support: &mut TreeSupport<'_>, build_volume: &BuildVolume, idx: usize, throw_on_cancel: ThrowOnCancel) -> Result<()> {
     let print: &pf::Print = tree_support.m_print;
     let flow_err = |e: FlowError| Error::Slicing(e.to_string());
@@ -222,6 +222,7 @@ fn generate_support_areas(tree_support: &mut TreeSupport<'_>, build_volume: &Bui
         // this new function give correct result when raft is also enabled
         organic_draw_branches(
             print_object,
+            print,
             &mut volumes,
             config,
             &mut move_bounds,
@@ -294,6 +295,16 @@ fn generate_support_areas(tree_support: &mut TreeSupport<'_>, build_volume: &Bui
         layer_storage[layer].polygons = cu::intersection(&layer_storage[layer].polygons, std::slice::from_ref(&volumes.m_bed_area), ApplySafetyOffset::No);
     }
 
+    // Belt floor: clip all organic support layers against the belt surface, the layers between the branches and the belt too.
+    if let Some(belt) = belt_floor_of(object, print) {
+        for &layer in layers_sorted.iter().filter(|&&layer| layer != SUPPORT_GENERATOR_LAYER_PTR_NULL) {
+            let layer = &mut layer_storage[layer];
+            if !layer.polygons.is_empty() {
+                layer.polygons = cu::diff(&layer.polygons, &belt.surface_polygon(layer.print_z), ApplySafetyOffset::No);
+            }
+        }
+    }
+
     print.base.base.set_status(69, "Generating support", 0, -1);
     let object_config = object.config().clone();
     generate_support_toolpaths(
@@ -351,6 +362,18 @@ fn recover_pending_branch_roofs(
     }
 }
 
+/// The belt under an object in the Z of the organic trees, which do not carry the offset of the layers.
+fn belt_floor_of(print_object: &pf::PrintObject, print: &pf::Print) -> Option<BeltFloorContext> {
+    BeltFloorContext::new_local(&print_object.slicing_parameters().belt_floor, print.config(), print_object.m_belt_global_z_offset)
+}
+
+/// TreeModelVolumes.cpp:148-172 `m_belt_floor`: the belt at the height of every layer, those of a raft first; empty for a flat bed.
+fn per_layer_belt_floors(print_object: &pf::PrintObject, print: &pf::Print, config: &TreeSupportSettings) -> Vec<Polygons> {
+    let Some(belt) = belt_floor_of(print_object, print) else { return Vec::new() };
+    let object_layers = print_object.layers().iter().map(|layer| layer.print_z - print_object.m_belt_global_z_offset);
+    config.raft_layers.iter().copied().chain(object_layers).map(|print_z| belt.surface_polygon(print_z)).collect()
+}
+
 /// TreeSupport3D.cpp:4037-4060, 4137-4149: what the bottom of a branch rests on, cut from `footprint`. A bottom Z gap that
 /// is not zero is not clipped by the placeable areas; `None` then stands for them.
 fn bottom_contacts_of(footprint: &[Polygon], volumes: &TreeModelVolumes, config: &TreeSupportSettings, layer_begin: LayerIndex) -> Option<Polygons> {
@@ -364,11 +387,13 @@ fn bottom_contacts_of(footprint: &[Polygon], volumes: &TreeModelVolumes, config:
 /// slices in front that bring the branch down to what it rests on; the result is the bottom contacts from the new
 /// `layer_begin` up.
 ///
-/// FIDELITY-NOTE: partial: the belt floor.
+/// `belt_floor` is `m_belt_floor` of the volumes, empty for a flat bed; `num_empty` the count of slices cut off in front.
 fn finish_branch_root(
     volumes: &TreeModelVolumes,
+    belt_floor: &[Polygons],
     config: &TreeSupportSettings,
     path_front: &SupportElement,
+    num_empty: usize,
     layer_begin: &mut LayerIndex,
     slices: &mut Vec<Polygons>,
 ) -> Vec<Polygons> {
@@ -392,14 +417,16 @@ fn finish_branch_root(
                 bottom_contacts.push(contacts);
             }
         }
-    } else if *layer_begin > 0 {
+    } else if *layer_begin > 0 && (belt_floor.is_empty() || num_empty == 0) {
         // Drop down areas that do rest non - gracefully on the model to ensure the branch actually rests on something.
         let mut bottom_extra_slices: Vec<Polygons> = Vec::new();
         let mut rest_support: Polygons = Vec::new();
         let bottom_radius = support_element_radius(config, path_front);
         // Don't propagate further than 1.5 * bottom radius.
         let layers_propagate_max = (5 * bottom_radius / config.layer_height) as LayerIndex;
-        let layer_bottommost = if path_front.state.verylost {
+        // The tilted belt is the build surface of a belt printer, so a branch ends on the belt with a thin tip and is never forced down.
+        let belt_mode = !belt_floor.is_empty();
+        let layer_bottommost = if path_front.state.verylost && !belt_mode {
             // If the tree bottom is hanging in the air, bring it down to some surface.
             0
         } else {
@@ -414,14 +441,26 @@ fn finish_branch_root(
             let collision_layer = if layer_idx == *layer_begin - 1 { *layer_begin } else { layer_idx };
             let collision = volumes.get_collision(0, collision_layer, false);
             rest_support = diff_clipped_safe(if rest_support.is_empty() { &slice_front_contact } else { &rest_support }, &collision);
+            // The belt is reached only when it removes a part of the footprint of this branch.
+            let mut belt_cut = false;
+            if let Some(belt) = belt_floor.get(layer_idx as usize) {
+                let area_before = area_polygons(&rest_support);
+                rest_support = cu::diff(&rest_support, belt, ApplySafetyOffset::No);
+                belt_cut = area_polygons(&rest_support) < area_before - tiny_area;
+            }
             remove_small(&mut rest_support, tiny_area);
             if area_polygons(&rest_support) < support_area_stop {
                 // Don't propagate a fraction of the tree contact surface.
                 break;
             }
             bottom_extra_slices.push(rest_support.clone());
+            // The last, clipped slice is the contact with the belt.
+            if belt_cut {
+                break;
+            }
         }
-        if has_floor {
+        // No solid support-floor pad under the branches on a belt: it would weld them together.
+        if !belt_mode && has_floor {
             let mut contacts = match bottom_extra_slices.last() {
                 // Use the lowest contact slice as the footprint.
                 Some(lowest) => bottom_contacts_of(lowest, volumes, config, *layer_begin)
@@ -442,7 +481,8 @@ fn finish_branch_root(
     }
 
     // ORCA: retain bottom contacts even when no placeable areas intersect.
-    if config.support_rests_on_model
+    if belt_floor.is_empty()
+        && config.support_rests_on_model
         && path_front.state.layer_idx > 0
         && has_floor
         && config.z_distance_bottom_layers > 0
@@ -476,6 +516,7 @@ fn add_slice(dst: &mut OrganicSlice, polygons: Polygons, bottom_contacts: Polygo
 #[allow(clippy::too_many_arguments)]
 fn organic_draw_branches(
     print_object: &pf::PrintObject,
+    print: &pf::Print,
     volumes: &mut TreeModelVolumes,
     config: &TreeSupportSettings,
     move_bounds: &mut [SupportElements],
@@ -517,6 +558,7 @@ fn organic_draw_branches(
     }
 
     let slicing_params = print_object.slicing_parameters();
+    let belt_floor = per_layer_belt_floors(print_object, print, config);
     let mut mesh_slicing_params = MeshSlicingParams::default();
     mesh_slicing_params.mode = SlicingMode::Positive;
     let move_bounds: &[SupportElements] = move_bounds;
@@ -551,6 +593,10 @@ fn organic_draw_branches(
                 // ORCA: safety offset when trimming collision/bed to improve robustness.
                 *slice = diff_clipped_safe(slice, &volumes.get_collision(0, layer_begin + i as LayerIndex, true)); // FIXME parent_uses_min || draw_area.element->state.use_min_xy_dist);
                 *slice = cu::intersection(slice, bed_area, ApplySafetyOffset::Yes);
+                // Belt floor: clip branch slices against the belt surface plane.
+                if let Some(belt) = belt_floor.get(layer_begin as usize + i) {
+                    *slice = cu::diff(slice, belt, ApplySafetyOffset::No);
+                }
                 // ORCA: trim tiny fragments to reduce degenerate polygon booleans.
                 remove_small(slice, tiny_area);
             }
@@ -561,7 +607,7 @@ fn organic_draw_branches(
             layer_begin += num_empty as LayerIndex;
 
             // ORCA: bottom contacts provide the footprint; interface layers are built later.
-            let mut branch_bottom_contacts = if has_root { finish_branch_root(volumes, config, path_front, &mut layer_begin, &mut slices) } else { Vec::new() };
+            let mut branch_bottom_contacts = if has_root { finish_branch_root(volumes, &belt_floor, config, path_front, num_empty, &mut layer_begin, &mut slices) } else { Vec::new() };
 
             recover_pending_branch_roofs(interface_placer, outputs, &path, layer_begin, &mut slices);
 

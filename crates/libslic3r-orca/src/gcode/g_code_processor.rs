@@ -6,7 +6,7 @@
 //!
 //! Partial. What only the preview reads is left out: the actual speed, travelled distance, acceleration, jerk and pressure
 //! advance of a move, and the statistics of the travels and of the loading times. So are
-//! what an export of this crate refuses, belt printers, and the masses of the objects.
+//! the masses of the objects and the belt's origin of a belt printer.
 //!
 //! Not here: the settings of Simplify3D's and SuperSlicer's G-code and the comments of the foreign slicers. `Producers` lists
 //! none of them, so the C++ never gets there either.
@@ -20,6 +20,7 @@ mod moves;
 mod post_process;
 mod pre_cooling_injector;
 
+use super::machine_frame_transform::MachineFrameTransform;
 use super::exclusion_volume_path_check::{ExclusionVolumePathChecker, ExclusionVolumePathHit};
 use crate::g_code_writer::{gcode_flavor, GCodeWriter};
 use crate::print_config::enums::{GCodeFlavor, WipeTowerType};
@@ -746,6 +747,11 @@ pub struct GCodeProcessor {
     /// The object being printed, -1 between objects
     m_object_label_id: i32,
     m_print_z: f32,
+    m_in_config_block: bool,
+    m_belt_printer: bool,
+    /// The physical tilt of a belt, in degrees, from the header of the file (`belt_tilt_angle` of the result).
+    m_belt_tilt_angle: f32,
+    m_machine_frame_transform: MachineFrameTransform,
     /// Whether the waits of the end G-code no longer count
     m_skip_end_gcode_delays: bool,
     /// The arc whose chords are being timed
@@ -860,6 +866,10 @@ impl GCodeProcessor {
             m_skippable_type: SkipType::StNone,
             m_object_label_id: -1,
             m_print_z: 0.0,
+            m_in_config_block: false,
+            m_belt_printer: false,
+            m_belt_tilt_angle: 0.0,
+            m_machine_frame_transform: MachineFrameTransform::default(),
             m_skip_end_gcode_delays: false,
             m_smooth_arc: None,
             m_remaining_volume: Vec::new(),
@@ -1067,6 +1077,10 @@ impl GCodeProcessor {
         if let Some(&z_offset) = single::<f64>(config, "z_offset") {
             self.m_z_offset = z_offset as f32;
         }
+
+        // Belt printer: the frame of the machine, for the check of the areas.
+        self.m_machine_frame_transform = MachineFrameTransform::new(config);
+        self.m_belt_printer = config.boolean("belt_printer");
     }
 
     /// `GCodeReader::apply_config` (GCodeReader.cpp:19-27): the members of `GCodeConfig`.
@@ -1410,6 +1424,8 @@ impl GCodeProcessor {
         self.m_mm3_per_mm = 0.0;
         self.m_fan_speed = 0.0;
         self.m_z_offset = 0.0;
+        self.m_in_config_block = false;
+        self.m_belt_tilt_angle = 0.0;
 
         self.m_extrusion_role = ExtrusionRole::None;
         self.m_filament_id = vec![None; MAXIMUM_EXTRUDER_NUMBER];
@@ -1642,8 +1658,7 @@ impl GCodeProcessor {
 
     /// GCodeProcessor.cpp:4499-4770
     fn process_tags(&mut self, comment: &str, producers_enabled: bool) {
-        // The tags a producer adds to its own: none of those this engine knows has any. The tags of the settings are for the
-        // preview, the layer's Z of the other printers for belt printers.
+        // The tags a producer adds to its own: none of those this engine knows has any.
 
         let tag = |tag: ETags| reserved_tag(tag, self.s_is_bbl_printer);
 
@@ -1672,6 +1687,30 @@ impl GCodeProcessor {
         // ; Z_HEIGHT:
         if comment.starts_with(" Z_HEIGHT:") {
             self.m_print_z = get_z_height(comment);
+            return;
+        }
+
+        // ;Z: -- the layer Z tag non-BBL printers write. Only read on a belt printer.
+        if self.m_belt_printer && comment.starts_with("Z:") {
+            self.m_print_z = get_z_height(comment);
+            return;
+        }
+
+        if comment.starts_with(" CONFIG_BLOCK_START") {
+            self.m_in_config_block = true;
+            return;
+        }
+        if comment.starts_with(" CONFIG_BLOCK_END") {
+            self.m_in_config_block = false;
+            return;
+        }
+
+        // Belt printer: derive the physical tilt magnitude from the slicing-rotation angle header comment. Only the belt header
+        // carries it outside the config block, which lists the key for every printer.
+        if let Some(angle) = comment.strip_prefix(" belt_slice_rotation_angle = ").filter(|_| !self.m_in_config_block) {
+            if let Ok(angle) = angle.trim().parse::<f32>() {
+                self.m_belt_tilt_angle = angle.abs();
+            }
             return;
         }
 
@@ -1871,8 +1910,8 @@ impl GCodeProcessor {
         let filament_id = self.filament_id();
         // During the start G-code "prepare" stage the toolhead Z is not yet a real
         // print height on a normal printer, so it is pinned to the first-layer height
-        // to keep the preview tidy.
-        let z = if self.m_processing_start_custom_gcode {
+        // to keep the preview tidy. On a belt the kinematics write the Z, so there it is real.
+        let z = if self.m_processing_start_custom_gcode && self.m_belt_tilt_angle == 0.0 {
             self.m_first_layer_height
         } else {
             (self.m_end_position[Z] - self.m_z_offset as f64) as f32

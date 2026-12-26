@@ -1,8 +1,9 @@
 //! TreeSupport.cpp of OrcaSlicer: the support layers of the raft (1332-1378), the contact points (3701-3939) and the
 //! heights of the support layers (3565-3699).
 
-use super::{offset_ex, offset_ex_of, overhang_type, scale_, MIN_BRANCH_RADIUS};
+use super::{belt_floor, offset_ex, offset_ex_of, overhang_type, scale_, MIN_BRANCH_RADIUS};
 use crate::print_config::enums::SupportMaterialStyle;
+use crate::support::belt_floor_context::BeltFloorContext;
 use libslic3r::geometry::{get_extents_expoly, ExPolygon, ExPolygons, Point};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
 use libslic3r::support::tree_support::{
@@ -65,11 +66,16 @@ struct ContactPoints {
     support_roof_layers: i32,
     gap_layers: i32,
     z_distance_top: f64,
+    belt: Option<BeltFloorContext>,
 }
 
 impl ContactPoints {
     /// TreeSupport.cpp:3790-3816 `insert_point`
     fn insert_point(&mut self, this: &mut TreeSupport<'_>, pt: Point, overhang: &ExPolygon, radius: f64, force_add: bool, add_interface: bool) -> Option<NodeId> {
+        // Belt floor: skip contact points whose overhang rests on the belt.
+        if self.belt.as_ref().is_some_and(|belt| self.bottom_z <= belt.floor_print_z(pt)) {
+            return None;
+        }
         let hash_pos = point_div(pt, self.radius_scaled + 1);
         if !force_add && self.already_inserted.contains(&hash_pos) {
             return None;
@@ -111,12 +117,13 @@ fn area(expolys: &[ExPolygon]) -> f64 {
 ///
 /// FIDELITY-NOTE: the tbb::parallel_for over the layers runs in order; every layer fills its own
 /// `contact_nodes[layer_nr - 1]`, and `all_nodes` (a concurrent vector whose order the threads decide) is filled in
-/// layer order. partial: the belt floor (`has_belt_floor`), an object of a belt printer is refused before.
+/// layer order.
 pub(super) fn generate_contact_points(this: &mut TreeSupport<'_>) {
     let config = this.m_object.config();
     let point_spread = scale_(config.float("tree_support_branch_distance"));
     let max_bridge_length = scale_(config.float("max_bridge_length"));
     let radius_scaled = scale_(this.base_radius) as Coord;
+    let belt = belt_floor(this);
 
     //First generate grid points to cover the entire area of the print.
     let bounding_box = this.m_object.bounding_box();
@@ -206,6 +213,7 @@ pub(super) fn generate_contact_points(this: &mut TreeSupport<'_>) {
             support_roof_layers,
             gap_layers,
             z_distance_top,
+            belt,
         };
         // `relevant_forbidden` is not read.
 

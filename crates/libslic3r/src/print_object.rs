@@ -487,6 +487,10 @@ pub struct PrintObject {
     pub region_fill_octrees: Option<std::sync::Arc<crate::fill::fill_adaptive::RegionOctrees>>,
     /// Print.hpp:710 of OrcaSlicer, `AdaptiveInfillFields m_adaptive_infill_fields`, whose type only its crate knows.
     pub engine_infill_fields: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    /// A belt printer's `trafo_sliced()`, the frame its layers were sliced in, and `m_belt_global_z_offset`.
+    pub belt_frame: Option<([f64; 12], f64)>,
+    /// OrcaSlicer's `m_slicing_params.belt_floor_*`: the belt of a belt printer under the layers of this object.
+    pub belt_floor: crate::slicing::BeltFloorParams,
     /// A brim that belongs to the object and lies in its frame, of an engine that has one: the type is the engine's.
     pub engine_brim: Option<Arc<dyn std::any::Any + Send + Sync>>,
     /// What only one of the engines keeps of an object after slicing it, for its own later steps. Only that engine's crate
@@ -571,6 +575,8 @@ impl PrintObject {
             region_fill_octrees: None,
             engine_infill_fields: None,
             engine_brim: None,
+            belt_floor: Default::default(),
+            belt_frame: None,
             engine_plan: None,
         }
     }
@@ -632,6 +638,8 @@ impl PrintObject {
             region_fill_octrees: None,
             engine_infill_fields: None,
             engine_brim: None,
+            belt_floor: Default::default(),
+            belt_frame: None,
             engine_plan: None,
         }
     }
@@ -3244,7 +3252,17 @@ impl PrintObject {
         use crate::geometry::aabb_tree::{IndexedTriangleSet, Vec3 as AVec3};
         use crate::geometry::geometry::eigen;
         // PrintObject.cpp 1439
-        let (raw_vertices, raw_indices, trafo_centered) = self.raw_indexed_triangle_set_and_trafo_centered()?;
+        let (raw_vertices, raw_indices, mut trafo_centered) = self.raw_indexed_triangle_set_and_trafo_centered()?;
+        // OrcaSlicer's PrintObject.cpp 1194-1196: the bridges are placed at Layer::bottom_z(), which includes the offset of the belt.
+        if let Some((rows, global_z_offset)) = &self.belt_frame {
+            for r in 0..3 {
+                for c in 0..3 {
+                    trafo_centered[(r, c)] = rows[r * 3 + c];
+                }
+                trafo_centered[(r, 3)] = rows[9 + r];
+            }
+            trafo_centered[(2, 3)] += global_z_offset;
+        }
         // PrintObject.cpp 1441: `transform_to_octree().toRotationMatrix()`, FillAdaptive.cpp 407-410
         // (AngleAxis * AngleAxis * AngleAxis: Quaternion products).
         let rot = crate::fill::fill_adaptive::OCTREE_ROT;

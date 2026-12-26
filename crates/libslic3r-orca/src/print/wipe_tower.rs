@@ -5,6 +5,8 @@ use super::applied::wipe_tower_certain_before_slicing;
 use super::compacted_tower::validate_compacted_wipe_tower_clearance;
 use super::validate::{applied_print, validate_wipe_tower_layering};
 use super::{object_config, region_config, Print};
+use crate::belt_brim::make_belt_brims;
+use crate::belt_purge::{align_belt_purge_layers, plan_belt_purge, plans_belt_purge};
 use crate::g_code::{chain_print_object_instances, sort_object_instances_by_model_order};
 use crate::gcode::tool_ordering::{collect_sorted_used_filaments, get_flush_volumes_matrix, get_recommended_filament_maps, ToolOrdering, NO_EXTRUDER};
 use crate::clipper_utils::{diff, intersection, offset, union_};
@@ -134,7 +136,17 @@ struct MadeTower {
 
 /// Print.cpp:3645-3679, the step `psWipeTower` of `Print::process()`
 pub fn process_wipe_tower(live: &mut libslic3r::print::Print) -> libslic3r::Result<()> {
-    let (step, made) = make_step(live).map_err(libslic3r::Error::Slicing)?;
+    let belt_purge = plans_belt_purge(live);
+    if live.config().engine_options.get().boolean("belt_printer") {
+        make_brims_of_belt(live).map_err(libslic3r::Error::Slicing)?;
+    }
+    if belt_purge {
+        align_belt_purge_layers(live);
+    }
+    let (mut step, made) = make_step(live).map_err(libslic3r::Error::Slicing)?;
+    if belt_purge {
+        plan_belt_purge(live, &mut step).map_err(libslic3r::Error::Slicing)?;
+    }
 
     if let Some(object) = live.objects_mut().first_mut() {
         // Print.cpp:5356-5379
@@ -158,6 +170,15 @@ pub fn process_wipe_tower(live: &mut libslic3r::print::Print) -> libslic3r::Resu
     Ok(())
 }
 
+/// Print.cpp:3614-3617: the brims keep clear of the layers and supports of every object, which are all made now.
+fn make_brims_of_belt(live: &mut libslic3r::print::Print) -> Result<(), String> {
+    let brims = make_belt_brims(&Print::view(live, live.extruders_model().ok_or("the print has no model")?)?)?;
+    for (object, brim) in live.objects_mut().iter_mut().zip(brims) {
+        object.engine_brim = brim.map(|brim| brim as _);
+    }
+    Ok(())
+}
+
 fn make_step(live: &libslic3r::print::Print) -> Result<(WipeTowerStep, MadeTower), String> {
     let model = live.extruders_model().ok_or("the print has no model")?;
     let mut print = Print::view(live, model)?;
@@ -171,10 +192,8 @@ fn make_step(live: &libslic3r::print::Print) -> Result<(WipeTowerStep, MadeTower
         }
     }
     print.m_geometric_unprintable_filaments = geometric_unprintables;
-    // `has_belt_purge_tower()` is true on a belt printer alone.
-    if print.config().boolean("belt_printer") {
-        return Err("OrcaSlicer's belt printers are not ported yet (Print.cpp Print::_plan_belt_purge)".to_string());
-    } else if print.has_wipe_tower() {
+    // A belt printer has no wipe tower; its purge tower (`belt_purge.rs`) starts from the tool ordering of a print without one.
+    if print.has_wipe_tower() {
         print._make_wipe_tower(live, &mut step, &mut made)?;
     } else if print.config().int("print_sequence") != PrintSequence::ByObject.to_int() {
         // Initialize the tool ordering, so it could be used by the G-code preview slider for planning tool changes and
@@ -573,7 +592,7 @@ impl Print<'_> {
                 wipe_tower.plan_toolchange(print_z, layer_height, current_filament_id as usize, filament, wipe_volume_ec, wipe_volume_nc, volume_to_purge);
                 current_filament_id = filament_id;
             }
-            layer_tools.ensure_perimeters_infills_order(self);
+            layer_tools.ensure_perimeters_infills_order(self, &[]);
 
             // if enable timelapse, slice all layer
             if config.boolean("enable_wrapping_detection") || self.enable_timelapse_print() {
@@ -695,7 +714,7 @@ impl Print<'_> {
                 wipe_tower.plan_toolchange(print_z, layer_height, current_extruder_id as usize, extruder_id as usize, volume_to_wipe);
                 current_extruder_id = extruder_id;
             }
-            layer_tools.ensure_perimeters_infills_order(self);
+            layer_tools.ensure_perimeters_infills_order(self, &[]);
             if no_tower_above {
                 break;
             }

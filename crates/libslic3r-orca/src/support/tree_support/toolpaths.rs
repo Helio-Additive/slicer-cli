@@ -1,6 +1,6 @@
 //! TreeSupport.cpp:1532-1912 of OrcaSlicer: the paths of the areas draw_circles() left.
 
-use super::{offset_ex, offset_ex_of, scale_};
+use super::{belt_floor, offset_ex, offset_ex_of, scale_};
 use crate::brim::brim_flow;
 use crate::flow::support_material_interface_flow;
 use crate::infill_pattern::InfillPattern as OwnInfillPattern;
@@ -62,6 +62,8 @@ fn params_of(density: f64) -> libslic3r::fill::FillParams {
 struct Toolpaths<'a> {
     this: &'a TreeSupport<'a>,
     support_params: &'a SupportParameters,
+    /// The lowest support layer of a belt printer rests on the moving, tilted belt, so it is not printed as one on a flat bed.
+    belt_floor_active: bool,
     bbox_object: BoundingBox,
     support_extrusion_width: f64,
     nozzle_diameter: f64,
@@ -228,7 +230,7 @@ impl Toolpaths<'_> {
             let (flow, role) = if area_group.interface_as_base { (&support_flow, ExtrusionRole::SupportMaterial) } else { (&interface_flow, ExtrusionRole::SupportMaterialInterface) };
             let angle = self.support_params.support_interface_angle(area_group.interface_id as usize);
             let is_roof = area_group.type_ == SupportLayerAreaType::RoofType;
-            let mut polys: ExPolygons = if layer_id == 0 {
+            let mut polys: ExPolygons = if layer_id == 0 && !self.belt_floor_active {
                 let flow = if this.m_raft_layers == 0 { brim_flow(this.m_print)? } else { support_flow.clone() };
                 let brim_role = if is_roof && !area_group.interface_as_base { ExtrusionRole::SupportMaterialInterface } else { ExtrusionRole::SupportMaterial };
                 make_perimeter_and_inner_brim(&mut entities, poly, self.wall_count, &flow, brim_role)?;
@@ -277,7 +279,7 @@ impl Toolpaths<'_> {
         let support_density = (support_flow.spacing() / support_spacing).min(1.);
         let raft_first_layer_density = config.float("raft_first_layer_density") * 0.01;
 
-        let support_base_on_bed = layer_id == 0 && this.m_raft_layers == 0;
+        let support_base_on_bed = layer_id == 0 && this.m_raft_layers == 0 && !self.belt_floor_active;
         let flow = if support_base_on_bed { &self.support_params.first_layer_flow } else { support_flow };
         let mut need_infill = this.with_infill;
         if config.int("support_base_pattern") == SupportMaterialPattern::SmpDefault as i32 {
@@ -297,7 +299,7 @@ impl Toolpaths<'_> {
         let mut base_eec = ExtrusionEntityCollection::new();
         base_eec.no_sort = true;
         let base_dst = &mut base_eec.entities;
-        if layer_id == 0 {
+        if layer_id == 0 && !self.belt_floor_active {
             let density = raft_first_layer_density as f32;
             fill_expolygons_with_sheath_generate_paths(base_dst, &loops, &mut filler_support, density, ExtrusionRole::SupportMaterial, flow, self.support_params, true, false)?;
         } else if need_infill && !is_lightning {
@@ -341,7 +343,7 @@ impl Toolpaths<'_> {
 /// `SupportParameters`; the constructor's changes are in `m_support_params`.
 ///
 /// FIDELITY-NOTE: the tbb::parallel_for over the support layers writes per layer state only; here the layers are taken in
-/// order. partial: the belt floor (`belt_floor_active`), an object of a belt printer is refused before.
+/// order.
 pub(super) fn generate_toolpaths(this: &mut TreeSupport<'_>, support_params: &SupportParameters) -> FlowResult<()> {
     if this.m_object.m_support_layers.is_empty() {
         return Ok(());
@@ -359,6 +361,7 @@ pub(super) fn generate_toolpaths(this: &mut TreeSupport<'_>, support_params: &Su
     let density_of = |spacing: f64| (interface_flow.spacing() / (spacing + interface_flow.spacing())).min(1.);
     let toolpaths = Toolpaths {
         support_params: &support_params,
+        belt_floor_active: belt_floor(this).is_some(),
         bbox_object: BoundingBox::from_points_minmax(point_from_f64(-scale_(1.), -scale_(1.)), point_from_f64(scale_(1.), scale_(1.))),
         support_extrusion_width,
         nozzle_diameter,

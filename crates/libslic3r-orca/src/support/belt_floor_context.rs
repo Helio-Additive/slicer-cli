@@ -3,7 +3,8 @@
 
 use libslic3r::geometry::{Point, Polygon, Polygons};
 use libslic3r::libslic3r::{unscale, EPSILON};
-use libslic3r::slicing::SlicingParams;
+use libslic3r::slicing::BeltFloorParams;
+use libslic3r::support::support_material::material::SupportFloor;
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::libslic3r::scale_;
 
@@ -17,10 +18,21 @@ pub struct BeltFloorContext {
     pub floor_offset: f64,
 }
 
+impl SupportFloor for BeltFloorContext {
+    /// The belt side of the belt at `print_z`, where no support can stand.
+    fn surface_polygon(&self, print_z: f64) -> Polygons {
+        self.half_plane(print_z, true)
+    }
+
+    /// The other side, where support is allowed.
+    fn valid_region_polygon(&self, print_z: f64) -> Polygons {
+        self.half_plane(print_z, false)
+    }
+}
+
 impl BeltFloorContext {
     /// BeltFloorContext.cpp:15-29 `init()`: in the coordinates of the layers' print_z.
-    pub fn new<C: ConfigAccess + ?Sized>(sp: &SlicingParams, print_config: &C) -> Option<Self> {
-        let floor = &sp.belt_floor;
+    pub fn new<C: ConfigAccess + ?Sized>(floor: &BeltFloorParams, print_config: &C) -> Option<Self> {
         (floor.shear_factor.abs() >= EPSILON).then(|| BeltFloorContext {
             shear_factor: floor.shear_factor,
             from_axis: floor.from_axis,
@@ -30,18 +42,8 @@ impl BeltFloorContext {
     }
 
     /// BeltFloorContext.cpp:31-40 `init_local()`: in the coordinates of the object, `global_z_offset` below the layers'.
-    pub fn new_local<C: ConfigAccess + ?Sized>(sp: &SlicingParams, print_config: &C, global_z_offset: f64) -> Option<Self> {
-        Self::new(sp, print_config).map(|context| BeltFloorContext { z_shift: context.z_shift - global_z_offset, ..context })
-    }
-
-    /// The belt side of the belt at `print_z`, where no support can stand.
-    pub fn surface_polygon(&self, print_z: f64) -> Polygons {
-        self.half_plane(print_z, true)
-    }
-
-    /// The other side, where support is allowed.
-    pub fn valid_region_polygon(&self, print_z: f64) -> Polygons {
-        self.half_plane(print_z, false)
+    pub fn new_local<C: ConfigAccess + ?Sized>(floor: &BeltFloorParams, print_config: &C, global_z_offset: f64) -> Option<Self> {
+        Self::new(floor, print_config).map(|context| BeltFloorContext { z_shift: context.z_shift - global_z_offset, ..context })
     }
 
     /// The Z of the belt at a point of the slicing coordinates.

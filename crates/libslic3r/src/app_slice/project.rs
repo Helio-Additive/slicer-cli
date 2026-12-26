@@ -227,6 +227,7 @@ fn seam_painting(object: &ModelObject, trafo: &Transform3d) -> Option<crate::pri
 /// OrcaSlicer's PrintObjectSlice.cpp 1807-1818 `PrintObject::slice_single_volume_regions()` for each part of the object that
 /// places the seam: at the existing slicing heights and in the frame the layers were sliced in, without flattening holes.
 fn seam_modifiers(
+    print: &pf::Print,
     object: &pf::PrintObject,
     model_object: &ModelObject,
     layers: &[crate::layer::Layer],
@@ -234,7 +235,7 @@ fn seam_modifiers(
     let volumes = model_object.volumes.iter().enumerate().filter(|(_, volume)| volume.is_precise_seam());
     volumes
         .map(|(index, volume)| {
-            let params = crate::print_object_slice::MeshSlicingParamsEx { trafo: object.trafo_centered(), ..Default::default() };
+            let params = crate::print_object_slice::MeshSlicingParamsEx { trafo: object.trafo_sliced(print), ..Default::default() };
             let zs = crate::layer::zs_from_layers(layers);
             let slices = crate::print_object_slice::slice_volume(volume, &zs, &params, &|| Ok(())).map_err(|e| anyhow::anyhow!("{}", e.what()))?;
             Ok(crate::print_object::SeamModifier {
@@ -385,9 +386,12 @@ pub(super) fn sliced_objects(
                 (volume.mesh().to_triangle_mesh(), rows12(&volume.get_matrix(false, false, false, false)), volume.is_negative_volume())
             })
             .collect();
-        let seam = seam_facets(model_object, &trafo_centered);
-        let painting = if crate::engine::engine().seam_placer_reads_exact_paint() { seam_painting(model_object, &trafo_centered) } else { None };
-        let seam_modifiers = seam_modifiers(&object, model_object, &layers)?;
+        // A belt printer slices in a turned frame; every other printer in the one of trafo_centered().
+        let trafo_sliced = object.trafo_sliced(print);
+        let belt_frame = crate::engine::engine().belt(print.config()).map(|_| (rows12(&trafo_sliced), object.m_belt_global_z_offset));
+        let seam = seam_facets(model_object, &trafo_sliced);
+        let painting = if crate::engine::engine().seam_placer_reads_exact_paint() { seam_painting(model_object, &trafo_sliced) } else { None };
+        let seam_modifiers = seam_modifiers(print, &object, model_object, &layers)?;
         let params = object.slicing_parameters();
         let shares_regions = k > 0
             && match (&print.m_objects[k - 1].m_shared_regions, &object.m_shared_regions) {
@@ -424,6 +428,8 @@ pub(super) fn sliced_objects(
             live.object_size = Some(object.m_size);
             live.default_shell_layers = default_shell_layers;
             live.mm_painted = object.is_mm_painted(print);
+            live.belt_frame = belt_frame;
+            live.belt_floor = object.slicing_parameters().belt_floor;
             if params.has_raft() {
                 live.raft_lift = Some((params.raft_layers(), params.object_print_z_min));
                 live.raft_gap_object = params.gap_raft_object;

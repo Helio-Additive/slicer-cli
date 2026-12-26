@@ -42,6 +42,9 @@ mod cooling_line {
     /// ORCA: Add support for ironing fan speed control
     pub const TYPE_IRONING_FAN_START: u32 = 1 << 19;
     pub const TYPE_IRONING_FAN_END: u32 = 1 << 20;
+    /// Belt printers: extrusions within the first-layer band above the belt.
+    pub const TYPE_BELT_BAND_START: u32 = 1 << 21;
+    pub const TYPE_BELT_BAND_END: u32 = 1 << 22;
 }
 use cooling_line::*;
 
@@ -357,6 +360,9 @@ pub struct CoolingBuffer {
     m_current_nozzle: usize,
     /// BBS: current fan speed
     m_current_fan_speed: i32,
+    /// Belt printers: the extrusion being processed lies in the first-layer band above the belt (between a
+    /// ";_BELT_BAND_START" and a ";_BELT_BAND_END"). Kept across layers.
+    m_belt_band_active: bool,
 }
 
 /// ORCA: per-printer minimum non-zero fan PWM, applied at every part-cooling fan emission (0 disables the clamp).
@@ -379,6 +385,7 @@ impl CoolingBuffer {
             m_current_extruder: 0,
             m_current_nozzle: 0,
             m_current_fan_speed: -1,
+            m_belt_band_active: false,
         };
         this.reset(writer.get_position(), config);
         this
@@ -392,6 +399,7 @@ impl CoolingBuffer {
         self.m_fan_speed = -1;
         self.m_additional_fan_speed = -1;
         self.m_current_fan_speed = -1;
+        self.m_belt_band_active = false;
     }
 
     pub fn set_current_extruder(&mut self, extruder_id: u32, nozzle_id: usize) {
@@ -619,6 +627,10 @@ impl CoolingBuffer {
                 line.ty = TYPE_IRONING_FAN_START;
             } else if sline.starts_with(";_IRONING_FAN_END") {
                 line.ty = TYPE_IRONING_FAN_END;
+            } else if sline.starts_with(";_BELT_BAND_START") {
+                line.ty = TYPE_BELT_BAND_START;
+            } else if sline.starts_with(";_BELT_BAND_END") {
+                line.ty = TYPE_BELT_BAND_END;
             } else if sline.starts_with("G4 ") {
                 // Parse the wait time.
                 line.ty = TYPE_G4;
@@ -799,7 +811,9 @@ impl CoolingBuffer {
         let mut support_interface_request = false;
         let mut ironing_request = false;
         let mut force_resume_request = false;
-        let mut need_set_fan = false;
+        // Belt printers: a band still open from the previous layer has to take the fan back from
+        // the layer-level speed issued just above.
+        let mut need_set_fan = self.m_belt_band_active;
 
         for line in lines {
             let (line_start, line_end) = (line.line_start, line.line_end);
@@ -811,6 +825,7 @@ impl CoolingBuffer {
                     if new_extruder != self.m_current_extruder {
                         self.m_current_extruder = new_extruder;
                         self.change_extruder_set_fan(&mut fan, &mut new_gcode, layer_id, layer_time, config, config_index, true);
+                        need_set_fan |= self.m_belt_band_active;
                     }
                 }
                 new_gcode += &gcode[line_start..line_end];
@@ -849,7 +864,7 @@ impl CoolingBuffer {
                     ironing_request = true;
                     need_set_fan = true;
                 }
-            } else if line.ty & TYPE_IRONING_FAN_END != 0 && ironing_request {
+            } else if line.ty & TYPE_IRONING_FAN_END != 0 {
                 if fan.ironing_fan_control {
                     ironing_request = false;
                 }
@@ -864,6 +879,9 @@ impl CoolingBuffer {
                 if self.m_additional_fan_speed != -1 && auxiliary_fan {
                     new_gcode += &GCodeWriter::set_additional_fan(self.m_additional_fan_speed as u32);
                 }
+            } else if line.ty & (TYPE_BELT_BAND_START | TYPE_BELT_BAND_END) != 0 {
+                self.m_belt_band_active = line.ty & TYPE_BELT_BAND_START != 0;
+                need_set_fan = true;
             } else if line.ty & TYPE_EXTRUDE_END != 0 {
                 // Just remove this comment.
             } else if line.ty & (TYPE_ADJUSTABLE | TYPE_EXTERNAL_PERIMETER | TYPE_WIPE | TYPE_HAS_F) != 0 {
@@ -952,7 +970,12 @@ impl CoolingBuffer {
             }
 
             if need_set_fan {
-                let speed = if overhang_request {
+                let speed = if self.m_belt_band_active {
+                    // Belt printers: a tilted layer runs from the belt to the top of the part, so "the first layers" are a band
+                    // along the belt. The extrusions inside it print with the fan off, whatever request is pending.
+                    force_resume_request = false;
+                    0
+                } else if overhang_request {
                     fan.overhang_fan_speed
                 } else if internal_bridge_request {
                     // ORCA: Add support for separate internal bridge fan speed control

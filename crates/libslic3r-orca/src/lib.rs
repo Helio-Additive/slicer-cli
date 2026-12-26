@@ -8,6 +8,8 @@
 
 pub mod adaptive_infill_field;
 pub mod belt_brim;
+pub mod belt_g_code;
+pub mod belt_purge;
 pub mod belt_slice_strategy;
 pub mod belt_transform;
 pub mod brim;
@@ -471,6 +473,10 @@ impl Engine for OrcaSlicer {
             "bottom_surface_filament_id",
             "sparse_infill_filament_id",
         ]
+    }
+
+    fn region_extruder(&self, m_config: &::libslic3r::print_config::config_def::DynamicPrintConfig, role: ::libslic3r::flow::FlowRole) -> Result<u32, String> {
+        print_region::extruder(m_config, role)
     }
 
     fn paint_is_projected_in_the_frame_of_the_slices(&self) -> bool {

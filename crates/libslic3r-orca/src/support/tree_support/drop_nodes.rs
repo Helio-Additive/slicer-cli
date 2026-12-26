@@ -1,6 +1,7 @@
 //! TreeSupport.cpp:2901-3502 of OrcaSlicer: the nodes of the trees go down layer by layer.
 
-use super::scale_;
+use super::{belt_floor, belt_node_landed, belt_polygon_landed, scale_};
+use crate::support::belt_floor_context::BeltFloorContext;
 use libslic3r::geometry::{ExPolygon, ExPolygons, Line, Point, Polygons};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
 use libslic3r::support::tree_support::{
@@ -53,6 +54,9 @@ struct DropNodes {
     layer_nr_next: usize,
     layer_contours: Polygons,
     mst_line_x_layer_contour_cache: HashMap<(Point, Point), bool>,
+    /// The belt of a belt printer: a node ends once it is in the belt, as it does on the surface of the object and not as on the
+    /// build plate. The areas of its layers are clipped to the belt after, so the branch tapers to a tip on it.
+    belt: Option<BeltFloorContext>,
 }
 
 impl DropNodes {
@@ -183,10 +187,15 @@ impl DropNodes {
             };
             // Make sure the next pass doesn't drop down either of these (since that already happened).
             n!(node_parent).merged_neighbours.insert(0, if node_parent == p_node { neighbour } else { p_node });
-            let to_buildplate = !is_inside_ex(&this.get_collision(0., self.obj_layer_nr_next), &next_position);
-            let next_node = self.next_node(this, next_position, to_buildplate, node_parent);
-            self.max_move_dist(this, next_node, 1);
-            this.contact_nodes[self.layer_nr_next].push(next_node);
+            let radius = n!(p_node).radius.max(n!(neighbour).radius);
+            if self.belt.as_ref().is_some_and(|belt| belt_node_landed(belt, next_position, radius, self.print_z_next)) {
+                n!(node_parent).to_buildplate = false;
+            } else {
+                let to_buildplate = !is_inside_ex(&this.get_collision(0., self.obj_layer_nr_next), &next_position);
+                let next_node = self.next_node(this, next_position, to_buildplate, node_parent);
+                self.max_move_dist(this, next_node, 1);
+                this.contact_nodes[self.layer_nr_next].push(next_node);
+            }
             n!(neighbour).valid = false;
             n!(p_node).valid = false;
         } else if neighbours.len() > 1 {
@@ -220,6 +229,10 @@ impl DropNodes {
             // keep only the part that won't be removed by the next layer
             let overhangs_next = diff_clipped(std::slice::from_ref(&n!(p_node).overhang), &this.get_collision(0., self.obj_layer_nr_next));
             for overhang in overhangs_next {
+                if self.belt.as_ref().is_some_and(|belt| belt_polygon_landed(belt, &overhang, self.print_z_next)) {
+                    n!(p_node).to_buildplate = false;
+                    continue;
+                }
                 out.pending.push(PendingNode { position: polygon_centroid(&overhang.contour), to_buildplate: true, overhang: Some(overhang), radius: None });
             }
             return out;
@@ -330,6 +343,11 @@ impl DropNodes {
         };
         let next_layer_vertex = add(position, normal(direction, scale_(self.max_move_dist(this, p_node, 1))));
 
+        if self.belt.as_ref().is_some_and(|belt| belt_node_landed(belt, next_layer_vertex, n!(p_node).radius, self.print_z_next)) {
+            n!(p_node).to_buildplate = false;
+            return out;
+        }
+
         let next_collision = this.get_collision(0., self.obj_layer_nr_next);
         let to_buildplate = !is_inside_ex(&next_collision, &next_layer_vertex);
         // don't increase radius if next node will collide partially with the object (STUDIO-7883)
@@ -342,8 +360,7 @@ impl DropNodes {
 
 /// TreeSupport.cpp:2901-3502 `void TreeSupport::drop_nodes()`
 ///
-/// FIDELITY-NOTE: partial: the belt floor (`belt_node_landed()`, `belt_polygon_landed()`), an object of a belt printer is
-/// refused before. The second pass runs in order: it only reads other nodes and its results are applied after it, as in
+/// FIDELITY-NOTE: the second pass runs in order: it only reads other nodes and its results are applied after it, as in
 /// the C++.
 pub(super) fn drop_nodes(this: &mut TreeSupport<'_>) {
     let config = this.m_object.config();
@@ -365,6 +382,7 @@ pub(super) fn drop_nodes(this: &mut TreeSupport<'_>) {
         layer_nr_next: 0,
         layer_contours: Vec::new(),
         mst_line_x_layer_contour_cache: HashMap::new(),
+        belt: belt_floor(this),
     };
     SupportNode::set_diameter_angle_scale_factor(this.diameter_angle_scale_factor);
 

@@ -20,7 +20,7 @@ use libslic3r::support::support_common::{cu, cu_expolygon, generate_support_laye
 use libslic3r::support::support_layer::{SupporLayerType, SupportGeneratorLayerStorage, SupportGeneratorLayersPtr};
 use libslic3r::support::support_material::material::{
     add_overhang, area_thresh_well_supported, bbox_size, collect_bridging_perimeter_areas, collect_polylines, cx, fill_contact_layer, get_extents_expolygons,
-    length_thresh_well_supported, multipoint_distance_to, support_type_from_i32, sync_gap_with_object_layer, to_polygons,
+    length_thresh_well_supported, multipoint_distance_to, support_type_from_i32, sync_gap_with_object_layer, to_polygons, trim_support_layers_by_floor,
     OverhangCluster, PrintObjectSupportMaterial, SlicesMarginCache, SupportAnnotations, G_CONFIG_SUPPORT_SHARP_TAILS, NO_OVERLAP_XY_GAP,
     SHARP_TAIL_MAX_SUPPORT_HEIGHT, SHARP_TAIL_XY_GAP, SSOP_JT, SSOP_ML,
 };
@@ -1098,9 +1098,6 @@ pub fn trim_support_layers_by_object(
 /// Generate support material for the object.
 /// New support layers will be added to the object,
 /// with extrusion paths and islands filled in for each support layer.
-///
-/// FIDELITY-NOTE: partial: the floor of a belt printer (BeltFloorContext.cpp, `trim_support_layers_by_belt_floor()`,
-/// `detect_belt_floor_bottom_contacts()`) is not ported; `crate::support` refuses a belt printer with supports.
 pub fn generate(
     this: &mut PrintObjectSupportMaterial<'_>,
     support_params: &SupportParameters,
@@ -1158,6 +1155,7 @@ pub fn generate(
         this.m_support_params.gap_xy,
         &mut layer_storage,
     );
+    trim_support_layers_by_floor(this.support_floor, &top_contacts, &mut layer_storage);
 
     // Fill in intermediate layers between the top / bottom support contact layers, trim them by the object.
     this.generate_base_layers(object, &bottom_contacts, &top_contacts, &intermediate_layers, &layer_support_areas, &mut layer_storage);

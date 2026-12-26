@@ -1,6 +1,6 @@
 //! OrcaSlicer's `GCode/ToolOrdering.cpp`: the filaments of each layer in the order they are printed.
 //!
-//! Not here: the selector's plan for each layer, and belt printers. The front end refuses the jobs that need them.
+//! Not here: the selector's plan for each layer. The front end refuses the jobs that need it.
 
 mod mixed_filaments;
 mod nozzle_grouping;
@@ -8,8 +8,9 @@ mod nozzle_grouping;
 pub use nozzle_grouping::{get_recommended_filament_maps, shared_nozzle_volume_type, Unprintables};
 use nozzle_grouping::{build_group_result_from_map, check_filament_printable_after_group};
 
+use crate::belt_brim::{belt_brim, belt_brim_filament, belt_brim_prologue};
 use crate::clipper_utils::offset_ex;
-use crate::print::{object_config, region_config, Print, TL_SMOOTH};
+use crate::print::{object_config, region_config, EntityPlace, Print, TL_SMOOTH};
 use libslic3r::custom_g_code::{custom_tool_changes, Item, Mode, Type};
 use libslic3r::extrusion_entity::{is_infill, is_solid_infill, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionRole};
 use libslic3r::filament_group_utils::update_used_filament_values;
@@ -408,8 +409,8 @@ impl LayerTools {
     /// Called after all toolchanges on a layer were mark_infill_overridden. There might still be overridable entities,
     /// that were not actually overridden. If they are part of a dedicated object, printing them with the extruder
     /// they were initially assigned to might mean violating the perimeter-infill order. We will therefore go through
-    /// them again and make sure we override it.
-    pub fn ensure_perimeters_infills_order(&mut self, print: &Print<'_>) {
+    /// them again and make sure we override it. `dropped` are the fills that a belt printer's purge tower does without.
+    pub fn ensure_perimeters_infills_order(&mut self, print: &Print<'_>, dropped: &[EntityPlace]) {
         if !self.wiping_extrusions.something_overridable {
             return;
         }
@@ -436,6 +437,9 @@ impl LayerTools {
                     let is_infill_first = region_config(region).boolean("is_infill_first");
                     // iterate through all infill Collections
                     for fill in collections(&layerm.fills) {
+                        if !dropped.is_empty() && dropped.contains(&print.entity_place(fill)) {
+                            continue;
+                        }
                         if !self.is_overriddable(fill, config, object_options, region) || self.wiping_extrusions.is_entity_overridden(print.entity_place(fill), object_idx, copy) {
                             continue;
                         }
@@ -590,7 +594,9 @@ impl ToolOrdering {
         }
 
         // Initialize the print layers for just a single object.
-        this.initialize_layers(object.layers.iter().chain(&object.support_layers).map(|layer| layer.print_z).collect());
+        // The bands of a belt printer's brim below the first layer have no layer of their own.
+        let bands = belt_brim_prologue(object).iter().map(|band| band.print_z);
+        this.initialize_layers(object.layers.iter().chain(&object.support_layers).map(|layer| layer.print_z).chain(bands).collect());
 
         // Collect extruders reuqired to print the layers. Add dontcare extruders
         this.collect_extruders(print, object_idx, &[]);
@@ -627,6 +633,7 @@ impl ToolOrdering {
         let mut zs: Vec<f64> = Vec::new();
         for object in print.objects() {
             zs.extend(object.layers.iter().chain(&object.support_layers).map(|layer| layer.print_z));
+            zs.extend(belt_brim_prologue(object).iter().map(|band| band.print_z));
             max_layer_height = cpp_max(max_layer_height, object_config(object).float("layer_height"));
         }
         this.initialize_layers(zs);
@@ -739,6 +746,10 @@ impl ToolOrdering {
 
     pub fn layer_tools(&self) -> &[LayerTools] {
         &self.m_layer_tools
+    }
+
+    pub fn layer_tools_mut(&mut self) -> &mut [LayerTools] {
+        &mut self.m_layer_tools
     }
 
     pub fn empty(&self) -> bool {
@@ -944,6 +955,17 @@ impl ToolOrdering {
             }
         }
 
+        // The brim of a belt printer prints with the filament of the outer wall on its bands below the object and on the layers it
+        // lies on, which may have nothing else to print.
+        if let Some(brim) = belt_brim(object) {
+            let brim_filament = belt_brim_filament(object);
+            let below = brim.prologue.iter().map(|band| (band.print_z, &band.fills));
+            let coincident = object.layers.iter().map(|layer| layer.print_z).zip(&brim.by_layer);
+            for (print_z, _) in below.chain(coincident).filter(|(_, fills)| !fills.entities.is_empty()) {
+                self.tools_for_layer_mut(print_z).extruders.push(brim_filament);
+            }
+        }
+
         for layer in &mut self.m_layer_tools {
             // Sort and remove duplicates
             sort_remove_duplicates(&mut layer.extruders);
@@ -1100,13 +1122,16 @@ impl ToolOrdering {
         }
 
         // FIXME this is a hack to get the ball rolling.
+        // On a belt printer what lies below an object is its brim, its supports or its lead-in, never a raft.
+        let belt_no_raft_gap = config.boolean("belt_printer");
         let smooth_timelapse = config.int("timelapse_type") == TL_SMOOTH;
         for lt in tools.iter_mut() {
-            lt.has_wipe_tower |= ((lt.has_object || lt.has_support) && (smooth_timelapse || lt.wipe_tower_partitions > 0)) || lt.print_z < object_bottom_z + EPSILON;
+            lt.has_wipe_tower |= ((lt.has_object || lt.has_support) && (smooth_timelapse || lt.wipe_tower_partitions > 0))
+                || (!belt_no_raft_gap && lt.print_z < object_bottom_z + EPSILON);
         }
 
         // Test for a raft, insert additional wipe tower layer to fill in the raft separation gap.
-        let last_raft_layer = (0..tools.len() - 1).find(|&i| tools[i].print_z < object_bottom_z + EPSILON && tools[i + 1].print_z >= object_bottom_z + EPSILON);
+        let last_raft_layer = (0..tools.len() - 1).filter(|_| !belt_no_raft_gap).find(|&i| tools[i].print_z < object_bottom_z + EPSILON && tools[i + 1].print_z >= object_bottom_z + EPSILON);
         if let Some(i) = last_raft_layer {
             // lt is the last raft layer. Find the 1st object layer.
             if let Some(j) = (i + 1..tools.len()).find(|&j| tools[j].has_wipe_tower) {

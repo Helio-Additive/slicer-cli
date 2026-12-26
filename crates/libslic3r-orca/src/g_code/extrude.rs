@@ -190,7 +190,9 @@ impl<'a> GCode<'a> {
             && !spiral_mode
             && (extrusion_loop.role() == ExtrusionRole::ExternalPerimeter
                 || (extrusion_loop.role() == ExtrusionRole::Perimeter && self.m_config.boolean("seam_slope_inner_walls")))
-            && self.layer_id() > 0;
+            && self.layer_id() > 0
+            // The scarf starts one layer height below the layer, on a tilted belt a step backwards along the belt.
+            && !self.is_belt();
         let nozzle_diameter = self.m_config.float_at("nozzle_diameter", extruder_id);
         let seam_slope_conditional = self.m_config.boolean("seam_slope_conditional");
         if enable_seam_slope && seam_slope_conditional {
@@ -801,7 +803,7 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:9445-9511: the acceleration and the jerk of a path.
-    fn acceleration_and_jerk(&self, role: ExtrusionRole) -> (u32, f64) {
+    fn acceleration_and_jerk(&self, role: ExtrusionRole, path_on_first_layer: bool) -> (u32, f64) {
         let mut acceleration_i = 0;
         let mut jerk = 0.0;
         // adjust acceleration
@@ -816,7 +818,7 @@ impl<'a> GCode<'a> {
             let initial_layer_acceleration = self.nozzle_float("initial_layer_acceleration");
             let inner_wall_acceleration = self.nozzle_float("inner_wall_acceleration");
             let top_surface_acceleration = self.nozzle_float("top_surface_acceleration");
-            let acceleration = if self.on_first_layer() && initial_layer_acceleration > 0.0 {
+            let acceleration = if path_on_first_layer && initial_layer_acceleration > 0.0 {
                 initial_layer_acceleration
             } else if bridge_acceleration > 0.0 {
                 bridge_acceleration
@@ -844,7 +846,7 @@ impl<'a> GCode<'a> {
             let inner_wall_jerk = self.nozzle_float("inner_wall_jerk");
             let top_surface_jerk = self.nozzle_float("top_surface_jerk");
             let infill_jerk = self.nozzle_float("infill_jerk");
-            jerk = if self.on_first_layer() && initial_layer_jerk > 0.0 {
+            jerk = if path_on_first_layer && initial_layer_jerk > 0.0 {
                 initial_layer_jerk
             } else if outer_wall_jerk > 0.0 && role == ExtrusionRole::ExternalPerimeter {
                 outer_wall_jerk
@@ -862,7 +864,7 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:9514-9563: the volume a path extrudes per millimetre, `_mm3_per_mm`.
-    fn mm3_per_mm_of(&self, path: &ExtrusionPath, sloped: bool) -> f64 {
+    fn mm3_per_mm_of(&self, path: &ExtrusionPath, sloped: bool, path_on_first_layer: bool) -> f64 {
         let role = path.role;
         // We set _mm3_per_mm to effectove flow = Geometric volume * print flow ratio * filament flow ratio * role-based-flow-ratios
         let mut mm3_per_mm = path.mm3_per_mm * self.m_config.float("print_flow_ratio");
@@ -893,7 +895,7 @@ impl<'a> GCode<'a> {
             }
 
             // Additionally, adjust the value if we are on the first layer (except for brims and skirts)
-            if self.on_first_layer() && role != ExtrusionRole::Brim && role != ExtrusionRole::Skirt {
+            if path_on_first_layer && role != ExtrusionRole::Brim && role != ExtrusionRole::Skirt {
                 mm3_per_mm *= self.m_config.float("first_layer_flow_ratio");
             }
         }
@@ -1046,13 +1048,14 @@ impl<'a> GCode<'a> {
         gcode
     }
 
-    /// The extruded length of a segment, corrected for small areas, and its comment.
-    fn segment_extrusion(&self, path: &ExtrusionPath, needs_safc: bool, e_per_mm: f64, line_length: f64, description: &str) -> (f64, String) {
+    /// The extruded length of a segment, corrected for small areas, and its comment. `uncut_length` is the length of the line the
+    /// segment was a part of.
+    fn segment_extrusion(&self, path: &ExtrusionPath, needs_safc: bool, e_per_mm: f64, line_length: f64, uncut_length: f64, description: &str) -> (f64, String) {
         let mut d_e = e_per_mm * line_length;
         let mut comment = if full_gcode_comment() { description.to_string() } else { String::new() };
         if let Some(compensator) = self.m_small_area_infill_flow_compensator.as_ref().filter(|_| needs_safc) {
             let old_e = d_e;
-            d_e = compensator.modify_flow(line_length, d_e, path.role);
+            d_e = compensator.modify_flow(uncut_length, d_e, path.role);
 
             if self.m_config.boolean("gcode_comments") && old_e > 0.0 && old_e != d_e && full_gcode_comment() {
                 comment += &format!(" | Old Flow Value: {old_e:.5} Length: {line_length:.5}");
@@ -1061,13 +1064,33 @@ impl<'a> GCode<'a> {
         (d_e, comment)
     }
 
-    /// GCode.cpp:9264-10375 `_extrude` and `_extrude_piece`. `sloped` is the path itself when it is an `ExtrusionPathSloped`.
+    /// GCode.cpp:9264-9277. `sloped` is the path itself when it is an `ExtrusionPathSloped`.
+    pub(super) fn _extrude(&mut self, path: &ExtrusionPath, sloped: Option<&ExtrusionPathSloped>, description: &str, speed: f64) -> ExportResult<String> {
+        let pieces = self.belt_cut_at_band_edges(path, sloped.is_some());
+        if pieces.len() < 2 {
+            return self._extrude_piece(path, sloped, description, speed, None);
+        }
+        let mut gcode = String::new();
+        for (piece, uncut_line_lengths) in &pieces {
+            gcode += &self._extrude_piece(piece, None, description, speed, Some(uncut_line_lengths))?;
+        }
+        Ok(gcode)
+    }
+
+    /// GCode.cpp:9347-10375. `uncut_line_lengths` belongs to a path that was cut at the bands above a belt.
     ///
-    /// FIDELITY-NOTE: partial. Left out are the pieces of a path over a belt (`belt_cut_at_band_edges`) and
-    /// `m_config.apply(m_calib_config)`. The export refuses the prints that need them.
-    pub(super) fn _extrude(&mut self, path: &ExtrusionPath, sloped: Option<&ExtrusionPathSloped>, description: &str, mut speed: f64) -> ExportResult<String> {
+    /// FIDELITY-NOTE: partial. Left out is `m_config.apply(m_calib_config)`, the settings of a calibration print.
+    fn _extrude_piece(
+        &mut self,
+        path: &ExtrusionPath,
+        sloped: Option<&ExtrusionPathSloped>,
+        description: &str,
+        mut speed: f64,
+        uncut_line_lengths: Option<&[f64]>,
+    ) -> ExportResult<String> {
         let mut gcode = String::new();
         let role = path.role;
+        let (path_on_first_layer, layer) = self.first_layer_and_step_of(path);
 
         let description = if is_bridge(role) { format!("{description} (bridge)") } else { description.to_string() };
 
@@ -1090,7 +1113,10 @@ impl<'a> GCode<'a> {
             let last_pos_undefined = !self.m_last_pos_defined;
             let comment = format!("move to first {description} point");
             let z = sloped.map(|sloped| get_sloped_z(sloped.slope_begin.z_ratio)).or(contour_z);
+            // The writer's first-layer test judges the travel like the path it leads to.
+            self.set_belt_travel_target(Some(path));
             gcode += &self.travel_to(path.first_point(), role, &comment, z);
+            self.set_belt_travel_target(None);
             // Orca: ensure Z matches planned layer height
             if !slope_need_z_travel && (last_pos_undefined || self.m_need_change_layer_lift_z) {
                 // no comment for normal layer-Z lift
@@ -1121,7 +1147,7 @@ impl<'a> GCode<'a> {
         gcode += &self.unretract(0.0);
 
         // Orca: optimize for Klipper, set acceleration and jerk in one command
-        let (acceleration_i, jerk) = self.acceleration_and_jerk(role);
+        let (acceleration_i, jerk) = self.acceleration_and_jerk(role, path_on_first_layer);
         if self.m_writer.get_gcode_flavor() == GCodeFlavor::GcfKlipper {
             gcode += &self.m_writer.set_accel_and_jerk(acceleration_i, jerk);
         } else {
@@ -1130,7 +1156,7 @@ impl<'a> GCode<'a> {
         }
 
         // calculate effective extrusion length per distance unit (e_per_mm)
-        let mm3_per_mm = self.mm3_per_mm_of(path, sloped.is_some());
+        let mm3_per_mm = self.mm3_per_mm_of(path, sloped.is_some(), path_on_first_layer);
         // _mm3_per_mm already includes the filament flow ratio, so convert it with the bare cross-section
         // rather than e_per_mm3(), which would apply the ratio a second time.
         let e_per_mm = mm3_per_mm / self.m_writer.filament().expect("a filament is active").filament_crossection();
@@ -1151,10 +1177,8 @@ impl<'a> GCode<'a> {
             }
             speed = max_volumetric_speed / mm3_per_mm;
         }
-        // GCode.hpp:1012-1017 `effective_layer_index_for_point`
-        let layer = if self.on_first_layer() { 0 } else { self.layer_id() };
         let slow_down_layers = self.m_config.int("slow_down_layers");
-        if self.on_first_layer() || self.object_layer_over_raft() {
+        if path_on_first_layer || self.object_layer_over_raft() {
             // BBS: for solid infill of first layer, speed can be higher as long as
             // wall lines have be attached
             if role != ExtrusionRole::BottomSurface {
@@ -1223,7 +1247,7 @@ impl<'a> GCode<'a> {
 
         let need_overhang_detection = self.nozzle_bool("enable_overhang_speed") || (enable_overhang_bridge_fan && self.m_enable_cooling_markers);
 
-        if need_overhang_detection && !self.on_first_layer() && !self.object_layer_over_raft() && (is_bridge(role) || is_perimeter(role)) {
+        if need_overhang_detection && !path_on_first_layer && !self.object_layer_over_raft() && (is_bridge(role) || is_perimeter(role)) {
             // ORCA: Lets the path be split where the overhang fan switches, not only where the speed changes.
             // Bridges and overhang perimeters are cooled regardless of overlap.
             let mut fan_overlap_threshold = -1.0;
@@ -1400,7 +1424,11 @@ impl<'a> GCode<'a> {
                         continue;
                     }
                     path_length += line_length;
-                    let (d_e, line_comment) = self.segment_extrusion(path, needs_safc, e_per_mm, line_length, &description);
+                    // A line cut at a band edge above a belt is compensated as the line it was.
+                    let uncut_length = uncut_line_lengths.map_or(line_length, |lengths| lengths[line_idx]);
+                    let (d_e, line_comment) = self.segment_extrusion(path, needs_safc, e_per_mm, line_length, uncut_length, &description);
+                    let height = |idx: usize| path.polyline.height(idx);
+                    self.tag_belt_band(&mut gcode, path, (line.a, height(line_idx)), (line.b, height(line_idx + 1)));
                     let dest2d = self.point_to_gcode(line.b);
                     gcode += &match sloped {
                         _ if path.polyline.has_heights() => {
@@ -1429,7 +1457,7 @@ impl<'a> GCode<'a> {
                                 if line_length < EPSILON {
                                     continue;
                                 }
-                                let (d_e, line_comment) = self.segment_extrusion(path, needs_safc, e_per_mm, line_length, &description);
+                                let (d_e, line_comment) = self.segment_extrusion(path, needs_safc, e_per_mm, line_length, line_length, &description);
                                 gcode += &self.m_writer.extrude_to_xy(self.point_to_gcode(line.b), d_e, &line_comment, path.is_force_no_extrusion());
                                 self.check_and_insert_timelapse(&mut gcode, line.b)?;
                             }
@@ -1443,7 +1471,7 @@ impl<'a> GCode<'a> {
                             let center = self.point_to_gcode(arc.circle.center);
                             let start = self.point_to_gcode(arc.start_point);
                             let center_offset = Vec2d::new(center.x - start.x, center.y - start.y);
-                            let (d_e, line_comment) = self.segment_extrusion(path, needs_safc, e_per_mm, arc_length, &description);
+                            let (d_e, line_comment) = self.segment_extrusion(path, needs_safc, e_per_mm, arc_length, arc_length, &description);
                             gcode += &self.m_writer.extrude_arc_to_xy(
                                 self.point_to_gcode(arc.end_point),
                                 center_offset,
@@ -1491,6 +1519,7 @@ impl<'a> GCode<'a> {
                 let (pre_processed_point, processed_point) = (&pair[0], &pair[1]);
                 let p = self.point_to_gcode_quantized(processed_point.p);
                 let p_z = quantized_z(processed_point);
+                self.tag_belt_band(&mut gcode, path, (pre_processed_point.p, pre_processed_point.z), (processed_point.p, processed_point.z));
                 if self.m_enable_cooling_markers {
                     if enable_overhang_bridge_fan {
                         let cur_fan_enabled = overhang_fan_active(processed_point.overlap, overhang_fan_threshold, role);
@@ -1536,7 +1565,7 @@ impl<'a> GCode<'a> {
                     gcode += &self.m_writer.set_speed(f, "", &comment);
                     last_set_speed = f;
                 }
-                let (d_e, line_comment) = self.segment_extrusion(path, needs_safc, e_per_mm, line_length, &description);
+                let (d_e, line_comment) = self.segment_extrusion(path, needs_safc, e_per_mm, line_length, line_length, &description);
                 gcode += &match sloped {
                     _ if path.polyline.has_heights() => {
                         let (z, extrusion_ratio) = contoured(processed_point.z)?;

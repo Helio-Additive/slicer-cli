@@ -397,6 +397,10 @@ impl Engine for BambuStudio {
         &["wall_filament", "solid_infill_filament", "sparse_infill_filament"]
     }
 
+    fn region_extruder(&self, m_config: &::libslic3r::print_config::config_def::DynamicPrintConfig, role: ::libslic3r::flow::FlowRole) -> Result<u32, String> {
+        ::libslic3r::print_region::extruder_of_config(m_config, role)
+    }
+
     fn paint_is_projected_in_the_frame_of_the_slices(&self) -> bool {
         false
     }

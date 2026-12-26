@@ -7,6 +7,7 @@ mod draw_circles;
 mod drop_nodes;
 mod toolpaths;
 
+use super::belt_floor_context::BeltFloorContext;
 use super::support_common::build_plate_tilt_slope;
 use super::support_parameters::SupportParameters;
 use crate::print::is_tree;
@@ -20,6 +21,7 @@ use libslic3r::print_config::config_def::is_auto;
 use libslic3r::print_config::enums::{SupportMaterialPattern, SupportType};
 use libslic3r::print_config::InfillPattern;
 use libslic3r::support::support_common::cu;
+use libslic3r::support::support_material::material::SupportFloor;
 use libslic3r::support::tree_support::{
     append, cx, multipoint_distance_to, point_from_f64, print_object_remove_bridges_from_contacts_with_flow, to_polygons, BBoxCpp, TreeSupport, TreeSupport3DGenerator, TreeSupportData,
 };
@@ -66,6 +68,21 @@ fn to_polylines(polygons: &[Polygon]) -> Polylines {
         Polyline::from_points(points)
     };
     polygons.iter().map(closed).collect()
+}
+
+/// `BeltFloorContext::init(m_slicing_params, *m_print_config)`: the belt in the frame of the layers.
+fn belt_floor(this: &TreeSupport<'_>) -> Option<BeltFloorContext> {
+    BeltFloorContext::new(&this.m_slicing_params.belt_floor, this.m_print.config())
+}
+
+/// TreeSupport.cpp:719-725 `bool TreeSupport::belt_node_landed(const Point &pos_slicing, double radius, double print_z) const`
+fn belt_node_landed(belt: &BeltFloorContext, pos_slicing: Point, radius: f64, print_z: f64) -> bool {
+    print_z <= (-belt.shear_factor.abs()).mul_add(radius.max(0.), belt.floor_print_z(pos_slicing))
+}
+
+/// TreeSupport.cpp:727-736 `bool TreeSupport::belt_polygon_landed(const ExPolygon &poly, double print_z) const`
+fn belt_polygon_landed(belt: &BeltFloorContext, poly: &ExPolygon, print_z: f64) -> bool {
+    print_z <= poly.contour.points.iter().fold(f64::MAX, |min_floor, &pt| min_floor.min(belt.floor_print_z(pt)))
 }
 
 /// TreeSupport.cpp:672-707 `TreeSupport::TreeSupport(PrintObject& object, const SlicingParameters &slicing_params)`.
@@ -305,8 +322,7 @@ fn overlaps_nearby(expanded: &[ExPolygon], lower: &[ExPolygon], lower_bboxes: &[
 ///
 /// FIDELITY-NOTE: the tbb::parallel_for loops run in layer order, what the C++ does on one thread; the main loop turns the
 /// sharp tail detection and the small overhang removal off for the layers after one with more than 100 overhangs (or after
-/// 30 seconds), so its result depends on that order. partial: the belt floor (`ovh_belt_ctx`); `support.rs` refuses the
-/// belt printers.
+/// 30 seconds), so its result depends on that order.
 pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: bool) -> Result<()> {
     let tree_support_enable = this.m_object.config().boolean("enable_support") && is_tree(this.m_object.config().int("support_type"));
     if !tree_support_enable && !check_support_necessity {
@@ -350,6 +366,9 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
     // Build plate tilt: compute per-layer XY shift for tilted gravity direction
     let tilt_slope = build_plate_tilt_slope(this.m_print.config());
     let has_tilt = tilt_slope.0.abs().max(tilt_slope.1.abs()) > EPSILON;
+    // Belt printers: the object is turned by the belt angle before slicing, so a wall that is vertical in the world advances by one
+    // layer height per layer in the sliced frame. The direction of the shift above has to follow the belt shear.
+    let belt = belt_floor(this);
     // FIXME this is a fudge constant!
     let support_tree_tip_diameter = 0.8;
     let enforcer_overhang_offset = scale_(support_tree_tip_diameter);
@@ -402,11 +421,36 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
 
         // Apply build plate tilt: shift lower layer polygons to simulate tilted gravity
         let mut effective_lower = lower_polys.clone();
-        if has_tilt {
+        if belt.is_some() || has_tilt {
             let lh = lower_layer.height;
-            let tilt_shift = Point::new_scale(tilt_slope.0 * lh, tilt_slope.1 * lh);
+            let tilt_shift = match &belt {
+                Some(belt) => {
+                    let d = -scale_(lh * belt.shear_factor) as Coord;
+                    if belt.from_axis == 0 {
+                        Point::new(d, 0)
+                    } else {
+                        Point::new(0, d)
+                    }
+                }
+                None => Point::new_scale(tilt_slope.0 * lh, tilt_slope.1 * lh),
+            };
             for expoly in &mut effective_lower {
                 expoly.translate(tilt_shift);
+            }
+        }
+
+        // Belt printers: material resting on the belt is held up by the belt, not by the layer below it, so the belt surface counts as
+        // support from underneath. It is taken at the bottom of the layer, which meets the belt across its whole thickness.
+        if let Some(belt) = &belt {
+            let mut clip_bb = BBoxCpp::of_expolygons(curr_polys);
+            clip_bb.merge(&BBoxCpp::of_expolygons(lower_polys));
+            let v = scale_(10.).point_round() as Coord;
+            let (min, max) = (Point::new(clip_bb.min.x - v, clip_bb.min.y - v), Point::new(clip_bb.max.x + v, clip_bb.max.y + v));
+            let clip = Polygon::from_points(vec![min, Point::new(max.x, min.y), max, Point::new(min.x, max.y)]);
+            let belt_surface = cu::intersection(&belt.surface_polygon(layer.print_z - layer.height), &vec![clip], cu::ApplySafetyOffset::No);
+            if !belt_surface.is_empty() {
+                append(&mut effective_lower, cu::union_ex(&belt_surface));
+                effective_lower = cx::union_ex(&effective_lower);
             }
         }
 
@@ -421,12 +465,14 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
         }
         if auto && config_detect_sharp_tails {
             // BBS detect sharp tail
-            let lower_bboxes: Vec<BBoxCpp> = lower_polys.iter().map(BBoxCpp::of_expolygon).collect();
+            // On a belt, "below" has to include the belt itself and the shear-advanced lower layer.
+            let tail_lower = if belt.is_some() { &effective_lower } else { lower_polys };
+            let lower_bboxes: Vec<BBoxCpp> = tail_lower.iter().map(BBoxCpp::of_expolygon).collect();
             for expoly in curr_polys {
                 // 1. nothing below
                 // this is a sharp tail region if it's floating and non-ignorable
                 let expanded = offset_ex_of(expoly, 0.1 * extrusion_width_scaled);
-                if !overlaps_nearby(&expanded, lower_polys, &lower_bboxes) && !offset_ex_of(expoly, -0.1 * extrusion_width_scaled).is_empty() {
+                if !overlaps_nearby(&expanded, tail_lower, &lower_bboxes) && !offset_ex_of(expoly, -0.1 * extrusion_width_scaled).is_empty() {
                     this.layer_sharp_tails[layer_nr].push(expoly.clone());
                     this.layer_sharp_tails_height[layer_nr].push(0.);
                     this.has_sharp_tails = true;

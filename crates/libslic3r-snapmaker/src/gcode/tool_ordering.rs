@@ -75,6 +75,11 @@ impl WipingExtrusions {
         copies_vector[copy_id] = extruder;
     }
 
+    /// The entities of the print got new places.
+    pub fn move_entities(&mut self, new_place: impl Fn(EntityPlace) -> EntityPlace) {
+        self.entity_map = std::mem::take(&mut self.entity_map).into_iter().map(|((entity, object_idx), copies)| ((new_place(entity), object_idx), copies)).collect();
+    }
+
     /// ToolOrdering.cpp:1460-1464
     pub fn set_support_extruder_override(&mut self, object_idx: usize, extruder: i32) {
         self.something_overridden = true;

@@ -4,6 +4,7 @@
 //! files of `g_code/`, in the order of the C++.
 
 pub(crate) mod do_export;
+mod belt;
 mod extrude;
 mod nozzle_placeholders;
 mod placeholder_parser_integration;
@@ -23,6 +24,7 @@ use crate::gcode::g_code_processor::PositionState;
 
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::g_code_writer::{GCodeWriter, LiftType};
+use crate::belt_brim::{belt_brim_prologue, BeltBrimBand};
 use crate::gcode::adaptive_pa_processor::AdaptivePAProcessor;
 use crate::gcode::avoid_crossing_perimeters::AvoidCrossingPerimeters;
 use crate::gcode::cooling_buffer::CoolingBuffer;
@@ -47,6 +49,7 @@ use libslic3r::libslic3r::EPSILON;
 use placeholder_parser_integration::PlaceholderParserIntegration;
 use timelapse::FarthestPointTimelapseContext;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// libslic3r.h:65
 pub const MAXIMUM_EXTRUDER_NUMBER: usize = 64;
@@ -134,6 +137,8 @@ impl LayerResult {
 pub struct LayerToPrint<'a> {
     pub object_layer: Option<&'a Layer>,
     pub support_layer: Option<&'a Layer>,
+    /// Belt printers only: an apron band that prints below the object's first layer, or beside its layers and supports.
+    pub belt_brim_band: Option<&'a BeltBrimBand>,
     /// The place of `original_object` in `Print::objects()`.
     pub object_idx: usize,
 }
@@ -150,11 +155,15 @@ impl<'a> LayerToPrint<'a> {
             sum_z += layer.print_z;
             count += 1;
         }
+        if let (0, Some(band)) = (count, self.belt_brim_band) {
+            return band.print_z;
+        }
         sum_z / count as f64
     }
 
     pub fn has_extrusions(&self) -> bool {
         self.object_layer.is_some_and(|layer| layer.has_extrusions()) || self.support_layer.is_some_and(support_layer_has_extrusions)
+            || self.belt_brim_band.is_some_and(|band| !band.fills.entities.is_empty())
     }
 }
 
@@ -292,6 +301,14 @@ pub struct GCode<'a> {
     m_timelapse_uses_pos: bool,
     m_timelapse_uses_clear_to_x0: bool,
     m_farthest_point_timelapse: FarthestPointTimelapseContext,
+    /// The Z of the apron band of a belt's brim that is written, which has no layer (GCode.hpp:956).
+    m_belt_brim_z: Option<f64>,
+    /// The object whose belt judges the brim that is written, before m_layer is switched to it (GCode.hpp:962).
+    m_belt_floor_object: Option<usize>,
+    /// The last extrusion segment was inside the belt's first-layer fan band (GCode.hpp:970).
+    m_belt_in_band: bool,
+    /// What the writer asks to find out whether a travel is on the first layer; set for a belt printer only.
+    m_belt_point_test: Option<Rc<belt::BeltPointTest>>,
     /// The objects printed one after another so far, by their places in `Print::objects()`.
     m_printed_objects: Vec<usize>,
     /// some post-processing on the file, with their data class
@@ -388,6 +405,10 @@ impl<'a> GCode<'a> {
             m_timelapse_uses_pos: false,
             m_timelapse_uses_clear_to_x0: false,
             m_farthest_point_timelapse: FarthestPointTimelapseContext::default(),
+            m_belt_brim_z: None,
+            m_belt_floor_object: None,
+            m_belt_in_band: false,
+            m_belt_point_test: None,
             m_printed_objects: Vec::new(),
             m_fan_mover: None,
             m_toolchange_count: 0,
@@ -550,10 +571,16 @@ impl<'a> GCode<'a> {
         let mut warning_ranges: Vec<(f64, f64)> = Vec::new();
 
         // Pair the object layers with the support layers by z.
+        //
+        // Belt printers add a third stream: brim apron bands, which sit on the belt AHEAD of the part and so print below the
+        // object's first layer. They are merged here, because a band's print_z can coincide with a support layer of this object.
+        let belt = print.config().boolean("belt_printer");
+        let brim_bands = belt_brim_prologue(object); // ordered by ascending print_z
+        let mut idx_brim_band = 0;
         let mut idx_object_layer = 0;
         let mut idx_support_layer = 0;
         let mut last_extrusion_layer: Option<LayerToPrint<'a>> = None;
-        while idx_object_layer < object.layers.len() || idx_support_layer < object.support_layers.len() {
+        while idx_object_layer < object.layers.len() || idx_support_layer < object.support_layers.len() || idx_brim_band < brim_bands.len() {
             let mut layer_to_print = LayerToPrint { object_idx, ..Default::default() };
             let mut print_z_min = f64::MAX;
             if idx_object_layer < object.layers.len() {
@@ -568,6 +595,11 @@ impl<'a> GCode<'a> {
                 layer_to_print.support_layer = Some(layer);
                 print_z_min = print_z_min.min(layer.print_z);
             }
+            if let Some(band) = brim_bands.get(idx_brim_band) {
+                idx_brim_band += 1;
+                layer_to_print.belt_brim_band = Some(band);
+                print_z_min = print_z_min.min(band.print_z);
+            }
             if layer_to_print.object_layer.is_some_and(|layer| layer.print_z > print_z_min + EPSILON) {
                 layer_to_print.object_layer = None;
                 idx_object_layer -= 1;
@@ -576,13 +608,18 @@ impl<'a> GCode<'a> {
                 layer_to_print.support_layer = None;
                 idx_support_layer -= 1;
             }
+            if layer_to_print.belt_brim_band.is_some_and(|band| band.print_z > print_z_min + EPSILON) {
+                layer_to_print.belt_brim_band = None;
+                idx_brim_band -= 1;
+            }
             layers_to_print.push(layer_to_print);
 
             let has_extrusions = layer_to_print.has_extrusions();
 
             // Check that there are extrusions on the very first layer. The case with empty
             // first layer may result in skirt/brim in the air and maybe other issues.
-            if layers_to_print.len() == 1 && !has_extrusions {
+            // Not for belt printers: the first layer plane meets only a thin sliver of the tilted model.
+            if layers_to_print.len() == 1 && !has_extrusions && !belt {
                 return Err(Thrown::slicing_error("One object has an empty first layer and can't be printed. Please Cut the bottom or enable supports."));
             }
 
@@ -605,7 +642,9 @@ impl<'a> GCode<'a> {
                 let last_print_z = last_extrusion_layer.map_or(0.0, |last| last.print_z());
                 let maximal_print_z = last_print_z + layer_to_print.layer().map_or(0.0, |layer| layer.height) + extra_gap.max(0.0);
                 // Negative support_contact_z is not taken into account, it can result in false positives in cases
-                if has_extrusions && layer_to_print.print_z() > maximal_print_z + 2.0 * EPSILON {
+                // A leading empty range on a belt is only the lead-in: the part rests on the conveyor as it advances.
+                let belt_leading_gap = belt && last_extrusion_layer.is_none();
+                if has_extrusions && layer_to_print.print_z() > maximal_print_z + 2.0 * EPSILON && !belt_leading_gap {
                     warning_ranges.push((last_print_z, layer_to_print.print_z()));
                 }
             }
@@ -613,6 +652,11 @@ impl<'a> GCode<'a> {
             if has_extrusions {
                 last_extrusion_layer = Some(layer_to_print);
             }
+        }
+
+        // On a belt the first extrusions legitimately start far above Z=0.
+        if belt && warning_ranges.first().is_some_and(|range| range.0 == 0.0) {
+            warning_ranges.remove(0);
         }
 
         if !warning_ranges.is_empty() {
@@ -628,6 +672,16 @@ impl<'a> GCode<'a> {
             warning += &format!("Object: {}\n", model_object.map_or("", |object| object.name.as_str()));
             warning += "Parts of the object at these heights may be too thin or the object may have a faulty mesh.";
             print.export_step_add_warning(WarningLevel::Critical, warning, SlicingNotificationType::SlicingEmptyGcodeLayers);
+        }
+
+        // Belt printers: drop the layers that print nothing at all, the empty lead-in of an object. With several objects along
+        // the belt they fall between other objects' printing layers.
+        if belt {
+            layers_to_print.retain(|ltp| {
+                ltp.object_layer.is_some_and(|layer| belt::belt_object_layer_prints_something(object, layer))
+                    || ltp.support_layer.is_some_and(support_layer_has_extrusions)
+                    || ltp.belt_brim_band.is_some_and(|band| !band.fills.entities.is_empty())
+            });
         }
 
         Ok(layers_to_print)
@@ -707,6 +761,7 @@ impl<'a> GCode<'a> {
         self.m_last_pos = self.m_last_pos + translate;
         self.m_wipe.path.translate(translate);
         self.m_origin = pointf;
+        self.sync_belt_point_test();
     }
 
     /// GCode.cpp `Vec2d GCode::point_to_gcode(const Point &point) const`: convert a model-space scaled point into

@@ -8,11 +8,13 @@ use super::nozzle_placeholders::{
     first_hotend_id_for_gcode_placeholder, first_nozzle_id_for_gcode_placeholder, get_nozzle_diameters_by_nozzle_id, get_nozzle_volume_types_by_nozzle_id,
     nozzle_id_for_gcode_placeholder,
 };
+use super::belt::belt_object_layer_prints_something;
 use super::process_layer::chain_print_object_instances;
 use super::{
-    role_to_string, sort_object_instances_by_model_order, unscale_point, ETags, ExportResult, Thrown, GCode, GCodeOutputStream, LayerResult, LayerToPrint,
+    role_to_string, support_layer_has_extrusions, sort_object_instances_by_model_order, unscale_point, ETags, ExportResult, Thrown, GCode, GCodeOutputStream, LayerResult, LayerToPrint,
     PrintStatistics, WipeTowerIntegration, MAXIMUM_EXTRUDER_NUMBER,
 };
+use crate::belt_brim::belt_brim_prologue;
 use crate::imex_helpers::{
     find_imex_mode, imex_secondary_logical_slots, is_parallel_mode, parse_imex_active_tools, parse_imex_head_filament_map, physical_head_of,
     resolve_filament_for_head, ImexMode, IMEX_PRIMARY_MODE,
@@ -431,7 +433,7 @@ fn append_full_config(print: &Print<'_>, out: &mut String) -> ExportResult<()> {
     Ok(())
 }
 
-/// GCode.cpp:2575-2614: how many times will change_layer() be called?
+/// GCode.cpp:3518-3575: how many times will change_layer() be called?
 fn layer_count(print: &Print<'_>) -> u32 {
     let count = |mut zs: Vec<f64>| -> u32 {
         zs.sort_by(f64::total_cmp);
@@ -440,7 +442,15 @@ fn layer_count(print: &Print<'_>) -> u32 {
         let close = zs.windows(2).filter(|pair| (pair[0] - pair[1]).abs() < EPSILON).count();
         (zs.len() - close) as u32
     };
-    let zs = |object: &PrintObject| -> Vec<f64> { object.layers.iter().chain(&object.support_layers).map(|layer| layer.print_z).collect() };
+    // On a belt, collect_layers_to_print() drops the layers that print nothing (an object's empty lead-in), so they are not
+    // counted here either.
+    let belt = print.config().boolean("belt_printer");
+    let zs = |object: &PrintObject| -> Vec<f64> {
+        let layers = object.layers.iter().filter(|layer| !belt || belt_object_layer_prints_something(object, layer));
+        let support_layers = object.support_layers.iter().filter(|layer| !belt || support_layer_has_extrusions(layer));
+        // Belt brim apron bands each get their own change_layer() call.
+        layers.chain(support_layers).map(|layer| layer.print_z).chain(belt_brim_prologue(object).iter().map(|band| band.print_z)).collect()
+    };
     if print.config().int("print_sequence") == PrintSequence::ByObject.to_int() {
         // Add each of the object's layers separately.
         print.objects().iter().enumerate().map(|(idx, object)| print.instances_of(idx).len() as u32 * count(zs(object))).sum()
@@ -641,7 +651,6 @@ impl<'a> GCode<'a> {
     /// rewrite the file at the end. Here the text is kept.
     pub fn do_export(print: &'a Print<'a>) -> ExportResult<Exported> {
         let mut this = GCode::new(print)?;
-        this.refuse_what_is_not_ported()?;
         // Print.cpp:4097-4099 `gcode->set_gcode_offset_with_imex_shift(..)`: the processor keeps the origin of the plate.
         let (origin, imex_off) = (print.get_plate_origin(), print.get_imex_slice_offset());
         this.m_writer.set_xy_offset(origin.x + imex_off.x, origin.y + imex_off.y);
@@ -716,20 +725,6 @@ impl<'a> GCode<'a> {
         // M486), which is driven by exclude_object for every printer
         let label_object_enabled = this.m_enable_exclude_object;
         Ok(Exported { gcode, result: processor.into_result(), print_statistics: this.m_print_statistics, label_object_enabled, filament_printable })
-    }
-
-    /// What of the C++ is not here yet: the export says so instead of writing another file than the C++ would.
-    fn refuse_what_is_not_ported(&self) -> ExportResult<()> {
-        let refuse = |what: &str| Err(format!("slicer_cli-rust does not write G-code with {what} for OrcaSlicer yet").into());
-        let config = self.print.config();
-        for (key, what) in [
-            ("belt_printer", "a belt printer"),
-        ] {
-            if config.boolean(key) {
-                return refuse(what);
-            }
-        }
-        Ok(())
     }
 
     /// GCode.cpp:3057-3075
@@ -851,12 +846,23 @@ impl<'a> GCode<'a> {
         let wipe_tower_type = print.wipe_tower_type();
         let by_object = config.int("print_sequence") == PrintSequence::ByObject.to_int();
 
+        // Belt printer: initialize belt-specific writer.
+        let belt = config.boolean("belt_printer");
+        if belt {
+            self.init_belt_writer();
+        }
         self.m_writer.set_is_bbl_machine(is_bbl_printers);
 
-        // Only belt printers get a G-code axis remap.
-        self.m_writer.set_axis_remap(0, 1, 2);
+        // Only belt printers get a G-code axis remap: one left in a profile must not change another print.
+        let [rx, ry, rz] = if belt { ["gcode_remap_x", "gcode_remap_y", "gcode_remap_z"].map(|key| config.int(key)) } else { [0, 1, 2] };
+        self.m_writer.set_axis_remap(rx, ry, rz);
         let bbox_bed = BoundingBoxf::new_from_points_slice(config.points("printable_area"));
         self.m_writer.set_build_volume_max(Vec3d::new(bbox_bed.max.x, bbox_bed.max.y, config.float("printable_height")));
+
+        // Belt writers only: travel-speed selection becomes per-point, which must not change for non-belt printers.
+        if belt {
+            self.set_belt_point_test();
+        }
 
         // How many times will be change_layer() called?
         // change_layer() in turn increments the progress bar status.
@@ -1165,6 +1171,7 @@ impl<'a> GCode<'a> {
                     final_extruder_id = tool_ordering.last_extruder();
                 }
                 self.set_origin(unscale_point(instance.shift));
+                self.on_set_origin();
 
                 if finished_objects > 0 {
                     self.move_to_next_object(file, instance, finished_objects, initial_extruder_id)?;
@@ -1176,6 +1183,9 @@ impl<'a> GCode<'a> {
                     cooling_buffer.set_current_extruder(initial_extruder_id, extruder_id);
                     cooling_buffer.reset(position, &self.m_config);
                 }
+                // The belt first-layer band is tracked per object as well: if the previous
+                // object ended inside the band, this one has to open its own.
+                self.m_belt_in_band = false;
                 // Process all layers of a single object instance (sequential mode) with a parallel pipeline:
                 // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
                 // and export G-code into file.
@@ -1419,6 +1429,11 @@ impl<'a> GCode<'a> {
             file.write(&format!("; first_layer_bed_temperature = {compat_first_layer_bed_temp}\n"));
             file.write(&format!("; first_layer_temperature = {compat_first_layer_nozzle_temp}\n"));
             file.write("; CONFIG_BLOCK_END\n\n");
+        }
+
+        // Belt printer: the tilt and transform settings the G-code viewer reads back, whether or not the header block is written.
+        if self.is_belt() {
+            self.write_belt_header(file)?;
         }
 
         // Write some terse information on the slicing parameters.

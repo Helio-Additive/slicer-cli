@@ -13207,13 +13207,7 @@ pub mod faithful {
 
         /// PrintRegion.cpp:7-19 `unsigned int PrintRegion::extruder(FlowRole role) const`
         pub fn extruder(&self, role: crate::flow::FlowRole) -> u32 {
-            use crate::flow::FlowRole;
-            match role {
-                FlowRole::Perimeter | FlowRole::ExternalPerimeter => cfg_int(&self.m_config, "wall_filament") as u32,
-                FlowRole::Infill => cfg_int(&self.m_config, "sparse_infill_filament") as u32,
-                FlowRole::SolidInfill | FlowRole::TopSolidInfill => cfg_int(&self.m_config, "solid_infill_filament") as u32,
-                _ => panic!("Unknown role"),
-            }
+            crate::engine::engine().region_extruder(&self.m_config, role).unwrap_or_else(|unknown| panic!("{unknown}"))
         }
 
         /// PrintRegion.cpp:74-89 `static void PrintRegion::collect_object_printing_extruders(const

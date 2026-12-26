@@ -2040,6 +2040,16 @@ pub mod material {
         pub layer_cantilevers: Vec<ExPolygons>,
         /// `PrintObject::project_and_append_custom_facets` (see `SupportAnnotations::new`).
         pub custom_facets_projector: Option<&'a dyn CustomFacetsProjector>,
+        /// The tilted belt the supports of a belt printer stand on; none on a flat bed.
+        pub support_floor: Option<&'a dyn SupportFloor>,
+    }
+
+    /// OrcaSlicer's `BeltFloorContext` (Support/BeltFloorContext.hpp): a tilted floor cut by the plane of a layer.
+    pub trait SupportFloor: Sync {
+        /// The side of the floor at `print_z`, where no support can stand.
+        fn surface_polygon(&self, print_z: f64) -> Polygons;
+        /// The other side, where support is allowed.
+        fn valid_region_polygon(&self, print_z: f64) -> Polygons;
     }
 
     impl<'a> PrintObjectSupportMaterial<'a> {
@@ -2055,6 +2065,7 @@ pub mod material {
                 layer_sharp_tails_height: Vec::new(),
                 layer_cantilevers: Vec::new(),
                 custom_facets_projector: None,
+                support_floor: None,
             })
         }
 
@@ -2507,7 +2518,7 @@ pub mod material {
             return None;
         }
 
-        let mut touching: Polygons = cu::intersection(&top, supports_projected, ApplySafetyOffset::No);
+        let touching: Polygons = cu::intersection(&top, supports_projected, ApplySafetyOffset::No);
         if touching.is_empty() {
             return None;
         }
@@ -2557,6 +2568,28 @@ pub mod material {
             layer_new.polygons = polygons;
         }
 
+        snap_and_trim_bottom_contact(
+            slicing_params, support_params, object, top_contacts, contact_idx, layer_storage, layer_support_areas, layer_new_idx, layer_id, touching,
+        );
+
+        Some(layer_new_idx)
+    }
+
+    /// SupportMaterial.cpp of the engines, the end of `detect_bottom_contacts()`: the top of a new bottom contact layer is brought to a
+    /// top contact layer close to it, and the support areas above it are trimmed by what it stands on.
+    #[allow(clippy::too_many_arguments)]
+    fn snap_and_trim_bottom_contact(
+        slicing_params: &SlicingParameters,
+        support_params: &SupportParameters,
+        object: &pf::PrintObject,
+        top_contacts: &SupportGeneratorLayersPtr,
+        contact_idx: i32,
+        layer_storage: &mut SupportGeneratorLayerStorage,
+        layer_support_areas: &mut [Polygons],
+        layer_new_idx: usize,
+        layer_id: usize,
+        touching: Polygons,
+    ) {
         if !slicing_params.bottom_interface_touches_object() {
             // Walk the top surfaces, snap the top of the new bottom surface to the closest top of the top surface,
             // so there will be no support surfaces generated with thickness lower than m_support_layer_height_min.
@@ -2595,7 +2628,8 @@ pub mod material {
 
         // Trim the already created base layers above the current layer intersecting with the new bottom contacts layer.
         //FIXME Maybe this is no more needed, as the overlapping base layers are trimmed by the bottom layers at the final stage?
-        touching = cu::expand(&touching, scaled_epsilon() as f32, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT);
+        let touching = cu::expand(&touching, scaled_epsilon() as f32, cu::DEFAULT_JOIN_TYPE, cu::DEFAULT_MITER_LIMIT);
+        let layers = object.layers();
         let layer_new_print_z = layer_storage[layer_new_idx].print_z;
         // `for (int layer_id_above = layer_id + 1; layer_id_above < int(object.total_layer_count()); ++ layer_id_above)`
         let mut layer_id_above: i32 = layer_id as i32 + 1;
@@ -2610,8 +2644,56 @@ pub mod material {
             }
             layer_id_above += 1;
         }
+    }
 
+    /// OrcaSlicer's SupportMaterial.cpp:2553-2631 `detect_belt_floor_bottom_contacts()`: where the projected supports meet the tilted
+    /// floor, as [`detect_bottom_contacts`] with the floor in the place of the top surfaces.
+    #[allow(clippy::too_many_arguments)]
+    fn detect_floor_bottom_contacts(
+        slicing_params: &SlicingParameters,
+        support_params: &SupportParameters,
+        object: &pf::PrintObject,
+        floor: &dyn SupportFloor,
+        layer: &Layer,
+        top_contacts: &SupportGeneratorLayersPtr,
+        contact_idx: i32,
+        layer_storage: &mut SupportGeneratorLayerStorage,
+        layer_support_areas: &mut [Polygons],
+        supports_projected: &Polygons,
+    ) -> Option<usize> {
+        let touching: Polygons = cu::intersection(&floor.surface_polygon(layer.print_z), supports_projected, ApplySafetyOffset::No);
+        if touching.is_empty() {
+            return None;
+        }
+        let layer_id: usize = layer.id() - slicing_params.raft_layers();
+
+        // Allocate a new bottom contact layer resting on the belt plane.
+        let layer_new_idx = layer_storage.len();
+        layer_storage.allocate_unguarded(SupporLayerType::SltBottomContact);
+        let layer_new = &mut layer_storage[layer_new_idx];
+        // No object layer to sync with -- compute heights directly from flow parameters.
+        layer_new.height = support_params.support_material_bottom_interface_flow.height() as f32 as f64;
+        layer_new.print_z = layer.print_z + layer_new.height + slicing_params.gap_object_support;
+        layer_new.bottom_z = layer.print_z;
+        layer_new.idx_object_layer_below = layer_id;
+        layer_new.bridging = !slicing_params.bottom_interface_touches_object() && cfg_bool(object.config(), "thick_bridges");
+        layer_new.polygons = cu::expand(&touching, support_params.support_material_flow.scaled_width() as f32, SSOP_JT, SSOP_ML);
+
+        snap_and_trim_bottom_contact(
+            slicing_params, support_params, object, top_contacts, contact_idx, layer_storage, layer_support_areas, layer_new_idx, layer_id, touching,
+        );
         Some(layer_new_idx)
+    }
+
+    /// OrcaSlicer's SupportMaterial.cpp:3256-3281 `trim_support_layers_by_belt_floor()`.
+    pub fn trim_support_layers_by_floor(
+        floor: Option<&dyn SupportFloor>, support_layers: &SupportGeneratorLayersPtr, layer_storage: &mut SupportGeneratorLayerStorage,
+    ) {
+        let Some(floor) = floor else { return };
+        for &support_layer in support_layers {
+            let layer = &mut layer_storage[support_layer];
+            layer.polygons = cu::diff(&layer.polygons, &floor.surface_polygon(layer.print_z), ApplySafetyOffset::No);
+        }
     }
 
     /// SupportMaterial.cpp:2570-2648
@@ -2753,6 +2835,21 @@ pub mod material {
                     if let Some(layer_new) = layer_new {
                         bottom_contacts.push(layer_new);
                     }
+                    // The tilted floor is a phantom top surface.
+                    if let Some(floor) = self.support_floor {
+                        bottom_contacts.extend(detect_floor_bottom_contacts(
+                            &self.m_slicing_params,
+                            &self.m_support_params,
+                            object,
+                            floor,
+                            layer,
+                            top_contacts,
+                            contact_idx,
+                            layer_storage,
+                            layer_support_areas,
+                            overhangs_for_bottom_contacts,
+                        ));
+                    }
                 }
 
                 let layer_buildplate_covered: Option<&mut Polygons> =
@@ -2776,6 +2873,17 @@ pub mod material {
                     enforcers_projection = second;
                 }
 
+                // OrcaSlicer's SupportMaterial.cpp:2852-2868: the support does not propagate below the tilted floor.
+                if let Some(floor) = self.support_floor {
+                    let valid_region = floor.valid_region_polygon(layer.print_z);
+                    let layer_support_area = &mut layer_support_areas[layer_id as usize];
+                    for areas in [&mut overhangs_projection, &mut enforcers_projection, layer_support_area, &mut layer_support_area_enforcers] {
+                        if !areas.is_empty() {
+                            *areas = cu::intersection(areas, &valid_region, ApplySafetyOffset::No);
+                        }
+                    }
+                }
+
                 if !layer_support_area_enforcers.is_empty() {
                     let layer_support_area = &mut layer_support_areas[layer_id as usize];
                     if layer_support_area.is_empty() {
@@ -2796,6 +2904,7 @@ pub mod material {
                 self.m_support_params.gap_xy,
                 layer_storage,
             );
+            trim_support_layers_by_floor(self.support_floor, &bottom_contacts, layer_storage);
             bottom_contacts
         }
 
@@ -3153,6 +3262,7 @@ pub mod material {
                 self.m_support_params.gap_xy,
                 layer_storage,
             );
+            trim_support_layers_by_floor(self.support_floor, intermediate_layers, layer_storage);
         }
 
         /// SupportMaterial.cpp `void PrintObjectSupportMaterial::trim_support_layers_by_object(...) const` of the engine.

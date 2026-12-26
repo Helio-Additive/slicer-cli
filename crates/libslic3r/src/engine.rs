@@ -418,6 +418,10 @@ pub trait Engine: Send + Sync {
     /// filament of a painted region.
     fn painted_region_filament_keys(&self) -> &'static [&'static str];
 
+    /// `unsigned int PrintRegion::extruder(FlowRole role) const` (PrintRegion.cpp): the 1-based filament a region prints a
+    /// role with, from the region's options `m_config`. OrcaSlicer has a filament for each kind of wall and of solid infill.
+    fn region_extruder(&self, m_config: &crate::print_config::config_def::DynamicPrintConfig, role: crate::flow::FlowRole) -> Result<u32, String>;
+
     /// `segmentation_by_painting()` (MultiMaterialSegmentation.cpp): whether the painted triangles are projected in the frame of
     /// the slices, `(trafo_sliced() * get_matrix()).cast<float>()`; if not, the lines of `trafo().cast<float>() *
     /// get_matrix().cast<float>()` are moved by `center_offset()` after.
@@ -1439,6 +1443,9 @@ mod bambu_pin {
         }
         fn painted_region_filament_keys(&self) -> &'static [&'static str] {
             &["wall_filament", "solid_infill_filament", "sparse_infill_filament"]
+        }
+        fn region_extruder(&self, m_config: &crate::print_config::config_def::DynamicPrintConfig, role: crate::flow::FlowRole) -> Result<u32, String> {
+            crate::print_region::extruder_of_config(m_config, role)
         }
         fn paint_is_projected_in_the_frame_of_the_slices(&self) -> bool {
             false

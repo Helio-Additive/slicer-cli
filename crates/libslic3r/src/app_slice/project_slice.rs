@@ -112,7 +112,7 @@ impl<'a> PaintedObject<'a> {
         for (part, volume) in self.parts.iter().zip(volumes) {
             let matrix = volume.get_matrix(false, false, false, false);
             for extruder in 1..=num_extruders {
-                push_projected(&mut out, extruder as u8, part.selector.get_facets(EnforcerBlockerType(extruder as i8)), self.object, &matrix);
+                push_projected(&mut out, extruder as u8, part.selector.get_facets(EnforcerBlockerType(extruder as i8)), self.print, self.object, &matrix);
             }
         }
         out
@@ -132,13 +132,14 @@ impl<'a> PaintedObject<'a> {
 }
 
 fn push_projected(
-    out: &mut Vec<(u8, indexed_triangle_set)>, color: u8, mut its: indexed_triangle_set, object: &pf::PrintObject, matrix: &Transform3d,
+    out: &mut Vec<(u8, indexed_triangle_set)>, color: u8, mut its: indexed_triangle_set, print: &pf::Print, object: &pf::PrintObject,
+    matrix: &Transform3d,
 ) {
     if its.indices.is_empty() {
         return;
     }
     let moved = if crate::engine::engine().paint_is_projected_in_the_frame_of_the_slices() {
-        let trafo = crate::geometry::geometry::eigen::transform_mul(&object.trafo_centered(), matrix);
+        let trafo = crate::geometry::geometry::eigen::transform_mul(&object.trafo_sliced(print), matrix);
         crate::triangle_mesh_slicer::transform_verts_affine_f32(&rows16(&trafo), &flat(&its))
     } else {
         crate::triangle_mesh_slicer::transform_verts_affine_f32_pair(&rows16(object.trafo()), &rows16(matrix), &flat(&its))
@@ -247,18 +248,18 @@ pub(super) fn set_painted_facets(print: &pf::Print, object: &pf::PrintObject, li
     if live.mm_painted {
         let filaments = crate::gcode::wipe_tower::cfg_floats(print.config(), "filament_diameter").len();
         let states = crate::engine::engine().num_total_filaments(filament_count(print), print.config()).max(filaments) + 1;
-        let trafo_centered = object.trafo_centered();
+        let trafo_sliced = object.trafo_sliced(print);
         for volume in model_object.volumes.iter().filter(|volume| volume.is_model_part()) {
             let selector = volume.mmu_segmentation_facets.selector_of(volume.mesh());
             let matrix = volume.get_matrix(false, false, false, false);
-            let strict_trafo = rows16(&crate::geometry::geometry::eigen::transform_mul(&trafo_centered, &matrix));
+            let strict_trafo = rows16(&crate::geometry::geometry::eigen::transform_mul(&trafo_sliced, &matrix));
             for state in 0..states {
                 let facets = |strict: bool| {
                     let state = EnforcerBlockerType(state as i8);
                     if strict { selector.get_facets_strict(state) } else { selector.get_facets(state) }
                 };
                 if state > 0 {
-                    push_projected(&mut live.painted_submeshes, state as u8, facets(false), object, &matrix);
+                    push_projected(&mut live.painted_submeshes, state as u8, facets(false), print, object, &matrix);
                 }
                 let strict = facets(true);
                 if !strict.indices.is_empty() {
@@ -272,7 +273,7 @@ pub(super) fn set_painted_facets(print: &pf::Print, object: &pf::PrintObject, li
         let mut painted = Vec::new();
         for volume in model_object.volumes.iter().filter(|volume| volume.is_model_part()) {
             let facets = volume.fuzzy_skin_facets.get_facets(volume.mesh(), EnforcerBlockerType(1));
-            push_projected(&mut painted, 1, facets, object, &volume.get_matrix(false, false, false, false));
+            push_projected(&mut painted, 1, facets, print, object, &volume.get_matrix(false, false, false, false));
         }
         let mut all = indexed_triangle_set::default();
         painted.iter().for_each(|(_, its)| crate::triangle_mesh::its_merge(&mut all, its));
@@ -358,7 +359,7 @@ impl SliceVolumesCores for ProjectSliceCores {
         let mut submeshes = Vec::new();
         for volume in print_object.model_object(print).volumes.iter().filter(|volume| volume.is_model_part()) {
             let facets = volume.fuzzy_skin_facets.get_facets(volume.mesh(), EnforcerBlockerType(1));
-            push_projected(&mut submeshes, 1, facets, print_object, &volume.get_matrix(false, false, false, false));
+            push_projected(&mut submeshes, 1, facets, print, print_object, &volume.get_matrix(false, false, false, false));
         }
         // :2681-2686
         let layer_height = cfg_float(print_object.config(), "layer_height");

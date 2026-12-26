@@ -1,6 +1,6 @@
 //! TreeSupport.cpp:2099-2899 of OrcaSlicer: the areas of the support layers from the nodes of the trees.
 
-use super::{offset_ex, offset_ex_of, scale_};
+use super::{belt_floor, offset_ex, offset_ex_of, scale_};
 use crate::print_config::enums::{DraftShield, SupportMaterialInterfacePattern, SupportMaterialStyle};
 use crate::print_region::bridging_height_avg;
 use crate::support::support_parameters::number_of_support_interface_bottom_layers;
@@ -11,7 +11,7 @@ use libslic3r::print::faithful as pf;
 use libslic3r::print_config::InfillPattern;
 use libslic3r::support::support_common::cu;
 use libslic3r::support::support_material::collect_region_slices_by_type;
-use libslic3r::support::support_material::material::{NO_OVERLAP_XY_GAP, SHARP_TAIL_XY_GAP, SSOP_JT, SSOP_ML};
+use libslic3r::support::support_material::material::{SupportFloor, NO_OVERLAP_XY_GAP, SHARP_TAIL_XY_GAP, SSOP_JT, SSOP_ML};
 use libslic3r::support::tree_support::{append, avoid_object_remove_extra_small_parts, cx, expolygons_simplify, get_extents_expolygons, point_from_f64, to_polygons, NodeId, SupportNode, TreeNodeType, TreeSupport};
 use libslic3r::surface::SurfaceType;
 use libslic3r::{Error, Result};
@@ -248,7 +248,6 @@ fn erase_small_holes(expoly: &mut ExPolygon) {
 ///
 /// FIDELITY-NOTE: the tbb::parallel_for over the layers writes per layer state only; here the layers are taken in order.
 /// `print->objects()` is `m_print.objects()` and the object under work, which the caller holds apart from the Print.
-/// partial: the belt floor (`belt_ctx`), an object of a belt printer is refused before.
 pub(super) fn draw_circles(this: &mut TreeSupport<'_>) -> Result<()> {
     let print = this.m_print;
     let config = this.m_object.config();
@@ -316,6 +315,9 @@ pub(super) fn draw_circles(this: &mut TreeSupport<'_>) -> Result<()> {
     // move_holes_to_contours(): the number of holes each expolygon was made with, before the small ones are erased.
     let mut holes_capacity: Vec<Vec<usize>> = vec![Vec::new(); this.m_object.m_support_layers.len()];
 
+    // Belt floor: the first object layer rests on the tilted, moving belt, so the features that make it stick to a flat bed (the brim of
+    // the trees, the expansion of the hybrid trees) are left out.
+    let belt = belt_floor(this);
     for layer_nr in 0..this.m_ts_data.layer_heights.len() {
         if (this.canceled)() {
             break;
@@ -384,7 +386,7 @@ pub(super) fn draw_circles(this: &mut TreeSupport<'_>) -> Result<()> {
                 }
             } else {
                 let mut circle = draw_circles_node_circle(node, &branch_circle, branch_radius, branch_radius_scaled, square_support);
-                if obj_layer_nr == 0 && this.m_raft_layers == 0 {
+                if obj_layer_nr == 0 && this.m_raft_layers == 0 && belt.is_none() {
                     let brim_width = if !tree_support_auto_brim {
                         tree_brim_width as f64
                     } else {
@@ -445,6 +447,15 @@ pub(super) fn draw_circles(this: &mut TreeSupport<'_>) -> Result<()> {
         base_areas = diff_ex_in_bbox(&base_areas, &roofs);
         base_areas = cx::intersection_ex(&base_areas, &border);
 
+        // Belt floor: clip tree support polygons by the belt surface plane. The print_z of these layers is the one of the object layers,
+        // which carries the global Z offset.
+        if let Some(belt) = &belt {
+            let belt_surface = belt.surface_polygon(this.m_object.m_support_layers[ts_idx].layer.print_z);
+            for areas in [&mut base_areas, &mut roof_areas, &mut roof_1st_layer, &mut floor_areas, &mut roof_gap_areas] {
+                *areas = cx::diff_ex_polygons(areas, &belt_surface);
+            }
+        }
+
         if square_support {
             // simplify support contours
             base_areas = expolygons_simplify(&base_areas, scale_(line_width / 2.));
@@ -458,7 +469,7 @@ pub(super) fn draw_circles(this: &mut TreeSupport<'_>) -> Result<()> {
         }
 
         // Apply the expansion before area_groups and lslices are built so toolpaths and brim avoidance use the same footprint.
-        if layer_nr == 0 && this.m_raft_layers == 0 && hybrid && raft_first_layer_expansion > 0. {
+        if layer_nr == 0 && this.m_raft_layers == 0 && belt.is_none() && hybrid && raft_first_layer_expansion > 0. {
             base_areas = expand_first_layer(this, &base_areas, &area_poly, raft_first_layer_expansion);
         }
 

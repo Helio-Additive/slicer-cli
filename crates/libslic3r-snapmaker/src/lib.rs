@@ -510,6 +510,10 @@ impl Engine for SnapmakerOrca {
         &["wall_filament", "solid_infill_filament", "sparse_infill_filament"]
     }
 
+    fn region_extruder(&self, m_config: &::libslic3r::print_config::config_def::DynamicPrintConfig, role: ::libslic3r::flow::FlowRole) -> Result<u32, String> {
+        print_region::extruder(m_config, role)
+    }
+
     fn paint_is_projected_in_the_frame_of_the_slices(&self) -> bool {
         false
     }

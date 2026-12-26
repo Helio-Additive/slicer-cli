@@ -4,7 +4,8 @@ use super::GCodeProcessor;
 use crate::clipper_utils::intersection;
 use libslic3r::bounding_box::BoundingBox;
 use libslic3r::extrusion_entity::ExtrusionRole;
-use libslic3r::gcode::g_code_processor::EMoveType;
+use libslic3r::gcode::g_code_processor::{EMoveType, MoveVertex};
+use libslic3r::geometry::geometry::Vec3d;
 use libslic3r::geometry::{Point, Polygon, Vec2d};
 use libslic3r::libslic3r::{scaled_epsilon, scaling_factor};
 use libslic3r::support::tree_support::point_from_f64;
@@ -39,7 +40,28 @@ impl GCodeProcessor {
         result.limit_filament_maps.resize(filament_map.len(), 0);
 
         let scale = |v: f64| v / scaling_factor();
-        let to_2d = |pos: &[f32; 3]| point_from_f64(scale(pos[0] as f64), scale(pos[1] as f64));
+        let to_2d = |pos: &Vec3d| point_from_f64(scale(pos.x), scale(pos.y));
+
+        // The moves of a belt print are in the frame of the machine. Undo it here so the area check operates in the frame that
+        // printable_area is defined in.
+        let machine_frame_active = self.m_machine_frame_transform.is_active();
+        let compare_pos = |mv: &MoveVertex| {
+            let pos = Vec3d::new(mv.position[0] as f64, mv.position[1] as f64, mv.position[2] as f64);
+            if !machine_frame_active {
+                return pos;
+            }
+            let extruder_off = self.m_extruder_offsets.get(mv.extruder_id as usize).copied().unwrap_or_default().map(f64::from);
+            // Strip plate + extruder offsets to recover the raw machine-frame
+            // coordinate that was emitted into the G-code (see store_move_vertex).
+            let machine = Vec3d::new(
+                pos.x - self.m_x_offset - extruder_off[0],
+                pos.y - self.m_y_offset - extruder_off[1],
+                pos.z - extruder_off[2] + self.m_z_offset as f64,
+            );
+            let build = self.m_machine_frame_transform.apply_inverse(machine);
+            // Re-apply plate offset so the result matches plate_printable_poly
+            Vec3d::new(build.x + self.m_x_offset, build.y + self.m_y_offset, build.z)
+        };
 
         // object_id, filament_id, pos
         let mut gcode_path_pos: BTreeMap<i32, BTreeMap<i32, GCodePosInfo>> = BTreeMap::new();
@@ -47,8 +69,9 @@ impl GCodeProcessor {
         // gcode_path_pos
         for mv in result.moves.iter().filter(|mv| mv.move_type == EMoveType::Extrude && mv.extrusion_role != ExtrusionRole::Custom) {
             let info = gcode_path_pos.entry(mv.object_label_id).or_default().entry(mv.extruder_id as i32).or_default();
-            info.pos.push(to_2d(&mv.position));
-            info.max_print_z = info.max_print_z.max(mv.print_z);
+            let cp = compare_pos(mv);
+            info.pos.push(to_2d(&cp));
+            info.max_print_z = info.max_print_z.max(if machine_frame_active { cp.z as f32 } else { mv.print_z });
         }
 
         let mut valid = true;
@@ -94,8 +117,9 @@ impl GCodeProcessor {
                     check.print_area_error_infos.entry(extruder_id as i32).or_default().push(error);
                     valid = false;
                 }
-                // over height
-                if info.max_print_z as f64 > plate_printable_height {
+                // Over height. The Z of a belt print grows with the travel of the belt, while the printable height is the
+                // clearance above it.
+                if !self.m_belt_printer && info.max_print_z as f64 > plate_printable_height {
                     check.error_code |= 1 << 3;
                     check.print_height_error_infos.entry(extruder_id as i32).or_default().push(error);
                     valid = false;
@@ -112,7 +136,7 @@ impl GCodeProcessor {
                         valid = false;
                     }
                     // check printable height
-                    if printable_heights.get(extruder_id).is_some_and(|&height| info.max_print_z as f64 > height) {
+                    if !self.m_belt_printer && printable_heights.get(extruder_id).is_some_and(|&height| info.max_print_z as f64 > height) {
                         check.error_code |= 1 << 1;
                         check.print_height_error_infos.entry(extruder_id as i32).or_default().push(error);
                         *limit |= 1 << extruder_id;

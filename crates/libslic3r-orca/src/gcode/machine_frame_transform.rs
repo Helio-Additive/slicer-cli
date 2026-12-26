@@ -57,6 +57,10 @@ impl MachineFrameTransform {
         (!is_approx3(&linear(&combined), &Matrix3d::identity())).then_some(combined)
     }
 
+    pub fn is_active(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// Apply the transform to a point.
     pub fn apply(&self, pos: Vec3d) -> Vec3d {
         self.0.as_ref().map_or(pos, |transform| transform_mul_vec(transform, &pos))

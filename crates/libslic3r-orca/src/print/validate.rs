@@ -1,15 +1,15 @@
 //! `Print::validate()` (Print.cpp:2087-3067) and the checks it calls. The front end calls it after `Print::apply()` and before
 //! `Print::process()`.
-//!
-//! PARTIAL: the checks of belt printers (Print.cpp:2252-2310, 2388-2430) are not here: the export refuses them.
 
 use super::applied::{
-    append_painted_everywhere_extruders, extruders as print_extruders, object_extruders_of, printing_extruders, update_shrinkage_compensation,
+    append_painted_everywhere_extruders, extruders as print_extruders, object_extruders, object_extruders_of, printing_extruders, update_shrinkage_compensation,
     wipe_tower_certain_before_slicing,
 };
 use super::compacted_tower::compacted_wipe_tower_clearance_valid;
 use super::wipe_tower::extruder_shared_printable_polygon;
 use super::{is_tree, TL_SMOOTH};
+use crate::belt_brim::{has_belt_brim, has_tilted_belt, BELT_BRIM_MAX_TILT_DEG};
+use crate::belt_purge::has_belt_purge_tower;
 use crate::clipper_utils::{diff, intersection, offset};
 use crate::flow::{support_material_flow, support_material_interface_flow};
 use crate::front_end::has_wipe_tower;
@@ -39,7 +39,7 @@ use libslic3r::object_id::ObjectID;
 use libslic3r::print::faithful::{Print, PrintObject};
 use libslic3r::print_base::{StringExceptionType, StringObjectException};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
-use libslic3r::print_config::enums::{PrintSequence, SupportMaterialPattern, WallSequence};
+use libslic3r::print_config::enums::{DraftShield, PrintSequence, SupportMaterialPattern, WallSequence};
 use libslic3r::slicing::{check_object_layers_fixed, equal_layering};
 use libslic3r::support::tree_support_3d::assemble_faithful_print_with_variants;
 use libslic3r::triangle_selector::EnforcerBlockerType;
@@ -732,9 +732,13 @@ fn validate_print(print: &Print, warnings: Option<&mut Vec<StringObjectException
         return Ok(error);
     }
 
-    // "Leading edge only" describes where a part meets a moving belt, so it has no
-    // meaning on a fixed bed.
-    if !config.boolean("belt_printer") {
+    if config.boolean("belt_printer") {
+        if let Some(error) = validate_belt(print, &mut warnings) {
+            return Ok(error);
+        }
+    } else {
+        // "Leading edge only" describes where a part meets a moving belt, so it has no
+        // meaning on a fixed bed.
         for object in objects.iter().filter(|object| object.config().int("brim_type") == BrimType::BtLeadingEdgeOnly.to_int()) {
             warnings.warn(
                 "\"Leading edge only\" brim applies to belt printers. On this printer it is printed as an ordinary outer brim.",
@@ -798,6 +802,12 @@ fn validate_print(print: &Print, warnings: Option<&mut Vec<StringObjectException
         }
     }
 
+    if config.boolean("belt_printer") && config.boolean("enable_belt_purge_tower") {
+        if let Some(error) = validate_belt_purge_tower(print, by_object, extruders.len(), &mut warnings) {
+            return Ok(error);
+        }
+    }
+
     if config.boolean("enable_prime_tower") {
         if objects.iter().any(|object| object.config().boolean("precise_z_height")) {
             warnings.warn("Enabling both precise Z height and the prime tower may cause slicing errors.", "precise_z_height", None);
@@ -847,7 +857,7 @@ fn validate_print(print: &Print, warnings: Option<&mut Vec<StringObjectException
         }
     }
 
-    if has_wipe_tower(config) {
+    if has_wipe_tower(config) || prints_belt_purge_tower(print) {
         if let Some(error) = validate_wipe_tower(print, &extruders, is_mixed, &mut warnings) {
             return Ok(error);
         }
@@ -919,10 +929,126 @@ fn validate_print(print: &Print, warnings: Option<&mut Vec<StringObjectException
     Ok(StringObjectException::default())
 }
 
+/// `Print::has_belt_purge_tower()` of an applied print.
+fn prints_belt_purge_tower(print: &Print) -> bool {
+    has_belt_purge_tower(print.config(), print.objects().iter().map(|object| object.config()))
+}
+
+/// Print.cpp:2259-2316: features a belt printer cannot print, and brims that do not come out as they were set.
+fn validate_belt(print: &Print, warnings: &mut Warnings<'_>) -> Option<StringObjectException> {
+    let config = print.config();
+    let objects = print.objects();
+    if objects.iter().any(|object| object.config().int("raft_layers") > 0) {
+        return Some(error_text("Raft is not compatible with belt printer mode."));
+    }
+    if config.int("draft_shield") != DraftShield::DsDisabled as i32 {
+        return Some(error_text("Draft shield is not compatible with belt printer mode."));
+    }
+
+    // Belt brim spans many layers and owns the layers below the object, which spiral vase cannot share.
+    let prints_belt_brim = objects.iter().any(|object| has_belt_brim(config, object.config()));
+    if prints_belt_brim && config.boolean("spiral_mode") {
+        return Some(error_text("Brim is not compatible with spiral vase mode on a belt printer. Disable one of them."));
+    }
+
+    for object in objects {
+        let object_config = object.config();
+        let brim_type = object_config.int("brim_type");
+        let is_type = |types: &[BrimType]| types.iter().any(|kind| kind.to_int() == brim_type);
+        let is_wide = |key: &str| object_config.float(key) > 0.;
+        // Mirrors has_belt_brim(): an inner-only brim needs a positive brim_width.
+        let wants_brim = !is_type(&[BrimType::BtNoBrim])
+            && (is_wide("brim_width") || (!is_type(&[BrimType::BtInnerOnly]) && (is_wide("leading_brim_length") || is_wide("extra_brim_width"))));
+        if !wants_brim {
+            continue;
+        }
+        let model_object = Some(object.model_object(print).id());
+
+        if !has_tilted_belt(config) {
+            if config.float("belt_slice_rotation_angle").abs() > BELT_BRIM_MAX_TILT_DEG {
+                warnings.warn("The belt is too steep for a brim, so no brim will be generated.", "brim_width", model_object);
+            } else {
+                warnings.warn(
+                    "A brim is only generated when the belt is tilted. Set a belt tilt angle, or remove the brim setting.",
+                    "brim_type",
+                    model_object,
+                );
+            }
+        }
+        if is_type(&[BrimType::BtAutoBrim, BrimType::BtEar, BrimType::BtPainted]) {
+            warnings.warn(
+                "Belt printers support outer and inner brim only. Auto, Mouse ear and Painted brim are printed as Outer brim only, using Brim width.",
+                "brim_type",
+                model_object,
+            );
+        }
+        if is_wide("leading_brim_length") && is_wide("brim_object_gap") {
+            warnings.warn(
+                "Brim-object gap separates the leading brim from the object's leading edge, which is the edge it is meant to anchor. Set the \
+                 gap to 0 when using leading brim length.",
+                "brim_object_gap",
+                model_object,
+            );
+        }
+    }
+    if prints_belt_brim && objects.len() > 1 {
+        warnings.warn(
+            "Leading brim length extends ahead of each object along the belt, and Arrange does not reserve that space. Leave room between objects.",
+            "leading_brim_length",
+            None,
+        );
+    }
+    None
+}
+
+/// Print.cpp:2393-2426: the purge tower of a belt printer is an object of the project, and there is one of it.
+fn validate_belt_purge_tower(print: &Print, by_object: bool, num_extruders: usize, warnings: &mut Warnings<'_>) -> Option<StringObjectException> {
+    if by_object {
+        if num_extruders > 1 {
+            warnings.warn(
+                "The belt purge tower is not generated in \"By object\" print sequence; filament changes will not be purged.",
+                "enable_belt_purge_tower",
+                None,
+            );
+        }
+    } else if !print.config().boolean("spiral_mode") && object_extruders(print).len() > 1 && !prints_belt_purge_tower(print) {
+        // The purge tower is a model object the GUI creates and sizes; libslic3r only purges into one that exists.
+        warnings.warn(
+            "The belt purge tower is enabled but the project has no purge tower object; filament changes will not be purged. Open the project \
+             in the application to generate the tower.",
+            "enable_belt_purge_tower",
+            None,
+        );
+    }
+    let prism_count = print.objects().iter().filter(|object| object.config().boolean("belt_purge_tower_object")).count();
+    (prism_count > 1).then(|| {
+        error_text(
+            "The project contains multiple managed belt purge towers. Reload the plate or toggle the belt purge tower off and on to regenerate it.",
+        )
+    })
+}
+
 /// Print.cpp:2483-2550: the print does not exceed the max print height.
 fn validate_heights(print: &Print, layer_height_profiles: &[Vec<f64>], shrinkage_compensation_z: f64) -> Option<StringObjectException> {
     let limit = print.config().float("printable_height") + EPSILON;
+    // The layers of a belt printer follow the belt, so its height is the one of the model before the shear.
+    let belt_printer = print.config().boolean("belt_printer");
     for (object, profile) in print.objects().iter().zip(layer_height_profiles) {
+        if belt_printer {
+            let model_object = object.model_object(print);
+            let raw_z = libslic3r_snapmaker::model::max_z(model_object, crate::model::row_dot);
+            // The belt height does not carry the Z shrinkage compensation yet.
+            if raw_z <= 0. || raw_z * shrinkage_compensation_z <= limit {
+                continue;
+            }
+            let name = &model_object.name;
+            let sentence = if shrinkage_compensation_z != 1. && raw_z <= limit {
+                format!("While the object {name} itself fits the build volume, it exceeds the maximum build volume height because of material shrinkage compensation.")
+            } else {
+                format!("The object {name} exceeds the maximum build volume height.")
+            };
+            return Some(error_of(&sentence, Some(model_object.id()), ""));
+        }
         let slicing_params = object.slicing_parameters();
         //FIXME It is quite expensive to generate object layers just to get the print height!
         let layers = generate_object_layers(slicing_params, profile, object.config().boolean("precise_z_height"));
@@ -959,14 +1085,15 @@ fn prints_organic_supports(object_config: &DynamicPrintConfig) -> bool {
         && (support_style == SupportMaterialStyle::SmsTreeOrganic as i32 || support_style == SupportMaterialStyle::SmsDefault as i32)
 }
 
-/// Print.cpp:2564-2643: what a print with a prime tower has to keep.
+/// Print.cpp:2564-2643: what a print with a prime tower, or with the purge tower of a belt printer, has to keep.
 fn validate_wipe_tower(print: &Print, extruders: &[u32], is_mixed: impl Fn(u32) -> bool, warnings: &mut Warnings<'_>) -> Option<StringObjectException> {
     let config = print.config();
+    let classic_tower = has_wipe_tower(config);
     // Orca: wipe_tower_filament (issue #10971) is inserted into the tool order after
     // resolve_mixed_filaments has expanded every mixed (virtual) slot, so a mixed slot here
     // would reach the G-code as a tool change to a slot no nozzle carries.
     let wipe_tower_filament = config.int("wipe_tower_filament");
-    if wipe_tower_filament > 0 && is_mixed(wipe_tower_filament as u32 - 1) {
+    if classic_tower && wipe_tower_filament > 0 && is_mixed(wipe_tower_filament as u32 - 1) {
         return Some(error_of("The wipe tower filament cannot be a mixed filament.", None, "wipe_tower_filament"));
     }
 
@@ -988,16 +1115,17 @@ fn validate_wipe_tower(print: &Print, extruders: &[u32], is_mixed: impl Fn(u32) 
         );
     }
 
-    if !config.boolean("use_relative_e_distances") {
+    // Purging into the belt purge prism uses normal object extrusions, so the next two do not apply to it.
+    if classic_tower && !config.boolean("use_relative_e_distances") {
         return Some(error_text("The Wipe Tower is currently only supported with the relative extruder addressing (use_relative_e_distances=1)."));
     }
-    if config.boolean("ooze_prevention") && config.boolean("single_extruder_multi_material") {
+    if classic_tower && config.boolean("ooze_prevention") && config.boolean("single_extruder_multi_material") {
         return Some(error_text("Ooze prevention is only supported with the wipe tower when 'single_extruder_multi_material' is off."));
     }
 
     // Orca: the objects only have to share their layers when the tower is printed. When that depends on
     // the support slicing generates, _make_wipe_tower() checks it once the tool changes are known.
-    if print.objects().len() > 1 && wipe_tower_certain_before_slicing(print) {
+    if print.objects().len() > 1 && (prints_belt_purge_tower(print) || wipe_tower_certain_before_slicing(print)) {
         let error = validate_wipe_tower_layering(print);
         return (!error.string.is_empty()).then_some(error);
     }

@@ -1,17 +1,18 @@
 //! GCode.cpp:5650-6050 and 6140-8266: one layer of the print, its extrusions grouped by extruder, object and island.
 //!
-//! FIDELITY-NOTE: partial. Left out of `process_layer` are the apron of a belt printer (6655-6660, 7489-7497, 7660-7668,
-//! 8120-8147) and the calibration prints (6796-6935). The export refuses a print that uses them (do_export.rs).
+//! FIDELITY-NOTE: partial. Left out of `process_layer` are the calibration prints (6796-6935), which no setting asks for.
 
 mod mixed_sub_layers;
 
 use mixed_sub_layers::MixedSlotToPrint;
+use super::belt::print_has_belt_brim;
 use super::extrude::{entity_role, Region};
 use super::nozzle_placeholders::nozzle_id_for_gcode_placeholder;
 use super::timelapse::SupportFilaments;
 use super::travel::get_instance_name;
 use super::{ETags, ExportResult, GCode, LayerResult, LayerToPrint, Thrown};
 use libslic3r_snapmaker::config_access::ConfigAccess;
+use crate::belt_brim::{belt_brim_filament, has_belt_brim};
 use crate::extruder::cpp_max;
 use crate::g_code_writer::{gcode_flavor, GCodeWriter};
 use crate::gcode::tool_ordering::{is_inner_wall, LayerTools};
@@ -544,7 +545,7 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:6140-6179
-    fn process_layer_change_gcode(&mut self, print_z: f64, most_used_extruder: usize, has_wipe_tower: bool) -> String {
+    pub(super) fn process_layer_change_gcode(&mut self, print_z: f64, most_used_extruder: usize, has_wipe_tower: bool) -> String {
         let print = self.print;
         let mut config = DynamicConfig::default();
         let filament = self.m_writer.filament().expect("a filament is active");
@@ -671,6 +672,7 @@ impl<'a> GCode<'a> {
         }
         self.m_last_obj_copy = this_object_copy;
         self.set_origin_to(instance.shift);
+        self.on_set_origin();
     }
 
     /// GCode.cpp:7664-7722: the settings, the labels and the origin of the instance that is printed next. Gives whether its layer
@@ -682,8 +684,7 @@ impl<'a> GCode<'a> {
         let object_layer_over_raft = layer_to_print.object_layer.is_some_and(|layer| layer.id() > 0 && crate::print::raft_layers(inst.print_object) == layer.id());
         self.m_config.apply(print.default_region_config(), true).map_err(|e| e.to_string())?;
         self.m_config.apply(object_config(inst.print_object), true).map_err(|e| e.to_string())?;
-        self.m_layer = layer_to_print.layer();
-        self.m_layer_object_idx = inst.object_idx;
+        self.set_layer(layer_to_print.layer(), inst.object_idx);
         self.m_object_layer_over_raft = object_layer_over_raft;
         if self.m_config.boolean("reduce_crossing_wall") {
             if let Some(layer) = self.m_layer {
@@ -762,7 +763,7 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:6937-7001: the settings that change with the first and the second layer.
-    fn first_and_second_layer_settings(&mut self, gcode: &mut String, first_layer: bool, first_extruder_id: u32) {
+    fn first_and_second_layer_settings(&mut self, gcode: &mut String, first_layer: bool, object_layer: Option<&Layer>, first_extruder_id: u32) {
         let print = self.print;
         let round = |v: f64| (v + 0.5).floor() as u32;
         let default_acceleration = self.nozzle_float("default_acceleration");
@@ -786,7 +787,9 @@ impl<'a> GCode<'a> {
             }
         }
 
-        if first_layer || self.m_second_layer_things_done {
+        // Belt printers: wait until the entire layer is past the first-layer band above the belt.
+        let past_first_layer_band = self.belt_layer_past_first_layer_band(object_layer).unwrap_or(!first_layer);
+        if !past_first_layer_band || self.m_second_layer_things_done {
             return;
         }
         // Orca: set power loss recovery
@@ -1243,6 +1246,11 @@ impl<'a> GCode<'a> {
                 && support_layer.is_some_and(|support_layer| support_layer.id() < crate::print::raft_layers(&print.objects()[l.object_idx]))
         });
 
+        // Belt printers: a brim-only apron layer has neither an object nor a support layer.
+        if object_layer.is_none() && support_layer.is_none() && layers.iter().any(|l| l.belt_brim_band.is_some()) {
+            return self.process_belt_brim_layer(layers, layer_tools, single_object_instance_idx, most_used_extruder);
+        }
+
         let Some((layer, layer_object_idx)) = layers
             .iter()
             .find_map(|l| l.object_layer.map(|layer| (layer, l.object_idx)))
@@ -1340,8 +1348,7 @@ impl<'a> GCode<'a> {
         gcode += &self.change_layer(print_z); // this will increase m_layer_index
         self.update_layer_related_config(self.m_layer_index);
         self.update_placeholder_parser_with_variant_params();
-        self.m_layer = Some(layer);
-        self.m_layer_object_idx = layer_object_idx;
+        self.set_layer(Some(layer), layer_object_idx);
         self.m_object_layer_over_raft = false;
 
         if !need_insert_timelapse_gcode_for_traditional && !self.m_config.string("time_lapse_gcode").is_empty() && !self.is_bbl_printer() {
@@ -1355,7 +1362,7 @@ impl<'a> GCode<'a> {
         // BBS: set layer time fan speed after layer change gcode
         gcode += ";_SET_FAN_SPEED_CHANGING_LAYER\n";
 
-        self.first_and_second_layer_settings(&mut gcode, first_layer, layer_tools.extruders[0]);
+        self.first_and_second_layer_settings(&mut gcode, first_layer, object_layer, layer_tools.extruders[0]);
 
         if single_object_instance_idx.is_none() {
             // Normal (non-sequential) print.
@@ -1455,6 +1462,10 @@ impl<'a> GCode<'a> {
             auto_lift_type,
             timelapse_before_infill: !has_wipe_tower && need_insert_timelapse_gcode_for_traditional && printer_structure_i3,
         };
+
+        // The bands of a belt's brim on the object layers that are written, by the place in `layers` and the instance.
+        let has_belt_brims = print_has_belt_brim(print);
+        let mut belt_brim_emitted: BTreeSet<(usize, usize)> = BTreeSet::new();
 
         for &extruder_id in &layer_tools.extruders {
             if print_config.int("skirt_type") == SkirtType::StCombined.to_int() {
@@ -1563,6 +1574,14 @@ impl<'a> GCode<'a> {
                 self.m_last_processor_extrusion_role = ExtrusionRole::WipeTower;
             }
 
+            // Belt printers: now that this pass's tool is selected, lay down any apron band beside the object layers whose brim
+            // filament is this extruder, before the object extrusion at this Z.
+            if has_belt_brims {
+                let saved_origin = self.m_origin;
+                gcode += &self.emit_belt_brim_bands(layers, single_object_instance_idx, extruder_id)?;
+                self.set_origin(saved_origin);
+            }
+
             let empty_plan = FilamentPlan::default();
             let filament_plan = filament_to_print_instances.get(&extruder_id).unwrap_or(&empty_plan);
             let objects_by_extruder: &[ObjectByExtruder<'a>] = by_extruder.get(&extruder_id).map_or(&[], |objects| objects);
@@ -1581,13 +1600,20 @@ impl<'a> GCode<'a> {
                     let object_by_extruder = &objects_by_extruder[instance_to_print.layer_id];
                     if visit.first_visit && print_wipe_extrusions == is_anything_overridden {
                         gcode += &self.generate_object_skirt_group(inst, layer_tools, layer, extruder_id)?;
-                        gcode += &self.generate_object_brim(inst, first_layer, extruder_id)?;
+                        if has_belt_brims && has_belt_brim(print_config, object_config(inst.print_object)) {
+                            // Coincident belt brim: once, only in the pass of this object's brim filament.
+                            if extruder_id == belt_brim_filament(inst.print_object) - 1 && belt_brim_emitted.insert((instance_to_print.layer_id, inst.id)) {
+                                gcode += &self.generate_belt_object_brim(inst, layers[instance_to_print.layer_id].object_layer)?;
+                            }
+                        } else {
+                            gcode += &self.generate_object_brim(inst, first_layer, extruder_id)?;
+                        }
                     }
 
                     let layer_to_print = &layers[instance_to_print.layer_id];
                     let object_layer_over_raft = self.start_instance(&mut gcode, instance_to_print, layer_to_print)?;
                     if let Some(support) = object_by_extruder.support.filter(|_| visit.first_visit) {
-                        self.m_layer = layer_to_print.support_layer;
+                        self.set_layer(layer_to_print.support_layer, inst.object_idx);
                         self.m_object_layer_over_raft = false;
 
                         // When starting a new object, use the external motion planner for the first travel move.
@@ -1611,7 +1637,7 @@ impl<'a> GCode<'a> {
                             }
                         }
 
-                        self.m_layer = layer_to_print.layer();
+                        self.set_layer(layer_to_print.layer(), inst.object_idx);
                         self.m_object_layer_over_raft = object_layer_over_raft;
                     }
                     // Sequential tool path ordering of multiple parts within the same object, aka. perimeter tracking (#5511)
@@ -1651,6 +1677,10 @@ impl<'a> GCode<'a> {
                 self.m_need_change_layer_lift_z = true;
             }
         }
+        if has_belt_brims {
+            self.emit_orphan_belt_brims(&mut gcode, layers, single_object_instance_idx, print_z, &mut belt_brim_emitted)?;
+        }
+
         if first_layer {
             self.m_initial_layer_extruders.extend(by_extruder.iter().filter(|(_, objects)| !objects.is_empty()).map(|(&id, _)| id));
         }

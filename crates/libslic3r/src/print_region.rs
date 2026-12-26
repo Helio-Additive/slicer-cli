@@ -44,6 +44,18 @@ pub struct PrintRegion {
     gradient_volume_id: crate::object_id::ObjectID,
 }
 
+/// PrintRegion.cpp:7-19 `unsigned int PrintRegion::extruder(FlowRole role) const` over the options of a region.
+pub fn extruder_of_config(m_config: &crate::print_config::config_def::DynamicPrintConfig, role: FlowRole) -> Result<u32, String> {
+    use crate::config::ConfigOptionResolver;
+    let filament = |key: &str| m_config.option(key).and_then(|option| option.get_int().ok()).unwrap_or(0) as u32;
+    match role {
+        FlowRole::Perimeter | FlowRole::ExternalPerimeter => Ok(filament("wall_filament")),
+        FlowRole::Infill => Ok(filament("sparse_infill_filament")),
+        FlowRole::SolidInfill | FlowRole::TopSolidInfill => Ok(filament("solid_infill_filament")),
+        _ => Err("Unknown role".to_string()),
+    }
+}
+
 impl PrintRegion {
     // Print.hpp:115 / PrintRegion ctor from config.
     pub fn new(config: PrintRegionConfig) -> Self {
