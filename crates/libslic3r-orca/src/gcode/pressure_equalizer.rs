@@ -3,9 +3,8 @@
 
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::g_code::{role_number, LayerResult};
-use libslic3r_snapmaker::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
+use crate::g_code_writer::GCodeFormatter;
 use libslic3r::extrusion_entity::ExtrusionRole;
-use libslic3r::g_code_writer::GCodeG1Formatter;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use std::collections::VecDeque;
 
@@ -28,10 +27,16 @@ const ER_EXTERNAL_PERIMETER: i32 = 2;
 const ER_OVERHANG_PERIMETER: i32 = 3;
 const ER_IRONING: i32 = 8;
 const ER_BRIDGE_INFILL: i32 = 9;
+const ER_SUPPORT_MATERIAL: i32 = 14;
+const ER_SUPPORT_TRANSITION: i32 = 16;
 
-/// `GCodeFormatter::XYZF_EXPORT_DIGITS` and `E_EXPORT_DIGITS`
-const XYZF_EXPORT_DIGITS: usize = 3;
-const E_EXPORT_DIGITS: usize = 5;
+/// PressureEqualizer.cpp:511
+const NON_TRIVIAL_RATE_DELTA: i32 = 10;
+
+/// `start + (end - start) * t`, fused
+fn lerp(start: f32, end: f32, t: f32) -> f32 {
+    (end - start).mul_add(t, start)
+}
 
 /// PressureEqualizer.hpp:66-69: how fast could the volumetric extrusion rate increase / decrase? mm^3/sec^2
 #[derive(Clone, Copy, Default)]
@@ -102,6 +107,7 @@ fn squared_norm(x: f32, y: f32, z: f32) -> f32 {
 /// PressureEqualizer.hpp:24-207 `class PressureEqualizer`
 pub struct PressureEqualizer {
     m_use_relative_e_distances: bool,
+    m_high_precision: bool,
     m_max_volumetric_extrusion_rate_slopes: [ExtrusionRateSlope; ROLE_COUNT],
     /// Area of the crossestion of each filament. Necessary to calculate the volumetric flow rate.
     m_filament_crossections: Vec<f32>,
@@ -132,7 +138,7 @@ impl PressureEqualizer {
         // Volumetric rate of a 0.45mm x 0.2mm extrusion at 60mm/s XY movement: 0.45*0.2*60*60=5.4*60 = 324 mm^3/min
         // Volumetric rate of a 0.45mm x 0.2mm extrusion at 20mm/s XY movement: 0.45*0.2*20*60=1.8*60 = 108 mm^3/min
         // Slope of the volumetric rate, changing from 20mm/s to 60mm/s over 2 seconds: (5.4-1.8)*60*60/2=60*60*1.8 = 6480 mm^3/min^2 = 1.8 mm^3/s^2
-        let max_volumetric_extrusion_rate_slope = config.flow_float("max_volumetric_extrusion_rate_slope", ConfigFlowDomain::Process, 0);
+        let max_volumetric_extrusion_rate_slope = config.float("max_volumetric_extrusion_rate_slope");
         let mut m_max_segment_length = 2.0f32;
         let mut slope = ExtrusionRateSlope::default();
         let mut external_perimeter_only = false;
@@ -140,8 +146,8 @@ impl PressureEqualizer {
         if max_volumetric_extrusion_rate_slope > 0.0 {
             let value = max_volumetric_extrusion_rate_slope as f32 * 60.0 * 60.0;
             slope = ExtrusionRateSlope { positive: value, negative: value };
-            m_max_segment_length = config.flow_float("max_volumetric_extrusion_rate_slope_segment_length", ConfigFlowDomain::Process, 0) as f32;
-            external_perimeter_only = config.flow_bool("extrusion_rate_smoothing_external_perimeter_only", ConfigFlowDomain::Process, 0);
+            m_max_segment_length = config.float("max_volumetric_extrusion_rate_slope_segment_length") as f32;
+            external_perimeter_only = config.boolean("extrusion_rate_smoothing_external_perimeter_only");
         }
         let mut m_max_volumetric_extrusion_rate_slopes = [slope; ROLE_COUNT];
         // Don't regulate the pressure before and after ironing.
@@ -149,6 +155,7 @@ impl PressureEqualizer {
 
         PressureEqualizer {
             m_use_relative_e_distances: config.boolean("use_relative_e_distances"),
+            m_high_precision: config.boolean("high_precision_gcode"),
             m_max_volumetric_extrusion_rate_slopes,
             m_filament_crossections,
             // Zero the position of the XYZE axes + the current feed
@@ -395,23 +402,32 @@ impl PressureEqualizer {
         // Orca:
         // Calculate the absolute difference in volumetric extrusion rate between the start and end point of the line.
         // Quantize it to 1mm3/min (0.016mm3/sec).
-        let delta_volumetric_rate = (line.volumetric_extrusion_rate_end - line.volumetric_extrusion_rate_start).abs().round() as i32;
+        let delta_volumetric_rate = (line.volumetric_extrusion_rate_end - line.volumetric_extrusion_rate_start)
+            .abs()
+            // For line with accel-then-decel, we also calc the max difference to the peak
+            .max((line.volumetric_extrusion_rate - line.volumetric_extrusion_rate_start).abs())
+            .max((line.volumetric_extrusion_rate - line.volumetric_extrusion_rate_end).abs())
+            .round() as i32;
 
         // Emit the line with lowered extrusion rates.
         // Orca:
         // First, check if the change in volumetric extrusion rate is trivial (less than 10mm3/min -> 0.16mm3/sec (5mm/sec speed for a 0.25 mm nozzle).
         // Or if the line size is equal in length with the smallest segment.
         // If so, then emit the line as a single extrusion, i.e. dont split into segments.
-        if n_segments == 1 || delta_volumetric_rate < 10 {
+        if n_segments == 1 || delta_volumetric_rate < NON_TRIVIAL_RATE_DELTA {
             let feedrate = line.feedrate() * line.volumetric_correction_avg();
             return self.push_line_to_output(line_idx, &line, feedrate, comment.take());
         }
 
         // The line needs to be split the line into segments and apply extrusion rate smoothing
-        let accelerating = line.volumetric_extrusion_rate_start < line.volumetric_extrusion_rate_end;
+        let original_feedrate = line.feedrate();
         // Update the initial and final feed rate values.
         line.pos_start[4] = line.volumetric_extrusion_rate_start * line.pos_end[4] / line.volumetric_extrusion_rate;
         line.pos_end[4] = line.volumetric_extrusion_rate_end * line.pos_end[4] / line.volumetric_extrusion_rate;
+        if self.push_accel_steady_decel(line_idx, &mut line, l, original_feedrate, &mut comment)? {
+            return Ok(());
+        }
+        let accelerating = line.volumetric_extrusion_rate_start < line.volumetric_extrusion_rate_end;
         let feed_avg = 0.5f32 * (line.pos_start[4] + line.pos_end[4]);
         // Limiting volumetric extrusion rate slope for this segment.
         let max_volumetric_extrusion_rate_slope =
@@ -421,7 +437,7 @@ impl PressureEqualizer {
         let t_total = line.dist_xyz() / feed_avg;
         // Time of the acceleration / deceleration part of the segment, if accelerating / decelerating
         // with the maximum volumetric extrusion rate slope.
-        let t_acc = 0.5f32 * (line.volumetric_extrusion_rate_start + line.volumetric_extrusion_rate_end) / max_volumetric_extrusion_rate_slope;
+        let t_acc = (line.volumetric_extrusion_rate_start - line.volumetric_extrusion_rate_end).abs() / max_volumetric_extrusion_rate_slope;
         let mut l_acc = l;
         let mut l_steady = 0.0f32;
         if t_acc < t_total {
@@ -438,8 +454,6 @@ impl PressureEqualizer {
         let mut pos_start = line.pos_start;
         let mut pos_end = line.pos_end;
         let mut pos_end2 = pos_end;
-        // `start + (end - start) * t`, fused
-        let lerp = |start: f32, end: f32, t: f32| (end - start).mul_add(t, start);
         if l_steady > 0.0 {
             // There will be a steady feed segment emitted.
             line.pos_provided[..4].fill(true);
@@ -481,6 +495,115 @@ impl PressureEqualizer {
         line.pos_end[..4].copy_from_slice(&last[..4]);
         line.pos_provided[..4].fill(true);
         self.push_line_to_output(line_idx, &line, pos_end[4], comment.take())
+    }
+
+    /// PressureEqualizer.cpp:523-640. Handle special case where both start & end extrusion rates are smaller than the
+    /// original extrusion rate, which means we need to do an accel-then-decel movements to achieve potentially max print
+    /// speed. False where the C++ goes on with the single slope.
+    fn push_accel_steady_decel(&mut self, line_idx: usize, line: &mut GCodeLine, l: f32, original_feedrate: f32, comment: &mut Option<String>) -> Result<bool, String> {
+        let (rate, rate_start, rate_end) = (line.volumetric_extrusion_rate, line.volumetric_extrusion_rate_start, line.volumetric_extrusion_rate_end);
+        if !(rate > rate_start && rate > rate_end) {
+            return Ok(false);
+        }
+        // total extrusion amount of the original line
+        let original_extrusion = l as f64 * rate as f64 / original_feedrate as f64;
+
+        // make sure there is a steady segment that's no shorter than `m_max_segment_length`
+        let min_steady_extrusion = original_extrusion * self.m_max_segment_length as f64 / l as f64;
+        let max_sloped_extrusion = original_extrusion - min_steady_extrusion;
+
+        // Calculate the maximum possible peak extrusion rate
+        // amount of extrusion if accelerate from volumetric_extrusion_rate_start to volumetric_extrusion_rate then
+        // decelerate from volumetric_extrusion_rate to volumetric_extrusion_rate_end with max slope rate
+        let pow2 = |x: f32| x as f64 * x as f64;
+        let (e_2, e0_2, e1_2) = (pow2(rate), pow2(rate_start), pow2(rate_end));
+        let sp = line.max_volumetric_extrusion_rate_slope_positive as f64;
+        let sn = line.max_volumetric_extrusion_rate_slope_negative as f64;
+        let sloped_extrusion = (e_2 - e0_2) / 2.0 / sp + (e_2 - e1_2) / 2.0 / sn;
+
+        let mut target_max_extrusion_rate = rate as f64;
+        if sloped_extrusion > max_sloped_extrusion {
+            // We don't have enough time to accel to max possible extrusion rate
+            // now we calculate the actual possible value
+            target_max_extrusion_rate = (sp.mul_add(e1_2, (2.0 * max_sloped_extrusion * sp).mul_add(sn, sn * e0_2)) / (sp + sn)).sqrt();
+
+            // Worst case: we don't have enough time to do an accl-steady-decel movement at all, fallback to the old fashion
+            // single slope mode
+            if target_max_extrusion_rate <= rate_start as f64 || target_max_extrusion_rate <= rate_end as f64 {
+                return Ok(false);
+            }
+        }
+
+        // if the extrusion rate change is trivial, then ignore this algorithm and use the single sloped version instead
+        let to_start = (target_max_extrusion_rate - rate_start as f64).abs();
+        let to_end = (target_max_extrusion_rate - rate_end as f64).abs();
+        // important! it's MIN here not max!
+        if (if to_end < to_start { to_end } else { to_start }).round() as i32 >= NON_TRIVIAL_RATE_DELTA {
+            // we then have the target max feedrate when we reach target_max_extrusion_rate
+            let target_max_feedrate = original_feedrate as f64 * target_max_extrusion_rate / rate as f64;
+
+            // calculate the accel and deccel time & length
+            let t_acc = (target_max_extrusion_rate - rate_start as f64) / sp;
+            let l_acc = t_acc * (target_max_feedrate + line.pos_start[4] as f64) / 2.0;
+            let t_dec = (target_max_extrusion_rate - rate_end as f64) / sn;
+            let l_dec = t_dec * (target_max_feedrate + line.pos_end[4] as f64) / 2.0;
+
+            let pos_end_bak = line.pos_end; // backup the final pos
+            let mut pos_start = line.pos_start;
+            let mut pos_end = line.pos_end;
+
+            // calculate the end pos of the accel slope
+            let t = (l_acc / l as f64) as f32;
+            for i in 0..4 {
+                pos_end[i] = lerp(pos_start[i], pos_end_bak[i], t);
+                line.pos_provided[i] = true;
+            }
+            // emit accel slope in nSegments
+            let n_segments = (l_acc / self.m_max_segment_length as f64).ceil() as usize;
+            for i in 1..=n_segments {
+                let t = i as f32 / n_segments as f32;
+                for j in 0..4 {
+                    line.pos_end[j] = lerp(pos_start[j], pos_end[j], t);
+                }
+                // Interpolate the feed rate at the center of the segment.
+                let start = pos_start[4] as f64;
+                let feedrate = start + (target_max_feedrate - start) * (i as f32 - 0.5f32) as f64 / n_segments as f32 as f64;
+                self.push_line_to_output(line_idx, line, feedrate as f32, comment.take())?;
+                line.pos_start = line.pos_end;
+            }
+
+            // calculate the end pos of the steady segment
+            let t = ((l as f64 - l_dec) / l as f64) as f32;
+            for i in 0..4 {
+                line.pos_end[i] = lerp(pos_start[i], pos_end_bak[i], t);
+            }
+            // emit the steady feed rate segment
+            self.push_line_to_output(line_idx, line, target_max_feedrate as f32, None)?;
+            line.pos_start = line.pos_end;
+
+            // calculate the start pos of the decl slope
+            pos_start = line.pos_end;
+            line.pos_start[4] = target_max_feedrate as f32;
+            pos_start[4] = target_max_feedrate as f32;
+            // emit deccel slope in nSegments
+            let n_segments = (l_dec / self.m_max_segment_length as f64).ceil() as usize;
+            for i in 1..=n_segments {
+                let t = i as f32 / n_segments as f32;
+                for j in 0..4 {
+                    line.pos_end[j] = lerp(pos_start[j], pos_end_bak[j], t);
+                }
+                // Interpolate the feed rate at the center of the segment.
+                let feedrate = pos_start[4] + (pos_end_bak[4] - pos_start[4]) * (i as f32 - 0.5f32) / n_segments as f32;
+                self.push_line_to_output(line_idx, line, feedrate, None)?;
+                line.pos_start = line.pos_end;
+            }
+
+            // finish the movement by moving to end pos
+            line.pos_end[..4].copy_from_slice(&pos_end_bak[..4]);
+            self.push_line_to_output(line_idx, line, pos_end_bak[4], None)?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// The flow rate of these extrusion types is not altered.
@@ -663,7 +786,9 @@ impl PressureEqualizer {
             self.push_to_output(EXTRUDE_END_TAG.as_bytes(), true);
         }
 
-        let mut feedrate_formatter = GCodeG1Formatter::new();
+        // Supports keep the standard precision, see GCode::extrude_support().
+        let high_precision = self.m_high_precision && !(ER_SUPPORT_MATERIAL..=ER_SUPPORT_TRANSITION).contains(&line.extrusion_role);
+        let mut feedrate_formatter = GCodeFormatter::g1(high_precision);
         feedrate_formatter.emit_f(new_feedrate as f64);
         feedrate_formatter.emit_string(EXTRUDE_SET_SPEED_TAG);
         if line.extrusion_role == ER_EXTERNAL_PERIMETER {
@@ -671,14 +796,14 @@ impl PressureEqualizer {
         }
         self.push_to_output(feedrate_formatter.string().as_bytes(), false);
 
-        let mut extrusion_formatter = GCodeG1Formatter::new();
+        let mut extrusion_formatter = GCodeFormatter::g1(high_precision);
         for axis_idx in 0..3 {
             if line.pos_provided[axis_idx] {
-                extrusion_formatter.emit_axis(b'X' + axis_idx as u8, line.pos_end[axis_idx] as f64, XYZF_EXPORT_DIGITS);
+                extrusion_formatter.emit_axis(b'X' + axis_idx as u8, line.pos_end[axis_idx] as f64, GCodeFormatter::xyz_digits(high_precision));
             }
         }
         let e = if self.m_use_relative_e_distances { line.pos_end[3] - line.pos_start[3] } else { line.pos_end[3] };
-        extrusion_formatter.emit_axis(b'E', e as f64, E_EXPORT_DIGITS);
+        extrusion_formatter.emit_e(e as f64);
 
         if let Some(comment) = comment {
             extrusion_formatter.emit_string(&comment);

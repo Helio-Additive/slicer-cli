@@ -1,5 +1,6 @@
 //! OrcaSlicer's `GCode/SpiralVase.cpp` and `.hpp`.
 
+use crate::g_code_writer::GCodeFormatter;
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r::g_code_reader::{Axis, GCodeReader};
 use libslic3r::gcode::spiral_vase::spiral_vase_helpers::{add, distance, nearest_point_on_lines, scale};
@@ -18,6 +19,8 @@ pub struct SpiralVase {
     use_relative_e_distances: bool,
     spiral_starting_flow_ratio: f64,
     spiral_finishing_flow_ratio: f64,
+    resolution: f64,
+    high_precision_gcode: bool,
     m_reader: GCodeReader,
     m_max_xy_smoothing: f32,
     m_enabled: bool,
@@ -37,6 +40,8 @@ impl SpiralVase {
             use_relative_e_distances: config.boolean("use_relative_e_distances"),
             spiral_starting_flow_ratio: config.float("spiral_starting_flow_ratio"),
             spiral_finishing_flow_ratio: config.float("spiral_finishing_flow_ratio"),
+            resolution: config.float("resolution"),
+            high_precision_gcode: config.boolean("high_precision_gcode"),
             m_reader: reader,
             m_max_xy_smoothing: 0.0,
             m_enabled: false,
@@ -110,6 +115,10 @@ impl SpiralVase {
 
         let starting_flowrate = self.spiral_starting_flow_ratio as f32;
         let finishing_flowrate = self.spiral_finishing_flow_ratio as f32;
+        let min_segment_length = (EPSILON as f32).max(2.0 * self.resolution as f32);
+
+        let xyz_digits = GCodeFormatter::xyz_digits(self.high_precision_gcode);
+        let e_digits = GCodeFormatter::e_digits(self.high_precision_gcode);
 
         let mut len = 0.0_f32;
         let mut last_point = previous_layer.as_ref().and_then(|layer| layer.last().copied()).unwrap_or(SpiralPoint::new(0.0, 0.0));
@@ -117,13 +126,13 @@ impl SpiralVase {
             let mut line = line.clone();
             if line.cmd_is("G1") {
                 // Orca: Filter out retractions at layer change
-                if line.retracting(reader) || (line.extruding(reader) && f64::from(line.dist_xy(reader)) < EPSILON) {
+                if line.retracting(reader) || (line.extruding(reader) && line.dist_xy(reader) < min_segment_length) {
                     return;
                 }
                 if line.has_z() && !(line.has_x() || line.has_y()) {
                     // If this is the initial Z move of the layer, replace it with a
                     // (redundant) move to the last Z of previous layer.
-                    line.set(reader, Axis::Z, z, 3);
+                    line.set(reader, Axis::Z, z, xyz_digits);
                     new_gcode += line.raw();
                     new_gcode.push('\n');
                     return;
@@ -138,7 +147,7 @@ impl SpiralVase {
                         if transition_in {
                             // Transition layer, interpolate the amount of extrusion starting from spiral_vase_starting_flow_rate to 100%.
                             let starting_e_factor = factor.mul_add(1.0 - starting_flowrate, starting_flowrate);
-                            line.set(reader, Axis::E, line.e() * starting_e_factor, 5);
+                            line.set(reader, Axis::E, line.e() * starting_e_factor, e_digits);
                         } else if transition_out {
                             // We want the last layer to ramp down extrusion, but without changing z height!
                             // So clone the line before we mess with its Z and duplicate it into a new layer that ramps down E
@@ -146,12 +155,12 @@ impl SpiralVase {
                             // As with transition_in, the amount is ramped down from 100% to spiral_vase_finishing_flow_rate
                             let mut transition_line = line.clone();
                             let finishing_e_factor = (1.0 - factor).mul_add(1.0 - finishing_flowrate, finishing_flowrate);
-                            transition_line.set(reader, Axis::E, line.e() * finishing_e_factor, 5);
+                            transition_line.set(reader, Axis::E, line.e() * finishing_e_factor, e_digits);
                             transition_gcode += transition_line.raw();
                             transition_gcode.push('\n');
                         }
                         // This line is the core of Spiral Vase mode, ramp up the Z smoothly
-                        line.set(reader, Axis::Z, factor.mul_add(layer_height, z), 3);
+                        line.set(reader, Axis::Z, factor.mul_add(layer_height, z), xyz_digits);
                         if smooth_spiral {
                             // Now we also need to try to interpolate X and Y
                             let p = SpiralPoint::new(line.x(), line.y()); // Get current x/y coordinates
@@ -167,13 +176,13 @@ impl SpiralVase {
                                     // Remove tiny movement
                                     // We need to figure out the distance of this new line!
                                     let modified_dist_xy = distance(last_point, target);
-                                    if f64::from(modified_dist_xy) < 0.001 {
+                                    if modified_dist_xy < min_segment_length {
                                         line.clear();
                                     } else {
-                                        line.set(reader, Axis::X, target.x, 3);
-                                        line.set(reader, Axis::Y, target.y, 3);
+                                        line.set(reader, Axis::X, target.x, xyz_digits);
+                                        line.set(reader, Axis::Y, target.y, xyz_digits);
                                         // Scale the extrusion amount according to change in length
-                                        line.set(reader, Axis::E, line.e() * modified_dist_xy / dist_xy, 5);
+                                        line.set(reader, Axis::E, line.e() * modified_dist_xy / dist_xy, e_digits);
                                         last_point = target;
                                     }
                                 } else {

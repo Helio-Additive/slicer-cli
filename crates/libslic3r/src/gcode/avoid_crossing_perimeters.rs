@@ -1748,11 +1748,12 @@ fn offset_ex_poly_by_contour_widths(ex_poly: &mut ExPolygon, bbox: &BoundingBox,
     }
 }
 
-/// AvoidCrossingPerimeters.cpp:1020-1029 and 1186-1195: removes the holes that an offset of 1 mm closes.
-fn remove_too_small_holes(ex_poly: &mut ExPolygon) {
+/// AvoidCrossingPerimeters.cpp:1020-1029 and 1186-1195: removes the holes that an offset of `hole_offset`
+/// closes.
+fn remove_too_small_holes(ex_poly: &mut ExPolygon, hole_offset: f32) {
     let mut iter = 0usize;
     while iter < ex_poly.holes.len() {
-        let out_offset_holes = offset_polygon(&ex_poly.holes[iter], ((1.0f32 as f64) / crate::libslic3r::scaling_factor()) as f32);
+        let out_offset_holes = offset_polygon(&ex_poly.holes[iter], ((hole_offset as f64) / crate::libslic3r::scaling_factor()) as f32);
         if out_offset_holes.is_empty() {
             ex_poly.holes.remove(iter);
         } else {
@@ -1765,12 +1766,17 @@ fn remove_too_small_holes(ex_poly: &mut ExPolygon) {
 // Polygon offset which ensures that if a polygon breaks up into several separate parts, the original polygon will be used in these places.
 // ExPolygons are handled one by one so returned ExPolygons could intersect.
 pub fn inner_offset(ex_polygons: &[ExPolygon], offset_dis: f64) -> Vec<ExPolygon> {
+    inner_offset_with_holes(ex_polygons, offset_dis, 1.0)
+}
+
+/// `inner_offset` of an engine that removes the holes an offset of `hole_offset` mm closes.
+pub fn inner_offset_with_holes(ex_polygons: &[ExPolygon], offset_dis: f64, hole_offset: f32) -> Vec<ExPolygon> {
     // try different offset_dis distances
     let min_contour_width_values: Vec<f64> = vec![offset_dis / 2.0, offset_dis, 2.0f64.mul_add(offset_dis, scaled_epsilon_d())];
     let mut ex_poly_result: Vec<ExPolygon> = ex_polygons.to_vec();
     // remove too small holes from the ex_poly
     for ex_poly in ex_poly_result.iter_mut() {
-        remove_too_small_holes(ex_poly);
+        remove_too_small_holes(ex_poly, hole_offset);
     }
     resample_expolygons(&mut ex_poly_result, offset_dis / 2.0, 0.5 / crate::libslic3r::scaling_factor());
 
@@ -2003,7 +2009,7 @@ fn compute_object_boundary_local_from(
     }
 
     for ex_poly in ex_polys_per_obj.iter_mut() {
-        remove_too_small_holes(ex_poly);
+        remove_too_small_holes(ex_poly, 1.0);
     }
 
     // compute offset_dis distances for each hole per_obj

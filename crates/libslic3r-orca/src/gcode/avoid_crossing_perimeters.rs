@@ -8,11 +8,14 @@ use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::g_code::GCode;
 use crate::print::Print;
 use libslic3r::gcode::avoid_crossing_perimeters::{
-    get_external_perimeter_width, get_perimeter_spacing, get_perimeter_spacing_external, inner_offset, ObjectBoundaryCache, PrintObjectsLayers, TravelContext,
+    get_external_perimeter_width, get_perimeter_spacing, get_perimeter_spacing_external, inner_offset_with_holes, ObjectBoundaryCache, PrintObjectsLayers, TravelContext,
 };
 use libslic3r::geometry::{ExPolygon, Point, PointF, Polygon, Polyline};
 use libslic3r::layer::Layer;
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
+
+/// AvoidCrossingPerimeters.cpp:1044: holes an offset of this many millimetres closes are removed from a boundary.
+const HOLE_OFFSET: f32 = 0.1;
 
 /// `dynamic_cast<const SupportLayer *>(&layer)`: the shared print's support layers are the ones that can hold support.
 fn is_support_layer(layer: &Layer) -> bool {
@@ -88,10 +91,10 @@ impl<'c> LayerOf<'c> {
         // FIDELITY-NOTE: a support layer of the shared print keeps its islands where the C++ has no slices.
         let is_support_layer = is_support_layer(self.layer);
         let lslices: &[ExPolygon] = if is_support_layer { &[] } else { &self.layer.lslices };
-        let mut boundary = union_ex(&inner_offset(lslices, offset_dis)[..]);
+        let mut boundary = union_ex(&inner_offset_with_holes(lslices, offset_dis, HOLE_OFFSET)[..]);
         if is_support_layer {
             if let Some(layer_below) = self.lslices_below(self.object_idx) {
-                boundary.extend(inner_offset(layer_below, offset_dis));
+                boundary.extend(inner_offset_with_holes(layer_below, offset_dis, HOLE_OFFSET));
             }
             // After calling inner_offset it is necessary to call union_ex because of the possibility of intersection ExPolygons
             return union_ex(&boundary[..]);
