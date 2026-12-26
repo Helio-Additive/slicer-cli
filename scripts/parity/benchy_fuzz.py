@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+"""Fuzz the settings of one model: the C++ program against slicer_cli-rust.
+
+Every setting the C++ program lists (--list-settings) gets a few values. The pairs (setting, value) are
+shuffled into a deck and dealt out, a hand of 1 to 32 per job, on top of the settings of a printer preset, so
+that a long run covers every pair and many combinations. Both programs slice the model with the same settings
+file. A job passes when the G-code is identical (the line with the time of slicing left out), or when both
+programs refuse it with the same exit code and the same sentence. A job both refuse is split in halves, so
+that one refused value does not hide the others. A job that differs is reduced to the smallest set of
+settings that still differs.
+
+    python3 scripts/parity/benchy_fuzz.py --engine orca --cpp <slicer_cli-orcaslicer> --rust <slicer_cli-rust> \\
+        --printer "Voron 2.4 350 0.4 nozzle" --count 200 --seed 1 --out <folder>
+    python3 scripts/parity/benchy_fuzz.py --out <folder> --again      # the jobs that did not pass, after a fix
+    python3 scripts/parity/benchy_fuzz.py --out <folder> --report     # what the folder holds
+
+Use a C++ program that runs on one worker thread: the engines' own output can depend on the thread count. A
+job whose C++ output is not the same twice is set aside as "cpp-varies". The answers of the C++ are kept in
+the folder (a hash per job), so a second run with a new Rust build slices only with Rust.
+"""
+import argparse, concurrent.futures, hashlib, json, os, random, re, shutil, subprocess, sys, threading, time, zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+BENCHY = os.path.join(ROOT, 'tests/rust-engine/fixtures/3DBenchy.stl')
+
+# Never varied: a post-processing script is a program that would run; the others name presets, files and hosts,
+# or describe the machine the base preset stands for.
+SKIP = re.compile(r'^(post_process|filename_format|inherits.*|.*_settings_id|compatible_.*|.*print_?host.*|printer_model|'
+                  r'printer_variant|printer_notes|.*_notes|notes|printer_technology|.*_gcode|.*gcode_(start|end)|.*_vendor|'
+                  r'thumbnails.*|.*_colou?r.*|filament_ids?|filament_type|bed_(shape|custom.*|exclude.*)|printable_.*|'
+                  r'extruder_(printable.*|colou?r|offset|variant.*|type)|nozzle_(diameter|volume.*|type)|.*_extruder_variant|.*_extruder_id|'
+                  r'wrapping_.*|head_wrap.*|.*thumbnail.*|template_custom.*|printer_structure|upward_.*|default_.*_profile|'
+                  r'master_extruder_id|physical_extruder_map|use_3mf|bbl_use_.*|.*_filament(_id)?|filament_map.*|.*_filament_index|'
+                  r'print_extruder.*|printer_extruder.*|best_object_pos|parallel_printheads.*|grab_length|support_multi_bed_types)$')
+# Settings without a scope in the list that still change the G-code of one plate.
+ALSO = {'curr_bed_type', 'has_scarf_joint_seam', 'elefant_foot_min_width'}
+# Settings the pattern above names by their ending alone.
+KEEP = {'emit_machine_limits_to_gcode', 'high_precision_gcode', 'reduce_infill_retraction'}
+# Values for the settings a doubled or halved value would not serve.
+VALUES = {
+    'layer_height': ['0.08', '0.12', '0.16', '0.2', '0.24', '0.28', '0.3'],
+    'initial_layer_print_height': ['0.1', '0.15', '0.2', '0.25', '0.3'],
+    'sparse_infill_density': ['0%', '5%', '10%', '15%', '25%', '40%', '70%', '100%'],
+    'wall_loops': ['0', '1', '2', '3', '4', '6'],
+    'top_shell_layers': ['0', '1', '3', '5', '8'],
+    'bottom_shell_layers': ['0', '1', '3', '5', '8'],
+    'raft_layers': ['1', '2', '4'],
+    'skirt_loops': ['0', '1', '2', '5'],
+    'skirt_height': ['1', '3', '10000'],
+    'standby_temperature_delta': ['-5', '0', '-40'],
+    'support_threshold_angle': ['0', '10', '30', '50', '80'],
+    'resolution': ['0', '0.005', '0.012', '0.05'],
+    'solid_infill_rotate_template': ['0,90', '15,60,105'],
+    'sparse_infill_rotate_template': ['0,90', '15,60,105'],
+    'extra_solid_infills': ['5,9,18', '10', '10#2'],
+}
+WIDTH = ['0', '0.38', '0.42', '0.45', '0.5', '0.6']
+# What must be on for a setting to matter: (settings it stands for, switches to turn on).
+SCENES = [
+    (r'^(support|tree_support|independent_support|raft|enforce_support|bridge_no_support|max_bridge|thick_bridges)',
+     [{'enable_support': '1', 'support_type': 'normal(auto)'}, {'enable_support': '1', 'support_type': 'tree(auto)'}]),
+    (r'^raft', [{'raft_layers': '2'}]),
+    (r'^ironing', [{'ironing_type': 'top'}, {'ironing_type': 'topmost'}, {'ironing_type': 'solid'}]),
+    (r'^brim', [{'brim_type': 'outer_only', 'brim_width': '5'}, {'brim_type': 'auto_brim'}]),
+    (r'^(min_bead|min_feature|wall_transition|wall_distribution|wall_maximum|min_length_factor|initial_layer_min_bead)',
+     [{'wall_generator': 'arachne'}]),
+    (r'^(seam_slope|scarf|has_scarf)', [{'seam_slope_type': 'external'}, {'seam_slope_type': 'all'}]),
+    (r'^(skirt|draft|min_skirt|single_loop_draft)', [{'skirt_loops': '2'}]),
+    (r'^spiral', [{'spiral_mode': '1', 'wall_loops': '1', 'top_shell_layers': '0', 'sparse_infill_density': '0%'}]),
+    (r'^(lattice|lateral_lattice|infill_overhang|sub_surface|skin_infill|skeleton|locked|infill_lock|symmetric_infill)',
+     [{'sparse_infill_pattern': 'locked-zag'}, {'sparse_infill_pattern': '2dlattice'}, {'sparse_infill_pattern': 'lateral-lattice'}]),
+    (r'^(overhang|enable_overhang|slowdown_for_curled)', [{'enable_overhang_speed': '1'}]),
+    (r'^interlocking', [{'interlocking_beam': '1'}]),
+    (r'^fuzzy_skin_', []),
+]
+STEPS = {'mm': ['0.1', '0.4', '1', '3'], 'mm/s': ['20', '60', '150'], 'mm/s²': ['500', '2000', '6000'], '%': ['5', '25', '60', '100'],
+         '°': ['15', '45', '90'], '°C': ['40', '60'], 's': ['2', '10', '30'], 'layers': ['1', '3', '10']}
+
+
+def number(x):
+    return f'{x:.4f}'.rstrip('0').rstrip('.') or '0'
+
+
+def values_of(s, base):
+    """The values to try for one setting of --list-settings, the value of the base left out."""
+    key, kind = s['key'], s['type'].rstrip('s') if s['type'] != 'floats_or_percents' else 'float_or_percent'
+    now = base.get(key, s.get('default', ''))
+    if isinstance(now, list): now = now[0] if now else s.get('default', '')
+    now = str(now)
+    if key in VALUES: out = VALUES[key]
+    elif kind == 'bool': out = ['0', '1']
+    elif s.get('enum') and kind == 'enum': out = [str(e['value']) for e in s['enum']]
+    elif kind in ('float', 'int', 'percent', 'float_or_percent'):
+        lo, hi = s.get('min', -1e9), s.get('max', 1e9)
+        if key.endswith('line_width'): out = WIDTH + (['110%'] if kind == 'float_or_percent' else [])
+        else:
+            if now in ('nil', ''):  # a filament's own value for a setting of the printer, not set
+                over = base.get(key.replace('filament_', '', 1), '0'); now = str((over or ['0'])[0] if isinstance(over, list) else over)
+            m = re.match(r'^(-?[\d.]+)(%?)$', now)
+            if not m: return []
+            v, unit = float(m.group(1)), m.group(2) or ('%' if kind == 'percent' else '')
+            nums = [float(x) for x in STEPS.get('%' if unit else s.get('unit', ''), ['1', '2', '5'])] if v == 0 else [0, v * .5, v * .8, v * 1.25, v * 2]
+            nums = [min(max(n, lo), hi) for n in nums]
+            out = [(str(round(n)) if kind == 'int' else number(n)) + unit for n in nums]
+    else: return []
+    return [v for v in dict.fromkeys(out) if v != now]
+
+
+def deck_of(settings, base):
+    deck = []
+    for s in settings:
+        k = s['key']
+        if SKIP.match(k) and k not in KEEP or not (s.get('scope') or k in ALSO) or s.get('refused_as_flag') and k not in base: continue
+        deck += [(k, v) for v in values_of(s, base)]
+    return deck
+
+
+def deal(deck, known, seed, count, start, no_fuzzy):
+    """The hands of the jobs `start`..`start+count`: the same for the same seed whatever part of them is asked for."""
+    rng, out, pile, scenes = random.Random(f'deal {seed}'), [], [], [(re.compile(p), c) for p, c in SCENES]
+    enums = {s['key']: {str(e['value']) for e in s.get('enum') or []} for s in known.values()}
+    def usable(scene): return all(k in known and (not enums[k] or v in enums[k]) for k, v in scene.items())
+    for i in range(start + count):
+        hand, size, late = {}, rng.choice([1, 2, 4, 8, 12, 16, 24, 32]), []
+        while len(hand) < size:
+            if not pile:
+                pile = [c for c in deck if not (no_fuzzy and c[0].startswith('fuzzy_skin'))]; rng.shuffle(pile)
+            k, v = pile.pop()
+            if k in hand: late.append((k, v)); size -= 1
+            else: hand[k] = v
+        pile = late + pile
+        for pattern, choices in scenes:
+            fit = [c for c in choices if usable(c)]
+            if fit and any(pattern.match(k) for k in hand):
+                for k, v in rng.choice(fit).items(): hand.setdefault(k, v)
+        if i >= start: out.append((f'{seed}-{i}', hand))
+    return out
+
+
+class Fuzz:
+    def __init__(self, a):
+        self.a, self.lock, self.known = a, threading.Lock(), []
+        self.base, self.settings = {}, {}
+        os.makedirs(os.path.join(a.out, 'cpp'), exist_ok=True)
+        self.env = {'cpp': dict(os.environ), 'rust': dict(os.environ, UNFINISHED_ENGINE='1')}
+        for who, pairs in (('cpp', a.cpp_env), ('rust', a.rust_env)):
+            self.env[who].update(p.split('=', 1) for p in pairs)
+
+    # ---- the settings and the bases, both from the C++ program
+    def load(self):
+        f = os.path.join(self.a.out, 'settings.json')
+        if not os.path.exists(f):
+            t = subprocess.run([self.a.cpp, '--list-settings'], capture_output=True, check=True).stdout
+            open(f, 'wb').write(t)
+        self.settings = {s['key']: s for s in json.load(open(f))['settings']}
+        for name in self.a.printer:
+            f = os.path.join(self.a.out, 'base-' + re.sub(r'[^\w.]+', '_', name) + '.json')
+            if not os.path.exists(f): self.make_base(name, f)
+            self.base[name] = json.load(open(f))
+        for f in self.a.base: self.base[os.path.basename(f)] = json.load(open(f))
+        if not self.base: sys.exit('name at least one --printer or --base')
+
+    def make_base(self, name, f):
+        """"<printer>[|<process>[|<filament>]]" as the settings of the project the C++ program exports for it."""
+        w = f + '.d'; shutil.rmtree(w, ignore_errors=True); os.makedirs(w)
+        flags = [x for flag, value in zip(('--printer-preset', '--process-preset', '--filament-preset'), name.split('|')) if value for x in (flag, value)]
+        r = subprocess.run([self.a.cpp, self.a.model, '--slice', '1', '--outputdir', w, '--no-plate-pictures', '--export-3mf', 'base.3mf'] + flags,
+                           capture_output=True, text=True, errors='replace')
+        project = os.path.join(w, 'base.3mf')
+        if r.returncode or not os.path.exists(project): sys.exit(f'{name}: no base: {self.sentence(r.stdout + r.stderr) or r.returncode}')
+        with zipfile.ZipFile(project) as z: b = json.loads(z.read('Metadata/project_settings.config'))
+        for k in ('different_settings_to_system', 'inherits_group', 'from', 'name', 'version'): b.pop(k, None)
+        json.dump(b, open(f, 'w'), indent=1, sort_keys=True); shutil.rmtree(w)
+
+    # ---- one slice
+    @staticmethod
+    def sentence(text):
+        return '\n'.join(l for l in text.splitlines() if l.startswith('Error'))[:2000]
+
+    def bundle(self, base, hand):
+        b = dict(self.base[base])
+        for k, v in hand.items():
+            now, vector = b.get(k), self.settings.get(k, {}).get('vector')
+            b[k] = [v] * max(1, len(now) if isinstance(now, list) else 1) if isinstance(now, list) or vector else v
+        return b
+
+    def slice(self, who, base, hand, folder):
+        os.makedirs(folder, exist_ok=True)
+        config, out = os.path.join(folder, 'settings.json'), os.path.join(folder, who + '.gcode')
+        if os.path.exists(out): os.remove(out)
+        with open(config, 'w') as f: json.dump(self.bundle(base, hand), f, indent=1, sort_keys=True)
+        cmd = [self.a.cpp] if who == 'cpp' else [self.a.rust, '--engine', self.a.engine]
+        tmp = os.path.join(folder, 'tmp-' + who); os.makedirs(tmp, exist_ok=True)
+        t = time.time()
+        try:
+            r = subprocess.run(cmd + ['--config', config, '-o', out, self.a.model], capture_output=True, text=True, errors='replace',
+                               timeout=self.a.timeout, env=dict(self.env[who], TMPDIR=tmp), cwd=folder)
+            code, text = r.returncode, self.sentence(r.stdout + '\n' + r.stderr)
+            if code and not text: text = '\n'.join(l for l in r.stderr.splitlines() if 'panicked' in l or l.startswith('libc++'))[:500]
+        except subprocess.TimeoutExpired: code, text = 'timeout', ''
+        shutil.rmtree(tmp, ignore_errors=True)
+        ans = {'code': code, 'text': text.replace(folder, ''), 'seconds': round(time.time() - t, 1)}
+        if code == 0 and os.path.exists(out):
+            data = b''.join(l for l in open(out, 'rb') if not l.startswith(b'; generated by '))
+            ans['hash'] = hashlib.sha256(data).hexdigest(); ans['lines'] = data.count(b'\n')
+            open(out, 'wb').write(data)
+        return ans
+
+    def cpp(self, base, hand, folder):
+        name = hashlib.sha256(json.dumps(self.bundle(base, hand), sort_keys=True).encode()).hexdigest()[:24]
+        f = os.path.join(self.a.out, 'cpp', name + '.json')
+        if os.path.exists(f): return json.load(open(f))
+        ans = self.slice('cpp', base, hand, folder)
+        with open(f + '.new', 'w') as g: json.dump(ans, g)
+        os.replace(f + '.new', f); return ans
+
+    def kind(self, base, hand, folder):
+        c = self.cpp(base, hand, folder)
+        if c['code'] == 'timeout': return 'cpp-timeout', c, {}
+        if isinstance(c['code'], int) and c['code'] < 0: return 'cpp-crash', c, {}
+        r = self.slice('rust', base, hand, folder)
+        if c['code'] == 0 and r['code'] == 0: k = 'same' if c.get('hash') == r.get('hash') else 'differs'
+        elif c['code'] == 0: k = 'rust-timeout' if r['code'] == 'timeout' else 'rust-refuses' if r['code'] in (1, 253, 255) or str(r['text']).startswith('Error') else 'rust-crash'
+        elif r['code'] == 0: k = 'cpp-refuses'
+        else: k = 'same-refusal' if (c['code'], c['text']) == (r['code'], r['text']) else 'other-refusal'
+        return k, c, r
+
+    # ---- where the two outputs part
+    def first_difference(self, base, hand, folder):
+        if not os.path.exists(os.path.join(folder, 'cpp.gcode')): self.slice('cpp', base, hand, folder)
+        c, r = (open(os.path.join(folder, w + '.gcode'), errors='replace').read().split('\n') for w in ('cpp', 'rust'))
+        n = next((i for i, (x, y) in enumerate(zip(c, r)) if x != y), min(len(c), len(r)))
+        layer = sum(1 for l in c[:n] if l.startswith(('; CHANGE_LAYER', ';LAYER_CHANGE')))
+        part = next((l for l in reversed(c[:n]) if l.startswith(('; FEATURE:', ';TYPE:'))), '')
+        return {'line': n + 1, 'layer': layer, 'part': part, 'before': c[max(0, n - 2):n], 'cpp': c[n:n + 3], 'rust': r[n:n + 3],
+                'lines': [len(c), len(r)], 'at_same_place': sum(x != y for x, y in zip(c, r))}
+
+    # ---- a job
+    def bad(self, kind): return kind in ('differs', 'rust-refuses', 'rust-crash', 'rust-timeout', 'cpp-refuses', 'other-refusal')
+
+    def reduce(self, base, hand, kind, folder):
+        """Delta debugging: the smallest part of the hand that still gives this kind of failure."""
+        keys, runs, n = list(hand), 0, 2
+        while len(keys) > 1 and runs < self.a.reduce_runs:
+            size, found = max(1, len(keys) // n), False
+            for i in range(0, len(keys), size):
+                rest = keys[:i] + keys[i + size:]
+                if not rest: continue
+                runs += 1
+                if self.kind(base, {k: hand[k] for k in rest}, folder)[0] == kind: keys, n, found = rest, max(2, n - 1), True; break
+                if runs >= self.a.reduce_runs: break
+            if not found:
+                if size == 1: break
+                n = min(len(keys), n * 2)
+        return {k: hand[k] for k in keys}
+
+    def explained(self, base, hand, folder):
+        """A reduced failure this hand holds whole, when the hand passes without it."""
+        with self.lock: known = [k for k in self.known if k['base'] == base or len(self.base) == 1 or len(k['why']) <= 3]
+        for k in known:
+            if k['why'] and all(hand.get(x) == v for x, v in k['why'].items()):
+                rest = dict(hand)
+                for x in k['why']: rest.pop(x)
+                if self.kind(base, rest, folder)[0] in ('same', 'same-refusal'): return k['job']
+        return None
+
+    def job(self, name, base, hand):
+        folder = os.path.join(self.a.out, 'work', name); os.makedirs(folder, exist_ok=True)
+        kind, c, r = self.kind(base, hand, folder); out = {'job': name, 'base': base, 'kind': kind, 'hand': hand}
+        if kind == 'same': out['lines'] = c['lines']
+        out['seconds'] = [c.get('seconds'), r.get('seconds')]
+        if kind in ('same-refusal', 'cpp-crash'): out['text'] = c['text'][:300]
+        if kind == 'differs' and self.slice('cpp', base, hand, folder).get('hash') != c.get('hash'): out['kind'] = kind = 'cpp-varies'
+        if self.bad(kind):
+            why = self.explained(base, hand, folder)
+            if why: out['known'] = why
+            else:
+                small = self.reduce(base, hand, kind, folder) if self.a.reduce_runs else hand
+                _, c, r = self.kind(base, small, folder)
+                if kind == 'differs' and os.path.exists(os.path.join(folder, 'cpp.gcode')): os.remove(os.path.join(folder, 'cpp.gcode'))
+                out.update(why=small, texts=[c.get('text'), r.get('text')], codes=[c.get('code'), r.get('code')])
+                if kind == 'differs': out['first'] = self.first_difference(base, small, folder)
+                with self.lock: self.known.append(out)
+        if not self.a.keep or not self.bad(kind): shutil.rmtree(folder, ignore_errors=True)
+        with self.lock:
+            with open(os.path.join(self.a.out, 'results.jsonl'), 'a') as f: f.write(json.dumps(out) + '\n')
+            if kind not in ('same', 'same-refusal'): print(line_of(out), flush=True)
+        # a refused hand hides its other settings: its halves are jobs of their own
+        if kind == 'same-refusal' and len(hand) > 1:
+            keys = list(hand); half = len(keys) // 2
+            return [(name + 'a', base, {k: hand[k] for k in keys[:half]}), (name + 'b', base, {k: hand[k] for k in keys[half:]})]
+        return []
+
+    def run(self, jobs):
+        with concurrent.futures.ThreadPoolExecutor(self.a.jobs) as pool:
+            going = {pool.submit(self.job, *j) for j in jobs}
+            while going:
+                done, going = concurrent.futures.wait(going, return_when=concurrent.futures.FIRST_COMPLETED)
+                for d in done: going |= {pool.submit(self.job, *j) for j in d.result()}
+
+
+def line_of(o):
+    t = f"{o['job']} [{o['base']}] {o['kind']}"
+    if o.get('known'): return t + f": as {o['known']}"
+    if 'why' in o: t += ': ' + ' '.join(f'{k}={v}' for k, v in o['why'].items())
+    if 'first' in o:
+        f = o['first']; t += f"\n    line {f['line']}, layer {f['layer']} {f['part']}, lines {f['lines'][0]}/{f['lines'][1]}\n      C++  {f['cpp'][:1]}\n      Rust {f['rust'][:1]}"
+    elif 'texts' in o: t += f"\n      C++  {o['codes'][0]} {o['texts'][0]!r}\n      Rust {o['codes'][1]} {o['texts'][1]!r}"
+    return t
+
+
+def results(out):
+    """The last result of every job."""
+    f, r = os.path.join(out, 'results.jsonl'), {}
+    for l in open(f) if os.path.exists(f) else []: o = json.loads(l); r[o['job'], o['base']] = o
+    return r
+
+
+def report(out, show):
+    r = results(out).values(); count, seen = {}, set()
+    for o in r:
+        count[o['kind']] = count.get(o['kind'], 0) + 1
+        if o['kind'] == 'same': seen |= set(o['hand'].items())
+    if show:
+        for o in r:
+            if 'why' in o: print(line_of(o))
+    print(', '.join(f'{k} {n}' for k, n in sorted(count.items(), key=lambda x: -x[1])))
+    print(f'{len(seen)} values of {len({k for k, _ in seen})} settings are in a job with identical G-code')
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--engine', choices=['bambu', 'orca', 'snapmaker']); p.add_argument('--cpp'); p.add_argument('--rust')
+    p.add_argument('--printer', action='append', default=[], metavar='"PRINTER[|PROCESS[|FILAMENT]]"', help='a preset the base settings come from; repeat for more')
+    p.add_argument('--base', action='append', default=[], help='a settings file (JSON) as the base; repeat for more')
+    p.add_argument('--model', default=BENCHY); p.add_argument('--out', required=True)
+    p.add_argument('--seed', type=int, default=1); p.add_argument('--start', type=int, default=0); p.add_argument('--count', type=int, default=100)
+    p.add_argument('--jobs', type=int, default=3, help='slices at the same time'); p.add_argument('--timeout', type=int, default=300)
+    p.add_argument('--reduce-runs', type=int, default=60, help='at most this many slices to reduce one failure; 0: do not reduce')
+    p.add_argument('--cpp-env', action='append', default=[], metavar='NAME=VALUE'); p.add_argument('--rust-env', action='append', default=[], metavar='NAME=VALUE')
+    p.add_argument('--fuzzy-skin', action='store_true', help='vary fuzzy skin too: only for programs that both take a fixed seed (--cpp-env, --rust-env)')
+    p.add_argument('--keep', action='store_true', help='keep the G-code of the jobs that fail'); p.add_argument('--only', help='only the jobs of this name')
+    p.add_argument('--again', action='store_true', help='the jobs that did not pass, once more'); p.add_argument('--report', action='store_true')
+    a = p.parse_args(); a.out = os.path.abspath(a.out); a.model = os.path.abspath(a.model); saved = os.path.join(a.out, 'run.json')
+    if a.report: return report(a.out, True)
+    if os.path.exists(saved):
+        for k, v in json.load(open(saved)).items():
+            if not getattr(a, k): setattr(a, k, v)
+    if not (a.engine and a.cpp and a.rust): p.error('--engine, --cpp and --rust are needed')
+    a.cpp, a.rust = os.path.abspath(a.cpp), os.path.abspath(a.rust)
+    os.makedirs(a.out, exist_ok=True)
+    json.dump({k: getattr(a, k) for k in ('engine', 'cpp', 'rust', 'printer', 'base', 'cpp_env', 'rust_env', 'fuzzy_skin')}, open(saved, 'w'), indent=1)
+    z = Fuzz(a); z.load(); had = results(a.out); bases = list(z.base)
+    if a.again or a.only:
+        jobs = [(o['job'], o['base'], o['hand']) for o in had.values() if (z.bad(o['kind']) if a.again else o['job'] == a.only)]
+    else:
+        deck = {b: deck_of(z.settings.values(), z.base[b]) for b in bases}; jobs = []
+        print(f"{len({k for d in deck.values() for k, _ in d})} settings, {max(len(d) for d in deck.values())} values, {len(bases)} base(s)")
+        for n, b in enumerate(bases):
+            jobs += [(name, b, hand) for i, (name, hand) in enumerate(deal(deck[b], z.settings, a.seed, a.count, a.start, not a.fuzzy_skin), a.start) if i % len(bases) == n]
+        jobs = [j for j in jobs if (j[0], j[1]) not in had]
+        z.known = [o for o in had.values() if o.get('why')]
+    t = time.time(); z.run(jobs); print(f'{len(jobs)} jobs in {(time.time() - t) / 60:.1f} min'); report(a.out, False)
+
+
+if __name__ == '__main__': main()
