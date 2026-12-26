@@ -4,7 +4,6 @@ use libslic3r_snapmaker::gcode::adaptive_pa_interpolator::AdaptivePAInterpolator
 use libslic3r_snapmaker::c_str::{atof, atoi};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::g_code_writer::GCodeWriter;
-use libslic3r_snapmaker::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
 use libslic3r::libslic3r::EPSILON;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use std::collections::HashMap;
@@ -12,18 +11,24 @@ use std::fmt::Write;
 
 /// AdaptivePAProcessor.hpp `class AdaptivePAProcessor`
 pub struct AdaptivePAProcessor {
-    m_adaptive_pa_interpolators: HashMap<u32, AdaptivePAInterpolator>,
+    /// Whether a filament has both pressure advance and adaptive pressure advance on.
+    m_enabled: bool,
+    /// The model of each column of the filaments' options, none where it is not enabled.
+    m_adaptive_pa_interpolators: HashMap<i32, Option<AdaptivePAInterpolator>>,
     m_last_predicted_pa: f64,
     m_max_next_feedrate: f64,
     m_next_feedrate: f64,
     m_current_feedrate: f64,
-    m_last_extruder_id: i32,
+    /// The feedrate the firmware runs the next move at, in mm/s.
+    m_modal_feedrate: f64,
+    m_last_config_index: i32,
 }
 
 /// A match of the pattern
 /// `; PA_CHANGE:T(\d+) MM3MM:([0-9]*\.[0-9]+) ACCEL:(\d+) BR:(\d+) RC:(\d+) OV:(\d+)`.
 struct PaChange {
-    extruder_id: i32,
+    /// The column of the filaments' options, which selects the settings of the filament's extruder variant.
+    config_index: i32,
     mm3mm: f64,
     accel: f64,
     is_bridge: bool,
@@ -48,37 +53,60 @@ impl PaChange {
             rest = tail;
             (!value.is_empty()).then_some(value)
         };
-        let extruder_id = atoi(number("", false)?);
+        let config_index = atoi(number("", false)?);
         let mm3mm = atof(number(" MM3MM:", true)?);
         let accel = atof(number(" ACCEL:", false)?).trunc();
         let is_bridge = atoi(number(" BR:", false)?) != 0;
         number(" RC:", false)?;
         let is_overhang = atoi(number(" OV:", false)?) > 0;
-        Some(PaChange { extruder_id, mm3mm, accel, is_bridge, is_overhang })
+        Some(PaChange { config_index, mm3mm, accel, is_bridge, is_overhang })
     }
 }
 
+/// AdaptivePAProcessor.cpp:71-79: the feedrate, in mm/s, a G0/G1/G2/G3 line sets with its F word, or 0 when it has none.
+fn feedrate_word(line: &str) -> f64 {
+    let bytes = line.as_bytes();
+    if bytes.len() < 3 || bytes[0] != b'G' || bytes[2] != b' ' || !matches!(bytes[1], b'0'..=b'3') {
+        return 0.0;
+    }
+    let Some(pos) = line.find(" F") else { return 0.0 };
+    if !bytes.get(pos + 2).is_some_and(u8::is_ascii_digit) || line.find(';').is_some_and(|comment| comment < pos) {
+        return 0.0;
+    }
+    atof(&line[pos + 2..]) / 60.0
+}
+
 impl AdaptivePAProcessor {
-    /// AdaptivePAProcessor.cpp:29-55
-    pub fn new(config: &DynamicPrintConfig, tools_used: &[u32]) -> Self {
-        let mut interpolators = HashMap::new();
-        for &tool in tools_used {
-            // Only enable model for the tool if both PA and adaptive PA options are enabled
-            if config.bool_at("adaptive_pressure_advance", tool as usize) && config.flow_bool("enable_pressure_advance", ConfigFlowDomain::Filament, tool) {
-                let mut interpolator = AdaptivePAInterpolator::default();
-                // Setup the model and store it in the tool-interpolation model map
-                interpolator.parse_and_set_data(config.string_at("adaptive_pressure_advance_model", tool as usize));
-                interpolators.insert(tool, interpolator);
-            }
-        }
+    /// AdaptivePAProcessor.cpp:40-55
+    pub fn new(config: &DynamicPrintConfig) -> Self {
+        let indices = config.booleans("adaptive_pressure_advance").len().max(config.booleans("enable_pressure_advance").len());
         AdaptivePAProcessor {
-            m_adaptive_pa_interpolators: interpolators,
+            m_enabled: (0..indices).any(|i| Self::enabled_at(config, i)),
+            m_adaptive_pa_interpolators: HashMap::new(),
             m_last_predicted_pa: 0.0,
             m_max_next_feedrate: 0.0,
             m_next_feedrate: 0.0,
             m_current_feedrate: 0.0,
-            m_last_extruder_id: -1,
+            m_modal_feedrate: 0.0,
+            m_last_config_index: -1,
         }
+    }
+
+    fn enabled_at(config: &DynamicPrintConfig, config_index: usize) -> bool {
+        config.bool_at("adaptive_pressure_advance", config_index) && config.bool_at("enable_pressure_advance", config_index)
+    }
+
+    /// AdaptivePAProcessor.cpp:60-68 `getInterpolator`. The model is built the first time an index is requested, as the
+    /// indices in use depend on the extruder variant each filament prints with.
+    fn prepare_interpolator(&mut self, config: &DynamicPrintConfig, config_index: i32) {
+        self.m_adaptive_pa_interpolators.entry(config_index).or_insert_with(|| {
+            // Only enable model for the index if both PA and adaptive PA options are enabled
+            Self::enabled_at(config, config_index as usize).then(|| {
+                let mut interpolator = AdaptivePAInterpolator::default();
+                interpolator.parse_and_set_data(config.string_at("adaptive_pressure_advance_model", config_index as usize));
+                interpolator
+            })
+        });
     }
 
     /// AdaptivePAProcessor.hpp:55
@@ -86,8 +114,16 @@ impl AdaptivePAProcessor {
         self.m_last_predicted_pa = pa;
     }
 
-    /// AdaptivePAProcessor.cpp:76-297: the G-code of a layer with the pressure advance of its tags set.
+    /// AdaptivePAProcessor.cpp:90-331: the G-code of a layer with the pressure advance of its tags set.
     pub fn process_layer(&mut self, gcode: &str, writer: &GCodeWriter, config: &DynamicPrintConfig) -> String {
+        // Without PA_CHANGE tags the loop below would only terminate the layer's last line.
+        if !self.m_enabled && !gcode.contains("; PA_CHANGE") {
+            let mut gcode = gcode.to_string();
+            if !gcode.is_empty() && !gcode.ends_with('\n') {
+                gcode.push('\n');
+            }
+            return gcode;
+        }
         let gcode_comments = config.boolean("gcode_comments");
         let lines: Vec<&str> = gcode.strip_suffix('\n').unwrap_or(gcode).split('\n').collect();
         let lines = if gcode.is_empty() { &[][..] } else { &lines[..] };
@@ -110,6 +146,12 @@ impl AdaptivePAProcessor {
             }
 
             // Wipe end found, continue searching for current feed rate.
+            // Every move with an F word sets the feedrate the firmware runs the following moves at, including travels and wipes.
+            let feedrate = feedrate_word(line);
+            if feedrate > 0.0 {
+                self.m_modal_feedrate = feedrate;
+            }
+
             if line.contains("WIPE_END") {
                 wipe_command = false;
             }
@@ -129,8 +171,9 @@ impl AdaptivePAProcessor {
             let Some(change) = PaChange::search(line) else { continue };
 
             // Check if the extruder ID has changed
-            let extruder_changed = change.extruder_id != self.m_last_extruder_id;
-            self.m_last_extruder_id = change.extruder_id;
+            // Check if the filament config index has changed
+            let config_index_changed = change.config_index != self.m_last_config_index;
+            self.m_last_config_index = change.config_index;
 
             let temp_feed_rate = self.look_ahead(&lines[i + 1..]);
             // If we found a new maximum feedrate after the PA change command, use it.
@@ -138,18 +181,19 @@ impl AdaptivePAProcessor {
             self.m_max_next_feedrate = if temp_feed_rate > 0.0 { temp_feed_rate } else { self.m_current_feedrate };
 
             // Calculate the predicted PA using the upcomming feature maximum feedrate
-            let tool = change.extruder_id as u32;
+            let column = change.config_index as usize;
+            self.prepare_interpolator(config, change.config_index);
             let default_pa = || {
-                if config.flow_bool("enable_pressure_advance", ConfigFlowDomain::Filament, tool) {
-                    config.flow_float("pressure_advance", ConfigFlowDomain::Filament, tool)
+                if config.bool_at("enable_pressure_advance", column) {
+                    config.float_at("pressure_advance", column)
                 } else {
                     0.0
                 }
             };
-            let bridge_pa = config.float_at("adaptive_pressure_advance_bridges", tool as usize);
+            let bridge_pa = config.float_at("adaptive_pressure_advance_bridges", column);
             let mut predicted_pa;
             let mut adaptive_pa_speed = 0.0_f64;
-            match self.m_adaptive_pa_interpolators.get(&tool) {
+            match self.m_adaptive_pa_interpolators[&change.config_index].as_ref() {
                 None => {
                     // Tool not found in the PA interpolator to tool map
                     predicted_pa = default_pa();
@@ -157,7 +201,7 @@ impl AdaptivePAProcessor {
                         output += "; APA: Tool doesnt have APA enabled\n";
                     }
                 }
-                Some(interpolator) if !interpolator.is_initialised() || !config.bool_at("adaptive_pressure_advance", tool as usize) => {
+                Some(interpolator) if !interpolator.is_initialised() || !config.bool_at("adaptive_pressure_advance", column) => {
                     // Model failed or adaptive pressure advance not enabled - use default value from m_config
                     predicted_pa = default_pa();
                     if gcode_comments {
@@ -213,8 +257,8 @@ impl AdaptivePAProcessor {
                 let _ = writeln!(output, "; APA Flow rate: {:.6}", change.mm3mm * self.m_max_next_feedrate);
                 let _ = writeln!(output, "; APA Prev PA: {:.6} New PA: {predicted_pa:.6}", self.m_last_predicted_pa);
             }
-            if extruder_changed || (predicted_pa - self.m_last_predicted_pa).abs() > EPSILON {
-                output += &writer.set_pressure_advance(predicted_pa);
+            if config_index_changed || (predicted_pa - self.m_last_predicted_pa).abs() > EPSILON {
+                output += &writer.set_pressure_advance(predicted_pa, -1);
                 self.m_last_predicted_pa = predicted_pa; // Update the last predicted PA value
             }
         }
@@ -222,9 +266,10 @@ impl AdaptivePAProcessor {
         output
     }
 
-    /// AdaptivePAProcessor.cpp:142-216: the highest speed from a PA change to the end of its feature, 0 without any.
+    /// AdaptivePAProcessor.cpp:163-251: the highest speed from a PA change to the end of its feature, 0 without any.
     fn look_ahead(&mut self, lines: &[&str]) -> f64 {
         let mut temp_feed_rate = 0.0_f64;
+        let mut modal_feedrate = self.m_modal_feedrate;
         let mut extrude_move_found = false;
 
         // Carry on searching on the layer gcode lines to find the print speed
@@ -232,10 +277,25 @@ impl AdaptivePAProcessor {
         // Carry on searching for feedrates to find the maximum print speed
         // until a feature change pattern or a wipe command is detected
         for (i, next_line) in lines.iter().enumerate() {
+            // Up to the first extrusion, every move with an F word (a travel, a lift, the extrusion itself) sets the
+            // feedrate the extrusion inherits when no G1 F precedes it
+            if !extrude_move_found {
+                let feedrate = feedrate_word(next_line);
+                if feedrate > 0.0 {
+                    modal_feedrate = feedrate;
+                }
+            }
             let moves_xy = next_line.starts_with("G1 ") && next_line.contains('X') && next_line.contains('Y');
             // Found an extrude move, set extrude move found flag and move to the next line
             if !extrude_move_found && moves_xy && next_line.contains('E') {
                 extrude_move_found = true;
+                // No G1 F preceded the extrusion: the cooling buffer drops a feedrate the preceding travel or wipe
+                // already set, so the extrusion runs at that feedrate rather than at the last G1 F seen.
+                if temp_feed_rate == 0.0 && modal_feedrate > 0.0 {
+                    temp_feed_rate = modal_feedrate;
+                    self.m_next_feedrate = modal_feedrate;
+                    self.m_current_feedrate = modal_feedrate;
+                }
                 continue;
             }
 

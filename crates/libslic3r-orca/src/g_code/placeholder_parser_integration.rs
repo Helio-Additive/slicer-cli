@@ -1,14 +1,10 @@
-//! GCode.cpp:1708-1815 `GCode::PlaceholderParserIntegration` and 3752-3880, what processes the custom G-code.
+//! GCode.cpp:2205-2311 `GCode::PlaceholderParserIntegration` and 5381-5465, what processes the custom G-code.
 
 use super::{GCode, MAXIMUM_EXTRUDER_NUMBER};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::g_code_writer::{is_approx, GCodeWriter};
 use crate::print::Print;
-use libslic3r_snapmaker::print_config::flow_variant::{get_config_idx, ConfigFlowDomain, PROCESS_FLOW_VARIANT_OPTIONS};
-use libslic3r::config::{
-    ConfigBase, ConfigOption, ConfigOptionBool, ConfigOptionFloat, ConfigOptionFloatOrPercent, ConfigOptionFloats, ConfigOptionInt, ConfigOptionPercent,
-    ConfigOptionResolver, ConfigOptionType, DynamicConfig,
-};
+use libslic3r::config::{ConfigBase, ConfigOption, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionResolver, DynamicConfig};
 use libslic3r::geometry::{Vec2d, Vec3d};
 use libslic3r::placeholder_parser::{ContextData, Mt19937, PlaceholderParser};
 use std::collections::BTreeMap;
@@ -48,7 +44,7 @@ impl<'a> PlaceholderParserIntegration<'a> {
         })
     }
 
-    /// GCode.cpp:1708-1726
+    /// GCode.cpp:2205-2223
     fn reset(&mut self) {
         self.failed_templates.clear();
         self.output_config = DynamicConfig::default();
@@ -67,7 +63,7 @@ impl<'a> PlaceholderParserIntegration<'a> {
         self.output_config.option(key).and_then(|opt| opt.vector_values_any()).and_then(|any| any.downcast_ref::<Vec<f64>>()).cloned().unwrap_or_default()
     }
 
-    /// GCode.cpp:1728-1764
+    /// GCode.cpp:2225-2261
     pub fn init(&mut self, writer: &GCodeWriter) {
         self.reset();
         if let Some(last) = writer.extruders().last() {
@@ -95,7 +91,7 @@ impl<'a> PlaceholderParserIntegration<'a> {
         self.parser.set("zhop", writer.get_zhop());
     }
 
-    /// GCode.cpp:1766-1800
+    /// GCode.cpp:2263-2296
     fn update_from_gcodewriter(&mut self, writer: &GCodeWriter) {
         let pos = writer.get_position();
         self.position = vec![pos.x, pos.y, pos.z];
@@ -140,7 +136,7 @@ impl<'a> PlaceholderParserIntegration<'a> {
         }
     }
 
-    /// GCode.cpp:1802-1815. Throw if any of the output vector variables were resized by the script.
+    /// GCode.cpp:2298-2311. Throw if any of the output vector variables were resized by the script.
     fn validate_output_vector_variables(&self) -> Result<(), String> {
         let check = |key: &str, size: usize| {
             if self.output_config.has(key) && self.output(key).len() != size {
@@ -162,33 +158,43 @@ fn floats(values: &[f64]) -> Box<dyn ConfigOption> {
     Box::new(ConfigOptionFloats::from_values(values.to_vec()))
 }
 
-impl GCode<'_> {
-    /// GCode.cpp:3752-3797
-    fn build_placeholder_process_config(&self, current_extruder_id: u32, config_override: Option<&DynamicConfig>) -> Result<DynamicConfig, String> {
-        let mut process_config_override = DynamicConfig::default();
-        let process_config_idx = get_config_idx(&self.m_config, ConfigFlowDomain::Process, current_extruder_id);
-        for key in PROCESS_FLOW_VARIANT_OPTIONS {
-            let Some(option) = self.m_config.option(key) else { continue };
-            let value: Box<dyn ConfigOption> = match option.r#type() {
-                ConfigOptionType::CoFloats => Box::new(ConfigOptionFloat::with_value(self.m_config.float_at(key, process_config_idx))),
-                ConfigOptionType::CoFloatsOrPercents => {
-                    let value = self.m_config.float_or_percent_at(key, process_config_idx);
-                    Box::new(ConfigOptionFloatOrPercent::with_value(value.value, value.percent))
-                }
-                ConfigOptionType::CoBools => Box::new(ConfigOptionBool::with_value(self.m_config.bool_at(key, process_config_idx))),
-                ConfigOptionType::CoInts => Box::new(ConfigOptionInt::with_value(self.m_config.int_at(key, process_config_idx))),
-                ConfigOptionType::CoPercents => Box::new(ConfigOptionPercent::with_value(self.m_config.float_at(key, process_config_idx))),
-                _ => continue,
-            };
-            process_config_override.set_key_value(key, value);
-        }
-        if let Some(config_override) = config_override {
-            process_config_override.operator_add_assign(config_override);
-        }
-        Ok(process_config_override)
-    }
+/// GCode.cpp:836-840 `struct CustomGCodeMotionStateChanges`
+#[derive(Default)]
+struct CustomGCodeMotionStateChanges {
+    acceleration: bool,
+    jerk: bool,
+}
 
-    /// GCode.cpp:3799-3880
+/// GCode.cpp:842-847
+fn custom_gcode_line_has_xy_parameter(raw: &str) -> bool {
+    raw.split(';').next().unwrap_or_default().contains(['X', 'x', 'Y', 'y'])
+}
+
+/// GCode.cpp:849-874. The command of a line is its first word, as `GCodeReader::parse_line_internal` finds it.
+fn custom_gcode_motion_state_changes(gcode: &str) -> CustomGCodeMotionStateChanges {
+    let mut changes = CustomGCodeMotionStateChanges::default();
+    for raw in gcode.split(['\n', '\r']) {
+        let line = raw.trim_start_matches([' ', '\t']);
+        let cmd = line.split([' ', '\t', ';']).next().unwrap_or_default().to_ascii_uppercase();
+        match cmd.as_str() {
+            "M204" | "M201" | "M202" => changes.acceleration = true,
+            "M205" | "M207" | "M566" if custom_gcode_line_has_xy_parameter(raw) => changes.jerk = true,
+            "SET_VELOCITY_LIMIT" => {
+                let raw = raw.to_uppercase();
+                changes.acceleration |= raw.contains("ACCEL=");
+                changes.jerk |= raw.contains("SQUARE_CORNER_VELOCITY=");
+            }
+            _ => {}
+        }
+        if changes.acceleration && changes.jerk {
+            break;
+        }
+    }
+    changes
+}
+
+impl GCode<'_> {
+    /// GCode.cpp:5381-5465. The checks of a build with `ORCA_CHECK_GCODE_PLACEHOLDERS` are left out.
     pub fn placeholder_parser_process(&mut self, name: &str, templ: &str, current_extruder_id: u32, config_override: Option<&DynamicConfig>) -> String {
         match self.placeholder_parser_process_impl(templ, current_extruder_id, config_override) {
             Ok(output) => output,
@@ -205,7 +211,6 @@ impl GCode<'_> {
     }
 
     fn placeholder_parser_process_impl(&mut self, templ: &str, current_extruder_id: u32, config_override: Option<&DynamicConfig>) -> Result<String, String> {
-        let process_config_override = self.build_placeholder_process_config(current_extruder_id, config_override)?;
         let ppi = &mut self.m_placeholder_parser_integration;
         ppi.update_from_gcodewriter(&self.m_writer);
         let output = ppi
@@ -213,13 +218,20 @@ impl GCode<'_> {
             .process_outputs(
                 templ,
                 current_extruder_id,
-                Some(&process_config_override),
+                config_override,
                 Some(&mut ppi.output_config),
                 Some(&mut ppi.global_config),
                 Some(&mut ppi.context),
             )
             .map_err(|e| e.what().to_string())?;
         ppi.validate_output_vector_variables()?;
+        let motion_state_changes = custom_gcode_motion_state_changes(&output);
+        if motion_state_changes.acceleration {
+            self.m_writer.invalidate_acceleration();
+        }
+        if motion_state_changes.jerk {
+            self.m_writer.invalidate_jerk();
+        }
 
         let pos = ppi.output("position");
         if ppi.position != pos {

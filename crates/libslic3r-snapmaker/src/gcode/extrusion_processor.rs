@@ -260,7 +260,7 @@ pub struct ProcessedPoint {
 }
 
 /// `AABBTreeLines::LinesDistancer<CurledLine>`
-struct CurledExtrusions {
+pub struct CurledExtrusions {
     lines: CurledLinesDistancer,
     curled_heights: Vec<f32>,
 }
@@ -272,7 +272,7 @@ impl Default for CurledExtrusions {
 }
 
 impl CurledExtrusions {
-    fn new(curled_lines: &[(Line, f32)]) -> Self {
+    pub fn new(curled_lines: &[(Line, f32)]) -> Self {
         CurledExtrusions {
             lines: CurledLinesDistancer::new(curled_lines.iter().map(|(line, _)| *line).collect()),
             curled_heights: curled_lines.iter().map(|(_, height)| *height).collect(),
@@ -280,7 +280,7 @@ impl CurledExtrusions {
     }
 
     /// ExtrusionProcessor.cpp:68-117: what the curled lines around the middle of a piece of `path` add to its distance.
-    fn artificial_distance(&self, curr: Vec2d, next: Vec2d, path: &ExtrusionPath) -> f32 {
+    pub fn artificial_distance(&self, curr: Vec2d, next: Vec2d, path: &ExtrusionPath) -> f32 {
         let path_width = path.width as f32;
         let dist_limit = 10.0 * path_width as f64;
         let middle = scaled(Vec2d::new(0.5 * (curr.x + next.x), 0.5 * (curr.y + next.y)));

@@ -1,39 +1,90 @@
-//! GCode.cpp:4815-5149 and 5156-7117: one layer of the print, its extrusions grouped by extruder, object and island.
+//! GCode.cpp:5650-6050 and 6140-8266: one layer of the print, its extrusions grouped by extruder, object and island.
 //!
-//! FIDELITY-NOTE: the parts of `process_layer` for the Local-Z layers and the calibration prints are left out. The export
-//! refuses a print that uses them (do_export.rs). The pointillism of mixed filaments is switched off in the C++ itself:
-//! `pointillism_sequence_for_row_for_gcode` (GCode.cpp:4535-4600) returns nothing, its body is in `#if 0`.
+//! FIDELITY-NOTE: partial. Left out of `process_layer` are the apron of a belt printer (6655-6660, 7489-7497, 7660-7668,
+//! 8120-8147), the calibration prints (6796-6935), the sublayers of mixed filaments (7319-7322, 7535-7544, 7866-8117), the
+//! photo at the farthest point (6366-6526) and the picked place of a photo (6597). The export refuses a print that uses them
+//! (do_export.rs).
 
 use super::extrude::{entity_role, Region};
+use super::nozzle_placeholders::nozzle_id_for_gcode_placeholder;
 use super::travel::get_instance_name;
 use super::{ETags, ExportResult, GCode, LayerResult, LayerToPrint};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::extruder::cpp_max;
 use crate::g_code_writer::gcode_flavor;
-use crate::gcode::tool_ordering::LayerTools;
+use crate::gcode::tool_ordering::{is_inner_wall, LayerTools};
+use crate::gcode::ordering_strategies::order_points_with_strategy;
+use crate::imex_helpers::IMEX_PRIMARY_MODE;
 use crate::print::{layer_object_config, object_config, region_config, PrintInstance};
-use crate::print_config::enums::{DraftShield, GCodeFlavor, SkirtType};
-use libslic3r_snapmaker::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
-use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionFloat, ConfigOptionInt, DynamicConfig};
+use crate::print_config::enums::{GCodeFlavor, PowerLossRecoveryMode, PrintOrder, SkirtType};
+use crate::g_code_writer::LiftType;
+use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionBool, ConfigOptionFloat, ConfigOptionInt, DynamicConfig};
 use libslic3r::custom_g_code::{Item, Type as CustomGCodeType};
 use libslic3r::extrusion_entity::{ExtrusionEntity, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionLoop, ExtrusionRole};
 use libslic3r::g_code_writer::format_g;
 use libslic3r::geometry::{BoundingBox, Point};
 use libslic3r::layer::Layer;
 use libslic3r::print_region::PrintRegion;
-use libslic3r::shortest_path::chain_segments_greedy;
-use libslic3r::libslic3r::EPSILON;
-use std::collections::BTreeMap;
+use libslic3r::shortest_path::{chain_points, chain_segments_greedy};
+use libslic3r::libslic3r::{scaling_factor, EPSILON};
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 use std::rc::Rc;
 
-/// PrintConfig.hpp:233 `PrintSequence::ByLayer`, `ByObject`; PrintConfig.hpp:239 `PrintOrder::Default`
+/// PrintConfig.hpp `PrintSequence::ByLayer`, `ByObject`
 const BY_LAYER: i32 = 0;
 const BY_OBJECT: i32 = 1;
-const PRINT_ORDER_DEFAULT: i32 = 0;
 
 /// PrintConfig.hpp `PrinterStructure::psI3`
 const PS_I3: i32 = 2;
+
+/// PrintConfig.hpp `TimelapseType::tlTraditional`
+const TL_TRADITIONAL: i32 = 0;
+
+/// PrintConfig.hpp `BedTempFormula::btfHighestTemp`
+const BTF_HIGHEST_TEMP: i32 = 1;
+
+/// PrintConfig.hpp `ZHopType::zhtNormal`
+const ZHT_NORMAL: i32 = 1;
+
+/// GCode.cpp:211 `g_max_label_object`
+const G_MAX_LABEL_OBJECT: usize = 64;
+
+/// GCode.hpp:692-703 `struct InstanceVisit`. One stop of the island-level tour: consecutive islands of a single instance. An
+/// instance can have several visits per layer when its islands are toured non-consecutively.
+#[derive(Clone)]
+struct InstanceVisit {
+    /// Index into the per-filament InstanceToPrint vector.
+    instance_idx: usize,
+    /// Islands to print, in order (indices into ObjectByExtruder::islands). Empty: print all
+    /// islands, ordered at extrusion time.
+    islands: Vec<usize>,
+    /// First visit of this instance this layer; skirt, brim and support are emitted here.
+    first_visit: bool,
+}
+
+/// GCode.hpp:705-719 `struct IslandOrderNode`. One node of the island-level tour, also used as cache key: identity plus
+/// quantized position.
+#[derive(Clone, PartialEq)]
+struct IslandOrderNode {
+    object_id: usize,
+    instance_id: usize,
+    /// Index into ObjectByExtruder::islands, or nothing for an instance without chainable
+    /// islands (e.g. support only), which is toured as a single stop.
+    island_idx: Option<usize>,
+    /// Island centroid in G-code coordinates, quantized to 1 mm for cache stability.
+    pos: Point,
+}
+
+/// GCode.hpp:721-736 `struct IslandOrderCacheEntry`. Cache the per-filament island tour to avoid recomputing while the
+/// layer's island layout is unchanged. The layout is part of the key: per instance, the number of the islands and whether
+/// the trailing catch-all island has anything to print.
+#[derive(Default)]
+pub(super) struct IslandOrderCacheEntry {
+    nodes: Vec<IslandOrderNode>,
+    layout: Vec<(usize, bool)>,
+    visits: Vec<InstanceVisit>,
+}
 
 /// GCode.hpp:433-480 `struct ObjectByExtruder::Island`
 #[derive(Default, Clone)]
@@ -62,6 +113,11 @@ impl ObjectByExtruder<'_> {
     fn prints_object(&self) -> bool {
         !self.islands.is_empty() || self.support.is_some_and(|support| !support.entities.is_empty())
     }
+
+    /// `! islands.empty() && ! islands.back().by_region.empty()`: whether the trailing catch-all island prints
+    fn prints_trailing_island(&self) -> bool {
+        self.islands.last().is_some_and(|island| !island.by_region.is_empty())
+    }
 }
 
 type ByExtruder<'a> = BTreeMap<u32, Vec<ObjectByExtruder<'a>>>;
@@ -70,6 +126,13 @@ type ByExtruder<'a> = BTreeMap<u32, Vec<ObjectByExtruder<'a>>>;
 struct InstanceToPrint<'a> {
     layer_id: usize,
     instance: PrintInstance<'a>,
+}
+
+/// `std::pair<std::vector<InstanceToPrint>, std::vector<InstanceVisit>>` of `filament_to_print_instances`
+#[derive(Default)]
+struct FilamentPlan<'a> {
+    instances: Vec<InstanceToPrint<'a>>,
+    visits: Vec<InstanceVisit>,
 }
 
 impl InstanceToPrint<'_> {
@@ -126,18 +189,14 @@ impl<'a> Region<'a> {
     /// GCode.cpp:9433-9478. This function takes the eec and appends its entities to either perimeters or infills of this
     /// Region (depending on the first parameter). It also saves the ExtruderPerCopy struct (for each entity), that holds
     /// information about which extruders should be used for which copy.
-    fn append(&mut self, infill: bool, ee: &'a ExtrusionEntityType, eec: &'a ExtrusionEntityCollection, copies_extruder: Option<&Rc<Vec<i32>>>) {
+    fn append(&mut self, infill: bool, added: &[&'a ExtrusionEntityType], copies_extruder: Option<&Rc<Vec<i32>>>) {
         // We are going to manipulate either perimeters or infills, exactly in the same way.
         let (entities, overrides) =
             if infill { (&mut self.infills, &mut self.infills_overrides) } else { (&mut self.perimeters, &mut self.perimeters_overrides) };
 
         // First we append the entities, there are eec->entities.size() of them:
         let old_size = entities.len();
-        if eec.no_sort {
-            entities.push(ee);
-        } else {
-            entities.extend(&eec.entities);
-        }
+        entities.extend(added);
 
         if let Some(copies_extruder) = copies_extruder {
             // Don't reallocate overrides if not needed.
@@ -331,7 +390,7 @@ impl<'a> GCode<'a> {
         let mut gcode = String::new();
         // Extrude skirt at the print_z of the raft layers and normal object layers
         // not at the print_z of the interlaced support material layers.
-        let has_skirt = print.has_skirt() && !skirt.entities.is_empty() && tools_have_skirt;
+        let has_skirt = (print.has_skirt() || print.has_infinite_skirt()) && !skirt.entities.is_empty() && tools_have_skirt;
         let make_loops = has_skirt
             && if first_layer {
                 // For sequential print, the following test may fail when extruding the 2nd and other objects.
@@ -375,7 +434,7 @@ impl<'a> GCode<'a> {
             // FIXME using the support_speed of the 1st object printed.
             // set skirt start point location
             let start_point = (first_layer && i == 0).then(|| find_start_point(&skirt_loop, skirt_start_angle));
-            let speed = self.process_flow_value("support_speed");
+            let speed = self.nozzle_float("support_speed");
             gcode += &self.extrude_loop(skirt_loop, "skirt", speed, &[], start_point)?;
 
             // If we only want a single wall on non-first layers, break now
@@ -391,68 +450,208 @@ impl<'a> GCode<'a> {
         Ok(gcode)
     }
 
-    /// The skirt of one object instance (GCode.cpp:6815-6826 and 6845-6857).
-    fn generate_object_skirt(&mut self, instance: &PrintInstance<'a>, layer_tools: &LayerTools, layer: &Layer, extruder_id: u32, first_layer: bool) -> ExportResult<String> {
+    /// GCode.cpp:6018-6029 `find_skirt_brim_group_idx`. An object of the print stands for one instance.
+    fn find_skirt_brim_group_idx(&self, object_idx: usize) -> Option<usize> {
+        self.print.skirt_brim_groups().iter().position(|group| group.instances.contains(&object_idx))
+    }
+
+    /// GCode.cpp:6031-6051
+    fn generate_object_skirt_group(&mut self, instance: &PrintInstance<'a>, layer_tools: &LayerTools, layer: &Layer, extruder_id: u32) -> ExportResult<String> {
         let print = self.print;
-        let key = (instance.object_idx, instance.id);
-        // BBS: per-object-instance skirt ledger
-        let mut object_skirt_done = self.m_object_skirt_done.remove(&key).unwrap_or_default();
-        if first_layer {
-            object_skirt_done.clear();
+        if print.config().int("skirt_type") != SkirtType::StPerObject.to_int() || !layer_tools.has_skirt {
+            return Ok(String::new());
+        }
+        let Some(group_idx) = self.find_skirt_brim_group_idx(instance.object_idx) else { return Ok(String::new()) };
+        let group = &print.skirt_brim_groups()[group_idx];
+        if group.skirt.entities.is_empty() {
+            return Ok(String::new());
         }
         let start_angle = object_config(instance.print_object).float("skirt_start_angle") as f32;
-        let gcode = self.generate_skirt(
-            print.object_skirt(instance.object_idx),
-            instance.shift,
-            start_angle,
-            extruder_id,
-            true,
-            layer_tools.print_z,
-            layer,
-            extruder_id,
-            &mut object_skirt_done,
-        );
-        self.m_object_skirt_done.insert(key, object_skirt_done);
+        let mut skirt_done = std::mem::take(&mut self.m_skirt_group_done[group_idx]);
+        let gcode =
+            self.generate_skirt(&group.skirt, Point::new(0, 0), start_angle, extruder_id, true, layer_tools.print_z, layer, extruder_id, &mut skirt_done);
+        self.m_skirt_group_done[group_idx] = skirt_done;
         gcode
     }
 
-    /// GCode.cpp:5268-5280, the lambda `insert_timelapse_gcode`
-    fn insert_timelapse_gcode(&mut self, print_z: f64) -> String {
-        if self.m_config.string("time_lapse_gcode").is_empty() {
-            return String::new();
+    /// GCode.cpp:6053-6138
+    fn generate_object_brim(&mut self, instance: &PrintInstance<'a>, first_layer: bool, extruder_id: u32) -> ExportResult<String> {
+        let print = self.print;
+        let mut gcode = String::new();
+        if !first_layer {
+            return Ok(gcode);
         }
+
+        let wait_for_owner_filament = has_bed_exclude_volumes(&self.m_config) && active_bed_exclude_volume_mode(&self.m_config) != BedExcludeVolumeMode::Shared;
+        let Some(group_idx) = self.find_skirt_brim_group_idx(instance.object_idx) else { return Ok(gcode) };
+        for brim in print.skirt_brim_groups()[group_idx].brims.iter().filter(|brim| brim.instances.contains(&instance.object_idx)) {
+            // Combined brims have an explicit owner filament. Waiting for that
+            // filament is only required when each nozzle has different obstacles.
+            // Otherwise retain Orca's established first-visit emission order.
+            if wait_for_owner_filament && brim.filament_id != extruder_id {
+                continue;
+            }
+            let already_emitted = !brim.instances.iter().any(|instance| self.m_objs_with_brim.contains(instance));
+            if already_emitted || brim.brim.entities.is_empty() {
+                continue;
+            }
+
+            self.set_origin_to(Point::new(0, 0));
+            self.m_avoid_crossing_perimeters.use_external_mp(true);
+            for ee in &brim.brim.entities {
+                let speed = self.nozzle_float("support_speed");
+                gcode += &self.extrude_entity(ee, "brim", speed, &[])?;
+            }
+            self.m_avoid_crossing_perimeters.use_external_mp(false);
+            self.m_avoid_crossing_perimeters.disable_once();
+            for instance in &brim.instances {
+                self.m_objs_with_brim.remove(instance);
+            }
+        }
+        Ok(gcode)
+    }
+
+    /// `m_config.physical_extruder_map.get_at(extruder)`
+    fn physical_extruder(&self, extruder: usize) -> i32 {
+        self.m_config.int_at("physical_extruder_map", extruder)
+    }
+
+    /// GCode.cpp:6140-6179
+    fn process_layer_change_gcode(&mut self, print_z: f64, most_used_extruder: usize, has_wipe_tower: bool) -> String {
+        let print = self.print;
         let mut config = DynamicConfig::default();
+        let filament = self.m_writer.filament().expect("a filament is active");
+        let (cur_filament_id, extruder_id) = (filament.id(), filament.extruder_id());
+        config.set_key_value("most_used_physical_extruder_id", Box::new(ConfigOptionInt::with_value(self.physical_extruder(most_used_extruder))));
         config.set_key_value("layer_num", Box::new(ConfigOptionInt::with_value(self.m_layer_index)));
         config.set_key_value("layer_z", Box::new(ConfigOptionFloat::with_value(print_z)));
         config.set_key_value("max_layer_z", Box::new(ConfigOptionFloat::with_value(self.m_max_layer_z as f64)));
-        let extruder_id = self.m_writer.extruder_id_or_0();
-        let templ = self.print.config().string("time_lapse_gcode");
-        self.placeholder_parser_process("timelapse_gcode", templ, extruder_id, Some(&config)) + "\n"
+        config.set_key_value("current_filament_id", Box::new(ConfigOptionInt::with_value(cur_filament_id as i32)));
+        let nozzle_id = nozzle_id_for_gcode_placeholder(print, cur_filament_id as i32, extruder_id as i32, self.m_layer_index);
+        config.set_key_value("current_nozzle_id", Box::new(ConfigOptionInt::with_value(nozzle_id)));
+
+        let mut total_weight = 0.0;
+        for extruder in self.m_writer.extruders() {
+            // assumes 1.75mm filament diameter
+            let tower = if has_wipe_tower { print.wipe_tower_data().used_filament[extruder.id() as usize] * 2.4052_f32 } else { 0.0 };
+            let extruded_volume = extruder.extruded_volume() + tower as f64;
+            let filament_weight = extruded_volume * extruder.filament_density() * 0.001;
+            if filament_weight > 0.0 {
+                total_weight += filament_weight;
+            }
+        }
+        let (curr_y_acceleration_limit, curr_accumulated_mass) = self.mass_load_limited_machine_acceleration(total_weight);
+        // Runs before this layer prints, so the mass added since the last layer change is the previous layer's.
+        let mut previous_layer_mass = total_weight - self.m_last_layer_accumulated_mass;
+        if previous_layer_mass <= EPSILON {
+            previous_layer_mass = 0.0;
+        }
+        self.m_last_layer_accumulated_mass = total_weight;
+        config.set_key_value("curr_y_acceleration_limit", Box::new(ConfigOptionFloat::with_value(curr_y_acceleration_limit)));
+        config.set_key_value("curr_accumulated_mass", Box::new(ConfigOptionFloat::with_value(curr_accumulated_mass)));
+        config.set_key_value("previous_layer_mass", Box::new(ConfigOptionFloat::with_value(previous_layer_mass)));
+        // Bambu Studio's name for previous_layer_mass.
+        config.set_key_value("curr_layer_mass", Box::new(ConfigOptionFloat::with_value(previous_layer_mass)));
+
+        self.placeholder_parser_process("layer_change_gcode", print.config().string("layer_change_gcode"), cur_filament_id, Some(&config)) + "\n"
     }
 
-    /// GCode.cpp:5289-5300, 6717-6728, 7007-7018, 7089-7100
-    fn append_timelapse_gcode(&mut self, gcode: &mut String, print_z: f64) {
-        let timelapse_gcode = self.insert_timelapse_gcode(print_z);
+    /// GCode.cpp:6326-6358. Bedslinger model. The heavier the bed load, the lower the achievable Y acceleration for a given
+    /// drive force (a = F / (bed_mass + printed_mass)). Gives `curr_y_acceleration_limit` and `curr_accumulated_mass`.
+    pub(super) fn mass_load_limited_machine_acceleration(&self, total_weight: f64) -> (f64, f64) {
+        let config = self.print.config();
+        let curr_acceleration_y_config = config.floats("machine_max_acceleration_y").iter().fold(1e10, |min, &acc| if min > acc { acc } else { min });
+        // mass in g, acceleration in mm/s2
+        let machine_max_force_y = config.float("machine_max_force_Y");
+        let machine_bed_mass_y = config.float("machine_bed_mass_Y");
+        let mut limit = curr_acceleration_y_config;
+        if machine_max_force_y > EPSILON && machine_bed_mass_y > EPSILON && total_weight > EPSILON {
+            let virtual_force_g_mms2 = machine_max_force_y * 1e6; // x N =x * 1e6 g*mm/s2
+            limit = (virtual_force_g_mms2 / (machine_bed_mass_y + total_weight)).min(curr_acceleration_y_config);
+        }
+        (limit, total_weight)
+    }
+
+    /// GCode.cpp:6583-6612. The place of the photo is `DefaultTimelapsePos`: the export refuses a G-code that asks for another.
+    fn timelapse_gcode_config(&self, print_z: f64, most_used_extruder: usize) -> DynamicConfig {
+        let mut config = DynamicConfig::default();
+        let curr_extruder_id = self.m_writer.filament().expect("a filament is active").extruder_id();
+        config.set_key_value("layer_num", Box::new(ConfigOptionInt::with_value(self.m_layer_index)));
+        config.set_key_value("layer_z", Box::new(ConfigOptionFloat::with_value(print_z)));
+        config.set_key_value("max_layer_z", Box::new(ConfigOptionFloat::with_value(self.m_max_layer_z as f64)));
+        config.set_key_value("most_used_physical_extruder_id", Box::new(ConfigOptionInt::with_value(self.physical_extruder(most_used_extruder))));
+        config.set_key_value("curr_physical_extruder_id", Box::new(ConfigOptionInt::with_value(self.physical_extruder(curr_extruder_id))));
+        config.set_key_value("timelapse_pos_x", Box::new(ConfigOptionInt::with_value(0)));
+        config.set_key_value("timelapse_pos_y", Box::new(ConfigOptionInt::with_value(0)));
+        for key in ["has_timelapse_safe_pos", "timelapse_inline_photo", "farthest_point_timelapse_enabled", "clear_to_x0"] {
+            config.set_key_value(key, Box::new(ConfigOptionBool::with_value(false)));
+        }
+        config
+    }
+
+    /// The parsed `time_lapse_gcode`
+    fn time_lapse_gcode(&mut self, print_z: f64, most_used_extruder: usize) -> String {
+        let config = self.timelapse_gcode_config(print_z, most_used_extruder);
+        let filament_id = self.filament_id();
+        self.placeholder_parser_process("time_lapse_gcode", self.print.config().string("time_lapse_gcode"), filament_id, Some(&config)) + "\n"
+    }
+
+    /// GCode.cpp:6528-6581
+    fn generate_timelapse_gcode(&mut self, print_z: f64, most_used_extruder: usize, layer_object_label_ids: &BTreeSet<usize>) -> ExportResult<String> {
+        let print = self.print;
+        if self.m_writer.filament().is_none() {
+            return Ok(String::new());
+        }
+
+        let mut timelapse_gcode = String::new();
+        if !print.config().string("time_lapse_gcode").is_empty() {
+            timelapse_gcode = self.time_lapse_gcode(print_z, most_used_extruder);
+        }
+
         if !timelapse_gcode.is_empty() {
-            *gcode += &timelapse_gcode;
             self.m_writer.set_current_position_clear(false);
-            // BBS: check whether custom gcode changes the z position. Update if changed
             self.update_z_from_gcode(&timelapse_gcode);
         }
+
+        // (layer_object_label_ids->size() < 64) this restriction comes from _encode_label_ids_to_base64()
+        let num_object_instances = print.instances().len();
+        if self.is_bbl_printer()
+            // Don't support too many objects on one plate, don't support skipping single object
+            && num_object_instances <= G_MAX_LABEL_OBJECT
+            && num_object_instances > 1
+            && !layer_object_label_ids.is_empty()
+        {
+            let ids: Vec<usize> = layer_object_label_ids.iter().copied().collect();
+            let oss = ids.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
+            let layer_num = self.m_layer_index + 1;
+            let encoded = self._encode_label_ids_to_base64(&ids)?;
+            timelapse_gcode = format!(
+                "; object ids of layer {layer_num} start: {oss}\nM624 {encoded}\n{timelapse_gcode}; object ids of this layer{layer_num} end: {oss}\nM625\n"
+            );
+        }
+
+        Ok(timelapse_gcode)
     }
 
-    /// The brim loops of an object or its support (GCode.cpp:6753-6759, 6914-6921, 6964-6971).
-    fn extrude_brim(&mut self, gcode: &mut String, brim: &ExtrusionEntityCollection) -> ExportResult<()> {
-        self.set_origin_to(Point::new(0, 0));
-        self.m_avoid_crossing_perimeters.use_external_mp(true);
-        for ee in &brim.entities {
-            let speed = self.process_flow_value("support_speed");
-            *gcode += &self.extrude_entity(ee, "brim", speed, &[])?;
+    /// GCode.cpp:7456-7477, the lambda `insert_wrapping_detection_gcode`
+    fn insert_wrapping_detection_gcode(&mut self, print_z: f64, most_used_extruder: usize) -> String {
+        let print = self.print;
+        let mut wrapping_gcode = String::new();
+        let templ = print.config().string("wrapping_detection_gcode");
+        if print.config().boolean("enable_wrapping_detection") && !templ.is_empty() {
+            let curr_extruder_id = self.m_writer.filament().expect("a filament is active").extruder_id();
+            let mut config = DynamicConfig::default();
+            config.set_key_value("layer_num", Box::new(ConfigOptionInt::with_value(self.m_layer_index)));
+            config.set_key_value("layer_z", Box::new(ConfigOptionFloat::with_value(print_z)));
+            config.set_key_value("max_layer_z", Box::new(ConfigOptionFloat::with_value(self.m_max_layer_z as f64)));
+            config.set_key_value("most_used_physical_extruder_id", Box::new(ConfigOptionInt::with_value(self.physical_extruder(most_used_extruder))));
+            config.set_key_value("curr_physical_extruder_id", Box::new(ConfigOptionInt::with_value(self.physical_extruder(curr_extruder_id))));
+            let filament_id = self.filament_id();
+            wrapping_gcode = self.placeholder_parser_process("wrapping_detection_gcode", templ, filament_id, Some(&config)) + "\n";
         }
-        self.m_avoid_crossing_perimeters.use_external_mp(false);
-        // Allow a straight travel move to the first object point.
-        self.m_avoid_crossing_perimeters.disable_once();
-        Ok(())
+        self.m_writer.set_current_position_clear(false);
+        self.update_z_from_gcode(&wrapping_gcode);
+        wrapping_gcode
     }
 
     /// When starting a new object, use the external motion planner for the first travel move. (GCode.cpp:6900-6906)
@@ -465,14 +664,14 @@ impl<'a> GCode<'a> {
         self.set_origin_to(instance.shift);
     }
 
-    /// GCode.cpp:5397-5472: the settings that change with the first and the second layer.
-    fn first_and_second_layer_settings(&mut self, gcode: &mut String, first_layer: bool) {
+    /// GCode.cpp:6937-7001: the settings that change with the first and the second layer.
+    fn first_and_second_layer_settings(&mut self, gcode: &mut String, first_layer: bool, first_extruder_id: u32) {
         let print = self.print;
         let round = |v: f64| (v + 0.5).floor() as u32;
-        let default_acceleration = self.process_flow_value("default_acceleration");
-        let initial_layer_acceleration = self.process_flow_value("initial_layer_acceleration");
-        let default_jerk = self.process_flow_value("default_jerk");
-        let initial_layer_jerk = self.process_flow_value("initial_layer_jerk");
+        let default_acceleration = self.nozzle_float("default_acceleration");
+        let initial_layer_acceleration = self.nozzle_float("initial_layer_acceleration");
+        let default_jerk = self.nozzle_float("default_jerk");
+        let initial_layer_jerk = self.nozzle_float("initial_layer_jerk");
         // BBS
         if first_layer {
             // Orca: we don't need to optimize the Klipper as only set once
@@ -484,7 +683,7 @@ impl<'a> GCode<'a> {
                 *gcode += &self.m_writer.set_jerk_xy(initial_layer_jerk);
             }
 
-            let junction_deviation = self.process_flow_value("default_junction_deviation");
+            let junction_deviation = self.nozzle_float("default_junction_deviation");
             if self.m_writer.get_gcode_flavor() == GCodeFlavor::GcfMarlinFirmware && junction_deviation > 0.0 {
                 *gcode += &self.m_writer.set_junction_deviation(junction_deviation);
             }
@@ -493,18 +692,16 @@ impl<'a> GCode<'a> {
         if first_layer || self.m_second_layer_things_done {
             return;
         }
-        if print.is_bbl_printer() {
-            // BBS: open powerlost recovery
-            *gcode += "; open powerlost recovery\n";
-            *gcode += "M1003 S1\n";
-            // BBS: open first layer inspection at second layer
-            if print.config().boolean("scan_first_layer") {
-                // BBS: retract first to avoid droping when scan model
-                *gcode += &self.retract_default();
-                *gcode += "M976 S1 P1 ; scan model before printing 2nd layer\n";
-                *gcode += "M400 P100\n";
-                *gcode += &self.unretract(0.0);
-            }
+        // Orca: set power loss recovery
+        *gcode += &self.m_writer.enable_power_loss_recovery(PowerLossRecoveryMode::from_int(print.config().int("enable_power_loss_recovery")));
+
+        // BBS: open first layer inspection at second layer
+        if print.is_bbl_printer() && print.config().boolean("scan_first_layer") {
+            // BBS: retract first to avoid droping when scan model
+            *gcode += &self.retract_default();
+            *gcode += "M976 S1 P1 ; scan model before printing 2nd layer\n";
+            *gcode += "M400 P100\n";
+            *gcode += &self.unretract(0.0);
         }
         // Reset acceleration at sencond layer
         // Orca: only set once, don't need to call set_accel_and_jerk
@@ -516,35 +713,30 @@ impl<'a> GCode<'a> {
             *gcode += &self.m_writer.set_jerk_xy(default_jerk);
         }
 
-        // Reset TRAVEL acceleration and jerk at second layer
-        let travel_acceleration = self.process_flow_value("travel_acceleration");
-        let first_layer_travel_accel = self.m_config.float_or_percent("first_layer_travel_acceleration").get_abs_value(travel_acceleration);
-        if default_acceleration > 0.0 && travel_acceleration > 0.0 && first_layer_travel_accel > 0.0 {
-            *gcode += &self.m_writer.set_travel_acceleration(round(travel_acceleration));
-        }
-        let travel_jerk = self.process_flow_value("travel_jerk");
-        let first_layer_travel_jerk = self.m_config.float_or_percent("first_layer_travel_jerk").get_abs_value(travel_jerk);
-        if default_jerk > 0.0 && travel_jerk > 0.0 && first_layer_travel_jerk > 0.0 {
-            *gcode += &self.m_writer.set_jerk_xy(travel_jerk);
-        }
-
-        // Transition from 1st to 2nd layer. Adjust nozzle temperatures as prescribed by the nozzle dependent
+        // Transition from 1st to 2nd layer: set non-initial-layer nozzle temperatures.
+        // FIDELITY-NOTE: partial. The parallel modes of independent carriages (6968-7000) are refused by the export.
+        debug_assert!(self.m_imex_parallel_mode.is_empty() || self.m_imex_parallel_mode == IMEX_PRIMARY_MODE);
+        // Adjust nozzle temperatures as prescribed by the nozzle dependent
         // nozzle_temperature_initial_layer vs. temperature settings.
         let current_only = print.config().boolean("single_extruder_multi_material") || self.m_ooze_prevention.enable;
         for extruder_id in self.m_writer.extruder_ids() {
-            if current_only && extruder_id != self.m_writer.extruder_id_or_0() {
+            if current_only && extruder_id != self.filament_id() {
                 // In single extruder multi material mode, set the temperature for the current extruder only.
                 continue;
             }
-            let temperature = print.config().flow_int("nozzle_temperature", ConfigFlowDomain::Filament, extruder_id);
-            if temperature > 0 && temperature != print.config().flow_int("nozzle_temperature_initial_layer", ConfigFlowDomain::Filament, extruder_id) {
+            let fi = self.get_filament_config_index(extruder_id as i32);
+            let temperature = print.config().int_at("nozzle_temperature", fi);
+            if temperature > 0 && temperature != print.config().int_at("nozzle_temperature_initial_layer", fi) {
                 *gcode += &self.m_writer.set_temperature(temperature as u32, false, extruder_id as i32);
             }
         }
 
-        // BBS: bed temperature accommodates the highest-temperature filament of the print
-        // (max over all used extruders instead of the first extruder of this layer only).
-        let bed_temp = self.get_bed_temperature_max(false);
+        // BBS
+        let bed_temp = if self.m_config.int("bed_temperature_formula") == BTF_HIGHEST_TEMP {
+            self.get_highest_bed_temperature(false)
+        } else {
+            self.get_bed_temperature(first_extruder_id, false, self.m_config.int("curr_bed_type"))
+        };
         *gcode += &self.m_writer.set_bed_temperature(bed_temp, false);
         // Mark the temperature transition from 1st to 2nd layer to be finished.
         self.m_second_layer_things_done = true;
@@ -600,6 +792,12 @@ impl<'a> GCode<'a> {
                 // The last extruder printed on the previous layer extrudes soluble filament.
                 // Try to find a non-soluble extruder on the same layer.
                 dontcare_extruder = layer_tools.extruders.iter().copied().find(|&id| !soluble(id)).unwrap_or(dontcare_extruder);
+            }
+            let is_support = |id: u32| print_config.bool_at("filament_is_support", id as usize);
+            if is_support(dontcare_extruder) {
+                // The last extruder printed on the previous layer extrudes support filament.
+                // Try to find a non-support extruder on the same layer.
+                dontcare_extruder = layer_tools.extruders.iter().copied().find(|&id| !is_support(id)).unwrap_or(dontcare_extruder);
             }
             if support_dontcare {
                 support_extruder = dontcare_extruder;
@@ -666,60 +864,215 @@ impl<'a> GCode<'a> {
                 for ee in entities {
                     // extrusions represents infill or perimeter extrusions of a single island.
                     let ExtrusionEntityType::Collection(extrusions) = ee else { continue };
-                    let Some(first_point) = extrusions.first_point() else {
+                    if extrusions.entities.is_empty() {
                         // This shouldn't happen but first_point() would fail.
                         continue;
+                    }
+
+                    let mut process_extrusions = |current_extrusions: &ExtrusionEntityCollection, added: &[&'a ExtrusionEntityType], use_overrides: bool| {
+                        // This extrusion is part of certain Region, which tells us which extruder should be used for it.
+                        let mut correct_extruder_id = layer_tools.extruder(current_extrusions, region);
+                        if !layer_tools.has_extruder(correct_extruder_id) {
+                            // this entity is not overridden, but its extruder is not in layer_tools - we'll print it
+                            // by last extruder on this layer (could happen e.g. when a wiping object is taller than others - dontcare
+                            // extruders are eradicated from layer_tools)
+                            correct_extruder_id = layer_tools.extruders[layer_tools.extruders.len() - 1];
+                        }
+                        let mut printing_extruders = vec![correct_extruder_id];
+                        let mut entity_overrides = None;
+                        if is_anything_overridden && use_overrides {
+                            entity_overrides = layer_tools.wiping_extrusions.get_extruder_overrides(
+                                print.entity_place(extrusions),
+                                layer_to_print.object_idx,
+                                correct_extruder_id as i32,
+                                print.instances_of(layer_to_print.object_idx).len(),
+                            );
+                            if let Some(overrides) = &entity_overrides {
+                                printing_extruders = overrides
+                                    .iter()
+                                    // at least one copy is overridden to use this extruder, or would normally be printed with this
+                                    // extruder (see get_extruder_overrides function for explanation)
+                                    .map(|&extruder| if extruder >= 0 { extruder } else { -extruder - 1 } as u32)
+                                    .collect();
+                                libslic3r::libslic3r::sort_remove_duplicates(&mut printing_extruders);
+                            }
+                        }
+
+                        // extrusions->first_point fits inside ith slice, or does not fit inside any slice
+                        let first_point = current_extrusions.first_point().expect("the collection is not empty");
+                        let island_idx = slices_test_order.iter().copied().find(|&i| point_inside_surface(i, &first_point)).unwrap_or(n_slices);
+
+                        // Now we must add this extrusion into the by_extruder map, once for each extruder that will print it.
+                        for &extruder in &printing_extruders {
+                            let islands = object_islands_by_extruder(by_extruder, extruder, layer_to_print_idx, num_layers, n_slices + 1);
+                            let by_region = &mut islands[island_idx].by_region;
+                            if by_region.is_empty() {
+                                by_region.resize_with(print.num_print_regions(), Region::default);
+                            }
+                            by_region[print_region_id].append(infill, added, entity_overrides.as_ref());
+                        }
                     };
 
-                    // extrusions->first_point fits inside ith slice, or does not fit inside any slice
-                    let island_of = |point: &Point| slices_test_order.iter().copied().find(|&i| point_inside_surface(i, point)).unwrap_or(n_slices);
+                    let config = region_config(region);
+                    let inner_count = if infill { 0 } else { extrusions.entities.iter().filter(|entity| is_inner_wall(entity)).count() };
+                    let split_mixed_perimeters =
+                        config.int("outer_wall_filament_id") != config.int("inner_wall_filament_id") && inner_count > 0 && inner_count < extrusions.entities.len();
 
-                    // This extrusion is part of certain Region, which tells us which extruder should be used for it:
-                    let mut correct_extruder_id = layer_tools.extruder(extrusions, region);
-                    if !layer_tools.has_extruder(correct_extruder_id) {
-                        // this entity is not overridden, but its extruder is not in layer_tools - we'll print it
-                        // by last extruder on this layer (could happen e.g. when a wiping object is taller than others - dontcare
-                        // extruders are eradicated from layer_tools)
-                        correct_extruder_id = layer_tools.extruders[layer_tools.extruders.len() - 1];
-                    }
-                    // Let's recover vector of extruder overrides:
-                    let mut printing_extruders = vec![correct_extruder_id];
-                    let mut entity_overrides = None;
-                    if is_anything_overridden {
-                        entity_overrides = layer_tools.wiping_extrusions.get_extruder_overrides(
-                            print.entity_place(extrusions),
-                            layer_to_print.object_idx,
-                            correct_extruder_id as i32,
-                            print.instances_of(layer_to_print.object_idx).len(),
-                        );
-                        if let Some(overrides) = &entity_overrides {
-                            printing_extruders = overrides
-                                .iter()
-                                // at least one copy is overridden to use this extruder, or would normally be printed with this
-                                // extruder (see get_extruder_overrides function for explanation)
-                                .map(|&extruder| if extruder >= 0 { extruder } else { -extruder - 1 } as u32)
-                                .collect();
-                            libslic3r::libslic3r::sort_remove_duplicates(&mut printing_extruders);
+                    if split_mixed_perimeters {
+                        for inner in [false, true] {
+                            let part: Vec<&'a ExtrusionEntityType> = extrusions.entities.iter().filter(|entity| is_inner_wall(entity) == inner).collect();
+                            let mut collection = ExtrusionEntityCollection::new();
+                            collection.entities.extend(part.iter().map(|&entity| entity.clone()));
+                            process_extrusions(&collection, &part, false);
                         }
-                    }
-
-                    let island_idx = island_of(&first_point);
-
-                    // Now we must add this extrusion into the by_extruder map, once for each extruder that will print it:
-                    for &extruder in &printing_extruders {
-                        let islands = object_islands_by_extruder(by_extruder, extruder, layer_to_print_idx, num_layers, n_slices + 1);
-                        let by_region = &mut islands[island_idx].by_region;
-                        if by_region.is_empty() {
-                            by_region.resize_with(print.num_print_regions(), Region::default);
-                        }
-                        by_region[print_region_id].append(infill, ee, extrusions, entity_overrides.as_ref());
+                    } else if extrusions.no_sort {
+                        process_extrusions(extrusions, &[ee], true);
+                    } else {
+                        process_extrusions(extrusions, &extrusions.entities.iter().collect::<Vec<_>>(), true);
                     }
                 }
             }
         }
     }
 
-    /// GCode.cpp:5151-7117.
+    /// GCode.cpp:7309-7424. Per filament: instances to print, and the visit sequence over them. Island-level ordering
+    /// may visit an instance more than once per layer; otherwise one visit per instance.
+    fn plan_filament(
+        &mut self,
+        filament_id: u32,
+        objects_by_extruder: &[ObjectByExtruder<'a>],
+        layers: &[LayerToPrint<'a>],
+        ordering: Option<&[PrintInstance<'a>]>,
+        single_object_instance_idx: Option<usize>,
+    ) -> FilamentPlan<'a> {
+        let print = self.print;
+        let print_order = PrintOrder::from_int(print.config().int("print_order"));
+        // Order individual islands rather than whole instances. Off for by-object sequencing,
+        // sequential printing, and the explicit AsObjectList order, which tour whole instances.
+        let island_level_ordering =
+            print.config().int("print_sequence") != BY_OBJECT && single_object_instance_idx.is_none() && print_order != PrintOrder::AsObjectList;
+        if !island_level_ordering {
+            // One visit per instance, printing all of its islands.
+            let instances = self.sort_print_object_instances(objects_by_extruder.len(), layers, ordering, single_object_instance_idx);
+            let visits = (0..instances.len()).map(|instance_idx| InstanceVisit { instance_idx, islands: Vec::new(), first_visit: true }).collect();
+            return FilamentPlan { instances, visits };
+        }
+
+        let plate_idx = print.get_plate_index();
+        let wt_pos = Point::new(
+            print.config().float_at("wipe_tower_x", plate_idx).round() as i64,
+            print.config().float_at("wipe_tower_y", plate_idx).round() as i64,
+        );
+
+        // Build the instances and one tour node per non-empty island (a single node for
+        // instances without chainable islands). Positions quantized to 1 mm so small
+        // centroid drift between layers still hits the tour cache below.
+        let mut instances: Vec<InstanceToPrint<'a>> = Vec::new();
+        let mut nodes: Vec<IslandOrderNode> = Vec::new();
+        let mut layout: Vec<(usize, bool)> = Vec::new();
+        let mut node_instances: Vec<usize> = Vec::new();
+        let grid = (1.0 / scaling_factor()) as i64;
+        // Round to the nearest 1 mm symmetrically (integer division truncates toward
+        // zero, which would make the bucket straddling the origin twice as wide).
+        let q = |v: i64| (if v >= 0 { v + grid / 2 } else { v - grid / 2 }) / grid * grid;
+        let quantize_to_mm = |pt: Point| Point::new(q(pt.x), q(pt.y));
+        for (layer_id, object_by_extruder) in objects_by_extruder.iter().enumerate() {
+            if !object_by_extruder.prints_object() || layers[layer_id].layer().is_none() {
+                continue;
+            }
+
+            let islands = &object_by_extruder.islands;
+            let chainable_layer = layers[layer_id].object_layer.filter(|layer| islands.len() == layer.lslices.len() + 1);
+            for &instance in print.instances_of(layers[layer_id].object_idx) {
+                let instance_idx = instances.len();
+                instances.push(InstanceToPrint { layer_id, instance });
+                layout.push((islands.len(), object_by_extruder.prints_trailing_island()));
+                let node = |island_idx: Option<usize>, pos: Point| IslandOrderNode { object_id: instance.object_idx, instance_id: instance.id, island_idx, pos };
+                let first_node = nodes.len();
+                if let Some(obj_layer) = chainable_layer {
+                    for (i, island) in islands[..islands.len() - 1].iter().enumerate() {
+                        if !island.by_region.is_empty() {
+                            nodes.push(node(Some(i), quantize_to_mm(obj_layer.lslices[i].contour.centroid() + instance.shift)));
+                            node_instances.push(instance_idx);
+                        }
+                    }
+                }
+                if nodes.len() == first_node {
+                    // No chainable islands: tour the whole instance as one stop.
+                    nodes.push(node(None, quantize_to_mm(instance.shift)));
+                    node_instances.push(instance_idx);
+                }
+            }
+        }
+
+        // Reuse the cached tour while this filament's island layout is unchanged.
+        let cache_entry = self.m_ordering_cache.entry(filament_id).or_default();
+        if !(cache_entry.nodes == nodes && cache_entry.layout == layout) {
+            let node_points: Vec<Point> = nodes.iter().map(|node| node.pos).collect();
+            let mut tour = order_points_with_strategy(&node_points, print_order, Some(&wt_pos));
+            // Chained starting near the wipe tower, reversed so the layer ends near it.
+            tour.reverse();
+
+            // Group consecutive tour stops of the same instance into visits.
+            let mut visits: Vec<InstanceVisit> = Vec::new();
+            let mut last_visit_of_instance: Vec<Option<usize>> = vec![None; instances.len()];
+            for node_idx in tour {
+                let instance_idx = node_instances[node_idx];
+                if visits.last().is_none_or(|visit| visit.instance_idx != instance_idx) {
+                    visits.push(InstanceVisit { instance_idx, islands: Vec::new(), first_visit: last_visit_of_instance[instance_idx].is_none() });
+                }
+                let last = visits.len() - 1;
+                visits[last].islands.extend(nodes[node_idx].island_idx);
+                last_visit_of_instance[instance_idx] = Some(last);
+            }
+            // The trailing catch-all island has no geometry to chain by; append it to the
+            // instance's last visit.
+            for (instance, last_visit) in instances.iter().zip(last_visit_of_instance) {
+                let Some(last_visit) = last_visit else { continue };
+                let last_visit = &mut visits[last_visit];
+                if last_visit.islands.is_empty() {
+                    // A visit without explicit islands already prints everything.
+                    continue;
+                }
+                let object_by_extruder = &objects_by_extruder[instance.layer_id];
+                if object_by_extruder.prints_trailing_island() {
+                    last_visit.islands.push(object_by_extruder.islands.len() - 1);
+                }
+            }
+            *cache_entry = IslandOrderCacheEntry { nodes, layout, visits };
+        }
+        FilamentPlan { instances, visits: cache_entry.visits.clone() }
+    }
+
+    /// GCode.cpp:7743-7778. Island print order. Use the islands the tour assigned to this visit; if none,
+    /// chain all islands nearest-neighbor from the current nozzle position (last_pos(),
+    /// in this instance's frame after set_origin() above). Empty islands are skipped;
+    /// the trailing catch-all island has no centroid to chain by and always goes last.
+    fn island_order(&self, visit: &InstanceVisit, object_by_extruder: &ObjectByExtruder<'a>, object_layer: Option<&Layer>) -> Vec<usize> {
+        let islands = &object_by_extruder.islands;
+        // Never index past the islands (see IslandOrderCacheEntry)
+        let mut island_order: Vec<usize> = visit.islands.iter().copied().filter(|&idx| idx < islands.len()).collect();
+        if !island_order.is_empty() {
+            return island_order;
+        }
+        let Some(object_layer) = object_layer.filter(|layer| islands.len() == layer.lslices.len() + 1) else {
+            // Unexpected islands layout, keep the stored order.
+            return (0..islands.len()).collect();
+        };
+        island_order.extend((0..islands.len() - 1).filter(|&i| !islands[i].by_region.is_empty()));
+        if island_order.len() > 1 {
+            let island_centroids: Vec<Point> = island_order.iter().map(|&i| object_layer.lslices[i].contour.centroid()).collect();
+            let start_near = self.last_pos();
+            let chain = chain_points(&island_centroids, self.last_pos_defined().then_some(&start_near));
+            island_order = chain.iter().map(|&k| island_order[k]).collect();
+        }
+        if object_by_extruder.prints_trailing_island() {
+            island_order.push(islands.len() - 1);
+        }
+        island_order
+    }
+
+    /// GCode.cpp:6614-8266.
     /// In sequential mode, process_layer is called once per each object and its copy,
     /// therefore layers will contain a single entry and single_object_instance_idx will point to the copy of the object.
     /// In non-sequential mode, process_layer is called per each print_z height with all object and support layers accumulated.
@@ -733,6 +1086,7 @@ impl<'a> GCode<'a> {
         last_layer: bool,
         // Pairs of PrintObject index and its instance index.
         ordering: Option<&[PrintInstance<'a>]>,
+        most_used_extruder: usize,
         // If not set, then print all copies of all objects.
         // Otherwise print a single copy of a single object.
         single_object_instance_idx: Option<usize>,
@@ -755,6 +1109,10 @@ impl<'a> GCode<'a> {
         else {
             return Err("a layer of the print has neither an object nor a support layer".to_string());
         };
+        self.m_cur_layer_idx = layer.id();
+        // A per-layer nozzle grouping can move the active filament to another variant column on a
+        // layer boundary without a toolchange, so re-resolve the writer's config column here.
+        self.refresh_filament_config_index();
         let mut result = LayerResult { layer_id: layer.id(), cooling_buffer_flush: last_layer, ..Default::default() };
         if layer_tools.extruders.is_empty() {
             // Nothing to extrude.
@@ -809,55 +1167,67 @@ impl<'a> GCode<'a> {
             config.set_key_value("layer_num", Box::new(ConfigOptionInt::with_value(self.m_layer_index + 1)));
             config.set_key_value("layer_z", Box::new(ConfigOptionFloat::with_value(print_z)));
             config.set_key_value("max_layer_z", Box::new(ConfigOptionFloat::with_value(self.m_max_layer_z as f64)));
-            let extruder_id = self.m_writer.extruder_id_or_0();
+            let extruder_id = self.filament_id();
             gcode += &self.placeholder_parser_process("before_layer_change_gcode", print_config.string("before_layer_change_gcode"), extruder_id, Some(&config));
             gcode.push('\n');
         }
 
-        let by_layer = print_config.int("print_sequence") == BY_LAYER;
-        let structure_i3 = self.m_config.int("printer_structure") == PS_I3;
-        let need_insert_timelapse_gcode_for_traditional =
-            structure_i3 && self.m_spiral_vase.is_none() && !self.m_wipe_tower.as_ref().is_some_and(|tower| tower.enable_timelapse_print()) && by_layer;
+        let printer_structure_i3 = self.m_config.int("printer_structure") == PS_I3;
+        let is_multi_extruder = self.m_config.floats("nozzle_diameter").len() > 1;
+
+        let mut need_insert_timelapse_gcode_for_traditional = false;
+        if !self.m_wipe_tower.as_ref().is_some_and(|tower| tower.enable_timelapse_print())
+            && (self.is_bbl_printer() || !self.m_config.string("time_lapse_gcode").is_empty())
+        {
+            need_insert_timelapse_gcode_for_traditional = (printer_structure_i3 && self.m_spiral_vase.is_none()) || is_multi_extruder;
+        }
+
         let mut has_insert_timelapse_gcode = false;
         let has_wipe_tower = layer_tools.has_wipe_tower && self.m_wipe_tower.is_some();
 
+        let auto_lift_type = if self.filament_int("z_hop_types") == ZHT_NORMAL { LiftType::NormalLift } else { LiftType::SpiralLift };
+
         // BBS: don't use lazy_raise when enable spiral vase
         gcode += &self.change_layer(print_z); // this will increase m_layer_index
+        self.update_layer_related_config(self.m_layer_index);
+        self.update_placeholder_parser_with_variant_params();
         self.m_layer = Some(layer);
         self.m_layer_object_idx = layer_object_idx;
         self.m_object_layer_over_raft = false;
-        if self.is_bbl_printer() {
-            if structure_i3 && !need_insert_timelapse_gcode_for_traditional && self.m_spiral_vase.is_none() && by_layer {
-                self.append_timelapse_gcode(&mut gcode, print_z);
-            }
-        } else {
-            gcode += &self.insert_timelapse_gcode(print_z);
+
+        if !need_insert_timelapse_gcode_for_traditional && !self.m_config.string("time_lapse_gcode").is_empty() && !self.is_bbl_printer() {
+            gcode += &self.time_lapse_gcode(print_z, most_used_extruder);
         }
+
         if !self.m_config.string("layer_change_gcode").is_empty() {
-            let mut config = DynamicConfig::default();
-            config.set_key_value("layer_num", Box::new(ConfigOptionInt::with_value(self.m_layer_index)));
-            config.set_key_value("layer_z", Box::new(ConfigOptionFloat::with_value(print_z)));
-            let extruder_id = self.m_writer.extruder_id_or_0();
-            gcode += &self.placeholder_parser_process("layer_change_gcode", print_config.string("layer_change_gcode"), extruder_id, Some(&config));
-            gcode.push('\n');
+            gcode += &self.process_layer_change_gcode(print_z, most_used_extruder, has_wipe_tower);
         }
+
         // BBS: set layer time fan speed after layer change gcode
         gcode += ";_SET_FAN_SPEED_CHANGING_LAYER\n";
 
-        self.first_and_second_layer_settings(&mut gcode, first_layer);
+        self.first_and_second_layer_settings(&mut gcode, first_layer, layer_tools.extruders[0]);
 
         if single_object_instance_idx.is_none() {
             // Normal (non-sequential) print.
-            let extruder_id = self.m_writer.extruder_id_or_0();
+            let extruder_id = self.filament_id();
             gcode += &self.emit_custom_gcode_per_print_z(layer_tools.custom_gcode.as_ref(), extruder_id);
         }
 
+        // GCode.cpp:5180-5183 `overhang_fan_enabled`
+        let overhang_fan = self.m_enable_cooling_markers && self.m_config.booleans("enable_overhang_bridge_fan").iter().any(|&enabled| enabled != 0);
         for layer_to_print in layers {
             if let Some(object_layer) = layer_to_print.object_layer {
-                let enable_overhang_speed =
-                    object_layer.regions().iter().any(|r| r.has_extrusions() && region_config(r.region()).bool_at("enable_overhang_speed", 0));
-                if enable_overhang_speed {
-                    self.m_extrusion_quality_estimator.prepare_for_new_layer(layer_to_print.object_idx, object_layer);
+                // GCode.cpp:5129-5139 `prepares_overhang_estimator`
+                let prepares = object_layer.regions().iter().any(|region| {
+                    region.has_extrusions() && (overhang_fan || region_config(region.region()).booleans("enable_overhang_speed").iter().any(|&enabled| enabled != 0))
+                });
+                if prepares {
+                    // `layer->lower_layer`
+                    let object_layers = &print.objects()[layer_to_print.object_idx].layers;
+                    let place = object_layers.iter().position(|other| std::ptr::eq::<Layer>(other, object_layer));
+                    let lower_layer = place.and_then(|place| place.checked_sub(1)).map(|place| &object_layers[place]);
+                    self.m_extrusion_quality_estimator.prepare_for_new_layer(layer_to_print.object_idx, lower_layer);
                 }
             }
         }
@@ -871,62 +1241,119 @@ impl<'a> GCode<'a> {
             self.group_object_layer(&mut by_extruder, layer_tools, layer_to_print, layer_to_print_idx, layers.len());
         }
 
-        if let Some(wipe_tower) = &mut self.m_wipe_tower {
-            wipe_tower.set_is_first_print(true);
-        }
-
-        let mut layer_extruders = layer_tools.extruders.clone();
-        for &extruder_id in by_extruder.keys() {
-            if !layer_extruders.contains(&extruder_id) {
-                layer_extruders.push(extruder_id);
+        let mut filament_to_print_instances: BTreeMap<u32, FilamentPlan<'a>> = BTreeMap::new();
+        for &filament_id in &layer_tools.extruders {
+            if let Some(objects_by_extruder) = by_extruder.get(&filament_id) {
+                let plan = self.plan_filament(filament_id, objects_by_extruder, layers, ordering, single_object_instance_idx);
+                filament_to_print_instances.insert(filament_id, plan);
             }
         }
-        if let Some(current) = self.m_writer.extruder().map(|extruder| extruder.id()) {
-            if let Some(it) = layer_extruders.iter().position(|&id| id == current) {
-                layer_extruders.rotate_left(it);
+
+        let layer_object_label_ids: BTreeSet<usize> =
+            filament_to_print_instances.values().flat_map(|plan| &plan.instances).map(InstanceToPrint::label_object_id).collect();
+
+        if !need_insert_timelapse_gcode_for_traditional && self.is_bbl_printer() {
+            // Equivalent to the timelapse gcode placed in layer_change_gcode
+            if self.filament_bool("retract_when_changing_layer") {
+                gcode += &self.retract(false, false, auto_lift_type, true, ExtrusionRole::None);
+            }
+            gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids)?;
+        }
+
+        // A joined layer continues a tower layer whose first print is already done.
+        if !layer_tools.joins_wipe_tower_layer_below() {
+            if let Some(wipe_tower) = &mut self.m_wipe_tower {
+                wipe_tower.set_is_first_print(true);
             }
         }
-        let last_extruder = layer_extruders[layer_extruders.len() - 1];
 
-        let skirt_type = print_config.int("skirt_type");
-        let per_object_skirt_layer = skirt_type == SkirtType::StPerObject.to_int()
-            && ((layer.id() as i64) < skirt_height as i64 || print_config.int("draft_shield") == DraftShield::DsEnabled.to_int());
+        let enable_wrapping_detection = print_config.boolean("enable_wrapping_detection");
+        let mut has_insert_wrapping_detection_gcode = false;
 
         // Extrude the skirt, brim, support, perimeters, infill ordered by the extruders.
-        for &extruder_id in &layer_extruders {
-            if skirt_type == SkirtType::StCombined.to_int() && !print.skirt().entities.is_empty() {
-                let mut skirt_done = std::mem::take(&mut self.m_skirt_done);
-                let start_angle = layer_object_config(layer).float("skirt_start_angle") as f32;
-                let skirt_gcode = self.generate_skirt(
-                    print.skirt(),
-                    Point::new(0, 0),
-                    start_angle,
-                    layer_tools.extruders[0],
-                    layer_tools.has_skirt,
-                    layer_tools.print_z,
-                    layer,
-                    extruder_id,
-                    &mut skirt_done,
-                );
-                self.m_skirt_done = skirt_done;
-                gcode += &skirt_gcode?;
+        self.m_skirt_group_done.resize(print.skirt_brim_groups().len(), Vec::new());
+
+        for &extruder_id in &layer_tools.extruders {
+            if print_config.int("skirt_type") == SkirtType::StCombined.to_int() {
+                for (group_idx, group) in print.skirt_brim_groups().iter().enumerate() {
+                    if group.skirt.entities.is_empty() {
+                        continue;
+                    }
+                    let mut skirt_done = std::mem::take(&mut self.m_skirt_group_done[group_idx]);
+                    let start_angle = layer_object_config(layer).float("skirt_start_angle") as f32;
+                    let skirt_gcode = self.generate_skirt(
+                        &group.skirt,
+                        Point::new(0, 0),
+                        start_angle,
+                        layer_tools.extruders[0],
+                        layer_tools.has_skirt,
+                        layer_tools.print_z,
+                        layer,
+                        extruder_id,
+                        &mut skirt_done,
+                    );
+                    self.m_skirt_group_done[group_idx] = skirt_done;
+                    gcode += &skirt_gcode?;
+                }
             }
 
-            let mut gcode_toolchange = String::new();
+            if print_config.int("print_sequence") == BY_LAYER && self.m_enable_exclude_object && print_config.boolean("support_object_skip_flush") {
+                let all_label_ids: BTreeSet<usize> =
+                    filament_to_print_instances.get(&extruder_id).map(|plan| plan.instances.iter().map(InstanceToPrint::label_object_id).collect()).unwrap_or_default();
+                // Orca: A scheduled extruder may have no object instances on this layer.
+                // Clear any pending mask so it cannot be emitted for the wrong toolchange.
+                self.m_filament_instances_code.clear();
+                if !all_label_ids.is_empty() {
+                    self.m_filament_instances_code = self._encode_label_ids_to_base64(&all_label_ids.into_iter().collect::<Vec<_>>())?;
+                }
+            }
+
+            let two_nozzles = self.m_config.floats("nozzle_diameter").len() == 2;
+            let curr_is_photo_head = self.m_writer.filament().is_some_and(|filament| self.get_extruder_id(filament.id()) == most_used_extruder);
+            let gcode_toolchange;
             if has_wipe_tower {
-                if !self.is_empty_wipe_tower_gcode(extruder_id as i32, extruder_id == last_extruder)? {
-                    if need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode {
-                        gcode += &self.retract_default();
+                let finish_tower_layer = extruder_id == layer_tools.extruders[layer_tools.extruders.len() - 1] && layer_tools.wipe_tower_layer_ends;
+                if self.is_empty_wipe_tower_gcode(extruder_id as i32, finish_tower_layer)? {
+                    gcode_toolchange = String::new();
+                } else {
+                    if need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode && (!two_nozzles || curr_is_photo_head) {
+                        gcode += &self.retract(false, false, auto_lift_type, true, ExtrusionRole::None);
                         self.m_writer.add_object_change_labels(&mut gcode);
 
-                        self.append_timelapse_gcode(&mut gcode, print_z);
+                        gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids)?;
                         has_insert_timelapse_gcode = true;
                     }
-                    gcode_toolchange = self.wipe_tower_tool_change(extruder_id as i32, extruder_id == last_extruder)?;
+
+                    if enable_wrapping_detection && !has_insert_wrapping_detection_gcode {
+                        gcode += &self.retract(false, false, auto_lift_type, true, ExtrusionRole::None);
+                        gcode += &self.insert_wrapping_detection_gcode(print_z, most_used_extruder);
+                        has_insert_wrapping_detection_gcode = true;
+                    }
+                    gcode_toolchange = self.wipe_tower_tool_change(extruder_id as i32, finish_tower_layer)?;
                 }
             } else {
-                gcode_toolchange = self.set_extruder(extruder_id, print_z, false);
+                if need_insert_timelapse_gcode_for_traditional
+                    && !has_insert_timelapse_gcode
+                    && self.m_writer.need_toolchange(extruder_id)
+                    && two_nozzles
+                    && curr_is_photo_head
+                {
+                    gcode += &self.retract(false, false, auto_lift_type, true, ExtrusionRole::None);
+                    self.m_writer.add_object_change_labels(&mut gcode);
+
+                    gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids)?;
+                    has_insert_timelapse_gcode = true;
+                }
+
+                if enable_wrapping_detection && !has_insert_wrapping_detection_gcode {
+                    gcode += &self.retract(false, false, auto_lift_type, true, ExtrusionRole::None);
+                    gcode += &self.insert_wrapping_detection_gcode(print_z, most_used_extruder);
+                    has_insert_wrapping_detection_gcode = true;
+                }
+
+                gcode_toolchange = self.set_extruder(extruder_id, print_z, false, -1, false);
             }
+
             if !gcode_toolchange.is_empty() {
                 // Disable vase mode for layers that has toolchange
                 result.spiral_vase_enable = false;
@@ -938,59 +1365,11 @@ impl<'a> GCode<'a> {
                 self.m_last_processor_extrusion_role = ExtrusionRole::WipeTower;
             }
 
-            // BBS: emit object brim for the first extruder on the first layer
-            if first_layer {
-                for object_idx in self.m_objs_with_brim.clone() {
-                    let brim = print.brim(object_idx);
-                    if !brim.entities.is_empty() {
-                        self.extrude_brim(&mut gcode, brim)?;
-                        self.m_objs_with_brim.remove(&object_idx);
-                    }
-                }
-            }
+            let empty_plan = FilamentPlan::default();
+            let filament_plan = filament_to_print_instances.get(&extruder_id).unwrap_or(&empty_plan);
+            let objects_by_extruder: &[ObjectByExtruder<'a>] = by_extruder.get(&extruder_id).map_or(&[], |objects| objects);
 
-            let Some(objects_by_extruder) = by_extruder.get(&extruder_id) else { continue };
-
-            // BBS: ordering instances by extruder
-            let has_prime_tower = print_config.boolean("enable_prime_tower")
-                && print.extruders(false).len() > 1
-                && ((by_layer && print_config.int("print_order") == PRINT_ORDER_DEFAULT)
-                    || (print_config.int("print_sequence") == BY_OBJECT && print.objects().len() == 1));
-            let instances_to_print = if has_prime_tower {
-                let plate_idx = print.get_plate_index();
-                let wt_pos = Point::new(
-                    print_config.float_at("wipe_tower_x", plate_idx).round() as i64,
-                    print_config.float_at("wipe_tower_y", plate_idx).round() as i64,
-                );
-
-                let instances: Vec<PrintInstance<'a>> = objects_by_extruder
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, object_by_extruder)| object_by_extruder.prints_object())
-                    .flat_map(|(obj_idx, _)| print.instances_of(obj_idx).iter().copied())
-                    .collect();
-                let mut new_ordering = chain_print_object_instances(&instances, Some(&wt_pos));
-                new_ordering.reverse();
-                self.sort_print_object_instances(objects_by_extruder.len(), layers, Some(&new_ordering), single_object_instance_idx)
-            } else {
-                self.sort_print_object_instances(objects_by_extruder.len(), layers, ordering, single_object_instance_idx)
-            };
-
-            // BBS
-            if per_object_skirt_layer && print_config.int("print_sequence") == BY_OBJECT && !print.object_skirt(layer_object_idx).entities.is_empty() {
-                for instance_to_print in &instances_to_print {
-                    let object_idx = instance_to_print.instance.object_idx;
-                    if print.object_skirt(object_idx).entities.is_empty()
-                        || (self.m_obj_supports_with_brim.contains(&object_idx) && !print.support_brim().entities.is_empty())
-                        || (self.m_objs_with_brim.contains(&object_idx) && !print.brim(object_idx).entities.is_empty())
-                    {
-                        continue;
-                    }
-                    gcode += &self.generate_object_skirt(&instance_to_print.instance, layer_tools, layer, extruder_id, first_layer)?;
-                }
-            }
-
-            // We are almost ready to print. However, we must go through all the objects twice to print the the overridden extrusions first
+            // We are almost ready to print. However, we must go through all the objects twice to print the overridden extrusions first
             // (infill/perimeter wiping feature):
             for print_wipe_extrusions in if is_anything_overridden { &[true, false][..] } else { &[false] } {
                 let print_wipe_extrusions = *print_wipe_extrusions;
@@ -998,18 +1377,20 @@ impl<'a> GCode<'a> {
                     gcode += "; PURGING FINISHED\n";
                 }
 
-                for instance_to_print in &instances_to_print {
+                for visit in &filament_plan.visits {
+                    let instance_to_print = &filament_plan.instances[visit.instance_idx];
                     let inst = &instance_to_print.instance;
                     let object_by_extruder = &objects_by_extruder[instance_to_print.layer_id];
-                    if object_by_extruder.prints_object() && per_object_skirt_layer && by_layer && !print.object_skirt(inst.object_idx).entities.is_empty() {
-                        // BBS: emit the object skirt with the extruder printing this object.
-                        gcode += &self.generate_object_skirt(inst, layer_tools, layer, extruder_id, first_layer)?;
+                    if visit.first_visit && print_wipe_extrusions == is_anything_overridden {
+                        gcode += &self.generate_object_skirt_group(inst, layer_tools, layer, extruder_id)?;
+                        gcode += &self.generate_object_brim(inst, first_layer, extruder_id)?;
                     }
 
                     let layer_to_print = &layers[instance_to_print.layer_id];
                     // To control print speed of the 1st object layer printed over raft interface.
                     let object_layer_over_raft =
                         layer_to_print.object_layer.is_some_and(|layer| layer.id() > 0 && crate::print::raft_layers(inst.print_object) == layer.id());
+                    self.m_config.apply(print.default_region_config(), true);
                     self.m_config.apply(object_config(inst.print_object), true);
                     self.m_layer = layer_to_print.layer();
                     self.m_layer_object_idx = inst.object_idx;
@@ -1050,15 +1431,11 @@ impl<'a> GCode<'a> {
                     self.m_extrusion_quality_estimator.set_current_object(inst.object_idx);
 
                     self.start_object_copy(inst);
-                    if let Some(support) = object_by_extruder.support {
+                    if let Some(support) = object_by_extruder.support.filter(|_| visit.first_visit) {
                         self.m_layer = layer_to_print.support_layer;
                         self.m_object_layer_over_raft = false;
 
-                        // BBS: print supports' brims first
-                        if !print_wipe_extrusions && self.m_obj_supports_with_brim.contains(&inst.object_idx) {
-                            self.extrude_brim(&mut gcode, print.support_brim())?;
-                            self.m_obj_supports_with_brim.remove(&inst.object_idx);
-                        }
+                        // When starting a new object, use the external motion planner for the first travel move.
                         self.start_object_copy(inst);
 
                         // BBS
@@ -1082,17 +1459,9 @@ impl<'a> GCode<'a> {
                         self.m_layer = layer_to_print.layer();
                         self.m_object_layer_over_raft = object_layer_over_raft;
                     }
-                    // BBS: emit object brim before island loop
-                    if first_layer && !print_wipe_extrusions && self.m_objs_with_brim.contains(&inst.object_idx) {
-                        let brim = print.brim(inst.object_idx);
-                        if !brim.entities.is_empty() {
-                            self.extrude_brim(&mut gcode, brim)?;
-                            self.m_objs_with_brim.remove(&inst.object_idx);
-                        }
-                    }
-                    // FIXME order islands?
-                    //  Sequential tool path ordering of multiple parts within the same object, aka. perimeter tracking (#5511)
-                    for island in &object_by_extruder.islands {
+                    // Sequential tool path ordering of multiple parts within the same object, aka. perimeter tracking (#5511)
+                    for island_idx in self.island_order(visit, object_by_extruder, layer_to_print.object_layer) {
+                        let island = &object_by_extruder.islands[island_idx];
                         let by_region_specific = if is_anything_overridden {
                             std::borrow::Cow::Owned(island.by_region_per_copy(inst.id, extruder_id, print_wipe_extrusions))
                         } else {
@@ -1102,21 +1471,24 @@ impl<'a> GCode<'a> {
                         // FIXME the following code prints regions in the order they are defined, the path is not optimized in any way.
 
                         // Print perimeters of regions that has is_infill_first == false
-                        gcode += &self.extrude_perimeters(&by_region_specific, first_layer, false)?;
+                        gcode += &self.extrude_perimeters(&by_region_specific, first_layer, false, false)?;
                         if !has_wipe_tower
                             && need_insert_timelapse_gcode_for_traditional
+                            && printer_structure_i3
                             && !has_insert_timelapse_gcode
                             && by_region_specific.iter().any(|region| !region.infills.is_empty())
                         {
-                            gcode += &self.retract_default();
+                            gcode += &self.retract(false, false, auto_lift_type, true, ExtrusionRole::None);
 
-                            self.append_timelapse_gcode(&mut gcode, print_z);
+                            gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids)?;
                             has_insert_timelapse_gcode = true;
                         }
                         // Then print infill
                         gcode += &self.extrude_infill(&by_region_specific, false)?;
+                        // Then the walls left hanging in mid air, now that the infill can anchor them
+                        gcode += &self.extrude_perimeters(&by_region_specific, first_layer, false, true)?;
                         // Then print perimeters of regions that has is_infill_first == true
-                        gcode += &self.extrude_perimeters(&by_region_specific, first_layer, true)?;
+                        gcode += &self.extrude_perimeters(&by_region_specific, first_layer, true, false)?;
                         // ironing
                         gcode += &self.extrude_infill(&by_region_specific, true)?;
                     }
@@ -1146,13 +1518,26 @@ impl<'a> GCode<'a> {
             self.m_initial_layer_extruders.extend(by_extruder.iter().filter(|(_, objects)| !objects.is_empty()).map(|(&id, _)| id));
         }
 
-        if !has_wipe_tower && need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode {
-            self.m_support_traditional_timelapse = false;
+        if need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode {
+            // The traditional model of thin-walled object will have flaws for I3
+            let traditional = self.m_config.int("timelapse_type") == TL_TRADITIONAL;
+            if printer_structure_i3 && traditional {
+                self.m_support_traditional_timelapse = false;
+            }
 
-            gcode += &self.retract_default();
+            // The traditional model will have flaws for multi_extruder when switching extruder
+            if self.m_config.floats("nozzle_diameter").len() == 2
+                && traditional
+                && self.m_writer.filament().is_some_and(|filament| self.get_extruder_id(filament.id()) != most_used_extruder)
+            {
+                self.m_support_traditional_timelapse = false;
+            }
+            if self.filament_bool("retract_when_changing_layer") {
+                gcode += &self.retract(false, false, auto_lift_type, true, ExtrusionRole::None);
+            }
             self.m_writer.add_object_change_labels(&mut gcode);
 
-            self.append_timelapse_gcode(&mut gcode, print_z);
+            gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids)?;
         }
 
         result.gcode = gcode;

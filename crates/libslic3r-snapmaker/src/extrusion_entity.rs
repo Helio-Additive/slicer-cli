@@ -49,7 +49,7 @@ pub fn extrusion_loop_sloped(
 }
 
 /// ExtrusionEntity.cpp:443-488, the function `add_slop` of the constructor.
-fn add_slope(
+pub fn add_slope(
     this: &mut ExtrusionLoopSloped,
     path: &ExtrusionPath,
     poly: &Polyline,

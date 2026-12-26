@@ -2,11 +2,13 @@
 //!
 //! The G-code is processed per layer. Once a layer is collected, fan start / stop commands are edited and the print is
 //! modified to stretch over a minimum layer time.
+//!
+//! FIDELITY-NOTE: partial. The markers of a belt printer's first-layer band (CoolingBuffer.cpp:95-97, 558-561, 974-980,
+//! 1073-1080) are left out; a belt printer is refused before the export.
 
 use libslic3r_snapmaker::c_str::{atof, atoi};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::g_code_writer::{gcode_flavor, GCodeWriter};
-use libslic3r_snapmaker::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
 use libslic3r::circle::ArcSegment;
 use libslic3r::clipper::libcxx_sort;
 use libslic3r::geometry::Vec3d;
@@ -135,7 +137,9 @@ impl PerExtruderAdjustments {
             if line.adjustable_with(slowdown_external_perimeters) {
                 line.slowdown = true;
                 line.time = line.time_max;
-                line.feedrate = line.length / line.time;
+                if line.time > 0.0 {
+                    line.feedrate = line.length / line.time;
+                }
             }
             time_total += line.time;
         }
@@ -149,7 +153,9 @@ impl PerExtruderAdjustments {
             if line.adjustable_with(slowdown_external_perimeters) {
                 line.slowdown = true;
                 line.time = line.time_max.min(line.time * factor);
-                line.feedrate = line.length / line.time;
+                if line.time > 0.0 {
+                    line.feedrate = line.length / line.time;
+                }
             }
             time_total += line.time;
         }
@@ -347,8 +353,15 @@ pub struct CoolingBuffer {
     m_num_extruders: u32,
     m_toolchange_prefix: String,
     m_current_extruder: u32,
+    /// The physical extruder of the current filament.
+    m_current_nozzle: usize,
     /// BBS: current fan speed
     m_current_fan_speed: i32,
+}
+
+/// ORCA: per-printer minimum non-zero fan PWM, applied at every part-cooling fan emission (0 disables the clamp).
+fn part_cooling_fan_min_pwm(config: &DynamicPrintConfig) -> u32 {
+    config.int("part_cooling_fan_min_pwm").max(0) as u32
 }
 
 impl CoolingBuffer {
@@ -364,6 +377,7 @@ impl CoolingBuffer {
             m_extruder_ids,
             m_toolchange_prefix: writer.toolchange_prefix(),
             m_current_extruder: 0,
+            m_current_nozzle: 0,
             m_current_fan_speed: -1,
         };
         this.reset(writer.get_position(), config);
@@ -373,19 +387,22 @@ impl CoolingBuffer {
     /// CoolingBuffer.cpp:33-44
     pub fn reset(&mut self, position: Vec3d, config: &DynamicPrintConfig) {
         // BBS: add I and J axis to store center of arc
-        let travel_speed = config.flow_float("travel_speed", ConfigFlowDomain::Process, 0) as f32;
+        let travel_speed = config.float_at("travel_speed", self.m_current_nozzle) as f32;
         self.m_current_pos = [position.x as f32, position.y as f32, position.z as f32, 0.0, travel_speed, 0.0, 0.0];
         self.m_fan_speed = -1;
         self.m_additional_fan_speed = -1;
         self.m_current_fan_speed = -1;
     }
 
-    pub fn set_current_extruder(&mut self, extruder_id: u32) {
+    pub fn set_current_extruder(&mut self, extruder_id: u32, nozzle_id: usize) {
         self.m_current_extruder = extruder_id;
+        self.m_current_nozzle = nozzle_id;
     }
 
     /// CoolingBuffer.cpp:314-332
-    pub fn process_layer(&mut self, gcode: String, layer_id: usize, flush: bool, config: &DynamicPrintConfig) -> String {
+    ///
+    /// `config_index` is `m_gcodegen.get_filament_config_index(filament, layer)`.
+    pub fn process_layer(&mut self, gcode: String, layer_id: usize, flush: bool, config: &DynamicPrintConfig, config_index: &dyn Fn(u32, usize) -> usize) -> String {
         // Cache the input G-code.
         if self.m_gcode.is_empty() {
             self.m_gcode = gcode;
@@ -401,7 +418,7 @@ impl CoolingBuffer {
         let gcode = std::mem::take(&mut self.m_gcode);
         let mut per_extruder_adjustments = self.parse_layer_gcode(&gcode, config);
         let layer_time_stretched = calculate_layer_slowdown(&mut per_extruder_adjustments);
-        self.apply_layer_cooldown(&gcode, layer_id, layer_time_stretched, &per_extruder_adjustments, config)
+        self.apply_layer_cooldown(&gcode, layer_id, layer_time_stretched, &per_extruder_adjustments, config, config_index)
     }
 
     /// CoolingBuffer.cpp:334-556. Parse the layer G-code for the moves, which could be adjusted.
@@ -627,25 +644,54 @@ impl CoolingBuffer {
         per_extruder_adjustments
     }
 
-    /// CoolingBuffer.cpp:728-815, the lambda `change_extruder_set_fan`
-    fn change_extruder_set_fan(&mut self, fan: &mut FanControl, new_gcode: &mut String, layer_id: usize, layer_time: f32, config: &DynamicPrintConfig) {
+    /// CoolingBuffer.cpp:760-893, the lambda `change_extruder_set_fan`
+    #[allow(clippy::too_many_arguments)]
+    fn change_extruder_set_fan(
+        &mut self,
+        fan: &mut FanControl,
+        new_gcode: &mut String,
+        layer_id: usize,
+        layer_time: f32,
+        config: &DynamicPrintConfig,
+        config_index: &dyn Fn(u32, usize) -> usize,
+        immediately_apply: bool,
+    ) {
         let id = self.m_current_extruder as usize;
-        let fan_min_speed = config.flow_float("fan_min_speed", ConfigFlowDomain::Filament, self.m_current_extruder) as f32;
+        // The per-variant options take the extruder variant the filament prints with on this layer
+        let config_index = config_index(self.m_current_extruder, layer_id);
+        let fan_min_speed = config.float_at("fan_min_speed", config_index) as f32;
         let mut fan_speed_new = if config.bool_at("reduce_fan_stop_start_freq", id) { fan_min_speed } else { 0.0 };
-        let mut additional_fan_speed_new = config.flow_int("additional_cooling_fan_speed", ConfigFlowDomain::Filament, self.m_current_extruder);
-        let mut close_fan_the_first_x_layers = config.int_at("close_fan_the_first_x_layers", id);
+        let mut additional_fan_speed_new = config.int_at("additional_cooling_fan_speed", config_index);
+        let close_fan_the_first_x_layers = config.int_at("close_fan_the_first_x_layers", id);
         // Is the fan speed ramp enabled?
         let full_fan_speed_layer = config.int_at("full_fan_speed_layer", id);
+        // ORCA: explicit per-filament first-layer override (-1 = disabled, 0-100 = forced PWM percent on layer 0).
+        // The override is only honoured when the "No cooling for the first" gate is 0; otherwise the gate would
+        // force layers 1..N-1 to zero while the override sets layer 0 to a non-zero value, which is confusing
+        // and non-monotonic.
+        let initial_layer_fan_speed = config.int_at("initial_layer_fan_speed", id);
+        let has_initial_layer_override = initial_layer_fan_speed >= 0 && close_fan_the_first_x_layers <= 0;
         fan.supp_interface_fan_speed = config.int_at("support_material_interface_fan_speed", id);
 
-        if close_fan_the_first_x_layers <= 0 && full_fan_speed_layer > 0 {
-            // When ramping up fan speed from close_fan_the_first_x_layers to full_fan_speed_layer, force close_fan_the_first_x_layers above zero,
-            // so there will be a zero fan speed at least at the 1st layer.
-            close_fan_the_first_x_layers = 1;
-        }
+        // ORCA: with N=0 and M>0 the ramp starts on layer 0 at a factor of 1/M and reaches 100% at layer M-1.
+        //
+        // ORCA: First-layer hard override (`initial_layer_fan_speed`). When the user has set this option to a
+        // value >= 0, layer 0 emits exactly that percentage so the entire first layer
+        // is at one stable fan speed. From layer 1 onwards the regular logic resumes.
         let layer_id = layer_id as i32;
-        if layer_id >= close_fan_the_first_x_layers {
-            let fan_max_speed = config.flow_float("fan_max_speed", ConfigFlowDomain::Filament, self.m_current_extruder) as f32;
+        if has_initial_layer_override && layer_id == 0 {
+            fan_speed_new = initial_layer_fan_speed as f32;
+            *fan = FanControl {
+                overhang_fan_speed: initial_layer_fan_speed,
+                internal_bridge_fan_speed: initial_layer_fan_speed,
+                supp_interface_fan_speed: initial_layer_fan_speed,
+                ironing_fan_speed: initial_layer_fan_speed,
+                ..Default::default()
+            };
+            // additional_fan_speed_new is left at its configured value (auxiliary fan is independent of the
+            // part-cooling override).
+        } else if layer_id >= close_fan_the_first_x_layers {
+            let fan_max_speed = config.float_at("fan_max_speed", config_index) as f32;
             let slow_down_layer_time = config.float_at("slow_down_layer_time", id) as f32;
             let fan_cooling_layer_time = config.float_at("fan_cooling_layer_time", id) as f32;
             // BBS: always enable the fan speed interpolation according to layer time
@@ -659,10 +705,22 @@ impl CoolingBuffer {
             }
             fan.overhang_fan_speed = config.int_at("overhang_fan_speed", id);
             if layer_id >= close_fan_the_first_x_layers && layer_id + 1 < full_fan_speed_layer {
-                // Ramp up the fan speed from close_fan_the_first_x_layers to full_fan_speed_layer.
-                let factor = (layer_id + 1 - close_fan_the_first_x_layers) as f32 / (full_fan_speed_layer - close_fan_the_first_x_layers) as f32;
-                fan_speed_new = (fan_speed_new.mul_add(factor, 0.5) as i32).clamp(0, 255) as f32;
-                fan.overhang_fan_speed = ((fan.overhang_fan_speed as f32).mul_add(factor, 0.5) as i32).clamp(0, 255);
+                if has_initial_layer_override && close_fan_the_first_x_layers == 0 && full_fan_speed_layer > 1 {
+                    // ORCA: Option-B anchored ramp. When the first-layer override is configured and there's
+                    // no "no cooling" gate, the ramp interpolates linearly from `initial_layer_fan_speed` on
+                    // layer 0 up to the computed target on layer `full_fan_speed_layer - 1` instead of
+                    // scaling the target by `factor` from zero.
+                    let anchor = initial_layer_fan_speed as f32;
+                    let denom = (full_fan_speed_layer - 1) as f32;
+                    let t = layer_id as f32 / denom;
+                    fan_speed_new = ((t.mul_add(fan_speed_new - anchor, anchor) + 0.5) as i32).clamp(0, 255) as f32;
+                    fan.overhang_fan_speed = ((t.mul_add(fan.overhang_fan_speed as f32 - anchor, anchor) + 0.5) as i32).clamp(0, 255);
+                } else {
+                    // Ramp up the fan speed from close_fan_the_first_x_layers to full_fan_speed_layer.
+                    let factor = (layer_id + 1 - close_fan_the_first_x_layers) as f32 / (full_fan_speed_layer - close_fan_the_first_x_layers) as f32;
+                    fan_speed_new = (fan_speed_new.mul_add(factor, 0.5) as i32).clamp(0, 255) as f32;
+                    fan.overhang_fan_speed = ((fan.overhang_fan_speed as f32).mul_add(factor, 0.5) as i32).clamp(0, 255);
+                }
             }
             fan.supp_interface_fan_speed = config.int_at("support_material_interface_fan_speed", id);
             fan.supp_interface_fan_control = fan.supp_interface_fan_speed >= 0;
@@ -687,10 +745,15 @@ impl CoolingBuffer {
             fan_speed_new = 0.0;
             additional_fan_speed_new = 0;
         }
-        if fan_speed_new != self.m_fan_speed as f32 {
+        // A tool change may keep the same configured base fan speed while the physical fan is
+        // still running at the previous filament's overhang speed. Restore the base speed before
+        // emitting G-code for the new tool in that case.
+        if fan_speed_new != self.m_fan_speed as f32 || (immediately_apply && self.m_current_fan_speed as f32 != fan_speed_new) {
             self.m_fan_speed = fan_speed_new as i32;
-            self.m_current_fan_speed = self.m_fan_speed;
-            *new_gcode += &GCodeWriter::set_fan_flavor(gcode_flavor(config), self.m_fan_speed as u32);
+            self.m_current_fan_speed = fan_speed_new as i32;
+            if immediately_apply {
+                *new_gcode += &GCodeWriter::set_fan_flavor(gcode_flavor(config), self.m_fan_speed as u32, part_cooling_fan_min_pwm(config));
+            }
         }
         if additional_fan_speed_new != self.m_additional_fan_speed {
             self.m_additional_fan_speed = additional_fan_speed_new;
@@ -700,13 +763,23 @@ impl CoolingBuffer {
         }
     }
 
-    /// CoolingBuffer.cpp:693-1010. Apply slow down over G-code lines stored in per_extruder_adjustments, enable fan if needed.
+    /// CoolingBuffer.cpp:722-1108. Apply slow down over G-code lines stored in per_extruder_adjustments, enable fan if needed.
     /// Returns the adjusted G-code.
     ///
     /// `layer_id` is used to disable the fan for the first n layers, `layer_time` is the total time of this layer after
     /// slow down, used to control the fan.
-    fn apply_layer_cooldown(&mut self, gcode: &str, layer_id: usize, layer_time: f32, per_extruder_adjustments: &[PerExtruderAdjustments], config: &DynamicPrintConfig) -> String {
+    #[allow(clippy::too_many_arguments)]
+    fn apply_layer_cooldown(
+        &mut self,
+        gcode: &str,
+        layer_id: usize,
+        layer_time: f32,
+        per_extruder_adjustments: &[PerExtruderAdjustments],
+        config: &DynamicPrintConfig,
+        config_index: &dyn Fn(u32, usize) -> usize,
+    ) -> String {
         let flavor = gcode_flavor(config);
+        let min_pwm = part_cooling_fan_min_pwm(config);
         let auxiliary_fan = config.boolean("auxiliary_fan");
         // First sort the adjustment lines by of multiple extruders by their position in the source G-code.
         let mut lines: Vec<&CoolingLine> = per_extruder_adjustments.iter().flat_map(|adj| &adj.lines).collect();
@@ -717,7 +790,7 @@ impl CoolingBuffer {
         let mut fan = FanControl::default();
         let mut pos = 0;
         let mut current_feedrate = 0;
-        self.change_extruder_set_fan(&mut fan, &mut new_gcode, layer_id, layer_time, config);
+        self.change_extruder_set_fan(&mut fan, &mut new_gcode, layer_id, layer_time, config, config_index, true);
 
         // Orca: Reduce set fan commands by deferring the GCodeWriter::set_fan calls. Inspired by SuperSlicer
         // The fan speed change requests that are active.
@@ -737,7 +810,7 @@ impl CoolingBuffer {
                 if let Some(new_extruder) = from_chars(&gcode[line_start + self.m_toolchange_prefix.len()..line_end]) {
                     if new_extruder != self.m_current_extruder {
                         self.m_current_extruder = new_extruder;
-                        self.change_extruder_set_fan(&mut fan, &mut new_gcode, layer_id, layer_time, config);
+                        self.change_extruder_set_fan(&mut fan, &mut new_gcode, layer_id, layer_time, config, config_index, true);
                     }
                 }
                 new_gcode += &gcode[line_start..line_end];
@@ -879,23 +952,25 @@ impl CoolingBuffer {
             }
 
             if need_set_fan {
-                if overhang_request {
-                    new_gcode += &GCodeWriter::set_fan_flavor(flavor, fan.overhang_fan_speed as u32);
-                    self.m_current_fan_speed = fan.overhang_fan_speed;
+                let speed = if overhang_request {
+                    fan.overhang_fan_speed
                 } else if internal_bridge_request {
-                    new_gcode += &GCodeWriter::set_fan_flavor(flavor, fan.internal_bridge_fan_speed as u32);
-                    self.m_current_fan_speed = fan.internal_bridge_fan_speed;
+                    // ORCA: Add support for separate internal bridge fan speed control
+                    fan.internal_bridge_fan_speed
                 } else if support_interface_request {
-                    new_gcode += &GCodeWriter::set_fan_flavor(flavor, fan.supp_interface_fan_speed as u32);
-                    self.m_current_fan_speed = fan.supp_interface_fan_speed;
+                    fan.supp_interface_fan_speed
                 } else if ironing_request {
-                    new_gcode += &GCodeWriter::set_fan_flavor(flavor, fan.ironing_fan_speed as u32);
-                    self.m_current_fan_speed = fan.ironing_fan_speed;
+                    fan.ironing_fan_speed
                 } else if force_resume_request && self.m_current_fan_speed != -1 {
-                    new_gcode += &GCodeWriter::set_fan_flavor(flavor, self.m_current_fan_speed as u32);
+                    new_gcode += &GCodeWriter::set_fan_flavor(flavor, self.m_current_fan_speed as u32, min_pwm);
                     force_resume_request = false;
+                    self.m_current_fan_speed
                 } else {
-                    new_gcode += &GCodeWriter::set_fan_flavor(flavor, self.m_fan_speed as u32);
+                    self.m_fan_speed
+                };
+                if self.m_current_fan_speed != speed {
+                    new_gcode += &GCodeWriter::set_fan_flavor(flavor, speed as u32, min_pwm);
+                    self.m_current_fan_speed = speed;
                 }
                 need_set_fan = false;
             }
@@ -907,7 +982,7 @@ impl CoolingBuffer {
     }
 }
 
-/// CoolingBuffer.cpp:636-691. Calculate slow down for all the extruders; the time of the layer after it.
+/// CoolingBuffer.cpp:664-720. Calculate slow down for all the extruders; the time of the layer after it.
 fn calculate_layer_slowdown(per_extruder_adjustments: &mut [PerExtruderAdjustments]) -> f32 {
     // Sort the extruders by an increasing slow_down_layer_time.
     // The layers with a lower slow_down_layer_time are slowed down

@@ -5,6 +5,7 @@
 
 pub(crate) mod do_export;
 mod extrude;
+mod nozzle_placeholders;
 mod placeholder_parser_integration;
 mod process_layer;
 mod travel;
@@ -31,7 +32,7 @@ use crate::gcode::seam_placer::SeamPlacer;
 use crate::gcode::small_area_infill_flow_compensator::SmallAreaInfillFlowCompensator;
 use crate::gcode::spiral_vase::SpiralVase;
 use crate::print::{layer_object_config, object_config, Print, PrintInstance};
-use libslic3r_snapmaker::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
+use libslic3r::config::{ConfigBase, DynamicConfig};
 use libslic3r::extrusion_entity::ExtrusionRole;
 use libslic3r::geometry::{Point, Vec2d};
 use libslic3r::layer::Layer;
@@ -225,8 +226,9 @@ pub struct GCode<'a> {
     m_enable_cooling_markers: bool,
     m_enable_exclude_object: bool,
     m_label_objects_ids: Vec<usize>,
-    /// ORCA: Add support for role based fan speed control
-    m_is_role_based_fan_on: BTreeSet<&'static str>,
+    /// ORCA: Add support for role based fan speed control: the markers that are on, with the layer they were last written at
+    /// (`m_role_based_fan_marker_layer`)
+    m_is_role_based_fan_on: BTreeMap<&'static str, i32>,
     /// Markers for the Pressure Equalizer to recognize the extrusion type.
     /// The Pressure Equalizer removes the markers from the final G-code.
     m_enable_extrusion_role_markers: bool,
@@ -293,6 +295,14 @@ pub struct GCode<'a> {
     m_multi_flow_segment_path_average_mm3_per_mm: f64,
     /// Constrains the PA change request to the first extrusion segment.
     m_multi_flow_segment_path_pa_set: bool,
+    /// The mode of independent carriages the plate prints in (GCode.hpp:895).
+    m_imex_parallel_mode: String,
+    /// The objects the filament that goes out has printed, for `M624` (GCode.hpp:945).
+    m_filament_instances_code: String,
+    /// The layer the configuration columns are resolved at (GCode.hpp:949).
+    pub(crate) m_cur_layer_idx: usize,
+    /// What a calibration puts over the configuration (GCode.hpp:746).
+    m_calib_config: DynamicConfig,
     /// Adaptive PA last set flow to enable issuing of PA change commands when adaptive PA for overhangs is enabled
     m_last_mm3_mm: f64,
     pub(crate) m_print_statistics: PrintStatistics,
@@ -321,7 +331,7 @@ impl<'a> GCode<'a> {
             m_enable_cooling_markers: false,
             m_enable_exclude_object: false,
             m_label_objects_ids: Vec::new(),
-            m_is_role_based_fan_on: BTreeSet::new(),
+            m_is_role_based_fan_on: BTreeMap::new(),
             m_enable_extrusion_role_markers: false,
             m_last_processor_extrusion_role: ExtrusionRole::None,
             m_layer_count: 0,
@@ -362,6 +372,10 @@ impl<'a> GCode<'a> {
             m_initial_layer_extruders: BTreeSet::new(),
             m_multi_flow_segment_path_average_mm3_per_mm: 0.0,
             m_multi_flow_segment_path_pa_set: false,
+            m_imex_parallel_mode: String::new(),
+            m_filament_instances_code: String::new(),
+            m_cur_layer_idx: 0,
+            m_calib_config: DynamicConfig::default(),
             m_last_mm3_mm: 0.0,
             m_print_statistics: PrintStatistics::default(),
         })
@@ -409,14 +423,72 @@ impl<'a> GCode<'a> {
         reserved_tag(tag, self.is_bbl_printer())
     }
 
-    /// GCode.hpp:662-667
-    pub fn process_flow_value(&self, key: &str) -> f64 {
-        self.m_config.flow_float(key, ConfigFlowDomain::Process, self.m_writer.extruder_id_or_0())
+    /// GCode.cpp:5081-5086 `size_t GCode::cur_extruder_index() const`
+    pub fn cur_extruder_index(&self) -> usize {
+        self.get_extruder_id(self.filament_id())
     }
 
-    /// `get_value_at(m_config, m_config.<key>, ConfigFlowDomain::Filament, m_writer.extruder()->id())`
-    pub fn filament_flow_value(&self, key: &str) -> f64 {
-        self.m_config.flow_float(key, ConfigFlowDomain::Filament, self.m_writer.extruder_id_or_0())
+    /// GCode.cpp:5088-5094
+    pub fn get_extruder_id(&self, filament_id: u32) -> usize {
+        self.print.get_extruder_id(filament_id)
+    }
+
+    /// GCode.cpp:5096-5104: the column of a filament's options at the current layer.
+    pub fn get_filament_config_index(&self, filament_id: i32) -> usize {
+        self.print.get_filament_config_indx(filament_id, self.m_cur_layer_idx as i32) as usize
+    }
+
+    /// GCode.cpp:5112-5119: the column of the machine's and the process's options at the current layer.
+    pub fn get_nozzle_config_index(&self, filament_id: i32) -> usize {
+        self.print.get_nozzle_config_index(filament_id, self.m_cur_layer_idx as i32) as usize
+    }
+
+    /// `m_writer.filament()->id()`
+    pub(crate) fn filament_id(&self) -> u32 {
+        self.m_writer.filament().expect("a filament is active").id()
+    }
+
+    fn filament_column(&self) -> usize {
+        self.get_filament_config_index(self.filament_id() as i32)
+    }
+
+    pub(crate) fn nozzle_column(&self) -> usize {
+        self.get_nozzle_config_index(self.filament_id() as i32)
+    }
+
+    /// GCode.cpp:2202 `FILAMENT_CONFIG(OPT)` of a `ConfigOptionFloats` or `ConfigOptionPercents`.
+    pub(crate) fn filament_float(&self, key: &str) -> f64 {
+        self.m_config.float_at(key, self.filament_column())
+    }
+
+    /// `FILAMENT_CONFIG(OPT)` of a `ConfigOptionInts` or `ConfigOptionEnumsGeneric`.
+    pub(crate) fn filament_int(&self, key: &str) -> i32 {
+        self.m_config.int_at(key, self.filament_column())
+    }
+
+    /// `FILAMENT_CONFIG(OPT)` of a `ConfigOptionBools`.
+    pub(crate) fn filament_bool(&self, key: &str) -> bool {
+        self.m_config.bool_at(key, self.filament_column())
+    }
+
+    /// GCode.cpp:2203 `NOZZLE_CONFIG(OPT)` of a `ConfigOptionFloats`.
+    pub(crate) fn nozzle_float(&self, key: &str) -> f64 {
+        self.m_config.float_at(key, self.nozzle_column())
+    }
+
+    /// `NOZZLE_CONFIG(OPT)` of a `ConfigOptionInts`.
+    pub(crate) fn nozzle_int(&self, key: &str) -> i32 {
+        self.m_config.int_at(key, self.nozzle_column())
+    }
+
+    /// `NOZZLE_CONFIG(OPT)` of a `ConfigOptionBools`.
+    pub(crate) fn nozzle_bool(&self, key: &str) -> bool {
+        self.m_config.bool_at(key, self.nozzle_column())
+    }
+
+    /// `m_config.get_abs_value_at(key, get_nozzle_config_index(m_writer.filament()->id()))`
+    pub(crate) fn nozzle_abs_value(&self, key: &str) -> f64 {
+        self.m_config.get_abs_value_at(key, self.nozzle_column()).unwrap_or_else(|e| panic!("{key}: {e}"))
     }
 
     /// GCode.hpp:674. On the first printing layer. This flag triggers first layer speeds.
@@ -617,9 +689,10 @@ impl<'a> GCode<'a> {
         )
     }
 
+    /// GCode.cpp:2201 `EXTRUDER_CONFIG(extruder_offset)`
     fn extruder_offset(&self) -> Vec2d {
-        match self.m_writer.extruder() {
-            Some(extruder) => self.m_config.point_at("extruder_offset", extruder.id() as usize),
+        match self.m_writer.filament() {
+            Some(filament) => self.m_config.point_at("extruder_offset", filament.extruder_id()),
             None => Vec2d::new(0.0, 0.0),
         }
     }

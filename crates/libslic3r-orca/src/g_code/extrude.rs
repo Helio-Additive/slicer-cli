@@ -1,34 +1,39 @@
-//! GCode.cpp:7226-7782 and 7845-8646: layer changes and the extrusion of loops, paths, infill and support.
+//! GCode.cpp:8422-9135 and 9195-10407: layer changes and the extrusion of loops, paths, infill and support.
 
 use super::{role_number, role_to_string, ETags, ExportResult, GCode};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::extruder::cpp_min;
-use libslic3r_snapmaker::extrusion_entity::extrusion_loop_sloped;
-use crate::g_code_writer::full_gcode_comment;
+use crate::extrusion_entity::extrusion_loop_sloped;
+use crate::g_code_writer::{full_gcode_comment, GCodeFormatter};
 use crate::gcode::extrusion_processor::ProcessedPoint;
+use crate::gcode::wipe_path_helpers::wipe_on_loops_destination;
 use crate::print::region_config;
-use crate::print_config::enums::{GCodeFlavor, InfillPattern};
-use libslic3r_snapmaker::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
+use crate::print_config::enums::{ArcFittingMode, GCodeFlavor, InfillPattern, WallDirection};
+use crate::shortest_path::chain_and_reorder_extrusion_entities;
 use libslic3r::aabb_tree_lines::LinesDistancer;
 use libslic3r::arc_fitter::EMovePathType;
 use libslic3r::circle::ArcDirection;
-use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionFloat, ConfigOptionInt, ConfigOptionString, DynamicConfig, FloatOrPercent};
+use libslic3r::config::{ConfigEnum, ConfigOptionFloat, ConfigOptionInt, ConfigOptionString, DynamicConfig};
 use libslic3r::extrusion_entity::{
-    is_bridge, is_infill, is_perimeter, is_top_surface, ExtrusionEntity, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole,
+    is_bridge, is_infill, is_perimeter, is_support, is_top_surface, ExtrusionEntity, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole,
     ExtrusionMultiPath, ExtrusionPath, ExtrusionPathSloped, ExtrusionRole,
 };
 use libslic3r::g_code_writer::format_g;
 use libslic3r::geometry::{Line, Point, Polyline, Vec2d, Vec3d};
-use libslic3r::libslic3r::{lerp, scaling_factor};
-use libslic3r::shortest_path::chain_and_reorder_extrusion_entities;
-use libslic3r::libslic3r::EPSILON;
+use libslic3r::libslic3r::{lerp, scaled_epsilon, scaling_factor, EPSILON};
+use libslic3r::print_config::enums::SupportType;
 use std::f64::consts::PI;
 
 /// PrintConfig.hpp:184 `enum class SeamScarfType`
 const SEAM_SCARF_EXTERNAL: i32 = 1;
 const SEAM_SCARF_ALL: i32 = 2;
 
-/// PrintConfig.hpp:272 `enum OverhangFanThreshold`
+/// libslic3r.h:94 `SMALL_PERIMETER_LENGTH`
+fn small_perimeter_length(length: f64) -> f64 {
+    length / scaling_factor() * 2.0 * PI
+}
+
+/// PrintConfig.hpp `enum OverhangFanThreshold`
 const OVERHANG_THRESHOLD_NONE: i32 = 0;
 
 /// GCode.hpp:450-463 `struct ObjectByExtruder::Island::Region`
@@ -64,17 +69,8 @@ fn entity_as_polyline(entity: &ExtrusionEntityType) -> ExportResult<Polyline> {
     })
 }
 
-/// A flow-variant value that may be a percentage, resolved as GCode.cpp does it: `value * 0.01 * base`.
-fn percent_of(fop: FloatOrPercent, base: f64) -> f64 {
-    if fop.percent {
-        fop.value * 0.01 * base
-    } else {
-        fop.value
-    }
-}
-
 impl<'a> GCode<'a> {
-    /// GCode.cpp:7226-7237
+    /// GCode.cpp:8422-8433
     pub(super) fn set_extruders(&mut self, extruder_ids: &[u32]) {
         self.m_writer.set_extruders(extruder_ids.to_vec());
 
@@ -82,7 +78,7 @@ impl<'a> GCode<'a> {
         self.m_wipe.enable = extruder_ids.iter().any(|&id| self.m_config.bool_at("wipe", id as usize));
     }
 
-    /// GCode.cpp:7248-7259
+    /// GCode.cpp:8482-8493
     pub(super) fn preamble(&mut self) -> String {
         let gcode = self.m_writer.preamble();
 
@@ -95,7 +91,7 @@ impl<'a> GCode<'a> {
         gcode
     }
 
-    /// GCode.cpp:7262-7295. called by GCode::process_layer()
+    /// GCode.cpp:8496-8527. called by GCode::process_layer()
     pub(super) fn change_layer(&mut self, print_z: f64) -> String {
         let mut gcode = String::new();
         if self.m_layer_count > 0 {
@@ -105,9 +101,9 @@ impl<'a> GCode<'a> {
         }
         // BBS
         let z = print_z + self.m_config.float("z_offset"); // in unscaled coordinates
-        if self.m_config.bool_at("retract_when_changing_layer", self.m_writer.extruder_id_or_0() as usize) && self.m_writer.will_move_z(z) {
+        if self.filament_bool("retract_when_changing_layer") && self.m_writer.will_move_z(z) {
             let lift_type = self.layer_change_lift_type();
-            gcode += &self.retract(false, false, lift_type, ExtrusionRole::None);
+            gcode += &self.retract(false, false, lift_type, false, ExtrusionRole::None);
         }
 
         self.m_writer.add_object_change_labels(&mut gcode);
@@ -129,20 +125,6 @@ impl<'a> GCode<'a> {
         gcode
     }
 
-    /// `m_wipe.path = ...` at the end of extrude_loop and extrude_multi_path.
-    fn set_wipe_path(&mut self, paths: &[ExtrusionPath]) {
-        let mut wipe_path = Polyline::new();
-        for path in paths {
-            // BBS: Don't need to save duplicated point into wipe path
-            if !wipe_path.empty() && !path.empty() && wipe_path.last_point() == path.first_point() {
-                wipe_path.append_iter(&path.polyline.points[1..]);
-            } else {
-                wipe_path.append(&path.polyline); // TODO: don't limit wipe to last path
-            }
-        }
-        self.m_wipe.path = wipe_path;
-    }
-
     /// Orca: Adaptive PA: calculate average mm3_per_mm value over the length of the loop.
     /// This is used for adaptive PA
     fn average_multi_flow_segment_path(&mut self, paths: &[ExtrusionPath]) {
@@ -162,7 +144,9 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:7319-7597
+    /// GCode.cpp:8555-8868
+    ///
+    /// The C++ also adds the seam gap and the scarf to the statistics the app's preview shows.
     pub(super) fn extrude_loop(
         &mut self,
         mut extrusion_loop: ExtrusionLoop,
@@ -179,7 +163,11 @@ impl<'a> GCode<'a> {
 
         if spiral_mode && !is_hole {
             // if spiral vase, we have to ensure that all contour are in the same orientation.
-            extrusion_loop.make_counter_clockwise();
+            if self.m_config.int("wall_direction") == WallDirection::CounterClockwise as i32 {
+                extrusion_loop.make_counter_clockwise();
+            } else {
+                extrusion_loop.make_clockwise();
+            }
         }
 
         // find the point of the loop that is closest to the current extruder position
@@ -195,7 +183,7 @@ impl<'a> GCode<'a> {
             _ => extrusion_loop.split_at(&last_pos, false, 0.001 / scaling_factor()),
         }
 
-        let extruder_id = self.m_writer.extruder_id_or_0() as usize;
+        let extruder_id = self.cur_extruder_index();
         let seam_scarf_type = self.m_config.int("seam_slope_type");
         let mut enable_seam_slope = ((seam_scarf_type == SEAM_SCARF_EXTERNAL && !is_hole) || seam_scarf_type == SEAM_SCARF_ALL)
             && !spiral_mode
@@ -231,12 +219,11 @@ impl<'a> GCode<'a> {
 
         // SoftFever: check loop lenght for small perimeter.
         let mut small_peri_speed = -1.0;
-        // libslic3r.h:87 `SMALL_PERIMETER_LENGTH`
-        let small_perimeter_length = |threshold: f64| threshold / scaling_factor() * 2.0 * PI;
-        if speed == -1.0 && extrusion_loop.length() <= small_perimeter_length(self.process_flow_value("small_perimeter_threshold")) {
-            let small_perimeter_speed = self.process_flow_percent("small_perimeter_speed");
-            let outer_wall_speed = self.process_flow_value("outer_wall_speed");
-            small_peri_speed = if small_perimeter_speed.value == 0.0 { outer_wall_speed * 0.5 } else { percent_of(small_perimeter_speed, outer_wall_speed) };
+        if speed == -1.0 && extrusion_loop.length() <= small_perimeter_length(self.nozzle_float("small_perimeter_threshold")) {
+            let nozzle = self.nozzle_column();
+            let small_perimeter_speed = self.m_config.float_or_percent_at("small_perimeter_speed", nozzle);
+            let outer_wall_speed = self.nozzle_float("outer_wall_speed");
+            small_peri_speed = if small_perimeter_speed.value == 0.0 { outer_wall_speed * 0.5 } else { small_perimeter_speed.get_abs_value(outer_wall_speed) };
         }
 
         // extrude along the path
@@ -303,7 +290,7 @@ impl<'a> GCode<'a> {
 
             // Calculate the sloped loop
             let mut new_loop =
-                extrusion_loop_sloped(&paths, seam_gap, slope_min_length, slope_max_segment_length, start_slope_ratio, extrusion_loop.loop_role());
+                extrusion_loop_sloped(&mut paths, seam_gap, slope_min_length, slope_max_segment_length, start_slope_ratio, extrusion_loop.loop_role());
             new_loop.clip_slope(seam_gap, false);
 
             // Then extrude it. ExtrusionEntity.cpp:527-544 `get_all_paths`
@@ -328,65 +315,37 @@ impl<'a> GCode<'a> {
             }
         }
 
-        // BBS
-        if self.m_wipe.enable {
-            self.set_wipe_path(&paths);
-        }
+        // Orca: share the post-extrusion nozzle position between wipe_inward and wipe_on_loops.
+        let is_ccw = extrusion_loop.is_counter_clockwise();
 
-        // make a little move inwards before leaving loop
-        let (front, back) = (&paths[0].polyline.points, &paths[paths.len() - 1].polyline.points);
-        if self.m_config.boolean("wipe_on_loops")
-            && paths[paths.len() - 1].role == ExtrusionRole::ExternalPerimeter
+        let (front, back) = (&paths[0], &paths[paths.len() - 1]);
+        let wipe_on_loops_dest = if self.m_config.boolean("wipe_on_loops")
+            && back.role == ExtrusionRole::ExternalPerimeter
             && self.m_layer.is_some()
             && self.m_config.int("wall_loops") > 1
-            && front.len() >= 2
-            && back.len() >= 3
+            && front.polyline.points.len() >= 2
+            && back.polyline.points.len() >= 2
         {
-            // detect angle between last and first segment
-            // the side depends on the original winding order of the polygon (inwards for contours, outwards for holes)
-            // FIXME improve the algorithm in case the loop is tiny.
-            // FIXME improve the algorithm in case the loop is split into segments with a low number of points (see the Point b query).
-            let mut a = front[1]; // second point
-            let mut b = back[back.len() - 3]; // second to last point
-            let inwards = is_hole == extrusion_loop.is_counter_clockwise();
-            if inwards {
-                // swap points
-                std::mem::swap(&mut a, &mut b);
-            }
+            wipe_on_loops_destination(&paths, nozzle_diameter / scaling_factor(), is_ccw, is_hole)
+        } else {
+            None
+        };
 
-            let mut angle = front[0].ccw_angle(&a, &b) / 3.0;
+        // Orca: store loop paths in print order because inward offsets use this orientation.
+        if self.m_wipe.enable && self.filament_bool("wipe") {
+            self.m_wipe.update_path(&paths, false);
+        }
 
-            // turn inwards if contour, turn outwards if hole
-            if inwards {
-                angle *= -1.0;
-            }
-
-            // create the destination point along the first segment and rotate it
-            // we make sure we don't exceed the segment length because we don't know
-            // the rotation of the second segment so we might cross the object boundary
-            let p1 = Vec2d::new(front[0].x as f64, front[0].y as f64);
-            let p2 = Vec2d::new(front[1].x as f64, front[1].y as f64);
-            let v = Vec2d::new(p2.x - p1.x, p2.y - p1.y);
-            let nd = nozzle_diameter / scaling_factor();
-            let l2 = v.x * v.x + v.y * v.y;
-            // Shift by no more than a nozzle diameter.
-            // FIXME Hiding the seams will not work nicely for very densely discretized contours!
-            // BBS. shorten the travel distant before the wipe path
-            let threshold = 0.2;
-            let mut pt = Point::new((p1.x + v.x * threshold) as i64, (p1.y + v.y * threshold) as i64);
-            if nd * nd < l2 {
-                let ratio = nd / l2.sqrt();
-                pt = Point::new((p1.x + threshold * v.x * ratio) as i64, (p1.y + threshold * v.y * ratio) as i64);
-            }
-            let pt = pt.rotate_around(angle, front[0]);
-            // generate the travel move
-            gcode += &self.m_writer.extrude_to_xy(self.point_to_gcode(pt), 0.0, "move inwards before travel", true);
+        // Orca: make the configured inward move before leaving the loop.
+        if let Some(destination) = wipe_on_loops_dest {
+            gcode += &self.m_writer.extrude_to_xy(self.point_to_gcode(destination), 0.0, "move inwards before travel", true);
+            self.set_last_pos(destination);
         }
 
         Ok(gcode)
     }
 
-    /// GCode.cpp:7395-7460
+    /// GCode.cpp:8645-8715
     fn wipe_inside_before_external_loop(
         &mut self,
         extrusion_loop: &ExtrusionLoop,
@@ -464,7 +423,7 @@ impl<'a> GCode<'a> {
         self.extrude_path(fake_path_wipe, "move inwards before retraction/seam", speed)
     }
 
-    /// GCode.cpp:7599-7643
+    /// GCode.cpp:8870-8904
     pub(super) fn extrude_multi_path(&mut self, multipath: &ExtrusionMultiPath, description: &str, speed: f64) -> ExportResult<String> {
         // extrude along the path
         let mut gcode = String::new();
@@ -479,16 +438,15 @@ impl<'a> GCode<'a> {
             self.m_multi_flow_segment_path_pa_set = true;
         }
 
-        // BBS
-        if self.m_wipe.enable {
-            self.set_wipe_path(&multipath.paths);
-            self.m_wipe.path.reverse();
+        // Orca: multipath wipes retrace the extrusion in reverse order.
+        if self.m_wipe.enable && self.filament_bool("wipe") {
+            self.m_wipe.update_path(&multipath.paths, true);
         }
 
         Ok(gcode)
     }
 
-    /// GCode.cpp:7645-7659
+    /// GCode.cpp:8906-8922
     pub(super) fn extrude_entity(
         &mut self,
         entity: &ExtrusionEntityType,
@@ -504,22 +462,48 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:7661-7674
+    /// GCode.cpp:8924-8950
     pub(super) fn extrude_path(&mut self, path: ExtrusionPath, description: &str, speed: f64) -> ExportResult<String> {
         // Orca: Reset average multipath flow as this is a single line, single extrude volumetric speed path
         self.m_multi_flow_segment_path_pa_set = false;
         self.m_multi_flow_segment_path_average_mm3_per_mm = 0.0;
         let gcode = self._extrude(&path, None, description, speed)?;
-        if self.m_wipe.enable {
+        if self.m_wipe.enable && self.filament_bool("wipe") {
+            self.m_wipe.reset_path();
+            let support_type = self.m_config.int("support_type");
+            let is_tree = support_type == SupportType::stTreeAuto as i32 || support_type == SupportType::stTree as i32;
+            let is_support_role = is_support(path.role);
             self.m_wipe.path = path.polyline;
-            self.m_wipe.path.reverse();
+            if is_tree && is_support_role {
+                let scaled_0_2 = 0.2 / scaling_factor();
+                let wipe_path = &mut self.m_wipe.path;
+                let last_point = wipe_path.last_point();
+                let distance_to_last = |a: Point| Line { a, b: last_point }.length();
+                if distance_to_last(wipe_path.first_point()) > scaled_0_2 {
+                    let mut min_dist = scaled_0_2;
+                    let mut i = 0;
+                    while i < wipe_path.points.len() {
+                        let dist = distance_to_last(wipe_path.points[i]);
+                        if dist < min_dist {
+                            min_dist = dist;
+                        }
+                        if min_dist < scaled_0_2 && dist > min_dist {
+                            break;
+                        }
+                        i += 1;
+                    }
+                    *wipe_path = Polyline::from_points(wipe_path.points[i - 1..].to_vec());
+                }
+            } else {
+                self.m_wipe.path.reverse();
+            }
         }
 
         Ok(gcode)
     }
 
-    /// GCode.cpp:7677-7696. Extrude perimeters: Decide where to put seams (hide or align seams).
-    pub(super) fn extrude_perimeters(&mut self, by_region: &[Region<'_>], is_first_layer: bool, is_infill_first: bool) -> ExportResult<String> {
+    /// GCode.cpp:8953-9010. Extrude perimeters: Decide where to put seams (hide or align seams).
+    pub(super) fn extrude_perimeters(&mut self, by_region: &[Region<'_>], is_first_layer: bool, is_infill_first: bool, unsupported_loops_only: bool) -> ExportResult<String> {
         let mut gcode = String::new();
         for (region_id, region) in by_region.iter().enumerate() {
             if region.perimeters.is_empty() {
@@ -533,14 +517,31 @@ impl<'a> GCode<'a> {
                 continue;
             }
 
+            if self.m_wipe.enable
+                && self.filament_bool("wipe")
+                && self.m_config.boolean("wipe_inward")
+                && self.m_config.float_or_percent("wipe_inward_distance").value > 0.0
+                && self.filament_float("wipe_distance") / scaling_factor() > scaled_epsilon()
+            {
+                return Err("wipe_inward is not ported yet".to_string());
+            }
+
+            // ORCA: loops flagged as extruded in mid air, out of reach of the layer below, are held back
+            // for a second pass after the infill that anchors them. Infill already precedes infill first walls.
+            let defer_unsupported = !is_infill_first;
+            let waits_for_infill = |ee: &ExtrusionEntityType| matches!(ee, ExtrusionEntityType::Loop(extrusion_loop) if extrusion_loop.print_after_infill);
+
             for ee in &region.perimeters {
+                if defer_unsupported && waits_for_infill(ee) != unsupported_loops_only {
+                    continue;
+                }
                 gcode += &self.extrude_entity(ee, "perimeter", -1.0, &region.perimeters)?;
             }
         }
         Ok(gcode)
     }
 
-    /// GCode.cpp:7699-7725. Chain the paths hierarchically by a greedy algorithm to minimize a travel distance.
+    /// GCode.cpp:9012-9047. Chain the paths hierarchically by a greedy algorithm to minimize a travel distance.
     pub(super) fn extrude_infill(&mut self, by_region: &[Region<'_>], ironing: bool) -> ExportResult<String> {
         let mut gcode = String::new();
         let extrusion_name = if ironing { "ironing" } else { "infill" };
@@ -551,31 +552,63 @@ impl<'a> GCode<'a> {
                 continue;
             }
             self.m_config.apply(region_config(self.print.get_print_region(region_id)), false);
-            chain_and_reorder_extrusion_entities(&mut extrusions, Some(&self.m_last_pos));
-            for fill in &extrusions {
+            chain_and_reorder_extrusion_entities(&mut extrusions, &self.m_last_pos);
+            for fill in extrusions {
                 if let ExtrusionEntityType::Collection(eec) = fill {
-                    for ee in &eec.chained_path_from_self(&self.m_last_pos, ExtrusionRole::Mixed).entities {
+                    let mut entities = eec.entities;
+                    if !eec.no_sort {
+                        chain_and_reorder_extrusion_entities(&mut entities, &self.m_last_pos);
+                    }
+                    for ee in &entities {
                         gcode += &self.extrude_entity(ee, extrusion_name, -1.0, &[])?;
                     }
                 } else {
-                    gcode += &self.extrude_entity(fill, extrusion_name, -1.0, &[])?;
+                    gcode += &self.extrude_entity(&fill, extrusion_name, -1.0, &[])?;
                 }
             }
         }
         Ok(gcode)
     }
 
-    /// GCode.cpp:7727-7782
+    /// GCode.cpp:9058-9074, the function `speed_for_path` of `extrude_support`.
+    fn support_speed_for_path(&self, length: f64, role: ExtrusionRole) -> f64 {
+        const DEFAULT_SPEED: f64 = -1.0;
+        if !is_support(role) || length > small_perimeter_length(self.nozzle_float("small_support_perimeter_threshold")) {
+            return DEFAULT_SPEED;
+        }
+
+        let base_speed = self.nozzle_float(if role == ExtrusionRole::SupportMaterialInterface { "support_interface_speed" } else { "support_speed" });
+
+        let small_support_perimeter_speed = self.m_config.float_or_percent_at("small_support_perimeter_speed", self.nozzle_column());
+        let small_perimeter_speed =
+            if small_support_perimeter_speed.value == 0.0 { base_speed * 0.5 } else { small_support_perimeter_speed.get_abs_value(base_speed) };
+
+        if small_perimeter_speed > 0.0 {
+            small_perimeter_speed
+        } else {
+            DEFAULT_SPEED
+        }
+    }
+
+    /// GCode.cpp:9049-9135
     pub(super) fn extrude_support(&mut self, support_fills: &ExtrusionEntityCollection, support_extrusion_role: ExtrusionRole) -> ExportResult<String> {
+        // Supports are removed after printing and gain nothing from high precision G-code but a larger file, so they are
+        // written with the standard precision, as the wipe tower is. Support ironing keeps it, as it smooths the surface
+        // the object is printed on.
+        let was_standard_precision = self.m_writer.force_standard_precision(support_extrusion_role != ExtrusionRole::Ironing);
+        let gcode = self.extrude_support_fills(support_fills, support_extrusion_role);
+        self.m_writer.force_standard_precision(was_standard_precision);
+        gcode
+    }
+
+    fn extrude_support_fills(&mut self, support_fills: &ExtrusionEntityCollection, support_extrusion_role: ExtrusionRole) -> ExportResult<String> {
         let mut gcode = String::new();
         let mut extrusions: Vec<ExtrusionEntityType> = support_fills
             .entities
             .iter()
             .filter(|ee| {
                 let role = entity_role(ee);
-                role == support_extrusion_role
-                    || (role == ExtrusionRole::SupportTransition && support_extrusion_role == ExtrusionRole::SupportMaterial)
-                    || (support_extrusion_role == ExtrusionRole::Mixed && role != ExtrusionRole::Ironing)
+                role == support_extrusion_role || (support_extrusion_role == ExtrusionRole::Mixed && role != ExtrusionRole::Ironing)
             })
             .cloned()
             .collect();
@@ -583,28 +616,34 @@ impl<'a> GCode<'a> {
             return Ok(gcode);
         }
 
-        chain_and_reorder_extrusion_entities(&mut extrusions, Some(&self.m_last_pos));
+        // ORCA: Respect no_sort to preserve support base outline->fill order.
+        if !support_fills.no_sort {
+            chain_and_reorder_extrusion_entities(&mut extrusions, &self.m_last_pos);
+        }
 
         for ee in &extrusions {
-            let label = match entity_role(ee) {
+            let role = entity_role(ee);
+            let label = match role {
                 ExtrusionRole::SupportMaterial => "support material",
                 ExtrusionRole::SupportMaterialInterface => "support material interface",
                 ExtrusionRole::Ironing => "support ironing",
                 _ => "support transition",
             };
-            // BBS
-            let speed = -1.0;
             gcode += &match ee {
-                ExtrusionEntityType::Path(path) => self.extrude_path(path.clone(), label, speed)?,
-                ExtrusionEntityType::MultiPath(multipath) => self.extrude_multi_path(multipath, label, speed)?,
-                ExtrusionEntityType::Loop(extrusion_loop) => self.extrude_loop(extrusion_loop.clone(), label, speed, &[], None)?,
+                ExtrusionEntityType::Path(path) => self.extrude_path(path.clone(), label, self.support_speed_for_path(path.length(), role))?,
+                ExtrusionEntityType::MultiPath(multipath) => {
+                    self.extrude_multi_path(multipath, label, self.support_speed_for_path(multipath.length(), role))?
+                }
+                ExtrusionEntityType::Loop(extrusion_loop) => {
+                    self.extrude_loop(extrusion_loop.clone(), label, self.support_speed_for_path(extrusion_loop.length(), role), &[], None)?
+                }
                 ExtrusionEntityType::Collection(collection) => self.extrude_support(collection, support_extrusion_role)?,
             };
         }
         Ok(gcode)
     }
 
-    /// GCode.cpp:7845-7862
+    /// GCode.cpp:9199-9216
     fn need_safc(&self, path: &ExtrusionPath) -> bool {
         if self.m_small_area_infill_flow_compensator.is_none() || !self.m_config.boolean("small_area_infill_flow_compensation") {
             return false;
@@ -621,21 +660,22 @@ impl<'a> GCode<'a> {
             || (path.role == ExtrusionRole::TopSolidInfill && supported("top_surface_pattern"))
     }
 
-    /// `process_flow_value` of an option that may be a percentage.
-    pub(super) fn process_flow_percent(&self, key: &str) -> FloatOrPercent {
-        self.m_config.flow_float_or_percent(key, ConfigFlowDomain::Process, self.m_writer.extruder_id_or_0())
+    /// GCode.cpp:9218-9240
+    fn calc_max_volumetric_speed(layer_height: f64, line_width: f64, coefficients: &str) -> f64 {
+        let cs: Vec<f64> = coefficients.split(' ').filter_map(|token| token.trim().parse().ok()).collect();
+        if cs.len() != 6 || cs.iter().all(|&v| v == 0.0) {
+            return f64::MAX;
+        }
+        let (x, y) = (layer_height, line_width);
+        // `cs[0] * x * x + cs[1] * y * y + cs[2] * x * y + cs[3] * x + cs[4] * y + cs[5]`, one expression of the C++, fused
+        let res = (cs[0] * x).mul_add(x, cs[1] * y * y);
+        let res = (cs[2] * x).mul_add(y, res);
+        cs[4].mul_add(y, cs[3].mul_add(x, res)) + cs[5]
     }
 
-    /// `process_flow_value` of a `ConfigOptionBools`.
-    fn process_flow_bool(&self, key: &str) -> bool {
-        self.m_config.flow_bool(key, ConfigFlowDomain::Process, self.m_writer.extruder_id_or_0())
-    }
-
-    /// `EXTRUDER_CONFIG(adaptive_pressure_advance) && get_value_at(m_config, m_config.enable_pressure_advance, ...)`
-    fn adaptive_pressure_advance(&self) -> bool {
-        let extruder_id = self.m_writer.extruder_id_or_0();
-        self.m_config.bool_at("adaptive_pressure_advance", extruder_id as usize)
-            && self.m_config.flow_bool("enable_pressure_advance", ConfigFlowDomain::Filament, extruder_id)
+    /// `nozzle_float` of an option that may be a percentage of `ratio_over`.
+    fn nozzle_float_or_percent(&self, key: &str, ratio_over: f64) -> f64 {
+        self.m_config.float_or_percent_at(key, self.nozzle_column()).get_abs_value(ratio_over)
     }
 
     /// The line that asks the post processor of adaptive pressure advance for a new value.
@@ -643,7 +683,8 @@ impl<'a> GCode<'a> {
         format!(
             ";{}T{} MM3MM:{} ACCEL:{} BR:{} RC:{} OV:{}\n",
             self.tag(ETags::PaChange),
-            self.m_writer.extruder_id_or_0(),
+            // The PA settings and the PA_CHANGE tags use the filament config index of the filament's extruder variant
+            self.get_filament_config_index(self.filament_id() as i32),
             format_g(mm3_per_mm, 6),
             acceleration,
             (role == ExtrusionRole::BridgeInfill || role == ExtrusionRole::OverhangPerimeter) as i32,
@@ -652,32 +693,32 @@ impl<'a> GCode<'a> {
         )
     }
 
-    /// GCode.cpp:7915-7970: the acceleration and the jerk of a path.
+    /// GCode.cpp:9445-9511: the acceleration and the jerk of a path.
     fn acceleration_and_jerk(&self, role: ExtrusionRole) -> (u32, f64) {
         let mut acceleration_i = 0;
         let mut jerk = 0.0;
         // adjust acceleration
-        let default_acceleration = self.process_flow_value("default_acceleration");
+        let default_acceleration = self.nozzle_float("default_acceleration");
         if default_acceleration > 0.0 {
-            // Snapmaker: flow variant -- resolve ratio_over (percent) accelerations against their base
-            // for the active variant. FloatOrPercent has no get_abs_value, so resolve by hand.
-            let outer_wall_acc = self.process_flow_value("outer_wall_acceleration");
-            let bridge_acc = percent_of(self.process_flow_percent("bridge_acceleration"), outer_wall_acc);
-            let sparse_acc = percent_of(self.process_flow_percent("sparse_infill_acceleration"), default_acceleration);
-            let solid_acc = percent_of(self.process_flow_percent("internal_solid_infill_acceleration"), default_acceleration);
-            let initial_layer_acceleration = self.process_flow_value("initial_layer_acceleration");
-            let inner_wall_acceleration = self.process_flow_value("inner_wall_acceleration");
-            let top_surface_acceleration = self.process_flow_value("top_surface_acceleration");
+            let of_role = |applies: bool, key: &str, base: f64| if applies { self.nozzle_float_or_percent(key, base) } else { 0.0 };
+            let outer_wall_acceleration = self.nozzle_float("outer_wall_acceleration");
+            let bridge_acceleration = of_role(is_bridge(role), "bridge_acceleration", outer_wall_acceleration);
+            let sparse_infill_acceleration = of_role(role == ExtrusionRole::InternalInfill, "sparse_infill_acceleration", default_acceleration);
+            let internal_solid_infill_acceleration =
+                of_role(role == ExtrusionRole::SolidInfill, "internal_solid_infill_acceleration", default_acceleration);
+            let initial_layer_acceleration = self.nozzle_float("initial_layer_acceleration");
+            let inner_wall_acceleration = self.nozzle_float("inner_wall_acceleration");
+            let top_surface_acceleration = self.nozzle_float("top_surface_acceleration");
             let acceleration = if self.on_first_layer() && initial_layer_acceleration > 0.0 {
                 initial_layer_acceleration
-            } else if bridge_acc > 0.0 && is_bridge(role) {
-                bridge_acc
-            } else if sparse_acc > 0.0 && role == ExtrusionRole::InternalInfill {
-                sparse_acc
-            } else if solid_acc > 0.0 && role == ExtrusionRole::SolidInfill {
-                solid_acc
-            } else if outer_wall_acc > 0.0 && role == ExtrusionRole::ExternalPerimeter {
-                outer_wall_acc
+            } else if bridge_acceleration > 0.0 {
+                bridge_acceleration
+            } else if sparse_infill_acceleration > 0.0 {
+                sparse_infill_acceleration
+            } else if internal_solid_infill_acceleration > 0.0 {
+                internal_solid_infill_acceleration
+            } else if outer_wall_acceleration > 0.0 && role == ExtrusionRole::ExternalPerimeter {
+                outer_wall_acceleration
             } else if inner_wall_acceleration > 0.0 && role == ExtrusionRole::Perimeter {
                 inner_wall_acceleration
             } else if top_surface_acceleration > 0.0 && is_top_surface(role) {
@@ -689,13 +730,13 @@ impl<'a> GCode<'a> {
         }
 
         // adjust X Y jerk
-        let default_jerk = self.process_flow_value("default_jerk");
+        let default_jerk = self.nozzle_float("default_jerk");
         if default_jerk > 0.0 {
-            let initial_layer_jerk = self.process_flow_value("initial_layer_jerk");
-            let outer_wall_jerk = self.process_flow_value("outer_wall_jerk");
-            let inner_wall_jerk = self.process_flow_value("inner_wall_jerk");
-            let top_surface_jerk = self.process_flow_value("top_surface_jerk");
-            let infill_jerk = self.process_flow_value("infill_jerk");
+            let initial_layer_jerk = self.nozzle_float("initial_layer_jerk");
+            let outer_wall_jerk = self.nozzle_float("outer_wall_jerk");
+            let inner_wall_jerk = self.nozzle_float("inner_wall_jerk");
+            let top_surface_jerk = self.nozzle_float("top_surface_jerk");
+            let infill_jerk = self.nozzle_float("infill_jerk");
             jerk = if self.on_first_layer() && initial_layer_jerk > 0.0 {
                 initial_layer_jerk
             } else if outer_wall_jerk > 0.0 && role == ExtrusionRole::ExternalPerimeter {
@@ -713,7 +754,49 @@ impl<'a> GCode<'a> {
         (acceleration_i, jerk)
     }
 
-    /// GCode.cpp:8007-8047: the speed of a path when the caller gives none.
+    /// GCode.cpp:9514-9563: the volume a path extrudes per millimetre, `_mm3_per_mm`.
+    ///
+    /// FIDELITY-NOTE: partial. The share of a sub-layer of a mixed colour (`m_sub_layer_flow_ratio`) is left out: the
+    /// layers of mixed filaments are not split yet.
+    fn mm3_per_mm_of(&self, path: &ExtrusionPath, sloped: bool) -> f64 {
+        let role = path.role;
+        // We set _mm3_per_mm to effectove flow = Geometric volume * print flow ratio * filament flow ratio * role-based-flow-ratios
+        let mut mm3_per_mm = path.mm3_per_mm * self.m_config.float("print_flow_ratio");
+        mm3_per_mm *= self.filament_float("filament_flow_ratio");
+        match role {
+            ExtrusionRole::TopSolidInfill => mm3_per_mm *= self.nozzle_float("top_solid_infill_flow_ratio"),
+            ExtrusionRole::BottomSurface => mm3_per_mm *= self.m_config.float("bottom_solid_infill_flow_ratio"),
+            ExtrusionRole::InternalBridgeInfill => mm3_per_mm *= self.m_config.float("internal_bridge_flow"),
+            ExtrusionRole::Brim => mm3_per_mm *= self.m_config.float("brim_flow_ratio"),
+            _ if sloped => mm3_per_mm *= self.m_config.float("scarf_joint_flow_ratio"),
+            _ => {}
+        }
+
+        if self.m_config.boolean("set_other_flow_ratios") {
+            let key = match role {
+                ExtrusionRole::ExternalPerimeter => "outer_wall_flow_ratio",
+                ExtrusionRole::Perimeter => "inner_wall_flow_ratio",
+                ExtrusionRole::OverhangPerimeter => "overhang_flow_ratio",
+                ExtrusionRole::InternalInfill => "sparse_infill_flow_ratio",
+                ExtrusionRole::SolidInfill => "internal_solid_infill_flow_ratio",
+                ExtrusionRole::GapFill => "gap_fill_flow_ratio",
+                ExtrusionRole::SupportMaterial => "support_flow_ratio",
+                ExtrusionRole::SupportMaterialInterface => "support_interface_flow_ratio",
+                _ => "",
+            };
+            if !key.is_empty() {
+                mm3_per_mm *= self.m_config.float(key);
+            }
+
+            // Additionally, adjust the value if we are on the first layer (except for brims and skirts)
+            if self.on_first_layer() && role != ExtrusionRole::Brim && role != ExtrusionRole::Skirt {
+                mm3_per_mm *= self.m_config.float("first_layer_flow_ratio");
+            }
+        }
+        mm3_per_mm
+    }
+
+    /// GCode.cpp:9570-9616: the speed of a path when the caller gives none.
     fn speed_of_role(&self, role: ExtrusionRole, sloped: bool) -> ExportResult<f64> {
         let scarf = |speed: f64| {
             if sloped {
@@ -722,32 +805,36 @@ impl<'a> GCode<'a> {
                 speed
             }
         };
-        if role == ExtrusionRole::InternalBridgeInfill {
-            return Ok(percent_of(self.process_flow_percent("internal_bridge_speed"), self.process_flow_value("bridge_speed")));
-        }
         Ok(match role {
-            ExtrusionRole::Perimeter => scarf(self.process_flow_value("inner_wall_speed")),
-            ExtrusionRole::ExternalPerimeter => scarf(self.process_flow_value("outer_wall_speed")),
-            // Use independent speed for support transition layers (not bridge_speed)
-            ExtrusionRole::SupportTransition => self.process_flow_value("support_transition_speed"),
-            ExtrusionRole::OverhangPerimeter | ExtrusionRole::BridgeInfill => self.process_flow_value("bridge_speed"),
-            ExtrusionRole::InternalInfill => self.process_flow_value("sparse_infill_speed"),
-            // TEMP: FloatingVerticalShell comes from Bambu Studio's fills, until OrcaSlicer's are ported
-            ExtrusionRole::SolidInfill | ExtrusionRole::FloatingVerticalShell => self.process_flow_value("internal_solid_infill_speed"),
-            ExtrusionRole::TopSolidInfill => self.process_flow_value("top_surface_speed"),
-            ExtrusionRole::Ironing => self.process_flow_value("ironing_speed"),
-            ExtrusionRole::BottomSurface => self.process_flow_value("initial_layer_infill_speed"),
-            ExtrusionRole::GapFill => self.process_flow_value("gap_infill_speed"),
-            ExtrusionRole::SupportMaterial => self.process_flow_value("support_speed"),
-            ExtrusionRole::SupportMaterialInterface => self.process_flow_value("support_interface_speed"),
+            ExtrusionRole::Perimeter => scarf(self.nozzle_float("inner_wall_speed")),
+            ExtrusionRole::ExternalPerimeter => scarf(self.nozzle_float("outer_wall_speed")),
+            ExtrusionRole::InternalBridgeInfill => self.nozzle_float_or_percent("internal_bridge_speed", self.nozzle_float("bridge_speed")),
+            ExtrusionRole::OverhangPerimeter | ExtrusionRole::SupportTransition | ExtrusionRole::BridgeInfill => self.nozzle_float("bridge_speed"),
+            ExtrusionRole::InternalInfill => self.nozzle_float("sparse_infill_speed"),
+            ExtrusionRole::SolidInfill => self.nozzle_float("internal_solid_infill_speed"),
+            ExtrusionRole::TopSolidInfill => self.nozzle_float("top_surface_speed"),
+            ExtrusionRole::Ironing => {
+                let filament_idx = self.get_filament_config_index(self.filament_id() as i32);
+                let of_filament = self.m_config.member("filament_ironing_speed");
+                if of_filament.as_vector_base().is_some_and(|values| values.is_nil_at(filament_idx)) {
+                    self.m_config.float("ironing_speed")
+                } else {
+                    self.m_config.float_at("filament_ironing_speed", filament_idx)
+                }
+            }
+            ExtrusionRole::BottomSurface => self.nozzle_float("initial_layer_infill_speed"),
+            ExtrusionRole::GapFill => self.nozzle_float("gap_infill_speed"),
+            ExtrusionRole::SupportMaterial => self.nozzle_float("support_speed"),
+            ExtrusionRole::SupportMaterialInterface => self.nozzle_float("support_interface_speed"),
             _ => return Err("Invalid speed".to_string()),
         })
     }
 
-    /// GCode.cpp:8118-8189: the points of a wall or bridge with the speed of each of its segments.
-    fn overhang_speeds(&self, path: &ExtrusionPath, sloped: bool, speed: f64, filament_max_volumetric_speed: f64, mm3_per_mm: f64) -> Vec<ProcessedPoint> {
+    /// GCode.cpp:9721-9820: the points of a wall or bridge with the speed of each of its segments.
+    fn overhang_speeds(&self, path: &ExtrusionPath, sloped: bool, speed: f64, mm3_per_mm: f64, fan_overlap_threshold: f32) -> Vec<ProcessedPoint> {
         let is_external = path.role == ExtrusionRole::ExternalPerimeter;
-        let mut ref_speed = self.process_flow_value(if is_external { "outer_wall_speed" } else { "inner_wall_speed" });
+        let mut ref_speed = self.nozzle_float(if is_external { "outer_wall_speed" } else { "inner_wall_speed" });
+        let filament_max_volumetric_speed = self.filament_float("filament_max_volumetric_speed");
         if ref_speed == 0.0 {
             ref_speed = filament_max_volumetric_speed / mm3_per_mm;
         }
@@ -758,9 +845,8 @@ impl<'a> GCode<'a> {
             ref_speed = cpp_min(ref_speed, self.m_config.float_or_percent("scarf_joint_speed").get_abs_value(ref_speed));
         }
 
-        // Snapmaker: flow variant -- overhang speed keys are vector options;
         let overhang = |key: &str| {
-            let speed = percent_of(self.process_flow_percent(key), ref_speed);
+            let speed = self.nozzle_float_or_percent(key, ref_speed);
             if speed < 0.5 {
                 100.0
             } else {
@@ -768,35 +854,86 @@ impl<'a> GCode<'a> {
             }
         };
         let overhang_4_4 = overhang("overhang_4_4_speed");
-        let last = if self.process_flow_bool("slowdown_for_curled_perimeters") {
+        let slowdown_for_curled_perimeters = self.nozzle_bool("slowdown_for_curled_perimeters");
+        let fully_unsupported_speed = if slowdown_for_curled_perimeters && path.role != ExtrusionRole::BridgeInfill {
             overhang_4_4
         } else {
-            self.process_flow_value("bridge_speed") * 100.0 / ref_speed
+            self.nozzle_float("bridge_speed") * 100.0 / ref_speed
         };
-        let overlap_levels = [90.0, 75.0, 50.0, 25.0, 13.0, 0.0];
-        let dynamic_overhang_speeds =
-            [100.0, overhang("overhang_1_4_speed"), overhang("overhang_2_4_speed"), overhang("overhang_3_4_speed"), overhang_4_4, last];
-        self.m_extrusion_quality_estimator.estimate_extrusion_quality(path, &overlap_levels, &dynamic_overhang_speeds, ref_speed as f32, speed as f32)
+        let overhang_overlap_levels = [90.0, 75.0, 50.0, 25.0, 13.0, 0.0];
+        let dynamic_overhang_speeds = [
+            100.0,
+            overhang("overhang_1_4_speed"),
+            overhang("overhang_2_4_speed"),
+            overhang("overhang_3_4_speed"),
+            overhang_4_4,
+            fully_unsupported_speed,
+        ];
+        let mut new_points = self.m_extrusion_quality_estimator.estimate_extrusion_quality(
+            path,
+            &overhang_overlap_levels,
+            &dynamic_overhang_speeds,
+            ref_speed as f32,
+            speed as f32,
+            slowdown_for_curled_perimeters,
+            fan_overlap_threshold,
+        );
+        if !self.nozzle_bool("enable_overhang_speed") {
+            for point in &mut new_points {
+                point.speed = speed as f32;
+            }
+        }
+        new_points
     }
 
-    /// GCode.cpp:8336-8354, the function `append_role_based_fan_marker` of `_extrude`. The role is known by its marker.
+    /// GCode.cpp:9973-9998, the function `append_role_based_fan_marker` of `_extrude_piece`. The role is known by its marker.
     fn append_role_based_fan_marker(&mut self, gcode: &mut String, marker_prefix: &'static str, fan_on: bool) {
         if fan_on {
-            if self.m_is_role_based_fan_on.insert(marker_prefix) {
+            // Orca: CoolingBuffer consumes role fan markers per layer, so continuing
+            // role-based fan regions need a fresh START marker on each new layer.
+            if self.m_is_role_based_fan_on.insert(marker_prefix, self.m_layer_index) != Some(self.m_layer_index) {
                 *gcode += &format!(";{marker_prefix}_FAN_START\n");
             }
-        } else if self.m_is_role_based_fan_on.remove(marker_prefix) {
+        } else if self.m_is_role_based_fan_on.remove(marker_prefix).is_some() {
             *gcode += &format!(";{marker_prefix}_FAN_END\n");
         }
     }
 
-    /// GCode.cpp:8355-8361, the function `apply_role_based_fan_speed` of `_extrude`.
+    /// GCode.cpp:9999-10008, the function `apply_role_based_fan_speed` of `_extrude_piece`.
     fn apply_role_based_fan_speed(&mut self, gcode: &mut String, role: ExtrusionRole) {
-        let extruder_id = self.m_writer.extruder_id_or_0() as usize;
-        let supp_interface_fan_speed = self.m_config.int_at("support_material_interface_fan_speed", extruder_id);
-        let ironing_fan_speed = self.m_config.int_at("ironing_fan_speed", extruder_id);
+        let supp_interface_fan_speed = self.filament_int("support_material_interface_fan_speed");
+        let ironing_fan_speed = self.filament_int("ironing_fan_speed");
         self.append_role_based_fan_marker(gcode, "_SUPP_INTERFACE", supp_interface_fan_speed >= 0 && role == ExtrusionRole::SupportMaterialInterface);
         self.append_role_based_fan_marker(gcode, "_IRONING", ironing_fan_speed >= 0 && role == ExtrusionRole::Ironing);
+    }
+
+    /// GCode.cpp:9880-9910: the custom G-code of a change of the extrusion's role.
+    fn role_change_gcode(&mut self, role: ExtrusionRole) -> String {
+        let filament_id = self.filament_id();
+        let templates = [
+            ("change_extrusion_role_gcode", self.m_config.string("change_extrusion_role_gcode").to_string()),
+            ("filament_change_extrusion_role_gcode", self.m_config.string_at("filament_change_extrusion_role_gcode", filament_id as usize).to_string()),
+            ("process_change_extrusion_role_gcode", self.m_config.string("process_change_extrusion_role_gcode").to_string()),
+        ];
+        let mut gcode = String::new();
+        if templates.iter().all(|(_, template)| template.is_empty()) {
+            return gcode;
+        }
+
+        let mut config = DynamicConfig::default();
+        let role_string = |role| Box::new(ConfigOptionString::with_value(Self::extrusion_role_to_string_for_parser(role).to_string()));
+        config.set_key_value("extrusion_role", role_string(role));
+        config.set_key_value("last_extrusion_role", role_string(self.m_last_extrusion_role));
+        config.set_key_value("layer_num", Box::new(ConfigOptionInt::with_value(self.m_layer_index + 1)));
+        let layer_z = self.m_layer.map_or(self.m_last_height as f64, |layer| layer.print_z);
+        config.set_key_value("layer_z", Box::new(ConfigOptionFloat::with_value(layer_z)));
+        for (key, template) in &templates {
+            if !template.is_empty() {
+                gcode += &self.placeholder_parser_process(key, template, filament_id, Some(&config));
+                gcode.push('\n');
+            }
+        }
+        gcode
     }
 
     /// The extruded length of a segment, corrected for small areas, and its comment.
@@ -814,10 +951,11 @@ impl<'a> GCode<'a> {
         (d_e, comment)
     }
 
-    /// GCode.cpp:7864-8646. `sloped` is the path itself when it is an `ExtrusionPathSloped`.
+    /// GCode.cpp:9264-10375 `_extrude` and `_extrude_piece`. `sloped` is the path itself when it is an `ExtrusionPathSloped`.
     ///
-    /// FIDELITY-NOTE: `m_config.apply(m_calib_config)` is left out, the calibration prints are refused; so is the
-    /// acceleration rule of the pointillism paths, which the shared layers do not have.
+    /// FIDELITY-NOTE: partial. Left out are the pieces of a path over a belt (`belt_cut_at_band_edges`), paths whose height
+    /// follows the surface (`z_contoured`), the photo at the point farthest from the camera (`check_and_insert_timelapse`)
+    /// and `m_config.apply(m_calib_config)`. The export refuses the prints that need them.
     pub(super) fn _extrude(&mut self, path: &ExtrusionPath, sloped: Option<&ExtrusionPathSloped>, description: &str, mut speed: f64) -> ExportResult<String> {
         let mut gcode = String::new();
         let role = path.role;
@@ -840,10 +978,20 @@ impl<'a> GCode<'a> {
             let comment = format!("move to first {description} point");
             let z = sloped.map(|sloped| get_sloped_z(sloped.slope_begin.z_ratio));
             gcode += &self.travel_to(path.first_point(), role, &comment, z);
+            // Orca: ensure Z matches planned layer height
+            if !slope_need_z_travel && (last_pos_undefined || self.m_need_change_layer_lift_z) {
+                // no comment for normal layer-Z lift
+                let z_sync_comment = if last_pos_undefined { "ensure Z matches planned layer height" } else { "" };
+                gcode += &self.m_writer.travel_to_z(self.m_nominal_z, z_sync_comment, true);
+            }
             self.m_need_change_layer_lift_z = false;
-            // Orca: force restore Z after unknown last pos
-            if last_pos_undefined && !slope_need_z_travel {
-                gcode += &self.m_writer.travel_to_z(self.m_last_layer_z as f64, "force restore Z after unknown last pos", true);
+        }
+
+        if sloped.is_none() {
+            let high_precision = self.m_config.boolean("high_precision_gcode");
+            let quantized = |z: f64| GCodeFormatter::quantize_xyz(z, high_precision);
+            if quantized(self.m_writer.get_position().z) != quantized(self.m_nominal_z) {
+                gcode += &self.m_writer.travel_to_z(self.m_nominal_z, "reset Z after contouring", true);
             }
         }
 
@@ -864,52 +1012,42 @@ impl<'a> GCode<'a> {
         }
 
         // calculate effective extrusion length per distance unit (e_per_mm)
-        let extruder_id = self.m_writer.extruder_id_or_0();
-        let filament_flow_ratio = self.filament_flow_value("filament_flow_ratio");
-        // We set _mm3_per_mm to effectove flow = Geometric volume * print flow ratio * filament flow ratio * role-based-flow-ratios
-        let mut mm3_per_mm = path.mm3_per_mm * self.m_config.float("print_flow_ratio");
-        mm3_per_mm *= filament_flow_ratio;
-        if role == ExtrusionRole::TopSolidInfill {
-            mm3_per_mm *= self.m_config.float("top_solid_infill_flow_ratio");
-        } else if role == ExtrusionRole::BottomSurface {
-            mm3_per_mm *= self.m_config.float("bottom_solid_infill_flow_ratio");
-        } else if role == ExtrusionRole::InternalBridgeInfill {
-            mm3_per_mm *= self.m_config.float("internal_bridge_flow");
-        } else if role == ExtrusionRole::SupportTransition {
-            // Apply independent flow ratio for support transition layers
-            mm3_per_mm *= self.m_config.float_or_percent("support_transition_flow_ratio").get_abs_value(1.0);
-        } else if sloped.is_some() {
-            mm3_per_mm *= self.m_config.float("scarf_joint_flow_ratio");
-        }
-        // Effective extrusion length per distance unit = (filament_flow_ratio/cross_section) * mm3_per_mm / print flow ratio
-        // m_writer.extruder()->e_per_mm3() below is (filament flow ratio / cross-sectional area)
-        let mut e_per_mm = self.m_writer.extruder().map_or(0.0, |extruder| extruder.e_per_mm3()) * mm3_per_mm;
-        e_per_mm /= filament_flow_ratio;
+        let mm3_per_mm = self.mm3_per_mm_of(path, sloped.is_some());
+        // _mm3_per_mm already includes the filament flow ratio, so convert it with the bare cross-section
+        // rather than e_per_mm3(), which would apply the ratio a second time.
+        let e_per_mm = mm3_per_mm / self.m_writer.filament().expect("a filament is active").filament_crossection();
 
         // set speed
         if speed == -1.0 {
             speed = self.speed_of_role(role, sloped.is_some())?;
         }
-        let filament_max_volumetric_speed = self.filament_flow_value("filament_max_volumetric_speed");
+        let filament_max_volumetric_speed = self.filament_float("filament_max_volumetric_speed");
         // BBS: if not set the speed, then use the filament_max_volumetric_speed directly
         if speed == 0.0 {
-            speed = filament_max_volumetric_speed / mm3_per_mm;
+            let mut max_volumetric_speed = filament_max_volumetric_speed;
+            if self.filament_bool("filament_adaptive_volumetric_speed") {
+                let column = self.get_filament_config_index(self.filament_id() as i32);
+                let coefficients = self.m_config.string_at("volumetric_speed_coefficients", column);
+                let fitted_value = Self::calc_max_volumetric_speed(path_height as f64, path.width as f32 as f64, coefficients);
+                max_volumetric_speed = cpp_min(max_volumetric_speed, fitted_value);
+            }
+            speed = max_volumetric_speed / mm3_per_mm;
         }
-        let slow_down_layers = self.m_config.flow_int("slow_down_layers", ConfigFlowDomain::Process, extruder_id);
-        if self.on_first_layer() {
-            // BBS: for solid infill of initial layer, speed can be higher as long as
+        // GCode.hpp:1012-1017 `effective_layer_index_for_point`
+        let layer = if self.on_first_layer() { 0 } else { self.layer_id() };
+        let slow_down_layers = self.m_config.int("slow_down_layers");
+        if self.on_first_layer() || self.object_layer_over_raft() {
+            // BBS: for solid infill of first layer, speed can be higher as long as
             // wall lines have be attached
             if role != ExtrusionRole::BottomSurface {
-                speed = self.process_flow_value("initial_layer_speed");
+                let use_first_layer_speed = is_perimeter(role) || role == ExtrusionRole::Brim;
+                speed = self.nozzle_float(if use_first_layer_speed { "initial_layer_speed" } else { "initial_layer_infill_speed" });
             }
         } else if slow_down_layers > 1 {
-            // Subtract raft layers so the slow-down count starts from the first model layer
-            let object = &self.print.objects()[self.m_layer_object_idx];
-            let raft_layers = crate::print::raft_layers(object) as i32;
-            let layer = self.layer_id() - raft_layers;
-            if layer >= 0 && layer < slow_down_layers {
-                // `m_config.get_abs_value(key)`: the first value of the vector
-                let first_layer_speed = self.m_config.float_at(if is_perimeter(role) { "initial_layer_speed" } else { "initial_layer_infill_speed" }, 0);
+            // The count starts from the first layer over the raft
+            let layer = layer - self.m_config.int("raft_layers");
+            if layer > 0 && layer < slow_down_layers {
+                let first_layer_speed = self.nozzle_float(if is_perimeter(role) { "initial_layer_speed" } else { "initial_layer_infill_speed" });
                 if first_layer_speed < speed {
                     speed = cpp_min(speed, lerp(&first_layer_speed, &speed, layer as f64 / slow_down_layers as f64));
                 }
@@ -917,7 +1055,7 @@ impl<'a> GCode<'a> {
         }
         // Override skirt speed if set
         if role == ExtrusionRole::Skirt {
-            let skirt_speed = ConfigBase::get_abs_value(&self.m_config, "skirt_speed").map_err(|e| e.to_string())?;
+            let skirt_speed = self.m_config.float("skirt_speed");
             if skirt_speed > 0.0 {
                 speed = skirt_speed;
             }
@@ -940,21 +1078,55 @@ impl<'a> GCode<'a> {
                 speed = cpp_min(speed, filament_max_volumetric_speed / mm3_per_mm);
             }
 
-            // if still in avoidance mode and under “max”, clamp to “min”
-            if self.m_resonance_avoidance && speed <= max_resonance_avoidance_speed {
-                speed = cpp_min(speed, self.m_config.float("min_resonance_avoidance_speed"));
+            // if still in avoidance mode and under "max", adjust speed:
+            // - speeds in lower half of range: clamp down to "min"
+            // - speeds in upper half of range: boost up to "max"
+            if self.m_resonance_avoidance && speed < max_resonance_avoidance_speed {
+                let min_resonance_avoidance_speed = self.m_config.float("min_resonance_avoidance_speed");
+                speed = if speed < min_resonance_avoidance_speed + ((max_resonance_avoidance_speed - min_resonance_avoidance_speed) / 2.0) {
+                    cpp_min(speed, min_resonance_avoidance_speed)
+                } else {
+                    max_resonance_avoidance_speed
+                };
             }
 
             // reset flag for next segment
             self.m_resonance_avoidance = true;
         }
 
+        let overhang_fan_threshold = self.filament_int("overhang_fan_threshold");
+        let enable_overhang_bridge_fan = self.filament_bool("enable_overhang_bridge_fan");
+
+        let mut requires_segmented_extrusion = false;
+        // A uniform fan state can be represented by the normal path-wide marker. Only a
+        // transition within the path requires point-by-point emission.
+        let mut path_overhang_fan_active = false;
         let mut new_points: Vec<ProcessedPoint> = Vec::new();
-        if self.process_flow_bool("enable_overhang_speed") && !self.on_first_layer() && (is_bridge(role) || is_perimeter(role)) {
-            new_points = self.overhang_speeds(path, sloped.is_some(), speed, filament_max_volumetric_speed, mm3_per_mm);
+
+        let need_overhang_detection = self.nozzle_bool("enable_overhang_speed") || (enable_overhang_bridge_fan && self.m_enable_cooling_markers);
+
+        if need_overhang_detection && !self.on_first_layer() && !self.object_layer_over_raft() && (is_bridge(role) || is_perimeter(role)) {
+            // ORCA: Lets the path be split where the overhang fan switches, not only where the speed changes.
+            // Bridges and overhang perimeters are cooled regardless of overlap.
+            let mut fan_overlap_threshold = -1.0;
+            if enable_overhang_bridge_fan
+                && self.m_enable_cooling_markers
+                && role != ExtrusionRole::BridgeInfill
+                && role != ExtrusionRole::OverhangPerimeter
+            {
+                fan_overlap_threshold = overhang_fan_overlap_threshold(overhang_fan_threshold);
+            }
+            new_points = self.overhang_speeds(path, sloped.is_some(), speed, mm3_per_mm, fan_overlap_threshold);
+            // Ignore small speed variations (under 1mm/sec)
+            requires_segmented_extrusion = new_points.iter().any(|point| (point.speed as f64 - speed).abs() > 1.0);
+            if enable_overhang_bridge_fan && self.m_enable_cooling_markers && fan_overlap_threshold >= 0.0 && !new_points.is_empty() {
+                let fan_on = |point: &ProcessedPoint| point.overlap <= fan_overlap_threshold;
+                path_overhang_fan_active = fan_on(&new_points[0]);
+                // An overhang-fan state change needs separate extrusion moves so the cooling buffer can insert
+                // the corresponding fan command between them.
+                requires_segmented_extrusion |= new_points.windows(2).any(|pair| fan_on(&pair[0]) != fan_on(&pair[1]));
+            }
         }
-        // Ignore small speed variations (under 1mm/sec)
-        let variable_speed = new_points.iter().any(|p| (p.speed as f64 - speed).abs() > 1.0);
 
         let f = speed * 60.0; // convert mm/sec to mm/min
 
@@ -964,22 +1136,13 @@ impl<'a> GCode<'a> {
         // If we have already emmited a PA change because the m_multi_flow_segment_path_pa_set is set
         // skip re-issuing the PA change tag.
         // TODO: Explore forcing evaluation of PA if a role change is happening mid extrusion.
-        let adaptive_pa = self.adaptive_pressure_advance();
+        let adaptive_pa = self.filament_bool("adaptive_pressure_advance") && self.filament_bool("enable_pressure_advance");
         let evaluate_adaptive_pa = adaptive_pa && (!self.m_multi_flow_segment_path_pa_set || role_change);
         // Orca: End of dynamic PA trigger flag segment
 
         // Orca: process custom gcode for extrusion role change
-        if role_change && !self.m_config.string("change_extrusion_role_gcode").is_empty() {
-            let mut config = DynamicConfig::default();
-            let role_string = |role| Box::new(ConfigOptionString::with_value(Self::extrusion_role_to_string_for_parser(role).to_string()));
-            config.set_key_value("extrusion_role", role_string(role));
-            config.set_key_value("last_extrusion_role", role_string(self.m_last_extrusion_role));
-            config.set_key_value("layer_num", Box::new(ConfigOptionInt::with_value(self.m_layer_index + 1)));
-            let layer_z = self.m_layer.map_or(self.m_last_height as f64, |layer| layer.print_z);
-            config.set_key_value("layer_z", Box::new(ConfigOptionFloat::with_value(layer_z)));
-            let templ = self.m_config.string("change_extrusion_role_gcode").to_string();
-            gcode += &self.placeholder_parser_process("change_extrusion_role_gcode", &templ, extruder_id, Some(&config));
-            gcode.push('\n');
+        if role_change {
+            gcode += &self.role_change_gcode(role);
         }
 
         // extrude arc or line
@@ -1033,8 +1196,13 @@ impl<'a> GCode<'a> {
             }
         }
 
-        let overhang_fan_threshold = self.m_config.int_at("overhang_fan_threshold", extruder_id as usize);
-        let enable_overhang_bridge_fan = self.m_config.bool_at("enable_overhang_bridge_fan", extruder_id as usize);
+        if enable_overhang_bridge_fan
+            && (role == ExtrusionRole::BridgeInfill
+                || role == ExtrusionRole::OverhangPerimeter
+                || (overhang_fan_threshold == OVERHANG_THRESHOLD_NONE && role == ExtrusionRole::ExternalPerimeter))
+        {
+            path_overhang_fan_active = true;
+        }
 
         let mut comment = String::new();
         if self.m_enable_cooling_markers {
@@ -1045,10 +1213,10 @@ impl<'a> GCode<'a> {
         }
 
         let needs_safc = self.need_safc(path);
-        let adaptive_pa_overhangs = adaptive_pa && self.m_config.bool_at("adaptive_pressure_advance_overhangs", extruder_id as usize);
+        let adaptive_pa_overhangs = adaptive_pa && self.filament_bool("adaptive_pressure_advance_overhangs");
         let gcode_comments = self.m_config.boolean("gcode_comments");
 
-        if !variable_speed {
+        if !requires_segmented_extrusion {
             // F is mm per minute.
             if (self.m_writer.get_current_speed() - f).abs() > EPSILON || (mm3_per_mm - self.m_last_mm3_mm).abs() > EPSILON {
                 // ORCA: Adaptive PA code segment when adjusting PA within the same feature
@@ -1075,12 +1243,7 @@ impl<'a> GCode<'a> {
             gcode += &self.m_writer.set_speed(f, "", &comment);
             if self.m_enable_cooling_markers {
                 if enable_overhang_bridge_fan {
-                    // BBS: Overhang_threshold_none means Overhang_threshold_1_4 and forcing cooling for all external
-                    // perimeter
-                    let fan_on = (overhang_fan_threshold == OVERHANG_THRESHOLD_NONE && role == ExtrusionRole::ExternalPerimeter)
-                        || role == ExtrusionRole::BridgeInfill
-                        || role == ExtrusionRole::OverhangPerimeter; // ORCA: Add support for separate internal bridge fan speed control
-                    self.append_role_based_fan_marker(&mut gcode, "_OVERHANG", fan_on);
+                    self.append_role_based_fan_marker(&mut gcode, "_OVERHANG", path_overhang_fan_active);
 
                     // ORCA: Add support for separate internal bridge fan speed control
                     self.append_role_based_fan_marker(&mut gcode, "_INTERNAL_BRIDGE", role == ExtrusionRole::InternalBridgeInfill);
@@ -1090,10 +1253,11 @@ impl<'a> GCode<'a> {
             }
             // BBS: use G1 if not enable arc fitting or has no arc fitting result or in spiral_mode mode or we are doing sloped extrusion
             // Attention: G2 and G3 is not supported in spiral_mode mode
-            if !self.m_config.boolean("enable_arc_fitting")
+            if self.m_config.int("enable_arc_fitting") == ArcFittingMode::Disabled as i32
                 || path.polyline.fitting_result.is_empty()
                 || self.m_config.boolean("spiral_mode")
                 || sloped.is_some()
+                || !self.m_writer.kinematics().supports_arc_moves()
             {
                 let mut path_length = 0.0;
                 let total_length = if sloped.is_none() { 0.0 } else { path.polyline.length() * scaling_factor() };
@@ -1167,7 +1331,7 @@ impl<'a> GCode<'a> {
             let mut prev = self.point_to_gcode_quantized(new_points[0].p);
             let mut pre_fan_enabled = false;
             if self.m_enable_cooling_markers && enable_overhang_bridge_fan {
-                pre_fan_enabled = check_overhang_fan(overhang_fan_threshold, new_points[0].overlap, role);
+                pre_fan_enabled = overhang_fan_active(new_points[0].overlap, overhang_fan_threshold, role);
             }
 
             // ORCA: Add support for separate internal bridge fan speed control
@@ -1181,7 +1345,7 @@ impl<'a> GCode<'a> {
                 let p = self.point_to_gcode_quantized(processed_point.p);
                 if self.m_enable_cooling_markers {
                     if enable_overhang_bridge_fan {
-                        let cur_fan_enabled = check_overhang_fan(overhang_fan_threshold, processed_point.overlap, role);
+                        let cur_fan_enabled = overhang_fan_active(processed_point.overlap, overhang_fan_threshold, role);
                         self.append_role_based_fan_marker(&mut gcode, "_OVERHANG", pre_fan_enabled && cur_fan_enabled);
                         pre_fan_enabled = cur_fan_enabled;
 
@@ -1251,7 +1415,8 @@ impl<'a> GCode<'a> {
     }
 }
 
-/// GCode.cpp:8306-8326, the function `check_overhang_fan` of `_extrude`.
+/// GCode.cpp:9242-9253. ORCA: Overlap at or below which the overhang fan switches on; negative when it does not depend on
+/// overlap (Overhang_threshold_none cools every external perimeter).
 ///
 ///  { "0%", Overhang_threshold_none },
 ///  { "10%", Overhang_threshold_1_4 },
@@ -1259,18 +1424,25 @@ impl<'a> GCode<'a> {
 ///  { "50%", Overhang_threshold_3_4 },
 ///  { "75%", Overhang_threshold_4_4 },
 ///  { "95%", Overhang_threshold_bridge }
-fn check_overhang_fan(overhang_fan_threshold: i32, overlap: f32, role: ExtrusionRole) -> bool {
+fn overhang_fan_overlap_threshold(overhang_fan_threshold: i32) -> f32 {
+    match overhang_fan_threshold {
+        1 => 0.9,
+        2 => 0.75,
+        3 => 0.5,
+        4 => 0.25,
+        5 => 0.05,
+        _ => -1.0,
+    }
+}
+
+/// GCode.cpp:9255-9263
+fn overhang_fan_active(overlap: f32, overhang_fan_threshold: i32, role: ExtrusionRole) -> bool {
     if role == ExtrusionRole::BridgeInfill || role == ExtrusionRole::OverhangPerimeter {
-        // ORCA: Split out bridge infill to internal and external to apply separate fan settings
         return true;
     }
-    match overhang_fan_threshold {
-        1 => overlap <= 0.9,
-        2 => overlap <= 0.75,
-        3 => overlap <= 0.5,
-        4 => overlap <= 0.25,
-        5 => overlap <= 0.05,
-        OVERHANG_THRESHOLD_NONE => role == ExtrusionRole::ExternalPerimeter,
-        _ => false,
+    if overhang_fan_threshold == OVERHANG_THRESHOLD_NONE {
+        return role == ExtrusionRole::ExternalPerimeter;
     }
+    let overlap_threshold = overhang_fan_overlap_threshold(overhang_fan_threshold);
+    overlap_threshold >= 0.0 && overlap <= overlap_threshold
 }

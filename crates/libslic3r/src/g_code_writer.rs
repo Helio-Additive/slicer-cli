@@ -2323,6 +2323,9 @@ impl GCodeG2G3Formatter {
         inner.ptr = 2;
         GCodeG2G3Formatter { inner }
     }
+    pub fn emit_axis(&mut self, axis: u8, v: f64, digits: usize) {
+        self.inner.emit_axis(axis, v, digits)
+    }
     pub fn emit_xy(&mut self, point: Vec2d) {
         self.inner.emit_xy(point)
     }

@@ -1,9 +1,10 @@
-//! GCode.cpp:265-470: `OozePrevention` and `Wipe`.
+//! GCode.cpp:481-750: `OozePrevention` and `Wipe`.
 
 use super::{ETags, GCode};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::extruder::{cpp_max, cpp_min};
-use libslic3r_snapmaker::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
+use crate::imex_helpers::imex_physical_heater_for;
+use libslic3r::extrusion_entity::ExtrusionPath;
 use libslic3r::geometry::Polyline;
 use libslic3r::libslic3r::scaling_factor;
 use libslic3r::libslic3r::EPSILON;
@@ -26,6 +27,9 @@ pub struct Wipe {
 pub struct RetractionValues {
     pub retract_length_before_wipe: f64,
     pub retract_length_during_wipe: f64,
+    /// Orca: not being used explicitly, the retraction that remains after the wipe is of the `GCodeWriter::retract()`
+    /// that follows it.
+    pub retract_length_after_wipe: f64,
 }
 
 impl Wipe {
@@ -36,80 +40,111 @@ impl Wipe {
     pub fn reset_path(&mut self) {
         self.path = Polyline::new();
     }
+
+    /// GCode.cpp:662-670. Orca: rebuild the stored wipe path while preserving Polyline's boundary deduplication.
+    pub fn update_path<'p>(&mut self, paths: impl IntoIterator<Item = &'p ExtrusionPath>, reverse: bool) {
+        self.reset_path();
+        for extrusion_path in paths {
+            self.path.append(&extrusion_path.polyline);
+        }
+        if reverse {
+            self.path.reverse();
+        }
+    }
 }
 
 impl GCode<'_> {
-    /// GCode.cpp:265-289 `OozePrevention::pre_toolchange`
+    /// GCode.cpp:481-514 `OozePrevention::pre_toolchange`
     pub(super) fn ooze_prevention_pre_toolchange(&mut self) -> String {
-        let extruder_id = self.m_writer.extruder_id_or_0();
-        let idle_temperature = self.m_config.int_at("idle_temperature", extruder_id as usize);
-        let temperature = if idle_temperature == 0 {
-            // There is no idle temperature defined in filament settings.
-            // Use the delta value from print config.
-            let delta = self.m_config.int("standby_temperature_delta");
-            if delta == 0 {
-                return String::new();
+        let extruder_id = self.filament_id();
+
+        // Check if this tool will ever be used again in this print.
+        let mut is_last_use = false;
+        let tool_ordering = self.print.tool_ordering();
+        if !tool_ordering.empty() {
+            let current_z = self.m_layer.map_or(self.m_writer.get_position().z, |layer| layer.print_z);
+            let is_imex = self.m_config.boolean("is_imex");
+            let physical_extruder_map = self.m_config.ints("physical_extruder_map");
+            let heater = imex_physical_heater_for(is_imex, physical_extruder_map, extruder_id as i32);
+            is_last_use = tool_ordering.is_last_extrusion_layer(current_z, extruder_id);
+            for &f in tool_ordering.all_extruders() {
+                if is_last_use && imex_physical_heater_for(is_imex, physical_extruder_map, f as i32) == heater {
+                    is_last_use = tool_ordering.is_last_extrusion_layer(current_z, f);
+                }
             }
-            // we assume that heating is always slower than cooling, so no need to block
-            self.ooze_prevention_get_temp() + delta
-        } else {
-            // Use the value from filament settings. That one is absolute, not delta.
-            idle_temperature
-        };
-        let mut gcode = self.m_writer.set_temperature(temperature as u32, false, extruder_id as i32);
+        }
+
+        let mut temp = 0;
+        if !is_last_use {
+            temp = self.m_config.int_at("idle_temperature", extruder_id as usize);
+            if temp == 0 {
+                let delta = self.m_config.int("standby_temperature_delta");
+                if delta == 0 {
+                    return String::new();
+                }
+                temp = self.ooze_prevention_get_temp() + delta;
+            }
+        }
+
+        let mut gcode = self.m_writer.set_temperature(temp as u32, false, extruder_id as i32);
         gcode.pop();
         gcode += " ;cooldown\n"; // this is a marker for GCodeProcessor, so it can supress the commands when needed
         gcode
     }
 
-    /// GCode.cpp:291-297 `OozePrevention::post_toolchange`
+    /// GCode.cpp:516-521 `OozePrevention::post_toolchange`
     pub(super) fn ooze_prevention_post_toolchange(&mut self) -> String {
         if self.m_config.int("standby_temperature_delta") == 0 {
             return String::new();
         }
-        let temperature = self.ooze_prevention_get_temp();
-        self.m_writer.set_temperature(temperature as u32, self.m_config.boolean("tool_change_temprature_wait"), self.m_writer.extruder_id_or_0() as i32)
+        self.m_writer.set_temperature(self.ooze_prevention_get_temp() as u32, true, self.filament_id() as i32)
     }
 
-    /// GCode.cpp:299-308 `OozePrevention::_get_temp`
+    /// GCode.cpp:523-533 `OozePrevention::_get_temp`
     fn ooze_prevention_get_temp(&self) -> i32 {
         // First layer temperature should be used when on the first layer (obviously) and when
         // "other layers" is set to zero (which means it should not be used).
-        let extruder_id = self.m_writer.extruder_id_or_0();
-        let temperature = self.m_config.flow_int("nozzle_temperature", ConfigFlowDomain::Filament, extruder_id);
+        let temperature = self.filament_int("nozzle_temperature");
         if self.m_layer.is_none_or(|layer| layer.id() == 0) || temperature == 0 {
-            self.m_config.flow_int("nozzle_temperature_initial_layer", ConfigFlowDomain::Filament, extruder_id)
+            self.filament_int("nozzle_temperature_initial_layer")
         } else {
             temperature
         }
     }
 
-    /// `config.get_abs_value("wipe_speed")`: a percentage is one of `travel_speed`.
+    /// `config.get_abs_value("wipe_speed", config.travel_speed.get_at(get_nozzle_config_index(filament()->id())))`
     fn wipe_speed(&self) -> f64 {
-        libslic3r::config::ConfigBase::get_abs_value(&self.m_config, "wipe_speed").unwrap_or_else(|e| panic!("wipe_speed: {e}"))
+        self.m_config.float_or_percent("wipe_speed").get_abs_value(self.nozzle_float("travel_speed"))
     }
 
-    /// GCode.cpp:378-440 `Wipe::calculateWipeRetractionLengths`. Function to calculate the excess retraction length that
+    /// GCode.cpp:538-606 `Wipe::calculateWipeRetractionLengths`. Function to calculate the excess retraction length that
     /// should be retracted either before or after wiping in order for the wipe operation to respect the filament
     /// retraction speed
     pub(super) fn calculate_wipe_retraction_lengths(&self, toolchange: bool) -> RetractionValues {
-        let Some(extruder) = self.m_writer.extruder() else { return RetractionValues::default() };
-        let values = |before: f64, during: f64| RetractionValues { retract_length_before_wipe: before, retract_length_during_wipe: during };
-
+        let Some(extruder) = self.m_writer.filament() else { return RetractionValues::default() };
         // initialise the remaining retraction amount with the full retraction amount.
         let mut retraction_length_remaining = if toolchange { extruder.retract_length_toolchange() } else { extruder.retraction_length() };
 
         // nothing to retract - return early
         if retraction_length_remaining <= EPSILON {
-            return values(0.0, 0.0);
+            return RetractionValues::default();
         }
 
-        // calculate retraction before wipe distance from the user setting. Keep adding to this variable any excess
-        // retraction needed to be performed before the wipe.
+        // Calculate retraction before and after wipe distances from the user setting.
+        // Keep adding to the for retraction before wipe variable any excess retraction
+        // needed to be performed before the wipe.
         let mut retraction_before_wipe = retraction_length_remaining * extruder.retract_before_wipe();
-        retraction_length_remaining -= retraction_before_wipe; // subtract it from the remaining retraction length
+        let retraction_after_wipe = retraction_length_remaining * extruder.retract_after_wipe();
+        let values = |before: f64, during: f64| RetractionValues {
+            retract_length_before_wipe: before,
+            retract_length_during_wipe: during,
+            retract_length_after_wipe: retraction_after_wipe,
+        };
 
-        // all of the retraction is to be done before the wipe
+        // Subtract it from the remaining retraction length
+        retraction_length_remaining -= retraction_before_wipe + retraction_after_wipe;
+
+        // All of the retraction is to be done before the wipe
         if retraction_length_remaining <= EPSILON {
             return values(retraction_before_wipe, 0.0);
         }
@@ -119,15 +154,16 @@ impl GCode<'_> {
         let wipe_speed = cpp_max(wipe_speed, 10.0);
 
         // Process wipe path & calculate wipe path length
-        let wipe_dist = self.m_config.flow_float("wipe_distance", ConfigFlowDomain::Filament, extruder.id()) / scaling_factor();
+        let wipe_dist = self.m_config.float_at("wipe_distance", extruder.config_index() as usize) / scaling_factor();
         let mut wipe_path = Polyline::from_points(vec![self.m_last_pos]);
         wipe_path.append_iter(self.m_wipe.path.points.get(1..).unwrap_or_default());
         let wipe_path_length = cpp_min(wipe_path.length(), wipe_dist);
 
         // Calculate the maximum retraction amount during wipe
         let retraction_during_wipe =
-            self.m_config.flow_float("retraction_speed", ConfigFlowDomain::Filament, extruder.id()) * (wipe_path_length * scaling_factor()) / wipe_speed;
-        // If the maximum retraction amount during wipe is too small, return 0 and retract everything prior to the wipe.
+            self.m_config.float_at("retraction_speed", extruder.config_index() as usize) * (wipe_path_length * scaling_factor()) / wipe_speed;
+        // If the maximum retraction amount during wipe is too small, disable wipe-time retraction and leave any remaining
+        // retract amount to the subsequent standard retract flow.
         if retraction_during_wipe <= EPSILON {
             return values(retraction_before_wipe, 0.0);
         }
@@ -144,7 +180,7 @@ impl GCode<'_> {
         values(retraction_before_wipe, retraction_during_wipe)
     }
 
-    /// GCode.cpp:442-515 `Wipe::wipe`
+    /// GCode.cpp:672-750 `Wipe::wipe`
     pub(super) fn wipe(&mut self, length: f64, is_last: bool) -> String {
         let mut gcode = String::new();
 
@@ -164,7 +200,7 @@ impl GCode<'_> {
             // amount of retraction. In other words, how far do we move in XY at wipe_speed
             // for the time needed to consume retraction_length at retraction_speed?
             // BBS
-            let mut wipe_dist = self.filament_flow_value("wipe_distance") / scaling_factor();
+            let mut wipe_dist = self.filament_float("wipe_distance") / scaling_factor();
 
             // Take the stored wipe path and replace first point with the current actual position
             // (they might be different, for example, in case of loop clipping).
