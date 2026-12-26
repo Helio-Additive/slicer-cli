@@ -1,0 +1,51 @@
+{
+  "smooth-no-tower": {
+    "status": 0,
+    "events": [
+      "[[SLICER_EVENT]] {\"error_code\":\"10018004\",\"event\":\"slice_warning\",\"level\":\"error\",\"message\":\"smooth_timelapse_without_prime_tower\",\"sentence\":\"Smooth mode for timelapse is enabled, but the prime tower is off, which may cause print defects. Turn the prime tower on: enable_prime_tower = 1 (--enable-prime-tower=1).\",\"tag\":\"smooth_timelapse_without_prime_tower\"}",
+      "[[SLICER_EVENT]] {\"code\":4,\"event\":\"timelapse_warning\",\"message\":\"Timelapse configuration produced a warning\",\"tag\":\"TimelapseWarning\"}"
+    ]
+  },
+  "smooth-tower-one-filament": {
+    "status": 0,
+    "events": [
+      "[[SLICER_EVENT]] {\"error_code\":\"10018004\",\"event\":\"slice_warning\",\"level\":\"error\",\"message\":\"smooth_timelapse_without_prime_tower\",\"sentence\":\"Smooth mode for timelapse is enabled, but the prime tower is off, which may cause print defects. Turn the prime tower on: enable_prime_tower = 1 (--enable-prime-tower=1).\",\"tag\":\"smooth_timelapse_without_prime_tower\"}",
+      "[[SLICER_EVENT]] {\"code\":4,\"event\":\"timelapse_warning\",\"message\":\"Timelapse configuration produced a warning\",\"tag\":\"TimelapseWarning\"}"
+    ]
+  },
+  "traditional": {
+    "status": 0,
+    "events": []
+  },
+  "first-layer-bed-zero": {
+    "status": 0,
+    "events": [
+      "[[SLICER_EVENT]] {\"conflict_filament\":[0],\"event\":\"filament_unprintable\",\"message\":\"One or more filaments cannot be printed on their assigned extruder\",\"plate_name\":\"cool_plate\",\"tag\":\"FilamentPrintableResult\"}"
+    ]
+  },
+  "refused-plate-bed-zero": {
+    "status": 1,
+    "events": [
+      "[[SLICER_EVENT]] {\"event\":\"validation_error\",\"message\":\"Plate 1: Cool Plate does not support filament 1\\n\",\"params\":[\"1\",\"Cool Plate\",\"1\"],\"tag\":\"STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE\"}"
+    ]
+  },
+  "i3-traditional": {
+    "status": 0,
+    "events": [
+      "[[SLICER_EVENT]] {\"error_code\":\"10018003\",\"event\":\"slice_warning\",\"level\":\"tip\",\"message\":\"not_support_traditional_timelapse\",\"sentence\":\"This plate does not suit traditional timelapse, should it be switched on when the print is sent. Enabling instant timelapse photography may cause surface imperfections. It is recommended to change to smooth mode (timelapse_type = 1).\",\"tag\":\"not_support_traditional_timelapse\"}",
+      "[[SLICER_EVENT]] {\"error_code\":\"1000C003\",\"event\":\"slice_warning\",\"level\":\"tip\",\"message\":\"not_support_traditional_timelapse\",\"sentence\":\"This plate does not suit traditional timelapse, should it be switched on when the print is sent. Enabling instant timelapse photography may cause surface imperfections. It is recommended to change to smooth mode (timelapse_type = 1).\",\"tag\":\"not_support_traditional_timelapse\"}"
+    ]
+  },
+  "i3-spiral": {
+    "status": 1,
+    "events": []
+  },
+  "i3-by-object": {
+    "status": 0,
+    "events": [
+      "[[SLICER_EVENT]] {\"error_code\":\"10018003\",\"event\":\"slice_warning\",\"level\":\"tip\",\"message\":\"not_support_traditional_timelapse\",\"sentence\":\"This plate does not suit traditional timelapse, should it be switched on when the print is sent. Enabling instant timelapse photography may cause surface imperfections. It is recommended to change to smooth mode (timelapse_type = 1).\",\"tag\":\"not_support_traditional_timelapse\"}",
+      "[[SLICER_EVENT]] {\"error_code\":\"1000C003\",\"event\":\"slice_warning\",\"level\":\"tip\",\"message\":\"not_support_traditional_timelapse\",\"sentence\":\"This plate does not suit traditional timelapse, should it be switched on when the print is sent. Enabling instant timelapse photography may cause surface imperfections. It is recommended to change to smooth mode (timelapse_type = 1).\",\"tag\":\"not_support_traditional_timelapse\"}",
+      "[[SLICER_EVENT]] {\"code\":2,\"event\":\"timelapse_warning\",\"message\":\"Timelapse configuration produced a warning\",\"tag\":\"TimelapseWarning\"}"
+    ]
+  }
+}

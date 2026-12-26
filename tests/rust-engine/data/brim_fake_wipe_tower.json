@@ -1,0 +1,22 @@
+{
+  "brim_blocks": 0,
+  "layer0_features": [
+    "Prime tower",
+    "Outer wall",
+    "Inner wall",
+    "Bottom surface"
+  ],
+  "status": 0,
+  "toolpath_conflict": [
+    {
+      "event": "toolpath_conflict",
+      "height": 10.0,
+      "involves_wipe_tower": true,
+      "layer": -1,
+      "message": "Toolpaths of 'WipeTower' and 'tee.stl' conflict at height 10.000000",
+      "object_a": "WipeTower",
+      "object_b": "tee.stl",
+      "tag": "ToolpathConflict"
+    }
+  ]
+}

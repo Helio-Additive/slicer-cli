@@ -1,0 +1,102 @@
+static_type Float 1
+static_type Floats 16385
+static_type FloatsNullable 16385
+static_type Int 2
+static_type Ints 16386
+static_type IntsNullable 16386
+static_type String 3
+static_type Strings 16387
+static_type Percent 4
+static_type Percents 16388
+static_type PercentsNullable 16388
+static_type FloatOrPercent 5
+static_type FloatsOrPercents 16389
+static_type FloatsOrPercentsNullable 16389
+static_type Point 6
+static_type Points 16390
+static_type Point3 7
+static_type PointsGroups 16394
+static_type IntsGroups 16395
+static_type Bool 8
+static_type Bools 16392
+static_type BoolsNullable 16392
+static_type Enum 9
+static_type EnumGeneric 9
+static_type EnumsGeneric 16393
+type Point3 7
+type IntsGroups 16395
+scalar_type Floats 1
+scalar_type Ints 2
+scalar_type Strings 3
+scalar_type Percents 4
+scalar_type FloatsOrPercents 5
+scalar_type Points 6
+scalar_type Bools 8
+scalar_type PointsGroups 10
+scalar_type IntsGroups 11
+nil_value Floats 7ff8000000000000
+nil_value Ints 2147483647
+nil_value FloatsOrPercents 7ff8000000000000 0
+nil_value Bools 255
+get_at BoolsNullable 1 1 0 1 1
+get_at Bools 0 1 0 0
+from_string InfillPattern '2dlattice' 1 26
+from_string InfillPattern '3dhoneycomb' 1 13
+from_string InfillPattern 'adaptivecubic' 1 9
+from_string InfillPattern 'alignedrectilinear' 1 12
+from_string InfillPattern 'archimedeanchords' 1 15
+from_string InfillPattern 'concentric' 1 0
+from_string InfillPattern 'crosshatch' 1 21
+from_string InfillPattern 'crosszag' 1 23
+from_string InfillPattern 'cubic' 1 4
+from_string InfillPattern 'globalmonotonicline' 1 28
+from_string InfillPattern 'grid' 1 2
+from_string InfillPattern 'gyroid' 1 7
+from_string InfillPattern 'hilbertcurve' 1 14
+from_string InfillPattern 'honeycomb' 1 8
+from_string InfillPattern 'ironingarchimedeanspiral' 1 27
+from_string InfillPattern 'lightning' 1 20
+from_string InfillPattern 'line' 1 3
+from_string InfillPattern 'lockedzag' 1 25
+from_string InfillPattern 'monotonic' 1 10
+from_string InfillPattern 'monotonicline' 1 11
+from_string InfillPattern 'octagramspiral' 1 16
+from_string InfillPattern 'supportcubic' 1 17
+from_string InfillPattern 'tri-hexagon' 1 6
+from_string InfillPattern 'triangles' 1 5
+from_string InfillPattern 'zig-zag' 1 1
+from_string InfillPattern 'zigzag' 1 22
+from_string InfillPattern '' 0 0
+from_string InfillPattern 'bogus' 0 0
+from_string InfillPattern 'Aligned' 0 0
+from_string InfillPattern 'Rectilinear' 0 0
+from_string InfillPattern '0' 0 0
+from_string InfillPattern '1' 0 0
+from_string SeamPosition 'aligned' 1 1
+from_string SeamPosition 'back' 1 2
+from_string SeamPosition 'nearest' 1 0
+from_string SeamPosition 'random' 1 3
+from_string SeamPosition '' 0 0
+from_string SeamPosition 'bogus' 0 0
+from_string SeamPosition 'Aligned' 0 0
+from_string SeamPosition 'Rectilinear' 0 0
+from_string SeamPosition '0' 0 0
+from_string SeamPosition '1' 0 0
+from_string SupportMaterialStyle 'default' 1 0
+from_string SupportMaterialStyle 'grid' 1 1
+from_string SupportMaterialStyle 'snug' 1 2
+from_string SupportMaterialStyle 'tree_hybrid' 1 5
+from_string SupportMaterialStyle 'tree_organic' 1 6
+from_string SupportMaterialStyle 'tree_slim' 1 3
+from_string SupportMaterialStyle 'tree_strong' 1 4
+from_string SupportMaterialStyle '' 0 0
+from_string SupportMaterialStyle 'bogus' 0 0
+from_string SupportMaterialStyle 'Aligned' 0 0
+from_string SupportMaterialStyle 'Rectilinear' 0 0
+from_string SupportMaterialStyle '0' 0 0
+from_string SupportMaterialStyle '1' 0 0
+default_value Float 4004000000000000
+default_value Ints 3 4 5
+add alpha 16385 0 1
+add_nullable beta 16392 1 1
+add alpha 2 0 2

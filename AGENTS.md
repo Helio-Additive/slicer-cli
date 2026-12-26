@@ -13,6 +13,11 @@ pin `4e2cec3`), for Linux x86_64,
 Linux arm64, macOS arm64 and Windows x86_64. Flags that share a name with the desktop apps'
 own command lines behave the same way.
 
+A fourth program is in progress and is not packaged: `slicer_cli-rust`, a Rust
+port of the Bambu Studio engine and front end (`crates/` and the `.rs` files of `src/`, built by cargo). Its G-code does not
+match `slicer_cli`'s yet. Its own section is "The Rust engine" below;
+[docs/rust-engine/README.md](docs/rust-engine/README.md) is the authority for it.
+
 Read first, and change here rather than copy: [README.md](README.md),
 [CONTRIBUTING.md](CONTRIBUTING.md), [docs/cli-reference.md](docs/cli-reference.md),
 [docs/building.md](docs/building.md), `.github/workflows/slicer-cli-ci.yml`
@@ -28,6 +33,8 @@ Read first, and change here rather than copy: [README.md](README.md),
 | `tests/` | The test scripts, run against built or packaged programs |
 | `docs/` | `cli-reference.md` (every flag, outputs, `result.json`, event lines, return codes), `building.md` |
 | `ci/` | vcpkg overlay port and patches the build applies |
+| `Cargo.toml`, `src/*.rs`, `crates/` | The root Rust CLI package builds `slicer_cli-rust` and `slicer-parity`; its `.rs` files sit in `src/` beside the C++ command-line sources. The engine lives in `crates/libslic3r` (crate `libslic3r`); `crates/libslic3r-bambu`, `-orca` and `-snapmaker` hold only what each engine does differently. The four `*-sys` crates supply native test oracles. |
+| `scripts/parity/`, `tests/rust-engine/`, `docs/rust-engine/` | The Rust engine's scoring scripts, tests and job configs, and records |
 | `.github/workflows/slicer-cli-ci.yml` | Build, test, package, release |
 
 The build picks its engine with the CMake cache variable `ENGINE`
@@ -309,6 +316,83 @@ compiles about 1,500 engine files.
   commits. This repository is public.
 - C++17, the engine's conventions. New command-line code goes in its own
   `src/cli_*.cpp`, not in `src/main.cpp`.
+
+## The Rust engine
+
+`crates/libslic3r` is a line-by-line port of Bambu Studio's `libslic3r`; the
+aim is G-code byte-identical to `slicer_cli` for the same job. Nothing in the
+CMake build depends on it, and no flag, default, sentence or schema of the three
+C++ programs changes for it. Read
+[docs/rust-engine/README.md](docs/rust-engine/README.md) before working on it:
+build, fixtures, the parity workflow, the scores, and what the port still has to
+catch up with.
+
+```sh
+cargo build -p slicer-cli-rust        # target/debug/slicer_cli-rust and slicer-parity
+cargo test -p slicer-cli-rust
+bash tests/rust-engine/test_slicer_cli_rust.sh target/debug/slicer_cli-rust
+cargo test -p libslic3r-bambu -p libslic3r-orca -p libslic3r-snapmaker
+cargo test --workspace --no-run       # the engine's tests compile; their status is in HANDOFF.md
+# one job through slicer_cli and the Rust engine, then the score
+COMPARE_KEEP_DIR=<dir> target/debug/slicer-parity compare --config tests/rust-engine/configs/<job>.jsonnet
+python3 scripts/parity/seq_parity.py <dir>/rust.gcode <dir>/bambu.gcode
+```
+
+Rules for it, on top of the ones above:
+
+- **The port follows the C++ at the pin**: same functions, order, names in
+  snake_case, control flow, constants, rounding and tolerances. Where the
+  override layer carries a `libslic3r` file, that file is the one to follow:
+  it is what `slicer_cli` compiles. Cite the
+  upstream file and line in the code and the commit. No stubs: a unit that
+  cannot be finished is marked `partial` in `crates/libslic3r/PORT_LEDGER.json`
+  with what blocks it. Read `docs/rust-engine/PORTING_PATTERNS.md` before
+  touching geometry.
+- **Where the three engines differ, the shared code asks**: `crates/libslic3r`
+  calls the trait `Engine` (`src/engine.rs`), and `crates/libslic3r-bambu`,
+  `-orca` and `-snapmaker` answer from their own source at the pin. All three are in
+  `slicer_cli-rust`; `--engine bambu|orca|snapmaker` picks one (`src/engine_choice.rs`), and the two
+  the port does not follow yet are refused. What they still need is
+  `docs/parity/ENGINE_DIFFERENCES.md` (`python3 scripts/parity/engine_functions.py`; `--check`); their
+  option tables are written by `scripts/parity/engine_options.py`. Nothing
+  shared goes in those three, and no `if` on an engine's name goes in the
+  shared crate. Their READMEs give the steps. `bun run diff` in
+  `crates/libslic3r-orca` or `-snapmaker` writes the C++ difference,
+  `libslic3r.diff`; run it again after a pin moves.
+- **Behaviour changes land behind an env gate**, so the earlier arm can be
+  reproduced byte for byte (`crates/libslic3r/src/lib.rs`):
+  `faithful_gate("NAME")` is on unless `NAME=0`; `opt_in_gate("NAME")` is off
+  unless `NAME=1`, for work that is faithful but lowers a score until its
+  counterpart lands; `probe_enabled("NAME")` is for diagnostics only and must
+  never change output.
+- **Localize before fixing**: dump the same intermediate from both engines and
+  find the first stage that differs.
+- **Two sources of work**: the G-code difference (the parity workflow) and the source map,
+  `docs/rust-engine/FILE_MAP.md`, which pairs every libslic3r file with its Rust file and lists per function
+  what is missing, what exists only in Rust and how closely the body follows. A round takes from both: the
+  biggest gaps of the map on the path the fixtures run through first, then supports and the rest. Regenerate
+  the map in every round that touches the port (`python3 scripts/parity/file_map.py`; `--check` tells whether
+  the committed copy is current) and commit it with the round.
+- **The checklist is where work is chosen from**: `docs/parity/PORT_CHECKLIST.md` lists every C++ file of
+  `libslic3r` with its classes and functions, the Rust file each maps to and a status (not started, partial,
+  ported, verified), with the overall percentage at the top. The aim is a Rust file for every C++ file, with
+  the same function, type and method names and the same logic, and no FFI shim left. Regenerate it in every
+  round (`python3 scripts/parity/port_checklist.py`; `--check`) and commit it with the round. A function is
+  *verified* only with evidence, recorded in `scripts/parity/port_checklist_verified.json`: a twin probe that
+  agreed with the C++ over a fixture, or a test that compares with C++ output. A function the mechanical
+  estimate undervalues counts as *ported* once a round has read it side by side with the C++
+  (`scripts/parity/port_checklist_reviewed.json`). The fixtures' byte parity and
+  the engine tests are how a round's work is checked.
+- **A Rust file is named after the C++ file it ports**, word for word, in snake_case. The map flags the
+  ones that are not.
+- **A round states its scores**: commits are `R<round>: <what>` with the
+  in-order score of every fixture before and after. A round that finds nothing
+  is still logged in `docs/rust-engine/parity/`, so it is not chased again.
+- **Do not lower a fixture's score.** The scores depend on the Eigen and Boost
+  headers the shims are built with; use the ones docs/rust-engine/README.md
+  names when comparing with recorded numbers.
+- `slicer_cli-rust` refuses, by name, every flag it does not take. A flag it
+  gains must behave as the same flag of `slicer_cli` does.
 
 ## Releases
 

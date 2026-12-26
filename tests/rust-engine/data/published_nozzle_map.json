@@ -1,0 +1,29 @@
+{
+  "swapped-first": {
+    "status": 0,
+    "maps": {
+      "filament_map": "1,2",
+      "filament_map_2": "0,1",
+      "filament_nozzle_map": "0,1",
+      "filament_volume_map": "0,0"
+    }
+  },
+  "swapped-second": {
+    "status": 0,
+    "maps": {
+      "filament_map": "1,2",
+      "filament_map_2": "0,1",
+      "filament_nozzle_map": "0,1",
+      "filament_volume_map": "0,1"
+    }
+  },
+  "second": {
+    "status": 0,
+    "maps": {
+      "filament_map": "1,2",
+      "filament_map_2": "0,1",
+      "filament_nozzle_map": "0,1",
+      "filament_volume_map": "0,1"
+    }
+  }
+}

@@ -1194,6 +1194,42 @@ The paths changed:
 | Unknown preset name (`cli_named_presets.cpp`) | -5 | "See --list-presets." | Adds that a person's own preset is given with `--user-presets` |
 | User preset or settings file whose parent is known nowhere (`cli_user_presets.cpp`, `cli_load_settings.cpp`) | -5, `UserPresetRefused` / `PresetParentUnknown` | Sliced with the parent's keys at the engine defaults, silently | Refused, naming the file, the preset, the missing parent, `inherits` and `--user-presets` |
 
+## slicer_cli-rust
+
+`slicer_cli-rust` runs the Rust port of the Bambu Studio engine. It is built
+from this repository by cargo ([building.md](building.md), "The Rust engine"),
+it is not in the packages, and its G-code does not match `slicer_cli`'s yet
+([rust-engine/README.md](rust-engine/README.md) has the scores). "All binaries"
+elsewhere in this document means the three packaged programs.
+
+```sh
+slicer_cli-rust [--engine NAME] [--config FILE] [-o FILE] [-v] MODEL
+```
+
+| Flag | What it does |
+|-|-|
+| `MODEL`, `--input FILE` | An STL, or a Bambu Studio 3MF with its settings inside. One file per call |
+| `--config FILE` | Settings bundle (JSON), as `slicer_cli --config` takes. Required for an STL; for a 3MF it overrides the settings in the file |
+| `-o FILE`, `--output FILE` | Output G-code file (default: `output.gcode`) |
+| `--engine NAME` | Which engine to slice as: `bambu` (the default), `orca` or `snapmaker`. The port slices as Bambu Studio only so far: the other two are refused, with the name of the program to use |
+| `-v`, `--verbose` | Verbose engine log |
+| `--layer-height MM` | Set the layer height in millimeters |
+| `--wall-loops N`, `--sparse-infill-density PERCENT` | Set the global wall count or sparse infill percentage |
+| `--perimeters N`, `--infill N` | Apply a legacy integer wall or infill override after the official options. A malformed value emits `InvalidOverrideValue` and the slice continues with the previous setting |
+| `--no-normalize-legacy-gcode` | Preserve legacy placeholders in custom G-code templates. By default the CLI normalizes them and reports any replacements in a `config_normalized` event |
+| `--single-instance` | Accepted for desktop compatibility |
+| `--` | End option parsing to pass a model name starting with a dash |
+| `-h`, `--help` | The call and this list |
+
+Every other flag is refused by name before anything is loaded, with a sentence
+that points at `slicer_cli`. It does not load presets, arrange, place a model
+on the plate, write `result.json` or print event lines.
+
+Return codes are the official ones, as for the other programs: `0`, `-2`
+(a flag or an engine it does not take, no model, an STL without `--config`, a file
+type it does not read), `-3` (a file that is not there) and `-100` (the engine could
+not slice).
+
 ## Known upstream behaviour
 
 These OrcaSlicer behaviours come from the OrcaSlicer engine or the printer

@@ -1,0 +1,11 @@
+[package]
+name = "qhull-min"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Safe Rust port of the parts of qhull 2020.2 (libqhull_r) the Bambu slicing engine's convex hull runs, as the engine links it"
+
+[dependencies]
+
+[dev-dependencies]
+flate2 = "1"

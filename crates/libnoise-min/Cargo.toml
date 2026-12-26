@@ -1,0 +1,10 @@
+[package]
+name = "libnoise-min"
+version = "0.1.0"
+edition = "2021"
+license = "LGPL-2.1-or-later"
+description = "Safe Rust port of the modules of libnoise that the fuzzy skin of the slicing engines uses"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"

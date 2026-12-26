@@ -1,0 +1,2 @@
+S BambuStudio 02.09.02.65
+G BambuStudio G-code Viewer 02.09.02.65

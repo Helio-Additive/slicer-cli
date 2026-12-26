@@ -1,0 +1,4 @@
+{
+  "presets": {"exit": 0, "gcode": ["18c4f381502a0d4977d0cb01da366fa35986e860685b08a5fb8dea61ce762424", 14909], "bed_temperature_lines": ["; bed_temperature_formula = by_first_filament"], "errors": [], "load": [["ProjectRebasedOnSystemPresets", ["extruder_nozzle_slot", "filament_cost", "filament_dev_ams_drying_ams_limitations", "filament_dev_ams_drying_heat_distortion_temperature", "filament_dev_ams_drying_temperature", "filament_dev_drying_softening_temperature", "filament_diameter_map", "filament_preheat_temperature_delta", "fins_extrude_safe_temp", "initial_layer_infill_line_width", "optional_cooling_fan_speed", "upward_compatible_machine"]]]},
+  "saved": {"exit": 0, "gcode": ["879300bbadd19d313a5b16cffe02103a817d42662460c888489fc2e7abb134f7", 14908], "bed_temperature_lines": ["; bed_temperature = 55", "; bed_temperature_formula = by_first_filament", "; bed_temperature_initial_layer = 55"], "errors": [], "load": []}
+}
