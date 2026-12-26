@@ -619,6 +619,10 @@ profiles in the package do. On any other printer they change nothing. Each is of
 | `--single-path-mode`, `--single-path-wall-ribs` | Infill as one path, walls joined by ribs |
 | `--pellet-adaptive-layer-height` and `--adaptive-layer-*` | Thinner layers where the part leans |
 
+The flow ramps before and after a travel are made on every kind of line except ironing, as in GingerSlicer:
+a screw keeps its pressure. So a bridge starts and ends slower than its set speed, and infill ramps too when
+`--extrusion-rate-smoothing-external-perimeter-only` is on. That flag limits only the smoothing between lines.
+
 ### Slicing and plates
 
 | Flag | Value | What it does | Works in |
