@@ -876,6 +876,10 @@ impl Default for PrintApplySettings {
 pub struct FrontEndJob<'a> {
     /// The plate's objects; `None` for one object without settings of its own.
     pub model: Option<&'a crate::model::Model>,
+    /// The plate's objects where the plate holds them; `None` when they get their places later.
+    pub placed_model: Option<&'a crate::model::Model>,
+    /// The plate's own order of its objects, when it states one: by object, or by layer.
+    pub plate_prints_by_object: Option<bool>,
     /// `Print::objects().size()` once the settings are applied.
     pub objects: usize,
     /// The input is a model file, not a project.
@@ -1136,7 +1140,7 @@ mod bambu_pin {
         fn triangle_mesh_slicer_removes_short_backtracks(&self) -> bool {
             true // TriangleMeshSlicer.cpp:1933-1934
         }
-        fn triangle_mesh_slicer_coplanar_edges(&self) -> Option<CoplanarEdges> {
+        fn triangle_mesh_slicer_coplanar_edges(&self) -> Option<super::CoplanarEdges> {
             None
         }
         fn triangle_mesh_slicer_sorts_lines(&self) -> bool {
@@ -1514,6 +1518,7 @@ mod bambu_pin {
 
         /// WideningBeadingStrategy.cpp, `compute`.
         fn widening_beading_strategy_makes_one_bead(&self, strategy: &crate::arachne::beading_strategy::widening_beading_strategy::WideningBeadingStrategy, thickness: crate::Coord, _bead_count: crate::Coord) -> bool {
+            use crate::arachne::beading_strategy::beading_strategy::BeadingStrategy;
             thickness < strategy.optimal_width()
         }
 
@@ -1582,7 +1587,7 @@ mod bambu_pin {
         fn extrusion_entity_has_endpoints(&self, entity: &crate::extrusion_entity::ExtrusionEntityType) -> bool {
             crate::shortest_path::extrusion_entity_has_endpoints_bambu(entity)
         }
-        fn chain_segments_exact(&self) -> Option<ChainSegments> {
+        fn chain_segments_exact(&self) -> Option<super::ChainSegments> {
             None
         }
         fn slicing_parameters_create_from_config(
@@ -1673,8 +1678,8 @@ mod bambu_pin {
             print_config.arc_fitting_enabled
         }
 
-        fn support_material_rules(&self) -> SupportMaterialRules {
-            SupportMaterialRules { layer_count_bias: 0., grid_pixel_of_rounded_resolution: false, enforcers_reach_the_model: true, arch_costs_of_each_call: false }
+        fn support_material_rules(&self) -> super::SupportMaterialRules {
+            super::SupportMaterialRules { layer_count_bias: 0., grid_pixel_of_rounded_resolution: false, enforcers_reach_the_model: true, arch_costs_of_each_call: false }
         }
 
         fn trim_support_layers_by_object(

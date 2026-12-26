@@ -221,7 +221,7 @@ fn at_or_front(values: &[f64], i: usize) -> f64 {
 
 /// WipeTower.cpp:51 `nozzle_diameter_to_nozzle_change_width`. Orca: custom presets may use nozzle diameters outside the table;
 /// they fall back to the previous rule of twice the perimeter width.
-fn nozzle_change_width(nozzle_diameter: f32, perimeter_width: f32) -> f32 {
+pub(super) fn nozzle_change_width(nozzle_diameter: f32, perimeter_width: f32) -> f32 {
     let table = [(0.2, 0.5), (0.4, 1.), (0.6, 1.2), (0.8, 1.4)];
     table.iter().find(|(diameter, _)| *diameter == nozzle_diameter).map_or(2. * perimeter_width, |(_, width)| *width)
 }

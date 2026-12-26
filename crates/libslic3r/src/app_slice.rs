@@ -2897,10 +2897,17 @@ fn slice_stl_print_files(
     // per-filament vectors, so GlobalFeatureFilaments::from_full_config (Model.cpp 3399-3413) counts the
     // filaments the settings file's filament_diameter lists; `=0` arranges with the widened settings.
     let arrange_settings = crate::faithful_gate("CLI_ARRANGE_FRONT_END_CONFIG").then(|| settings_value.clone());
+    // Only for an engine whose own steps read it, and a run that may print a tower.
+    let tower_on = settings_value.get("enable_prime_tower").and_then(|v| v.as_str()) != Some("0");
+    let placed_model = (inputs.len() == 1 && tower_on && crate::engine::engine().config_before_print_apply().is_some()).then(|| {
+        crate::object_id::with_ids_given_back(|| live_model_from_desktop_placement(&desktop_place_stl(&mesh, &settings_value), &settings_value, ""))
+    });
     let (print_variant_index, ori_full_print_config) = settings_before_print_apply(
         &mut settings_value,
         &crate::engine::FrontEndJob {
             model: None,
+            placed_model: placed_model.as_ref(),
+            plate_prints_by_object: None,
             objects: inputs.len(),
             model_file: true,
             tower_given: overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")),
@@ -4787,6 +4794,8 @@ pub fn slice_3mf_to_gcode_for_cli(
         &mut settings_value,
         &crate::engine::FrontEndJob {
             model: project_model,
+            placed_model: None,
+            plate_prints_by_object: None,
             objects: project_model.map_or(1, |model| model.objects.len()),
             model_file: false,
             tower_given: overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")),
@@ -8424,6 +8433,20 @@ fn settings_before_print_apply(
     Ok((applied.print_variant_index, applied.ori_full_print_config))
 }
 
+/// The elements of a list as a settings file writes them; a number that six digits do not hold with all its digits, as the
+/// C++ hands the number itself on and not its text.
+fn exact_elements(opt: &dyn crate::config::ConfigOption) -> Option<Vec<String>> {
+    let mut texts = opt.as_vector_base()?.vserialize().ok()?;
+    if let Some(values) = opt.vector_values_any().and_then(|values| values.downcast_ref::<Vec<f64>>()) {
+        for (text, value) in texts.iter_mut().zip(values) {
+            if text.parse::<f64>().is_ok_and(|read| read != *value) && value.is_finite() {
+                *text = value.to_string();
+            }
+        }
+    }
+    Some(texts)
+}
+
 /// The options of `cfg` that are not those of `loaded` back into the settings, in the settings' own form.
 pub(crate) fn write_changed_settings(settings: &mut serde_json::Value, loaded: &DynamicPrintConfig, cfg: &DynamicPrintConfig) {
     use crate::config::{ConfigBase, ConfigOptionResolver};
@@ -8432,14 +8455,16 @@ pub(crate) fn write_changed_settings(settings: &mut serde_json::Value, loaded: &
     };
     for key in ConfigBase::keys(cfg) {
         let after = ConfigBase::opt_serialize(cfg, &key).ok();
-        if after.is_none() || after == ConfigBase::opt_serialize(loaded, &key).ok() {
-            continue;
-        }
         let Some(opt) = ConfigOptionResolver::optptr(cfg, &key) else {
             continue;
         };
+        let elems = exact_elements(opt);
+        let unchanged = after == ConfigBase::opt_serialize(loaded, &key).ok()
+            && ConfigOptionResolver::optptr(loaded, &key).is_some_and(|before| exact_elements(before) == elems);
+        if after.is_none() || unchanged {
+            continue;
+        }
         let was_string = matches!(map.get(&key), Some(serde_json::Value::String(_)));
-        let elems: Option<Vec<String>> = opt.as_vector_base().and_then(|v| v.vserialize().ok());
         let value = match elems {
             Some(elems) if !was_string => {
                 serde_json::Value::Array(elems.into_iter().map(serde_json::Value::String).collect())
@@ -10831,5 +10856,29 @@ mod cli_plate_scope_tests {
             Vec3d::new(450.0 + (46.99909 - local.x), 60.0 + (100.0 - 60.0), 2.0 + (2.0 - 2.0))
         );
         assert_eq!(model.objects[2].instances[0].get_offset(), Vec3d::new(10.0 + 307.2, 20.0, 3.0));
+    }
+}
+
+#[cfg(test)]
+mod write_changed_settings_tests {
+    use super::*;
+    use crate::config::{ConfigBase, ConfigOptionFloats};
+
+    fn tower_at(x: f64) -> DynamicPrintConfig {
+        let mut config = DynamicPrintConfig::new();
+        let mut opt = ConfigOptionFloats::new();
+        opt.values = vec![x];
+        config.set_key_value("wipe_tower_x", Box::new(opt));
+        config
+    }
+
+    /// The C++ hands `Print::apply` the number a step made, not its six digits.
+    #[test]
+    fn a_number_a_step_made_keeps_its_digits() {
+        let mut settings = serde_json::json!({"wipe_tower_x": ["4"]});
+        write_changed_settings(&mut settings, &tower_at(4.), &tower_at(4.199558258056640625));
+        assert_eq!(settings, serde_json::json!({"wipe_tower_x": ["4.199558258056641"]}));
+        write_changed_settings(&mut settings, &tower_at(4.), &tower_at(15.));
+        assert_eq!(settings, serde_json::json!({"wipe_tower_x": ["15"]}));
     }
 }

@@ -22,7 +22,7 @@ use libslic3r::geometry::geometry::Transform3d;
 use libslic3r::model::{Model, ModelObject, ModelVolume, ModelVolumeType};
 use libslic3r::print_apply::{generate_print_object_regions, painting_extruders_of, LayerRanges};
 use libslic3r::print_config::config_def::{static_print_config_defaults, DynamicPrintConfig};
-use libslic3r::print_config::enums::TimelapseType;
+use libslic3r::print_config::enums::{PrintSequence, TimelapseType};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::front_end::{bed_temperature_detail, plain_object, project_filament_count, sort_remove_duplicates};
 use libslic3r_snapmaker::print_object::object_has_brim;
@@ -70,6 +70,7 @@ const PRESET_FILAMENT_OPTIONS: [&str; 154] = [
 
 pub mod applied_plate;
 pub mod load_project_archive;
+mod plate_arrange;
 
 /// cli_plate_report.cpp:73-139 `record_plate_statistics`, OrcaSlicer: the time of the model keeps the purging, and the time of a
 /// feature is the sum of its moves' (`GCodeProcessor::update_estimated_times_stats` of this crate makes it).
@@ -139,6 +140,11 @@ pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEnd
             ensure_filament_variant_columns(config, presets)?;
         }
         normalize_filament_config_vectors(config)?;
+        // PARTIAL: several model files, which this program places after this step.
+        if let Some(model) = job.placed_model {
+            let by_object = job.plate_prints_by_object.unwrap_or_else(|| config.int("print_sequence") == PrintSequence::ByObject as i32);
+            plate_arrange::fit_plate_tower_before_slice(config, model, job.plate_index, by_object)?;
+        }
         normalize_fdm_1(config)?;
         filament_map_names_nozzles(config)?;
         // `Print::apply` normalizes the settings once more when it knows the new regions (2260-2274), from the settings before the

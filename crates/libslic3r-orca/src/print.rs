@@ -53,7 +53,7 @@ use std::sync::Arc;
 
 pub mod applied;
 pub mod validate;
-mod wipe_tower;
+pub(crate) mod wipe_tower;
 pub use libslic3r_snapmaker::print::EntityPlace;
 use libslic3r_snapmaker::print::{entity_places, region_key, region_perimeters};
 pub use wipe_tower::{process_wipe_tower, WipeTowerData, WipeTowerStep};

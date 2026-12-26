@@ -356,7 +356,7 @@ fn mark_tower_layers(tool_ordering: &mut ToolOrdering, first_object: &PrintObjec
 }
 
 /// WipeTower2.cpp:2174-2193 `Polygon WipeTower2::cone_base_polygon(double width, double depth, double height, double angle_deg)`
-fn cone_base_polygon(width: f64, depth: f64, height: f64, angle_deg: f64) -> Polygon {
+pub(crate) fn cone_base_polygon(width: f64, depth: f64, height: f64, angle_deg: f64) -> Polygon {
     let to_point = |x: f64, y: f64| Point::new(scale_(x) as i64, scale_(y) as i64);
     let rectangle = Polygon::from_points(vec![to_point(0., 0.), to_point(width, 0.), to_point(width, depth), to_point(0., depth)]);
     if angle_deg <= EPSILON || height <= EPSILON || width <= EPSILON || depth <= EPSILON {

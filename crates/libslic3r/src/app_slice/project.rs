@@ -919,6 +919,8 @@ fn project_settings(
         &mut value,
         &crate::engine::FrontEndJob {
             model: Some(plate),
+            placed_model: Some(plate),
+            plate_prints_by_object: project.plates.get(plate_index).and_then(plate_prints_by_object),
             objects: plate.objects.len(),
             model_file: false,
             tower_given: given("wipe_tower_x") || given("wipe_tower_y"),
@@ -929,6 +931,13 @@ fn project_settings(
         },
     )?;
     Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, flat, replaced, replaced_file_values, file_variant_index, file_parent, loaded })
+}
+
+/// src/cli_plate_print.cpp:312-315: the plate's own print sequence, unless it is that of the project.
+fn plate_prints_by_object(plate: &PlateData) -> Option<bool> {
+    use crate::print_config::PrintSequence;
+    let own = plate.config.option("print_sequence")?.get_int().ok()?;
+    (own != PrintSequence::ByDefault as i32).then_some(own == PrintSequence::ByObject as i32)
 }
 
 /// Slice a project by the call without a plate.

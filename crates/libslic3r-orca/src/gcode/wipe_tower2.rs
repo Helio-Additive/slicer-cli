@@ -5,7 +5,7 @@
 //! `writer.rs` the G-code writer, `plan.rs` the plan of the layers and the generation of the whole tower, and `wall.rs`
 //! the fill of a layer, its walls and its brim.
 
-mod plan;
+pub(crate) mod plan;
 pub(super) mod wall;
 pub(super) mod writer;
 

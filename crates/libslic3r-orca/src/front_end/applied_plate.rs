@@ -22,7 +22,7 @@ pub fn check_applied_plate(plate: &AppliedPlate<'_>) -> Result<(), PlateRefusal>
 }
 
 /// cli_plate_print.cpp:146-181 `real_filaments`: a mixed filament as the filaments it is made of.
-fn real_filaments(config: &DynamicPrintConfig, used: BTreeSet<i32>) -> BTreeSet<i32> {
+pub(super) fn real_filaments(config: &DynamicPrintConfig, used: BTreeSet<i32>) -> BTreeSet<i32> {
     let is_mixed = config.booleans("filament_is_mixed");
     if !has_any_mixed_filament(is_mixed) || config.option("filament_mixed_components").is_none() {
         return used;
@@ -33,7 +33,7 @@ fn real_filaments(config: &DynamicPrintConfig, used: BTreeSet<i32>) -> BTreeSet<
 
 /// cli_arrange_geometry.cpp:160-380 `arrange_plate_extruders` (`PartPlate::get_extruders_under_cli`, PartPlate.cpp:3247-3410): the
 /// filaments the plate's objects use, from 1. Without a model the plate has one object with no settings of its own.
-fn plate_extruders(config: &DynamicPrintConfig, model: Option<&Model>, plate_id: i32) -> BTreeSet<i32> {
+pub(super) fn plate_extruders(config: &DynamicPrintConfig, model: Option<&Model>, plate_id: i32) -> BTreeSet<i32> {
     let global = |key: &str| config.option(key).or_else(|| static_print_config_defaults("FullPrintConfig").option(key)).and_then(|opt| opt.get_int().ok()).unwrap_or(0);
     let global_support = config.boolean("enable_support") || global("raft_layers") > 0;
     let mut plain = None;

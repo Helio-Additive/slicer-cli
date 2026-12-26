@@ -1,0 +1,239 @@
+//! cli_plate_arrange.cpp and cli_arrange_geometry.cpp, OrcaSlicer's part: the prime tower of a plate put where it fits before
+//! the plate is sliced.
+
+use super::applied_plate::{plate_extruders, real_filaments};
+use crate::clipper_utils::offset;
+use crate::gcode::wipe_tower_estimate::{
+    estimate_wipe_tower_first_layer_outline, estimate_wipe_tower_footprint, nearest_clear_wipe_tower_anchor, resolve_wipe_tower_type, WipeTowerFootprint,
+};
+use crate::print_config::enums::BrimType;
+use libslic3r::app_slice::emit_event;
+use libslic3r::bounding_box::{BoundingBox, BoundingBoxf, BoundingBoxf3};
+use libslic3r::config::{ostream_double, CfgResult, ConfigBase, ConfigEnum, ConfigOptionFloats, ConfigOptionResolver};
+use libslic3r::geometry::{deg2rad, Point, Polygon, Vec3d};
+use libslic3r::libslic3r::EPSILON;
+use libslic3r::model::{Model, ModelObject};
+use libslic3r::print_config::config_def::DynamicPrintConfig;
+use libslic3r_snapmaker::config_access::ConfigAccess;
+use libslic3r_snapmaker::libslic3r::{scale_, scaled_coord_of_float, unscale_};
+
+/// libslic3r.h:100
+const WIPE_TOWER_MARGIN: f64 = 1.;
+/// libslic3r.h:101-103: a tower placed again gets this margin; positions within `WIPE_TOWER_MARGIN` stay valid.
+const WIPE_TOWER_AUTO_MARGIN: f64 = 15.;
+
+/// cli_plate_arrange.hpp:55-60 `struct PlateTowerFit`
+#[derive(Debug, Clone, Copy, Default)]
+struct PlateTowerFit {
+    /// placed again, not only put on a bound
+    moved: bool,
+    /// no clear spot was left
+    overlaps_objects: bool,
+    saved: (f32, f32),
+    place: (f32, f32),
+}
+
+/// cli_arrange_geometry.cpp:51-69 `arrange_exclude_boxes`: one box for every four points of `bed_exclude_area`.
+fn arrange_exclude_boxes(config: &DynamicPrintConfig) -> Vec<BoundingBoxf> {
+    config.points("bed_exclude_area").chunks_exact(4).map(BoundingBoxf::new_from_points_slice).collect()
+}
+
+/// cli_arrange_geometry.cpp:409-428 `arrange_instance_totally_inside`: the instance is on the plate and clear of every exclusion
+/// box.
+fn arrange_instance_totally_inside(object: &ModelObject, plate_box: &BoundingBoxf3, exclude_boxes: &[BoundingBoxf], instance: usize) -> bool {
+    let instance_box = object.instance_convex_hull_bounding_box(instance, false);
+    let mut plate_box = plate_box.clone();
+    if instance_box.max.z > plate_box.min.z {
+        plate_box.min.z += instance_box.min.z; // not considering outsize if sinking
+    }
+    plate_box.contains_bb(&instance_box)
+        && !exclude_boxes.iter().any(|excluded| {
+            excluded.min.x < instance_box.max.x && instance_box.min.x < excluded.max.x && excluded.min.y < instance_box.max.y && instance_box.min.y < excluded.max.y
+        })
+}
+
+/// cli_arrange_geometry.cpp:586-640 `plate_tower_footprint`, of the filaments the plate uses (1-based).
+fn plate_tower_footprint(
+    model: &Model, config: &DynamicPrintConfig, mut plate_extruders: Vec<i32>, plate_box: &BoundingBoxf3, exclude_boxes: &[BoundingBoxf],
+) -> WipeTowerFootprint {
+    // The wipe tower filament joins the tool ordering even when unused, but only where there is a tower to join.
+    let wipe_tower_filament = config.int("wipe_tower_filament");
+    if config.boolean("enable_prime_tower") && plate_extruders.len() > 1 && wipe_tower_filament > 0 && !plate_extruders.contains(&wipe_tower_filament) {
+        plate_extruders.push(wipe_tower_filament);
+    }
+    if plate_extruders.is_empty() {
+        return WipeTowerFootprint::default();
+    }
+
+    // The tallest object on this plate and the thinnest layer it is sliced at, each object's own value before the preset's.
+    let global_layer_height = config.float("layer_height");
+    let mut max_height = 0_f64;
+    let mut layer_height = f64::MAX;
+    for object in &model.objects {
+        // An object counts when any of its instances lies wholly on the plate, and each such instance gives its own height.
+        let mut any_inside = false;
+        for instance in 0..object.instances.len() {
+            if arrange_instance_totally_inside(object, plate_box, exclude_boxes, instance) {
+                any_inside = true;
+                let instance_box = object.instance_convex_hull_bounding_box(instance, true);
+                max_height = max_height.max(instance_box.max.z - instance_box.min.z);
+            }
+        }
+        if any_inside {
+            layer_height = layer_height.min(object.config.option("layer_height").and_then(|opt| opt.get_float().ok()).unwrap_or(global_layer_height));
+        }
+    }
+    if layer_height == f64::MAX {
+        layer_height = global_layer_height;
+    }
+    let filament_ids: Vec<u32> = plate_extruders.into_iter().filter(|&id| id > 0).map(|id| id as u32 - 1).collect();
+    estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), &filament_ids, layer_height, max_height)
+}
+
+/// PartPlate.cpp:4028-4055 `PartPlate::wipe_tower_obstacles`: every printable instance's outline, grown by its brim and the tower
+/// margin.
+fn wipe_tower_obstacles(model: &Model, config: &DynamicPrintConfig) -> Vec<Polygon> {
+    let mut obstacles = Vec::new();
+    for object in &model.objects {
+        let brim_type = object.config.option("brim_type").and_then(|opt| opt.get_int().ok()).unwrap_or_else(|| config.int("brim_type"));
+        let brim_width = object.config.option("brim_width").and_then(|opt| opt.get_float().ok()).unwrap_or_else(|| config.float("brim_width"));
+        let brim = if brim_type != BrimType::BtNoBrim.to_int() { brim_width } else { 0. };
+        for instance in object.instances.iter().filter(|instance| instance.printable) {
+            let hull = object.convex_hull_2d(&instance.get_matrix(false, false, false, false));
+            if hull.points.len() >= 3 {
+                obstacles.extend(offset(&hull, scale_(brim + WIPE_TOWER_MARGIN) as i64 as f32));
+            }
+        }
+    }
+    obstacles
+}
+
+/// cli_plate_arrange.cpp:943-1040 `orca_tower_polygon` (PartPlate.cpp:4057-4150 `PartPlate::estimate_wipe_tower_polygon`): the
+/// plate's tower position fitted into the plate for the tower `footprint` describes. A position valid by `WIPE_TOWER_MARGIN`
+/// stays; one up to 5 mm past a bound is put on the bound; one further out is placed again with the comfort margin, on the spot
+/// clear of the objects nearest to the saved position.
+fn orca_tower_polygon(config: &DynamicPrintConfig, plate_index: usize, footprint: &WipeTowerFootprint, plate_size: (i32, i32), plate_model: &Model) -> PlateTowerFit {
+    let saved = (config.float_at("wipe_tower_x", plate_index) as f32, config.float_at("wipe_tower_y", plate_index) as f32);
+    let (w, depth) = (footprint.width as f32, footprint.depth as f32);
+    // The resolved brim, and the worst-axis bulge of a stabilization cone past the body box.
+    let outline = estimate_wipe_tower_first_layer_outline(config, resolve_wipe_tower_type(config), w as f64, depth as f64, footprint.height);
+    let outline = BoundingBox::new_from_points_slice(&outline.points);
+    let unscaled = |v: i64| unscale_(v as f64);
+    let bulge = [unscaled(outline.max.x) - w as f64, unscaled(outline.max.y) - depth as f64, -unscaled(outline.min.x), -unscaled(outline.min.y)];
+    let wp_brim_width = footprint.brim_width as f32 + bulge.into_iter().fold(0., f64::max) as f32;
+
+    /// The place along one axis: the bounds by the margin, the bounds by the comfort margin, and the position with whether it is a
+    /// new one.
+    struct Axis {
+        valid: (f32, f32),
+        comfort: (f32, f32),
+        place: f32,
+        replaced: bool,
+    }
+    let fit_axis = |saved: f32, plate: i32, size: f32| {
+        let margin = (WIPE_TOWER_MARGIN + wp_brim_width as f64) as f32;
+        let valid = (margin, margin.max(plate as f32 - size - margin));
+        let margin_c = WIPE_TOWER_AUTO_MARGIN as f32 + wp_brim_width;
+        let mut comfort = (margin_c, plate as f32 - size - margin_c);
+        if comfort.0 > comfort.1 {
+            comfort = valid;
+        }
+        const TOL: f32 = 5.;
+        let replaced = saved < valid.0 - TOL || saved > valid.1 + TOL;
+        let (lo, hi) = if replaced { comfort } else { valid };
+        Axis { valid, comfort, place: saved.clamp(lo, hi), replaced }
+    };
+    let x = fit_axis(saved.0, plate_size.0, w);
+    let y = fit_axis(saved.1, plate_size.1, depth);
+    let mut fit = PlateTowerFit { saved, place: (x.place, y.place), ..Default::default() };
+    if !x.replaced && !y.replaced {
+        return fit;
+    }
+
+    fit.moved = true;
+    let scaled = |x: f32, y: f32| Point::new(scaled_coord_of_float(x), scaled_coord_of_float(y));
+    let mut tower = Polygon::from_points(vec![
+        scaled(-wp_brim_width, -wp_brim_width),
+        scaled(w + wp_brim_width, -wp_brim_width),
+        scaled(w + wp_brim_width, depth + wp_brim_width),
+        scaled(-wp_brim_width, depth + wp_brim_width),
+    ]);
+    let rotation = config.float("wipe_tower_rotation_angle");
+    if rotation != 0. {
+        tower.rotate(deg2rad(rotation));
+    }
+    let objects = wipe_tower_obstacles(plate_model, config);
+    let placed = scaled(x.place, y.place);
+    if nearest_clear_wipe_tower_anchor(&BoundingBox::new_from_points(placed, placed), &tower, &objects, placed).is_none() {
+        let nearest = |x: (f32, f32), y: (f32, f32)| {
+            let bounds = BoundingBox::new_from_points(scaled(x.0, y.0), scaled(x.1, y.1));
+            nearest_clear_wipe_tower_anchor(&bounds, &tower, &objects, scaled(saved.0, saved.1))
+        };
+        match nearest(x.comfort, y.comfort).or_else(|| nearest(x.valid, y.valid)) {
+            Some(clear) => fit.place = (unscaled(clear.x) as f32, unscaled(clear.y) as f32),
+            None => fit.overlaps_objects = true,
+        }
+    }
+    fit
+}
+
+/// cli_plate_print.cpp:304-342 with cli_plate_arrange.cpp:1042-1078 `fit_plate_tower_before_slice` (OrcaSlicer.cpp:6495-6526): the
+/// stored (or default) tower position may not fit the tower this plate needs, so the official command line fits every plate's
+/// tower into the plate before it slices, also a position a flag gave.
+pub(super) fn fit_plate_tower_before_slice(config: &mut DynamicPrintConfig, model: &Model, plate_index: usize, plate_prints_by_object: bool) -> CfgResult<()> {
+    // no belt printer, the tower enabled, and a by-object plate only when it prints one instance.
+    if config.boolean("belt_printer") || !config.boolean("enable_prime_tower") {
+        return Ok(());
+    }
+    let area = config.points("printable_area");
+    if area.len() < 3 || config.floats("wipe_tower_x").is_empty() || config.floats("wipe_tower_y").is_empty() {
+        return Ok(());
+    }
+    let bed = BoundingBoxf::new_from_points_slice(area);
+    let plate_box = BoundingBoxf3::new_from_points(Vec3d::new(bed.min.x, bed.min.y, 0.), Vec3d::new(bed.max.x, bed.max.y, config.float("printable_height")));
+    let printable_instances = model.objects.iter().flat_map(|object| &object.instances).filter(|instance| instance.printable).count();
+    if plate_prints_by_object && printable_instances > 1 {
+        return Ok(());
+    }
+
+    let filaments = real_filaments(config, plate_extruders(config, Some(model), plate_index as i32 + 1));
+    let footprint = plate_tower_footprint(model, config, filaments.into_iter().collect(), &plate_box, &arrange_exclude_boxes(config));
+    if footprint.width < EPSILON || footprint.depth < EPSILON {
+        return Ok(()); // a plate that prints no tower
+    }
+    let plate_size = ((bed.max.x - bed.min.x) as i32, (bed.max.y - bed.min.y) as i32);
+    let fit = orca_tower_polygon(config, plate_index, &footprint, plate_size, model);
+    for (key, place) in [("wipe_tower_x", fit.place.0), ("wipe_tower_y", fit.place.1)] {
+        if let Some(opt) = config.option_mut(key, true)?.and_then(|opt| opt.as_any_mut().downcast_mut::<ConfigOptionFloats>()) {
+            // `ConfigOptionVector::set_at()`: a short list grows with copies of its first value.
+            if opt.values.len() <= plate_index {
+                let first = opt.values[0];
+                opt.values.resize(plate_index + 1, first);
+            }
+            opt.values[plate_index] = place as f64;
+        }
+    }
+    if fit.moved {
+        let mm = |v: f32| ostream_double(v as f64);
+        let message = format!(
+            "Plate {}: the prime tower no longer fits at its position ({}, {}) and was moved to ({}, {}), {}. Give --wipe-tower-x and --wipe-tower-y for another place.",
+            plate_index + 1,
+            mm(fit.saved.0),
+            mm(fit.saved.1),
+            mm(fit.place.0),
+            mm(fit.place.1),
+            if fit.overlaps_objects { "onto an object, as no free space is left" } else { "to free space" },
+        );
+        // The keys in the order the C++ writes them.
+        emit_event(&serde_json::json!({
+            "event": "config_normalized",
+            "from": [fit.saved.0 as f64, fit.saved.1 as f64],
+            "message": message,
+            "overlaps_objects": fit.overlaps_objects,
+            "plate_id": plate_index + 1,
+            "tag": "PrimeTowerMoved",
+            "to": [fit.place.0 as f64, fit.place.1 as f64],
+        }));
+    }
+    Ok(())
+}
