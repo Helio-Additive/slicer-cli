@@ -1942,7 +1942,7 @@ pub fn build_plate_tilt_slope(print_config: &pf::PrintConfig) -> (f64, f64) {
 /// FillBase.cpp:65-104 `Fill* Fill::new_from_type(const InfillPattern type)` for the support code. The fillers are
 /// OrcaSlicer's own (`crate::fill_base::Fill`), behind the shared crate's `SupportFill`.
 fn new_own_filler(pattern: OwnInfillPattern) -> Box<dyn SupportFill> {
-    Box::new(SupportFiller(crate::fill_base::Fill::new_from_type(pattern)))
+    Box::new(SupportFiller::new(pattern))
 }
 
 /// [`new_own_filler`] of a pattern the shared crate names.
@@ -1960,18 +1960,25 @@ impl libslic3r::support::support_common::SupportFillFactory for FillFactory {
 }
 
 /// OrcaSlicer's name of the patterns `SupportParameters` holds as the shared crate's.
-fn own_infill_pattern(pattern: InfillPattern) -> OwnInfillPattern {
+pub(crate) fn own_infill_pattern(pattern: InfillPattern) -> OwnInfillPattern {
     match pattern {
         InfillPattern::Rectilinear => OwnInfillPattern::Rectilinear,
         InfillPattern::Honeycomb => OwnInfillPattern::Honeycomb,
         InfillPattern::SupportBase => OwnInfillPattern::SupportBase,
+        InfillPattern::Lightning => OwnInfillPattern::Lightning,
         pattern => panic!("the supports of OrcaSlicer have no {pattern:?}"),
     }
 }
 
 /// A filler of OrcaSlicer (`crate::fill_base::Fill`) behind `SupportFill`. Nothing in generate_support_toolpaths() or
 /// TreeSupport::generate_toolpaths() sets its octree, its lightning generator or its configs, so they stay null.
-pub struct SupportFiller(crate::fill_base::Fill<'static>);
+pub struct SupportFiller(pub(crate) crate::fill_base::Fill<'static>);
+
+impl SupportFiller {
+    pub(crate) fn new(pattern: OwnInfillPattern) -> Self {
+        SupportFiller(crate::fill_base::Fill::new_from_type(pattern))
+    }
+}
 
 impl SupportFill for SupportFiller {
     fn fill(&self) -> &libslic3r::fill::fill_base::Fill {

@@ -16321,6 +16321,8 @@ pub mod faithful {
         pub need_infill: bool,
         pub need_extra_wall: bool,
         pub need_cooling: bool,
+        /// OrcaSlicer: an interface that is printed with the filament and the flow of the base.
+        pub interface_as_base: bool,
         /// BBS multi-diameter tree support: widened wall width at a nozzle change, 0 for the layer default.
         pub line_width: f64,
     }
@@ -16328,7 +16330,7 @@ pub mod faithful {
     impl SupportLayerAreaGroup {
         /// Layer.hpp:405 `AreaGroup(ExPolygon *a, int t, coordf_t d) : area(a), type(t), dist_to_top(d) {}`
         pub fn new(a: usize, t: i32, d: f64) -> Self {
-            SupportLayerAreaGroup { area: a, type_: t, interface_id: 0, dist_to_top: d, need_infill: false, need_extra_wall: false, need_cooling: false, line_width: 0. }
+            SupportLayerAreaGroup { area: a, type_: t, interface_id: 0, dist_to_top: d, need_infill: false, need_extra_wall: false, need_cooling: false, interface_as_base: false, line_width: 0. }
         }
     }
 

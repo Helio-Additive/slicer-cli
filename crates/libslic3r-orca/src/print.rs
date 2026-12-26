@@ -1427,8 +1427,8 @@ impl<'a> Print<'a> {
                 object_islands.extend(layer.lslices.iter().map(|expoly| expoly.contour.clone()));
             }
             if let Some(support_layer) = object.support_layers.first() {
-                if is_tree(object_config(object).int("support_type")) {
-                    object_islands.extend(support_layer.lslices.iter().map(|expoly| expoly.contour.clone()));
+                if support_layer.support_inner_tree {
+                    object_islands.extend(support_layer.support_lslices.iter().map(|expoly| expoly.contour.clone()));
                 } else if let Some(support_fills) = &support_layer.support_fills {
                     support_fills.polygons_covered_by_spacing(&mut object_islands, scaled_epsilon());
                 }

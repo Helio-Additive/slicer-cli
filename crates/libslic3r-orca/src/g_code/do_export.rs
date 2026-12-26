@@ -1542,8 +1542,10 @@ impl<'a> GCode<'a> {
                     max_height = layer.print_z;
                 }
             }
-            // object area, and suport area: the live support layer keeps `support_islands` in `lslices`
-            for layer in [object.layers.first(), object.support_layers.first()].into_iter().flatten() {
+            // object area, and suport area: the live support layer keeps `support_islands` in `lslices`, a layer of
+            // TreeSupport.cpp has none and keeps its base areas there
+            let support_layer = object.support_layers.first().filter(|layer| !layer.support_inner_tree);
+            for layer in [object.layers.first(), support_layer].into_iter().flatten() {
                 if layer.print_z < first_layer_top {
                     for expoly in &layer.lslices {
                         area_sum += expoly.area();

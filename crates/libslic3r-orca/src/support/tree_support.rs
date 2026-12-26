@@ -2,6 +2,11 @@
 //! are TreeSupport3D.cpp). The struct is the shared crate's `TreeSupport`; the members OrcaSlicer's lacks stay at their
 //! defaults. The functions that do as Bambu Studio's are called in the shared crate.
 
+mod contact_points;
+mod draw_circles;
+mod drop_nodes;
+mod toolpaths;
+
 use super::support_common::build_plate_tilt_slope;
 use super::support_parameters::SupportParameters;
 use crate::print::is_tree;
@@ -21,6 +26,7 @@ use libslic3r::support::tree_support::{
 use libslic3r::support_merge_plan::SupportMergePlan;
 use libslic3r::{Coord, Error, Result};
 use libslic3r_snapmaker::config_access::ConfigAccess;
+use libslic3r_snapmaker::support::tree_support as sm;
 use std::collections::{BTreeMap, HashMap};
 
 /// TreeSupport.hpp:466 `const coordf_t MIN_BRANCH_RADIUS = 0.4;`
@@ -130,7 +136,7 @@ pub fn tree_support_new<'a>(object: &'a mut pf::PrintObject, print: &'a pf::Prin
         m_base_only_fold_layers: Vec::new(),
         generator: None,
         print_z_to_lightninglayer: HashMap::new(),
-        lightning_support_generator: None,
+        lightning_support_generator: Some(Box::new(sm::LightningSupportGenerator)),
         lightning_contours: Vec::new(),
         lightning_overhangs: Vec::new(),
         lightning_support_density: 0.0,
@@ -153,15 +159,46 @@ pub fn tree_support_new<'a>(object: &'a mut pf::PrintObject, print: &'a pf::Prin
 }
 
 /// TreeSupport.cpp:1943-1998 `void TreeSupport::generate()`. `tree_support_3d` is `generate_tree_support_3D()` of the
-/// organic style.
-///
-/// FIDELITY-NOTE: partial: the slim, strong and hybrid trees (1965-1997) are not ported; an object that asks for them is
-/// refused.
-pub fn generate(this: &mut TreeSupport<'_>, tree_support_3d: &dyn TreeSupport3DGenerator) -> Result<()> {
+/// organic style, `support_params` the object's `SupportParameters` (the constructor's changes are in `m_support_params`).
+pub fn generate(this: &mut TreeSupport<'_>, support_params: &SupportParameters, tree_support_3d: &dyn TreeSupport3DGenerator) -> Result<()> {
     if this.m_support_params.support_style == SupportMaterialStyle::SmsTreeOrganic as i32 {
         return tree_support_3d.generate_tree_support_3d(this);
     }
-    Err(Error::Slicing("the OrcaSlicer engine of this program does not make slim, strong or hybrid tree supports yet".to_string()))
+    let print = this.m_print;
+    let status = |percent: i32, text: &str| print.base.base.set_status(percent, text, 0, -1);
+
+    // Generate overhang areas
+    status(55, "Generating support");
+    detect_overhangs(this, false)?;
+    sm::pp_overhangs(this);
+
+    contact_points::create_tree_support_layers(this);
+    this.m_ts_data = sm::alloc_tree_support_preview_cache(this.m_object);
+    this.m_ts_data.is_slim = this.is_slim;
+
+    status(56, "Support: generate contact points");
+    contact_points::generate_contact_points(this);
+    sm::pp_nodes("ts_contact", this);
+
+    this.m_ts_data.layer_heights = contact_points::plan_layer_heights(this);
+    sm::pp_layer_heights(this);
+    sm::pp_nodes("ts_contact2", this);
+
+    //Drop nodes to lower layers.
+    status(60, "Generating support");
+    drop_nodes::drop_nodes(this);
+    sm::pp_nodes("ts_drop", this);
+
+    sm::smooth_nodes(this);
+    sm::pp_nodes("ts_smooth", this);
+
+    //Generate support areas.
+    status(65, "Generating support");
+    draw_circles::draw_circles(this)?;
+    sm::pp_areas(this);
+
+    status(70, "Generating support");
+    toolpaths::generate_toolpaths(this, support_params).map_err(|e| Error::Slicing(e.to_string()))
 }
 
 /// TreeSupport.cpp:792-879 `struct OverhangCluster` of detect_overhangs(): for small overhang removal.

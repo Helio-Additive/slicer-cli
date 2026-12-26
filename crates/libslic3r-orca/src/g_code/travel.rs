@@ -418,8 +418,8 @@ impl<'a> GCode<'a> {
 
         if role == ExtrusionRole::SupportMaterial || role == ExtrusionRole::SupportTransition {
             // skip retraction if this is a travel move inside a support material island
-            // FIDELITY-NOTE: the base areas of a tree support layer (SupportLayer::base_areas) are not kept by the
-            // shared layer, so a travel inside one that leaves the islands retracts here.
+            // or, to reduce the retractions in lightning infills for tree support, inside a base area of a tree support layer:
+            // the live support layer keeps both in `lslices` (`Engine::support_layer_live_islands`)
             if let Some(support_layer) = self.m_layer.filter(|layer| layer.support_fills.is_some()) {
                 if support_layer.lslices.iter().any(|support_island| support_island.contains_polyline(travel)) {
                     return false;

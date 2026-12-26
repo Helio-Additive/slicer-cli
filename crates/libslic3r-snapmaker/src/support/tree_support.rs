@@ -193,7 +193,7 @@ pub fn tree_support_data_new(object: &pf::PrintObject, xy_distance: CoordF, radi
 }
 
 /// PrintObject.cpp:857-865 `PrintObject::alloc_tree_support_preview_cache()`
-fn alloc_tree_support_preview_cache(object: &pf::PrintObject) -> TreeSupportData {
+pub fn alloc_tree_support_preview_cache(object: &pf::PrintObject) -> TreeSupportData {
     let xy_distance = object.config().float("support_object_xy_distance");
     tree_support_data_new(object, xy_distance, G_CONFIG_TREE_SUPPORT_COLLISION_RESOLUTION as f64)
 }
@@ -1013,7 +1013,7 @@ fn contact_points_insert_point(
 /// libnest2d's `EdgeCache<ExPolygon>` as Snapmaker Orca's copy has it (deps_src/libnest2d/include/libnest2d/placers/
 /// nfpplacer.hpp:148-320): the edges of a path run from its first point to its last and do not close it, where Bambu
 /// Studio's copy adds the edge back to the first point (`libslic3r::support::tree_support::EdgeCache`).
-struct EdgeCache {
+pub struct EdgeCache {
     contour_: EdgeCacheContour,
     holes_: Vec<EdgeCacheContour>,
 }
@@ -1049,7 +1049,7 @@ impl EdgeCache {
     }
 
     /// nfpplacer.hpp `EdgeCache(const RawShape& sh)` → `createCache(sh)`
-    fn new(sh: &ExPolygon) -> Self {
+    pub fn new(sh: &ExPolygon) -> Self {
         let mut cache = EdgeCache { contour_: Self::create_contour_cache(&sh.contour.points), holes_: Vec::new() };
         for h in &sh.holes {
             cache.holes_.push(Self::create_contour_cache(&h.points));
@@ -1084,19 +1084,19 @@ impl EdgeCache {
         Point::new(edge.0.x + (ed * angle.cos()).round() as Coord, edge.0.y + (ed * angle.sin()).round() as Coord)
     }
 
-    fn coords(&self, distance: f64) -> Point {
+    pub fn coords(&self, distance: f64) -> Point {
         Self::coords_cache(&self.contour_, distance)
     }
-    fn coords_hole(&self, hidx: usize, distance: f64) -> Point {
+    pub fn coords_hole(&self, hidx: usize, distance: f64) -> Point {
         Self::coords_cache(&self.holes_[hidx], distance)
     }
-    fn circumference(&self) -> f64 {
+    pub fn circumference(&self) -> f64 {
         self.contour_.full_distance
     }
-    fn circumference_hole(&self, hidx: usize) -> f64 {
+    pub fn circumference_hole(&self, hidx: usize) -> f64 {
         self.holes_[hidx].full_distance
     }
-    fn hole_count(&self) -> usize {
+    pub fn hole_count(&self) -> usize {
         self.holes_.len()
     }
 }
@@ -1721,7 +1721,8 @@ pub fn smooth_nodes(this: &mut TreeSupport<'_>) {
 /// iteration order: drop_nodes() hands its nodes to the spanning tree and walks them in that order. `PointHash`
 /// (Point.hpp:375-379) is `coord_t((89 * 31 + int64_t(x)) * 31 + y)`; the table is the one of `__hash_table`, a
 /// singly linked list whose buckets point at the node before their first one, with a load factor of 1.
-struct LibcxxPointMap {
+#[derive(Default)]
+pub struct LibcxxPointMap {
     /// (hash, key, value, next)
     nodes: Vec<(u64, Point, Option<NodeId>, Option<usize>)>,
     /// First node of the list (`__p1_.first().__next_`).
@@ -1731,8 +1732,8 @@ struct LibcxxPointMap {
 }
 
 impl LibcxxPointMap {
-    fn new() -> Self {
-        Self { nodes: Vec::new(), head: None, buckets: Vec::new() }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     fn hash(key: &Point) -> u64 {
@@ -1847,7 +1848,7 @@ impl LibcxxPointMap {
     }
 
     /// `operator[]`: the value under `key`, a null pointer if new.
-    fn entry(&mut self, key: Point) -> &mut Option<NodeId> {
+    pub fn entry(&mut self, key: Point) -> &mut Option<NodeId> {
         if let Some(i) = self.find(&key) {
             return &mut self.nodes[i].2;
         }
@@ -1884,13 +1885,13 @@ impl LibcxxPointMap {
     }
 
     /// `nodes_this_part[key]` of a key that is there.
-    fn at(&self, key: &Point) -> NodeId {
+    pub fn at(&self, key: &Point) -> NodeId {
         let i = self.find(key).expect("a vertex of the spanning tree is a node of the part");
         self.nodes[i].2.expect("a node of the part")
     }
 
     /// The entries in the order the iterators of the table walk them.
-    fn in_order(&self) -> Vec<(Point, NodeId)> {
+    pub fn in_order(&self) -> Vec<(Point, NodeId)> {
         let mut out = Vec::with_capacity(self.nodes.len());
         let mut cur = self.head;
         while let Some(i) = cur {
@@ -1903,7 +1904,7 @@ impl LibcxxPointMap {
 
 /// TreeSupport.cpp:70-78 `inline Point normal(Point pt, double scale)`: Snapmaker Orca's returns a vector shorter than
 /// SCALED_EPSILON as it is.
-fn normal(pt: Point, scale: f64) -> Point {
+pub fn normal(pt: Point, scale: f64) -> Point {
     let length = scale_(ts::vsize2_with_unscale(pt).sqrt());
     // SCALED_EPSILON: scale_(EPSILON)
     if length < scale_(EPSILON) {
@@ -1914,7 +1915,7 @@ fn normal(pt: Point, scale: f64) -> Point {
 }
 
 /// TreeSupport.cpp:2782-2790 the lambda `get_max_move_dist` of drop_nodes()
-fn get_max_move_dist(this: &mut TreeSupport<'_>, node: NodeId, tan_angle: f64, support_extrusion_width: CoordF, power: i32) -> f64 {
+pub fn get_max_move_dist(this: &mut TreeSupport<'_>, node: NodeId, tan_angle: f64, support_extrusion_width: CoordF, power: i32) -> f64 {
     if this.m_ts_data.contact_nodes[node].max_move_dist == 0. {
         let radius = get_radius(this, node);
         let n = &mut this.m_ts_data.contact_nodes[node];
@@ -1928,6 +1929,96 @@ fn get_max_move_dist(this: &mut TreeSupport<'_>, node: NodeId, tan_angle: f64, s
     move_dist
 }
 
+/// TreeSupport.cpp:2795-2842 the avoidance and collision areas of every radius a node of drop_nodes() may have.
+pub fn precalculate_avoidance(this: &mut TreeSupport<'_>) {
+    use ts::MapKeyF64;
+    // precalculate avoidance of all possible radii.
+    // This will cause computing more (radius, layer_nr) pairs, but it's worth to do so since we are doning this in parallel.
+    // get all the possible radiis
+    let n = this.contact_nodes.len();
+    let mut all_layer_radius: Vec<std::collections::BTreeSet<MapKeyF64>> = vec![Default::default(); n];
+    let mut all_layer_node_dist: Vec<std::collections::BTreeSet<MapKeyF64>> = vec![Default::default(); n];
+    let mut layer_nr = n - 1;
+    while layer_nr > 0 {
+        for &p_node in &this.contact_nodes[layer_nr] {
+            all_layer_node_dist[layer_nr].insert(MapKeyF64(this.m_ts_data.contact_nodes[p_node].dist_mm_to_top));
+        }
+        let layer_nr_next = layer_nr - 1;
+        if layer_nr_next <= n - 1 && layer_nr_next > 0 {
+            let dists: Vec<f64> = all_layer_node_dist[layer_nr].iter().map(|d| d.0).collect();
+            for node_dist in dists {
+                all_layer_node_dist[layer_nr_next].insert(MapKeyF64(node_dist + this.m_ts_data.layer_heights[layer_nr].height));
+            }
+        }
+        let dists: Vec<f64> = all_layer_node_dist[layer_nr].iter().map(|d| d.0).collect();
+        for node_dist in dists {
+            all_layer_radius[layer_nr].insert(MapKeyF64(calc_radius(this, node_dist)));
+        }
+        layer_nr -= 1;
+    }
+    // parallel pre-compute avoidance
+    for layer_nr in 0..n - 1 {
+        for node_radius in &all_layer_radius[layer_nr] {
+            let obj_layer_nr = this.m_ts_data.layer_heights[layer_nr].obj_layer_nr;
+            this.m_ts_data.get_avoidance(node_radius.0, obj_layer_nr, 0);
+            this.get_collision(0., obj_layer_nr);
+            this.get_collision(node_radius.0, obj_layer_nr);
+        }
+    }
+}
+
+/// TreeSupport.cpp:3357-3399 the end of a layer in drop_nodes(): the branches that nothing holds leave their layers.
+pub fn prune_unsupported_branches(this: &mut TreeSupport<'_>, mut unsupported_branch_leaves: std::collections::VecDeque<(usize, NodeId)>) {
+    macro_rules! n {
+        ($id:expr) => {
+            this.m_ts_data.contact_nodes[$id]
+        };
+    }
+    // Prune all branches that couldn't find support on either the model or the buildplate (resulting in 'mid-air' branches).
+    while let Some(&entry) = unsupported_branch_leaves.back() {
+        unsupported_branch_leaves.pop_back();
+        let mut i_node_opt = Some(entry.1);
+        while let Some(i_node) = i_node_opt {
+            let i_layer = n!(i_node).obj_layer_nr as usize;
+            // update the parent-child chain
+            let (parent, child) = (n!(i_node).parent, n!(i_node).child);
+            if let Some(parent) = parent {
+                n!(parent).child = child;
+                let parents = n!(i_node).parents.clone();
+                for p in parents {
+                    if n!(p).child == Some(i_node) {
+                        n!(p).child = child;
+                    }
+                }
+            }
+            if let Some(child) = child {
+                n!(child).parent = parent;
+                // `erase(std::find(...))`: the node is a parent of its child
+                if let Some(pos) = n!(child).parents.iter().position(|&p| p == i_node) {
+                    n!(child).parents.remove(pos);
+                }
+                let parents = n!(i_node).parents.clone();
+                n!(child).parents.extend(parents);
+            }
+            n!(i_node).is_processed = true; // mark to be deleted later
+
+            let merged = n!(i_node).merged_neighbours.clone();
+            for neighbour in merged {
+                if !n!(neighbour).is_processed {
+                    unsupported_branch_leaves.push_front((i_layer, neighbour));
+                }
+            }
+            i_node_opt = parent;
+        }
+    }
+    let nodes = &this.m_ts_data.contact_nodes;
+    for layer_contact_nodes in this.contact_nodes.iter_mut() {
+        if !layer_contact_nodes.is_empty() {
+            layer_contact_nodes.retain(|&node| !nodes[node].is_processed);
+        }
+    }
+}
+
 /// TreeSupport.cpp:2760-3401 `void TreeSupport::drop_nodes()`
 ///
 /// FIDELITY-NOTE: the two passes over the nodes of a part are `tbb::parallel_for_each`, which append the nodes of the
@@ -1938,7 +2029,7 @@ pub fn drop_nodes(this: &mut TreeSupport<'_>) {
     use ts::{
         avoid_object_remove_extra_small_parts, bbox_radius, diff_clipped, intersection_ln, is_inside_ex_poly, is_line_cut_by_contour, move_out_expolys,
         offset2_ex, offset_ex_expolygon, point_div, point_mul, point_norm, polygon_centroid, polygon_closest_vertex, safe_offset_inc, shrink_ex,
-        vsize2_with_unscale, MapKeyF64, TreeNodeType,
+        vsize2_with_unscale, TreeNodeType,
     };
     use libslic3r::geometry::Line;
     macro_rules! n {
@@ -1973,41 +2064,7 @@ pub fn drop_nodes(this: &mut TreeSupport<'_>) {
         return;
     }
 
-    // precalculate avoidance of all possible radii.
-    // This will cause computing more (radius, layer_nr) pairs, but it's worth to do so since we are doning this in parallel.
-    {
-        // get all the possible radiis
-        let n = this.contact_nodes.len();
-        let mut all_layer_radius: Vec<std::collections::BTreeSet<MapKeyF64>> = vec![Default::default(); n];
-        let mut all_layer_node_dist: Vec<std::collections::BTreeSet<MapKeyF64>> = vec![Default::default(); n];
-        let mut layer_nr = n - 1;
-        while layer_nr > 0 {
-            for &p_node in &this.contact_nodes[layer_nr] {
-                all_layer_node_dist[layer_nr].insert(MapKeyF64(n!(p_node).dist_mm_to_top));
-            }
-            let layer_nr_next = layer_nr - 1;
-            if layer_nr_next <= n - 1 && layer_nr_next > 0 {
-                let dists: Vec<f64> = all_layer_node_dist[layer_nr].iter().map(|d| d.0).collect();
-                for node_dist in dists {
-                    all_layer_node_dist[layer_nr_next].insert(MapKeyF64(node_dist + this.m_ts_data.layer_heights[layer_nr].height));
-                }
-            }
-            let dists: Vec<f64> = all_layer_node_dist[layer_nr].iter().map(|d| d.0).collect();
-            for node_dist in dists {
-                all_layer_radius[layer_nr].insert(MapKeyF64(calc_radius(this, node_dist)));
-            }
-            layer_nr -= 1;
-        }
-        // parallel pre-compute avoidance
-        for layer_nr in 0..n - 1 {
-            for node_radius in &all_layer_radius[layer_nr] {
-                let obj_layer_nr = this.m_ts_data.layer_heights[layer_nr].obj_layer_nr;
-                this.m_ts_data.get_avoidance(node_radius.0, obj_layer_nr, 0);
-                this.get_collision(0., obj_layer_nr);
-                this.get_collision(node_radius.0, obj_layer_nr);
-            }
-        }
-    }
+    precalculate_avoidance(this);
 
     this.m_spanning_trees.resize(this.contact_nodes.len(), Vec::new());
 
@@ -2543,49 +2600,7 @@ pub fn drop_nodes(this: &mut TreeSupport<'_>) {
             }
         }
 
-        // Prune all branches that couldn't find support on either the model or the buildplate (resulting in 'mid-air' branches).
-        while let Some(&entry) = unsupported_branch_leaves.back() {
-            unsupported_branch_leaves.pop_back();
-            let mut i_node_opt = Some(entry.1);
-            while let Some(i_node) = i_node_opt {
-                let i_layer = n!(i_node).obj_layer_nr as usize;
-                // update the parent-child chain
-                let (parent, child) = (n!(i_node).parent, n!(i_node).child);
-                if let Some(parent) = parent {
-                    n!(parent).child = child;
-                    let parents = n!(i_node).parents.clone();
-                    for p in parents {
-                        if n!(p).child == Some(i_node) {
-                            n!(p).child = child;
-                        }
-                    }
-                }
-                if let Some(child) = child {
-                    n!(child).parent = parent;
-                    // `erase(std::find(...))`: the node is a parent of its child
-                    if let Some(pos) = n!(child).parents.iter().position(|&p| p == i_node) {
-                        n!(child).parents.remove(pos);
-                    }
-                    let parents = n!(i_node).parents.clone();
-                    n!(child).parents.extend(parents);
-                }
-                n!(i_node).is_processed = true; // mark to be deleted later
-
-                let merged = n!(i_node).merged_neighbours.clone();
-                for neighbour in merged {
-                    if !n!(neighbour).is_processed {
-                        unsupported_branch_leaves.push_front((i_layer, neighbour));
-                    }
-                }
-                i_node_opt = parent;
-            }
-        }
-        let nodes = &this.m_ts_data.contact_nodes;
-        for layer_contact_nodes in this.contact_nodes.iter_mut() {
-            if !layer_contact_nodes.is_empty() {
-                layer_contact_nodes.retain(|&node| !nodes[node].is_processed);
-            }
-        }
+        prune_unsupported_branches(this, unsupported_branch_leaves);
     }
 }
 
@@ -2662,7 +2677,7 @@ fn print_has_infinite_skirt(print: &pf::Print) -> bool {
 
 /// TreeSupport.cpp:2313-2335 the circle of a node in draw_circles(). Snapmaker Orca's ellipse matrix is
 /// `scale * (0 + moveX * moveY * vsize_inv)` off the diagonal, where Bambu Studio has `scale * move_x * move_y * vsize_inv`.
-fn draw_circles_node_circle(node: &SupportNode, branch_circle: &Polygon, branch_radius: CoordF, branch_radius_scaled: CoordF, square_support: bool) -> Polygon {
+pub fn draw_circles_node_circle(node: &SupportNode, branch_circle: &Polygon, branch_radius: CoordF, branch_radius_scaled: CoordF, square_support: bool) -> Polygon {
     let mut circle = branch_circle.clone();
     let scale = node.radius / branch_radius;
     let move_x = node.movement.x as f64 / (scale * branch_radius_scaled);
@@ -2695,7 +2710,7 @@ fn draw_circles_node_circle(node: &SupportNode, branch_circle: &Polygon, branch_
 /// TreeSupport.cpp:2267-2287 the lambda `get_collision` of draw_circles(): the outline of the object layer, offset by the
 /// top Z distance for a sharp tail and by the XY distance (the first layer gap on the first layer) otherwise, with the
 /// outlines of the layers within the top Z distance above. `cache` is the area of the kind asked for, filled when empty.
-fn draw_circles_get_collision<'c>(this: &TreeSupport<'_>, cache: &'c mut ExPolygons, obj_layer_nr: usize, sharp_tail: bool) -> &'c ExPolygons {
+pub fn draw_circles_get_collision<'c>(this: &TreeSupport<'_>, cache: &'c mut ExPolygons, obj_layer_nr: usize, sharp_tail: bool) -> &'c ExPolygons {
     if cache.is_empty() {
         let delta = if sharp_tail {
             scale_(this.top_z_distance as f64)
@@ -2725,6 +2740,264 @@ fn draw_circles_get_collision<'c>(this: &TreeSupport<'_>, cache: &'c mut ExPolyg
     cache
 }
 
+/// TreeSupport.cpp:2538-2600 the end of draw_circles() with the lightning pattern: the generator of the lightning infill of
+/// the bases. `flow_spacing` is the spacing of `support_material_flow(m_object, m_slicing_params.layer_height)`.
+pub fn make_lightning_generator(this: &mut TreeSupport<'_>, support_extrusion_width: CoordF, flow_spacing: CoordF) {
+    let mut contours: Vec<Polygons> = Vec::new();
+    let mut overhangs: Vec<Polygons> = Vec::new();
+    for layer_nr in 1..this.contact_nodes.len() {
+        if (this.canceled)() {
+            break;
+        }
+        let ts_idx = layer_nr + this.m_raft_layers;
+        // skip if current layer has no points. This fixes potential crash in get_collision (see jira BBL001-355)
+        if this.contact_nodes[layer_nr].is_empty() {
+            continue;
+        }
+        if this.m_object.m_support_layers[ts_idx].layer.height < EPSILON {
+            continue;
+        }
+        if this.m_object.m_support_layers[ts_idx].area_groups.is_empty() {
+            continue;
+        }
+
+        let mut layer_nr_lower: i32 = layer_nr as i32 - 1;
+        while layer_nr_lower >= 0 {
+            if !this.m_object.m_support_layers[layer_nr_lower as usize + this.m_raft_layers].area_groups.is_empty() {
+                break;
+            }
+            layer_nr_lower -= 1;
+        }
+        if layer_nr_lower <= 0 {
+            continue;
+        }
+
+        let lower_layer = &this.m_object.m_support_layers[layer_nr_lower as usize + this.m_raft_layers];
+        let base_areas = &this.m_object.m_support_layers[ts_idx].base_areas;
+        //search overhangs globally
+        let overhang = cx::diff_ex(
+            &cx::offset_ex(&lower_layer.base_areas, (-2.0 * scale_(support_extrusion_width)) as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT),
+            base_areas,
+        );
+        overhangs.push(to_polygons(&overhang));
+        contours.push(to_polygons(&lower_layer.base_areas));
+        let key = ts::f64_key(lower_layer.layer.print_z);
+        this.print_z_to_lightninglayer.insert(key, overhangs.len() - 1);
+    }
+
+    let support_spacing: CoordF = this.m_object.config().float("support_base_pattern_spacing") + flow_spacing;
+    // for lightning infill the density is defined differently, so need to double it
+    let support_density: CoordF = (1.0_f64).min(flow_spacing / support_spacing * 2.);
+    this.lightning_support_density = support_density as f32;
+    if let Some(factory) = this.lightning_support_generator.as_ref() {
+        this.generator = Some(factory.generate(this.m_object, this.m_print, &mut contours, &mut overhangs, support_density as f32));
+    }
+    this.lightning_contours = contours;
+    this.lightning_overhangs = overhangs;
+}
+
+/// TreeSupport.cpp:2601-2718 the end of draw_circles() without infill. `holes_capacity` is the capacity of the `holes` of
+/// every area group of every support layer, see the FIDELITY-NOTE of draw_circles().
+pub fn move_holes_to_contours(this: &mut TreeSupport<'_>, mut holes_capacity: Vec<Vec<usize>>, line_width_scaled: CoordF) {
+    use pf::SupportLayerAreaType;
+    use ts::{polygon_closest_vertex, vsize2_with_unscale};
+    // move the holes to contour so they can be well supported
+
+    // check if poly's contour intersects with expoly's contour
+    // the lambda `intersects_contour` (TreeSupport.cpp:2604-2626), with its default threshold of 0.01
+    let intersects_contour = |poly: &Polygon, expoly: &ExPolygon, pt_on_poly: &mut Point, pt_on_expoly: &mut Point, pt_far_on_poly: &mut Point| -> bool {
+        let dist_thresh: f32 = 0.01;
+        let pl_out = cx::intersection_pl(&cx::to_polylines(expoly), &ExPolygon::new(poly.clone()));
+        if pl_out.is_empty() {
+            return false;
+        }
+        let mut min_dist: f32 = f32::MAX;
+        let mut max_dist: f32 = 0.;
+        for &from in &poly.points {
+            for i in 0..expoly.num_contours() {
+                let candidate = match polygon_closest_vertex(contour_or_hole(expoly, i), &from) {
+                    Some(c) => c,
+                    None => continue,
+                };
+                let dist2: f64 = vsize2_with_unscale(Point::new(candidate.x - from.x, candidate.y - from.y));
+                if dist2 < min_dist as f64 {
+                    min_dist = dist2 as f32;
+                    *pt_on_poly = from;
+                    *pt_on_expoly = candidate;
+                }
+                if dist2 > max_dist as f64 {
+                    max_dist = dist2 as f32;
+                    *pt_far_on_poly = from;
+                }
+                if dist2 < dist_thresh as f64 {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+
+    // polygon pointer: depth, direction, farPoint. The pointer is (support layer, area group, generation of the buffer
+    // of its `holes`, index of the hole).
+    let mut hole_propagation_infos: HashMap<(usize, usize, u32, usize), (i32, Point, Point)> = HashMap::new();
+    let mut holes_generation: Vec<Vec<u32>> = holes_capacity.iter().map(|c| vec![0u32; c.len()]).collect();
+    let mut layer_nr: i32 = this.contact_nodes.len() as i32 - 1;
+    while layer_nr > 0 {
+        let this_layer_nr = layer_nr;
+        layer_nr -= 1;
+        let layer_nr = this_layer_nr;
+        if (this.canceled)() {
+            break;
+        }
+        let ts_idx = layer_nr as usize + this.m_raft_layers;
+
+        // skip if current layer has no points. This fixes potential crash in get_collision (see jira BBL001-355)
+        if this.contact_nodes[layer_nr as usize].is_empty() {
+            continue;
+        }
+        if this.m_object.m_support_layers[ts_idx].layer.height < EPSILON {
+            continue;
+        }
+        if this.m_object.m_support_layers[ts_idx].area_groups.is_empty() {
+            continue;
+        }
+
+        let mut layer_nr_lower: i32 = layer_nr - 1;
+        while layer_nr_lower >= 0 {
+            if !this.m_object.m_support_layers[layer_nr_lower as usize + this.m_raft_layers].area_groups.is_empty() {
+                break;
+            }
+            layer_nr_lower -= 1;
+        }
+        if layer_nr_lower < 0 {
+            continue;
+        }
+        let lower_idx = layer_nr_lower as usize + this.m_raft_layers;
+        let n_groups_lower = this.m_object.m_support_layers[lower_idx].area_groups.len();
+
+        for group_idx in 0..this.m_object.m_support_layers[ts_idx].area_groups.len() {
+            let area_group = this.m_object.m_support_layers[ts_idx].area_groups[group_idx].clone();
+            if area_group.type_ != SupportLayerAreaType::BaseType {
+                continue;
+            }
+            // the holes of `area`, which this loop does not change
+            let holes: Polygons = this.m_object.m_support_layers[ts_idx].area_group_area(&area_group).holes.clone();
+            for (hole_idx, hole) in holes.iter().enumerate() {
+                let hole_key = (ts_idx, group_idx, holes_generation[ts_idx][group_idx], hole_idx);
+                for group_lower_idx in 0..n_groups_lower {
+                    let area_group_lower = this.m_object.m_support_layers[lower_idx].area_groups[group_lower_idx].clone();
+                    let mut pt_on_poly = Point::new(0, 0);
+                    let mut pt_on_expoly = Point::new(0, 0);
+                    let mut pt_far_on_poly = Point::new(0, 0);
+                    // if a hole doesn't intersect with lower layer's contours, add a hole to lower layer and move it slightly to the contour
+                    let contour_contains_front;
+                    let intersects;
+                    {
+                        let base_area_lower = this.m_object.m_support_layers[lower_idx].area_group_area(&area_group_lower);
+                        contour_contains_front = libslic3r::geometry::contains_polygon(&base_area_lower.contour, &hole.points[0], true);
+                        intersects = contour_contains_front && intersects_contour(hole, base_area_lower, &mut pt_on_poly, &mut pt_on_expoly, &mut pt_far_on_poly);
+                    }
+                    if contour_contains_front && !intersects {
+                        let mut hole_lower: Polygon = hole.clone();
+                        let direction = normal(Point::new(pt_on_expoly.x - pt_on_poly.x, pt_on_expoly.y - pt_on_poly.y), line_width_scaled / 2.);
+                        hole_lower.translate(direction);
+                        // note to expand a hole, we need to do negative offset
+                        let mut hole_expanded = cx::offset_polygon(&hole_lower, (-line_width_scaled / 4.) as f32, libslic3r::clipper::JoinType::jtSquare, cx::DEFAULT_MITER_LIMIT);
+                        if !hole_expanded.is_empty() {
+                            let base_area_lower = this.m_object.m_support_layers[lower_idx].area_group_area_mut(&area_group_lower);
+                            // push_back: the buffer of the vector is replaced when it is full
+                            if base_area_lower.holes.len() == holes_capacity[lower_idx][group_lower_idx] {
+                                holes_capacity[lower_idx][group_lower_idx] = (2 * holes_capacity[lower_idx][group_lower_idx]).max(base_area_lower.holes.len() + 1);
+                                holes_generation[lower_idx][group_lower_idx] += 1;
+                            }
+                            base_area_lower.holes.push(hole_expanded.swap_remove(0));
+                            hole_propagation_infos
+                                .entry((lower_idx, group_lower_idx, holes_generation[lower_idx][group_lower_idx], base_area_lower.holes.len() - 1))
+                                .or_insert((25, direction, pt_far_on_poly));
+                        }
+                        break;
+                    } else if hole_propagation_infos.get(&hole_key).map(|info| {
+                        info.0 > 0
+                            && libslic3r::geometry::contains_polygon(
+                                &this.m_object.m_support_layers[lower_idx].area_group_area(&area_group_lower).contour,
+                                &info.2,
+                                true,
+                            )
+                    }) == Some(true)
+                    {
+                        let info = hole_propagation_infos[&hole_key];
+                        let mut hole_lower: Polygon = hole.clone();
+                        let direction = info.1;
+                        hole_lower.translate(direction);
+                        // note to shrink a hole, we need to do positive offset
+                        let mut hole_expanded = cx::offset_polygon(&hole_lower, (line_width_scaled / 2.) as f32, libslic3r::clipper::JoinType::jtSquare, cx::DEFAULT_MITER_LIMIT);
+                        // `direction * 2`: Eigen's integer product
+                        let far_point = Point::new(info.2.x + direction.x * 2, info.2.y + direction.y * 2);
+                        if !hole_expanded.is_empty() {
+                            let base_area_lower = this.m_object.m_support_layers[lower_idx].area_group_area_mut(&area_group_lower);
+                            if base_area_lower.holes.len() == holes_capacity[lower_idx][group_lower_idx] {
+                                holes_capacity[lower_idx][group_lower_idx] = (2 * holes_capacity[lower_idx][group_lower_idx]).max(base_area_lower.holes.len() + 1);
+                                holes_generation[lower_idx][group_lower_idx] += 1;
+                            }
+                            base_area_lower.holes.push(hole_expanded.swap_remove(0));
+                            hole_propagation_infos
+                                .entry((lower_idx, group_lower_idx, holes_generation[lower_idx][group_lower_idx], base_area_lower.holes.len() - 1))
+                                .or_insert((info.0 - 1, direction, far_point));
+                        }
+                        break;
+                    }
+                }
+                {
+                    // if roof1 interface is inside a hole, need to expand the interface
+                    let n_roof1 = this.m_object.m_support_layers[ts_idx].roof_1st_layer.len();
+                    for roof1_idx in 0..n_roof1 {
+                        let roof1_contour: Polygon = this.m_object.m_support_layers[ts_idx].roof_1st_layer[roof1_idx].contour.clone();
+                        let is_inside_hole = roof1_contour.points.iter().all(|pt| libslic3r::geometry::contains_polygon(hole, pt, true));
+                        if is_inside_hole {
+                            let mut hole_reoriented: Polygon = hole.clone();
+                            if roof1_contour.is_counter_clockwise() {
+                                hole_reoriented.make_counter_clockwise();
+                            } else if roof1_contour.is_clockwise() {
+                                hole_reoriented.make_clockwise();
+                            }
+                            let tmp = cx::union_(&[roof1_contour.clone(), hole_reoriented]);
+                            if !tmp.is_empty() {
+                                this.m_object.m_support_layers[ts_idx].roof_1st_layer[roof1_idx].contour = tmp[0].clone();
+                            }
+
+                            // make sure 1) roof1 and object 2) roof1 and roof, won't intersect
+                            // Note: We can't replace roof1 directly, as we have recorded its address.
+                            //       So instead we need to replace its members one by one.
+                            let roof1: ExPolygon = this.m_object.m_support_layers[ts_idx].roof_1st_layer[roof1_idx].clone();
+                            let collision = this.get_collision(0., this.m_ts_data.layer_heights[layer_nr as usize].obj_layer_nr);
+                            let mut tmp1 = cx::diff_ex(std::slice::from_ref(&roof1), &collision);
+                            tmp1 = cx::diff_ex(&tmp1, &this.m_object.m_support_layers[ts_idx].roof_areas);
+                            if !tmp1.is_empty() {
+                                let first = tmp1.swap_remove(0);
+                                let roof1 = &mut this.m_object.m_support_layers[ts_idx].roof_1st_layer[roof1_idx];
+                                roof1.contour = first.contour;
+                                roof1.holes = first.holes;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// TreeSupport.cpp:2741-2752 the end of draw_circles(): the support layers without a height go, the others are linked.
+pub fn drop_empty_support_layers(this: &mut TreeSupport<'_>) {
+    let ts_layers = &mut this.m_object.m_support_layers;
+    ts_layers.retain(|ts_layer| !(ts_layer.layer.height < EPSILON));
+    let n = ts_layers.len();
+    for layer_nr in 0..n {
+        ts_layers[layer_nr].layer.upper_layer_id = if layer_nr != n - 1 { Some(layer_nr + 1) } else { None };
+        ts_layers[layer_nr].layer.lower_layer_id = if layer_nr > 0 { Some(layer_nr - 1) } else { None };
+    }
+}
+
 /// TreeSupport.cpp:2205-2753 `void TreeSupport::draw_circles()`
 ///
 /// FIDELITY-NOTE: the `tbb::parallel_for` over the layers writes per layer state only; here the layers are taken in order.
@@ -2736,7 +3009,7 @@ fn draw_circles_get_collision<'c>(this: &TreeSupport<'_>, cache: &'c mut ExPolyg
 /// one; its inputs are kept in `lightning_contours` / `lightning_overhangs` / `lightning_support_density`.
 pub fn draw_circles(this: &mut TreeSupport<'_>) -> libslic3r::Result<()> {
     use pf::{SupportLayerAreaGroup, SupportLayerAreaType};
-    use ts::{get_extents_expolygons, polygon_closest_vertex, vsize2_with_unscale};
+    use ts::get_extents_expolygons;
 
     let has_brim = this.m_print.objects().iter().chain(std::iter::once(&*this.m_object)).any(|object| crate::print_object::has_brim(object, this.m_print));
     let bottom_gap_layers: i32 = (this.m_slicing_params.gap_object_support / this.m_slicing_params.layer_height).round() as i32;
@@ -3054,253 +3327,14 @@ pub fn draw_circles(this: &mut TreeSupport<'_>) -> libslic3r::Result<()> {
     }
 
     if with_lightning_infill {
-        let mut contours: Vec<Polygons> = Vec::new();
-        let mut overhangs: Vec<Polygons> = Vec::new();
-        for layer_nr in 1..this.contact_nodes.len() {
-            if (this.canceled)() {
-                break;
-            }
-            let ts_idx = layer_nr + this.m_raft_layers;
-            // skip if current layer has no points. This fixes potential crash in get_collision (see jira BBL001-355)
-            if this.contact_nodes[layer_nr].is_empty() {
-                continue;
-            }
-            if this.m_object.m_support_layers[ts_idx].layer.height < EPSILON {
-                continue;
-            }
-            if this.m_object.m_support_layers[ts_idx].area_groups.is_empty() {
-                continue;
-            }
-
-            let mut layer_nr_lower: i32 = layer_nr as i32 - 1;
-            while layer_nr_lower >= 0 {
-                if !this.m_object.m_support_layers[layer_nr_lower as usize + this.m_raft_layers].area_groups.is_empty() {
-                    break;
-                }
-                layer_nr_lower -= 1;
-            }
-            if layer_nr_lower <= 0 {
-                continue;
-            }
-
-            let lower_layer = &this.m_object.m_support_layers[layer_nr_lower as usize + this.m_raft_layers];
-            let base_areas = &this.m_object.m_support_layers[ts_idx].base_areas;
-            //search overhangs globally
-            let overhang = cx::diff_ex(
-                &cx::offset_ex(&lower_layer.base_areas, (-2.0 * scale_(support_extrusion_width)) as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT),
-                base_areas,
-            );
-            overhangs.push(to_polygons(&overhang));
-            contours.push(to_polygons(&lower_layer.base_areas));
-            let key = ts::f64_key(lower_layer.layer.print_z);
-            this.print_z_to_lightninglayer.insert(key, overhangs.len() - 1);
-        }
-
         let m_support_material_flow = crate::flow::support_material_flow(this.m_object, this.m_print, this.m_slicing_params.layer_height as f32)
             .map_err(|e| libslic3r::Error::Slicing(e.to_string()))?;
-        let support_spacing: CoordF = this.m_object.config().float("support_base_pattern_spacing") + m_support_material_flow.spacing();
-        // for lightning infill the density is defined differently, so need to double it
-        let support_density: CoordF = (1.0_f64).min(m_support_material_flow.spacing() / support_spacing * 2.);
-        this.lightning_support_density = support_density as f32;
-        if let Some(factory) = this.lightning_support_generator.as_ref() {
-            this.generator = Some(factory.generate(this.m_object, this.m_print, &mut contours, &mut overhangs, support_density as f32));
-        }
-        this.lightning_contours = contours;
-        this.lightning_overhangs = overhangs;
+        make_lightning_generator(this, support_extrusion_width, m_support_material_flow.spacing());
     } else if !this.with_infill {
-        // move the holes to contour so they can be well supported
-
-        // check if poly's contour intersects with expoly's contour
-        // the lambda `intersects_contour` (TreeSupport.cpp:2604-2626), with its default threshold of 0.01
-        let intersects_contour = |poly: &Polygon, expoly: &ExPolygon, pt_on_poly: &mut Point, pt_on_expoly: &mut Point, pt_far_on_poly: &mut Point| -> bool {
-            let dist_thresh: f32 = 0.01;
-            let pl_out = cx::intersection_pl(&cx::to_polylines(expoly), &ExPolygon::new(poly.clone()));
-            if pl_out.is_empty() {
-                return false;
-            }
-            let mut min_dist: f32 = f32::MAX;
-            let mut max_dist: f32 = 0.;
-            for &from in &poly.points {
-                for i in 0..expoly.num_contours() {
-                    let candidate = match polygon_closest_vertex(contour_or_hole(expoly, i), &from) {
-                        Some(c) => c,
-                        None => continue,
-                    };
-                    let dist2: f64 = vsize2_with_unscale(Point::new(candidate.x - from.x, candidate.y - from.y));
-                    if dist2 < min_dist as f64 {
-                        min_dist = dist2 as f32;
-                        *pt_on_poly = from;
-                        *pt_on_expoly = candidate;
-                    }
-                    if dist2 > max_dist as f64 {
-                        max_dist = dist2 as f32;
-                        *pt_far_on_poly = from;
-                    }
-                    if dist2 < dist_thresh as f64 {
-                        return true;
-                    }
-                }
-            }
-            false
-        };
-
-        // polygon pointer: depth, direction, farPoint. The pointer is (support layer, area group, generation of the buffer
-        // of its `holes`, index of the hole).
-        let mut hole_propagation_infos: HashMap<(usize, usize, u32, usize), (i32, Point, Point)> = HashMap::new();
-        let mut holes_generation: Vec<Vec<u32>> = holes_capacity.iter().map(|c| vec![0u32; c.len()]).collect();
-        let mut layer_nr: i32 = this.contact_nodes.len() as i32 - 1;
-        while layer_nr > 0 {
-            let this_layer_nr = layer_nr;
-            layer_nr -= 1;
-            let layer_nr = this_layer_nr;
-            if (this.canceled)() {
-                break;
-            }
-            let ts_idx = layer_nr as usize + this.m_raft_layers;
-
-            // skip if current layer has no points. This fixes potential crash in get_collision (see jira BBL001-355)
-            if this.contact_nodes[layer_nr as usize].is_empty() {
-                continue;
-            }
-            if this.m_object.m_support_layers[ts_idx].layer.height < EPSILON {
-                continue;
-            }
-            if this.m_object.m_support_layers[ts_idx].area_groups.is_empty() {
-                continue;
-            }
-
-            let mut layer_nr_lower: i32 = layer_nr - 1;
-            while layer_nr_lower >= 0 {
-                if !this.m_object.m_support_layers[layer_nr_lower as usize + this.m_raft_layers].area_groups.is_empty() {
-                    break;
-                }
-                layer_nr_lower -= 1;
-            }
-            if layer_nr_lower < 0 {
-                continue;
-            }
-            let lower_idx = layer_nr_lower as usize + this.m_raft_layers;
-            let n_groups_lower = this.m_object.m_support_layers[lower_idx].area_groups.len();
-
-            for group_idx in 0..this.m_object.m_support_layers[ts_idx].area_groups.len() {
-                let area_group = this.m_object.m_support_layers[ts_idx].area_groups[group_idx].clone();
-                if area_group.type_ != SupportLayerAreaType::BaseType {
-                    continue;
-                }
-                // the holes of `area`, which this loop does not change
-                let holes: Polygons = this.m_object.m_support_layers[ts_idx].area_group_area(&area_group).holes.clone();
-                for (hole_idx, hole) in holes.iter().enumerate() {
-                    let hole_key = (ts_idx, group_idx, holes_generation[ts_idx][group_idx], hole_idx);
-                    for group_lower_idx in 0..n_groups_lower {
-                        let area_group_lower = this.m_object.m_support_layers[lower_idx].area_groups[group_lower_idx].clone();
-                        let mut pt_on_poly = Point::new(0, 0);
-                        let mut pt_on_expoly = Point::new(0, 0);
-                        let mut pt_far_on_poly = Point::new(0, 0);
-                        // if a hole doesn't intersect with lower layer's contours, add a hole to lower layer and move it slightly to the contour
-                        let contour_contains_front;
-                        let intersects;
-                        {
-                            let base_area_lower = this.m_object.m_support_layers[lower_idx].area_group_area(&area_group_lower);
-                            contour_contains_front = libslic3r::geometry::contains_polygon(&base_area_lower.contour, &hole.points[0], true);
-                            intersects = contour_contains_front && intersects_contour(hole, base_area_lower, &mut pt_on_poly, &mut pt_on_expoly, &mut pt_far_on_poly);
-                        }
-                        if contour_contains_front && !intersects {
-                            let mut hole_lower: Polygon = hole.clone();
-                            let direction = normal(Point::new(pt_on_expoly.x - pt_on_poly.x, pt_on_expoly.y - pt_on_poly.y), line_width_scaled / 2.);
-                            hole_lower.translate(direction);
-                            // note to expand a hole, we need to do negative offset
-                            let mut hole_expanded = cx::offset_polygon(&hole_lower, (-line_width_scaled / 4.) as f32, libslic3r::clipper::JoinType::jtSquare, cx::DEFAULT_MITER_LIMIT);
-                            if !hole_expanded.is_empty() {
-                                let base_area_lower = this.m_object.m_support_layers[lower_idx].area_group_area_mut(&area_group_lower);
-                                // push_back: the buffer of the vector is replaced when it is full
-                                if base_area_lower.holes.len() == holes_capacity[lower_idx][group_lower_idx] {
-                                    holes_capacity[lower_idx][group_lower_idx] = (2 * holes_capacity[lower_idx][group_lower_idx]).max(base_area_lower.holes.len() + 1);
-                                    holes_generation[lower_idx][group_lower_idx] += 1;
-                                }
-                                base_area_lower.holes.push(hole_expanded.swap_remove(0));
-                                hole_propagation_infos
-                                    .entry((lower_idx, group_lower_idx, holes_generation[lower_idx][group_lower_idx], base_area_lower.holes.len() - 1))
-                                    .or_insert((25, direction, pt_far_on_poly));
-                            }
-                            break;
-                        } else if hole_propagation_infos.get(&hole_key).map(|info| {
-                            info.0 > 0
-                                && libslic3r::geometry::contains_polygon(
-                                    &this.m_object.m_support_layers[lower_idx].area_group_area(&area_group_lower).contour,
-                                    &info.2,
-                                    true,
-                                )
-                        }) == Some(true)
-                        {
-                            let info = hole_propagation_infos[&hole_key];
-                            let mut hole_lower: Polygon = hole.clone();
-                            let direction = info.1;
-                            hole_lower.translate(direction);
-                            // note to shrink a hole, we need to do positive offset
-                            let mut hole_expanded = cx::offset_polygon(&hole_lower, (line_width_scaled / 2.) as f32, libslic3r::clipper::JoinType::jtSquare, cx::DEFAULT_MITER_LIMIT);
-                            // `direction * 2`: Eigen's integer product
-                            let far_point = Point::new(info.2.x + direction.x * 2, info.2.y + direction.y * 2);
-                            if !hole_expanded.is_empty() {
-                                let base_area_lower = this.m_object.m_support_layers[lower_idx].area_group_area_mut(&area_group_lower);
-                                if base_area_lower.holes.len() == holes_capacity[lower_idx][group_lower_idx] {
-                                    holes_capacity[lower_idx][group_lower_idx] = (2 * holes_capacity[lower_idx][group_lower_idx]).max(base_area_lower.holes.len() + 1);
-                                    holes_generation[lower_idx][group_lower_idx] += 1;
-                                }
-                                base_area_lower.holes.push(hole_expanded.swap_remove(0));
-                                hole_propagation_infos
-                                    .entry((lower_idx, group_lower_idx, holes_generation[lower_idx][group_lower_idx], base_area_lower.holes.len() - 1))
-                                    .or_insert((info.0 - 1, direction, far_point));
-                            }
-                            break;
-                        }
-                    }
-                    {
-                        // if roof1 interface is inside a hole, need to expand the interface
-                        let n_roof1 = this.m_object.m_support_layers[ts_idx].roof_1st_layer.len();
-                        for roof1_idx in 0..n_roof1 {
-                            let roof1_contour: Polygon = this.m_object.m_support_layers[ts_idx].roof_1st_layer[roof1_idx].contour.clone();
-                            let is_inside_hole = roof1_contour.points.iter().all(|pt| libslic3r::geometry::contains_polygon(hole, pt, true));
-                            if is_inside_hole {
-                                let mut hole_reoriented: Polygon = hole.clone();
-                                if roof1_contour.is_counter_clockwise() {
-                                    hole_reoriented.make_counter_clockwise();
-                                } else if roof1_contour.is_clockwise() {
-                                    hole_reoriented.make_clockwise();
-                                }
-                                let tmp = cx::union_(&[roof1_contour.clone(), hole_reoriented]);
-                                if !tmp.is_empty() {
-                                    this.m_object.m_support_layers[ts_idx].roof_1st_layer[roof1_idx].contour = tmp[0].clone();
-                                }
-
-                                // make sure 1) roof1 and object 2) roof1 and roof, won't intersect
-                                // Note: We can't replace roof1 directly, as we have recorded its address.
-                                //       So instead we need to replace its members one by one.
-                                let roof1: ExPolygon = this.m_object.m_support_layers[ts_idx].roof_1st_layer[roof1_idx].clone();
-                                let collision = this.get_collision(0., this.m_ts_data.layer_heights[layer_nr as usize].obj_layer_nr);
-                                let mut tmp1 = cx::diff_ex(std::slice::from_ref(&roof1), &collision);
-                                tmp1 = cx::diff_ex(&tmp1, &this.m_object.m_support_layers[ts_idx].roof_areas);
-                                if !tmp1.is_empty() {
-                                    let first = tmp1.swap_remove(0);
-                                    let roof1 = &mut this.m_object.m_support_layers[ts_idx].roof_1st_layer[roof1_idx];
-                                    roof1.contour = first.contour;
-                                    roof1.holes = first.holes;
-                                }
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        move_holes_to_contours(this, holes_capacity, line_width_scaled);
     }
 
-    let ts_layers = &mut this.m_object.m_support_layers;
-    ts_layers.retain(|ts_layer| !(ts_layer.layer.height < EPSILON));
-    let n = ts_layers.len();
-    for layer_nr in 0..n {
-        ts_layers[layer_nr].layer.upper_layer_id = if layer_nr != n - 1 { Some(layer_nr + 1) } else { None };
-        ts_layers[layer_nr].layer.lower_layer_id = if layer_nr > 0 { Some(layer_nr - 1) } else { None };
-    }
+    drop_empty_support_layers(this);
     Ok(())
 }
 
@@ -3308,7 +3342,7 @@ pub fn draw_circles(this: &mut TreeSupport<'_>) -> libslic3r::Result<()> {
 /// size_t wall_count, const Flow& flow, ExtrusionRole role, Fill* filler_support, double support_density, bool
 /// infill_first=true)`. It differs from Bambu Studio's in the erase of the empty entities: only a collection can be empty.
 #[allow(clippy::too_many_arguments)]
-fn make_perimeter_and_infill(
+pub fn make_perimeter_and_infill(
     dst: &mut ExtrusionEntitiesPtr,
     support_area: &ExPolygon,
     wall_count: usize,
@@ -3859,7 +3893,7 @@ impl ts::LightningSupportGenerator for LightningSupportGenerator {
     }
 }
 
-fn pp_overhangs(this: &TreeSupport<'_>) {
+pub fn pp_overhangs(this: &TreeSupport<'_>) {
     use libslic3r::stage_dump::{pp_enabled, PpAcc};
     if !pp_enabled() {
         return;
@@ -3924,7 +3958,7 @@ fn pp_node(a: &mut libslic3r::stage_dump::PpAcc, nodes: &[SupportNode], n: &Supp
     let _ = nodes;
 }
 
-fn pp_nodes(stage: &str, this: &TreeSupport<'_>) {
+pub fn pp_nodes(stage: &str, this: &TreeSupport<'_>) {
     use libslic3r::stage_dump::{pp_enabled, PpAcc};
     if !pp_enabled() {
         return;
@@ -3963,7 +3997,7 @@ fn pp_nodes(stage: &str, this: &TreeSupport<'_>) {
     }
 }
 
-fn pp_layer_heights(this: &TreeSupport<'_>) {
+pub fn pp_layer_heights(this: &TreeSupport<'_>) {
     use libslic3r::stage_dump::{pp_enabled, PpAcc};
     if !pp_enabled() {
         return;
@@ -3978,7 +4012,7 @@ fn pp_layer_heights(this: &TreeSupport<'_>) {
     }
 }
 
-fn pp_areas(this: &TreeSupport<'_>) {
+pub fn pp_areas(this: &TreeSupport<'_>) {
     use libslic3r::stage_dump::{pp_enabled, PpAcc};
     if !pp_enabled() {
         return;

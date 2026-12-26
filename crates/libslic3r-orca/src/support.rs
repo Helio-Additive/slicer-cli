@@ -32,8 +32,8 @@ pub fn generate_support_material(this: &mut pf::PrintObject, idx: usize, print: 
     if is_tree(this.config().int("support_type")) {
         let support_params = support_parameters(this, print)?;
         let bed = get_bed_shape_with_excluded_area(print.full_print_config(), false);
-        let mut tree_support = tree_support::tree_support_new(this, print, support_params, &bed);
-        return tree_support::generate(&mut tree_support, &tree_support_3d::OrganicTreeSupport3D { idx, throw_on_cancel: &|| {} });
+        let mut tree_support = tree_support::tree_support_new(this, print, support_params.clone(), &bed);
+        return tree_support::generate(&mut tree_support, &support_params, &tree_support_3d::OrganicTreeSupport3D { idx, throw_on_cancel: &|| {} });
     }
     let support_params = support_parameters(this, print)?;
     let mut support_material = PrintObjectSupportMaterial {

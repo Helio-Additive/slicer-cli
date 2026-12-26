@@ -8,10 +8,8 @@ use crate::exclusion_volume_geometry::{active_bed_exclusion_footprints_by_extrud
 use crate::material_type::get_adhesion_coefficient;
 use crate::model::{bed_polygon, find_max_speed, get_thermal_length_of_group};
 use crate::print_config::bed_exclude::{get_bed_excluded_regions_by_extruder, has_bed_exclude_volumes, BedExcludeRegion};
-use crate::print::is_tree;
-use crate::print_config::enums::{BrimType, SupportMaterialStyle};
+use crate::print_config::enums::BrimType;
 use crate::print_config::is_bbl_printer;
-use crate::support::support_parameters::SupportParameters;
 use libslic3r::brim::areas::append_and_translate;
 use libslic3r::brim::InstanceBrim;
 use libslic3r::clipper::JoinType;
@@ -48,19 +46,13 @@ fn scaled_epsilon() -> f64 {
 }
 
 /// `print.brim_flow()`
-fn brim_flow(print: &Print) -> FlowResult<Flow> {
+pub(crate) fn brim_flow(print: &Print) -> FlowResult<Flow> {
     crate::print::brim_flow(print.config(), print.m_print_regions[0].borrow().config(), print.objects()[0].config())
 }
 
 /// Print.cpp:3097-3100 `double Print::skirt_first_layer_height() const`
 fn skirt_first_layer_height(print: &Print) -> f64 {
     print.config().float("initial_layer_print_height")
-}
-
-/// `object->support_layers().front()->support_type == stInnerTree`: what `add_tree_support_layer()` (PrintObject.cpp) sets,
-/// which the organic trees do not use (SupportCommon.cpp).
-fn first_support_layer_is_inner_tree(print: &Print, object: &PrintObject) -> FlowResult<bool> {
-    Ok(is_tree(object.config().int("support_type")) && SupportParameters::new(object, print)?.support_style != SupportMaterialStyle::SmsTreeOrganic as i32)
 }
 
 /// Brim.cpp:55-59
@@ -399,9 +391,9 @@ fn outer_inner_brim_area(
             if support_material_extruder == extruder_no && brim_to_write[&object_id].sup {
                 let mut no_brim_area_support: ExPolygons = Vec::new();
                 if let Some(support_layer) = object.support_layers().first() {
-                    if first_support_layer_is_inner_tree(print, object)? {
+                    if support_layer.layer.support_inner_tree {
                         // BBS
-                        for ex_poly in &support_layer.layer.lslices {
+                        for ex_poly in &support_layer.layer.support_lslices {
                             if !has_outer_brim {
                                 no_brim_area_support.extend(diff_ex(offset(&ex_poly.contour, no_brim_offset).as_slice(), ex_poly.holes.as_slice()));
                             }
