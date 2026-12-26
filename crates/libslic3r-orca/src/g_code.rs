@@ -10,7 +10,7 @@ mod placeholder_parser_integration;
 mod process_layer;
 mod travel;
 mod wipe;
-mod wipe_tower_integration;
+pub(crate) mod wipe_tower_integration;
 
 pub(crate) use extrude::entity_role;
 pub(crate) use process_layer::chain_print_object_instances;

@@ -55,8 +55,12 @@ pub fn get_wipe_tower_extrusions_extents(print: &Print<'_>, max_print_z: f64) ->
     let wipe_tower_x = config.float_at("wipe_tower_x", plate_idx) + plate_origin.x;
     let wipe_tower_y = config.float_at("wipe_tower_y", plate_idx) + plate_origin.y;
     let (sin, cos) = sincos(deg2rad(config.float("wipe_tower_rotation_angle")));
-    // `trafo * p`: the rotation's second column is fused to the first, then the translation is added.
-    let trafo = |x: f64, y: f64| Vec2d::new(y.mul_add(-sin, x * cos) + wipe_tower_x, y.mul_add(cos, x * sin) + wipe_tower_y);
+    // The product of the rotation and a vector: its second column is fused to the first.
+    let rotated = |x: f64, y: f64| Vec2d::new(y.mul_add(-sin, x * cos), y.mul_add(cos, x * sin));
+    // tower-local rib-wall shift, zero unless rib
+    let rib_offset = print.wipe_tower_data().rib_offset;
+    let translation = Vec2d::new(wipe_tower_x, wipe_tower_y) + rotated(rib_offset.x as f64, rib_offset.y as f64);
+    let trafo = |x: f64, y: f64| rotated(x, y) + translation;
 
     let mut bbox = BoundingBoxf::new();
     for tool_changes in &print.wipe_tower_data().tool_changes {

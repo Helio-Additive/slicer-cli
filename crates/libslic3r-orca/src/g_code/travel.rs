@@ -291,15 +291,7 @@ impl<'a> GCode<'a> {
         self.filament_int("z_hop_types")
     }
 
-    /// GCode.cpp:842-849, the lift over the prime tower: without a filament it is the automatic one.
-    pub(super) fn tower_lift_type(&self) -> LiftType {
-        match self.m_writer.filament() {
-            Some(_) => self.layer_change_lift_type(),
-            None => LiftType::SpiralLift,
-        }
-    }
-
-    /// GCode.cpp:7271-7273, the lift of a layer change.
+    /// GCode.cpp:8501-8503, the lift of a layer change, and of the way to the prime tower (1741-1749).
     pub(super) fn layer_change_lift_type(&self) -> LiftType {
         match self.z_hop_type() {
             // BBS: force to use SpiralLift when change layer if lift type is auto

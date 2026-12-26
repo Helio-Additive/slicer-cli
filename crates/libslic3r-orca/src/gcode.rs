@@ -17,3 +17,5 @@ pub mod spiral_vase;
 pub mod thumbnails;
 pub mod tool_ordering;
 pub mod wipe_path_helpers;
+pub mod wipe_tower;
+pub mod wipe_tower2;

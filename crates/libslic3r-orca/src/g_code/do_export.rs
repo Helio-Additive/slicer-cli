@@ -25,6 +25,7 @@ use crate::gcode::pressure_equalizer::PressureEqualizer;
 use crate::gcode::small_area_infill_flow_compensator::SmallAreaInfillFlowCompensator;
 use crate::gcode::spiral_vase::SpiralVase;
 use crate::gcode::tool_ordering::{ToolOrdering, NO_EXTRUDER};
+use crate::gcode::wipe_tower::Vec2f;
 use crate::print::{object_config, region_config, Print, PrintInstance, TL_SMOOTH};
 use crate::print_config::bed_exclude::has_bed_exclude_volumes;
 use crate::print_config::enums::{BedType, GCodeFlavor, InputShaperType, PowerLossRecoveryMode, PrintOrder, WipeTowerType};
@@ -37,7 +38,7 @@ use libslic3r::config::{
 use libslic3r::extrusion_entity::ExtrusionRole;
 use libslic3r::flow::{Flow, FlowRole};
 use libslic3r::gcode::g_code_processor::get_gcode_last_filament;
-use libslic3r::geometry::{Point, Polygon, Vec2d, Vec3d};
+use libslic3r::geometry::{get_extents_polygons, Point, Polygon, Vec2d, Vec3d};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
 use libslic3r::placeholder_parser::PlaceholderValue;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
@@ -568,6 +569,27 @@ struct LayersToPrint<'p, 'a> {
 }
 
 impl<'a> GCode<'a> {
+    /// GCode.cpp:3824-3839. Position where the nozzle waits to heat, just outside the wipe tower. The tower side is chosen from
+    /// the full-bed midpoint, then X is clamped to the region every extruder can reach.
+    fn wipe_tower_wait_pos(&self) -> Vec2f {
+        let mut bbx = self.print.wipe_tower_data().bbx;
+        let pos = self.print.fake_wipe_tower_pos();
+        bbx.translate(pos.x as f64, pos.y as f64);
+        let printer_bed_bbx = BoundingBoxf::new_from_points_slice(self.m_config.points("printable_area"));
+        let center = bbx.center();
+        let x = if center.x < printer_bed_bbx.center().x { bbx.max.x + 2. } else { bbx.min.x - 2. };
+        let mut wait_pos = Vec2f::new(x as f32, center.y as f32);
+        let printer_bbx = get_extents_polygons(&self.print.get_extruder_shared_printable_polygon());
+        let (min_x, max_x) = (super::unscale_point(printer_bbx.min).x, super::unscale_point(printer_bbx.max).x);
+        if (wait_pos.x as f64) < min_x {
+            wait_pos.x = min_x as f32;
+        }
+        if wait_pos.x as f64 > max_x {
+            wait_pos.x = max_x as f32;
+        }
+        wait_pos
+    }
+
     /// GCode.cpp:2153-2318. The C++ writes to a file, has its text read by the processor on the way, and has the processor
     /// rewrite the file at the end. Here the text is kept.
     pub fn do_export(print: &'a Print<'a>) -> ExportResult<Exported> {
@@ -1381,14 +1403,12 @@ impl<'a> GCode<'a> {
         self.set_placeholder("has_wipe_tower", has_wipe_tower);
 
         // Position where the nozzle waits to heat, just outside the wipe tower.
-        if has_wipe_tower {
-            return Err("the place the nozzle waits at beside OrcaSlicer's prime tower is not ported yet (GCode.cpp 3827-3846)".to_string());
-        }
+        let wait_pos = if has_wipe_tower { self.wipe_tower_wait_pos() } else { Vec2f::new(0., 0.) };
         // The second name of each is Bambu Studio's for the wait position, used by its profiles.
         for name in ["wipe_tower_wait_pos", "wipe_tower_center_pos"] {
-            self.set_placeholder(&format!("{name}_x"), 0.0);
-            self.set_placeholder(&format!("{name}_y"), 0.0);
-            self.set_placeholder(&format!("{name}_valid"), false);
+            self.set_placeholder(&format!("{name}_x"), wait_pos.x as f64);
+            self.set_placeholder(&format!("{name}_y"), wait_pos.y as f64);
+            self.set_placeholder(&format!("{name}_valid"), has_wipe_tower);
         }
         self.set_placeholder(
             "has_single_extruder_multi_material_priming",
