@@ -1,13 +1,13 @@
 //! Functions of Print.cpp and PrintApply.cpp over the print that `Print::apply()` leaves, before anything is sliced: the
 //! shared `libslic3r::print::faithful::Print`, which has the objects, instances and regions of the C++.
 
-use crate::front_end::{append_model_object_extruders, append_support_extruders, append_tool_change_extruders, append_wipe_tower_extruder};
+use crate::front_end::{append_model_object_extruders, append_support_extruders, append_tool_change_extruders, append_wipe_tower_extruder, volume_extruders};
 use crate::print_apply::{object_config_from_model_object, region_config_from_model_volume};
 use crate::print_region::collect_object_printing_extruders;
 use libslic3r::filament_mixer::expand_mixed_filaments;
 use libslic3r::geometry::geometry::Vec3d;
 use libslic3r::libslic3r::sort_remove_duplicates;
-use libslic3r::print::faithful::Print;
+use libslic3r::print::faithful::{Print, PrintObject};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::print_object::has_brim;
@@ -24,6 +24,22 @@ pub fn object_extruders(print: &Print) -> Vec<u32> {
 
     for object in print.objects() {
         append_model_object_extruders(object.model_object(print), &mut extruders);
+    }
+    sort_remove_duplicates(&mut extruders);
+    extruders
+}
+
+/// `std::vector<unsigned int> PrintObject::object_extruders() const` (PrintObject.cpp): 0-based indices of extruders used to
+/// print the object (without brim, support and other helper extrusions). `object` may be taken out of `print`.
+pub fn object_extruders_of(object: &PrintObject, print: &Print) -> Vec<u32> {
+    let mut extruders: Vec<u32> = Vec::new();
+    let print_has_brim = has_brim(object, print) || print.m_objects.iter().any(|object| has_brim(object, print));
+    for region in object.all_regions() {
+        collect_object_printing_extruders(print.config(), region.borrow().config(), print_has_brim, &mut extruders);
+    }
+    let model_object = object.model_object(print);
+    for volume in &model_object.volumes {
+        extruders.extend(volume_extruders(volume, model_object).into_iter().map(|extruder| (extruder - 1) as u32));
     }
     sort_remove_duplicates(&mut extruders);
     extruders

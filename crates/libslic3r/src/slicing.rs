@@ -184,6 +184,16 @@ impl SlicingParams {
         self.raft_layers() > 0
     }
 
+    /// The interface above a support touches the object: `soluble_interface`, or OrcaSlicer's `zero_gap_interface_top`.
+    pub fn top_interface_touches_object(&self) -> bool {
+        self.soluble_interface || self.zero_gap_interface_top
+    }
+
+    /// The interface below a support touches the object: `soluble_interface`, or OrcaSlicer's `zero_gap_interface_bottom`.
+    pub fn bottom_interface_touches_object(&self) -> bool {
+        self.soluble_interface || self.zero_gap_interface_bottom
+    }
+
     /// Get the total number of raft layers
     /// Slicing.hpp:41
     pub fn raft_layers(&self) -> usize {

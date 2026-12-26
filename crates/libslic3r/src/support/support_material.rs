@@ -646,6 +646,9 @@ pub mod material {
         }
         /// ClipperUtils.cpp:577-580 `Polygons offset2(const ExPolygons &, float delta1, float delta2, JoinType, double miterLimit)`
         pub fn offset2(expolygons: &[ExPolygon], delta1: f32, delta2: f32, join_type: JoinType, miter_limit: f64) -> Polygons {
+            if u::cpp::clipper2().is_some() {
+                return u::cpp::offset2(expolygons, delta1, delta2, join_type, miter_limit);
+            }
             cu::to_polygons(&u::offset_paths::<Paths>(
                 &u::expolygons_offset(&expolygon_paths(expolygons), delta1 as f64, join_type, miter_limit),
                 delta2 as f64,
@@ -659,7 +662,7 @@ pub mod material {
         }
         /// ClipperUtils.cpp:798-803 `ExPolygons intersection_ex(const ExPolygon(s) &, const ExPolygons &, ApplySafetyOffset)`
         pub fn intersection_ex_ee(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
-            u::_clipper_ex(
+            cu::clipper_ex(
                 ClipType::ctIntersection,
                 &cu::expolygons_provider(subject),
                 &cu::expolygons_provider(clip),
@@ -1746,7 +1749,7 @@ pub mod material {
         // 1) Contact polygons will be projected down. To keep the interface and base layers from growing, return a contour a tiny bit smaller than the grid cells.
         new_layer.contact_polygons = Some(support_grid_pattern.extract_support(grid_params.expansion_to_propagate, true));
         // 2) infill polygons, expand them by half the extrusion width + a tiny bit of extra.
-        let reduce_interfaces = cfg_int(object_config, "support_style") != SMS_SNUG && layer_id > 0 && !slicing_params.soluble_interface;
+        let reduce_interfaces = cfg_int(object_config, "support_style") != SMS_SNUG && layer_id > 0 && !slicing_params.top_interface_touches_object();
         if reduce_interfaces {
             // Reduce the amount of dense interfaces: Do not generate dense interfaces below overhangs with 60% overhang of the extrusions.
             let mut dense_interface_polygons: Polygons = cu::diff(overhang_polygons, &lower_layer_polygons_for_dense_interface(), ApplySafetyOffset::No);
@@ -2524,7 +2527,7 @@ pub mod material {
         if cfg_bool(print_config, "independent_support_layer_height") {
             let upper_layer = layer.upper_layer_id.map(|i| &layers[i]);
             // If the layer is extruded with no bridging flow, support just the normal extrusions.
-            height = if slicing_params.soluble_interface {
+            height = if slicing_params.bottom_interface_touches_object() {
                 // Align the interface layer with the object's layer height.
                 upper_layer.expect("detect_bottom_contacts: no upper layer").height
             } else {
@@ -2532,7 +2535,7 @@ pub mod material {
                 // (`float Flow::height()`)
                 support_params.support_material_bottom_interface_flow.height() as f32 as f64
             };
-            print_z = if slicing_params.soluble_interface {
+            print_z = if slicing_params.bottom_interface_touches_object() {
                 upper_layer.expect("detect_bottom_contacts: no upper layer").print_z
             } else {
                 layer.print_z + height + slicing_params.gap_object_support
@@ -2549,12 +2552,12 @@ pub mod material {
             layer_new.print_z = print_z;
             layer_new.bottom_z = layer.print_z;
             layer_new.idx_object_layer_below = layer_id;
-            layer_new.bridging = !slicing_params.soluble_interface && cfg_bool(object.config(), "thick_bridges");
+            layer_new.bridging = !slicing_params.bottom_interface_touches_object() && cfg_bool(object.config(), "thick_bridges");
             //FIXME how much to inflate the bottom surface, as it is being extruded with a bridging flow? The following line uses a normal flow.
             layer_new.polygons = polygons;
         }
 
-        if !slicing_params.soluble_interface {
+        if !slicing_params.bottom_interface_touches_object() {
             // Walk the top surfaces, snap the top of the new bottom surface to the closest top of the top surface,
             // so there will be no support surfaces generated with thickness lower than m_support_layer_height_min.
             let mut top_idx: usize = contact_idx.max(0) as usize;
@@ -2676,6 +2679,7 @@ pub mod material {
             //const auto   expansion_to_slice = m_support_material_flow.scaled_spacing() / 2 + 25;
             let grid_params = SupportGridParams::new(&self.m_object_config, &self.m_support_params.support_material_flow);
             let buildplate_only = !buildplate_covered.is_empty();
+            let project_enforcers = !buildplate_only || crate::engine::engine().support_material_rules().enforcers_reach_the_model;
 
             // Allocate empty surface areas, one per object layer.
             *layer_support_areas = vec![Vec::new(); object.total_layer_count()];
@@ -2706,7 +2710,7 @@ pub mod material {
                     let mut polygons_new: Polygons =
                         std::mem::take(top_contact.contact_polygons.as_mut().expect("bottom_contact_layers_and_layer_support_areas: a top contact has contact polygons"));
                     let mut enforcers_new: Polygons = Vec::new();
-                    if let Some(enforcer_polygons) = top_contact.enforcer_polygons.as_mut() {
+                    if let Some(enforcer_polygons) = top_contact.enforcer_polygons.as_mut().filter(|_| project_enforcers) {
                         enforcers_new = std::mem::take(enforcer_polygons);
                     }
                     // These are the overhang surfaces. They are touching the object and they are not expanded away from the object.
@@ -2877,6 +2881,7 @@ pub mod material {
             });
 
             let synchronize = self.synchronize_layers();
+            let layer_count_bias = crate::engine::engine().support_material_rules().layer_count_bias;
 
             // The new intermediate layer: its place in the storage.
             let allocate = |layer_storage: &mut SupportGeneratorLayerStorage, bottom_z: f64, print_z: f64, height: f64| -> usize {
@@ -2955,7 +2960,7 @@ pub mod material {
                     }
                 } else {
                     // Insert intermediate layers.
-                    let mut n_layers_extra: usize = (dist / sp.max_suport_layer_height).ceil() as usize;
+                    let mut n_layers_extra: usize = ((dist - layer_count_bias) / sp.max_suport_layer_height).ceil() as usize;
                     let mut step: f64 = dist / n_layers_extra as f64;
                     if let Some(e1) = extr1 {
                         let (e1_type, e1_print_z, e1_bottom_z, e1_height) = {
@@ -2970,7 +2975,7 @@ pub mod material {
                             let layer_new = allocate(layer_storage, e1_bottom_z, extr1z, e1_height);
                             intermediate_layers.push(layer_new);
                             dist = extr2z - extr1z;
-                            n_layers_extra = (dist / sp.max_suport_layer_height).ceil() as usize;
+                            n_layers_extra = ((dist - layer_count_bias) / sp.max_suport_layer_height).ceil() as usize;
                             if n_layers_extra == 0 {
                                 continue;
                             }
@@ -2978,7 +2983,7 @@ pub mod material {
                             step = dist / n_layers_extra as f64;
                         }
                     }
-                    if !sp.soluble_interface && layer_storage[extr2].layer_type == SupporLayerType::SltTopContact {
+                    if !sp.top_interface_touches_object() && layer_storage[extr2].layer_type == SupporLayerType::SltTopContact {
                         // This is a top interface layer, which does not have a height assigned yet. Do it now.
                         let l = &mut layer_storage[extr2];
                         l.height = step;
@@ -3980,7 +3985,12 @@ pub mod grid {
                     let oversampling: i32 = ((scale_(this.m_support_spacing) / (extrusion_width_scaled + 100) as f64) as i32).clamp(1, 8);
                     // std::max<double>(extrusion_width_scaled + 21, scale_(m_support_spacing / oversampling))
                     let a = (extrusion_width_scaled + 21) as f64;
-                    let b = scale_(this.m_support_spacing / oversampling as f64);
+                    let b = if crate::engine::engine().support_material_rules().grid_pixel_of_rounded_resolution {
+                        // double(grid_resolution) / oversampling
+                        grid_resolution as f64 / oversampling as f64
+                    } else {
+                        scale_(this.m_support_spacing / oversampling as f64)
+                    };
                     this.m_pixel_size = if a < b { b } else { a };
                     // Add one empty column / row boundaries.
                     this.m_bbox.offset(this.m_pixel_size);

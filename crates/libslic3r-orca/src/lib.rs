@@ -64,6 +64,7 @@ pub mod print_region;
 pub mod region_expansion;
 pub mod shortest_path;
 pub mod slicing;
+pub mod support;
 pub mod triangle_mesh_slicer;
 pub mod variable_width;
 pub mod wall_tool_paths;
@@ -836,9 +837,19 @@ impl Engine for OrcaSlicer {
         print: &::libslic3r::print::faithful::Print,
         fill_factory: &dyn ::libslic3r::support::support_common::SupportFillFactory,
     ) -> ::libslic3r::Result<()> {
-        // The support code makes Snapmaker Orca's own fillers (FillBase.cpp:39-77), not the ones it is handed.
-        let _ = fill_factory;
-        libslic3r_snapmaker::support::generate_support_material(this, idx, print, &libslic3r_snapmaker::support::support_common::FillFactory)
+        // The support code makes OrcaSlicer's own fillers (FillBase.cpp:65-104), not the ones it is handed.
+        let _ = (idx, fill_factory);
+        support::generate_support_material(this, print)
+    }
+
+    /// SupportMaterial.cpp:2770, 3036-3055, 759-760; Fill/FillBase.cpp:2730-2736
+    fn support_material_rules(&self) -> ::libslic3r::engine::SupportMaterialRules {
+        ::libslic3r::engine::SupportMaterialRules {
+            layer_count_bias: ::libslic3r::libslic3r::EPSILON,
+            grid_pixel_of_rounded_resolution: true,
+            enforcers_reach_the_model: false,
+            arch_costs_of_each_call: true,
+        }
     }
 
     fn trim_support_layers_by_object(
@@ -851,7 +862,7 @@ impl Engine for OrcaSlicer {
         gap_xy: f64,
         layer_storage: &mut ::libslic3r::support::support_layer::SupportGeneratorLayerStorage,
     ) {
-        libslic3r_snapmaker::support::support_material::trim_support_layers_by_object(this, object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage)
+        support::support_material::trim_support_layers_by_object(this, object, support_layers, gap_extra_above, gap_extra_below, gap_xy, layer_storage)
     }
 
     fn support_layer_live_islands(&self, support_layer: &::libslic3r::print::faithful::SupportLayer) -> ::libslic3r::geometry::ExPolygons {

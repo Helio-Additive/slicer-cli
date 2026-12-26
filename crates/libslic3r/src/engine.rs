@@ -762,6 +762,9 @@ pub trait Engine: Send + Sync {
         fill_factory: &dyn crate::support::support_common::SupportFillFactory,
     ) -> crate::Result<()>;
 
+    /// Where the steps of the normal supports (Support/SupportMaterial.cpp) the engines share part.
+    fn support_material_rules(&self) -> SupportMaterialRules;
+
     /// `PrintObjectSupportMaterial::trim_support_layers_by_object()` (Support/SupportMaterial.cpp): takes the object and the
     /// gap around it out of the support layers.
     fn trim_support_layers_by_object(
@@ -850,6 +853,22 @@ pub struct FrontEndJob<'a> {
     pub plate_id: i32,
     /// `filament_volume_type` was given with the job.
     pub filament_volume_type_given: bool,
+}
+
+/// What the engines do differently in the steps of the normal supports they share ([`Engine::support_material_rules`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SupportMaterialRules {
+    /// `raft_and_intermediate_support_layers()`: taken off the distance that is cut into layers of the largest height, so
+    /// that rounding does not add a layer.
+    pub layer_count_bias: f64,
+    /// `SupportGridPattern`: a pixel of the grid is a part of the grid resolution as rounded to a coordinate.
+    pub grid_pixel_of_rounded_resolution: bool,
+    /// `bottom_contact_layers_and_layer_support_areas()`: with supports on the build plate only, the enforcers are projected
+    /// down on their own and may rest on the model.
+    pub enforcers_reach_the_model: bool,
+    /// `Fill::connect_base_support()`: the costs that choose the arches are those of the line spacing of the call. Where
+    /// the program keeps them in `static` variables, they are those of its first call.
+    pub arch_costs_of_each_call: bool,
 }
 
 /// `ConfigBase::option(const t_config_option_key &opt_key) const` of one configuration.
@@ -1599,6 +1618,10 @@ mod bambu_pin {
             fill_factory: &dyn crate::support::support_common::SupportFillFactory,
         ) -> crate::Result<()> {
             crate::support::tree_support_3d::generate_support_material_bambu(this, idx, print, fill_factory)
+        }
+
+        fn support_material_rules(&self) -> SupportMaterialRules {
+            SupportMaterialRules { layer_count_bias: 0., grid_pixel_of_rounded_resolution: false, enforcers_reach_the_model: true, arch_costs_of_each_call: false }
         }
 
         fn trim_support_layers_by_object(

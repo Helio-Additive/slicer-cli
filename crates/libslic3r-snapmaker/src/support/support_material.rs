@@ -224,7 +224,7 @@ pub fn remove_bridges_from_contacts(
 /// &buildplate_covered)`
 ///
 /// `projector` is `PrintObject::project_and_append_custom_facets`; without one the object counts as not painted.
-fn support_annotations<'a>(
+pub fn support_annotations<'a>(
     object: &pf::PrintObject,
     print: &pf::Print,
     buildplate_covered: &'a [Polygons],

@@ -2814,8 +2814,11 @@ pub fn connect_base_support(
     //     static const double cost_veryhigh = line_spacing * 3.;
     // The three are `static`: they are initialized by the FIRST call of the process and keep the line
     // spacing of that call for every later one, whatever its spacing and density. Ported as written.
+    // OrcaSlicer (FillBase.cpp:2730-2736) computes them in every call.
     static COSTS: std::sync::OnceLock<[f64; 3]> = std::sync::OnceLock::new();
-    let [cost_low, cost_high, cost_veryhigh] = *COSTS.get_or_init(|| [line_spacing * 1.3, line_spacing * 2.0, line_spacing * 3.0]);
+    let costs = [line_spacing * 1.3, line_spacing * 2.0, line_spacing * 3.0];
+    let [cost_low, cost_high, cost_veryhigh] =
+        if crate::engine::engine().support_material_rules().arch_costs_of_each_call { costs } else { *COSTS.get_or_init(|| costs) };
 
     // FillBase.cpp:2371-2408 — Connect along the high-cost arches.
     {

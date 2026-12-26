@@ -789,6 +789,10 @@ impl Engine for BambuStudio {
         ::libslic3r::support::tree_support_3d::generate_support_material_bambu(this, idx, print, fill_factory)
     }
 
+    fn support_material_rules(&self) -> ::libslic3r::engine::SupportMaterialRules {
+        ::libslic3r::engine::SupportMaterialRules { layer_count_bias: 0., grid_pixel_of_rounded_resolution: false, enforcers_reach_the_model: true, arch_costs_of_each_call: false }
+    }
+
     fn trim_support_layers_by_object(
         &self,
         this: &::libslic3r::support::support_material::material::PrintObjectSupportMaterial<'_>,
