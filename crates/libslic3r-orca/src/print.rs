@@ -51,6 +51,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub mod applied;
+pub mod validate;
 mod wipe_tower;
 pub use libslic3r_snapmaker::print::EntityPlace;
 use libslic3r_snapmaker::print::{entity_places, region_key, region_perimeters};
@@ -158,6 +159,7 @@ pub struct Brim {
 }
 
 /// Print.hpp `class Print`, what the export reads of it.
+#[derive(Clone)]
 pub struct Print<'a> {
     pub live: &'a libslic3r::print::Print,
     model: &'a Model,
@@ -186,9 +188,9 @@ pub struct Print<'a> {
     instances_of: Vec<Range<usize>>,
     /// `LayerRegion::perimeters` of every region of every layer, by the address of the region: a collection for each
     /// island. The shared layer keeps the loops of the islands in one flat list.
-    m_perimeters: HashMap<usize, ExtrusionEntityCollection>,
+    m_perimeters: Arc<HashMap<usize, ExtrusionEntityCollection>>,
     /// The place of every collection of perimeters and fills, by its address.
-    m_entity_places: HashMap<usize, EntityPlace>,
+    m_entity_places: Arc<HashMap<usize, EntityPlace>>,
     /// `Print::m_tool_ordering` and `Print::m_wipe_tower_data`
     m_wipe_tower: Arc<WipeTowerStep>,
     /// Ordered collections of extrusion paths to build skirt loops, in print coordinates.
@@ -297,8 +299,8 @@ impl<'a> Print<'a> {
             m_filament_overrides,
             instances,
             instances_of,
-            m_entity_places: entity_places(live.objects(), &m_perimeters),
-            m_perimeters,
+            m_entity_places: Arc::new(entity_places(live.objects(), &m_perimeters)),
+            m_perimeters: Arc::new(m_perimeters),
             m_wipe_tower: Arc::default(),
             m_skirt: ExtrusionEntityCollection::new(),
             m_skirt_brim_groups: Vec::new(),
@@ -871,11 +873,13 @@ impl<'a> Print<'a> {
         self.m_skirt_brim_groups.clear();
         self.m_brim_map = vec![ExtrusionEntityCollection::new(); self.objects().len()];
 
-        if self.is_by_object() {
-            return Err("OrcaSlicer's skirt and brim of a print by object are not ported yet (Print.cpp 3718-3848)".to_string());
-        }
-        // Print.cpp:3850-3864
-        {
+        let step = self.m_wipe_tower.clone();
+        if let Some(sequential) = &step.sequential {
+            // Print.cpp:3753-3889, done before the brim.
+            self.m_slice_used_filaments_first_layer = sequential.first_layer_used_filaments.clone();
+            self.m_slice_used_filaments = sequential.used_filaments.clone();
+        } else {
+            // Print.cpp:3890-3902
             let mut tool_ordering = self.tool_ordering().clone();
             tool_ordering.assign_custom_gcodes(self);
 
@@ -1328,8 +1332,11 @@ impl<'a> Print<'a> {
     }
 
     /// The tool ordering of an object printed by itself: `ToolOrdering(object, first_extruder)` and `sort_and_build_data`.
-    pub fn tool_ordering_of_object(&self, _object_idx: usize, _first_extruder: u32) -> Result<ToolOrdering, String> {
-        Err("OrcaSlicer's tool ordering of a print by object is not ported yet (GCode.cpp 3622-3650)".to_string())
+    pub fn tool_ordering_of_object(&self, object_idx: usize, first_extruder: u32) -> Result<ToolOrdering, String> {
+        let mut tool_ordering = ToolOrdering::new_for_object(self, object_idx, first_extruder, false);
+        // With one object it writes the maps of the filaments into the print again, which `process_skirt_brim` did before.
+        tool_ordering.sort_and_build_data_of_object(&mut self.clone(), object_idx, first_extruder, false)?;
+        Ok(tool_ordering)
     }
 
     /// Print.cpp:3260-3306 `BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std::string& name)`,

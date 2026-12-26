@@ -818,6 +818,7 @@ dependencies = [
  "libslic3r",
  "libslic3r-bambu",
  "libslic3r-snapmaker",
+ "serde_json",
 ]
 
 [[package]]

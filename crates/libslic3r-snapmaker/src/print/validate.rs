@@ -85,7 +85,7 @@ fn error_of(string: &str, object: Option<&PrintObject>, opt_key: &str) -> String
 }
 
 /// BoundingBox.cpp:203-209: `bounding_box.inflated(delta)`.
-fn inflated(bounding_box: &BoundingBox, delta: f64) -> BoundingBox {
+pub fn inflated(bounding_box: &BoundingBox, delta: f64) -> BoundingBox {
     let v = Point::new(delta.round() as i64, delta.round() as i64);
     let mut out = *bounding_box;
     out.min = out.min - v;

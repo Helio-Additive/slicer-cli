@@ -564,7 +564,7 @@ impl Engine for OrcaSlicer {
     }
 
     fn slices_project_from_model(&self) -> bool {
-        false
+        true
     }
 
     fn finishes_applied_print(&self) -> bool {
@@ -584,9 +584,8 @@ impl Engine for OrcaSlicer {
         &READER
     }
 
-    /// Not ported yet: the load of src/cli_load_project_archive.cpp for this engine.
     fn load_project_settings(&self) -> Option<::libslic3r::engine::LoadProjectSettings> {
-        None
+        Some(front_end::load_project_archive::load_project_settings)
     }
 
     fn front_end_unbound_gcode_placeholders(&self) -> &'static [(&'static str, &'static str)] {
@@ -729,7 +728,7 @@ impl Engine for OrcaSlicer {
         several_objects: bool,
     ) -> (Vec<::libslic3r::geometry::Polygon>, Vec<(::libslic3r::geometry::Polygon, f32)>) {
         let _ = several_objects;
-        let collisions = libslic3r_snapmaker::print::validate::by_object_collisions(model, config);
+        let collisions = print::validate::by_object_collisions(model, config);
         (collisions.polygons, collisions.height_polygons)
     }
 

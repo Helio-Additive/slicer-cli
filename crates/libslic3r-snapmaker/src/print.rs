@@ -82,7 +82,8 @@ fn model_with_convex_hulls(live: &libslic3r::print::Print) -> Result<Model, Stri
     Ok(with_convex_hulls(live.extruders_model().ok_or("the print has no model")?.clone()))
 }
 
-fn with_convex_hulls(mut model: Model) -> Model {
+/// `model` whose parts all have their convex hulls.
+pub fn with_convex_hulls(mut model: Model) -> Model {
     for volume in model.objects.iter_mut().flat_map(|object| &mut object.volumes) {
         if volume.get_convex_hull_shared_ptr().is_none() {
             volume.calculate_convex_hull();

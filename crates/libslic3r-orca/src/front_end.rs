@@ -66,6 +66,7 @@ const PRESET_FILAMENT_OPTIONS: [&str; 154] = [
 ];
 
 pub mod applied_plate;
+pub mod load_project_archive;
 
 /// cli_plate_report.cpp:73-139 `record_plate_statistics`, OrcaSlicer: the time of the model keeps the purging, and the time of a
 /// feature is the sum of its moves' (`GCodeProcessor::update_estimated_times_stats` of this crate makes it).

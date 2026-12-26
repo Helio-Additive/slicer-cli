@@ -178,7 +178,7 @@ pub(crate) fn strings_mut<'a>(config: &'a mut DynamicPrintConfig, key: &str) -> 
 }
 
 /// The text of `key`, empty where the configuration has none.
-pub(crate) fn text(config: &DynamicPrintConfig, key: &str) -> String {
+pub fn text(config: &DynamicPrintConfig, key: &str) -> String {
     config.option(key).and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionString>()).map(|opt| opt.value.clone()).unwrap_or_default()
 }
 

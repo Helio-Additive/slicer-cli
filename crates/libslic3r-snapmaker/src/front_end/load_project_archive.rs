@@ -20,7 +20,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
 /// The file's own words of the settings [`bambu_value_actions`] converts.
-type RawValues = BTreeMap<String, String>;
+pub type RawValues = BTreeMap<String, String>;
 
 /// The rest of `read_3mf_archive` (132-191) and `load_project_archive` (1109-1360) once the file is read.
 pub fn load_project_settings(load: ProjectLoad<'_>) -> Result<LoadedSettings, ProjectRefusal> {
@@ -52,11 +52,12 @@ pub fn load_project_settings(load: ProjectLoad<'_>) -> Result<LoadedSettings, Pr
         }
     }
     let with_replaced = |refusal: ProjectRefusal| ProjectRefusal { replaced: loaded.replaced.clone(), ..refusal };
-    convert_project_object_values(input, file_settings, &mut config, model, substitutions, made_by_bambustudio).map_err(with_replaced)?;
-    normalize_project_support_filaments(&mut config);
+    let actions = |raw: &RawValues, support_type: &str, _: bool| bambu_value_actions(raw, support_type, made_by_bambustudio);
+    convert_project_object_values(input, file_settings, &mut config, model, substitutions, &actions).map_err(with_replaced)?;
+    normalize_project_support_filaments(&mut config, &[]);
     fix_out_of_range_filaments(model, &config);
     check_printer(file_settings, &config, printer_not_in_engine).map_err(with_replaced)?;
-    check_project_version(file_version, metadata, &substitutions.unrecogized_keys).map_err(with_replaced)?;
+    check_project_version(file_version, metadata, &substitutions.unrecogized_keys, snapmaker_engine_made(metadata), snapmaker_version(), SLIC3R_VERSION).map_err(with_replaced)?;
     loaded.project_options = &PROJECT_OPTIONS;
     loaded.config = config;
     Ok(loaded)
@@ -73,7 +74,7 @@ fn warn_newer_project_schema(config: &DynamicPrintConfig) {
 }
 
 /// cli_run_steps.cpp:496-513 `normative_check`, on by default in the slice mode.
-fn normative_check(config: &DynamicPrintConfig) -> Result<(), ProjectRefusal> {
+pub fn normative_check(config: &DynamicPrintConfig) -> Result<(), ProjectRefusal> {
     if config.option("post_process").and_then(|opt| opt.as_vector_base()).is_none_or(|scripts| scripts.size() == 0) {
         return Ok(());
     }
@@ -83,7 +84,7 @@ fn normative_check(config: &DynamicPrintConfig) -> Result<(), ProjectRefusal> {
 }
 
 /// cli_snapmaker.cpp:1188-1193 `snapmaker_engine_made`
-fn snapmaker_engine_made(metadata: &BTreeMap<String, String>) -> bool {
+pub fn snapmaker_engine_made(metadata: &BTreeMap<String, String>) -> bool {
     let app = metadata.get("Application").map_or("", String::as_str);
     metadata.contains_key("OrcaSlicer") || app.starts_with("Snapmaker_Orca-") || app.starts_with("OrcaSlicer-")
 }
@@ -168,7 +169,7 @@ fn widen_filament_settings(for_bundle: &mut DynamicPrintConfig, config: &Dynamic
 }
 
 /// cli_project_values.cpp:176-196 `json_scalar_text`
-fn json_scalar_text(settings: &Value, key: &str) -> String {
+pub fn json_scalar_text(settings: &Value, key: &str) -> String {
     match settings.get(key) {
         None => String::new(),
         Some(Value::String(text)) => text.clone(),
@@ -182,11 +183,16 @@ fn json_scalar_text(settings: &Value, key: &str) -> String {
 }
 
 /// `BambuValueAction`: a setting, the value written for it and the file's own word.
-struct BambuValueAction {
-    key: &'static str,
-    value: &'static str,
-    from: String,
+pub struct BambuValueAction {
+    pub key: &'static str,
+    pub value: &'static str,
+    pub from: String,
 }
+
+/// `bambu_value_actions` of an engine for the settings of one scope: the file's words, the scope's type of support, and
+/// whether the scope is an object or a part. The first list is converted; the flag warns of `tree_support_wall_count` 0; the
+/// error is a refusal.
+pub type BambuValueActions<'a> = &'a dyn Fn(&RawValues, &str, bool) -> Result<(Vec<BambuValueAction>, bool), String>;
 
 /// cli_project_values.cpp:46-127 `bambu_value_actions` for this engine: its raft_first_layer_expansion has an automatic value
 /// of its own, so -1 stays. The first list is converted, the second only warned about; the error is a refusal.
@@ -225,6 +231,7 @@ fn report_bambu_actions(conversions: &[BambuValueAction], wall_count_zero: bool,
     for action in conversions {
         let (tag, message) = match action.key {
             "tree_support_wall_count" => ("TreeSupportWallCountAutoConverted", "tree_support_wall_count -1 is BambuStudio's automatic wall count and 0 this engine's, which upstream converts in 434ff3011f; converted here until this engine's pin has that commit".to_owned()),
+            "raft_first_layer_expansion" => ("RaftAutoExpansionConverted", "raft_first_layer_expansion -1 is BambuStudio's automatic expansion, 2 mm under normal support, which is this engine's own 2.0".to_owned()),
             "only_one_wall_top" => ("TopOneWallTypeNotApplyConverted", "top_one_wall_type is BambuStudio's \"not apply\", which means the feature is off; the engine's own rule turns only_one_wall_top on for every value but \"none\"".to_owned()),
             _ => ("VerticalShellThicknessWordConverted", format!("ensure_vertical_shell_thickness \"{}\" is BambuStudio's word for this engine's \"{}\"", action.from, action.value)),
         };
@@ -257,16 +264,16 @@ impl ScopeConfig for libslic3r::model::ModelConfigObject {
 
 /// 421-583 `convert_project_object_values`: the file's own words in this engine's values, for the project and for every
 /// object's and part's own settings.
-fn convert_project_object_values(
+pub fn convert_project_object_values(
     input: &str,
     file_settings: &Value,
     config: &mut DynamicPrintConfig,
     model: &mut libslic3r::model::Model,
     substitutions: &mut ConfigSubstitutionContext,
-    made_by_bambustudio: bool,
+    actions: BambuValueActions<'_>,
 ) -> Result<(), ProjectRefusal> {
     let mut apply = |scope_config: &mut dyn ScopeConfig, raw: &RawValues, support_type: &str, scope: Option<(&str, &str)>| {
-        let (conversions, wall_count_zero) = bambu_value_actions(raw, support_type, made_by_bambustudio).map_err(|refusal| {
+        let (conversions, wall_count_zero) = actions(raw, support_type, scope.is_some()).map_err(|refusal| {
             let (sentence, mut event) = match scope {
                 Some((scope, name)) => (format!("{refusal} (in {scope} \"{name}\")"), json!({scope: name})),
                 // The key the C++ names: the raw values always hold this one.
@@ -362,9 +369,17 @@ fn project_object_settings(input: &str) -> Vec<FileObjectSettings> {
     out
 }
 
-/// 586-629 `normalize_project_support_filaments`: this engine has none of the six feature filaments it resets.
-fn normalize_project_support_filaments(config: &mut DynamicPrintConfig) {
+/// 586-629 `normalize_project_support_filaments`. `feature_filaments`: those of the six it resets that the engine has.
+pub fn normalize_project_support_filaments(config: &mut DynamicPrintConfig, feature_filaments: &[&str]) {
     let filament_count = project_filament_count(config).max(1) as i32;
+    let mut reset = Map::new();
+    for &key in feature_filaments {
+        let Some(from) = config.option(key).and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionInt>()).map(|opt| opt.value) else { continue };
+        if !(0..=filament_count).contains(&from) {
+            reset.insert(key.to_owned(), json!({"from": from, "to": 0}));
+            config.set_key_value(key, Box::new(ConfigOptionInt::with_value(0)));
+        }
+    }
     let mut clamped = Map::new();
     for key in ["support_filament", "support_interface_filament", "wipe_tower_filament"] {
         let Some(from) = config.option(key).and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionInt>()).map(|opt| opt.value) else { continue };
@@ -374,11 +389,11 @@ fn normalize_project_support_filaments(config: &mut DynamicPrintConfig) {
             config.set_key_value(key, Box::new(ConfigOptionInt::with_value(to)));
         }
     }
-    if clamped.is_empty() {
+    if reset.is_empty() && clamped.is_empty() {
         return;
     }
-    let names: Vec<String> = clamped.iter().map(|(key, change)| format!("{key} {} -> {}", change["from"], change["to"])).collect();
-    emit_event(&json!({"event": "config_normalized", "tag": "FilamentIndexOutOfRangeReset", "reset": {}, "clamped": clamped, "filament_count": filament_count,
+    let names: Vec<String> = reset.iter().chain(&clamped).map(|(key, change)| format!("{key} {} -> {}", change["from"], change["to"])).collect();
+    emit_event(&json!({"event": "config_normalized", "tag": "FilamentIndexOutOfRangeReset", "reset": reset, "clamped": clamped, "filament_count": filament_count,
         "message": format!("The 3mf states filament index value(s) outside this engine's range for its {filament_count} filament(s): {} (0 is Default; the desktop resets the same keys on load)", names.join(", "))}));
 }
 
@@ -423,7 +438,7 @@ fn fix_out_of_range_filaments(model: &mut libslic3r::model::Model, config: &Dyna
 
 /// 636-698 of `check_project_version`: a project for a printer this engine does not have is refused before anything is sliced.
 /// The printer is the one the file states.
-fn check_printer(file_settings: &Value, config: &DynamicPrintConfig, not_in_engine: &dyn Fn(&str) -> Option<String>) -> Result<(), ProjectRefusal> {
+pub fn check_printer(file_settings: &Value, config: &DynamicPrintConfig, not_in_engine: &dyn Fn(&str) -> Option<String>) -> Result<(), ProjectRefusal> {
     let stated = file_settings.get("printer_model").and_then(Value::as_str).unwrap_or_default();
     let printer_model = if stated.is_empty() { text(config, "printer_model") } else { stated.to_owned() };
     match Some(printer_model).filter(|model| !model.is_empty()).and_then(|model| not_in_engine(&model)) {
@@ -435,22 +450,30 @@ fn check_printer(file_settings: &Value, config: &DynamicPrintConfig, not_in_engi
 /// 699-747 of `check_project_version`, with cli_project_archive.cpp:158-193 `file_version_verdict`: a project of this engine's
 /// own kind, or one OrcaSlicer made, is refused where a newer version saved it; another is compared with the version of
 /// Bambu Studio the engine is built on, and only warned about.
-fn check_project_version(file_version: &Semver, metadata: &BTreeMap<String, String>, unknown_keys: &[String]) -> Result<(), ProjectRefusal> {
+/// `own_kind`: the file is this engine's or OrcaSlicer's; `engine_version` and `base_version` are `SoftFever_VERSION` (or
+/// `Snapmaker_VERSION`) and `SLIC3R_VERSION` of the engine.
+pub fn check_project_version(
+    file_version: &Semver,
+    metadata: &BTreeMap<String, String>,
+    unknown_keys: &[String],
+    own_kind: bool,
+    engine_version: &str,
+    base_version: &str,
+) -> Result<(), ProjectRefusal> {
     if file_version.maj() + Semver::min(file_version) <= 0 {
         return Ok(());
     }
     let newer_than = |version: &str| Semver::parse(version).is_some_and(|engine| (engine.maj(), Semver::min(&engine)) < (file_version.maj(), Semver::min(file_version)));
     let application = metadata.get("Application");
     let file = format!("The file is version {file_version}{}", application.map_or(String::new(), |app| format!(" ({app})")));
-    if !snapmaker_engine_made(metadata) {
-        if newer_than(SLIC3R_VERSION) {
+    if !own_kind {
+        if newer_than(base_version) {
             emit_event(&json!({"event": "warning", "tag": "FileNewerThanEngineBase", "file_version": file_version.to_string(), "application": application,
-                "base_version": SLIC3R_VERSION, "unknown_keys": unknown_keys,
-                "message": format!("{file}, newer than the {SLIC3R_VERSION} Bambu base this engine is built on. It is sliced as it is; the setting(s) this engine has no definition for are ignored")}));
+                "base_version": base_version, "unknown_keys": unknown_keys,
+                "message": format!("{file}, newer than the {base_version} Bambu base this engine is built on. It is sliced as it is; the setting(s) this engine has no definition for are ignored")}));
         }
         return Ok(());
     }
-    let engine_version = snapmaker_version();
     if !newer_than(engine_version) {
         return Ok(());
     }

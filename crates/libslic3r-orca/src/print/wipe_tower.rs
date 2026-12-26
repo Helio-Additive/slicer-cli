@@ -3,12 +3,14 @@
 
 use super::{region_config, Print};
 use crate::g_code::{chain_print_object_instances, sort_object_instances_by_model_order};
-use crate::gcode::tool_ordering::{ToolOrdering, NO_EXTRUDER};
-use crate::print_config::enums::{WipeTowerType, WipeTowerWallType};
+use crate::gcode::tool_ordering::{collect_sorted_used_filaments, get_recommended_filament_maps, ToolOrdering, NO_EXTRUDER};
+use crate::print_config::enums::{FilamentMapMode, NozzleVolumeType, WipeTowerType, WipeTowerWallType};
 use libslic3r::bounding_box::BoundingBoxf;
 use libslic3r::config::ConfigEnum;
+use libslic3r::filament_group_utils::update_used_filament_values;
+use libslic3r::filament_mixer::{expand_mixed_filaments, has_any_mixed_filament};
 use libslic3r::geometry::{deg2rad, Point, Polyline, Vec2d};
-use libslic3r::libslic3r::EPSILON;
+use libslic3r::libslic3r::{sort_remove_duplicates, EPSILON};
 use libslic3r::multi_nozzle_utils::LayeredNozzleGroupResult;
 use libslic3r::print::BrimFilaments;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
@@ -18,6 +20,7 @@ use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::gcode::wipe_tower::{BoxCoordinates, ToolChangeResult, Vec2f};
 use libslic3r_snapmaker::gcode::wipe_tower2::plan::get_wipe_tower_cone_base;
 use libslic3r_snapmaker::libslic3r::scale_;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Print.hpp:724-777 `struct WipeTowerData`
@@ -73,6 +76,23 @@ pub struct WipeTowerStep {
     pub tool_ordering: ToolOrdering,
     /// What `ToolOrdering::sort_and_build_data` wrote into the print.
     pub(crate) configs: Option<ConfigsAfterWipeTower>,
+    /// What `psSkirtBrim` works out of a print by object before it makes the brim.
+    pub(crate) sequential: Option<SequentialOrderings>,
+}
+
+/// The tool orderings that the step `psSkirtBrim` makes of the objects of a print by object (Print.cpp:3753-3889).
+pub(crate) struct SequentialOrderings {
+    /// `print_object_instances_ordering`: the place of the object of each instance.
+    objects_by_model_order: Vec<usize>,
+    /// `Print::m_slice_used_filaments_first_layer` and `Print::m_slice_used_filaments`
+    pub first_layer_used_filaments: Vec<u32>,
+    pub used_filaments: Vec<u32>,
+    /// `printExtruders`
+    print_extruders: Vec<u32>,
+    /// `object->object_first_layer_wall_extruders.front()` of each object
+    first_layer_wall_extruder: Vec<Option<u32>>,
+    /// `seq_mixed_resolution` of each object
+    mixed_resolution: Vec<BTreeMap<u32, u32>>,
 }
 
 /// The members of the print that `Print::update_filament_maps_to_config` (Print.cpp:4712-4810) and
@@ -150,43 +170,122 @@ fn make_step(live: &libslic3r::print::Print) -> Result<(WipeTowerStep, MadeTower
             return Err("The print is empty. The model is not printable with current print settings.".to_string());
         }
     }
-    made.brim_filaments = Some(brim_filaments(&print, &step.tool_ordering));
+    if print.is_by_object() {
+        step.sequential = Some(sequential_orderings(&mut print)?);
+    }
+    made.brim_filaments = Some(brim_filaments(&print, &step.tool_ordering, step.sequential.as_ref()));
     step.configs = Some(print.configs_after_wipe_tower());
     Ok((step, made))
 }
 
-/// The step `psSkirtBrim` of `Print::process()` before it makes the brim: `objPrintVec`, with the place of each object in
-/// the print, and `printExtruders`.
-// FIDELITY-NOTE: the part for a print by object (3718-3848) is Snapmaker Orca's; OrcaSlicer's is not ported yet, and
-// `process_skirt_brim` refuses such a print.
-fn brim_filaments(print: &Print<'_>, tool_ordering: &ToolOrdering) -> BrimFilaments {
-    let objects = print.objects();
-    // `layers_to_print.front().first`
+/// `layers_to_print.front().first` of `GCode::collect_layers_to_print(*this)`
+fn first_print_z(print: &Print<'_>) -> f64 {
     let first_layer = |object: &PrintObject| object.layers.first().into_iter().chain(object.support_layers.first()).map(|layer| layer.print_z).min_by(f64::total_cmp);
-    let first_print_z = objects.iter().filter_map(first_layer).min_by(f64::total_cmp).unwrap_or_default();
+    print.objects().iter().filter_map(first_layer).min_by(f64::total_cmp).unwrap_or_default()
+}
 
-    let mut print_extruders = Vec::new();
-    // `object->object_first_layer_wall_extruders.front()`
-    let mut first_layer_wall_extruder: Vec<Option<u32>> = vec![None; objects.len()];
-    let print_object_instances_ordering;
-    if print.config().int("print_sequence") == PrintSequence::ByObject.to_int() {
-        // Order object instances for sequential print.
-        print_object_instances_ordering = sort_object_instances_by_model_order(print);
-        let mut initial_extruder_id = NO_EXTRUDER;
-        for instance in &print_object_instances_ordering {
-            let tool_ordering = ToolOrdering::new_for_object(print, instance.object_idx, initial_extruder_id, false);
-            first_layer_wall_extruder[instance.object_idx] = tool_ordering.object_first_layer_wall_extruders(instance.object_idx).first().copied();
-            initial_extruder_id = tool_ordering.first_extruder();
-            if initial_extruder_id != NO_EXTRUDER {
-                print_extruders.extend_from_slice(&tool_ordering.tools_for_layer(first_print_z).extruders);
+/// Print.cpp:3753-3889, the part of the step `psSkirtBrim` for a print by object. It writes the maps of the filaments and
+/// the group of the nozzles into the print. The choice of a nozzle for each filament on each layer
+/// (`is_dynamic_group_reorder()`) is refused where the orderings are sorted.
+fn sequential_orderings(print: &mut Print<'_>) -> Result<SequentialOrderings, String> {
+    // Order object instances for sequential print.
+    let objects_by_model_order: Vec<usize> = sort_object_instances_by_model_order(print).iter().map(|instance| instance.object_idx).collect();
+    // A mixed slot is virtual; only its components reach a nozzle. These per-object orderings
+    // are unsorted (no resolve_mixed_filaments), so expand the slots here for the grouping, the
+    // unprintable sets and the slice-used lists. Because the expansion happens here rather than
+    // on the sorted orderings, the first-layer used set lists every component of a mixed slot,
+    // not just the one layer 0 resolves to. No-op without mixed filaments.
+    let is_mixed = print.config().booleans("filament_is_mixed").to_vec();
+    let comp_strs = print.config().strings("filament_mixed_components").to_vec();
+    let has_mixed = has_any_mixed_filament(&is_mixed);
+    let mut first_layer_used_filaments: Vec<u32> = Vec::new();
+    let mut all_filaments: Vec<Vec<u32>> = Vec::new();
+    for &object_idx in &objects_by_model_order {
+        let tool_ordering = ToolOrdering::new_for_object(print, object_idx, NO_EXTRUDER, false);
+        for (idx, layer_tools) in tool_ordering.layer_tools().iter().enumerate() {
+            let mut layer_filament = layer_tools.extruders.clone();
+            if has_mixed {
+                layer_filament = expand_mixed_filaments(&layer_filament, &is_mixed, &comp_strs);
+            }
+            if idx == 0 {
+                first_layer_used_filaments.extend_from_slice(&layer_filament);
+            }
+            all_filaments.push(layer_filament);
+        }
+    }
+    sort_remove_duplicates(&mut first_layer_used_filaments);
+    let used_filaments = collect_sorted_used_filaments(&all_filaments);
+
+    // Selector (per-layer regroup) prints skip the static grouping: their print-wide result
+    // is stitched from the per-object plans after the ordering loop below.
+    if !print.is_dynamic_group_reorder() {
+        let map_mode = print.get_filament_map_mode();
+        // Grouping returns a nozzle-aware result; the 1-based extruder map for the by-object
+        // path is derived from it. It is computed in every static map mode (in manual modes it
+        // mirrors the user's assignment) and published print-wide.
+        let grouping_result = get_recommended_filament_maps(&all_filaments, print, map_mode)?;
+        print.set_nozzle_group_result(Arc::new(grouping_result.clone()));
+        // Orca: the sequential write-back stays gated to auto modes.
+        if map_mode < FilamentMapMode::FmmManual.to_int() {
+            let derived_maps = grouping_result.get_extruder_map(false, -1);
+            if !derived_maps.is_empty() {
+                // Write the maps back: used filaments adopt the engine's extruder/nozzle
+                // choice, unused ones keep their config assignment.
+                // Orca: the config maps are the merge base; fall back to a synthesized base
+                // when no producer sized them to the filament count.
+                let mut base_filament_map = print.get_filament_maps();
+                if base_filament_map.len() != derived_maps.len() {
+                    base_filament_map = vec![1; derived_maps.len()];
+                }
+                let mut base_volume_map = print.get_filament_volume_maps();
+                if base_volume_map.len() != derived_maps.len() {
+                    base_volume_map = vec![NozzleVolumeType::NvtStandard.to_int(); derived_maps.len()];
+                }
+                print.update_filament_maps_to_config(
+                    update_used_filament_values(&base_filament_map, &derived_maps, &used_filaments).map_err(|e| e.to_string())?,
+                    update_used_filament_values(&base_volume_map, &grouping_result.get_volume_map(-1), &used_filaments).map_err(|e| e.to_string())?,
+                    grouping_result.get_nozzle_map(-1),
+                )?;
             }
         }
-    } else {
-        print_object_instances_ordering = chain_print_object_instances(print.instances(), None);
-        print_extruders.extend_from_slice(&tool_ordering.tools_for_layer(first_print_z).extruders);
-        for (object_idx, extruder) in first_layer_wall_extruder.iter_mut().enumerate() {
-            *extruder = tool_ordering.object_first_layer_wall_extruders(object_idx).first().copied();
+    }
+
+    let first_print_z = first_print_z(print);
+    let mut print_extruders = Vec::new();
+    let mut first_layer_wall_extruder = vec![None; print.objects().len()];
+    let mut mixed_resolution = vec![BTreeMap::new(); print.objects().len()];
+    let mut initial_extruder_id = NO_EXTRUDER;
+    for &object_idx in &objects_by_model_order {
+        let mut tool_ordering = ToolOrdering::new_for_object(print, object_idx, initial_extruder_id, false);
+        first_layer_wall_extruder[object_idx] = tool_ordering.object_first_layer_wall_extruders(object_idx).first().copied();
+        tool_ordering.sort_and_build_data_of_object(print, object_idx, initial_extruder_id, false)?;
+        if let Some(first) = tool_ordering.layer_tools().first() {
+            mixed_resolution[object_idx] = first.mixed_filament_resolution.clone();
         }
+        initial_extruder_id = tool_ordering.first_extruder();
+        if initial_extruder_id != NO_EXTRUDER {
+            print_extruders.extend_from_slice(&tool_ordering.tools_for_layer(first_print_z).extruders);
+        }
+    }
+    Ok(SequentialOrderings { objects_by_model_order, first_layer_used_filaments, used_filaments, print_extruders, first_layer_wall_extruder, mixed_resolution })
+}
+
+/// The step `psSkirtBrim` of `Print::process()` before it makes the brim (Print.cpp:3890-3937): `objPrintVec`, with the
+/// place of each object in the print, and `printExtruders`.
+fn brim_filaments(print: &Print<'_>, tool_ordering: &ToolOrdering, sequential: Option<&SequentialOrderings>) -> BrimFilaments {
+    let objects = print.objects();
+    let print_extruders;
+    // `object->object_first_layer_wall_extruders.front()`
+    let first_layer_wall_extruder: Vec<Option<u32>>;
+    let print_object_instances_ordering: Vec<usize>;
+    if let Some(sequential) = sequential {
+        print_object_instances_ordering = sequential.objects_by_model_order.clone();
+        print_extruders = sequential.print_extruders.clone();
+        first_layer_wall_extruder = sequential.first_layer_wall_extruder.clone();
+    } else {
+        print_object_instances_ordering = chain_print_object_instances(print.instances(), None).iter().map(|instance| instance.object_idx).collect();
+        print_extruders = tool_ordering.tools_for_layer(first_print_z(print)).extruders.clone();
+        first_layer_wall_extruder = (0..objects.len()).map(|object_idx| tool_ordering.object_first_layer_wall_extruders(object_idx).first().copied()).collect();
     }
 
     // Print.cpp:2381-2402 `getObjectExtruderMap(const Print& print)`
@@ -200,15 +299,20 @@ fn brim_filaments(print: &Print<'_>, tool_ordering: &ToolOrdering) -> BrimFilame
     // Print.cpp:3904-3927. Resolve mixed filament virtual slots to physical components so brim
     // extruder matching works correctly (mixed slot IDs are not present
     // in printExtruders after ToolOrdering::resolve_mixed_filaments).
-    let resolution = tool_ordering.layer_tools().first().map(|first_lt| &first_lt.mixed_filament_resolution);
-    let physical = |ext_1based: u32| match resolution.and_then(|resolution| resolution.get(&ext_1based.wrapping_sub(1))) {
-        Some(component) if ext_1based != 0 => component + 1,
-        _ => ext_1based,
+    let physical = |object_idx: usize, ext_1based: u32| {
+        let resolution = match sequential {
+            Some(sequential) => Some(&sequential.mixed_resolution[object_idx]),
+            None => tool_ordering.layer_tools().first().map(|first_lt| &first_lt.mixed_filament_resolution),
+        };
+        match resolution.and_then(|resolution| resolution.get(&ext_1based.wrapping_sub(1))) {
+            Some(component) if ext_1based != 0 => component + 1,
+            _ => ext_1based,
+        }
     };
     let mut object_filaments: Vec<(usize, u32)> = Vec::new();
-    for instance in &print_object_instances_ordering {
-        if !object_filaments.iter().any(|(object_idx, _)| *object_idx == instance.object_idx) {
-            object_filaments.push((instance.object_idx, physical(object_extruder(instance.object_idx))));
+    for object_idx in print_object_instances_ordering {
+        if !object_filaments.iter().any(|(object, _)| *object == object_idx) {
+            object_filaments.push((object_idx, physical(object_idx, object_extruder(object_idx))));
         }
     }
     BrimFilaments { objects: object_filaments, print_extruders, nozzle_group_result: print.get_layered_nozzle_group_result().cloned() }
