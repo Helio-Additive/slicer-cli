@@ -180,6 +180,8 @@ model `--scale` brings to a normal size is not reported. The load also says
 what it did to a mesh and what the slice makes of it (`model_warning` events):
 `MeshRepaired` with the repair counts (for an STL, `facets_removed`: the
 triangles of the file the load dropped), `MeshNotClosed` with the open edges,
+`MeshNotManifold` with the edges shared by more than two triangles and the
+points where surfaces touch (`slicer_cli` only: the Orca engines do not count them),
 and `ModelHasSeveralBodies` when one file holds several separate bodies,
 which are sliced as one object. An object larger than the bed is scaled down to
 fit when it is far too large, as the desktop does, and reported.

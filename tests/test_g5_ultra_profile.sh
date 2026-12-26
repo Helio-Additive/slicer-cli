@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Piocreat G5 Ultra profile (profiles/orca), used the way the package lays it out: both heaters are
-# set before any plastic, the plastic is that of a 1.75 mm filament, and nothing leaves the build space.
+# set and waited for before any plastic, the plastic is that of a 1.75 mm filament, and nothing leaves the build space.
 # Usage: tests/test_g5_ultra_profile.sh BIN
 set -euo pipefail
 [ "$#" = 1 ] || { echo "usage: $0 BIN" >&2; exit 64; }
@@ -41,7 +41,7 @@ try: lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().split(
 except OSError: print("not sliced"); sys.exit()
 for line in lines:
     code = line.split(";")[0].strip()
-    if re.match(r"M10[49]", code) and first: heat.append(code)
+    if re.match(r"M10[49]|TEMPERATURE_WAIT", code) and first: heat.append(code)
     if not re.match(r"G1 ", code): continue
     a = {k: float(v) for k, v in re.findall(r"([XYZE])(-?\d*\.?\d+)", code)}
     nx, ny, z = a.get("X", x), a.get("Y", y), a.get("Z", z)
@@ -51,7 +51,7 @@ for line in lines:
         if d > 5: area += a["E"] * math.pi * 1.75 ** 2 / 4; dist += d
         if not (0 <= nx <= 500 and 0 <= ny <= 500 and 0 < z <= 400): bad.append(line)
     x, y = nx, ny
-if heat != ["M104 S240", "M104 T1 S260", "M109 S240"]: print("heaters", heat)
+if heat != ["M104 S240", "M104 T1 S260", "M109 S240", 'TEMPERATURE_WAIT SENSOR="heater_generic extruder1" MINIMUM=258 MAXIMUM=263']: print("heaters", heat)
 elif bad: print("outside", bad[0])
 elif not 2. < area / dist < 3.2: print("bead area", round(area / dist, 2))
 else: print("good")
