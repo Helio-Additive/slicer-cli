@@ -1254,6 +1254,16 @@ void PelletPressureEqualizer::output_gcode_line(const size_t line_idx)
     
 }
 
+bool PelletPressureEqualizer::may_change_flow(const GCodeLine &line) const
+{
+    // don't alter the flow rate for these extrusion types
+    if (! line.adjustable_flow || line.extrusion_role == ExtrusionRole::erBridgeInfill || line.extrusion_role == ExtrusionRole::erIroning)
+        return false;
+    // Orca: Limit ERS to external perimeters and overhangs if option selected by user
+    return ! m_extrusion_rate_smoothing_external_perimeter_only ||
+        line.extrusion_role == ExtrusionRole::erOverhangPerimeter || line.extrusion_role == ExtrusionRole::erExternalPerimeter;
+}
+
 void PelletPressureEqualizer::adjust_volumetric_rate(const size_t first_line_idx, const size_t last_line_idx, const bool is_segment_start, const bool is_segment_end)
 {
     // don't bother adjusting volumetric rate if there's no gcode to adjust
@@ -1316,10 +1326,7 @@ void PelletPressureEqualizer::adjust_volumetric_rate(const size_t first_line_idx
                 // Limit by the succeeding volumetric flow rate.
                 rate_end = rate_succ;
 
-            // don't alter the flow rate for these extrusion types
-            // Orca: Limit ERS to external perimeters and overhangs if option selected by user
-            if (!line.adjustable_flow || line.extrusion_role == ExtrusionRole::erBridgeInfill || line.extrusion_role == ExtrusionRole::erIroning ||
-                (m_extrusion_rate_smoothing_external_perimeter_only && line.extrusion_role != ExtrusionRole::erOverhangPerimeter && line.extrusion_role != ExtrusionRole::erExternalPerimeter)) {
+            if (! may_change_flow(line)) {
                 rate_end = line.volumetric_extrusion_rate_end;
             } else if (line.volumetric_extrusion_rate_end > rate_end) {
                 line.volumetric_extrusion_rate_end = rate_end;
@@ -1353,7 +1360,7 @@ void PelletPressureEqualizer::adjust_volumetric_rate(const size_t first_line_idx
 
     // Pellet mode: limit feedrate of F-only lines before segment start for proper ramp-up
     // Only when ramp-up was actually applied (travel_before >= threshold)
-    if (m_pellet_ers_mode && is_segment_start &&
+    if (m_pellet_ers_mode && is_segment_start && may_change_flow(m_gcode_lines[first_extruding_idx]) &&
         m_gcode_lines[first_extruding_idx].travel_before_polyline >= m_pellet_ers_travel_threshold) {
         bool in_wipe = false;
         for (long i = (long)first_line_idx; i < (long)first_extruding_idx; ++i) {
@@ -1398,10 +1405,7 @@ void PelletPressureEqualizer::adjust_volumetric_rate(const size_t first_line_idx
                 continue; // The positive rate is unlimited or the rate for ExtrusionRole iRole is unlimited.
 
             float rate_start = feedrate_per_extrusion_role[iRole];
-            // don't alter the flow rate for these extrusion types
-            // Orca: Limit ERS to external perimeters and overhangs if option selected by user
-            if (!line.adjustable_flow || line.extrusion_role == ExtrusionRole::erBridgeInfill || line.extrusion_role == ExtrusionRole::erIroning ||
-                (m_extrusion_rate_smoothing_external_perimeter_only && line.extrusion_role != ExtrusionRole::erOverhangPerimeter && line.extrusion_role != ExtrusionRole::erExternalPerimeter)) {
+            if (! may_change_flow(line)) {
                 rate_start = line.volumetric_extrusion_rate_start;
             } else if (iRole == size_t(line.extrusion_role) && rate_prec < rate_start)
                 rate_start = rate_prec;
@@ -1440,7 +1444,7 @@ void PelletPressureEqualizer::adjust_volumetric_rate(const size_t first_line_idx
         // Skip ramp-up for short travels - treated as continuous extrusion
         if (first_line.travel_before_polyline < m_pellet_ers_travel_threshold) {
             // No boundary ramp-up needed
-        } else if (first_line.adjustable_flow) {
+        } else if (may_change_flow(first_line)) { // not in GingerSlicer, which ramps every role here
             // Find the positive slope for the first line's extrusion role
             float ramp_slope = 0.f;
             for (size_t iRole = 1; iRole < size_t(ExtrusionRole::erCount); ++iRole) {
@@ -1459,6 +1463,9 @@ void PelletPressureEqualizer::adjust_volumetric_rate(const size_t first_line_idx
                     GCodeLine &line = m_gcode_lines[idx];
                     if (!line.extruding() || !line.adjustable_flow)
                         continue;
+                    // A line that keeps its flow ends the ramp: the full flow is reached there.
+                    if (! may_change_flow(line))
+                        break;
                     // Ramp completed — stop
                     if (rate_prec >= ramp_target)
                         break;
@@ -1487,7 +1494,7 @@ void PelletPressureEqualizer::adjust_volumetric_rate(const size_t first_line_idx
         // Skip ramp-down for short travels - treated as continuous extrusion
         if (last_line.travel_after_polyline < m_pellet_ers_travel_threshold) {
             // No boundary ramp-down needed
-        } else if (last_line.adjustable_flow) {
+        } else if (may_change_flow(last_line)) {
             // Find the negative slope for the last line's extrusion role. The per-role
             // table already embodies the dedicated deceleration slope (when configured)
             // and the ramp-profile peak correction — see apply_effective_slopes().
@@ -1508,6 +1515,8 @@ void PelletPressureEqualizer::adjust_volumetric_rate(const size_t first_line_idx
                 while (true) {
                     GCodeLine &line = m_gcode_lines[idx];
                     if (line.extruding() && line.adjustable_flow) {
+                        if (! may_change_flow(line))
+                            break;
                         // Ramp completed — stop
                         if (rate_succ >= ramp_target)
                             break;
@@ -1537,7 +1546,7 @@ void PelletPressureEqualizer::adjust_volumetric_rate(const size_t first_line_idx
 
     // Also limit feedrate of non-extruding F-only lines immediately after segment (ramp-down)
     // Only when ramp-down was actually applied (travel_after >= threshold)
-    if (m_pellet_ers_mode && is_segment_end &&
+    if (m_pellet_ers_mode && is_segment_end && may_change_flow(m_gcode_lines[last_extruding_idx]) &&
         m_gcode_lines[last_extruding_idx].travel_after_polyline >= m_pellet_ers_travel_threshold) {
         for (size_t i = last_extruding_idx + 1; i <= last_line_idx; ++i) {
             GCodeLine &line = m_gcode_lines[i];

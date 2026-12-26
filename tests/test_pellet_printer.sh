@@ -63,6 +63,22 @@ check "no flow ramps unless they are on" "$(ramps pellet)" 0
 slice ramped "${PELLET[@]}" "${RAMPS[@]}"
 check "flow ramps are written" "$([ "$(ramps ramped)" -gt 0 ] && echo yes || echo no)" yes
 check "flow ramps keep the amount of plastic" "$(ratio ramped pellet)" 1.0
+# The ramps keep to the lines that the smoothing may change: outer walls only if asked for, and never a bridge.
+ramps_in() { awk -v type=";TYPE:$2" '/^;TYPE:/ {on = $0 == type; seen += on} on && /_ERS_RAMP(UP|DOWN)/ {n++} END {print seen ? n + 0 : "no such line"}' "$1.gcode"; }
+slice ramped_outer "${PELLET[@]}" "${RAMPS[@]}" --extrusion-rate-smoothing-external-perimeter-only=1
+check "infill ramps when every line may" "$([ "$(ramps_in ramped "Sparse infill")" -gt 0 ] && echo yes || echo no)" yes
+check "infill does not ramp when only outer walls may" "$(ramps_in ramped_outer "Sparse infill")" 0
+check "outer walls ramp when only they may" "$([ "$(ramps_in ramped_outer "Outer wall")" -gt 0 ] && echo yes || echo no)" yes
+python3 - portal.stl <<'PY'
+import struct, sys
+t = []
+for x0, x1, z0, z1 in ((0, 20., 0, 6.), (60., 80., 0, 6.), (0, 80., 6., 12.)):
+    v = [(x, y, z) for x in (x0, x1) for y in (0, 60.) for z in (z0, z1)]
+    t += [(v[a], v[b], v[c]) for q in ((0,1,3,2), (4,6,7,5), (0,4,5,1), (2,3,7,6), (0,2,6,4), (1,5,7,3)) for a, b, c in ((q[0], q[1], q[2]), (q[0], q[2], q[3]))]
+open(sys.argv[1], 'wb').write(b'\0' * 80 + struct.pack('<I', len(t)) + b''.join(struct.pack('<12fH', 0, 0, 0, *a, *b, *c, 0) for a, b, c in t))
+PY
+MODEL=portal.stl slice ramped_bridge "${PELLET[@]}" "${RAMPS[@]}"
+check "a bridge keeps its speed" "$(ramps_in ramped_bridge "Bridge")" 0
 slice ramped_slow "${PELLET[@]}" --process-preset "1.50mm Standard" --max-volumetric-extrusion-rate-slope=5 --pellet-ers-mode=1 --pellet-ers-min-rate=0.5
 slice ramped_two "${PELLET[@]}" --gcode-flavor=marlin "${SCREW_FLAGS[@]}"
 check "other firmware gets no Klipper command" "$(grep -c SET_EXTRUDER ramped_two.gcode || true)" 0

@@ -297,6 +297,8 @@ private:
 
     bool process_line(const char *line, const char *line_end, GCodeLine &buf);
     long advance_segment_beyond_small_gap(long idx_cur_pos);
+    // Whether the flow of this line may change: the one rule for the smoothing passes and for the ramps at travels.
+    bool may_change_flow(const GCodeLine &line) const;
     void output_gcode_line(size_t line_idx);
 
     // Go back from the current circular_buffer_pos and lower the feedtrate to decrease the slope of the extrusion rate changes.
