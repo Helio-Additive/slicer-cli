@@ -4485,6 +4485,13 @@ fn chain_monotonic_regions(
     let probability_take_best = 0.9f32;
     let pheromone_alpha = 1.0f32;
     let pheromone_beta = 2.0f32;
+    // MONOTONIC_ANTS_ROUNDING (faithful): `(1.f - rate) * pheromone + deposit` is one fused step in the compiled C++, so a deposit of
+    // the value a link already has leaves it as it is, and the length of a path adds up from left to right (FillRectilinear.cpp
+    // 2609, 2622, 2645). `=0`: two rounded products, and a link added to its region first.
+    let rounding = crate::faithful_gate("MONOTONIC_ANTS_ROUNDING");
+    let evaporated = |rate: f32, pheromone: f32, deposit: f32| {
+        if rounding { (1.0 - rate).mul_add(pheromone, deposit) } else { (1.0 - rate) * pheromone + deposit }
+    };
 
     let mut path_matrix =
         AntPathMatrix::new(regions, poly_with_offset, segs, pheromone_initial_deposit);
@@ -4746,8 +4753,7 @@ fn chain_monotonic_regions(
                     .pheromone;
                 path_matrix
                     .get_mut(current_region, current_dir, next_region, next_dir)
-                    .pheromone = (1.0 - pheromone_diversification) * p
-                    + pheromone_diversification * pheromone_initial_deposit;
+                    .pheromone = evaporated(pheromone_diversification, p, pheromone_diversification * pheromone_initial_deposit);
             }
 
             // Measure path length
@@ -4761,8 +4767,12 @@ fn chain_monotonic_regions(
                 let r_flip = path[i].flipped;
                 let n_idx = path[i + 1].region_idx;
                 let n_flip = path[i + 1].flipped;
-                path_length += regions[r_idx].length(r_flip)
-                    + path_matrix.get(r_idx, r_flip, n_idx, n_flip).length;
+                let link_length = path_matrix.get(r_idx, r_flip, n_idx, n_flip).length;
+                path_length = if rounding {
+                    path_length + regions[r_idx].length(r_flip) + link_length
+                } else {
+                    path_length + (regions[r_idx].length(r_flip) + link_length)
+                };
             }
 
             if path_length < best_path_length {
@@ -4791,7 +4801,7 @@ fn chain_monotonic_regions(
                 let n_flip = reinforce_src[i + 1].flipped;
                 let p = path_matrix.get(r_idx, r_flip, n_idx, n_flip).pheromone;
                 path_matrix.get_mut(r_idx, r_flip, n_idx, n_flip).pheromone =
-                    (1.0 - pheromone_evaporation) * p + pheromone_evaporation / total_cost;
+                    evaporated(pheromone_evaporation, p, pheromone_evaporation / total_cost);
             }
         }
 
