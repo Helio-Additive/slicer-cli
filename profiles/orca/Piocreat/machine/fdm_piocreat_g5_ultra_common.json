@@ -116,5 +116,5 @@
     "default_filament_profile": [
         "Generic PETG @Piocreat G5 Ultra"
     ],
-    "default_print_profile": "1.00mm Vase @Piocreat G5 Ultra 2.0"
+    "default_print_profile": "1.00mm Standard @Piocreat G5 Ultra 2.0"
 }
