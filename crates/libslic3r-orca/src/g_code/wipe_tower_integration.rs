@@ -15,7 +15,6 @@ use libslic3r_snapmaker::gcode::wipe_tower2::never_skip_tag;
 use libslic3r_snapmaker::libslic3r::scale_;
 use crate::print::{Print, WipeTowerData, TL_SMOOTH};
 use crate::print_config::enums::GCodeFlavor;
-use libslic3r_snapmaker::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
 use libslic3r::bounding_box::{BoundingBox, BoundingBoxf};
 use libslic3r::config::{ConfigOptionBool, ConfigOptionFloat, ConfigOptionInt, ConfigOptionString, DynamicConfig};
 use libslic3r::extrusion_entity::ExtrusionRole;
@@ -289,6 +288,7 @@ pub struct WipeTowerIntegration<'a> {
     m_single_extruder_multi_material: bool,
     m_enable_timelapse_print: bool,
     m_is_first_print: bool,
+    m_layer_joined: bool,
     m_wipe_tower_bbx: BoundingBoxf,
     m_rib_offset: Vec2f,
 }
@@ -310,6 +310,7 @@ impl<'a> WipeTowerIntegration<'a> {
             m_single_extruder_multi_material: config.boolean("single_extruder_multi_material"),
             m_enable_timelapse_print: config.int("timelapse_type") == TL_SMOOTH,
             m_is_first_print: true,
+            m_layer_joined: false,
             m_wipe_tower_bbx: data.bbx,
             m_rib_offset: data.rib_offset,
         }
@@ -318,6 +319,12 @@ impl<'a> WipeTowerIntegration<'a> {
     pub fn next_layer(&mut self) {
         self.m_layer_idx += 1;
         self.m_tool_change_idx = 0;
+        self.m_layer_joined = false;
+    }
+
+    /// GCode.hpp:146. The next object layer joined the current tower layer, so its purges print down at that layer's z.
+    pub fn join_layer(&mut self) {
+        self.m_layer_joined = true;
     }
 
     pub fn enable_timelapse_print(&self) -> bool {
@@ -401,7 +408,6 @@ impl<'a> WipeTowerIntegration<'a> {
     /// GCode.cpp:508-768, for a Bambu Lab printer
     fn append_tcr(&self, gcodegen: &mut GCode<'_>, tcr: &ToolChangeResult, new_extruder_id: i32, z: f64) -> ExportResult<String> {
         self.check_new_tool("append_tcr", tcr, new_extruder_id)?;
-        let filament = ConfigFlowDomain::Filament;
         let new_id = new_extruder_id as u32;
 
         let mut gcode = String::new();
@@ -450,7 +456,7 @@ impl<'a> WipeTowerIntegration<'a> {
 
         // Process the end filament gcode.
         let mut end_filament_gcode_str = String::new();
-        let old_extruder_id = gcodegen.m_writer.extruder().map(|extruder| extruder.id());
+        let old_extruder_id = gcodegen.m_writer.filament().map(|filament| filament.id());
         if let Some(old_extruder_id) = old_extruder_id {
             // Process the custom filament_end_gcode in case of single_extruder_multi_material.
             let filament_end_gcode = gcodegen.m_config.string_at("filament_end_gcode", old_extruder_id as usize).to_string();
@@ -463,7 +469,7 @@ impl<'a> WipeTowerIntegration<'a> {
         gcodegen.m_toolchange_count += 1;
 
         // BBS: should be placed before toolchange parsing
-        let mut toolchange_retract_str = gcodegen.retract(true, false, LiftType::NormalLift, ExtrusionRole::None);
+        let mut toolchange_retract_str = gcodegen.retract(true, false, LiftType::NormalLift, false, ExtrusionRole::None);
         check_add_eol(&mut toolchange_retract_str);
 
         // Process the custom change_filament_gcode. If it is empty, provide a simple Tn command to change the filament.
@@ -500,7 +506,7 @@ impl<'a> WipeTowerIntegration<'a> {
 
         let mut toolchange_command = String::new();
         if tcr.priming || (new_extruder_id >= 0 && gcodegen.m_writer.need_toolchange(new_id)) {
-            toolchange_command = gcodegen.m_writer.toolchange(new_id);
+            toolchange_command = gcodegen.m_writer.toolchange(new_id, -1);
         }
         if !custom_gcode_changes_tool(&toolchange_gcode_str, &gcodegen.m_writer.toolchange_prefix(), new_id) {
             toolchange_gcode_str += &toolchange_command;
@@ -533,7 +539,7 @@ impl<'a> WipeTowerIntegration<'a> {
         gcode += &gcodegen.process_tcr_gcode(&tcr_rotated_gcode, new_id, &config);
 
         // SoftFever: set new PA for new filament
-        if gcodegen.m_config.flow_bool("enable_pressure_advance", filament, new_id) {
+        if gcodegen.m_config.bool_at("enable_pressure_advance", gcodegen.get_filament_config_index(new_extruder_id)) {
             gcode += &gcodegen.set_pressure_advance_of(new_id);
         }
 
@@ -565,7 +571,6 @@ impl<'a> WipeTowerIntegration<'a> {
     /// GCode.cpp:770-1001
     fn append_tcr2(&self, gcodegen: &mut GCode<'_>, tcr: &ToolChangeResult, new_extruder_id: i32, z: f64) -> ExportResult<String> {
         self.check_new_tool("append_tcr2", tcr, new_extruder_id)?;
-        let filament = ConfigFlowDomain::Filament;
         let new_id = new_extruder_id as u32;
 
         let mut gcode = String::new();
@@ -613,13 +618,13 @@ impl<'a> WipeTowerIntegration<'a> {
         let will_detour = gcodegen.m_config.boolean("wipe_tower_wall_gap") && !tcr.priming && needs_toolchange;
 
         let is_ramming = gcodegen.m_config.boolean("single_extruder_multi_material")
-            || gcodegen.m_config.flow_bool("filament_multitool_ramming", filament, tcr.initial_tool as u32);
+            || gcodegen.m_config.bool_at("filament_multitool_ramming", gcodegen.get_filament_config_index(tcr.initial_tool));
 
         // Check whether this TCR carries a separate nozzle change (ramming) result.
         let has_nozzle_change = !tcr.nozzle_change_result.gcode.is_empty() && gcodegen.m_config.floats("nozzle_diameter").len() > 1;
 
         let auto_lift_type = gcodegen.tower_lift_type();
-        let mut toolchange_retract_str = gcodegen.retract(tcr.is_tool_change && !has_nozzle_change, false, auto_lift_type, ExtrusionRole::None);
+        let mut toolchange_retract_str = gcodegen.retract(tcr.is_tool_change && !has_nozzle_change, false, auto_lift_type, false, ExtrusionRole::None);
         check_add_eol(&mut toolchange_retract_str);
 
         let mut end_filament_gcode_str = String::new();
@@ -644,7 +649,7 @@ impl<'a> WipeTowerIntegration<'a> {
                 let point = gcodegen.wipe_tower_point_to_object_point(transform_wt_pt(wipe_pt) + plate_origin_2d);
                 gcodegen.m_wipe.path.points.push(point);
             }
-            nozzle_change_gcode_trans += &gcodegen.retract(tcr.is_tool_change, false, LiftType::NormalLift, ExtrusionRole::None);
+            nozzle_change_gcode_trans += &gcodegen.retract(tcr.is_tool_change, false, LiftType::NormalLift, false, ExtrusionRole::None);
             end_filament_gcode_str = nozzle_change_gcode_trans;
         }
 
@@ -683,7 +688,7 @@ impl<'a> WipeTowerIntegration<'a> {
             if is_ramming {
                 gcodegen.m_wipe.reset_path();
             }
-            toolchange_gcode_str += &gcodegen.set_extruder(new_id, tcr.print_z as f64, false);
+            toolchange_gcode_str += &gcodegen.set_extruder(new_id, tcr.print_z as f64, false, -1, false);
         }
 
         // Return detour: route back from the safe position to the wipe tower, avoiding the tower body
@@ -725,7 +730,7 @@ impl<'a> WipeTowerIntegration<'a> {
         gcode += &gcodegen.process_tcr_gcode(&tcr_rotated_gcode, new_id, &config);
 
         // SoftFever: set new PA for new filament
-        if new_extruder_id != -1 && gcodegen.m_config.flow_bool("enable_pressure_advance", filament, new_id) {
+        if new_extruder_id != -1 && gcodegen.m_config.bool_at("enable_pressure_advance", gcodegen.get_filament_config_index(new_extruder_id)) {
             gcode += &gcodegen.set_pressure_advance_of(new_id);
         }
 
@@ -972,23 +977,16 @@ impl<'a> GCode<'a> {
 
     /// The pressure advance of a new filament (GCode.cpp:743-746, 976-979).
     fn set_pressure_advance_of(&mut self, extruder_id: u32) -> String {
-        let pressure_advance = self.m_config.flow_float("pressure_advance", ConfigFlowDomain::Filament, extruder_id);
-        // Orca: Adaptive PA
-        // Reset Adaptive PA processor last PA value
-        if let Some(pa_processor) = &mut self.m_pa_processor {
-            pa_processor.reset_previous_pa(pressure_advance);
-        }
-        self.m_writer.set_pressure_advance(pressure_advance)
+        self.set_filament_pressure_advance(extruder_id)
     }
 
     /// The values `change_filament_gcode` is processed with on a Bambu Lab printer (GCode.cpp:590-671).
     fn change_filament_config(&self, tcr: &ToolChangeResult, previous: Option<u32>, next: u32, z: f64, start_pos: Vec2f) -> DynamicConfig {
-        let filament = ConfigFlowDomain::Filament;
         let full_config = &self.m_config;
-        let length = |key: &str, id: u32| full_config.flow_float(key, filament, id) as f32;
+        let length = |key: &str, id: u32| full_config.float_at(key, self.get_filament_config_index(id as i32)) as f32;
         let temperature = |id: u32| {
             let key = if self.on_first_layer() { "nozzle_temperature_initial_layer" } else { "nozzle_temperature" };
-            full_config.flow_int(key, filament, id)
+            full_config.int_at(key, self.get_filament_config_index(id as i32))
         };
         let nozzle_pos = self.m_writer.get_position();
 
@@ -996,7 +994,7 @@ impl<'a> GCode<'a> {
         let filament_area = (std::f64::consts::PI / 4. * full_config.float_at("filament_diameter", next as usize).powi(2)) as f32;
         let purge_length = purge_volume / filament_area;
         let e_feedrate = |id: u32| {
-            let rate = (60. * full_config.flow_float("filament_max_volumetric_speed", filament, id) / filament_area as f64) as i32;
+            let rate = (60. * full_config.float_at("filament_max_volumetric_speed", self.get_filament_config_index(id as i32)) / filament_area as f64) as i32;
             if rate == 0 {
                 100
             } else {

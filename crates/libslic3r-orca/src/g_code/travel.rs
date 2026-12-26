@@ -10,7 +10,8 @@ use crate::g_code_writer::{gcode_flavor, GCodeFormatter, GCodeWriter, LiftType};
 use crate::gcode::tool_ordering::get_flush_volumes_matrix;
 use crate::imex_helpers::{imex_pem_tool_for, imex_suppresses_bare_toolchange};
 use crate::print::{scaled_epsilon, Print, PrintInstance};
-use crate::print_config::enums::{GCodeFlavor, InfillPattern, PrimeVolumeMode, RetractLiftEnforceType};
+use crate::print_config::enums::{GCodeFlavor, InfillPattern, RetractLiftEnforceType};
+use libslic3r::print_config::enums::PrimeVolumeMode;
 use libslic3r::clipper::libcxx_sort;
 use libslic3r::clipper_utils;
 use libslic3r::config::{

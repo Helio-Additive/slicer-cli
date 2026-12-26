@@ -16,7 +16,7 @@ use crate::gcode::tool_ordering::{is_inner_wall, LayerTools};
 use crate::gcode::ordering_strategies::order_points_with_strategy;
 use crate::imex_helpers::IMEX_PRIMARY_MODE;
 use crate::print::{layer_object_config, object_config, region_config, PrintInstance};
-use crate::print_config::enums::{GCodeFlavor, PowerLossRecoveryMode, PrintOrder, SkirtType};
+use crate::print_config::enums::{BedExcludeVolumeMode, GCodeFlavor, PowerLossRecoveryMode, PrintOrder, SkirtType};
 use crate::g_code_writer::LiftType;
 use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionBool, ConfigOptionFloat, ConfigOptionInt, DynamicConfig};
 use libslic3r::custom_g_code::{Item, Type as CustomGCodeType};
@@ -25,7 +25,9 @@ use libslic3r::g_code_writer::format_g;
 use libslic3r::geometry::{BoundingBox, Point};
 use libslic3r::layer::Layer;
 use libslic3r::print_region::PrintRegion;
-use libslic3r::shortest_path::{chain_points, chain_segments_greedy};
+use libslic3r::shortest_path::chain_points;
+use crate::shortest_path::chain_points_with_postprocessing;
+use crate::print_config::bed_exclude::{active_bed_exclude_volume_mode, has_bed_exclude_volumes};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
@@ -277,11 +279,12 @@ fn find_start_point(extrusion_loop: &ExtrusionLoop, start_angle: f32) -> Point {
     Point::new((center.x as f64 + shift_x).round() as i64, (center.y as f64 + shift_y).round() as i64)
 }
 
-/// ShortestPath.cpp `chain_print_object_instances(const std::vector<const PrintObject*>&, const Point*)`
+/// ShortestPath.cpp:2533-2557 `chain_print_object_instances(const std::vector<const PrintObject*>&, const Point*)`
 pub(crate) fn chain_print_object_instances<'a>(instances: &[PrintInstance<'a>], start_near: Option<&Point>) -> Vec<PrintInstance<'a>> {
-    // Sliced PrintObjects are centered, object->instances()[j].shift is the center of the PrintObject in G-code coordinates.
-    let ordered = chain_segments_greedy(|idx: usize, _first_point: bool| instances[idx].shift, instances.len(), start_near);
-    ordered.iter().map(|segment_and_reversal| instances[segment_and_reversal.0]).collect()
+    // Sliced PrintObjects are centered, object.instances()[j].shift is the center of the PrintObject in G-code coordinates.
+    let object_reference_points: Vec<Point> = instances.iter().map(|instance| instance.shift).collect();
+    // Order objects using nearest neighbor + post-processing (crossing removal + 2-opt).
+    chain_points_with_postprocessing(&object_reference_points, start_near).into_iter().map(|idx| instances[idx]).collect()
 }
 
 /// GCode.cpp:8676-8688: the eight bytes of `value`, the lowest first, in base64 (`boost::beast::detail::base64::encode`).
@@ -1128,7 +1131,7 @@ impl<'a> GCode<'a> {
         self.m_writer.set_is_first_layer(first_layer);
 
         // Initialize config with the 1st object to be printed at this layer.
-        self.m_config.apply(layer_object_config(layer), true);
+        self.m_config.apply(layer_object_config(layer), true).map_err(|e| e.to_string())?;
 
         // Check whether it is possible to apply the spiral vase logic for this layer.
         // Just a reminder: A spiral vase mode is allowed for a single object, single material print only.
@@ -1390,8 +1393,8 @@ impl<'a> GCode<'a> {
                     // To control print speed of the 1st object layer printed over raft interface.
                     let object_layer_over_raft =
                         layer_to_print.object_layer.is_some_and(|layer| layer.id() > 0 && crate::print::raft_layers(inst.print_object) == layer.id());
-                    self.m_config.apply(print.default_region_config(), true);
-                    self.m_config.apply(object_config(inst.print_object), true);
+                    self.m_config.apply(print.default_region_config(), true).map_err(|e| e.to_string())?;
+                    self.m_config.apply(object_config(inst.print_object), true).map_err(|e| e.to_string())?;
                     self.m_layer = layer_to_print.layer();
                     self.m_layer_object_idx = inst.object_idx;
                     self.m_object_layer_over_raft = object_layer_over_raft;

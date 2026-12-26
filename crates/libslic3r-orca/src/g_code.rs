@@ -191,6 +191,7 @@ pub struct PrintStatistics {
     pub total_wipe_tower_cost: f64,
     pub total_wipe_tower_filament: f64,
     pub initial_tool: u32,
+    pub initial_no_support_tool: u32,
 }
 
 /// GCode.hpp `class GCode`
@@ -199,8 +200,6 @@ pub struct GCode<'a> {
     pub(crate) print: &'a Print<'a>,
     /// indicates the objs with brim, by the place in `Print::objects()`
     m_objs_with_brim: BTreeSet<usize>,
-    /// indicates the objs' supports with brim
-    m_obj_supports_with_brim: BTreeSet<usize>,
     /// Cache for custom seam enforcers/blockers for each layer.
     m_seam_placer: SeamPlacer,
     m_extrusion_quality_estimator: ExtrusionQualityEstimator,
@@ -266,10 +265,12 @@ pub struct GCode<'a> {
     m_pa_processor: Option<AdaptivePAProcessor>,
     m_wipe_tower: Option<WipeTowerIntegration<'a>>,
     m_small_area_infill_flow_compensator: Option<SmallAreaInfillFlowCompensator>,
-    /// Heights (print_z) at which the skirt has already been extruded.
-    m_skirt_done: Vec<f64>,
-    /// Heights (print_z) at which each object instance's per-object skirt has already been extruded.
-    m_object_skirt_done: BTreeMap<(usize, usize), Vec<f64>>,
+    /// Heights (print_z) at which the skirt of each group has already been extruded.
+    m_skirt_group_done: Vec<Vec<f64>>,
+    /// The tour through the islands of each filament (GCode.hpp:738).
+    m_ordering_cache: BTreeMap<u32, process_layer::IslandOrderCacheEntry>,
+    /// The mass the layers have so far, for the acceleration of a bed that moves.
+    m_last_layer_accumulated_mass: f64,
     /// Has the brim been extruded already? Brim is being extruded only for the first object of a multi-object print.
     m_brim_done: bool,
     /// Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
@@ -278,7 +279,6 @@ pub struct GCode<'a> {
     m_last_obj_copy: (Option<usize>, Point),
     m_timelapse_warning_code: i32,
     m_support_traditional_timelapse: bool,
-    m_silent_time_estimator_enabled: bool,
     /// some post-processing on the file, with their data class
     m_fan_mover: Option<FanMover>,
     // BBS
@@ -314,7 +314,6 @@ impl<'a> GCode<'a> {
         Ok(GCode {
             print,
             m_objs_with_brim: BTreeSet::new(),
-            m_obj_supports_with_brim: BTreeSet::new(),
             m_seam_placer: SeamPlacer::default(),
             m_extrusion_quality_estimator: ExtrusionQualityEstimator::default(),
             m_origin: Vec2d::new(0.0, 0.0),
@@ -355,14 +354,14 @@ impl<'a> GCode<'a> {
             m_pa_processor: None,
             m_wipe_tower: None,
             m_small_area_infill_flow_compensator: None,
-            m_skirt_done: Vec::new(),
-            m_object_skirt_done: BTreeMap::new(),
+            m_skirt_group_done: Vec::new(),
+            m_ordering_cache: BTreeMap::new(),
+            m_last_layer_accumulated_mass: 0.0,
             m_brim_done: false,
             m_second_layer_things_done: false,
             m_last_obj_copy: (None, Point::new(i64::MAX, i64::MAX)),
             m_timelapse_warning_code: 0,
             m_support_traditional_timelapse: true,
-            m_silent_time_estimator_enabled: false,
             m_fan_mover: None,
             m_toolchange_count: 0,
             m_nominal_z: 0.0,
@@ -512,7 +511,7 @@ impl<'a> GCode<'a> {
         gcode
     }
 
-    /// GCode.cpp:1819-1960, for the object at `object_idx`.
+    /// GCode.cpp:2332-2520, for the object at `object_idx`.
     pub fn collect_layers_to_print(print: &Print<'a>, object_idx: usize) -> ExportResult<Vec<LayerToPrint<'a>>> {
         let object = &print.objects()[object_idx];
         let config = object_config(object);
@@ -550,6 +549,12 @@ impl<'a> GCode<'a> {
 
             let has_extrusions = layer_to_print.has_extrusions();
 
+            // Check that there are extrusions on the very first layer. The case with empty
+            // first layer may result in skirt/brim in the air and maybe other issues.
+            if layers_to_print.len() == 1 && !has_extrusions {
+                return Err("One object has an empty first layer and can't be printed. Please Cut the bottom or enable supports.".to_string());
+            }
+
             // In case there are extrusions on this layer, check there is a layer to lay it on.
             // Allow empty support layers, as the support generator may produce no extrusions for non-empty support regions.
             if layer_to_print.object_layer.is_some_and(|layer| layer.has_extrusions()) || layer_to_print.support_layer.is_some() {
@@ -579,33 +584,24 @@ impl<'a> GCode<'a> {
             }
         }
 
-        // Strip leading empty layers that are too narrow for extrusion
-        // (e.g. first few layers of a cube rotated 45° around Y).
-        // Only throw if all layers are empty.
-        let leading = layers_to_print.iter().take_while(|ltp| !ltp.has_extrusions()).count();
-        layers_to_print.drain(..leading);
-        if layers_to_print.is_empty() {
-            return Err("One object has empty initial layer and can't be printed. Please Cut the bottom or enable supports.".to_string());
-        }
-
         if !warning_ranges.is_empty() {
             let mut warning = String::new();
             for (from, to) in warning_ranges.iter().take(5) {
                 warning += &format!(
-                    "Object can't be printed for empty layer between {} and {}.\n",
+                    "The object has empty layers between {} and {} and can\u{2019}t be printed.\n",
                     libslic3r::g_code_writer::format_g(*from, 6),
                     libslic3r::g_code_writer::format_g(*to, 6)
                 );
             }
             warning += &format!("Object: {}\n", print.instances()[object_idx].model_object.name);
-            warning += "Maybe parts of the object at these height are too thin, or the object has faulty mesh";
+            warning += "Parts of the object at these heights may be too thin or the object may have a faulty mesh.";
             eprintln!("{warning}");
         }
 
         Ok(layers_to_print)
     }
 
-    /// GCode.cpp:1962-2014. Prepare for non-sequential printing of multiple objects: Support resp. object layers with
+    /// GCode.cpp:2522-2585. Prepare for non-sequential printing of multiple objects: Support resp. object layers with
     /// nearly identical print_z will be printed for all objects at once.
     /// Return a list of <print_z, per object LayerToPrint> items.
     pub fn collect_all_layers_to_print(print: &Print<'a>) -> ExportResult<Vec<(f64, Vec<LayerToPrint<'a>>)>> {
@@ -703,7 +699,7 @@ pub(crate) fn unscale_point(point: Point) -> Vec2d {
     Vec2d::new(point.x as f64 * scaling_factor(), point.y as f64 * scaling_factor())
 }
 
-/// GCode.cpp:2478-2532. Produce a vector of PrintObjects in the order of their respective ModelObjects in print.model().
+/// GCode.cpp:3331-3365. Produce a vector of PrintObjects in the order of their respective ModelObjects in print.model().
 pub fn sort_object_instances_by_model_order<'a>(print: &Print<'a>) -> Vec<PrintInstance<'a>> {
     let mut instances = print.instances().to_vec();
     instances.sort_by_key(|instance| instance.model_instance.arrange_order);

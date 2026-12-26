@@ -13,7 +13,7 @@ use crate::shortest_path::chain_and_reorder_extrusion_entities;
 use libslic3r::aabb_tree_lines::LinesDistancer;
 use libslic3r::arc_fitter::EMovePathType;
 use libslic3r::circle::ArcDirection;
-use libslic3r::config::{ConfigEnum, ConfigOptionFloat, ConfigOptionInt, ConfigOptionString, DynamicConfig};
+use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionFloat, ConfigOptionInt, ConfigOptionString, DynamicConfig};
 use libslic3r::extrusion_entity::{
     is_bridge, is_infill, is_perimeter, is_support, is_top_surface, ExtrusionEntity, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole,
     ExtrusionMultiPath, ExtrusionPath, ExtrusionPathSloped, ExtrusionRole,
@@ -471,7 +471,7 @@ impl<'a> GCode<'a> {
         if self.m_wipe.enable && self.filament_bool("wipe") {
             self.m_wipe.reset_path();
             let support_type = self.m_config.int("support_type");
-            let is_tree = support_type == SupportType::stTreeAuto as i32 || support_type == SupportType::stTree as i32;
+            let is_tree = support_type == SupportType::StTreeAuto as i32 || support_type == SupportType::StTree as i32;
             let is_support_role = is_support(path.role);
             self.m_wipe.path = path.polyline;
             if is_tree && is_support_role {
@@ -509,7 +509,7 @@ impl<'a> GCode<'a> {
             if region.perimeters.is_empty() {
                 continue;
             }
-            self.m_config.apply(region_config(self.print.get_print_region(region_id)), false);
+            self.m_config.apply(region_config(self.print.get_print_region(region_id)), false).map_err(|e| e.to_string())?;
             // BBS: for first layer, we always print wall firstly to get better bed adhesive force
             // This behaviour is same with cura
             let should_print = if is_first_layer { !is_infill_first } else { self.m_config.boolean("is_infill_first") == is_infill_first };
@@ -551,7 +551,7 @@ impl<'a> GCode<'a> {
             if extrusions.is_empty() {
                 continue;
             }
-            self.m_config.apply(region_config(self.print.get_print_region(region_id)), false);
+            self.m_config.apply(region_config(self.print.get_print_region(region_id)), false).map_err(|e| e.to_string())?;
             chain_and_reorder_extrusion_entities(&mut extrusions, &self.m_last_pos);
             for fill in extrusions {
                 if let ExtrusionEntityType::Collection(eec) = fill {

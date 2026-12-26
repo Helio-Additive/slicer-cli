@@ -183,7 +183,7 @@ impl TravelContext for GCodeTravel<'_, '_> {
     }
 
     fn z_lift_enabled(&self) -> bool {
-        self.gcodegen.config().float_at("z_hop", self.gcodegen.writer().extruder_id_or_0() as usize) > 0.0
+        self.gcodegen.config().float_at("z_hop", self.gcodegen.filament_id() as usize) > 0.0
     }
 
     fn get_perimeter_spacing(&self) -> f32 {

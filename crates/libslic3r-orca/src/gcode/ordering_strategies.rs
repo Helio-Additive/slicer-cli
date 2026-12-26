@@ -1,20 +1,10 @@
 //! OrcaSlicer's GCode/OrderingStrategies.cpp: tours through the centers of objects and islands.
 
+use crate::print_config::enums::PrintOrder;
 use crate::shortest_path::{chain_points_with_postprocessing, distance, squared_distance};
 use libslic3r::clipper::libcxx_sort;
 use libslic3r::geometry::{segments_intersect, BoundingBox, Point};
 use std::collections::{BTreeMap, HashMap};
-
-/// PrintConfig.hpp:318-325 `enum class PrintOrder`
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum PrintOrder {
-    Default,
-    AsObjectList,
-    /// run all custom strategies, pick the shortest total path
-    BestOfStrategies,
-    /// snake-like row traversal (back-and-forth) + 2-opt
-    Snake,
-}
 
 /// OrderingStrategies.cpp:30-104: 2-opt improvement: reverses segments that reduce total cycle path length.
 /// Returns true if any improvement was made. `max_passes` is 10 for every caller.
@@ -458,7 +448,7 @@ pub fn order_points_with_strategy(points: &[Point], print_order: PrintOrder, sta
     };
     match print_order {
         // Nearest neighbor + post-processing; honours start_near natively.
-        PrintOrder::Default | PrintOrder::AsObjectList => chain_points_with_postprocessing(points, start_near),
+        PrintOrder::Default | PrintOrder::AsObjectList | PrintOrder::Count => chain_points_with_postprocessing(points, start_near),
         PrintOrder::Snake => run_snake(),
         // Best-of: pick the shortest total cycle; tiebreak on smallest max edge.
         PrintOrder::BestOfStrategies => shortest_cycle(vec![chain_points_with_postprocessing(points, start_near), run_snake()], points),

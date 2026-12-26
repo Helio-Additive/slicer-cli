@@ -1,11 +1,14 @@
-//! GCode.cpp:99-220 and 2017-4099: the file as a whole, from its header to its last line.
+//! GCode.cpp:99-220, 2800-5663 and 8267-8415: the file as a whole, from its header to its last line.
 //!
 //! FIDELITY-NOTE: the C++ runs the filters of a layer (spiral vase, pressure equalizer, cooling, fan mover, adaptive
 //! pressure advance) in a pipeline of threads, where a later layer may be made before an earlier one is filtered. Here
 //! each layer goes through all of them before the next one is made.
 
+use super::nozzle_placeholders::{
+    first_hotend_id_for_gcode_placeholder, first_nozzle_id_for_gcode_placeholder, get_nozzle_diameters_by_nozzle_id, get_nozzle_volume_types_by_nozzle_id,
+    nozzle_id_for_gcode_placeholder,
+};
 use super::process_layer::chain_print_object_instances;
-use super::travel::check_add_eol;
 use super::{
     role_to_string, sort_object_instances_by_model_order, unscale_point, ETags, ExportResult, GCode, GCodeOutputStream, LayerResult, LayerToPrint,
     PrintStatistics, WipeTowerIntegration, MAXIMUM_EXTRUDER_NUMBER,
@@ -16,30 +19,35 @@ use crate::g_code_writer::{gcode_flavor, set_full_gcode_comment, GCodeWriter};
 use crate::gcode::adaptive_pa_processor::AdaptivePAProcessor;
 use crate::gcode::cooling_buffer::CoolingBuffer;
 use crate::gcode::fan_mover::FanMover;
+use crate::gcode::ordering_strategies::{chain_instances_best_of, chain_instances_snake};
 use crate::gcode::g_code_processor::{contains_reserved_tags, GCodeProcessor, GCodeProcessorResult};
 use crate::gcode::pressure_equalizer::PressureEqualizer;
 use crate::gcode::small_area_infill_flow_compensator::SmallAreaInfillFlowCompensator;
 use crate::gcode::spiral_vase::SpiralVase;
 use crate::gcode::tool_ordering::{ToolOrdering, NO_EXTRUDER};
-use crate::print::{get_first_layer_bbox, object_config, region_config, Print, PrintInstance};
-use crate::print_config::enums::{BedType, GCodeFlavor, PrintOrder};
-use libslic3r_snapmaker::print_config::flow_variant::{get_config_idx, is_filament_flow_variant_option, ConfigFlowDomain, FlowValue};
+use crate::print::{object_config, region_config, Print, PrintInstance, TL_SMOOTH};
+use crate::print_config::bed_exclude::has_bed_exclude_volumes;
+use crate::print_config::enums::{BedType, GCodeFlavor, InputShaperType, PowerLossRecoveryMode, PrintOrder, WipeTowerType};
+use crate::print_config::variants::PRINTER_OPTIONS_WITH_VARIANT_2;
 use libslic3r::bounding_box::BoundingBoxf;
 use libslic3r::config::{
-    CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionBools, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts,
-    ConfigOptionPoints, ConfigOptionResolver, DynamicConfig,
+    ConfigBase, ConfigEnum, ConfigOption, ConfigOptionBools, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts,
+    ConfigOptionPoints, ConfigOptionStrings, DynamicConfig,
 };
 use libslic3r::extrusion_entity::ExtrusionRole;
 use libslic3r::flow::{Flow, FlowRole};
 use libslic3r::gcode::g_code_processor::get_gcode_last_filament;
-use libslic3r::geometry::{Point, Polygon, Vec2d};
+use libslic3r::geometry::{Point, Polygon, Vec2d, Vec3d};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
 use libslic3r::placeholder_parser::PlaceholderValue;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
-use libslic3r::print_config::enums::{PrintSequence, PrinterStructure};
+use libslic3r::print_config::enums::{BedTempFormula, PrintSequence, PrinterStructure};
 use libslic3r::print_object::PrintObject;
 use libslic3r::time::{time2str_now, TimeFormat, TimeZone};
 use std::fmt::Write;
+
+/// PrintConfig.hpp:656-660 `PrimeVolumeMode::pvmFast`
+const PVM_FAST: i32 = 2;
 
 /// What `GCode::do_export()` leaves: the text of the file, the processor's result and `Print::m_print_statistics`.
 pub struct Exported {
@@ -73,15 +81,6 @@ pub fn get_bed_temp_1st_layer_key(bed_type: i32) -> &'static str {
         BedType::BtPEI => "hot_plate_temp_initial_layer",
         BedType::BtPTE => "textured_plate_temp_initial_layer",
         _ => "",
-    }
-}
-
-/// The key of the temperatures of `bed_type`, those of PEI for a bed without its own.
-fn bed_temp_key(bed_type: i32, is_first_layer: bool) -> &'static str {
-    let key = if is_first_layer { get_bed_temp_1st_layer_key } else { get_bed_temp_key };
-    match key(bed_type) {
-        "" => key(BedType::BtPEI.to_int()),
-        own => own,
     }
 }
 
@@ -314,50 +313,63 @@ fn custom_gcode_sets_temperature(gcode: &str, mcode_set_temp_dont_wait: i64, mco
     (temp_set_by_gcode, temp_out)
 }
 
-/// GCode.cpp:7151-7200
-fn serialize_gcode_config_option(config: &DynamicPrintConfig, key: &str) -> CfgResult<String> {
-    if matches!(key, "filament_flow_support" | "process_flow_support" | "printer_flow_support") {
-        return Ok(config.strings(key).join(","));
-    }
-
-    let Some(source) = config.option(key) else { return config.opt_serialize(key) };
-    if source.is_scalar() || !is_filament_flow_variant_option(key) {
-        return config.opt_serialize(key);
-    }
-
-    let count = |key: &str| config.option(key).map(|_| config.ints(key).len());
-    let filament_count = match count("filament_volume_type") {
-        Some(count) if count > 0 => count,
-        _ => count("filament_flow_step_size").unwrap_or(0),
-    };
-    let source_vector = source.as_vector_base();
-    let source_size = source_vector.map_or(0, |vector| vector.size());
-    if filament_count == 0 || source_size == 0 {
-        return config.opt_serialize(key);
-    }
-
-    let selected_indices: Vec<usize> = (0..filament_count).map(|id| get_config_idx(config, ConfigFlowDomain::Filament, id as u32)).collect();
-    if selected_indices.iter().any(|&index| index >= source_size) {
-        return config.opt_serialize(key);
-    }
-
-    let mut selected = ConfigOption::clone(source);
-    if let Some(selected_vector) = selected.as_vector_base_mut() {
-        selected_vector.resize(filament_count, None)?;
-        for (filament_id, &index) in selected_indices.iter().enumerate() {
-            selected_vector.set_at(source, filament_id, index)?;
+/// GCode.cpp:8299-8415
+fn append_full_config(print: &Print<'_>, out: &mut String) -> ExportResult<()> {
+    let mut config = print.full_print_config().clone();
+    let set = |config: &mut DynamicPrintConfig, key: &str, option: Box<dyn ConfigOption>| config.set_key_value(key, option);
+    {
+        // correct the flush_volumes_matrix with flush_multiplier values
+        // Fast purge mode uses flush_multiplier_fast; Default is inert.
+        let fast = print.config().int("prime_volume_mode") == PVM_FAST;
+        let flush_multiplier = config.floats(if fast { "flush_multiplier_fast" } else { "flush_multiplier" }).to_vec();
+        let mut flush_volumes_matrix = config.floats("flush_volumes_matrix").to_vec();
+        let heads_count = flush_multiplier.len();
+        let matrix_value_count = flush_volumes_matrix.len() / heads_count;
+        let filament_count = config.strings("filament_colour").len();
+        if filament_count * filament_count * heads_count == flush_volumes_matrix.len() {
+            for (idx, multiplier) in flush_multiplier.iter().enumerate() {
+                for value in &mut flush_volumes_matrix[idx * matrix_value_count..(idx + 1) * matrix_value_count] {
+                    *value = (*value * multiplier).round();
+                }
+            }
+            set(&mut config, "flush_volumes_matrix", floats(&flush_volumes_matrix));
+        } else if filament_count != 1 {
+            // flush_volumes_matrix value count error?
+            return Err("Flush volumes matrix do not match to the correct size!".to_string());
         }
     }
-    selected.serialize()
-}
-
-/// GCode.cpp:7202-7224
-fn append_full_config(print: &Print<'_>, out: &mut String) -> ExportResult<()> {
-    let config = print.full_print_config();
-    // Sorted list of config keys, which shall not be stored into the G-code.
-    const BANNED_KEYS: [&str; 9] = [
+    // filament_map_2 (the per-filament (extruder x volume-type) slot map) is computed during apply /
+    // write-back and lives in the applied print config only; the pre-expansion snapshot this dump is
+    // built from still carries the registered default. Copy the real values so the header line is
+    // diagnostic (nothing parses it back).
+    set(&mut config, "filament_map_2", ints(print.config().ints("filament_map_2")));
+    // Config keys, which shall not be stored into the G-code.
+    const BANNED_KEYS: [&str; 33] = [
+        "filament_extruder_compatibility",
+        "filament_dev_value_count", // Slot boundaries belong to the project, not the G-code.
+        "prime_volume_mode",
+        "flush_multiplier_fast",
+        "filament_flush_temp_fast",
+        "support_fast_purge_mode",
+        "deretract_speed_extruder_change",
+        "farthest_point_timelapse",
+        "is_imex",
+        "imex_firmware_managed_zones",
+        "imex_gantry_count",
+        "imex_tools_per_gantry",
+        "imex_tool_layout",
+        "imex_nozzle_clearance_x",
+        "imex_nozzle_clearance_y",
+        "imex_carriage_margin",
+        "imex_viz_theme",
+        "imex_mode_names",
+        "imex_mode_active_tools",
+        "imex_mode_gcodes",
+        "imex_parallel_mode",
+        "imex_head_filament_map",
         "compatible_printers",
         "compatible_prints",
+        "filament_colour_type",
         "print_host",
         "print_host_webui",
         "printhost_apikey",
@@ -365,15 +377,19 @@ fn append_full_config(print: &Print<'_>, out: &mut String) -> ExportResult<()> {
         "printhost_user",
         "printhost_password",
         "printhost_port",
+        // Orca: firmware that scans this block for "bed_temperature" (Anycubic Kobra) shows the enum name as the bed
+        // temperature.
+        "bed_temperature_formula",
     ];
-    for key in ConfigBase::keys(config) {
-        if BANNED_KEYS.contains(&key.as_str()) || config.member(&key).is_nil() {
+    for key in ConfigBase::keys(&config) {
+        let is_banned = BANNED_KEYS.contains(&key.as_str()) && !(key == "bed_temperature_formula" && print.is_bbl_printer());
+        if is_banned || config.member(&key).is_nil() {
             continue;
         }
         if key == "wipe_tower_x" || key == "wipe_tower_y" {
             let _ = writeln!(out, "; {key} = {:.3}", config.float_at(&key, print.get_plate_index()));
         }
-        let value = if key == "extruder_colour" { config.opt_serialize("filament_colour") } else { serialize_gcode_config_option(config, &key) };
+        let value = config.opt_serialize(if key == "extruder_colour" { "filament_colour" } else { &key });
         let _ = writeln!(out, "; {key} = {}", value.map_err(|e| e.to_string())?);
     }
     Ok(())
@@ -398,30 +414,81 @@ fn layer_count(print: &Print<'_>) -> u32 {
     }
 }
 
-/// GCode.cpp:2786-2808, 2837-2861: the non-support filament extruder, if the print is multi color and the initial extruder
-/// is a support filament.
-fn initial_non_support_extruder(config: &DynamicPrintConfig, tool_ordering: &ToolOrdering, initial_extruder_id: u32) -> u32 {
-    let is_support = |extruder: u32| config.bool_at("filament_is_support", extruder as usize);
-    let mut initial_non_support_extruder_id = initial_extruder_id;
-    if tool_ordering.all_extruders().len() > 1 && is_support(initial_extruder_id) {
-        // BBS: find the non-support filament extruder of object
-        if tool_ordering.all_extruders().iter().any(|&extruder| !is_support(extruder)) {
-            for layer_tools in tool_ordering.layer_tools().iter().filter(|lt| lt.has_object) {
-                // The last layer with such an extruder decides.
-                if let Some(&extruder) = layer_tools.extruders.iter().find(|&&extruder| !is_support(extruder)) {
-                    initial_non_support_extruder_id = extruder;
-                }
-            }
+/// What `_do_export` finds out about the filaments the print begins with (3594-3608).
+struct StartFilaments {
+    initial_extruder_id: u32,
+    /// BBS: first non-support filament extruder
+    initial_non_support_extruder_id: u32,
+    first_filaments: Vec<i32>,
+    first_non_support_filaments: Vec<i32>,
+    max_additional_fan: f32,
+}
+
+impl StartFilaments {
+    fn new(num_extruders: usize) -> Self {
+        StartFilaments {
+            initial_extruder_id: NO_EXTRUDER,
+            initial_non_support_extruder_id: NO_EXTRUDER,
+            first_filaments: vec![-1; num_extruders],
+            first_non_support_filaments: vec![-1; num_extruders],
+            max_additional_fan: 0.0,
         }
     }
-    initial_non_support_extruder_id
+
+    fn cal_non_support_filaments(&mut self, tool_ordering: &ToolOrdering, config: &DynamicPrintConfig) -> bool {
+        tool_ordering.cal_non_support_filaments(
+            config,
+            &mut self.initial_non_support_extruder_id,
+            &mut self.first_non_support_filaments,
+            &mut self.first_filaments,
+        )
+    }
+}
+
+/// GCode.cpp:3216-3230. Count tool/filament changes across the print from the tool ordering. Used as a fallback when no
+/// wipe tower populated WipeTowerData::number_of_toolchanges (left at -1). Covers non-sequential
+/// prints without a wipe tower (manual swaps, toolchanger/IDEX). Note: sequential (by-object) prints
+/// leave print.tool_ordering() empty, so total_toolchanges stays 0 there (unchanged from before).
+fn total_toolchanges_from_ordering(tool_ordering: &ToolOrdering) -> i32 {
+    let mut changes = 0;
+    let mut last = None;
+    for &extruder in tool_ordering.layer_tools().iter().flat_map(|lt| &lt.extruders) {
+        if last.is_some_and(|last| extruder != last) {
+            changes += 1;
+        }
+        last = Some(extruder);
+    }
+    changes
+}
+
+/// GCode.cpp:3232-3241. Total tool changes for the print, preferring the wipe-tower count and falling back to the tool
+/// ordering when no wipe tower populated it (number_of_toolchanges < 0).
+fn resolve_total_toolchanges(print: &Print<'_>) -> i32 {
+    let mut changes = print.wipe_tower_data().number_of_toolchanges;
+    if changes < 0 {
+        changes = total_toolchanges_from_ordering(print.tool_ordering());
+    }
+    changes.max(0)
+}
+
+/// GCode.cpp:3745-3757: match the filament to the physical extruder
+fn match_physical_extruder_for_each_filament(filaments: &[i32], config: &DynamicPrintConfig) -> Vec<i32> {
+    let mut physical_first_filaments = vec![0; filaments.len()];
+    for (extruder_id, &filament) in filaments.iter().enumerate() {
+        // The map value is a firmware tool number, so it may legitimately fall outside this table.
+        let physical_id = config.int_at("physical_extruder_map", extruder_id);
+        if let Some(first_filament) = usize::try_from(physical_id).ok().and_then(|id| physical_first_filaments.get_mut(id)) {
+            *first_filament = filament;
+        }
+    }
+    physical_first_filaments
 }
 
 /// GCode.cpp:2396-2458. Fill in print_statistics and return formatted string containing filament statistics to be
 /// inserted into G-code comment section.
 fn update_print_stats_and_format_filament_stats(has_wipe_tower: bool, print: &Print<'_>, writer: &GCodeWriter) -> (String, PrintStatistics) {
     let wipe_tower_data = print.wipe_tower_data();
-    let mut print_statistics = PrintStatistics { total_toolchanges: wipe_tower_data.number_of_toolchanges.max(0), ..Default::default() };
+    let mut print_statistics = PrintStatistics { total_toolchanges: resolve_total_toolchanges(print), ..Default::default() };
     let extruders = writer.extruders();
     if extruders.is_empty() {
         return (String::new(), print_statistics);
@@ -498,6 +565,8 @@ struct LayersToPrint<'p, 'a> {
     /// The order of the instances, none when a single one is printed.
     ordering: Option<&'p [PrintInstance<'a>]>,
     single_object_instance_idx: Option<usize>,
+    /// BBS: prime extruder if extruder change happens before this object instance
+    prime_extruder: bool,
 }
 
 impl<'a> GCode<'a> {
@@ -516,15 +585,11 @@ impl<'a> GCode<'a> {
             eprintln!("Dangerous keywords in custom Gcode: {reports}\nThis may cause problems in g-code visualization and printing time estimation.");
         }
 
-        // GCode.cpp:2322-2329 `DoExport::init_gcode_processor`
-        let flavor = gcode_flavor(print.config());
-        this.m_silent_time_estimator_enabled =
-            matches!(flavor, GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware) && print.config().boolean("silent_mode");
+        // GCode.cpp:3143-3156 `DoExport::init_gcode_processor`
         let mut processor = GCodeProcessor::new(print.is_bbl_printer());
         processor.initialize("");
         processor.reset();
         processor.apply_config(print.config());
-        processor.enable_stealth_time_estimator(this.m_silent_time_estimator_enabled);
 
         let mut file = GCodeOutputStream::default();
         this._do_export(&mut file)?;
@@ -542,30 +607,59 @@ impl<'a> GCode<'a> {
                 this.m_timelapse_warning_code += 1 << 1;
             }
         }
-        let activate_long_retraction_when_cut = this.m_writer.extruder_ids().into_iter().any(|id| {
-            this.m_config.bool_at("long_retractions_when_cut", id as usize) && this.m_config.float_at("retraction_distances_when_cut", id as usize) > 0.0
-        });
+        if this.m_config.int("timelapse_type") == TL_SMOOTH && !this.m_config.boolean("enable_prime_tower") {
+            this.m_timelapse_warning_code += 1 << 2;
+        }
+        let activate_long_retraction_when_cut =
+            this.m_writer.extruder_ids().into_iter().map(|id| this.get_filament_config_index(id as i32)).any(|fi| {
+                this.m_config.bool_at("long_retractions_when_cut", fi) && this.m_config.float_at("retraction_distances_when_cut", fi) > 0.0
+            });
         let result = processor.result();
         result.timelapse_warning_code = this.m_timelapse_warning_code;
         result.support_traditional_timelapse = this.m_support_traditional_timelapse;
         result.long_retraction_when_cut = activate_long_retraction_when_cut;
 
-        // FIDELITY-NOTE: `bed_match_result` (GCode.cpp:2269-2287) is not filled in, nothing of a command line reads it.
+        // FIDELITY-NOTE: partial. `filament_printable_reuslt` (3015-3027) and what `check_multi_extruder_gcode_valid` finds
+        // (3028-3036) are not filled in, nothing of a command line reads them.
 
         let gcode = processor.finalize(Some(&file.text)).ok_or("the G-code processor gave no text back")?;
         this.update_print_estimated_stats(&processor);
 
-        let label_object_enabled = print.is_bbl_printer() && this.m_enable_exclude_object;
+        // Orca: label_object_enabled reflects whether objects are labeled in the g-code (EXCLUDE_OBJECT /
+        // M486), which is driven by exclude_object for every printer
+        let label_object_enabled = this.m_enable_exclude_object;
         Ok(Exported { gcode, result: processor.into_result(), print_statistics: this.m_print_statistics, label_object_enabled })
     }
 
     /// What of the C++ is not here yet: the export says so instead of writing another file than the C++ would.
     fn refuse_what_is_not_ported(&self) -> ExportResult<()> {
         let refuse = |what: &str| Err(format!("slicer_cli-rust does not write G-code with {what} for OrcaSlicer yet"));
-        for region_id in 0..self.print.num_print_regions() {
-            if region_config(self.print.get_print_region(region_id)).booleans("slowdown_for_curled_perimeters").iter().any(|on| *on != 0) {
-                return refuse("slowdown_for_curled_perimeters");
+        let config = self.print.config();
+        for (key, what) in [
+            ("belt_printer", "a belt printer"),
+            ("is_imex", "independent carriages"),
+            ("farthest_point_timelapse", "the photo at the farthest point"),
+            ("enable_pre_heating", "the preheating of the next nozzle"),
+        ] {
+            if config.boolean(key) {
+                return refuse(what);
             }
+        }
+        if has_bed_exclude_volumes(config) {
+            return refuse("exclusion volumes of the bed");
+        }
+        if config.float("machine_max_printed_mass") > EPSILON {
+            return refuse("a limit of the printed mass");
+        }
+        if config.booleans("filament_is_mixed").iter().any(|on| *on != 0) {
+            return refuse("mixed filaments");
+        }
+        let time_lapse_gcode = config.string("time_lapse_gcode");
+        if ["timelapse_pos", "has_timelapse_safe_pos", "clear_to_x0"].iter().any(|name| time_lapse_gcode.contains(name)) {
+            return refuse("a time-lapse G-code that asks for the place of the photo");
+        }
+        if (0..self.print.num_print_regions()).any(|id| region_config(self.print.get_print_region(id)).boolean("zaa_enabled")) {
+            return refuse("Z contouring");
         }
         Ok(())
     }
@@ -617,14 +711,24 @@ impl<'a> GCode<'a> {
         format!(";{}\n", self.tag(tag))
     }
 
-    /// GCode.cpp:2550-3532
+    /// GCode.cpp:3425-4990
     fn _do_export(&mut self, file: &mut GCodeOutputStream) -> ExportResult<()> {
         let print = self.print;
         let config = print.config();
+        // init as filament map
+        self.update_layer_related_config(0);
+
         let is_bbl_printers = print.is_bbl_printer();
+        let skip_config_block = config.boolean("gcode_skip_config_block");
+        let wipe_tower_type = print.wipe_tower_type();
         let by_object = config.int("print_sequence") == PrintSequence::ByObject.to_int();
 
         self.m_writer.set_is_bbl_machine(is_bbl_printers);
+
+        // Only belt printers get a G-code axis remap.
+        self.m_writer.set_axis_remap(0, 1, 2);
+        let bbox_bed = BoundingBoxf::new_from_points_slice(config.points("printable_area"));
+        self.m_writer.set_build_volume_max(Vec3d::new(bbox_bed.max.x, bbox_bed.max.y, config.float("printable_height")));
 
         // How many times will be change_layer() called?
         // change_layer() in turn increments the progress bar status.
@@ -632,21 +736,21 @@ impl<'a> GCode<'a> {
 
         self.m_enable_cooling_markers = true;
         self.apply_print_config(config)?;
+        self.m_config.apply(print.default_object_config(), false).map_err(|e| e.to_string())?;
+        self.m_config.apply(print.default_region_config(), false).map_err(|e| e.to_string())?;
 
         if config.boolean("spiral_mode") {
             self.m_spiral_vase = Some(SpiralVase::new(config));
         }
 
-        self.m_enable_extrusion_role_markers = self.process_flow_value("max_volumetric_extrusion_rate_slope") > 0.0;
+        self.m_enable_extrusion_role_markers = config.float("max_volumetric_extrusion_rate_slope") > 0.0;
         if self.m_enable_extrusion_role_markers {
             self.m_pressure_equalizer = Some(PressureEqualizer::new(config));
         }
 
         if self.m_config.boolean("small_area_infill_flow_compensation") && !self.m_config.strings("small_area_infill_flow_compensation_model").is_empty() {
-            self.m_small_area_infill_flow_compensator = Some(SmallAreaInfillFlowCompensator::new(config));
+            self.m_small_area_infill_flow_compensator = Some(SmallAreaInfillFlowCompensator::new(config)?);
         }
-
-        self.write_header(file)?;
 
         // Prepare the helper object for replacing placeholders in custom G-code and output filename.
         {
@@ -661,24 +765,30 @@ impl<'a> GCode<'a> {
         // Get optimal tool ordering to minimize tool switches of a multi-exruder print.
         // For a print by objects, find the 1st printing object.
         let mut tool_ordering = ToolOrdering::default();
-        let mut initial_extruder_id = NO_EXTRUDER;
+        let mut start = StartFilaments::new(config.floats("nozzle_diameter").len());
+        let mut final_extruder_id = NO_EXTRUDER;
         let has_wipe_tower;
-        let print_object_instances_ordering;
-        let mut sequential_active = 0;
-        const NOTHING_TO_PRINT: &str = "No object can be printed. Maybe too small";
+        let print_object_instances_ordering: Vec<PrintInstance<'a>>;
+        let mut first_has_extrude_print_object = 0;
+        const NOTHING_TO_PRINT: &str = "No object can be printed. It may be too small.";
         if by_object {
             // Order object instances for sequential print.
             print_object_instances_ordering = sort_object_instances_by_model_order(print);
             // Find the 1st printing object, find its tool ordering and the initial extruder ID.
-            while let Some(instance) = print_object_instances_ordering.get(sequential_active) {
-                tool_ordering = ToolOrdering::new_for_object(print, instance.object_idx, initial_extruder_id, false);
-                initial_extruder_id = tool_ordering.first_extruder();
-                if initial_extruder_id != NO_EXTRUDER {
-                    break;
+            let mut find_first_non_support_filament = false;
+            for (idx, instance) in print_object_instances_ordering.iter().enumerate() {
+                tool_ordering = print.tool_ordering_of_object(instance.object_idx, start.initial_extruder_id)?;
+                start.max_additional_fan = cpp_max(start.max_additional_fan, tool_ordering.cal_max_additional_fan(config));
+                if !find_first_non_support_filament && tool_ordering.first_extruder() != NO_EXTRUDER {
+                    // BBS: try to find the non-support filament extruder if is multi color and initial_extruder is support filament
+                    if start.initial_extruder_id == NO_EXTRUDER {
+                        start.initial_extruder_id = tool_ordering.first_extruder();
+                        first_has_extrude_print_object = idx;
+                    }
+                    find_first_non_support_filament = start.cal_non_support_filaments(&tool_ordering, config);
                 }
-                sequential_active += 1;
             }
-            if initial_extruder_id == NO_EXTRUDER {
+            if start.initial_extruder_id == NO_EXTRUDER {
                 // No object to print was found, cancel the G-code export.
                 return Err(NOTHING_TO_PRINT.to_string());
             }
@@ -692,53 +802,93 @@ impl<'a> GCode<'a> {
             // If the tool ordering has been pre-calculated by Print class for wipe tower already, reuse it.
             tool_ordering = print.tool_ordering().clone();
             tool_ordering.assign_custom_gcodes(print);
+            start.max_additional_fan = cpp_max(start.max_additional_fan, tool_ordering.cal_max_additional_fan(config));
             let Some(&last_extruder) = tool_ordering.all_extruders().last() else {
                 // No object to print was found, cancel the G-code export.
                 return Err(NOTHING_TO_PRINT.to_string());
             };
             has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
             // Orca: support all extruder priming
-            initial_extruder_id = if !is_bbl_printers && has_wipe_tower && !config.boolean("single_extruder_multi_material_priming") {
-                // The priming towers will be skipped.
-                last_extruder
-            } else {
-                // Don't skip the priming towers.
-                tool_ordering.first_extruder()
-            };
+            start.initial_extruder_id =
+                if wipe_tower_type == WipeTowerType::Type2 && has_wipe_tower && !config.boolean("single_extruder_multi_material_priming") {
+                    // The priming towers will be skipped.
+                    last_extruder
+                } else {
+                    // Don't skip the priming towers.
+                    tool_ordering.first_extruder()
+                };
+
+            // BBS: try to find the non-support filament extruder if is multi color and initial_extruder is support filament
+            if start.initial_extruder_id != NO_EXTRUDER {
+                // check if has non support filaments
+                start.cal_non_support_filaments(&tool_ordering, config);
+            }
 
             // In non-sequential print, the printing extruders may have been modified by the extruder switches stored in
             // Model::custom_gcode_per_print_z. Therefore initialize the printing extruders from there.
             self.set_extruders(tool_ordering.all_extruders());
-            print_object_instances_ordering = if config.int("print_order") == PrintOrder::Default.to_int() {
-                // By default, order object instances using a nearest neighbor search.
-                chain_print_object_instances(print.instances(), None)
-            } else {
+            let instances = print.instances();
+            let ordered = |strategy: fn(&[Point], Option<&Point>) -> Vec<usize>| {
+                let centers: Vec<Point> = instances.iter().map(|instance| instance.shift).collect();
+                strategy(&centers, None).into_iter().map(|idx| instances[idx]).collect()
+            };
+            print_object_instances_ordering = match PrintOrder::from_int(config.int("print_order")) {
+                // By default, order object instances using nearest-neighbor chaining plus
+                // 2-opt and crossing-removal post-processing.
+                PrintOrder::Default => chain_print_object_instances(instances, None),
+                // Snake: serpentine row traversal + 2-opt
+                PrintOrder::Snake => ordered(chain_instances_snake),
+                // Best of all: run every strategy, pick the shortest total path
+                PrintOrder::BestOfStrategies => ordered(chain_instances_best_of),
                 // Otherwise same order as the object list
-                sort_object_instances_by_model_order(print)
+                _ => sort_object_instances_by_model_order(print),
             };
         }
-        let initial_non_support_extruder_id;
-        let mut final_extruder_id;
-        if initial_extruder_id == NO_EXTRUDER {
+        if start.initial_extruder_id == NO_EXTRUDER {
             // Nothing to print!
-            initial_extruder_id = 0;
-            initial_non_support_extruder_id = 0;
-            final_extruder_id = 0;
-        } else {
-            // BBS: try to find the non-support filament extruder if is multi color and initial_extruder is support filament
-            initial_non_support_extruder_id = initial_non_support_extruder(config, &tool_ordering, initial_extruder_id);
-            final_extruder_id = tool_ordering.last_extruder();
+            start.initial_extruder_id = 0;
+            start.initial_non_support_extruder_id = 0;
         }
 
+        // could not find non support filmanet, use fisrt print filament
+        if start.initial_non_support_extruder_id == NO_EXTRUDER {
+            start.initial_non_support_extruder_id = start.initial_extruder_id;
+        }
+        let mut initial_extruder_id = start.initial_extruder_id;
+        let initial_non_support_extruder_id = start.initial_non_support_extruder_id;
+
+        // Taken before the object loop, which reassigns initial_extruder_id when printing by object.
+        let compat_first_layer_bed_temp = self.first_layer_bed_temperature(initial_extruder_id);
+        let compat_first_layer_nozzle_temp =
+            config.int_at("nozzle_temperature_initial_layer", self.get_filament_config_index(initial_extruder_id as i32));
+
         let mut cooling_buffer = CoolingBuffer::new(&self.m_writer, &self.m_config);
-        cooling_buffer.set_current_extruder(initial_extruder_id);
+        cooling_buffer.set_current_extruder(initial_extruder_id, self.get_extruder_id(initial_extruder_id));
         self.m_cooling_buffer = Some(cooling_buffer);
 
         // Orca: Initialise AdaptivePA processor filter
-        self.m_pa_processor = Some(AdaptivePAProcessor::new(&self.m_config, tool_ordering.all_extruders()));
+        self.m_pa_processor = Some(AdaptivePAProcessor::new(&self.m_config));
+
+        self.set_start_placeholders(&tool_ordering, &start, has_wipe_tower)?;
+
+        // Orca: the filament's "activate_chamber_temp_control" only takes effect when the printer supports chamber
+        // temperature control. The filament option is hidden when the printer option is off, but keeps its stored value.
+        let extruder_ids = self.m_writer.extruder_ids();
+        let activate_chamber_temp_control = extruder_ids.iter().any(|&id| self.m_config.bool_at("activate_chamber_temp_control", id as usize))
+            && self.m_config.boolean("support_chamber_temp_control");
+        let max_chamber_temp = extruder_ids.iter().map(|&id| self.m_config.int_at("chamber_temperature", id as usize)).fold(0, i32::max);
+
+        // Expand the file header only after the start-up placeholders and writer state are ready.
+        // Use the regular custom G-code path so invalid placeholders report the template name.
+        let file_start_gcode = config.string("file_start_gcode");
+        if !file_start_gcode.is_empty() {
+            file.writeln(&self.placeholder_parser_process("file_start_gcode", file_start_gcode, initial_extruder_id, None));
+        }
+
+        self.write_header(file, compat_first_layer_bed_temp, compat_first_layer_nozzle_temp)?;
 
         // Emit machine envelope limits for the Marlin firmware.
-        self.print_machine_envelope(file);
+        self.print_machine_envelope(file)?;
 
         // Disable fan.
         if self.m_config.boolean("auxiliary_fan") && config.int_at("close_fan_the_first_x_layers", initial_extruder_id as usize) != 0 {
@@ -747,16 +897,10 @@ impl<'a> GCode<'a> {
             file.write(&GCodeWriter::set_additional_fan(0));
         }
 
-        self.set_start_placeholders(&tool_ordering, initial_extruder_id, initial_non_support_extruder_id, has_wipe_tower)?;
-
-        let extruder_ids = self.m_writer.extruder_ids();
-        let activate_chamber_temp_control = extruder_ids.iter().any(|&id| self.m_config.bool_at("activate_chamber_temp_control", id as usize));
-        let max_chamber_temp = extruder_ids.iter().map(|&id| self.m_config.int_at("chamber_temperature", id as usize)).fold(0, i32::max);
-
         let machine_start_gcode = self.placeholder_parser_process("machine_start_gcode", config.string("machine_start_gcode"), initial_extruder_id, None);
         if gcode_flavor(config) != GCodeFlavor::GcfKlipper {
             // Set bed temperature if the start G-code does not contain any bed temp control G-codes.
-            self._print_first_layer_bed_temperature(file, &machine_start_gcode, true);
+            self._print_first_layer_bed_temperature(file, &machine_start_gcode, initial_extruder_id, true);
             // Set extruder(s) temperature before and after start G-code.
             self._print_first_layer_extruder_temperatures(file, &machine_start_gcode, initial_extruder_id, false);
         }
@@ -765,7 +909,7 @@ impl<'a> GCode<'a> {
         file.write(&self.tag_line(ETags::Role, role_to_string(ExtrusionRole::Custom)));
 
         // Orca: set chamber temperature at the beginning of gcode file
-        if activate_chamber_temp_control && max_chamber_temp > 0 {
+        if activate_chamber_temp_control && max_chamber_temp > 0 && !custom_gcode_sets_temperature(&machine_start_gcode, 141, 191, false).0 {
             file.write(&self.m_writer.set_chamber_temperature(max_chamber_temp, true)); // set chamber_temperature
         }
 
@@ -776,17 +920,42 @@ impl<'a> GCode<'a> {
         self.m_writer.set_current_position_clear(false);
         self.m_start_gcode_filament = get_gcode_last_filament(&machine_start_gcode);
 
+        if is_bbl_printers {
+            self.m_writer.init_extruder(initial_non_support_extruder_id);
+            // add the missing filament start gcode in machine start gcode
+            {
+                let id = initial_non_support_extruder_id;
+                let mut start_config = self.filament_gcode_config(id as i32);
+                let extruder_id = self.get_extruder_id(id) as i32;
+                self.set_nozzle_keys(&mut start_config, id as i32, extruder_id, first_nozzle_id_for_gcode_placeholder(print, id as i32, extruder_id));
+                let filament_start_gcode =
+                    self.placeholder_parser_process("filament_start_gcode", config.string_at("filament_start_gcode", id as usize), id, Some(&start_config));
+                file.writeln(&filament_start_gcode);
+                // Mark the first filament used in print. Multi-nozzle printers (H2C) get ";VT%d H%d" where
+                // H = dynamic ? nozzle_id : -1; existing single-nozzle printers keep the bare ";VT%d".
+                if self.m_config.ints("extruder_max_nozzle_count").iter().any(|&count| count > 1) {
+                    let initial_nozzle_id = print
+                        .get_layered_nozzle_group_result()
+                        .filter(|group_result| group_result.is_support_dynamic_nozzle_map())
+                        .and_then(|group_result| group_result.get_first_nozzle_for_filament(initial_extruder_id as i32))
+                        .map_or(-1, |initial_nozzle| initial_nozzle.group_id);
+                    file.write(&format!(";VT{initial_extruder_id} H{initial_nozzle_id}\n"));
+                } else {
+                    file.write(&format!(";VT{initial_extruder_id}\n"));
+                }
+            }
+            // Orca: add missing PA settings for initial filament
+            file.write(&self.set_filament_pressure_advance(initial_non_support_extruder_id));
+        }
+
         // Process filament-specific gcode.
         if is_bbl_printers {
             self._print_first_layer_extruder_temperatures(file, &machine_start_gcode, initial_extruder_id, true);
         }
-        // Orca: when activate_air_filtration is set on any extruder, find and set the highest during_print_exhaust_fan_speed
-        let filtered_extruders: Vec<usize> =
-            extruder_ids.iter().map(|&id| id as usize).filter(|&id| self.m_config.bool_at("activate_air_filtration", id)).collect();
-        let exhaust_fan_speed =
-            |this: &Self, key: &str| filtered_extruders.iter().map(|&id| this.m_config.int_at(key, id)).fold(0, i32::max);
-        if !filtered_extruders.is_empty() {
-            file.write(&GCodeWriter::set_exhaust_fan(exhaust_fan_speed(self, "during_print_exhaust_fan_speed"), true));
+
+        // Orca: when air filtration is supported, check if it needs to be activated during printing and set the exhaust fan speed accordingly
+        if let Some(speed) = self.exhaust_fan_speed("activate_air_filtration_during_print", "during_print_exhaust_fan_speed") {
+            file.write(&GCodeWriter::set_exhaust_fan(speed));
         }
 
         // Set other general things.
@@ -804,17 +973,27 @@ impl<'a> GCode<'a> {
         }
 
         // Orca: support extruder priming
-        if is_bbl_printers || !(has_wipe_tower && config.boolean("single_extruder_multi_material_priming")) {
+        if wipe_tower_type != WipeTowerType::Type2 || !(has_wipe_tower && config.boolean("single_extruder_multi_material_priming")) {
             // Set initial extruder only after custom start G-code.
             // Ugly hack: Do not set the initial extruder if the extruder is primed using the MMU priming towers at the edge
             // of the print bed.
-            file.write(&self.set_extruder(initial_extruder_id, 0.0, false));
+            file.write(&self.set_extruder(initial_extruder_id, 0.0, false, -1, false));
         }
-        // BBS: set that indicates objs with brim
-        self.m_object_skirt_done.clear();
-        self.m_objs_with_brim = (0..print.objects().len()).filter(|&idx| !print.brim(idx).entities.is_empty()).collect();
-        self.m_obj_supports_with_brim = (0..print.objects().len()).filter(|_| !print.support_brim().entities.is_empty()).collect();
-        if self.m_objs_with_brim.is_empty() && self.m_obj_supports_with_brim.is_empty() {
+
+        // FIDELITY-NOTE: `m_pending_start_gcode_position` (4566-4577) is only read for a bed with exclusion volumes, which are
+        // refused.
+
+        self.m_brim_done = false;
+        // Orca: Track brims by instance. When a combined brim is printed, all of
+        // its instances are marked done together.
+        self.m_objs_with_brim = print
+            .skirt_brim_groups()
+            .iter()
+            .flat_map(|group| &group.brims)
+            .filter(|brim| !brim.brim.entities.is_empty())
+            .flat_map(|brim| brim.instances.iter().copied())
+            .collect();
+        if self.m_objs_with_brim.is_empty() {
             self.m_brim_done = true;
         }
 
@@ -826,11 +1005,11 @@ impl<'a> GCode<'a> {
         // Do all objects for each layer.
         if by_object && !has_wipe_tower {
             let mut finished_objects = 0;
-            let mut prev_object = print_object_instances_ordering[sequential_active].object_idx;
-            for instance in &print_object_instances_ordering[sequential_active..] {
+            let mut prev_object = print_object_instances_ordering[first_has_extrude_print_object].object_idx;
+            for instance in &print_object_instances_ordering[first_has_extrude_print_object..] {
                 let object = instance.object_idx;
                 if object != prev_object || tool_ordering.first_extruder() != final_extruder_id {
-                    tool_ordering = ToolOrdering::new_for_object(print, object, final_extruder_id, false);
+                    tool_ordering = print.tool_ordering_of_object(object, final_extruder_id)?;
                     let new_extruder_id = tool_ordering.first_extruder();
                     if new_extruder_id == NO_EXTRUDER {
                         // Skip this object.
@@ -841,24 +1020,31 @@ impl<'a> GCode<'a> {
                 }
                 self.set_origin(unscale_point(instance.shift));
 
-                if finished_objects > 0 {
-                    self.move_to_next_object(file, finished_objects, initial_extruder_id);
-                }
+                // BBS: prime extruder if extruder change happens before this object instance
+                let prime_extruder = finished_objects > 0 && self.move_to_next_object(file, instance, finished_objects, initial_extruder_id)?;
                 // Reset the cooling buffer internal state (the current position, feed rate, accelerations).
                 let position = self.m_writer.get_position();
+                let extruder_id = self.get_extruder_id(initial_extruder_id);
                 if let Some(cooling_buffer) = &mut self.m_cooling_buffer {
+                    cooling_buffer.set_current_extruder(initial_extruder_id, extruder_id);
                     cooling_buffer.reset(position, &self.m_config);
-                    cooling_buffer.set_current_extruder(initial_extruder_id);
                 }
                 // Process all layers of a single object instance (sequential mode) with a parallel pipeline:
                 // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
                 // and export G-code into file.
+                tool_ordering.cal_most_used_extruder(config);
                 let layers: Vec<_> = Self::collect_layers_to_print(print, object)?.into_iter().map(|layer| (layer.print_z(), vec![layer])).collect();
                 self.process_layers(
-                    &LayersToPrint { tool_ordering: &tool_ordering, layers: &layers, ordering: None, single_object_instance_idx: Some(instance.id) },
+                    &LayersToPrint {
+                        tool_ordering: &tool_ordering,
+                        layers: &layers,
+                        ordering: None,
+                        single_object_instance_idx: Some(instance.id),
+                        prime_extruder,
+                    },
                     file,
                 )?;
-                self.close_powerlost_recovery(file);
+                self.disable_power_loss_recovery(file);
                 finished_objects += 1;
                 // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
                 // Reset it when starting another object from 1st layer.
@@ -876,10 +1062,13 @@ impl<'a> GCode<'a> {
                 let z = config.float("initial_layer_print_height") + self.m_config.float("z_offset");
                 file.write(&self.m_writer.travel_to_z(z, "Move to the first layer height", false));
 
-                if !is_bbl_printers && config.boolean("single_extruder_multi_material_priming") {
+                if wipe_tower_type == WipeTowerType::Type2 && config.boolean("single_extruder_multi_material_priming") {
                     self.prime_extruders(file, &layers_to_print)?;
                 }
             }
+
+            tool_ordering.cal_most_used_extruder(config);
+
             // Process all layers of all objects (non-sequential mode) with a parallel pipeline:
             // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
             // and export G-code into file.
@@ -889,10 +1078,11 @@ impl<'a> GCode<'a> {
                     layers: &layers_to_print,
                     ordering: Some(&print_object_instances_ordering),
                     single_object_instance_idx: None,
+                    prime_extruder: false,
                 },
                 file,
             )?;
-            self.close_powerlost_recovery(file);
+            self.disable_power_loss_recovery(file);
             if self.m_wipe_tower.is_some() {
                 // Purge the extruder, pull out the active filament.
                 file.write(&self.wipe_tower_finalize()?);
@@ -901,7 +1091,7 @@ impl<'a> GCode<'a> {
 
         // BBS: the last retraction
         //  Write end commands to file.
-        file.write(&self.retract(false, true, crate::g_code_writer::LiftType::NormalLift, ExtrusionRole::None));
+        file.write(&self.retract(false, true, crate::g_code_writer::LiftType::NormalLift, false, ExtrusionRole::None));
 
         // if needed, write the gcode_label_objects_end
         {
@@ -927,23 +1117,22 @@ impl<'a> GCode<'a> {
 
         // Process filament-specific gcode in extruder order.
         {
-            let mut end_config = DynamicConfig::default();
-            end_config.set_key_value("layer_num", Box::new(ConfigOptionInt::with_value(self.m_layer_index)));
-            // BBS
-            end_config.set_key_value("layer_z", Box::new(ConfigOptionFloat::with_value(self.m_writer.get_position().z - self.m_config.float("z_offset"))));
-            end_config.set_key_value("max_layer_z", Box::new(ConfigOptionFloat::with_value(self.m_max_layer_z as f64)));
-            let active_extruder_id = self.m_writer.extruder().ok_or("no extruder is active at the end of the print")?.id();
-            let end_gcodes = config.strings("filament_end_gcode");
+            let active_extruder_id = self.m_writer.filament().ok_or("no filament is active at the end of the print")?.id();
             let filaments: Vec<u32> = if config.boolean("single_extruder_multi_material") {
                 // Process the filament_end_gcode for the active filament only.
                 vec![active_extruder_id]
             } else {
-                (0..end_gcodes.len() as u32).collect()
+                (0..config.strings("filament_end_gcode").len() as u32).collect()
             };
-            for extruder_id in filaments {
-                end_config.set_key_value("filament_extruder_id", Box::new(ConfigOptionInt::with_value(extruder_id as i32)));
-                let end_gcode = config.string_at("filament_end_gcode", extruder_id as usize);
-                file.writeln(&self.placeholder_parser_process("filament_end_gcode", end_gcode, extruder_id, Some(&end_config)));
+            let mut end_config = DynamicConfig::default();
+            for filament_id in filaments {
+                let id = filament_id as i32;
+                end_config = self.filament_gcode_config(id);
+                let extruder_id = self.get_extruder_id(filament_id) as i32;
+                let nozzle_id = nozzle_id_for_gcode_placeholder(print, id, extruder_id, self.m_layer_index);
+                self.set_nozzle_keys(&mut end_config, id, extruder_id, nozzle_id);
+                let end_gcode = config.string_at("filament_end_gcode", filament_id as usize);
+                file.writeln(&self.placeholder_parser_process("filament_end_gcode", end_gcode, filament_id, Some(&end_config)));
             }
             file.writeln(&self.placeholder_parser_process("machine_end_gcode", config.string("machine_end_gcode"), active_extruder_id, Some(&end_config)));
         }
@@ -954,18 +1143,36 @@ impl<'a> GCode<'a> {
             file.write(&self.m_writer.set_chamber_temperature(0, false)); // close chamber_temperature
         }
 
-        if !filtered_extruders.is_empty() {
-            file.write(&GCodeWriter::set_exhaust_fan(exhaust_fan_speed(self, "complete_print_exhaust_fan_speed"), true));
+        // Orca: when air filtration is supported, check if it needs to be activated after print completion and set the exhaust fan speed accordingly
+        if let Some(speed) = self.exhaust_fan_speed("activate_air_filtration_on_completion", "complete_print_exhaust_fan_speed") {
+            file.write(&GCodeWriter::set_exhaust_fan(speed));
         }
+
         // adds tags for time estimators
         file.write(&self.tag_only(ETags::LastLineM73Placeholder));
         file.write("; EXECUTABLE_BLOCK_END\n\n");
+
+        // Some firmwares only scan the last N lines for the time estimate, so the stats are written
+        // after the config block.
+        if !is_bbl_printers && !skip_config_block {
+            file.write("; CONFIG_BLOCK_START\n");
+            append_full_config(print, &mut file.text)?;
+
+            // SoftFever: write compatiple info
+            file.write(&format!("; first_layer_bed_temperature = {compat_first_layer_bed_temp}\n"));
+            file.write(&format!("; bed_shape = {}\n", print.full_print_config().opt_serialize("printable_area").map_err(|e| e.to_string())?));
+            file.write(&format!("; first_layer_temperature = {compat_first_layer_nozzle_temp}\n"));
+            file.write(&format!("; first_layer_height = {:.3}\n", config.float("initial_layer_print_height")));
+
+            file.write("; CONFIG_BLOCK_END\n\n");
+        }
 
         // Get filament stats.
         let (filament_stats, print_statistics) = update_print_stats_and_format_filament_stats(has_wipe_tower, print, &self.m_writer);
         file.write(&filament_stats);
         self.m_print_statistics = print_statistics;
         self.m_print_statistics.initial_tool = initial_extruder_id;
+        self.m_print_statistics.initial_no_support_tool = initial_non_support_extruder_id;
         if !is_bbl_printers {
             file.write(&format!("; total filament used [g] = {:.2}\n", self.m_print_statistics.total_weight));
             file.write(&format!("; total filament cost = {:.2}\n", self.m_print_statistics.total_cost));
@@ -975,23 +1182,36 @@ impl<'a> GCode<'a> {
             file.write(&format!("; total layers count = {}\n", self.m_layer_count));
             file.write(&self.tag_only(ETags::EstimatedPrintingTimePlaceholder));
             file.write("\n");
-            file.write("; CONFIG_BLOCK_START\n");
-            append_full_config(print, &mut file.text)?;
-
-            // SoftFever: write compatiple info
-            file.write(&format!("; first_layer_bed_temperature = {}\n", self.get_bed_temperature_max(true)));
-            file.write(&format!("; bed_shape = {}\n", print.full_print_config().opt_serialize("printable_area").map_err(|e| e.to_string())?));
-            file.write(&format!("; first_layer_temperature = {}\n", config.flow_int("nozzle_temperature_initial_layer", ConfigFlowDomain::Filament, 0)));
-            file.write(&format!("; first_layer_height = {:.3}\n", config.float("initial_layer_print_height")));
-
-            file.write("; CONFIG_BLOCK_END\n\n");
         }
         file.write("\n");
         Ok(())
     }
 
-    /// GCode.cpp:2635-2756
-    fn write_header(&mut self, file: &mut GCodeOutputStream) -> ExportResult<()> {
+    /// The keys of `filament_start_gcode` and `filament_end_gcode` that name the nozzle (4447-4455, 4867-4889).
+    fn set_nozzle_keys(&self, config: &mut DynamicConfig, filament_id: i32, extruder_id: i32, nozzle_id: i32) {
+        for (key, value) in [("current_filament_id", filament_id), ("current_extruder_id", extruder_id), ("current_nozzle_id", nozzle_id)] {
+            config.set_key_value(key, Box::new(ConfigOptionInt::with_value(value)));
+        }
+        config.set_key_value("nozzle_diameter_at_nozzle_id", floats(&get_nozzle_diameters_by_nozzle_id(self.print)));
+        config.set_key_value("nozzle_volume_types", Box::new(ConfigOptionStrings::from_values(get_nozzle_volume_types_by_nozzle_id(self.print))));
+    }
+
+    /// GCode.cpp:4499-4517, 4906-4923: when activate_air_filtration is set on any extruder, find the highest fan speed.
+    fn exhaust_fan_speed(&self, activate_key: &str, speed_key: &str) -> Option<i32> {
+        if !self.m_config.boolean("support_air_filtration") {
+            return None;
+        }
+        self.m_writer
+            .extruder_ids()
+            .into_iter()
+            .map(|id| self.get_filament_config_index(id as i32))
+            .filter(|&fi| self.m_config.bool_at("activate_air_filtration", fi) && self.m_config.bool_at(activate_key, fi))
+            .map(|fi| self.m_config.int_at(speed_key, fi).max(0))
+            .max()
+    }
+
+    /// GCode.cpp:4248-4393
+    fn write_header(&mut self, file: &mut GCodeOutputStream, compat_first_layer_bed_temp: i32, compat_first_layer_nozzle_temp: i32) -> ExportResult<()> {
         let print = self.print;
         let config = print.config();
         let is_bbl_printers = print.is_bbl_printer();
@@ -1027,6 +1247,9 @@ impl<'a> GCode<'a> {
             }
             file.writeln(&format!("; max_z_height: {max_height_z:.2}\n"));
 
+            let used_filaments: Vec<String> = print.get_slice_used_filaments(false).iter().map(|filament| (filament + 1).to_string()).collect();
+            file.writeln(&format!("; filament: {}", used_filaments.join(",")));
+
             file.write("; HEADER_BLOCK_END\n\n");
         }
 
@@ -1036,13 +1259,13 @@ impl<'a> GCode<'a> {
         // CONFIG_BLOCK_START and CONFIG_BLOCK_END. The delimiters are structured
         // as configuration key / value pairs to be parsable by older versions of
         // PrusaSlicer G-code viewer.
-        if is_bbl_printers {
+        if is_bbl_printers && !config.boolean("gcode_skip_config_block") {
             file.write("; CONFIG_BLOCK_START\n");
             append_full_config(print, &mut file.text)?;
 
             // SoftFever: write compatiple image
-            file.write(&format!("; first_layer_bed_temperature = {}\n", self.get_bed_temperature_max(true)));
-            file.write(&format!("; first_layer_temperature = {}\n", config.flow_int("nozzle_temperature_initial_layer", ConfigFlowDomain::Filament, 0)));
+            file.write(&format!("; first_layer_bed_temperature = {compat_first_layer_bed_temp}\n"));
+            file.write(&format!("; first_layer_temperature = {compat_first_layer_nozzle_temp}\n"));
             file.write("; CONFIG_BLOCK_END\n\n");
         }
 
@@ -1083,49 +1306,90 @@ impl<'a> GCode<'a> {
         Ok(())
     }
 
-    /// GCode.cpp:2900-3143. Update output variables after the extruders were initialized.
-    fn set_start_placeholders(
-        &mut self,
-        tool_ordering: &ToolOrdering,
-        initial_extruder_id: u32,
-        initial_non_support_extruder_id: u32,
-        has_wipe_tower: bool,
-    ) -> ExportResult<()> {
+    /// GCode.cpp:3737-4243. Update output variables after the extruders were initialized.
+    /// FIDELITY-NOTE: partial. The placeholders a value of the post-processing stands for (`set_deferred`, 4128-4143) hold the
+    /// text of its tag; the error the C++ gives when a template computes with one is missing.
+    fn set_start_placeholders(&mut self, tool_ordering: &ToolOrdering, start: &StartFilaments, has_wipe_tower: bool) -> ExportResult<()> {
         let print = self.print;
         let config = print.config();
+        let (initial_extruder_id, initial_non_support_extruder_id) = (start.initial_extruder_id, start.initial_non_support_extruder_id);
+        let (initial_id, initial_non_support_id) = (initial_extruder_id as i32, initial_non_support_extruder_id as i32);
+        let extruder_id = self.get_extruder_id(initial_extruder_id) as i32;
         self.m_placeholder_parser_integration.init(&self.m_writer);
+
         // Let the start-up script prime the 1st printing tool.
+        let first_filaments = match_physical_extruder_for_each_filament(&start.first_filaments, &self.m_config);
+        self.set_placeholder("first_tools", ints(&first_filaments));
+        self.set_placeholder("first_filaments", ints(&first_filaments));
         self.set_placeholder("initial_tool", initial_extruder_id);
         self.set_placeholder("initial_extruder", initial_extruder_id);
         // BBS
+        let first_non_support_filaments = match_physical_extruder_for_each_filament(&start.first_non_support_filaments, &self.m_config);
+        let first_non_support_hotends: Vec<i32> = first_non_support_filaments
+            .iter()
+            .map(|&id| if id < 0 { -1 } else { first_hotend_id_for_gcode_placeholder(print, id, self.get_extruder_id(id as u32) as i32) })
+            .collect();
+        self.set_placeholder("first_non_support_tools", ints(&first_non_support_filaments));
+        self.set_placeholder("first_non_support_filaments", ints(&first_non_support_filaments));
+        self.set_placeholder("first_non_support_hotend", ints(&first_non_support_hotends));
         self.set_placeholder("initial_no_support_tool", initial_non_support_extruder_id);
         self.set_placeholder("initial_no_support_extruder", initial_non_support_extruder_id);
+        let non_support_extruder = self.get_extruder_id(initial_non_support_extruder_id);
+        self.set_placeholder("initial_no_support_hotend", first_hotend_id_for_gcode_placeholder(print, initial_non_support_id, non_support_extruder as i32));
         self.set_placeholder("current_extruder", initial_extruder_id);
-        // Orca: set the key for compatibilty
-        self.set_placeholder("retraction_distance_when_cut", self.m_config.float_at("retraction_distances_when_cut", initial_extruder_id as usize));
-        // `ConfigOptionBools::get_at()` is an unsigned char, which takes `set(const std::string &key, int value)`.
-        self.set_placeholder("long_retraction_when_cut", i32::from(self.m_config.bool_at("long_retractions_when_cut", initial_extruder_id as usize)));
-        let filament_count = config.strings("filament_type").len() as u32;
-        let of_filaments = |key: &str| -> Vec<i32> { (0..filament_count).map(|id| config.flow_int(key, ConfigFlowDomain::Filament, id)).collect() };
-        let temperature = of_filaments("nozzle_temperature");
-        let first_layer_temperature = of_filaments("nozzle_temperature_initial_layer");
-        self.set_placeholder("temperature", ints(&temperature));
-        self.set_placeholder("nozzle_temperature", ints(&temperature));
+        self.set_placeholder("current_hotend", first_hotend_id_for_gcode_placeholder(print, initial_id, extruder_id));
+        self.set_placeholder("current_filament_id", initial_id);
+        self.set_placeholder("current_extruder_id", extruder_id);
+        let initial_nozzle_id = first_nozzle_id_for_gcode_placeholder(print, initial_id, extruder_id);
+        self.set_placeholder("current_nozzle_id", initial_nozzle_id);
+        // Initial filament/nozzle vocabulary
+        self.set_placeholder("initial_filament_id", initial_id);
+        self.set_placeholder("initial_no_support_filament_id", initial_non_support_id);
+        self.set_placeholder("initial_nozzle_id", initial_nozzle_id);
+        self.set_placeholder("nozzle_diameter_at_nozzle_id", floats(&get_nozzle_diameters_by_nozzle_id(print)));
+        self.set_placeholder("nozzle_volume_types", get_nozzle_volume_types_by_nozzle_id(print));
+        // Orca: set the key for compatibilty, scalar values for the initial extruder (variant-aware)
+        let fi = self.get_filament_config_index(initial_id);
+        self.set_placeholder("retraction_distance_when_cut", self.m_config.float_at("retraction_distances_when_cut", fi));
+        self.set_placeholder("long_retraction_when_cut", self.m_config.bool_at("long_retractions_when_cut", fi));
+        self.set_placeholder("retraction_distance_when_ec", self.m_config.float_at("retraction_distances_when_ec", fi));
+        self.set_placeholder("long_retraction_when_ec", self.m_config.bool_at("long_retractions_when_ec", fi));
+        self.set_placeholder("temperature", ints(config.ints("nozzle_temperature")));
 
-        self.set_placeholder("retraction_distances_when_cut", ConfigOption::clone(self.m_config.member("retraction_distances_when_cut")));
-        self.set_placeholder("long_retractions_when_cut", ConfigOption::clone(self.m_config.member("long_retractions_when_cut")));
+        // retraction_distances_when_cut (array), flush_volumetric_speeds, flush_temperatures and
+        // filament_cooling_before_tower are set by update_placeholder_parser_with_variant_params()
+        // with variant-aware remapping.
+        for key in ["long_retractions_when_cut", "retraction_distances_when_ec", "long_retractions_when_ec"] {
+            self.set_placeholder(key, ConfigOption::clone(self.m_config.member(key)));
+        }
+
+        self.set_placeholder("max_additional_fan", start.max_additional_fan as f64);
+        for key in ["first_x_layer_fan_speed", "close_additional_fan_first_x_layers", "additional_fan_full_speed_layer"] {
+            self.set_placeholder(key, ConfigOption::clone(self.m_config.member(key)));
+        }
+
         // Set variable for total layer count so it can be used in custom gcode.
         self.set_placeholder("total_layer_count", self.m_layer_count);
         // Useful for sequential prints.
         self.set_placeholder("current_object_idx", 0);
         // For the start / end G-code to do the priming and final filament pull in case there is no wipe tower provided.
         self.set_placeholder("has_wipe_tower", has_wipe_tower);
+
+        // Position where the nozzle waits to heat, just outside the wipe tower.
+        if has_wipe_tower {
+            return Err("the place the nozzle waits at beside OrcaSlicer's prime tower is not ported yet (GCode.cpp 3827-3846)".to_string());
+        }
+        // The second name of each is Bambu Studio's for the wait position, used by its profiles.
+        for name in ["wipe_tower_wait_pos", "wipe_tower_center_pos"] {
+            self.set_placeholder(&format!("{name}_x"), 0.0);
+            self.set_placeholder(&format!("{name}_y"), 0.0);
+            self.set_placeholder(&format!("{name}_valid"), false);
+        }
         self.set_placeholder(
             "has_single_extruder_multi_material_priming",
-            !print.is_bbl_printer() && has_wipe_tower && config.boolean("single_extruder_multi_material_priming"),
+            print.wipe_tower_type() == WipeTowerType::Type2 && has_wipe_tower && config.boolean("single_extruder_multi_material_priming"),
         );
-        // Check for negative toolchanges (single extruder mode) and set to 0 (no tool change).
-        self.set_placeholder("total_toolchanges", print.wipe_tower_data().number_of_toolchanges.max(0));
+        self.set_placeholder("total_toolchanges", resolve_total_toolchanges(print));
         self.set_placeholder("num_extruders", config.floats("nozzle_diameter").len() as i32);
         self.set_placeholder("retract_length", ConfigOption::clone(config.member("retraction_length")));
 
@@ -1138,30 +1402,28 @@ impl<'a> GCode<'a> {
 
         self.set_bed_placeholders()?;
 
+        let extruder_ids: Vec<usize> = self.m_writer.extruder_ids().into_iter().map(|id| id as usize).collect();
+        let max_chamber_temp = extruder_ids.iter().map(|&id| self.m_config.int_at("chamber_temperature", id)).fold(0, i32::max);
         {
             let curr_bed_type = self.m_config.int("curr_bed_type");
-            // Some bed types (for example newly added btGESP) may not have dedicated temp options in old presets.
-            // Fallback to PEI temps to avoid null-dereference during slicing placeholder setup.
-            let first_bed_temp = self.m_config.ints(bed_temp_key(curr_bed_type, true)).to_vec();
-            let bed_temp = self.m_config.ints(bed_temp_key(curr_bed_type, false)).to_vec();
+            let min_temperature_vitrification = extruder_ids.iter().map(|&id| self.m_config.int_at("temperature_vitrification", id)).fold(i32::MAX, i32::min);
+
+            let first_bed_temp = self.m_config.ints(get_bed_temp_1st_layer_key(curr_bed_type)).to_vec();
+            let bed_temp = self.m_config.ints(get_bed_temp_key(curr_bed_type)).to_vec();
             self.set_placeholder("bbl_bed_temperature_gcode", false);
             self.set_placeholder("bed_temperature_initial_layer", ints(&first_bed_temp));
             self.set_placeholder("bed_temperature", ints(&bed_temp));
-            // BBS: the single bed temperature value accommodates the highest-temperature filament of the print
-            // (max over all used extruders instead of the initial extruder only).
-            let first_bed_temp_at = |id: u32| *first_bed_temp.get(id as usize).unwrap_or(&first_bed_temp[0]);
-            let bed_temp_single = print.extruders(false).into_iter().map(first_bed_temp_at).fold(0, i32::max);
-            self.set_placeholder("bed_temperature_initial_layer_single", bed_temp_single);
+            self.set_placeholder("bed_temperature_initial_layer_single", self.first_layer_bed_temperature(initial_extruder_id));
             self.set_placeholder("bed_temperature_initial_layer_vector", "");
             self.set_placeholder("chamber_temperature", ConfigOption::clone(self.m_config.member("chamber_temperature")));
-            let extruder_ids = self.m_writer.extruder_ids();
-            let max_chamber_temp = extruder_ids.into_iter().map(|id| self.m_config.int_at("chamber_temperature", id as usize)).fold(0, i32::max);
             self.set_placeholder("overall_chamber_temperature", max_chamber_temp);
+            self.set_placeholder("chamber_minimal_temperature", ConfigOption::clone(self.m_config.member("chamber_minimal_temperature")));
+            self.set_placeholder("enable_high_low_temp_mix", !print.need_check_multi_filaments_compatibility());
+            self.set_placeholder("min_vitrification_temperature", min_temperature_vitrification);
 
             // SoftFever: support variables `first_layer_temperature` and `first_layer_bed_temperature`
             self.set_placeholder("first_layer_bed_temperature", ints(&first_bed_temp));
-            self.set_placeholder("first_layer_temperature", ints(&first_layer_temperature));
-            self.set_placeholder("nozzle_temperature_initial_layer", ints(&first_layer_temperature));
+            self.set_placeholder("first_layer_temperature", ConfigOption::clone(self.m_config.member("nozzle_temperature_initial_layer")));
             self.set_placeholder("max_print_height", self.m_config.float("printable_height") as i32);
             self.set_placeholder("z_offset", self.m_config.float("z_offset"));
             self.set_placeholder("model_name", print.get_model_name());
@@ -1169,56 +1431,95 @@ impl<'a> GCode<'a> {
             self.set_placeholder("plate_name", print.get_plate_name());
             self.set_placeholder("first_layer_height", self.m_config.float("initial_layer_print_height"));
 
+            let filament_is =
+                |key: &str, filament: &u32, value: &str| self.m_config.string_at(key, *filament as usize) == value;
+            let is_all_bbl_filament = print.get_slice_used_filaments(false).iter().all(|filament| filament_is("filament_vendor", filament, "Bambu Lab"));
+            let has_tpu_in_first_layer = print.get_slice_used_filaments(true).iter().any(|filament| filament_is("filament_type", filament, "TPU"));
+            self.set_placeholder("is_all_bbl_filament", is_all_bbl_filament);
+
             // add during_print_exhaust_fan_speed
             let during_print_exhaust_fan_speed_num: Vec<i32> =
                 self.m_config.ints("during_print_exhaust_fan_speed").iter().map(|&item| (item as f64 / 100.0 * 255.0) as i32).collect();
             self.set_placeholder("during_print_exhaust_fan_speed_num", ints(&during_print_exhaust_fan_speed_num));
 
-            // calculate the volumetric speed of outer wall. Ignore per-object setting and multi-filament, and just use the
-            // default setting
-            let filament_max_volumetric_speed =
-                self.m_config.flow_float("filament_max_volumetric_speed", ConfigFlowDomain::Filament, initial_non_support_extruder_id) as f32;
-            let nozzle_diameter = self.m_config.float_at("nozzle_diameter", initial_non_support_extruder_id as usize);
-            let width = |config: &DynamicPrintConfig, key: &str| config.float_or_percent(key).get_abs_value(nozzle_diameter) as f32;
-            let mut outer_wall_line_width = width(print.default_region_config(), "outer_wall_line_width");
-            if outer_wall_line_width == 0.0 {
-                let default_line_width = width(print.default_object_config(), "line_width");
-                outer_wall_line_width = if default_line_width == 0.0 { nozzle_diameter as f32 } else { default_line_width };
-            }
-            let outer_wall_flow =
-                Flow::new(outer_wall_line_width as f64, self.m_config.float("layer_height") as f32 as f64, nozzle_diameter as f32 as f64).map_err(|e| e.to_string())?;
-            let process_idx = get_config_idx(&self.m_config, ConfigFlowDomain::Process, initial_non_support_extruder_id);
-            let outer_wall_speed = print.default_region_config().float_at("outer_wall_speed", process_idx) as f32;
-            let mut outer_wall_volumetric_speed = (outer_wall_speed as f64 * outer_wall_flow.mm3_per_mm().map_err(|e| e.to_string())?) as f32;
-            if outer_wall_volumetric_speed > filament_max_volumetric_speed {
-                outer_wall_volumetric_speed = filament_max_volumetric_speed;
-            }
+            // BBS: calculate the volumetric speed of outer wall. Ignore pre-object setting and multi-filament, and just use the default setting
+            let outer_wall_volumetric_speed = self.get_outer_wall_volumetric_speed(
+                initial_non_support_extruder_id as usize,
+                self.get_filament_config_index(initial_non_support_id),
+                non_support_extruder,
+            );
             self.set_placeholder("outer_wall_volumetric_speed", outer_wall_volumetric_speed as f64);
+            self.set_placeholder("has_tpu_in_first_layer", has_tpu_in_first_layer);
+        }
+        self.set_placeholder("hold_chamber_temp_for_flat_print", self.hold_chamber_temp_for_flat_print());
+
+        for (key, tag) in [
+            ("print_time_total_sec", ETags::PrintTimeTotalSecPlaceholder),
+            ("print_time_day", ETags::PrintTimeDayPlaceholder),
+            ("print_time_hour", ETags::PrintTimeHourPlaceholder),
+            ("print_time_minute", ETags::PrintTimeMinutePlaceholder),
+            ("print_time_sec", ETags::PrintTimeSecPlaceholder),
+            ("used_filament_length", ETags::UsedFilamentLengthPlaceholder),
+            // The final print statistics are known only after the whole G-code is generated, so they are filled in during
+            // post-processing too.
+            ("used_filament", ETags::UsedFilamentLengthPlaceholder),
+            ("print_time", ETags::NormalPrintTimePlaceholder),
+            ("normal_print_time", ETags::NormalPrintTimePlaceholder),
+            ("silent_print_time", ETags::SilentPrintTimePlaceholder),
+            ("total_weight", ETags::TotalWeightPlaceholder),
+            ("total_cost", ETags::TotalCostPlaceholder),
+            ("total_wipe_tower_cost", ETags::TotalWipeTowerCostPlaceholder),
+            ("total_wipe_tower_filament", ETags::TotalWipeTowerFilamentPlaceholder),
+        ] {
+            self.set_placeholder(key, self.tag(tag));
         }
 
-        // Compute chamber cooling mode based on all filaments used on this plate.
-        const CHAMBER_COOLING_KEEP_WARM: i32 = 0;
-        const CHAMBER_COOLING_WEAK: i32 = 1;
-        const CHAMBER_COOLING_STRONG: i32 = 2;
-        const VITRIFICATION_STRONG_COOL: i32 = 50; // <= 50: trigger strong cooling
-        const VITRIFICATION_WEAK_COOL: i32 = 70; // <= 70: trigger weak cooling (and > 50)
-        let mut chamber_cooling_mode = CHAMBER_COOLING_KEEP_WARM;
-        for &extruder in tool_ordering.all_extruders() {
-            if !self.m_config.bool_at("filament_is_high_temperature", extruder as usize) {
-                let vitrification = self.m_config.int_at("temperature_vitrification", extruder as usize);
-                if vitrification <= VITRIFICATION_STRONG_COOL {
-                    chamber_cooling_mode = CHAMBER_COOLING_STRONG;
-                    break;
-                } else if vitrification <= VITRIFICATION_WEAK_COOL {
-                    chamber_cooling_mode = CHAMBER_COOLING_WEAK;
-                }
-            }
-        }
-        self.set_placeholder("chamber_cooling_mode", chamber_cooling_mode);
+        // Sync variant-mapped params into placeholder_parser before processing start gcode
+        self.update_placeholder_parser_with_variant_params();
+
+        // The modes of independent carriages (4155-4230): a printer that has them is refused.
+        self.m_imex_parallel_mode.clear();
+        self.set_placeholder("imex_mode", "");
+        self.set_placeholder("imex_mode_index", 0);
+        self.set_placeholder("imex_mode_gcode", "");
         Ok(())
     }
 
-    /// GCode.cpp:2949-3038
+    /// GCode.cpp:4090-4126: hold chamber temp for flat print
+    fn hold_chamber_temp_for_flat_print(&self) -> bool {
+        let print = self.print;
+        const PRINT_AREA_SUM_THRESHOLD: f64 = 40000.0; // thresholds in mm^2 and mm as units
+        const PRINT_HEIGHT_THRESHOLD: f64 = 0.3;
+
+        let mut area_sum = 0.0;
+        let mut max_height = -1.0;
+        let first_layer_top = print.config().float("initial_layer_print_height") + EPSILON;
+        for (object_idx, object) in print.objects().iter().enumerate() {
+            // object hight
+            if let Some(layer) = object.layers.last() {
+                if layer.print_z > max_height {
+                    max_height = layer.print_z;
+                }
+            }
+            // object area, and suport area: the live support layer keeps `support_islands` in `lslices`
+            for layer in [object.layers.first(), object.support_layers.first()].into_iter().flatten() {
+                if layer.print_z < first_layer_top {
+                    for expoly in &layer.lslices {
+                        area_sum += expoly.area();
+                    }
+                }
+            }
+            // brim area
+            let mut polygons: Vec<Polygon> = Vec::new();
+            print.brim(object_idx).polygons_covered_by_spacing(&mut polygons, 0.0);
+            for polygon in &polygons {
+                area_sum += polygon.area();
+            }
+        }
+        max_height > 0.0 && max_height < PRINT_HEIGHT_THRESHOLD && area_sum > PRINT_AREA_SUM_THRESHOLD * 1.0e10
+    }
+
+    /// GCode.cpp:3909-4038
     fn set_bed_placeholders(&mut self) -> ExportResult<()> {
         let print = self.print;
         let config = print.config();
@@ -1264,6 +1565,9 @@ impl<'a> GCode<'a> {
             self.set_placeholder("in_head_wrap_detect_zone", in_zone);
         }
 
+        let max_print_z = print.objects().iter().flat_map(|object| &object.layers).map(|layer| layer.print_z).fold(0.0, cpp_max);
+        self.set_placeholder("max_print_z", max_print_z.ceil() as i32);
+
         let (mut mesh_min, mut mesh_max) = (self.m_config.point("bed_mesh_min"), self.m_config.point("bed_mesh_max"));
         let mesh_margin = self.m_config.float("adaptive_bed_mesh_margin");
         mesh_min = Vec2d::new(cpp_max(mesh_min.x, bbox.min.x - mesh_margin), cpp_max(mesh_min.y, bbox.min.y - mesh_margin));
@@ -1272,7 +1576,7 @@ impl<'a> GCode<'a> {
         self.set_placeholder("adaptive_bed_mesh_max", pair(mesh_max));
 
         let probe_distance = self.m_config.point("bed_mesh_probe_distance");
-        let probe_count = |size: f64, distance: f64| ((size / cpp_max(1.0, distance)).ceil() as i32).max(3);
+        let probe_count = |size: f64, distance: f64| ((size / cpp_max(1.0, distance)).ceil() as i32 + 1).max(3);
         let mut probe_count_x = probe_count(mesh_max.x - mesh_min.x, probe_distance.x);
         let mut probe_count_y = probe_count(mesh_max.y - mesh_min.y, probe_distance.y);
         let mut bed_mesh_algo = "bicubic";
@@ -1289,7 +1593,7 @@ impl<'a> GCode<'a> {
         // get center without wipe tower
         let mut bbox_wo_wt = BoundingBoxf::new(); // bounding box without wipe tower
         for instance in print.instances() {
-            let bbox = get_first_layer_bbox(instance);
+            let bbox = print.get_first_layer_bbox(instance);
             if bbox.defined {
                 bbox_wo_wt.merge_bb(&BoundingBoxf { min: unscale_point(bbox.min), max: unscale_point(bbox.max), defined: true });
             }
@@ -1298,20 +1602,32 @@ impl<'a> GCode<'a> {
         Ok(())
     }
 
-    /// GCode.cpp:3300-3330: from an object that is finished to the one printed next.
-    fn move_to_next_object(&mut self, file: &mut GCodeOutputStream, finished_objects: i32, initial_extruder_id: u32) {
+    /// GCode.cpp:4685-4730: from an object that is finished to the one printed next. Tells whether the filament changed.
+    fn move_to_next_object(&mut self, file: &mut GCodeOutputStream, instance: &PrintInstance<'a>, finished_objects: i32, initial_extruder_id: u32) -> ExportResult<bool> {
         let config = self.print.config();
+        let mut prime_extruder = false;
         // Move to the origin position for the copy we're going to print.
         // This happens before Z goes down to layer 0 again, so that no collision happens hopefully.
         self.m_enable_cooling_markers = false; // we're not filtering these moves through CoolingBuffer
         self.m_avoid_crossing_perimeters.use_external_mp_once();
         // BBS. change tool before moving to origin point.
         if self.m_writer.need_toolchange(initial_extruder_id) {
-            file.write(&self.set_extruder(initial_extruder_id, config.float("initial_layer_print_height"), true));
+            if self.m_enable_exclude_object && config.boolean("support_object_skip_flush") {
+                self.m_filament_instances_code = self._encode_label_ids_to_base64(&[instance.get_labeled_id()])?;
+            }
+            file.write(&self.set_extruder(initial_extruder_id, config.float("initial_layer_print_height"), true, -1, false));
+            prime_extruder = true;
         } else {
             file.write(&self.retract_default());
         }
-        file.write(&self.m_writer.travel_to_z(self.m_max_layer_z as f64, "", false));
+        let mut travel_z = self.m_max_layer_z as f64 + self.m_writer.config.float_at("z_hop", self.get_filament_config_index(initial_extruder_id as i32));
+        // Travel no lower than the change filament G-code left the nozzle, so purge on it doesn't hit the finished objects.
+        if prime_extruder {
+            travel_z = cpp_max(travel_z, self.m_writer.get_position().z);
+        }
+        // The change filament G-code can leave the nozzle at a different Z than the writer parsed from it, so write the Z
+        // after a filament change.
+        file.write(&self.m_writer.travel_to_z(travel_z, "", prime_extruder));
         file.write(&self.travel_to(Point::new(0, 0), ExtrusionRole::None, "move to origin position for next object", None));
         self.m_enable_cooling_markers = true;
         // Disable motion planner when traveling to first object point.
@@ -1322,24 +1638,31 @@ impl<'a> GCode<'a> {
         self.set_placeholder("current_object_idx", finished_objects);
         let gcode = self.placeholder_parser_process("printing_by_object_gcode", config.string("printing_by_object_gcode"), initial_extruder_id, None);
         // Set first layer bed and extruder temperatures, don't wait for it to reach the temperature.
-        self._print_first_layer_bed_temperature(file, &gcode, false);
+        self._print_first_layer_bed_temperature(file, &gcode, initial_extruder_id, false);
         self._print_first_layer_extruder_temperatures(file, &gcode, initial_extruder_id, false);
         file.writeln(&gcode);
+        Ok(prime_extruder)
     }
 
-    /// GCode.cpp:3339-3345, 3411-3417
-    fn close_powerlost_recovery(&self, file: &mut GCodeOutputStream) {
-        if self.is_bbl_printer() && self.m_second_layer_things_done {
-            file.write("; close powerlost recovery\n");
-            file.write("M1003 S0\n");
+    /// GCode.cpp:4759-4765, 4835-4838: disable power loss recovery if it was enabled earlier
+    fn disable_power_loss_recovery(&self, file: &mut GCodeOutputStream) {
+        let enabled = self.print.config().int("enable_power_loss_recovery") == PowerLossRecoveryMode::Enable.to_int();
+        if self.m_second_layer_things_done && enabled {
+            file.write(&self.m_writer.enable_power_loss_recovery(PowerLossRecoveryMode::Disable));
         }
     }
 
-    /// GCode.cpp:3550-3750, both `process_layers`: generate the G-code of each layer, run the filters.
+    /// GCode.cpp:5189-5380, both `process_layers`: generate the G-code of each layer, run the filters.
+    /// FIDELITY-NOTE: `process_layer` does not read `prime_extruder` of the C++ yet; a print by object is refused before.
     fn process_layers(&mut self, what: &LayersToPrint<'_, 'a>, file: &mut GCodeOutputStream) -> ExportResult<()> {
         let layers_to_print = what.layers;
+        if what.prime_extruder {
+            return Err("the priming of a filament that changes between two objects is not ported yet (GCode.cpp process_layer)".to_string());
+        }
         if self.m_spiral_vase.is_some() {
-            let nozzle_diameter = self.m_config.float_at("nozzle_diameter", self.m_writer.extruder_id_or_0() as usize) as f32;
+            // The writer has no filament yet when the tower's priming sets it.
+            let extruder = self.m_writer.filament().map_or(0, |filament| filament.extruder_id());
+            let nozzle_diameter = self.m_config.float_at("nozzle_diameter", extruder) as f32;
             let max_xy_smoothing = self.m_config.float_or_percent("spiral_mode_max_xy_smoothing").get_abs_value(nozzle_diameter as f64) as f32;
             if let Some(spiral_vase) = &mut self.m_spiral_vase {
                 spiral_vase.set_max_xy_smoothing(max_xy_smoothing);
@@ -1348,15 +1671,22 @@ impl<'a> GCode<'a> {
 
         for (idx, (print_z, layers)) in layers_to_print.iter().enumerate() {
             let layer_tools = what.tool_ordering.tools_for_layer(*print_z);
+            // A layer that joined the tower layer below continues it.
             if what.ordering.is_some() && layer_tools.has_wipe_tower {
                 if let Some(wipe_tower) = &mut self.m_wipe_tower {
-                    wipe_tower.next_layer();
+                    if layer_tools.joins_wipe_tower_layer_below() {
+                        wipe_tower.join_layer();
+                    } else {
+                        wipe_tower.next_layer();
+                    }
                 }
             }
             // BBS
             self.check_placeholder_parser_failed()?;
             self.print.live.throw_if_canceled().map_err(|e| e.to_string())?;
-            let result = self.process_layer(layers, layer_tools, idx + 1 == layers_to_print.len(), what.ordering, what.single_object_instance_idx)?;
+            let last_layer = idx + 1 == layers_to_print.len();
+            let most_used_extruder = what.tool_ordering.most_used_extruder;
+            let result = self.process_layer(layers, layer_tools, last_layer, what.ordering, most_used_extruder, what.single_object_instance_idx)?;
             self.filter_layer(result, layers_to_print.len(), file)?;
         }
         if self.m_pressure_equalizer.is_some() {
@@ -1382,7 +1712,9 @@ impl<'a> GCode<'a> {
         let mut gcode = layer.gcode;
         if !layer.nop_layer_result {
             if let Some(cooling_buffer) = &mut self.m_cooling_buffer {
-                gcode = cooling_buffer.process_layer(gcode, layer.layer_id, layer.cooling_buffer_flush, &self.m_config);
+                let print = self.print;
+                let config_index = |filament: u32, layer_id: usize| print.get_filament_config_indx(filament as i32, layer_id as i32) as usize;
+                gcode = cooling_buffer.process_layer(gcode, layer.layer_id, layer.cooling_buffer_flush, &self.m_config, &config_index);
             }
         }
         let fan_speedup_time = self.m_config.float("fan_speedup_time");
@@ -1409,21 +1741,30 @@ impl<'a> GCode<'a> {
         Ok(())
     }
 
-    /// GCode.cpp:3952-3998. Print the machine envelope G-code for the Marlin firmware based on the "machine_max_xxx"
+    /// GCode.cpp:5468-5562. Print the machine envelope G-code for the Marlin firmware based on the "machine_max_xxx"
     /// parameters. Do not process this piece of G-code by the time estimator, it already knows the values through another
     /// sources.
-    fn print_machine_envelope(&mut self, file: &mut GCodeOutputStream) {
+    fn print_machine_envelope(&mut self, file: &mut GCodeOutputStream) -> ExportResult<()> {
         let config = self.print.config();
         let flavor = gcode_flavor(config);
         let is_reprap = flavor == GCodeFlavor::GcfRepRapFirmware;
         if !(matches!(flavor, GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware) || is_reprap) || !config.boolean("emit_machine_limits_to_gcode") {
-            return;
+            return Ok(());
         }
+        // Get all physical tool ids current print will use
+        let used_extruders: Vec<usize> = self.m_writer.extruders().iter().map(|extruder| extruder.extruder_id()).collect();
+        // Get the max limit value among used extruders
+        let max_limit = |name: &str| {
+            let key = format!("machine_max_{name}");
+            let stride = if PRINTER_OPTIONS_WITH_VARIANT_2.contains(key.as_str()) { 2 } else { 1 };
+            let values = config.floats(&key);
+            used_extruders.iter().map(|extruder| values[extruder * stride]).fold(f64::MIN, cpp_max)
+        };
+
         let factor = if is_reprap { 60.0 } else { 1.0 }; // RRF M203 and M566 are in mm/min
-        let front = |name: &str| config.floats(&format!("machine_max_{name}"))[0];
-        let acceleration = |name: &str| (front(&format!("acceleration_{name}")) + 0.5) as i32;
-        let speed = |name: &str| front(&format!("speed_{name}")).mul_add(factor, 0.5) as i32;
-        let jerk = |name: &str| front(&format!("jerk_{name}")) * factor;
+        let acceleration = |name: &str| (max_limit(&format!("acceleration_{name}")) + 0.5) as i32;
+        let speed = |name: &str| max_limit(&format!("speed_{name}")).mul_add(factor, 0.5) as i32;
+        let jerk = |name: &str| max_limit(&format!("jerk_{name}")) * factor;
         file.write(&format!("M201 X{} Y{} Z{} E{}\n", acceleration("x"), acceleration("y"), acceleration("z"), acceleration("e")));
         file.write(&format!("M203 X{} Y{} Z{} E{}\n", speed("x"), speed("y"), speed("z"), speed("e")));
 
@@ -1452,32 +1793,50 @@ impl<'a> GCode<'a> {
         ));
 
         // New Marlin uses M205 J[mm] for junction deviation (only apply if it is > 0)
-        file.write(&self.m_writer.set_junction_deviation(self.m_config.floats("machine_max_junction_deviation")[0]));
+        file.write(&self.m_writer.set_junction_deviation(max_limit("junction_deviation")));
+
+        // Orca: Override input shaping values
+        if config.boolean("input_shaping_emit") && flavor != GCodeFlavor::GcfMarlinLegacy {
+            let input_shaping_disable = config.int("input_shaping_type") == InputShaperType::Disable.to_int();
+            let value = |key: &str| config.float(key) as f32;
+            let shaper = config.opt_serialize("input_shaping_type").map_err(|e| e.to_string())?;
+            file.write(&self.m_writer.set_input_shaping('X', value("input_shaping_damp_x"), value("input_shaping_freq_x"), &shaper)?);
+            if !is_reprap && !input_shaping_disable {
+                file.write(&self.m_writer.set_input_shaping('Y', value("input_shaping_damp_y"), value("input_shaping_freq_y"), "")?);
+            }
+        }
+        Ok(())
     }
 
-    /// GCode.cpp:4000-4010
+    /// GCode.cpp:5565-5571
     pub(super) fn get_bed_temperature(&self, extruder_id: u32, is_first_layer: bool, bed_type: i32) -> i32 {
-        // Fall back to PEI temps for bed types without dedicated temp options (e.g. btDefault),
-        // mirroring the placeholder setup in _do_export.
-        self.m_config.int_at(bed_temp_key(bed_type, is_first_layer), extruder_id as usize)
+        let bed_temp_key = if is_first_layer { get_bed_temp_1st_layer_key(bed_type) } else { get_bed_temp_key(bed_type) };
+        self.m_config.int_at(bed_temp_key, extruder_id as usize)
     }
 
-    /// GCode.cpp:4012-4023. Max bed temperature over all used extruders (object/support/wipe tower/brim-introduced
-    /// extruders), so a compatible mixed print (e.g. PLA 65C + TPU 35C) always runs the highest bed temperature.
-    /// A value of 0 means the filament does not support the current bed type, and is naturally skipped by max().
-    pub(super) fn get_bed_temperature_max(&self, is_first_layer: bool) -> i32 {
-        let bed_type = self.print.config().int("curr_bed_type");
-        self.print.extruders(false).into_iter().map(|id| self.get_bed_temperature(id, is_first_layer, bed_type)).fold(0, i32::max)
+    /// GCode.cpp:5573-5584. Only the filaments printed on the first layer touch the bed, so a filament that starts higher up,
+    /// such as a support interface, must not raise the bed temperature for the rest of the print.
+    pub(super) fn get_highest_bed_temperature(&self, is_first_layer: bool) -> i32 {
+        let bed_type = self.m_config.int("curr_bed_type");
+        self.print.get_slice_used_filaments(true).iter().map(|&id| self.get_bed_temperature(id, is_first_layer, bed_type)).fold(0, i32::max)
     }
 
-    /// GCode.cpp:4025-4045. Write 1st layer bed temperatures into the G-code.
+    /// The bed temperature of the first layer by `bed_temperature_formula` (3721-3723, 4025-4029, 5596-5601).
+    fn first_layer_bed_temperature(&self, first_printing_extruder_id: u32) -> i32 {
+        if self.m_config.int("bed_temperature_formula") == BedTempFormula::BtfHighestTemp.to_int() {
+            self.get_highest_bed_temperature(true)
+        } else {
+            self.get_bed_temperature(first_printing_extruder_id, true, self.print.config().int("curr_bed_type"))
+        }
+    }
+
+    /// GCode.cpp:5586-5618. Write 1st layer bed temperatures into the G-code.
     /// Only do that if the start G-code does not already contain any M-code controlling an extruder temperature.
     /// M140 - Set Extruder Temperature
     /// M190 - Set Extruder Temperature and Wait
-    fn _print_first_layer_bed_temperature(&mut self, file: &mut GCodeOutputStream, gcode: &str, wait: bool) {
-        // BBS: bed temperature accommodates the highest-temperature filament of the print
-        // (max over all used extruders instead of the first printing extruder only).
-        let bed_temp = self.get_bed_temperature_max(true);
+    fn _print_first_layer_bed_temperature(&mut self, file: &mut GCodeOutputStream, gcode: &str, first_printing_extruder_id: u32, wait: bool) {
+        // Initial bed temperature based on the first extruder.
+        let bed_temp = self.first_layer_bed_temperature(first_printing_extruder_id);
 
         // Is the bed temperature set by the provided custom G-code?
         let (temp_set_by_gcode, _) = custom_gcode_sets_temperature(gcode, 140, 190, false);
@@ -1490,14 +1849,14 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:4047-4099. Write 1st layer extruder temperatures into the G-code.
+    /// GCode.cpp:5620-5663. Write 1st layer extruder temperatures into the G-code.
     /// Only do that if the start G-code does not already contain any M-code controlling an extruder temperature.
     /// M104 - Set Extruder Temperature
     /// M109 - Set Extruder Temperature and Wait
     /// RepRapFirmware: G10 Sxx
     fn _print_first_layer_extruder_temperatures(&mut self, file: &mut GCodeOutputStream, gcode: &str, first_printing_extruder_id: u32, wait: bool) {
         let config = self.print.config();
-        let first_layer_temperature = |tool_id: u32| config.flow_int("nozzle_temperature_initial_layer", ConfigFlowDomain::Filament, tool_id);
+        let first_layer_temperature = |id: u32| config.int_at("nozzle_temperature_initial_layer", self.get_filament_config_index(id as i32));
         // Is the bed temperature set by the provided custom G-code?
         let include_g10 = gcode_flavor(config) == GCodeFlavor::GcfRepRapFirmware;
         let (temp_set_by_gcode, _) = custom_gcode_sets_temperature(gcode, 104, 109, include_g10);
@@ -1515,12 +1874,9 @@ impl<'a> GCode<'a> {
             return;
         }
         // Set temperatures of all the printing extruders.
-        let mut target = None;
         for tool_id in self.print.extruders(false) {
-            let mut is_active = true;
             let mut temp = first_layer_temperature(tool_id);
-            if config.boolean("ooze_prevention") && tool_id != first_printing_extruder_id {
-                is_active = false;
+            if self.m_ooze_prevention.enable && tool_id != first_printing_extruder_id {
                 let idle_temperature = config.int_at("idle_temperature", tool_id as usize);
                 if idle_temperature == 0 {
                     temp += config.int("standby_temperature_delta");
@@ -1529,15 +1885,8 @@ impl<'a> GCode<'a> {
                 }
             }
             if temp > 0 {
-                if is_active {
-                    target = Some((temp, tool_id));
-                } else {
-                    file.write(&self.m_writer.set_temperature(temp as u32, wait, tool_id as i32));
-                }
+                file.write(&self.m_writer.set_temperature(temp as u32, wait, tool_id as i32));
             }
-        }
-        if let Some((temp, tool_id)) = target {
-            file.write(&self.m_writer.set_temperature(temp as u32, wait, tool_id as i32));
         }
     }
 }

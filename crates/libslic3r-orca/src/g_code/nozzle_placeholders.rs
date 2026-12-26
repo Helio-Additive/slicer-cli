@@ -1,7 +1,7 @@
 //! GCode.cpp:213-319: what the placeholders of the hotends and nozzles say.
 
 use crate::print::Print;
-use crate::print_config::enums::NozzleVolumeType;
+use libslic3r::print_config::enums::NozzleVolumeType;
 use libslic3r::multi_nozzle_utils::LayeredNozzleGroupResult;
 use libslic3r::print_config::config_def::get_nozzle_volume_type_string;
 
@@ -61,6 +61,6 @@ pub(super) fn get_nozzle_volume_types_by_nozzle_id(print: &Print<'_>) -> Vec<Str
     let used = result.get_used_filaments();
     let max_nozzle_id = used.iter().flat_map(|&id| result.get_nozzles_for_filament(id as i32)).map(|nozzle| nozzle.group_id).max().unwrap_or(0).max(0);
     (0..=max_nozzle_id)
-        .map(|id| get_nozzle_volume_type_string(result.get_nozzle_from_id(id).map_or(NozzleVolumeType::NvtStandard, |nozzle| nozzle.volume_type)).to_string())
+        .map(|id| get_nozzle_volume_type_string(NozzleVolumeType::from_i32(result.get_nozzle_from_id(id).map_or(0, |nozzle| nozzle.volume_type as i32))))
         .collect()
 }

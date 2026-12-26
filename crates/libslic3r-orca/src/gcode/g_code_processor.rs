@@ -15,7 +15,6 @@ mod post_process;
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::g_code_writer::{gcode_flavor, GCodeWriter};
 use crate::print_config::enums::GCodeFlavor;
-use libslic3r_snapmaker::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
 use kinematics::{max_allowable_speed, TimeBlock, TimeMachine};
 use libslic3r::circle::{ArcSegment, Circle};
 use libslic3r::config::{ConfigBase, ConfigOptionPoints, ConfigOptionResolver, ForwardCompatibilitySubstitutionRule};
@@ -101,10 +100,22 @@ pub enum ETags {
     WipeTowerStart,
     WipeTowerEnd,
     PaChange,
+    PrintTimeTotalSecPlaceholder,
+    PrintTimeDayPlaceholder,
+    PrintTimeHourPlaceholder,
+    PrintTimeMinutePlaceholder,
+    PrintTimeSecPlaceholder,
+    UsedFilamentLengthPlaceholder,
+    NormalPrintTimePlaceholder,
+    SilentPrintTimePlaceholder,
+    TotalWeightPlaceholder,
+    TotalCostPlaceholder,
+    TotalWipeTowerCostPlaceholder,
+    TotalWipeTowerFilamentPlaceholder,
 }
 
 /// GCodeProcessor.cpp:55-74 `Reserved_Tags`, for a Bambu Lab printer.
-pub const RESERVED_TAGS: [&str; 18] = [
+pub const RESERVED_TAGS: [&str; 30] = [
     " FEATURE: ",
     " WIPE_START",
     " WIPE_END",
@@ -123,10 +134,22 @@ pub const RESERVED_TAGS: [&str; 18] = [
     " WIPE_TOWER_START",
     " WIPE_TOWER_END",
     " PA_CHANGE:",
+    "@PRINT_TIME_TOTAL_SEC@",
+    "@PRINT_TIME_DAY@",
+    "@PRINT_TIME_HOUR@",
+    "@PRINT_TIME_MINUTE@",
+    "@PRINT_TIME_SEC@",
+    "@USED_FILAMENT_LENGTH@",
+    "@NORMAL_PRINT_TIME@",
+    "@SILENT_PRINT_TIME@",
+    "@TOTAL_WEIGHT@",
+    "@TOTAL_COST@",
+    "@TOTAL_WIPE_TOWER_COST@",
+    "@TOTAL_WIPE_TOWER_FILAMENT@",
 ];
 
 /// GCodeProcessor.cpp:76-95 `Reserved_Tags_compatible`, for any other printer.
-pub const RESERVED_TAGS_COMPATIBLE: [&str; 18] = [
+pub const RESERVED_TAGS_COMPATIBLE: [&str; 30] = [
     "TYPE:",
     "WIPE_START",
     "WIPE_END",
@@ -145,9 +168,21 @@ pub const RESERVED_TAGS_COMPATIBLE: [&str; 18] = [
     " WIPE_TOWER_START",
     " WIPE_TOWER_END",
     " PA_CHANGE:",
+    "@PRINT_TIME_TOTAL_SEC@",
+    "@PRINT_TIME_DAY@",
+    "@PRINT_TIME_HOUR@",
+    "@PRINT_TIME_MINUTE@",
+    "@PRINT_TIME_SEC@",
+    "@USED_FILAMENT_LENGTH@",
+    "@NORMAL_PRINT_TIME@",
+    "@SILENT_PRINT_TIME@",
+    "@TOTAL_WEIGHT@",
+    "@TOTAL_COST@",
+    "@TOTAL_WIPE_TOWER_COST@",
+    "@TOTAL_WIPE_TOWER_FILAMENT@",
 ];
 
-fn reserved_tags(is_bbl_printer: bool) -> &'static [&'static str; 18] {
+fn reserved_tags(is_bbl_printer: bool) -> &'static [&'static str; 30] {
     if is_bbl_printer {
         &RESERVED_TAGS
     } else {
@@ -2168,14 +2203,14 @@ impl GCodeProcessor {
 
     /// GCodeProcessor.cpp:3479-3485
     fn process_g10(&mut self, _line: &GCodeLine) {
-        let value = |key: &str| self.m_parser_config.flow_float(key, ConfigFlowDomain::Filament, self.m_extruder_id as u32);
+        let value = |key: &str| self.m_parser_config.float_at(key, self.m_extruder_id as usize);
         let (e, f) = (-value("retraction_length"), value("retraction_speed") * 60.0);
         self.process_retract_line(e, f);
     }
 
     /// GCodeProcessor.cpp:3487-3493
     fn process_g11(&mut self, _line: &GCodeLine) {
-        let value = |key: &str| self.m_parser_config.flow_float(key, ConfigFlowDomain::Filament, self.m_extruder_id as u32);
+        let value = |key: &str| self.m_parser_config.float_at(key, self.m_extruder_id as usize);
         let restart_extra = self.m_parser_config.float_at("retract_restart_extra", self.m_extruder_id as usize);
         let (e, f) = (value("retraction_length") + restart_extra, value("deretraction_speed") * 60.0);
         self.process_retract_line(e, f);
