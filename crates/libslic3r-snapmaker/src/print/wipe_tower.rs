@@ -183,7 +183,7 @@ fn brim_filaments(print: &Print<'_>, tool_ordering: &ToolOrdering) -> BrimFilame
             object_filaments.push((instance.object_idx, object_extruder(instance.object_idx)));
         }
     }
-    BrimFilaments { objects: object_filaments, print_extruders }
+    BrimFilaments { objects: object_filaments, print_extruders, nozzle_group_result: None }
 }
 
 /// Print.cpp:164-172

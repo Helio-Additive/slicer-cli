@@ -7,11 +7,13 @@
 //! Bambu Studio does everywhere else, so `slicer_cli-rust --engine orca` refuses to slice.
 
 pub mod belt_transform;
+pub mod brim;
 pub mod clipper_utils;
 pub mod clipper_z_utils;
 pub mod config;
 pub mod connected_bodies;
 pub mod elephant_foot_compensation;
+pub mod exclusion_volume_geometry;
 pub mod ex_polygon;
 pub mod extruder;
 pub mod extrusion_entity;
@@ -48,6 +50,7 @@ pub mod libslic3r;
 pub mod libslic3r_version;
 pub mod line_split;
 pub mod marching_squares;
+pub mod material_type;
 pub mod model;
 pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
@@ -558,7 +561,7 @@ impl Engine for OrcaSlicer {
     }
 
     fn finishes_applied_print(&self) -> bool {
-        true
+        false
     }
 
     /// Format/bbs_3mf.cpp 4172-4188, 1980-1990, 2088-2095, 4682-4712, 4044. The version that the tag `OrcaSlicer` states
@@ -745,6 +748,7 @@ impl Engine for OrcaSlicer {
         libslic3r_snapmaker::print_object::object_has_brim(config, object)
     }
 
+    /// Brim.cpp:928-1014. The supports have no brim.
     fn make_brim(
         &self,
         print: &mut ::libslic3r::print::faithful::Print,
@@ -756,7 +760,8 @@ impl Engine for OrcaSlicer {
         extruder_params: &std::collections::BTreeMap<usize, ::libslic3r::model::ExtruderParams>,
         print_speed_map: &::libslic3r::model::GlobalSpeedMap,
     ) -> ::libslic3r::flow::FlowResult<()> {
-        libslic3r_snapmaker::brim::make_brim(print, islands_area, brim_map, support_brim_map, obj_print_vec, print_extruders, extruder_params, print_speed_map)
+        let _ = support_brim_map;
+        brim::make_brim(print, islands_area, brim_map, obj_print_vec, print_extruders, extruder_params, print_speed_map)
     }
 
     fn improve_ordering_by_two_exchanges_with_segment_flipping(&self, polylines: &mut ::libslic3r::geometry::Polylines, out: ::libslic3r::geometry::Polylines) {

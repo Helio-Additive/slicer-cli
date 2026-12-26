@@ -126,6 +126,8 @@ pub struct BrimFilaments {
     pub objects: Vec<(usize, u32)>,
     /// The 0-based filaments of the first layer, in their order.
     pub print_extruders: Vec<u32>,
+    /// The nozzles of the filaments, for an engine whose brim asks for them.
+    pub nozzle_group_result: Option<Arc<crate::multi_nozzle_utils::LayeredNozzleGroupResult>>,
 }
 
 /// Print - Main container for print job orchestration
@@ -215,6 +217,8 @@ pub struct Print {
     /// `m_brimMap` and `m_supportBrimMap` of the objects of [`Print::set_sliced_objects`], in print coordinates, for an engine
     /// that finishes the live print itself.
     applied_brims: Option<Vec<(ExtrusionEntityCollection, ExtrusionEntityCollection)>>,
+    /// The brims by instance of each object, of an engine that makes them; empty without a brim.
+    pub instance_brims: Vec<crate::brim::ObjectBrims>,
     /// R1034: the export's processor statistics (`GCodeProcessorResult::print_statistics`) and filament
     /// densities, what main.cpp `record_plate_statistics` (5097-5190) reads for the slice mode's result.json.
     export_statistics: std::sync::Mutex<Option<(crate::gcode::g_code_processor::PrintEstimatedStatistics, Vec<f32>)>>,
@@ -792,6 +796,7 @@ impl Print {
             live_support_brim: ExtrusionEntityCollection::new(),
             live_object_brims: Vec::new(),
             applied_brims: None,
+            instance_brims: Vec::new(),
             export_statistics: std::sync::Mutex::new(None),
             export_limit_filament_maps: std::sync::Mutex::new(None),
             export_slice_warnings: std::sync::Mutex::new(None),
@@ -6971,8 +6976,19 @@ impl Print {
         } else {
             None
         };
-        let (brims, islands_area) = crate::brim::live::make_live_brim_with_fake_tower(model, &config, &objects, fake_tower, brim_filaments.map(|given| &given.print_extruders[..]))
-            .map_err(|e| Error::Slicing(format!("brim: {e:?}")))?;
+        let (brims, instance_brims, islands_area) = crate::brim::live::make_live_brims(
+            model,
+            &config,
+            &objects,
+            fake_tower,
+            brim_filaments.map(|given| &given.print_extruders[..]),
+            brim_filaments.and_then(|given| given.nozzle_group_result.clone()),
+        )
+        .map_err(|e| Error::Slicing(format!("brim: {e:?}")))?;
+        self.instance_brims = vec![crate::brim::ObjectBrims::default(); self.objects.len()];
+        for (&idx, object_brims) in object_indices.iter().zip(instance_brims) {
+            self.instance_brims[idx] = object_brims;
+        }
         let mut brim = ExtrusionEntityCollection::new();
         let mut support_brim = ExtrusionEntityCollection::new();
         self.live_object_brims.clear();
@@ -14621,6 +14637,8 @@ pub mod faithful {
         pub m_brimMap: BTreeMap<usize, crate::extrusion_entity::ExtrusionEntityCollection>,
         /// `std::map<ObjectID, ExtrusionEntityCollection> m_supportBrimMap`
         pub m_supportBrimMap: BTreeMap<usize, crate::extrusion_entity::ExtrusionEntityCollection>,
+        /// The brim of each instance, by the object and the place of the instance in it, of an engine that makes them so.
+        pub m_instance_brims: BTreeMap<(crate::object_id::ObjectID, usize), crate::brim::InstanceBrim>,
         /// The warnings its steps add: the live print's list.
         pub m_step_warnings: crate::print_base::StepWarnings,
     }
@@ -14676,6 +14694,7 @@ pub mod faithful {
                 m_skirt: crate::extrusion_entity::ExtrusionEntityCollection::new(),
                 m_brimMap: BTreeMap::new(),
                 m_supportBrimMap: BTreeMap::new(),
+                m_instance_brims: BTreeMap::new(),
             }
         }
 

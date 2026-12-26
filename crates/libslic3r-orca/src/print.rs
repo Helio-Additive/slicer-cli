@@ -3,6 +3,9 @@
 //! The objects, layers and toolpaths are the shared `libslic3r::print::Print`'s. [`Print`] is a view of it that has
 //! the engine's own configuration classes and answers under the names of the C++.
 
+use crate::brim::{brim_exclusion_clearance, collision_volumes_by_extruder};
+use crate::clipper_utils::{diff_ex, intersection, intersection_ex, union_2, union_ex};
+use crate::exclusion_volume_geometry::{active_bed_exclusion_footprints_by_extruder, bed_exclusion_physical_extruders};
 use crate::extruder::{Extruder, SharedExtrusion};
 use crate::flow::new_from_config_width;
 use crate::front_end::{
@@ -10,7 +13,8 @@ use crate::front_end::{
 };
 use crate::gcode::tool_ordering::ToolOrdering;
 use crate::print_apply::print_config_diffs;
-use crate::print_config::enums::{BrimType, DraftShield, NozzleVolumeType, SkirtType, WipeTowerType};
+use crate::print_config::bed_exclude::active_bed_exclude_volume_mode;
+use crate::print_config::enums::{BedExcludeVolumeMode, BrimType, DraftShield, NozzleVolumeType, SkirtType, WipeTowerType};
 use crate::print_config::variants::FILAMENT_OPTIONS_WITH_VARIANT;
 use crate::print_config::{
     compute_filament_override_value, get_extruder_nozzle_volume_count, get_index_for_extruder, has_multi_variant_filament, is_bbl_printer,
@@ -18,17 +22,21 @@ use crate::print_config::{
 };
 use crate::print_region::collect_object_printing_extruders;
 use libslic3r::multi_nozzle_utils::LayeredNozzleGroupResult;
+use libslic3r_snapmaker::brim::make_brim_infill;
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r::bounding_box::{BoundingBox, BoundingBoxf3};
-use libslic3r::clipper_utils::{self, OffsetJoinType};
+use libslic3r::brim::InstanceBrim;
+use libslic3r::clipper::JoinType;
+use libslic3r::clipper_utils::cpp::{Offset, Offset2Ex, OffsetEx};
+use libslic3r::clipper_utils;
 use libslic3r::config::{
     CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionEnumsGeneric, ConfigOptionInt, ConfigOptionInts, ConfigOptionResolver, ConfigOptionString,
     ConfigOptionStrings, DynamicConfig,
 };
 use libslic3r::extrusion_entity::{ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole, ExtrusionPath, ExtrusionRole};
 use libslic3r::extrusion_entity_collection::ExtrusionEntityCollection;
-use libslic3r::flow::{Flow, FlowRole};
-use libslic3r::geometry::{convex_hull_points, Point, Polygon, Vec2d, Vec3d};
+use libslic3r::flow::{Flow, FlowResult, FlowRole};
+use libslic3r::geometry::{convex_hull_points, ExPolygons, Point, Polygon, Vec2d, Vec3d};
 use libslic3r::layer::{Layer, LayerRegion};
 use libslic3r::libslic3r::{sort_remove_duplicates, EPSILON};
 use libslic3r::model::{Model, ModelInstance, ModelObject};
@@ -37,7 +45,9 @@ use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_object::PrintObject;
 use libslic3r::print_region::PrintRegion;
 use libslic3r::libslic3r::scaling_factor;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 pub mod applied;
@@ -95,7 +105,7 @@ pub struct PrintInstance<'a> {
     pub object_idx: usize,
     /// The place in `PrintObject::instances()`, which is `id` too (GCode::set_object_info).
     pub id: usize,
-    /// `unique_id` of GCode::set_object_info.
+    /// `unique_id` of GCode::set_object_info: the place in `Print::instances()`.
     pub unique_id: usize,
     /// Source ModelInstance of a ModelObject, for which this print_object was created.
     pub model_object: &'a ModelObject,
@@ -108,7 +118,9 @@ impl PrintInstance<'_> {
     /// Model.hpp:1281-1287 `ModelInstance::get_labeled_id()`: the number the project gives the instance, which the live
     /// object keeps, else the one that the objects of the process are counted with.
     pub fn get_labeled_id(&self) -> usize {
-        if self.print_object.label_id > 0 {
+        if !self.print_object.placed_instances.is_empty() {
+            self.model_instance.get_labeled_id()
+        } else if self.print_object.label_id > 0 {
             self.print_object.label_id
         } else {
             self.object_idx + libslic3r::print::stl_instance_object_id()
@@ -128,8 +140,8 @@ impl PrintInstance<'_> {
     }
 }
 
-/// Print.hpp:1156-1171 `struct SkirtBrimGroup`. An object of the print stands for one instance, so the `ObjectInstanceID`s are
-/// places in `Print::objects()`.
+/// Print.hpp:1156-1171 `struct SkirtBrimGroup`. An `ObjectInstanceID` is the place of the instance in `Print::instances()`
+/// ([`PrintInstance::unique_id`]).
 #[derive(Clone, Default)]
 pub struct SkirtBrimGroup {
     pub skirt: ExtrusionEntityCollection,
@@ -170,6 +182,8 @@ pub struct Print<'a> {
     /// What `Print::apply()` puts over the full configuration in the placeholder parser.
     m_filament_overrides: DynamicPrintConfig,
     instances: Vec<PrintInstance<'a>>,
+    /// The places of the instances of each object in `instances`.
+    instances_of: Vec<Range<usize>>,
     /// `LayerRegion::perimeters` of every region of every layer, by the address of the region: a collection for each
     /// island. The shared layer keeps the loops of the islands in one flat list.
     m_perimeters: HashMap<usize, ExtrusionEntityCollection>,
@@ -233,16 +247,27 @@ impl<'a> Print<'a> {
         m_config.apply(&m_filament_overrides, true).map_err(|e| e.to_string())?;
         let class = |name: &str| libslic3r::engine_options::EngineOptions::new(name, &m_full_print_config).get().clone();
 
-        // One live PrintObject stands for one instance.
-        // FIDELITY-NOTE: the C++ has one PrintObject for all instances of a ModelObject with the same trafo
-        // (PrintApply.cpp, print_objects_from_model_object). The names the objects get in the G-code differ then.
+        // An object of a project has all its instances (PrintApply.cpp, print_objects_from_model_object). One of a model file
+        // stands for one instance.
         let mut instances = Vec::with_capacity(live.objects().len());
+        let mut instances_of = Vec::with_capacity(live.objects().len());
         let placed: Vec<(&ModelObject, &ModelInstance)> = model
             .objects
             .iter()
             .flat_map(|object| object.instances.iter().filter(|instance| instance.is_printable(object)).map(move |instance| (object, instance)))
             .collect();
         for (object_idx, print_object) in live.objects().iter().enumerate() {
+            let first = instances.len();
+            if !print_object.placed_instances.is_empty() {
+                let model_object = model.objects.get(print_object.model_object_id).ok_or("an object of the print is not in the model")?;
+                for (id, placed) in print_object.placed_instances.iter().enumerate() {
+                    let model_instance = model_object.instances.get(placed.model_instance).ok_or("an instance of the print is not in the model")?;
+                    let shift = Point::new(placed.shift.0, placed.shift.1);
+                    instances.push(PrintInstance { print_object, object_idx, id, unique_id: first + id, model_object, model_instance, shift });
+                }
+                instances_of.push(first..instances.len());
+                continue;
+            }
             let &(model_object, model_instance) = placed.get(object_idx).ok_or("an object of the print has no instance in the model")?;
             let shift = match print_object.instance_shift {
                 Some((x, y)) => Point::new(x, y),
@@ -251,7 +276,8 @@ impl<'a> Print<'a> {
                     Point::new((x / scaling_factor()).round() as i64, (y / scaling_factor()).round() as i64)
                 }
             };
-            instances.push(PrintInstance { print_object, object_idx, id: 0, unique_id: object_idx, model_object, model_instance, shift });
+            instances.push(PrintInstance { print_object, object_idx, id: 0, unique_id: first, model_object, model_instance, shift });
+            instances_of.push(first..instances.len());
         }
 
         let m_perimeters = region_perimeters(live.objects());
@@ -270,6 +296,7 @@ impl<'a> Print<'a> {
             m_filament_self_index: Vec::new(),
             m_filament_overrides,
             instances,
+            instances_of,
             m_entity_places: entity_places(live.objects(), &m_perimeters),
             m_perimeters,
             m_wipe_tower: Arc::default(),
@@ -333,7 +360,7 @@ impl<'a> Print<'a> {
 
     /// `PrintObject::instances()` of the object at `object_idx`.
     pub fn instances_of(&self, object_idx: usize) -> &[PrintInstance<'a>] {
-        &self.instances[object_idx..=object_idx]
+        &self.instances[self.instances_of[object_idx].clone()]
     }
 
     pub fn instances(&self) -> &[PrintInstance<'a>] {
@@ -486,7 +513,7 @@ impl<'a> Print<'a> {
         let brim_type = config.int("brim_type");
         ((brim_type != BrimType::BtNoBrim.to_int() && config.float("brim_width") > 0.0)
             || brim_type == BrimType::BtAutoBrim.to_int()
-            || (brim_type == BrimType::BtPainted.to_int() && !self.instances[object_idx].model_object.brim_points.is_empty()))
+            || (brim_type == BrimType::BtPainted.to_int() && !self.instances_of(object_idx).iter().any(|instance| !instance.model_object.brim_points.is_empty())))
             && config.int("raft_layers") == 0
     }
 
@@ -857,15 +884,393 @@ impl<'a> Print<'a> {
             self.m_slice_used_filaments = tool_ordering.all_extruders().to_vec();
         }
 
-        if self.has_skirt() && self.m_config.int("skirt_loops") > 0 {
-            return Err("OrcaSlicer's skirt is not ported yet (Print.cpp Print::_make_skirt)".to_string());
-        }
         if self.has_brim() {
-            return Err("OrcaSlicer's brim is not ported yet (Brim.cpp make_brim)".to_string());
+            for (brim_map, brims) in self.m_brim_map.iter_mut().zip(&self.live.instance_brims) {
+                brim_map.entities.extend(brims.instances.values().flat_map(|instance| instance.brim.entities.iter().cloned()));
+            }
+            let mut islands_area = self.live.brim_islands_area().to_vec();
+            for poly_ex in &mut islands_area {
+                poly_ex.douglas_peucker(scaled_resolution());
+            }
+            for poly in union_2(&self.first_layer_islands(), &islands_area) {
+                self.m_first_layer_convex_hull.points.extend(poly.points);
+            }
+        }
+
+        if self.has_skirt() || self.has_infinite_skirt() || self.has_brim() {
+            // Generate skirt/brim groups after brim so per-object and draft-shield footprints
+            // include brims when grouping and offsetting skirt loops.
+            let has_shared_per_object_skirt = self._make_skirt()?;
+            if self.is_by_object() && self.m_config.int("skirt_type") == SkirtType::StPerObject.to_int() && has_shared_per_object_skirt {
+                return Err("Per-object skirts cannot fit between the objects in By object print sequence.\n\nMove the objects farther apart, reduce brim/skirt size, switch Skirt type to Combined, or switch Print sequence to By layer.".to_string());
+            }
         }
 
         self.finalize_first_layer_convex_hull();
         Ok(())
+    }
+
+    /// Print.cpp:4115-4531 `void Print::_make_skirt()`: the skirts and the brims by the groups of instances they go around.
+    /// Returns `m_has_shared_per_object_skirt`.
+    fn _make_skirt(&mut self) -> Result<bool, String> {
+        // Belt printer: skirt is not compatible.
+        if self.m_config.boolean("belt_printer") {
+            return Ok(false);
+        }
+
+        let generate_skirt = self.has_skirt() || self.has_infinite_skirt();
+
+        // First off we need to decide how tall the skirt must be.
+        // The skirt_height option from config is expressed in layers, but our
+        // object might have different layer heights, so we need to find the print_z
+        // of the highest layer involved.
+        // Note that unless has_infinite_skirt() == true
+        // the actual skirt might not reach this $skirt_height_z value since the print
+        // order of objects on each layer is not guaranteed and will not generally
+        // include the thickest object first. It is just guaranteed that a skirt is
+        // prepended to the first 'n' layers (with 'n' = skirt_height).
+        // $skirt_height_z in this case is the highest possible skirt height for safety.
+        let mut skirt_height_z = 0.0_f64;
+        if generate_skirt {
+            for object in self.objects() {
+                let layer_count = object.layers.len();
+                let skirt_layers = if self.has_infinite_skirt() { layer_count } else { (self.m_config.int("skirt_height") as usize).min(layer_count) };
+                if skirt_layers > 0 {
+                    skirt_height_z = skirt_height_z.max(object.layers[skirt_layers - 1].print_z);
+                }
+            }
+        }
+        let above_skirt = |layer: &Layer| generate_skirt && layer.print_z > skirt_height_z;
+
+        // Orca: Build one local occupied hull per object from object/support
+        // geometry up to skirt height. Instances translate this hull later.
+        let mut object_convex_hulls: Vec<Polygon> = Vec::with_capacity(self.objects().len());
+        for object in self.objects() {
+            let mut object_points: Vec<Point> = Vec::new();
+            // Get object layers up to skirt_height_z.
+            for layer in object.layers.iter().take_while(|layer| !above_skirt(layer)) {
+                for expoly in &layer.lslices {
+                    // Collect the outer contour points only, ignore holes for the calculation of the convex hull.
+                    object_points.extend_from_slice(&expoly.contour.points);
+                }
+            }
+            // Get support layers up to skirt_height_z.
+            for layer in object.support_layers.iter().take_while(|layer| !above_skirt(layer)) {
+                if let Some(support_fills) = &layer.support_fills {
+                    support_fills.collect_points(&mut object_points);
+                }
+            }
+            object_convex_hulls.push(convex_hull_points(object_points));
+        }
+
+        if object_convex_hulls.is_empty() {
+            return Ok(false);
+        }
+
+        self.live.throw_if_canceled().map_err(|e| e.to_string())?;
+
+        // Skirt may be printed on several layers, having distinct layer heights,
+        // but loops must be aligned so can't vary width/spacing
+        let scale_ = |v: f64| v / scaling_factor();
+        let flow = self.skirt_flow()?;
+        let spacing = flow.spacing() as f32;
+        let arc_tolerance = scale_(0.1) as f32 as f64;
+        let skirt_distance = self.m_config.float("skirt_distance");
+        let per_object = self.m_config.int("skirt_type") == SkirtType::StPerObject.to_int();
+        let combined = self.m_config.int("skirt_type") == SkirtType::StCombined.to_int();
+
+        let mut has_shared_per_object_skirt = false;
+        if !combined && !per_object {
+            return Ok(has_shared_per_object_skirt);
+        }
+
+        struct SkirtBrimGroupItem {
+            occupied_points: Vec<Point>,
+            /// The instance; none for the prime tower.
+            instance: Option<usize>,
+            emits_skirt: bool,
+        }
+
+        // Orca: Each object instance can emit skirt/brim. Wipe tower is only an
+        // obstacle here; it may merge nearby items, but does not emit anything.
+        let mut group_items: Vec<SkirtBrimGroupItem> = Vec::new();
+        let grouping_offset = scale_(skirt_distance + (self.m_config.int("skirt_loops") as f32 * spacing) as f64) as i64;
+        for instance in &self.instances {
+            let hull = &object_convex_hulls[instance.object_idx];
+            if hull.points.len() < 3 {
+                continue;
+            }
+            let mut occupied_points: Vec<Point> = hull.points.iter().map(|pt| Point::new(pt.x + instance.shift.x, pt.y + instance.shift.y)).collect();
+            if let Some(brim) = self.instance_brim(instance.unique_id) {
+                for area in &brim.area {
+                    occupied_points.extend_from_slice(&area.contour.points);
+                }
+            }
+            group_items.push(SkirtBrimGroupItem { occupied_points, instance: Some(instance.unique_id), emits_skirt: true });
+        }
+
+        // Orca: the wipe tower contributes occupied area, but does not emit a skirt by itself.
+        let wipe_tower_points = self.first_layer_wipe_tower_corners();
+        if wipe_tower_points.len() >= 3 {
+            group_items.push(SkirtBrimGroupItem { occupied_points: wipe_tower_points, instance: None, emits_skirt: false });
+        }
+
+        // Orca: Use union-find so touching items can be merged while scanning.
+        let mut parent = UnionFind::new(group_items.len());
+
+        // Orca: Combined skirt starts with all items in the same group.
+        if combined {
+            for i in 1..group_items.len() {
+                parent.unite(0, i);
+            }
+        }
+
+        #[derive(Default)]
+        struct SkirtBrimGroupData {
+            points: Vec<Point>,
+            instances: Vec<usize>,
+            emits_skirt: bool,
+        }
+        let build_skirt_brim_groups = |parent: &mut UnionFind| {
+            let mut grouped: BTreeMap<usize, SkirtBrimGroupData> = BTreeMap::new();
+            for (i, item) in group_items.iter().enumerate() {
+                let group = grouped.entry(parent.find(i)).or_default();
+                group.points.extend_from_slice(&item.occupied_points);
+                group.instances.extend(item.instance);
+                group.emits_skirt |= item.emits_skirt;
+            }
+            grouped
+        };
+
+        let mut groups_changed = per_object;
+        while groups_changed {
+            groups_changed = false;
+            let mut group_envelopes: Vec<(usize, Polygon)> = Vec::new();
+            for (root, group) in build_skirt_brim_groups(&mut parent) {
+                if group.points.len() < 3 {
+                    continue;
+                }
+                // Orca: Only skirt-emitting groups are expanded by skirt distance;
+                // obstacle-only groups stay at their occupied outline.
+                let mut envelope = convex_hull_points(group.points);
+                if group.emits_skirt {
+                    // Orca: If the expanded skirt outline touches another group
+                    // or obstacle, merge them and run the pass again.
+                    let Some(first) = envelope.offset(grouping_offset as f32, JoinType::jtRound, arc_tolerance).into_iter().next() else { continue };
+                    envelope = first;
+                }
+                group_envelopes.push((root, envelope));
+            }
+
+            for i in 0..group_envelopes.len() {
+                for j in i + 1..group_envelopes.len() {
+                    let root_i = parent.find(group_envelopes[i].0);
+                    let root_j = parent.find(group_envelopes[j].0);
+                    if root_i != root_j && !intersection(&group_envelopes[i].1, &group_envelopes[j].1).is_empty() {
+                        parent.unite(root_i, root_j);
+                        groups_changed = true;
+                    }
+                }
+            }
+        }
+
+        for group in build_skirt_brim_groups(&mut parent).into_values() {
+            if !group.emits_skirt || group.points.len() < 3 {
+                continue;
+            }
+            if generate_skirt && per_object && group.instances.len() > 1 {
+                has_shared_per_object_skirt = true;
+            }
+            // Orca: Group points already include the occupied outline, so don't
+            // add skirt distance here again.
+            let mut group_skirt = ExtrusionEntityCollection::new();
+            if generate_skirt {
+                self.append_skirt_loops_for_hull(&convex_hull_points(group.points), &flow, &mut group_skirt)?;
+            }
+            let group_brims = self.make_brims_for_skirt_brim_group(&group.instances)?;
+            if !group_skirt.entities.is_empty() {
+                group_skirt.reverse();
+                // Orca: Keep m_skirt filled for code that still reads a flat
+                // skirt collection.
+                self.m_skirt.entities.extend(group_skirt.entities.iter().cloned());
+            }
+            if !group_skirt.entities.is_empty() || !group_brims.is_empty() {
+                self.m_skirt_brim_groups.push(SkirtBrimGroup { skirt: group_skirt, instances: group.instances, brims: group_brims });
+            }
+        }
+        Ok(has_shared_per_object_skirt)
+    }
+
+    /// `append_skirt_loops_for_hull` of Print.cpp:4200-4260. The outer edge of the skirt goes to `m_skirt_convex_hull`.
+    ///
+    /// Initial skirt centerline offset from the occupied outline.
+    /// The skirt will touch the occupied outline if skirt_distance is zero.
+    /// Generate loops inward to outward; callers reverse them before G-code export.
+    /// Loop while we have less skirts than required or any extruder hasn't reached the min length if any.
+    fn append_skirt_loops_for_hull(&mut self, hull: &Polygon, flow: &Flow, dst: &mut ExtrusionEntityCollection) -> Result<(), String> {
+        let scale_ = |v: f64| v / scaling_factor();
+        let spacing = flow.spacing() as f32;
+        let mm3_per_mm = flow.mm3_per_mm().map_err(|e| format!("{e:?}"))?;
+        let initial_layer_print_height = self.skirt_first_layer_height();
+        let min_skirt_length = self.m_config.float("min_skirt_length");
+        let arc_tolerance = scale_(0.1) as f32 as f64;
+        let config = Arc::new(self.m_config.clone());
+        let share_extruder = self.m_config.boolean("single_extruder_multi_material");
+        let extruders_e_per_mm: Vec<f64> = self
+            .extruders(false)
+            .into_iter()
+            .map(|extruder_id| Extruder::new(extruder_id, config.clone(), share_extruder, Rc::new(SharedExtrusion::default())).e_per_mm(mm3_per_mm))
+            .collect();
+
+        let mut distance = scale_(self.m_config.float("skirt_distance") - spacing as f64 / 2.) as f32;
+        let mut extruded_length = vec![0.0_f64; extruders_e_per_mm.len()];
+        let (mut i, mut extruder_idx) = (self.m_config.int("skirt_loops") as usize, 0);
+        while i > 0 {
+            self.live.throw_if_canceled().map_err(|e| e.to_string())?;
+            // Offset the skirt outside.
+            distance += scale_(spacing as f64) as f32;
+            // Generate the skirt centerline.
+            // Orca: the hull already represents the occupied outline used for this skirt.
+            let loops = simplify_polygons(&hull.offset(distance, JoinType::jtRound, arc_tolerance), scale_(0.05));
+            let Some(outline) = loops.into_iter().next() else { break };
+            // Extrude the skirt loop.
+            let mut path = ExtrusionPath::new(ExtrusionRole::Skirt);
+            path.mm3_per_mm = mm3_per_mm as f32 as f64; // this will be overridden at G-code export time
+            path.width = flow.width();
+            path.height = initial_layer_print_height as f32 as f64; // this will be overridden at G-code export time
+            path.polyline = outline.split_at_first_point();
+            dst.entities.push(ExtrusionEntityType::Loop(ExtrusionLoop::from_path(path, ExtrusionLoopRole::SKIRT)));
+            if min_skirt_length > 0. {
+                // The skirt length is limited. Sum the total amount of filament length extruded, in mm.
+                extruded_length[extruder_idx] = (outline.length() * scaling_factor()).mul_add(extruders_e_per_mm[extruder_idx], extruded_length[extruder_idx]);
+                if extruded_length[extruder_idx] < min_skirt_length {
+                    // Not extruded enough yet with the current extruder. Add another loop.
+                    if i == 1 {
+                        i += 1;
+                    }
+                } else if extruder_idx + 1 < extruders_e_per_mm.len() {
+                    // Enough extruded with the current extruder. Extrude with the next one,
+                    // until the prescribed number of skirt loops is extruded.
+                    extruder_idx += 1;
+                }
+            } else {
+                // The skirt length is not limited, extrude the skirt with the 1st extruder only.
+            }
+            i -= 1;
+        }
+
+        let outer = distance + 0.5_f32 * scale_(spacing as f64) as f32;
+        for poly in hull.offset(outer, JoinType::jtRound, arc_tolerance) {
+            self.m_skirt_convex_hull.extend(poly.points);
+        }
+        Ok(())
+    }
+
+    /// `m_brimMapByInstance` and `m_objectBrimAreasByInstance` of the instance at `instance` in `Print::instances()`.
+    fn instance_brim(&self, instance: usize) -> Option<&InstanceBrim> {
+        let instance = &self.instances[instance];
+        self.live.instance_brims.get(instance.object_idx)?.instances.get(&instance.id)
+    }
+
+    /// `make_brims_for_skirt_brim_group` of Print.cpp:4386-4510.
+    fn make_brims_for_skirt_brim_group(&self, group_instances: &[usize]) -> Result<Vec<Brim>, String> {
+        let mut brims: Vec<Brim> = Vec::new();
+        let with_brim = |&instance: &usize| self.instance_brim(instance).filter(|brim| !brim.brim.entities.is_empty()).map(|brim| (instance, brim));
+        let brim_instances: Vec<(usize, &InstanceBrim)> = group_instances.iter().filter_map(with_brim).collect();
+        if brim_instances.is_empty() {
+            return Ok(brims);
+        }
+
+        // `m_brimFilamentMap`, 0-based
+        let brim_filament = |instance: usize| {
+            let object_idx = self.instances[instance].object_idx;
+            let filaments = self.live.brim_filaments.as_ref()?;
+            filaments.objects.iter().find(|(object, filament)| *object == object_idx && *filament > 0).map(|(_, filament)| filament - 1)
+        };
+
+        if !self.m_config.boolean("combine_brims") || brim_instances.len() < 2 {
+            for (instance, brim) in brim_instances {
+                if let Some(filament_id) = brim_filament(instance) {
+                    brims.push(Brim { brim: brim.brim.clone(), instances: vec![instance], filament_id });
+                }
+            }
+            return Ok(brims);
+        }
+
+        let brim_exclusion_regions = collision_volumes_by_extruder(&self.m_config);
+        let has_nozzle_specific_brim_exclusions = brim_exclusion_regions.iter().any(|regions| !regions.is_empty())
+            && active_bed_exclude_volume_mode(&self.m_config) != BedExcludeVolumeMode::Shared;
+        let physical_extruders = |filaments: &[u32]| {
+            bed_exclusion_physical_extruders(
+                &self.m_config,
+                self.m_layered_nozzle_group_result.as_deref(),
+                self.is_bbl_printer(),
+                filaments,
+                brim_exclusion_regions.len(),
+                0,
+            )
+        };
+        let compatible_brim_nozzles = |first: usize, second: usize| {
+            !has_nozzle_specific_brim_exclusions
+                || matches!((brim_filament(first), brim_filament(second)), (Some(first), Some(second)) if physical_extruders(&[first, second]).len() == 1)
+        };
+
+        let mut brim_parent = UnionFind::new(brim_instances.len());
+        let region_config = region_config(self.get_print_region(0));
+        let brim_flow = brim_flow(&self.m_config, region_config, object_config(&self.objects()[0])).map_err(|e| format!("{e:?}"))?;
+        let brim_contact_distance = (brim_flow.scaled_spacing() as f64 * 2.) as i64;
+        for (i, &(first, area_i)) in brim_instances.iter().enumerate() {
+            for (j, &(second, area_j)) in brim_instances.iter().enumerate().skip(i + 1) {
+                if compatible_brim_nozzles(first, second) {
+                    let expanded = area_i.area.as_slice().offset_ex(brim_contact_distance as f32, JoinType::jtRound, scaled_resolution());
+                    if !intersection_ex(expanded.as_slice(), area_j.area.as_slice()).is_empty() {
+                        brim_parent.unite(i, j);
+                    }
+                }
+            }
+        }
+
+        let mut combined_brims: BTreeMap<usize, Vec<(usize, &InstanceBrim)>> = BTreeMap::new();
+        for (i, &brim) in brim_instances.iter().enumerate() {
+            combined_brims.entry(brim_parent.find(i)).or_default().push(brim);
+        }
+
+        for members in combined_brims.into_values() {
+            let Some(filament_id) = brim_filament(members[0].0) else { continue };
+            let instances: Vec<usize> = members.iter().map(|&(instance, _)| instance).collect();
+            if let [(_, brim)] = members[..] {
+                brims.push(Brim { brim: brim.brim.clone(), instances, filament_id });
+                continue;
+            }
+
+            let areas: ExPolygons = members.iter().flat_map(|(_, brim)| brim.area.iter().cloned()).collect();
+            let mut combined_area = union_ex(areas.as_slice());
+            let resolution = (self.m_config.float("resolution") / scaling_factor()) as f32;
+            let brim_cleanup_delta = if resolution < scaled_epsilon() { scaled_epsilon() } else { resolution };
+            combined_area = combined_area.as_slice().offset2_ex(brim_cleanup_delta, -brim_cleanup_delta, JoinType::jtRound, resolution as f64);
+
+            // The group has one known physical nozzle. Clip after union and
+            // cleanup so the geometry consumed by path generation remains
+            // valid for the exact filament recorded on the combined brim.
+            let exclusions = active_bed_exclusion_footprints_by_extruder(
+                &brim_exclusion_regions,
+                &physical_extruders(&[filament_id]),
+                0.,
+                self.skirt_first_layer_height().max(0.),
+                Point::new(0, 0),
+                brim_exclusion_clearance(&brim_flow),
+            );
+            if !exclusions.is_empty() {
+                combined_area = diff_ex(combined_area.as_slice(), exclusions.as_slice());
+            }
+            if combined_area.is_empty() {
+                continue;
+            }
+
+            let brim = make_brim_infill(&combined_area, &brim_flow, self.skirt_first_layer_height(), Point::new(0, 0)).map_err(|e| format!("{e:?}"))?;
+            brims.push(Brim { brim, instances, filament_id });
+        }
+        Ok(brims)
     }
 
     /// Print.cpp:3144-3155
@@ -929,16 +1334,26 @@ impl<'a> Print<'a> {
 
     /// Print.cpp:3260-3306 `BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std::string& name)`,
     /// the box alone.
-    /// FIDELITY-NOTE: partial. The box of the brim (`firstLayerObjectBrimBoundingBox`), which takes its place when the object
-    /// has one, comes with the brim.
-    pub fn get_first_layer_bbox(&self, instance: &PrintInstance<'_>) -> BoundingBox {
+    pub fn get_first_layer_bbox(&self, object_idx: usize) -> BoundingBox {
         let mut bbox = BoundingBox::new();
-        if let Some(layer) = instance.print_object.layers.first() {
+        if let Some(layer) = self.objects()[object_idx].layers.first() {
+            // Instances share the same slices, but have different positions on the plate.
+            let mut layer_bbox = BoundingBox::new();
             for expoly in &layer.lslices {
-                bbox.merge_bb(&BoundingBox::new_from_points_slice(&expoly.contour.points));
+                layer_bbox.merge_bb(&BoundingBox::new_from_points_slice(&expoly.contour.points));
             }
-            if bbox.defined {
-                bbox.translate(instance.shift.x as f64, instance.shift.y as f64);
+            if layer_bbox.defined {
+                for instance in self.instances_of(object_idx) {
+                    let mut bb = layer_bbox;
+                    bb.translate(instance.shift.x as f64, instance.shift.y as f64);
+                    bbox.merge_bb(&bb);
+                }
+            }
+        }
+        // Guard on `defined`: make_brim() can return before assigning this.
+        if self.object_has_brim(object_idx) {
+            if let Some(brim_box) = self.live.instance_brims.get(object_idx).map(|brims| brims.first_layer_box).filter(|bbox| bbox.is_defined()) {
+                bbox = BoundingBox::new_from_points_slice(&[brim_box.min, brim_box.max]);
             }
         }
         bbox
@@ -1007,6 +1422,30 @@ impl<'a> Print<'a> {
             let input_filename_base = input_filename.rfind('.').map_or(input_filename, |i| &input_filename[..i]);
             config.set_key_value("input_filename", Box::new(ConfigOptionString::with_value(format!("{input_filename_base}{default_ext}"))));
             config.set_key_value("input_filename_base", Box::new(ConfigOptionString::with_value(input_filename_base)));
+        }
+    }
+}
+
+/// The groups of Print.cpp:4300-4318 and 4438-4452, by the place of each member's parent.
+struct UnionFind(Vec<usize>);
+
+impl UnionFind {
+    fn new(len: usize) -> Self {
+        UnionFind((0..len).collect())
+    }
+
+    fn find(&mut self, mut idx: usize) -> usize {
+        while self.0[idx] != idx {
+            self.0[idx] = self.0[self.0[idx]];
+            idx = self.0[idx];
+        }
+        idx
+    }
+
+    fn unite(&mut self, a: usize, b: usize) {
+        let (a, b) = (self.find(a), self.find(b));
+        if a != b {
+            self.0[b] = a;
         }
     }
 }
@@ -1106,7 +1545,7 @@ pub fn skirt_flow(m_config: &DynamicPrintConfig, object_config: Option<&DynamicP
 }
 
 /// Print.cpp:3102-3121 `Flow Print::brim_flow() const`, with the configuration of the first region and the first object.
-pub fn brim_flow(m_config: &DynamicPrintConfig, region_config: &DynamicPrintConfig, object_config: &DynamicPrintConfig) -> Result<Flow, String> {
+pub fn brim_flow(m_config: &DynamicPrintConfig, region_config: &DynamicPrintConfig, object_config: &DynamicPrintConfig) -> FlowResult<Flow> {
     let mut width = m_config.float_or_percent("initial_layer_line_width");
     if width.value <= 0. {
         width = region_config.float_or_percent("inner_wall_line_width");
@@ -1116,7 +1555,7 @@ pub fn brim_flow(m_config: &DynamicPrintConfig, region_config: &DynamicPrintConf
     }
     // We currently use a random region's perimeter extruder.
     let nozzle_diameter = nozzle_diameter_for_filament(m_config, region_config.int("outer_wall_filament_id"), is_bbl_printer(m_config)) as f32;
-    new_from_config_width(FlowRole::Perimeter, width, nozzle_diameter, skirt_first_layer_height(m_config) as f32).map_err(|e| format!("{e:?}"))
+    new_from_config_width(FlowRole::Perimeter, width, nozzle_diameter, skirt_first_layer_height(m_config) as f32)
 }
 
 /// Print.cpp:3097-3100 `double Print::skirt_first_layer_height() const`

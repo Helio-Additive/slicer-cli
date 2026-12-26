@@ -107,13 +107,14 @@ pub fn getadhesion_coeff(print: &Print, print_object: &PrintObject, extruder_par
 
 /// Brim.cpp:761-807 `double configBrimWidthByVolumeGroups(double adhesion, double maxSpeed, const std::vector<ModelVolume*>
 /// modelVolumePtrs, const ExPolygons& expolys, double &groupHeight)`: config brimwidth by group of volumes. `object` is the
-/// parent of the volumes, `extruder_params` is `Model::extruderParamsMap`. Returns the width and the height of the group.
+/// parent of the volumes, `thermal_length_ref` is `Model::getThermalLength(modelVolumePtrs)`. Returns the width and the height
+/// of the group.
 pub fn config_brim_width_by_volume_groups(
     adhesion: f64,
     max_speed: f64,
     model_volumes: &[&ModelVolume],
     object: &ModelObject,
-    extruder_params: &BTreeMap<usize, ExtruderParams>,
+    thermal_length_ref: f64,
     expolys: &ExPolygons,
 ) -> (f64, f64) {
     // height of a group of volumes
@@ -144,7 +145,6 @@ pub fn config_brim_width_by_volume_groups(
     }
     let (bbox_x, bbox_y) = if expolys.is_empty() { (0., 0.) } else { ((bbox2.max.x - bbox2.min.x) as f64, (bbox2.max.y - bbox2.min.y) as f64) };
     let thermal_length = bbox_x.mul_add(bbox_x, bbox_y * bbox_y).sqrt() * SCALING_FACTOR;
-    let thermal_length_ref = get_thermal_length_of_group(model_volumes, object, extruder_params);
 
     // std::max(a, b) is b only when a < b, std::min(a, b) only when b < a.
     let max = |a: f64, b: f64| if a < b { b } else { a };
@@ -168,7 +168,7 @@ pub fn config_brim_width_by_volume_groups(
 }
 
 /// The circle of an ear: `point_round` of Brim.cpp:837-842 and 874-877.
-fn ear_circle(size_ear: i64) -> Polygon {
+pub fn ear_circle(size_ear: i64) -> Polygon {
     let points = (0..POLY_SIDE_COUNT).map(|i| {
         let angle = (2.0 * PI * i as f64) / POLY_SIDE_COUNT as f64;
         let (sin, cos) = sin_cos(angle);
@@ -259,7 +259,7 @@ pub fn make_brim_ears(print: &Print, object: &PrintObject, flow_width: f64, brim
 
 /// `object->support_layers().front()->support_type == stInnerTree`: PrintObject.cpp:867-872 `add_tree_support_layer()`, which
 /// the organic trees do not use (SupportCommon.cpp:1540).
-fn first_support_layer_is_inner_tree(print: &Print, object: &PrintObject) -> FlowResult<bool> {
+pub fn first_support_layer_is_inner_tree(print: &Print, object: &PrintObject) -> FlowResult<bool> {
     Ok(is_tree(SupportType::from_int(object.config().int("support_type")))
         && SupportParameters::new(object, print)?.support_style != SupportMaterialStyle::SmsTreeOrganic as i32)
 }
@@ -353,8 +353,9 @@ fn outer_inner_brim_area(
                     // config brim width in auto-brim mode
                     if has_brim_auto {
                         let brim_width_raw;
+                        let thermal_length_ref = get_thermal_length_of_group(&group_volumes, shared_model_object, extruder_params);
                         (brim_width_raw, group_height) =
-                            config_brim_width_by_volume_groups(adhesion, max_speed, &group_volumes, shared_model_object, extruder_params, &volume_group.slices);
+                            config_brim_width_by_volume_groups(adhesion, max_speed, &group_volumes, shared_model_object, thermal_length_ref, &volume_group.slices);
                         brim_width = scale_((brim_width_raw / flow_width / 2.).floor() * flow_width * 2.) as f32;
                     }
                     for ex_poly in &volume_group.slices {
@@ -567,8 +568,15 @@ fn try_ex_polygon_offset(island_area_ex: &ExPolygons, flow: &Flow) -> Polygons {
 }
 
 /// Brim.cpp:1666-1704 `ExtrusionEntityCollection makeBrimInfill(const ExPolygons& singleBrimArea, const Print& print, const
-/// Polygons& islands_area)`: a function creates the ExtrusionEntityCollection from the brim area defined by ExPolygons.
-fn make_brim_infill(single_brim_area: &ExPolygons, print: &Print, flow: &Flow) -> FlowResult<ExtrusionEntityCollection> {
+/// Polygons& islands_area)`: a function creates the ExtrusionEntityCollection from the brim area defined by ExPolygons. `flow`
+/// is `print.brim_flow()`, `first_layer_height` `print.skirt_first_layer_height()` and `scaled_plate_offset` the origin of the
+/// plate.
+pub fn make_brim_infill(
+    single_brim_area: &ExPolygons,
+    flow: &Flow,
+    first_layer_height: f64,
+    scaled_plate_offset: Point,
+) -> FlowResult<ExtrusionEntityCollection> {
     let mut loops = try_ex_polygon_offset(single_brim_area, flow);
     loops = union_pt_chained_outside_in(&loops);
 
@@ -583,8 +591,6 @@ fn make_brim_infill(single_brim_area: &ExPolygons, print: &Print, flow: &Flow) -
         connect_brim_lines(all_loops, &offset(single_brim_area.as_slice(), scaled_epsilon() as f32), flow.scaled_spacing() as f32 * 2.);
 
     //BBS: finally apply the plate offset which may very large
-    let plate_offset = print.get_plate_origin();
-    let scaled_plate_offset = Point::new(scale_(plate_offset[0]) as i64, scale_(plate_offset[1]) as i64);
     for one_loop in &mut all_loops {
         one_loop.translate(scaled_plate_offset);
     }
@@ -595,7 +601,7 @@ fn make_brim_infill(single_brim_area: &ExPolygons, print: &Print, flow: &Flow) -
         ExtrusionRole::Brim,
         flow.mm3_per_mm()? as f32 as f64,
         flow.width() as f32,
-        skirt_first_layer_height(print) as f32,
+        first_layer_height as f32,
     );
     Ok(brim)
 }
@@ -668,7 +674,7 @@ pub fn make_brim(
     for (areas, map) in [(&brim_area_map, brim_map), (&support_brim_area_map, support_brim_map)] {
         for (object_id, area) in areas {
             if !area.is_empty() {
-                map.insert(*object_id, make_brim_infill(area, print, &flow)?);
+                map.insert(*object_id, make_brim_infill(area, &flow, skirt_first_layer_height(print), plate_shift)?);
             }
         }
     }

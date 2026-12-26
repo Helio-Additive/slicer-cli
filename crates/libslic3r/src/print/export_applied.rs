@@ -113,6 +113,7 @@ impl super::Print {
     /// `print_process_wipe_tower` gave the filaments ([`super::BrimFilaments`]) and the outer wall of the prime tower before.
     pub(super) fn make_brim_of_applied(&mut self, applied: &mut faithful::Print) -> crate::Result<()> {
         self.applied_brims = None;
+        self.instance_brims.clear();
         self.live_brim_islands_area.clear();
         let Some(filaments) = self.brim_filaments.as_ref().filter(|_| self.has_brim()) else {
             return Ok(());
@@ -126,6 +127,9 @@ impl super::Print {
         let ids: Vec<ObjectID> = applied.m_objects.iter().map(|object| object.id()).collect();
         let obj_print_vec: Vec<(ObjectID, u32)> = filaments.objects.iter().map(|&(object, filament)| (ids[object], filament)).collect();
         let print_extruders = filaments.print_extruders.clone();
+        if filaments.nozzle_group_result.is_some() {
+            applied.m_nozzle_group_result = filaments.nozzle_group_result.clone();
+        }
         let first_of = self.first_live_objects(applied);
         self.lend_layers(applied, &first_of);
         let (extruder_params, speed_map) = crate::brim::live::brim_parameters(applied.full_print_config(), applied.config());
@@ -144,6 +148,7 @@ impl super::Print {
         self.take_layers_back(applied, &first_of);
         made.map_err(|e| crate::Error::Slicing(format!("brim: {e:?}")))?;
         self.live_brim_islands_area = islands_area;
+        self.instance_brims = self.applied_objects.iter().map(|&k| crate::brim::ObjectBrims::of(applied, &applied.m_objects[k])).collect();
         self.applied_brims =
             Some(ids.iter().map(|id| (brims.remove(id).unwrap_or_default(), support_brims.remove(id).unwrap_or_default())).collect());
         Ok(())

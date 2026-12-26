@@ -21,12 +21,12 @@
 #![allow(non_upper_case_globals)]
 
 use crate::libslic3r::PointRound;
-use crate::clipper as cl;
+use crate::clipper_calls as calls;
 use crate::clipper_utils as cu;
 use crate::config::{ConfigOptionFloat, ConfigOptionResolver};
 use crate::flow::{Flow, FlowRole};
 use crate::geometry::geometry::{eigen, Transform3d};
-use crate::geometry::{BoundingBox, ExPolygon, ExPolygons, Point, Polygon, Polygons};
+use crate::geometry::{BoundingBox, ExPolygon, ExPolygons, Point, Polygon, Polygons, Polyline};
 use crate::layer::{zs_from_layers, Layer, LayerRegion};
 use crate::libslic3r::{EPSILON};
 use crate::model::{ModelVolume, ModelVolumeType};
@@ -329,152 +329,66 @@ fn cfg_floats(config: &DynamicPrintConfig, key: &str) -> Vec<f64> {
 // ClipperUtils.cpp, the overloads this file calls. `delta` is the `const float` of the C++.
 // ---------------------------------------------------------------------------------------------
 
-/// ClipperUtils.hpp:37 `DefaultMiterLimit`
-const DEFAULT_MITER_LIMIT: f64 = 3.;
-/// ClipperUtils.hpp:31 `DefaultJoinType`
-const DEFAULT_JOIN_TYPE: cl::JoinType = cl::JoinType::jtMiter;
-
-fn path_of(points: &[Point]) -> cl::Path {
-    points.iter().map(|p| cl::IntPoint::new(p.x as i32, p.y as i32)).collect()
-}
-/// `ClipperUtils::PolygonsProvider`
-fn polygons_provider(polygons: &[Polygon]) -> cl::Paths {
-    polygons.iter().map(|p| path_of(&p.points)).collect()
-}
-/// `ClipperUtils::ExPolygonsProvider`: the contour, then the holes, of each expolygon.
-fn expolygons_provider(expolygons: &[ExPolygon]) -> cl::Paths {
-    let mut out = cl::Paths::new();
-    for e in expolygons {
-        out.push(path_of(&e.contour.points));
-        for hole in &e.holes {
-            out.push(path_of(&hole.points));
-        }
-    }
-    out
-}
-/// `ClipperUtils::SurfacesProvider`: as the expolygons of the surfaces.
-fn surfaces_provider(surfaces: &[Surface]) -> cl::Paths {
-    let mut out = cl::Paths::new();
-    for s in surfaces {
-        out.push(path_of(&s.expolygon.contour.points));
-        for hole in &s.expolygon.holes {
-            out.push(path_of(&hole.points));
-        }
-    }
-    out
-}
-/// An expolygon as the contour and holes `offset_expolygon_inner` reads.
-fn expolygon_rings(e: &ExPolygon) -> (cl::Path, cl::Paths) {
-    (path_of(&e.contour.points), e.holes.iter().map(|h| path_of(&h.points)).collect())
-}
-/// `to_polygons(ClipperLib::Paths)`
-fn to_polygons_paths(paths: &cl::Paths) -> Polygons {
-    cu::clib_polygons_from_paths(paths)
-}
-/// `float(delta)` as the double ClipperOffset reads.
-fn fl(delta: f64) -> f64 {
-    delta as f32 as f64
-}
-
-/// ClipperUtils.cpp:737-739 `_clipper_ex(clipType, subject, clip, ApplySafetyOffset::No)`
-fn clipper_ex(clip_type: cl::ClipType, subject: &cl::Paths, clip: &cl::Paths) -> ExPolygons {
-    cu::_clipper_ex(clip_type, subject, clip, cu::ApplySafetyOffset::No, cl::PolyFillType::pftNonZero)
-}
 /// ClipperUtils.cpp:755-756 `diff_ex(const ExPolygons &subject, const ExPolygons &clip)`
 fn diff_ex(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
-    clipper_ex(cl::ClipType::ctDifference, &expolygons_provider(subject), &expolygons_provider(clip))
+    calls::diff_ex(subject, clip)
 }
 /// ClipperUtils.cpp:741-742 `diff_ex(const Polygons &subject, const Polygons &clip)`
 fn diff_ex_polygons(subject: &[Polygon], clip: &[Polygon]) -> ExPolygons {
-    clipper_ex(cl::ClipType::ctDifference, &polygons_provider(subject), &polygons_provider(clip))
+    calls::diff_ex(subject, clip)
 }
 /// ClipperUtils.cpp:695-696 `diff(const Polygons &subject, const ExPolygons &clip)`
 fn diff_polygons_expolygons(subject: &[Polygon], clip: &[ExPolygon]) -> Polygons {
-    to_polygons_paths(&cu::clipper_do::<cl::Paths>(
-        cl::ClipType::ctDifference,
-        &polygons_provider(subject),
-        &expolygons_provider(clip),
-        cl::PolyFillType::pftNonZero,
-    ))
+    calls::diff(subject, clip)
 }
 /// ClipperUtils.cpp:802-803 `intersection_ex(const ExPolygons &subject, const ExPolygons &clip)`
 fn intersection_ex(subject: &[ExPolygon], clip: &[ExPolygon]) -> ExPolygons {
-    clipper_ex(cl::ClipType::ctIntersection, &expolygons_provider(subject), &expolygons_provider(clip))
+    calls::intersection_ex(subject, clip)
 }
 /// ClipperUtils.cpp:796-797 `intersection_ex(const ExPolygons &subject, const Polygons &clip)`
 fn intersection_ex_polygons(subject: &[ExPolygon], clip: &[Polygon]) -> ExPolygons {
-    clipper_ex(cl::ClipType::ctIntersection, &expolygons_provider(subject), &polygons_provider(clip))
+    calls::intersection_ex(subject, clip)
 }
 /// ClipperUtils.cpp:806-807 `intersection_ex(const Surfaces &subject, const ExPolygons &clip)`
 fn intersection_ex_surfaces(subject: &[Surface], clip: &[ExPolygon]) -> ExPolygons {
-    clipper_ex(cl::ClipType::ctIntersection, &surfaces_provider(subject), &expolygons_provider(clip))
+    calls::intersection_ex(subject, clip)
 }
 /// ClipperUtils.cpp:813-814 `union_ex(const Polygons &subject, pftNonZero)`
 fn union_ex(subject: &[Polygon]) -> ExPolygons {
-    clipper_ex(cl::ClipType::ctUnion, &polygons_provider(subject), &cl::Paths::new())
+    calls::union_ex_polygons(subject)
 }
 /// ClipperUtils.cpp:815-816 `union_ex(const ExPolygons &subject)`
 fn union_ex_expolygons(subject: &[ExPolygon]) -> ExPolygons {
-    cu::poly_tree_to_ex_polygons(&cu::clipper_do_polytree(
-        cl::ClipType::ctUnion,
-        &expolygons_provider(subject),
-        &cl::Paths::new(),
-        cl::PolyFillType::pftNonZero,
-    ))
+    calls::union_ex(subject)
 }
 /// ClipperUtils.cpp:721-722 `union_(const Polygons &subject)`
 fn union_(subject: &[Polygon]) -> Polygons {
-    to_polygons_paths(&cu::clipper_do::<cl::Paths>(
-        cl::ClipType::ctUnion,
-        &polygons_provider(subject),
-        &cl::Paths::new(),
-        cl::PolyFillType::pftNonZero,
-    ))
+    calls::union_(subject)
 }
 /// ClipperUtils.cpp:410-411 `offset(const Polygon &polygon, const float delta)`
 fn offset_polygon(polygon: &Polygon, delta: f64) -> Polygons {
-    to_polygons_paths(&cu::raw_offset(
-        &vec![path_of(&polygon.points)],
-        fl(delta),
-        DEFAULT_JOIN_TYPE,
-        DEFAULT_MITER_LIMIT,
-        cl::EndType::etClosedPolygon,
-    ))
+    calls::offset(polygon, delta as f32)
 }
 /// ClipperUtils.cpp:563-564 `offset(const Surfaces &surfaces, const float delta)`
 fn offset_surfaces(surfaces: &[Surface], delta: f64) -> Polygons {
-    let rings: Vec<(cl::Path, cl::Paths)> = surfaces.iter().map(|s| expolygon_rings(&s.expolygon)).collect();
-    to_polygons_paths(&cu::expolygons_offset(&rings, fl(delta), DEFAULT_JOIN_TYPE, DEFAULT_MITER_LIMIT))
+    calls::offset(surfaces, delta as f32)
 }
 /// ClipperUtils.cpp:567-569 `offset_ex(const ExPolygon &expolygon, const float delta)`
 fn offset_ex_expolygon(expolygon: &ExPolygon, delta: f64) -> ExPolygons {
-    let (contour, holes) = expolygon_rings(expolygon);
-    cu::offset_ex_expolygon_paths(&contour, &holes, fl(delta), DEFAULT_JOIN_TYPE, DEFAULT_MITER_LIMIT)
+    calls::offset_ex(expolygon, delta as f32)
 }
 /// ClipperUtils.cpp:570-571 `offset_ex(const ExPolygons &expolygons, const float delta)`
 fn offset_ex(expolygons: &[ExPolygon], delta: f64) -> ExPolygons {
-    let rings: Vec<(cl::Path, cl::Paths)> = expolygons.iter().map(expolygon_rings).collect();
-    cu::offset_ex_expolygons_paths(&rings, fl(delta), DEFAULT_JOIN_TYPE, DEFAULT_MITER_LIMIT)
+    calls::offset_ex(expolygons, delta as f32)
 }
 /// ClipperUtils.hpp:412-413 `closing_ex(const ExPolygons &polygons, const float delta)` =
 /// `offset2_ex(polygons, delta, - delta)` (ClipperUtils.cpp:581-584)
 fn closing_ex(expolygons: &[ExPolygon], delta: f64) -> ExPolygons {
-    let rings: Vec<(cl::Path, cl::Paths)> = expolygons.iter().map(expolygon_rings).collect();
-    cu::poly_tree_to_ex_polygons(&cu::offset_paths::<cl::PolyTree>(
-        &cu::expolygons_offset(&rings, fl(delta), DEFAULT_JOIN_TYPE, DEFAULT_MITER_LIMIT),
-        fl(-fl(delta)),
-        DEFAULT_JOIN_TYPE,
-        DEFAULT_MITER_LIMIT,
-    ))
+    calls::closing_ex(expolygons, delta as f32)
 }
 /// ClipperUtils.cpp:619-624 `opening(const ExPolygons &expolygons, const float delta1, const float delta2)`
 fn opening(expolygons: &[ExPolygon], delta1: f64, delta2: f64) -> Polygons {
-    to_polygons_paths(&cu::expand_paths::<cl::Paths>(
-        &cu::shrink_paths::<cl::Paths>(&expolygons_provider(expolygons), fl(delta1), DEFAULT_JOIN_TYPE, DEFAULT_MITER_LIMIT),
-        fl(delta2),
-        DEFAULT_JOIN_TYPE,
-        DEFAULT_MITER_LIMIT,
-    ))
+    calls::opening(expolygons, (delta1 as f32, delta2 as f32))
 }
 
 /// ExPolygon.hpp `to_polygons(const ExPolygons &)`: the contour and the holes of every expolygon.
@@ -567,20 +481,14 @@ fn expolygon_overlaps(this: &ExPolygon, other: &ExPolygon) -> bool {
     if this.contour.points.is_empty() || other.contour.points.is_empty() {
         return false;
     }
-    // Polylines pl_out = intersection_pl(to_polylines(other), *this);
     // ExPolygon.hpp:214-229 to_polylines: every ring closed by its first point.
-    let mut subject = cl::Paths::new();
-    let mut pl = path_of(&other.contour.points);
-    pl.push(pl[0]);
-    subject.push(pl);
-    for hole in &other.holes {
-        let mut pl = path_of(&hole.points);
-        pl.push(pl[0]);
-        subject.push(pl);
-    }
-    // ClipperUtils.cpp `intersection_pl(const Polylines &subject, const ExPolygon &clip)`:
-    // _clipper_pl_open(ctIntersection, PolylinesProvider(subject), ExPolygonProvider(clip))
-    let pl_out = cu::_clipper_pl_open(cl::ClipType::ctIntersection, &subject, &expolygons_provider(std::slice::from_ref(this)));
+    let closed = |ring: &Polygon| {
+        let mut points = ring.points.clone();
+        points.push(points[0]);
+        Polyline::from_points(points)
+    };
+    let rings: Vec<Polyline> = std::iter::once(&other.contour).chain(&other.holes).map(closed).collect();
+    let pl_out = calls::intersection_pl(rings.as_slice(), this);
     // See unit test SCENARIO("Clipper diff with polyline", "[Clipper]")
     // for in which case the intersection_pl produces any intersection.
     !pl_out.is_empty() ||
@@ -712,7 +620,7 @@ fn expolygons_simplify(expolys: &[ExPolygon], tolerance: f64) -> ExPolygons {
     let mut out = ExPolygons::with_capacity(expolys.len());
     for exp in expolys {
         let pp = exp.simplify_p_dp_rings_faithful(tolerance);
-        let simplified = to_polygons_paths(&cl::simplify_polygons(&polygons_provider(&pp), cl::PolyFillType::pftNonZero));
+        let simplified = cu::cpp::simplify_polygons(&pp, false);
         out.extend(union_ex(&simplified));
     }
     out

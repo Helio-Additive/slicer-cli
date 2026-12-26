@@ -157,7 +157,8 @@ fn make_step(live: &libslic3r::print::Print) -> Result<(WipeTowerStep, MadeTower
 
 /// The step `psSkirtBrim` of `Print::process()` before it makes the brim: `objPrintVec`, with the place of each object in
 /// the print, and `printExtruders`.
-// FIDELITY-NOTE: this is the order of Snapmaker Orca's step; OrcaSlicer's (Print.cpp:3692-3959) is not ported yet.
+// FIDELITY-NOTE: the part for a print by object (3718-3848) is Snapmaker Orca's; OrcaSlicer's is not ported yet, and
+// `process_skirt_brim` refuses such a print.
 fn brim_filaments(print: &Print<'_>, tool_ordering: &ToolOrdering) -> BrimFilaments {
     let objects = print.objects();
     // `layers_to_print.front().first`
@@ -196,13 +197,21 @@ fn brim_filaments(print: &Print<'_>, tool_ordering: &ToolOrdering) -> BrimFilame
             wall_filaments.fold(print.config().floats("filament_diameter").len() as u32, u32::min)
         })
     };
+    // Print.cpp:3904-3927. Resolve mixed filament virtual slots to physical components so brim
+    // extruder matching works correctly (mixed slot IDs are not present
+    // in printExtruders after ToolOrdering::resolve_mixed_filaments).
+    let resolution = tool_ordering.layer_tools().first().map(|first_lt| &first_lt.mixed_filament_resolution);
+    let physical = |ext_1based: u32| match resolution.and_then(|resolution| resolution.get(&ext_1based.wrapping_sub(1))) {
+        Some(component) if ext_1based != 0 => component + 1,
+        _ => ext_1based,
+    };
     let mut object_filaments: Vec<(usize, u32)> = Vec::new();
     for instance in &print_object_instances_ordering {
         if !object_filaments.iter().any(|(object_idx, _)| *object_idx == instance.object_idx) {
-            object_filaments.push((instance.object_idx, object_extruder(instance.object_idx)));
+            object_filaments.push((instance.object_idx, physical(object_extruder(instance.object_idx))));
         }
     }
-    BrimFilaments { objects: object_filaments, print_extruders }
+    BrimFilaments { objects: object_filaments, print_extruders, nozzle_group_result: print.get_layered_nozzle_group_result().cloned() }
 }
 
 impl Print<'_> {

@@ -1762,7 +1762,8 @@ pub mod loops {
     };
     use super::auto_width::{bed_support_islands, config_brim_width_by_volume_groups, get_temperature_from_extruder, getadhesion_coeff, make_brim_ears};
     use super::optimize_polylines_by_reversing;
-    use crate::clipper::{ClipType, JoinType, PolyFillType, PolyTree};
+    use crate::clipper::{ClipType, JoinType, PolyFillType};
+    pub use crate::clipper_utils::cpp::union_pt_chained_outside_in;
     use crate::clipper_utils as u;
     use crate::clipper_utils::ApplySafetyOffset;
     use crate::config::ConfigOptionResolver;
@@ -1823,41 +1824,6 @@ pub mod loops {
     /// ExPolygon.hpp `Polygons to_polygons(const ExPolygons &src)`: of every expolygon its contour, then its holes.
     fn to_polygons(expolygons: &[ExPolygon]) -> Polygons {
         crate::geometry::to_polygons(expolygons)
-    }
-
-    /// ClipperUtils.cpp:999-1017
-    /// C++: `static void traverse_pt_outside_in(ClipperLib::PolyNodes &&nodes, Polygons *retval)`
-    fn traverse_pt_outside_in(tree: &PolyTree, nodes: &[usize], retval: &mut Polygons) {
-        // collect ordering points
-        let mut ordering_points: Vec<Point> = Vec::with_capacity(nodes.len());
-        for &node in nodes {
-            let front = &tree.node(node).contour[0];
-            ordering_points.push(Point::new(front.x as i64, front.y as i64));
-        }
-
-        // Perform the ordering, push results recursively.
-        //FIXME pass the last point to chain_clipper_polynodes?
-        // ShortestPath.cpp:1975-1978 `chain_clipper_polynodes(points, items)` is `chain_path_items`: the items in
-        // the order `chain_segments_greedy` gives their points.
-        for idx in crate::shortest_path::chain_points(&ordering_points, None) {
-            let node = nodes[idx];
-            retval.push(Polygon::from_points(tree.node(node).contour.iter().map(|q| Point::new(q.x as i64, q.y as i64)).collect()));
-            if tree.is_hole(node) {
-                // Orient a hole, which is clockwise oriented, to CCW.
-                retval.last_mut().unwrap().reverse();
-            }
-            // traverse the next depth
-            traverse_pt_outside_in(tree, &tree.node(node).childs, retval);
-        }
-    }
-
-    /// ClipperUtils.cpp:1019-1024 `Polygons union_pt_chained_outside_in(const Polygons &subject)`, with
-    /// `union_pt` (ClipperUtils.cpp:962-965): a PolyTree by an even-odd union, which unites nothing.
-    pub fn union_pt_chained_outside_in(subject: &[Polygon]) -> Polygons {
-        let mut retval: Polygons = Vec::new();
-        let tree: PolyTree = u::clipper_do::<PolyTree>(ClipType::ctUnion, &cu::polygons_provider(subject), &crate::clipper::Paths::new(), PolyFillType::pftEvenOdd);
-        traverse_pt_outside_in(&tree, &tree.root.childs, &mut retval);
-        retval
     }
 
     /// ExtrusionEntity.hpp:732-744
@@ -3226,6 +3192,33 @@ pub mod loops {
     type _PrintInstance = PrintInstance;
 }
 
+/// The brim of one instance of an object, of an engine that makes them by instance (OrcaSlicer: Print.hpp
+/// `m_objectBrimAreasByInstance` and `m_brimMapByInstance`), in print coordinates.
+#[derive(Clone, Debug, Default)]
+pub struct InstanceBrim {
+    pub area: ExPolygons,
+    pub brim: crate::extrusion_entity::ExtrusionEntityCollection,
+}
+
+/// The brims of the instances of an object, by the place of the instance in the object, and its
+/// `firstLayerObjectBrimBoundingBox`.
+#[derive(Clone, Debug, Default)]
+pub struct ObjectBrims {
+    pub instances: std::collections::BTreeMap<usize, InstanceBrim>,
+    pub first_layer_box: crate::geometry::BoundingBox,
+}
+
+impl ObjectBrims {
+    /// What `make_brim()` left of `object` in `print`.
+    pub fn of(print: &crate::print::faithful::Print, object: &crate::print::faithful::PrintObject) -> Self {
+        let id = object.id();
+        ObjectBrims {
+            instances: print.m_instance_brims.range((id, 0)..=(id, usize::MAX)).map(|(key, brim)| (key.1, brim.clone())).collect(),
+            first_layer_box: object.firstLayerObjectBrimBoundingBox,
+        }
+    }
+}
+
 /// R1023 (gate LIVE_BRIM_PIN) — the brim of the live job, made by the pin's `make_brim`
 /// (Brim.cpp 1769-1843, [`loops::make_brim_map`]) on a faithful Print of the job, as Print.cpp
 /// 2700-2760 does in the psSkirtBrim step:
@@ -3244,6 +3237,7 @@ pub mod loops {
 /// after adding the shift, GCode.cpp 5925-5937), and the brim's islands area (Print.cpp 2756).
 /// The live support layers are not handed over yet (no support brim map).
 pub mod live {
+    use super::ObjectBrims;
     use crate::config::ConfigOptionResolver;
     use crate::extrusion_entity::{ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionPath};
     use crate::flow::{FlowResult, FlowRole};
@@ -3333,7 +3327,25 @@ pub mod live {
         fake_tower: Option<(&[(f32, Vec<crate::geometry::Polyline>)], [f32; 2])>,
         first_layer_extruders: Option<&[u32]>,
     ) -> FlowResult<(Vec<(ExtrusionEntityCollection, ExtrusionEntityCollection)>, Polygons)> {
+        let (brims, _, islands_area) = make_live_brims(model, full_config, objects, fake_tower, first_layer_extruders, None)?;
+        Ok((brims, islands_area))
+    }
+
+    /// [`make_live_brim_with_fake_tower`] with the brims by instance, in print coordinates, of an engine that makes them.
+    /// `nozzle_group_result`: the nozzles that the step psWipeTower gave the filaments.
+    #[allow(clippy::type_complexity)]
+    pub fn make_live_brims(
+        model: &Model,
+        full_config: &DynamicPrintConfig,
+        objects: &[LiveObjectFirstLayer<'_>],
+        fake_tower: Option<(&[(f32, Vec<crate::geometry::Polyline>)], [f32; 2])>,
+        first_layer_extruders: Option<&[u32]>,
+        nozzle_group_result: Option<std::sync::Arc<crate::multi_nozzle_utils::LayeredNozzleGroupResult>>,
+    ) -> FlowResult<(Vec<(ExtrusionEntityCollection, ExtrusionEntityCollection)>, Vec<ObjectBrims>, Polygons)> {
         let mut print = crate::support::tree_support_3d::assemble_faithful_print(model, full_config);
+        if nozzle_group_result.is_some() {
+            print.m_nozzle_group_result = nozzle_group_result;
+        }
         if let Some((outer_wall, pos)) = fake_tower {
             print.m_fake_wipe_tower.pos = pos;
             print.m_fake_wipe_tower.outer_wall =
@@ -3411,8 +3423,10 @@ pub mod live {
         )?;
         // Per object: its brim and its supports' brim (brimMap, supportBrimMap).
         let mut out = Vec::with_capacity(objects.len());
+        let mut object_brims: Vec<ObjectBrims> = Vec::with_capacity(objects.len());
         for live in objects {
             let mut brim = ExtrusionEntityCollection::new();
+            let mut instance_brims = ObjectBrims::default();
             let mut support_brim = ExtrusionEntityCollection::new();
             if let Some(object) = print.m_objects.iter().find(|o| o.model_object(&print).id() == model.objects[live.model_object].id()) {
                 // From print coordinates (absolute, plate 1) into the live frame: minus the origin.
@@ -3423,10 +3437,12 @@ pub mod live {
                 if let Some(entities) = support_brim_map.get(&object.id()) {
                     support_brim = translated(entities, back);
                 }
+                instance_brims = ObjectBrims::of(&print, object);
             }
             out.push((brim, support_brim));
+            object_brims.push(instance_brims);
         }
-        Ok((out, islands_area))
+        Ok((out, object_brims, islands_area))
     }
 }
 

@@ -453,9 +453,9 @@ impl<'a> GCode<'a> {
         Ok(gcode)
     }
 
-    /// GCode.cpp:6018-6029 `find_skirt_brim_group_idx`. An object of the print stands for one instance.
-    fn find_skirt_brim_group_idx(&self, object_idx: usize) -> Option<usize> {
-        self.print.skirt_brim_groups().iter().position(|group| group.instances.contains(&object_idx))
+    /// GCode.cpp:6018-6029 `find_skirt_brim_group_idx`. The instance is its place in `Print::instances()`.
+    fn find_skirt_brim_group_idx(&self, instance: usize) -> Option<usize> {
+        self.print.skirt_brim_groups().iter().position(|group| group.instances.contains(&instance))
     }
 
     /// GCode.cpp:6031-6051
@@ -464,7 +464,7 @@ impl<'a> GCode<'a> {
         if print.config().int("skirt_type") != SkirtType::StPerObject.to_int() || !layer_tools.has_skirt {
             return Ok(String::new());
         }
-        let Some(group_idx) = self.find_skirt_brim_group_idx(instance.object_idx) else { return Ok(String::new()) };
+        let Some(group_idx) = self.find_skirt_brim_group_idx(instance.unique_id) else { return Ok(String::new()) };
         let group = &print.skirt_brim_groups()[group_idx];
         if group.skirt.entities.is_empty() {
             return Ok(String::new());
@@ -486,8 +486,8 @@ impl<'a> GCode<'a> {
         }
 
         let wait_for_owner_filament = has_bed_exclude_volumes(&self.m_config) && active_bed_exclude_volume_mode(&self.m_config) != BedExcludeVolumeMode::Shared;
-        let Some(group_idx) = self.find_skirt_brim_group_idx(instance.object_idx) else { return Ok(gcode) };
-        for brim in print.skirt_brim_groups()[group_idx].brims.iter().filter(|brim| brim.instances.contains(&instance.object_idx)) {
+        let Some(group_idx) = self.find_skirt_brim_group_idx(instance.unique_id) else { return Ok(gcode) };
+        for brim in print.skirt_brim_groups()[group_idx].brims.iter().filter(|brim| brim.instances.contains(&instance.unique_id)) {
             // Combined brims have an explicit owner filament. Waiting for that
             // filament is only required when each nozzle has different obstacles.
             // Otherwise retain Orca's established first-visit emission order.
