@@ -940,11 +940,15 @@ pub fn add_extra_point(polygon: &crate::geometry::Polygon, scale_range: f64) -> 
         return polygon.clone();
     }
     let bbox = polygon.bounding_box();
-    // WipeTower.cpp:426 — X at the bbox centre, Y at the bbox bottom.
-    let anchor = Vec2f::new(
-        ((bbox.min.x + bbox.max.x) as f64 / 2.0) as f32,
-        bbox.min.y as f32,
-    );
+    // WipeTower.cpp:426 — X at the bbox centre, Y at the bbox bottom. The centre is a point of whole units: on a tower whose
+    // ribs mirror each other the half unit decides which of the two edges is the nearest.
+    // Gate RIB_GAP_WHOLE_CENTER (faithful); `=0`: with the half unit, as before.
+    let center = if crate::faithful_gate("RIB_GAP_WHOLE_CENTER") {
+        bbox.center().x as f32
+    } else {
+        ((bbox.min.x + bbox.max.x) as f64 / 2.0) as f32
+    };
+    let anchor = Vec2f::new(center, bbox.min.y as f32);
 
     // :429-446 — the edge whose midpoint is nearest the anchor.
     let mut closest_edge_idx = 0usize;
