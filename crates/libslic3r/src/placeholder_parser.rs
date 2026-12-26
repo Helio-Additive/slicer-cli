@@ -39,6 +39,7 @@ use crate::flow::FlowRole;
 use crate::geometry::Vec2d;
 use crate::print_config::config_def::{print_config_def, DynamicPrintConfig};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 
 // PlaceholderParser.cpp:70  #define L(s) (s)
 // PlaceholderParser.cpp:71  #define _(s) Slic3r::I18N::translate(s)
@@ -3115,6 +3116,8 @@ pub struct MacroContext<'a> {
     pub current_extruder_id: usize,
     pub context_data: Option<&'a mut ContextData>,
     pub just_boolean_expression: bool,
+    /// OrcaSlicer's `MyContext::deferred_tags`: what `PlaceholderParser::set_deferred` was given.
+    pub deferred_tags: Option<&'a BTreeSet<String>>,
 }
 
 /// PlaceholderParser.cpp:1516-1539 `static std::string process_macro(const std::string &templ, client::MyContext &context)`
@@ -3240,12 +3243,14 @@ impl PlaceholderValue for Box<dyn ConfigOption> {
 pub struct PlaceholderParser<'a> {
     m_config: DynamicConfig,
     m_external_config: Option<&'a DynamicConfig>,
+    /// OrcaSlicer's PlaceholderParser.hpp:94 `std::set<std::string> m_deferred_tags`
+    m_deferred_tags: BTreeSet<String>,
 }
 
 impl<'a> PlaceholderParser<'a> {
     /// PlaceholderParser.cpp:73-78 `PlaceholderParser::PlaceholderParser(const DynamicConfig *external_config)`
     pub fn new(external_config: Option<&'a DynamicConfig>) -> Self {
-        let mut pp = PlaceholderParser { m_config: DynamicConfig::new(), m_external_config: external_config };
+        let mut pp = PlaceholderParser { m_config: DynamicConfig::new(), m_external_config: external_config, m_deferred_tags: BTreeSet::new() };
         crate::engine::engine().placeholder_parser(&mut pp);
         pp
     }
@@ -3319,6 +3324,14 @@ impl<'a> PlaceholderParser<'a> {
         self.m_config.set_key_value(key, value.into_config_option());
     }
 
+    /// OrcaSlicer's PlaceholderParser.hpp:63-65 `void set_deferred(const std::string &key, const std::string &tag)`: sets
+    /// a value known only after the G-code is generated, as a tag that post-processing replaces. A template may print it
+    /// or join it to text, and a calculation or a comparison on it throws.
+    pub fn set_deferred(&mut self, key: &str, tag: &str) {
+        self.set(key, tag);
+        self.m_deferred_tags.insert(tag.to_string());
+    }
+
     /// PlaceholderParser.hpp:47 `DynamicConfig& config_writable()`
     pub fn config_writable(&mut self) -> &mut DynamicConfig {
         &mut self.m_config
@@ -3372,6 +3385,7 @@ impl<'a> PlaceholderParser<'a> {
             current_extruder_id: current_extruder_id as usize,
             context_data,
             just_boolean_expression: false,
+            deferred_tags: Some(&self.m_deferred_tags),
         };
         crate::engine::engine().process_macro(templ, context)
     }
@@ -3396,6 +3410,7 @@ impl<'a> PlaceholderParser<'a> {
             context_data: None,
             // Let the macro processor parse just a boolean expression, not the full macro language.
             just_boolean_expression: true,
+            deferred_tags: None,
         };
         Ok(crate::engine::engine().process_macro(templ, context)? == "true")
     }
@@ -4178,8 +4193,8 @@ pub mod boost_regex {
         }
     }
 
-    /// `regex_match(subject, regex(pattern))`: `Err` carries `regex_error::what()`.
-    pub fn regex_match(subject: &[u8], pattern: &[u8]) -> Result<bool, String> {
+    /// `regex(pattern)`: the expression and its number of marked sub-expressions, or `regex_error::what()`.
+    fn compile(pattern: &[u8]) -> Result<(Node, usize), String> {
         let mut parser = Parser { p: pattern, pos: 0, mark_count: 0, max_backref: 0 };
         let node = parser.parse_alt(0)?;
         if parser.pos != pattern.len() {
@@ -4189,9 +4204,123 @@ pub mod boost_regex {
             return Err(parser.err_msg(parser.pos, "Found a backreference to a non-existant sub-expression."));
         }
         let _ = ERROR_BACKREF;
-        let mut m = Matcher { s: subject, caps: vec![None; parser.mark_count + 1], steps: 0 };
+        Ok((node, parser.mark_count))
+    }
+
+    /// `regex_match(subject, regex(pattern))`: `Err` carries `regex_error::what()`.
+    pub fn regex_match(subject: &[u8], pattern: &[u8]) -> Result<bool, String> {
+        let (node, mark_count) = compile(pattern)?;
+        let mut m = Matcher { s: subject, caps: vec![None; mark_count + 1], steps: 0 };
         let len = subject.len();
         Ok(m.m(&node, 0, &mut |_me: &mut Matcher, p: usize| p == len))
+    }
+
+    /// `regex_replace(subject, regex(pattern), format)` with the default flags: every match is replaced, and `format` is
+    /// a Perl format string.
+    pub fn regex_replace(subject: &[u8], pattern: &[u8], format: &[u8]) -> Result<Vec<u8>, String> {
+        let (node, mark_count) = compile(pattern)?;
+        let mut out = Vec::new();
+        let mut copied = 0; // the end of the last match
+        let mut not_initial_null = false;
+        // regex_iterator.hpp `next()`: the search starts where the last match ends, and after an empty match an
+        // empty match there does not count again (match_not_initial_null).
+        loop {
+            let search_base = copied;
+            let mut found = None;
+            for start in search_base..=subject.len() {
+                let mut m = Matcher { s: subject, caps: vec![None; mark_count + 1], steps: 0 };
+                let mut end = None;
+                if m.m(&node, start, &mut |_me: &mut Matcher, p: usize| {
+                    if not_initial_null && p == search_base {
+                        return false;
+                    }
+                    end = Some(p);
+                    true
+                }) {
+                    m.caps[0] = end.map(|end| (start, end));
+                    found = Some(m.caps);
+                    break;
+                }
+            }
+            let Some(caps) = found else {
+                break;
+            };
+            let (start, end) = caps[0].expect("the whole match");
+            out.extend_from_slice(&subject[copied..start]);
+            format_match(&mut out, subject, &caps, copied, format);
+            copied = end;
+            not_initial_null = start == end;
+        }
+        out.extend_from_slice(&subject[copied..]);
+        Ok(out)
+    }
+
+    /// regex_format.hpp `basic_regex_formatter` of a Perl format string: `$&`, `` $` ``, `$'`, `$$`, `$1`, `${1}` and the
+    /// escape sequences. `prefix` is where the text before the match starts.
+    ///
+    /// FIDELITY-NOTE: `$+`, `$^N`, `${^MATCH}`, `$+{name}`, `\x..`, `\c.`, `\0..` and the case changes `\u \l \U \L \E` are not
+    /// read as such: their characters are copied.
+    fn format_match(out: &mut Vec<u8>, subject: &[u8], caps: &[Option<(usize, usize)>], prefix: usize, format: &[u8]) {
+        let mut put = |out: &mut Vec<u8>, index: usize| {
+            if let Some((a, b)) = caps.get(index).copied().flatten() {
+                out.extend_from_slice(&subject[a..b]);
+            }
+        };
+        let number = |at: usize| {
+            let digits = format[at.min(format.len())..].iter().take_while(|c| c.is_ascii_digit()).count();
+            std::str::from_utf8(&format[at.min(format.len())..][..digits]).ok().and_then(|s| s.parse::<usize>().ok()).map(|v| (v, digits))
+        };
+        let (start, end) = caps[0].expect("the whole match");
+        let mut i = 0;
+        while i < format.len() {
+            let next = format.get(i + 1).copied();
+            match (format[i], next) {
+                (b'$', Some(b'$')) => out.push(b'$'),
+                (b'$', Some(b'&')) => put(out, 0),
+                (b'$', Some(b'`')) => out.extend_from_slice(&subject[prefix..start]),
+                (b'$', Some(b'\'')) => out.extend_from_slice(&subject[end..]),
+                (b'$', Some(b'{')) => match number(i + 2) {
+                    Some((index, digits)) if format.get(i + 2 + digits) == Some(&b'}') => {
+                        put(out, index);
+                        i += digits + 1;
+                    }
+                    _ => {
+                        out.push(b'$');
+                        i += 1;
+                        continue;
+                    }
+                },
+                (b'$', _) => match number(i + 1) {
+                    Some((index, digits)) => {
+                        put(out, index);
+                        i += digits + 1;
+                        continue;
+                    }
+                    None => {
+                        out.push(b'$');
+                        i += 1;
+                        continue;
+                    }
+                },
+                (b'\\', Some(c)) => match c {
+                    b'a' => out.push(0x07),
+                    b'f' => out.push(0x0c),
+                    b'n' => out.push(b'\n'),
+                    b'r' => out.push(b'\r'),
+                    b't' => out.push(b'\t'),
+                    b'v' => out.push(0x0b),
+                    b'e' => out.push(0x1b),
+                    b'1'..=b'9' => put(out, (c - b'0') as usize),
+                    _ => out.push(c),
+                },
+                (c, _) => {
+                    out.push(c);
+                    i += 1;
+                    continue;
+                }
+            }
+            i += 2;
+        }
     }
 }
 

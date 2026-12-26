@@ -2,8 +2,11 @@
 //! engine's classes are set from them.
 
 use crate::print_apply::object_config_from_model_object;
-use crate::print_config::variants::{FILAMENT_DEV_OPTIONS, FILAMENT_OPTIONS_WITH_VARIANT};
-use crate::print_config::{normalize_fdm_1, normalize_fdm_2};
+use crate::print_config::variants::{
+    ensure_filament_variant_columns, update_values_to_printer_extruders, update_values_to_printer_extruders_for_multiple_filaments, FILAMENT_DEV_OPTIONS,
+    FILAMENT_OPTIONS_WITH_VARIANT, PRINTER_OPTIONS_WITH_VARIANT_1, PRINTER_OPTIONS_WITH_VARIANT_2, PRINT_OPTIONS_WITH_VARIANT,
+};
+use crate::print_config::{get_extruder_nozzle_volume_count, has_multi_variant_filament, normalize_fdm_1, normalize_fdm_2, support_different_extruders};
 use crate::print_region::collect_object_printing_extruders;
 use crate::gcode::g_code_processor::{BED_TEMP_TOO_HIGH_THAN_FILAMENT, NOT_SUPPORT_TRADITIONAL_TIMELAPSE, NOZZLE_HRC_CHECKER};
 use crate::print_config::enums::BedType;
@@ -14,7 +17,7 @@ use libslic3r::app_slice::plate_report::{feature_type_times, PlateTimes};
 use libslic3r::gcode::g_code_processor::{ETimeMode, PrintEstimatedStatistics, SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER};
 use libslic3r::config::{CfgResult, ConfigBase, ConfigOptionBools, ConfigOptionInts, ConfigOptionResolver, ConfigOptionStrings, ConfigurationError};
 use libslic3r::custom_g_code::Type;
-use libslic3r::engine::FrontEndJob;
+use libslic3r::engine::{FrontEndJob, PrintApplySettings};
 use libslic3r::geometry::geometry::Transform3d;
 use libslic3r::model::{Model, ModelObject, ModelVolume, ModelVolumeType};
 use libslic3r::print_apply::{generate_print_object_regions, painting_extruders_of, LayerRanges};
@@ -127,9 +130,14 @@ pub fn slice_warning_sentence(key: &str, config: &DynamicPrintConfig, used_extru
 /// What the command line does with a plate's settings before it hands them to `Print::apply` (the front end's
 /// `normalize_plate_before_apply` of its cli_plate_print.cpp), and what `Print::apply` (PrintApply.cpp:1348-1500 and
 /// 2290-2330) changes in them.
-pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEndJob<'_>) -> Result<(), String> {
+pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEndJob<'_>) -> Result<PrintApplySettings, String> {
     refuse_not_ported(config)?;
-    (|| -> CfgResult<()> {
+    (|| -> CfgResult<PrintApplySettings> {
+        // cli_plate_print.cpp:265-273: a project that stores one value per filament but one filament_extruder_variant entry.
+        let presets = config.option("filament_settings_id").and_then(|opt| opt.as_vector_base()).map_or(0, |vec| vec.size());
+        if presets > 0 {
+            ensure_filament_variant_columns(config, presets)?;
+        }
         normalize_filament_config_vectors(config)?;
         normalize_fdm_1(config)?;
         filament_map_names_nozzles(config)?;
@@ -137,9 +145,39 @@ pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEnd
         // first time: only the second count of the filaments shows.
         let used_filaments = used_filaments(config, job.model);
         normalize_fdm_2(config, num_object_instances(job) as i32, used_filaments.len() as i32)?;
-        Ok(())
+        values_of_extruder_variants(config)
     })()
     .map_err(|e: ConfigurationError| e.to_string())
+}
+
+/// PrintApply.cpp:1451-1497, in `Print::apply()`: the settings with a value for each variant keep those of the printer's
+/// extruders, and the filaments' those of the extruder each filament is assigned to.
+///
+/// PARTIAL: the filaments' values of a slice that moved filaments between nozzles (`is_support_dynamic_nozzle_map`), which only
+/// a second `Print::apply` after it has.
+fn values_of_extruder_variants(config: &mut DynamicPrintConfig) -> CfgResult<PrintApplySettings> {
+    let mut extruder_count = 1;
+    let different_extruder = support_different_extruders(config, &mut extruder_count);
+    let mut nozzle_volume_types = Vec::new();
+    let extruder_volume_type_count = get_extruder_nozzle_volume_count(config, extruder_count, &mut nozzle_volume_types);
+    let mut applied = PrintApplySettings::default();
+    if extruder_count > 1 || different_extruder {
+        let mut update = |key_set: &std::collections::BTreeSet<&'static str>, id_name: &str, variant_name: &str, stride: usize| {
+            update_values_to_printer_extruders(config, extruder_count, extruder_volume_type_count, &nozzle_volume_types, key_set, id_name, variant_name, stride)
+        };
+        // variant_2 must be processed first, because variant_1 will make `printer_extruder_id` and `printer_extruder_variant` half of the size that makes `get_index_for_extruder` no longer work properly
+        update(&PRINTER_OPTIONS_WITH_VARIANT_2, "printer_extruder_id", "printer_extruder_variant", 2)?;
+        update(&PRINTER_OPTIONS_WITH_VARIANT_1, "printer_extruder_id", "printer_extruder_variant", 1)?;
+        //update print config related with variants
+        applied.print_variant_index = update(&PRINT_OPTIONS_WITH_VARIANT, "print_extruder_id", "print_extruder_variant", 1)?;
+    }
+    // Orca: also on a printer with a single extruder variant once a filament defines several (e.g. Standard and High Flow), so
+    // each filament takes its variant for that extruder.
+    if extruder_count > 1 || different_extruder || has_multi_variant_filament(config) {
+        applied.ori_full_print_config = Some(config.clone());
+        update_values_to_printer_extruders_for_multiple_filaments(config, extruder_count, extruder_volume_type_count)?;
+    }
+    Ok(applied)
 }
 
 /// The printers and settings whose part of OrcaSlicer is not in this program.
@@ -147,14 +185,6 @@ fn refuse_not_ported(config: &DynamicPrintConfig) -> Result<(), String> {
     let refuse = |what: &str| Err(format!("{what} not in the Rust program yet; slicer_cli-orcaslicer takes them"));
     if config.boolean("belt_printer") {
         return refuse("belt printers are");
-    }
-    if config.floats("nozzle_diameter").len() > 1 {
-        return refuse("printers with several nozzles are");
-    }
-    let variants: std::collections::BTreeSet<&str> =
-        config.strings("extruder_variant_list").iter().flat_map(|list| list.split(',')).filter(|variant| !variant.is_empty()).collect();
-    if variants.len() > 1 || config.strings("filament_extruder_variant").len() > config.floats("filament_diameter").len() {
-        return refuse("printers and filaments with several nozzle variants are");
     }
     Ok(())
 }

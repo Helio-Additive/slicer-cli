@@ -9,11 +9,16 @@
 //! - the skipper is `ascii_char_skipper_parser`: blanks, tabs and line ends, and an exception for anything that is
 //!   not ASCII outside text and string literals;
 //! - a branch that is not taken is still parsed, with its values empty (`MyContext::skipping()`).
+//!
+//! OrcaSlicer's file is a later state of the same one. What it reads differently is asked of `Language`, with the line
+//! numbers of `references/OrcaSlicer/src/libslic3r/PlaceholderParser.cpp` where a line says so. Its
+//! `check_inactive_branches`, which only its profile validator sets, is left out.
 
 use libslic3r::config::{
     ConfigBase, ConfigOption, ConfigOptionBool, ConfigOptionBools, ConfigOptionDef, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts,
-    ConfigOptionPercent, ConfigOptionResolver, ConfigOptionString, ConfigOptionStrings, ConfigOptionType, ConfigurationError, DynamicConfig,
+    ConfigOptionPercent, ConfigOptionResolver, ConfigOptionString, ConfigOptionStrings, ConfigOptionType, ConfigurationError, DynamicConfig, FloatOrPercent,
 };
+use libslic3r::flow::{Flow, FlowRole};
 use libslic3r::geometry::Vec2d;
 use libslic3r::placeholder_parser::{
     boost_regex, cfg_err, expectation_failure, extract_int_i32, float_or_percent_is_percent, format_printf_d, format_printf_f, is_alnum, is_alpha,
@@ -22,6 +27,7 @@ use libslic3r::placeholder_parser::{
 };
 use libslic3r::print_config::config_def::print_config_def;
 use std::cell::{Cell, Ref, RefCell};
+use std::collections::BTreeSet;
 use std::ops::Deref;
 
 /// 65-71 the body of `PlaceholderParser::PlaceholderParser(const DynamicConfig *external_config)`
@@ -46,6 +52,13 @@ pub fn opts_equal(config_old: &DynamicConfig, config_new: &DynamicConfig, opt_ke
         Some(opt_old) if opt_new.r#type() == opt_old.r#type() => opt_new.operator_eq(opt_old),
         _ => Ok(false),
     }
+}
+
+/// Which state of the file is followed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    Snapmaker,
+    Orca,
 }
 
 /// `boost::iterator_range<Iterator>`: byte offsets into the template.
@@ -77,6 +90,17 @@ struct Expr {
     data: Data,
     /// Range of input iterators covering this expression. Used for throwing parse exceptions.
     it_range: IteratorRange,
+    /// OrcaSlicer: always `None` in Snapmaker Orca's language.
+    deferred: Deferred,
+}
+
+/// OrcaSlicer 315 `enum class Deferred : unsigned char { None, Value, Text }`: a deferred string is either one deferred
+/// value or text that contains at least one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Deferred {
+    None,
+    Value,
+    Text,
 }
 
 #[derive(Clone, Copy)]
@@ -87,7 +111,10 @@ enum Function2ParamsType {
 
 impl Expr {
     fn new() -> Self {
-        Expr { data: Data::Empty, it_range: (SINGULAR, SINGULAR) }
+        Expr::with(Data::Empty, (SINGULAR, SINGULAR))
+    }
+    fn with(data: Data, it_range: IteratorRange) -> Self {
+        Expr { data, it_range, deferred: Deferred::None }
     }
     fn is_empty(&self) -> bool {
         self.data == Data::Empty
@@ -105,6 +132,7 @@ impl Expr {
     /// 223-229 `reset()`: the range stays.
     fn reset(&mut self) {
         self.data = Data::Empty;
+        self.deferred = Deferred::None;
     }
     fn b(&self) -> bool {
         matches!(self.data, Data::Bool(true))
@@ -156,8 +184,8 @@ impl Expr {
         match self.data {
             // Inside an if / else block to be skipped.
             Data::Empty => Ok(Expr::new()),
-            Data::Int(i) => Ok(Expr { data: Data::Int(i.wrapping_neg()), it_range }),
-            Data::Double(d) => Ok(Expr { data: Data::Double(-d), it_range }),
+            Data::Int(i) => Ok(Expr::with(Data::Int(i.wrapping_neg()), it_range)),
+            Data::Double(d) => Ok(Expr::with(Data::Double(-d), it_range)),
             _ => Err(self.throw_exception("Cannot apply unary minus operator.")),
         }
     }
@@ -166,7 +194,7 @@ impl Expr {
     fn unary_integer(&self, start_pos: usize) -> TResult<Expr> {
         match self.data {
             Data::Empty => Ok(Expr::new()),
-            Data::Int(_) | Data::Double(_) => Ok(Expr { data: Data::Int(self.as_i()), it_range: (start_pos, self.it_range.1) }),
+            Data::Int(_) | Data::Double(_) => Ok(Expr::with(Data::Int(self.as_i()), (start_pos, self.it_range.1))),
             _ => Err(self.throw_exception("Cannot convert to integer.")),
         }
     }
@@ -175,16 +203,35 @@ impl Expr {
     fn round(&self, start_pos: usize) -> TResult<Expr> {
         match self.data {
             Data::Empty => Ok(Expr::new()),
-            Data::Int(_) | Data::Double(_) => Ok(Expr { data: Data::Int(self.as_i_rounded()), it_range: (start_pos, self.it_range.1) }),
+            Data::Int(_) | Data::Double(_) => Ok(Expr::with(Data::Int(self.as_i_rounded()), (start_pos, self.it_range.1))),
             _ => Err(self.throw_exception("Cannot round a non-numeric value.")),
         }
+    }
+
+    /// OrcaSlicer 445-458 `expr floor(const Iterator start_pos) const`: an empty value, in a block to be skipped, throws too.
+    fn floor(&self, start_pos: usize) -> TResult<Expr> {
+        self.integer_of(start_pos, f64::floor, "Cannot floor a non-numeric value.")
+    }
+
+    /// OrcaSlicer 460-473 `expr ceil(const Iterator start_pos) const`
+    fn ceil(&self, start_pos: usize) -> TResult<Expr> {
+        self.integer_of(start_pos, f64::ceil, "Cannot ceil a non-numeric value.")
+    }
+
+    fn integer_of(&self, start_pos: usize, fun: fn(f64) -> f64, err_msg: &str) -> TResult<Expr> {
+        let value = match self.data {
+            Data::Int(i) => i,
+            Data::Double(d) => fun(d) as i32,
+            _ => return Err(self.throw_exception(err_msg)),
+        };
+        Ok(Expr::with(Data::Int(value), (start_pos, self.it_range.1)))
     }
 
     /// 364-378 `expr unary_not(const Iterator start_pos) const`
     fn unary_not(&self, start_pos: usize) -> TResult<Expr> {
         match self.data {
             Data::Empty => Ok(Expr::new()),
-            Data::Bool(b) => Ok(Expr { data: Data::Bool(!b), it_range: (start_pos, self.it_range.1) }),
+            Data::Bool(b) => Ok(Expr::with(Data::Bool(!b), (start_pos, self.it_range.1))),
             _ => Err(self.throw_exception("Cannot apply a not operator.")),
         }
     }
@@ -193,12 +240,23 @@ impl Expr {
     fn add_assign(&mut self, rhs: &Expr) -> TResult<()> {
         if self.is_empty() {
             // Inside an if / else block to be skipped.
+        } else if self.deferred == Deferred::Value && (!matches!(rhs.data, Data::Str(_)) || rhs.deferred == Deferred::Value) {
+            // OrcaSlicer 495-497: a deferred value added to a number or to another deferred value is meant as a sum.
+            self.throw_if_deferred()?;
+        } else if rhs.deferred == Deferred::Value && !matches!(self.data, Data::Str(_)) {
+            rhs.throw_if_deferred()?;
         } else if let Data::Str(s) = &mut self.data {
             // Convert the right hand side to string and append.
             s.push_str(&rhs.to_string());
+            if self.deferred() || rhs.deferred() {
+                self.deferred = Deferred::Text;
+            }
         } else if let Data::Str(s) = &rhs.data {
             // Conver the left hand side to string, append rhs.
             self.data = Data::Str(self.to_string() + s);
+            if rhs.deferred() {
+                self.deferred = Deferred::Text;
+            }
         } else {
             let err_msg = "Cannot add non-numeric types.";
             self.throw_if_not_numeric(err_msg)?;
@@ -287,6 +345,8 @@ impl Expr {
             // Inside an if / else block to be skipped
             return Ok(());
         }
+        lhs.throw_if_deferred()?;
+        rhs.throw_if_deferred()?;
         let cannot_compare = || expectation_failure(lhs.it_range.0, rhs.it_range.1, "*Cannot compare the types.");
         let value = if lhs.numeric_type() && rhs.numeric_type() {
             // Both types are numeric.
@@ -398,6 +458,7 @@ impl Expr {
             Data::Str(s) => s,
             _ => return Err(lhs.throw_exception("Left hand side of a regex match must be a string.")),
         };
+        lhs.throw_if_deferred()?;
         match boost_regex::regex_match(subject.as_bytes(), &src[rhs.0 + 1..rhs.1 - 1]) {
             Ok(result) => Ok(Some(result != (op == '!'))),
             // Syntax error in the regular expression
@@ -413,6 +474,27 @@ impl Expr {
         Ok(())
     }
 
+    /// OrcaSlicer 783-802 `static void regex_replace(expr &subject, IteratorRange &pattern, expr &replacement)`: replace
+    /// every match of the regular expression `pattern` in the string `subject` with `replacement`.
+    fn regex_replace(subject: &mut Expr, src: &[u8], pattern: IteratorRange, replacement: &Expr) -> TResult<()> {
+        if subject.is_empty() {
+            // Inside an if / else block to be skipped
+            return Ok(());
+        }
+        subject.throw_if_deferred()?;
+        let Data::Str(text) = &subject.data else {
+            return Err(subject.throw_exception("regex_replace() first parameter must be a string."));
+        };
+        match boost_regex::regex_replace(text.as_bytes(), &src[pattern.0 + 1..pattern.1 - 1], replacement.to_string().as_bytes()) {
+            Ok(result) => {
+                subject.data = Data::Str(String::from_utf8_lossy(&result).into_owned());
+                Ok(())
+            }
+            // Syntax error in the regular expression
+            Err(what) => Err(expectation_failure(pattern.0, pattern.1, &format!("*Regular expression compilation failed: {what}"))),
+        }
+    }
+
     /// 694-719 `template<bool RegEx> static void one_of_test(const expr &match, const expr &pattern, expr &out)`
     fn one_of_test(match_: &Expr, pattern: &Expr, out: &mut Expr, regex: bool) -> TResult<()> {
         if match_.is_empty() {
@@ -423,6 +505,8 @@ impl Expr {
         if out.b() {
             return Ok(());
         }
+        match_.throw_if_deferred()?;
+        pattern.throw_if_deferred()?;
         let Data::Str(subject) = &match_.data else {
             return Err(match_.throw_exception("one_of(): First parameter (the string to match against) has to be a string value"));
         };
@@ -458,13 +542,20 @@ impl Expr {
     }
 
     /// 733-746 `static void logical_op(expr &lhs, expr &rhs, char op)`
-    fn logical_op(lhs: &mut Expr, rhs: &Expr, op: char) -> TResult<()> {
+    fn logical_op(lhs: &mut Expr, rhs: &Expr, op: char, language: Language) -> TResult<()> {
         if lhs.is_empty() {
             // Inside an if / else block to be skipped
             return Ok(());
         }
+        lhs.throw_if_deferred()?;
+        rhs.throw_if_deferred()?;
         let (Data::Bool(l), Data::Bool(r)) = (&lhs.data, &rhs.data) else {
-            return Err(expectation_failure(lhs.it_range.0, rhs.it_range.1, "*Cannot apply logical operation to non-boolean operators."));
+            let message = match language {
+                Language::Snapmaker => "*Cannot apply logical operation to non-boolean operators.",
+                // 857
+                Language::Orca => "*Cannot apply logical operation to non-boolean operands.",
+            };
+            return Err(expectation_failure(lhs.it_range.0, rhs.it_range.1, message));
         };
         lhs.data = Data::Bool(if op == '|' { *l || *r } else { *l && *r });
         Ok(())
@@ -472,6 +563,13 @@ impl Expr {
 
     /// 750-754 `void throw_exception(const char *message) const`
     fn throw_exception(&self, message: &str) -> Throw {
+        // OrcaSlicer 869-876: the deferred message for a type error on a deferred value, since it holds a tag in place of
+        // the value.
+        let message = if self.deferred() {
+            "This value is known only after the G-code is generated. It can be printed, but not used in a calculation or a comparison."
+        } else {
+            message
+        };
         expectation_failure(self.it_range.0, self.it_range.1, &format!("*{message}"))
     }
 
@@ -481,6 +579,20 @@ impl Expr {
             Ok(())
         } else {
             Err(self.throw_exception(message))
+        }
+    }
+
+    /// OrcaSlicer 316 `bool deferred() const`
+    fn deferred(&self) -> bool {
+        self.deferred != Deferred::None
+    }
+
+    /// OrcaSlicer 884-888 `void throw_if_deferred() const`
+    fn throw_if_deferred(&self) -> TResult<()> {
+        if self.deferred() {
+            Err(self.throw_exception(""))
+        } else {
+            Ok(())
         }
     }
 }
@@ -539,6 +651,15 @@ impl Deref for OptRef<'_> {
     }
 }
 
+/// OrcaSlicer's PrintConfig.cpp 97-124 `filament_extruder_override_keys`
+const FILAMENT_EXTRUDER_OVERRIDE_KEYS: [&str; 19] = [
+    "filament_retraction_length", "filament_z_hop", "filament_z_hop_types", "filament_retract_lift_above", "filament_retract_lift_below",
+    "filament_retract_lift_enforce", "filament_retraction_speed", "filament_deretraction_speed", "filament_retract_restart_extra",
+    "filament_retraction_minimum_travel", "filament_retract_length_toolchange", "filament_retract_restart_extra_toolchange",
+    "filament_wipe_distance", "filament_retract_when_changing_layer", "filament_wipe", "filament_retract_before_wipe",
+    "filament_retract_after_wipe", "filament_long_retractions_when_cut", "filament_retraction_distances_when_cut",
+];
+
 /// 799-1623 `struct MyContext : public ConfigOptionResolver`
 struct MyContext<'a> {
     /// Config provided as a parameter to PlaceholderParser invocation, overriding PlaceholderParser stored config.
@@ -554,7 +675,7 @@ struct MyContext<'a> {
     global_config: Option<RefCell<&'a mut DynamicConfig>>,
     /// Local variables, read / write
     config_local: RefCell<DynamicConfig>,
-    current_extruder_id: usize,
+    current_extruder_id: Cell<usize>,
     /// Random number generator.
     context_data: Option<RefCell<&'a mut ContextData>>,
     /// If false, the macro_processor will evaluate a full macro.
@@ -563,10 +684,14 @@ struct MyContext<'a> {
     error_message: RefCell<String>,
     /// For skipping execution of inactive conditional branches.
     m_depth_suppressed: Cell<i32>,
+    language: Language,
+    /// OrcaSlicer 945: tags of `PlaceholderParser::set_deferred()`, matched by value so that a copy in a variable is
+    /// deferred too.
+    deferred_tags: Option<&'a BTreeSet<String>>,
 }
 
 /// 1697-1722 `std::map<std::string, std::string> MyContext::tag_to_error_message`
-fn tag_to_error_message(tag: &str) -> Option<&'static str> {
+fn tag_to_error_message(tag: &str, language: Language) -> Option<&'static str> {
     Some(match tag {
         "eoi" | "start" | "repeat" => "Unknown syntax error",
         "text" => "Invalid text.",
@@ -582,7 +707,10 @@ fn tag_to_error_message(tag: &str) -> Option<&'static str> {
             "Expecting an expression."
         }
         "optional_parameter" => "Expecting a closing brace or an optional parameter.",
-        "one_of_list" => "Expecting a list of string patterns (simple text or rexep)",
+        "one_of_list" => match language {
+            Language::Snapmaker => "Expecting a list of string patterns (simple text or rexep)",
+            Language::Orca => "Expecting a list of string patterns (simple text or regexp)",
+        },
         "variable_reference" => "Expecting a variable reference.",
         "variable" => "Expecting a variable name.",
         "regular_expression" => "Expecting a regular expression.",
@@ -592,6 +720,11 @@ fn tag_to_error_message(tag: &str) -> Option<&'static str> {
 
 fn vector<T: 'static>(opt: &dyn ConfigOption) -> &Vec<T> {
     opt.vector_values_any().and_then(|v| v.downcast_ref::<Vec<T>>()).expect("static_cast of a vector option by its type()")
+}
+
+/// `ConfigOptionVector<T>::get_at(i)`; the C++ reads the first element of a vector of one apart ("old version").
+fn element_at<T>(values: &[T], i: usize) -> &T {
+    values.get(i).unwrap_or_else(|| values.first().expect("the vector is not empty"))
 }
 
 fn vector_mut<T: 'static>(opt: &mut dyn ConfigOption) -> &mut Vec<T> {
@@ -715,7 +848,7 @@ impl<'a> MyContext<'a> {
         }
         let opt_key_str = range_string(src, opt_key);
         let mut opt = self.resolve_symbol(&opt_key_str);
-        let mut idx = self.current_extruder_id;
+        let mut idx = self.current_extruder_id.get();
         if opt.is_none() {
             // Check whether this is a legacy vector indexing.
             if let Some(at) = opt_key_str.rfind('_') {
@@ -815,13 +948,18 @@ impl<'a> MyContext<'a> {
     /// range stays the variable's name.
     fn store_variable_index<'c>(&self, mut opt: OptWithPos<'c>, index: i32) -> TResult<OptWithPos<'c>> {
         if !self.skipping() {
-            if !self.get(&opt.opt).is_vector() {
-                return Err(Self::throw_exception("Cannot index a scalar variable", opt.it_range));
-            }
-            if index < 0 {
-                return Err(Self::throw_exception("Referencing a vector variable with a negative index", opt.it_range));
-            }
-            opt.index = index;
+            let is_vector = self.get(&opt.opt).is_vector();
+            opt.index = match self.language {
+                Language::Snapmaker if !is_vector => return Err(Self::throw_exception("Cannot index a scalar variable", opt.it_range)),
+                Language::Snapmaker if index < 0 => {
+                    return Err(Self::throw_exception("Referencing a vector variable with a negative index", opt.it_range));
+                }
+                Language::Snapmaker => index,
+                // OrcaSlicer 1157-1160: the first element if index < 0, and the index of a scalar variable is ignored;
+                // this matches the behavior of BambuStudio
+                Language::Orca if !is_vector => -1,
+                Language::Orca => index.max(0),
+            };
         }
         Ok(opt)
     }
@@ -842,55 +980,191 @@ impl<'a> MyContext<'a> {
             ConfigOptionType::CoEnum | ConfigOptionType::CoPoint => Data::Str(value.serialize().map_err(cfg_err)?),
             ConfigOptionType::CoBool => Data::Bool(value.get_bool().map_err(cfg_err)?),
             ConfigOptionType::CoFloatOrPercent => {
-                // FIDELITY-NOTE: 1031-1034 and 1047-1053 compute a width with Flow::extrusion_width() for a key or a
-                // parent that ends with "extrusion_width". No option of this engine does: they are "..._line_width".
-                if !float_or_percent_is_percent(&*value) {
-                    // Not a percent, just return the value.
-                    Data::Double(value.get_float().map_err(cfg_err)?)
-                } else {
-                    // Resolve dependencies using the "ratio_over" link to a parent value.
-                    let mut opt_def: Option<&ConfigOptionDef> = print_config_def().get(&range_string(src, opt.it_range));
-                    let mut v = value.get_float().map_err(cfg_err)? * 0.01; // percent to ratio
-                    loop {
-                        // FIDELITY-NOTE: a variable without a definition is a null dereference in the C++; it is
-                        // treated as one without "ratio_over" here.
-                        let ratio_over = opt_def.map_or("", |d| d.ratio_over.as_str());
-                        let opt_parent = if ratio_over.is_empty() { None } else { self.resolve_symbol(ratio_over) };
-                        let Some(opt_parent) = opt_parent else {
-                            return Err(Self::throw_exception(
-                                "FloatOrPercent variable failed to resolve the \"ratio_over\" dependencies",
-                                opt.it_range,
-                            ));
-                        };
-                        let parent_type = opt_parent.r#type();
-                        if parent_type == ConfigOptionType::CoFloat || parent_type == ConfigOptionType::CoFloatOrPercent {
-                            v *= opt_parent.get_float().map_err(cfg_err)?;
-                            if parent_type == ConfigOptionType::CoFloat || !float_or_percent_is_percent(opt_parent) {
-                                break;
-                            }
-                            v *= 0.01; // percent to ratio
-                        }
-                        // Continue one level up in the "ratio_over" hierarchy.
-                        opt_def = print_config_def().get(ratio_over);
-                    }
-                    Data::Double(v)
-                }
+                let percent = float_or_percent_is_percent(&*value);
+                Data::Double(self.resolve_float_or_percent(src, opt.it_range, value.get_float().map_err(cfg_err)?, percent, None)?)
             }
             _ => return Err(Self::throw_exception("Unsupported scalar variable type", opt.it_range)),
         };
         Ok(())
     }
 
+    /// 1028-1069, the value of a `coFloatOrPercent` option: `elem_index` is `None`. OrcaSlicer 1245-1310
+    /// `resolve_float_or_percent`, one element of a `coFloatsOrPercents` option: parents that are vectors (via
+    /// "ratio_over") are read at the same `elem_index`.
+    ///
+    /// FIDELITY-NOTE: Snapmaker Orca's 1031-1034 and 1047-1053 compute a width with Flow::extrusion_width() for a key or a
+    /// parent that ends with "extrusion_width". No option of that engine does: they are "..._line_width".
+    fn resolve_float_or_percent(
+        &self,
+        src: &[u8],
+        it_range: IteratorRange,
+        value: f64,
+        percent: bool,
+        elem_index: Option<usize>,
+    ) -> TResult<f64> {
+        let opt_key = range_string(src, it_range);
+        let line_width = |key: &str| self.language == Language::Orca && key.ends_with("line_width");
+        if line_width(&opt_key) {
+            // Line width supports defaults and a complex graph of dependencies.
+            return self.extrusion_width(&opt_key);
+        }
+        if !percent {
+            // Not a percent, just return the value.
+            return Ok(value);
+        }
+        // Resolve dependencies using the "ratio_over" link to a parent value.
+        let mut opt_def: Option<&ConfigOptionDef> = print_config_def().get(&opt_key);
+        let mut v = value * 0.01; // percent to ratio
+        loop {
+            // FIDELITY-NOTE: a variable without a definition is a null dereference in the C++; it is
+            // treated as one without "ratio_over" here.
+            let ratio_over = opt_def.map_or("", |d| d.ratio_over.as_str());
+            let opt_parent = if ratio_over.is_empty() { None } else { self.resolve_symbol(ratio_over) };
+            let Some(opt_parent) = opt_parent else {
+                return Err(Self::throw_exception("FloatOrPercent variable failed to resolve the \"ratio_over\" dependencies", it_range));
+            };
+            if line_width(ratio_over) {
+                return Ok(v * self.extrusion_width(ratio_over)?);
+            }
+            match (opt_parent.r#type(), elem_index) {
+                (ConfigOptionType::CoFloat, _) => return Ok(v * opt_parent.get_float().map_err(cfg_err)?),
+                (ConfigOptionType::CoFloatOrPercent, _) => {
+                    v *= opt_parent.get_float().map_err(cfg_err)?;
+                    if !float_or_percent_is_percent(opt_parent) {
+                        return Ok(v);
+                    }
+                    v *= 0.01; // percent to ratio
+                }
+                // Vector parent: extract the value of the element.
+                (ConfigOptionType::CoFloats, Some(elem_index)) => return Ok(v * *element_at(vector::<f64>(opt_parent), elem_index)),
+                (ConfigOptionType::CoFloatsOrPercents, Some(elem_index)) => {
+                    let parent_fop = element_at(vector::<FloatOrPercent>(opt_parent), elem_index);
+                    if !parent_fop.percent {
+                        return Ok(v * parent_fop.value);
+                    }
+                    v *= parent_fop.value * 0.01; // percent to ratio
+                }
+                _ => {}
+            }
+            // Continue one level up in the "ratio_over" hierarchy.
+            opt_def = print_config_def().get(ratio_over);
+        }
+    }
+
+    /// OrcaSlicer's Flow.cpp 75-132 `double Flow::extrusion_width(const std::string& opt_key, const ConfigOptionFloatOrPercent*
+    /// opt, const ConfigOptionResolver& config, const unsigned int first_printing_extruder)`
+    fn extrusion_width(&self, opt_key: &str) -> TResult<f64> {
+        let missing = |dependent_opt_key: &str| {
+            // 62-66 throw_on_missing_variable
+            Throw::Exception(PlaceholderParserException::FlowErrorMissingVariable(format!(
+                "Failed to calculate line width of {opt_key}. Cannot get value of \"{dependent_opt_key}\"."
+            )))
+        };
+        let width = |key: &str| -> TResult<(f64, bool)> {
+            let opt = self.resolve_symbol(key).filter(|opt| opt.r#type() == ConfigOptionType::CoFloatOrPercent).ok_or_else(|| missing(key))?;
+            Ok((opt.get_float().map_err(cfg_err)?, float_or_percent_is_percent(opt)))
+        };
+        let nozzle_diameters =
+            self.resolve_symbol("nozzle_diameter").filter(|opt| opt.r#type() == ConfigOptionType::CoFloats).ok_or_else(|| missing("nozzle_diameter"))?;
+        let nozzle_diameter = *element_at(vector::<f64>(nozzle_diameters), self.current_extruder_id.get()) as f32;
+        // ConfigOptionFloatOrPercent::get_abs_value(ratio_over)
+        let abs_value = |value: f64| nozzle_diameter as f64 * value / 100.0;
+
+        let (mut value, mut percent) = width(opt_key)?;
+        if opt_key == "bridge_line_width" {
+            let bridge_width = if percent { abs_value(value) } else { value };
+            if bridge_width > 0.0 {
+                return Ok(bridge_width);
+            }
+            width("internal_solid_infill_line_width")?;
+            return self.extrusion_width("internal_solid_infill_line_width");
+        }
+        if value == 0.0 {
+            // The role specific extrusion width value was set to zero, try the role non-specific extrusion width.
+            (value, percent) = width("line_width")?;
+        }
+        if percent {
+            return Ok(abs_value(value));
+        }
+        if value == 0.0 {
+            // If user left option to 0, calculate a sane default width.
+            let role = match opt_key {
+                "inner_wall_line_width" | "line_width" | "initial_layer_line_width" => FlowRole::Perimeter,
+                "outer_wall_line_width" => FlowRole::ExternalPerimeter,
+                "sparse_infill_line_width" => FlowRole::Infill,
+                "internal_solid_infill_line_width" => FlowRole::SolidInfill,
+                "top_surface_line_width" => FlowRole::TopSolidInfill,
+                "support_line_width" => FlowRole::SupportMaterial,
+                _ => {
+                    return Err(Throw::Exception(PlaceholderParserException::RuntimeError(
+                        "opt_key_to_flow_role: invalid argument".to_string(),
+                    )))
+                }
+            };
+            return Ok(Flow::auto_extrusion_width(role, nozzle_diameter as f64));
+        }
+        Ok(value)
+    }
+
+    /// OrcaSlicer 950-961 `size_t get_extruder_id() const`: `current_extruder_id` is the filament's.
+    fn get_extruder_id(&self) -> usize {
+        let current_extruder_id = self.current_extruder_id.get();
+        if let Some(filament_map) = self.external_config.and_then(|c| c.option("filament_map")).filter(|o| o.r#type() == ConfigOptionType::CoInts) {
+            if let Some(&extruder_id) = vector::<i32>(filament_map).get(current_extruder_id) {
+                // filament_map is 1-based (1 = Extruder 0, 2 = Extruder 1, etc.)
+                if extruder_id > 0 {
+                    return (extruder_id - 1) as usize;
+                }
+            }
+        }
+        current_extruder_id
+    }
+
+    /// OrcaSlicer 1311-1349: the element a vector variable stands for when its index is left out.
+    fn vector_without_index_to_expr(&self, src: &[u8], opt: &OptWithPos<'_>, value: &dyn ConfigOption) -> TResult<Data> {
+        let not_a_scalar = "Referencing a vector variable when scalar is expected";
+        if self.language == Language::Snapmaker {
+            return Err(Self::throw_exception(not_a_scalar, opt.it_range));
+        }
+        let opt_key = range_string(src, opt.it_range);
+        let per_filament = FILAMENT_EXTRUDER_OVERRIDE_KEYS.iter().any(|key| key.strip_prefix("filament_") == Some(opt_key.as_str()));
+        let elem_index = if per_filament { self.current_extruder_id.get() } else { self.get_extruder_id() };
+        match value.r#type() {
+            ConfigOptionType::CoFloats => Ok(Data::Double(*element_at(vector::<f64>(value), elem_index))),
+            ConfigOptionType::CoFloatsOrPercents => {
+                let values = vector::<FloatOrPercent>(value);
+                let idx = if values.len() == 1 { 0 } else { elem_index };
+                let fop = element_at(values, idx);
+                Ok(Data::Double(self.resolve_float_or_percent(src, opt.it_range, fop.value, fop.percent, Some(idx))?))
+            }
+            _ => Err(Self::throw_exception(not_a_scalar, opt.it_range)),
+        }
+    }
+
+    /// OrcaSlicer 1024-1036 `void mark_deferred(expr &output) const`
+    fn mark_deferred(&self, output: &mut Expr) {
+        let Data::Str(s) = &output.data else {
+            return;
+        };
+        output.deferred = match self.deferred_tags.into_iter().flatten().find(|tag| s.contains(tag.as_str())) {
+            Some(tag) if s == tag => Deferred::Value,
+            Some(_) => Deferred::Text,
+            None => Deferred::None,
+        };
+    }
+
     /// 1080-1107 `static void vector_element_to_expr(const MyContext *ctx, OptWithPos &opt, expr &output)`:
     /// evaluating one element of a vector variable.
-    fn vector_element_to_expr(&self, opt: &OptWithPos<'_>, output: &mut Expr) -> TResult<()> {
-        if !opt.has_index() {
-            return Err(Self::throw_exception("Referencing a vector variable when scalar is expected", opt.it_range));
-        }
+    fn vector_element_to_expr(&self, src: &[u8], opt: &OptWithPos<'_>, output: &mut Expr) -> TResult<()> {
         let value = self.get(&opt.opt);
         let vec = value.as_vector_base().expect("a vector option is a ConfigOptionVectorBase");
-        if vec.empty() {
+        // OrcaSlicer 1239-1241 looks for an empty vector before it looks for the index.
+        if vec.empty() && (opt.has_index() || self.language == Language::Orca) {
             return Err(Self::throw_exception("Indexing an empty vector variable", opt.it_range));
+        }
+        if !opt.has_index() {
+            output.data = self.vector_without_index_to_expr(src, opt, &*value)?;
+            return Ok(());
         }
         let idx = if opt.index < 0 || opt.index as usize >= vec.size() { 0 } else { opt.index as usize };
         if vec.is_nil_at(idx) {
@@ -907,6 +1181,11 @@ impl<'a> MyContext<'a> {
                 Data::Str(format!("[{}, {}]", text(p.x), text(p.y)))
             }
             ConfigOptionType::CoBools => Data::Bool(vector::<u8>(&*value)[idx] != 0),
+            // 1362-1370
+            ConfigOptionType::CoFloatsOrPercents if self.language == Language::Orca => {
+                let fop = &vector::<FloatOrPercent>(&*value)[idx];
+                Data::Double(self.resolve_float_or_percent(src, opt.it_range, fop.value, fop.percent, Some(idx))?)
+            }
             _ => return Err(Self::throw_exception("Unsupported vector variable type", opt.it_range)),
         };
         Ok(())
@@ -1026,10 +1305,11 @@ impl<'a> MyContext<'a> {
     fn variable_value(&self, src: &[u8], opt: &OptWithPos<'_>, output: &mut Expr) -> TResult<()> {
         if !self.skipping() {
             if self.get(&opt.opt).is_vector() {
-                self.vector_element_to_expr(opt, output)?;
+                self.vector_element_to_expr(src, opt, output)?;
             } else {
                 self.scalar_variable_to_expr(src, opt, output)?;
             }
+            self.mark_deferred(output);
         }
         output.it_range = opt.it_range;
         Ok(())
@@ -1111,7 +1391,7 @@ impl<'a> MyContext<'a> {
         if self.skipping() {
         } else if !matches!(lhs.opt, OptPtr::Null) {
             if self.get(&lhs.opt).is_vector() {
-                return Err(rhs.throw_exception("Cannot assign a scalar value to a vector variable."));
+                return Err(Self::throw_exception("Cannot assign a scalar value to a vector variable.", rhs.it_range));
             }
             self.with_mut(&lhs.opt, |o| Self::scalar_variable_assign_scalar(o, lhs.it_range, rhs))?;
         } else {
@@ -1134,7 +1414,7 @@ impl<'a> MyContext<'a> {
         if self.skipping() {
         } else if !matches!(lhs.opt, OptPtr::Null) {
             if self.get(&lhs.opt).is_scalar() {
-                return Err(rhs_value.throw_exception("Cannot assign a vector value to a scalar variable."));
+                return Err(Self::throw_exception("Cannot assign a vector value to a scalar variable.", rhs_value.it_range));
             }
             self.vector_variable_assign_expr_with_count(&lhs.opt, rhs_count, rhs_value)?;
         } else {
@@ -1158,7 +1438,7 @@ impl<'a> MyContext<'a> {
         if !self.skipping() {
             Self::check_writable(lhs)?;
             if self.get(&lhs.opt).is_scalar() {
-                return Err(rhs_value.throw_exception("Cannot assign a vector value to a scalar variable."));
+                return Err(Self::throw_exception("Cannot assign a vector value to a scalar variable.", rhs_value.it_range));
             }
             self.vector_variable_assign_expr_with_count(&lhs.opt, rhs_count, rhs_value)?;
         }
@@ -1277,6 +1557,58 @@ impl<'a> MyContext<'a> {
         })
     }
 
+    /// OrcaSlicer 1755-1758 `static bool could_be_vector_variable_reference(const NewOldVariable &var)`
+    fn could_be_vector_variable_reference(&self, var: &NewOldVariable<'_>) -> bool {
+        matches!(var.opt, OptPtr::Null) || self.get(&var.opt).is_vector()
+    }
+
+    /// OrcaSlicer 1788-1823 `static bool vector_variable_new_from_copy(const MyContext *ctx, bool global_variable,
+    /// NewOldVariable &lhs, const OptWithPos &rhs)`: false lets the other rules resolve this case.
+    fn vector_variable_new_from_copy(&self, global_variable: bool, lhs: &NewOldVariable<'_>, rhs: &OptWithPos<'_>) -> TResult<bool> {
+        if self.skipping() {
+            return Ok(false);
+        }
+        if !matches!(lhs.opt, OptPtr::Null) {
+            let lhs_opt = OptWithPos { opt: lhs.opt.clone(), writable: true, index: -1, it_range: lhs.it_range };
+            self.copy_vector_variable_to_vector_variable(&lhs_opt, rhs)?;
+            return Ok(true);
+        }
+        let opt_new: Box<dyn ConfigOption> = {
+            let rhs_opt = self.get(&rhs.opt);
+            if rhs.has_index() || !rhs_opt.is_vector() {
+                return Ok(false);
+            }
+            if rhs_opt.is_nil() {
+                return Err(Self::throw_exception(
+                    "Some elements of the right hand side vector variable of optional values are undefined (nil)",
+                    rhs.it_range,
+                ));
+            }
+            // Clone the vector variable.
+            match rhs_opt.r#type() {
+                ConfigOptionType::CoFloats | ConfigOptionType::CoInts | ConfigOptionType::CoStrings | ConfigOptionType::CoBools => {
+                    ConfigOption::clone(&*rhs_opt)
+                }
+                ConfigOptionType::CoPercents => Box::new(ConfigOptionFloats::from_values(vector::<f64>(&*rhs_opt).clone())),
+                _ => return Err(Self::throw_exception("Duplicating this type of vector variable is not supported", rhs.it_range)),
+            }
+        };
+        self.store_new_variable(&lhs.name, opt_new, global_variable);
+        Ok(true)
+    }
+
+    /// OrcaSlicer 1871-1880 `static void filament_change(const MyContext* ctx, expr& param)`
+    fn filament_change(&self, param: &Expr) -> TResult<()> {
+        if param.is_empty() {
+            // Inside an if / else block to be skipped
+            return Ok(());
+        }
+        param.throw_if_deferred()?;
+        // FIDELITY-NOTE: `as_i()` of a value that is not a number reads the wrong member of the union; it is 0 here.
+        self.current_extruder_id.set(param.as_i() as usize);
+        Ok(())
+    }
+
     /// 1524-1542 `is_vector_empty` and `vector_size`: the size of a vector variable.
     fn vector_size(&self, opt: &OptWithPos<'_>, function: &str) -> TResult<usize> {
         let value = self.get(&opt.opt);
@@ -1337,7 +1669,7 @@ impl<'a> MyContext<'a> {
             // The gat contains an explanatory string.
             msg.push_str(": ");
             msg.push_str(text);
-        } else if let Some(text) = tag_to_error_message(info_tag) {
+        } else if let Some(text) = tag_to_error_message(info_tag, self.language) {
             // Use the human readable error message.
             msg.push_str(". ");
             msg.push_str(text);
@@ -1373,7 +1705,7 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
 }
 
 /// 1648-1686 `static void evaluate(const expr &expr_x, const InterpolateTableContext &table, expr &out)`
-fn interpolate_table_evaluate(expr_x: &Expr, table: &[TableItem], out: &mut Expr) -> TResult<()> {
+fn interpolate_table_evaluate(expr_x: &Expr, table: &[TableItem], out: &mut Expr, language: Language) -> TResult<()> {
     const EPSILON: f64 = 1e-4;
     if expr_x.is_empty() {
         return Ok(());
@@ -1384,7 +1716,12 @@ fn interpolate_table_evaluate(expr_x: &Expr, table: &[TableItem], out: &mut Expr
     for pair in table.windows(2) {
         let (x0, x1) = (pair[0].x, pair[1].x);
         if x0 > x1 {
-            return Err(expectation_failure(pair[0].it_range_x.0, pair[1].it_range_x.1, "X coordinates of the table must be increasing"));
+            // Without an asterisk the message is taken for the name of a grammar rule.
+            let message = match language {
+                Language::Snapmaker => "X coordinates of the table must be increasing",
+                Language::Orca => "*X coordinates of the table must be increasing",
+            };
+            return Err(expectation_failure(pair[0].it_range_x.0, pair[1].it_range_x.1, message));
         }
         if !evaluated && x >= x0 && x <= x1 {
             let (y0, y1) = (pair[0].y, pair[1].y);
@@ -1425,6 +1762,9 @@ const KEYWORDS: [&str; 25] = [
     "random", "repeat", "round", "not", "one_of", "or", "size", "true", //("inf")
     "\0",
 ];
+
+/// OrcaSlicer 2572-2577: the keywords it adds.
+const KEYWORDS_ORCA: [&str; 4] = ["regex_replace", "filament_change", "floor", "ceil"];
 
 /// 1926-2337 `struct macro_processor : qi::grammar<Iterator, std::string(const MyContext*), qi::locals<bool>, skipper>`:
 /// one method for each rule, handed its iterator as `first`. `Ok(None)` is a rule that does not match.
@@ -1512,7 +1852,8 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
     fn kw_keywords(&self, first: usize) -> TResult<bool> {
         let mut iter = first;
         self.skip_over(&mut iter)?;
-        let longest = KEYWORDS.iter().filter(|k| self.src[iter..].starts_with(k.as_bytes())).map(|k| k.len()).max();
+        let added: &[&str] = if self.ctx.language == Language::Orca { &KEYWORDS_ORCA } else { &[] };
+        let longest = KEYWORDS.iter().chain(added).filter(|k| self.src[iter..].starts_with(k.as_bytes())).map(|k| k.len()).max();
         Ok(longest.is_some_and(|n| !self.distinct_tail(iter + n)))
     }
 
@@ -1841,7 +2182,7 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
         first: &mut usize,
         operand: fn(&Self, &mut usize) -> PResult<Expr>,
         what: &str,
-        operators: &[(&str, fn(&mut Expr, &Expr) -> TResult<()>)],
+        operators: &[(&str, &dyn Fn(&mut Expr, &Expr) -> TResult<()>)],
     ) -> PResult<Expr> {
         let mut iter = *first;
         let Some(mut val) = operand(self, &mut iter)? else {
@@ -1866,15 +2207,15 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
 
     /// 2060-2063 `logical_or_expression`
     fn logical_or_expression(&self, first: &mut usize) -> PResult<Expr> {
-        let or = |lhs: &mut Expr, rhs: &Expr| Expr::logical_op(lhs, rhs, '|');
-        self.binary(first, Self::logical_and_expression, "logical_and_expression", &[("or", or), ("||", or)])
+        let or = |lhs: &mut Expr, rhs: &Expr| Expr::logical_op(lhs, rhs, '|', self.ctx.language);
+        self.binary(first, Self::logical_and_expression, "logical_and_expression", &[("or", &or), ("||", &or)])
     }
 
     /// 2065-2068 `logical_and_expression`
     fn logical_and_expression(&self, first: &mut usize) -> PResult<Expr> {
-        let and = |lhs: &mut Expr, rhs: &Expr| Expr::logical_op(lhs, rhs, '&');
+        let and = |lhs: &mut Expr, rhs: &Expr| Expr::logical_op(lhs, rhs, '&', self.ctx.language);
         // 2078 equality_expression.name("bool expression")
-        self.binary(first, Self::equality_expression, "bool expression", &[("and", and), ("&&", and)])
+        self.binary(first, Self::equality_expression, "bool expression", &[("and", &and), ("&&", &and)])
     }
 
     /// 2070-2078 `equality_expression`
@@ -1926,23 +2267,23 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
             Self::additive_expression,
             "additive_expression",
             &[
-                ("<=", |lhs, rhs| Expr::compare_op(lhs, rhs, '>', true)),
-                (">=", |lhs, rhs| Expr::compare_op(lhs, rhs, '<', true)),
-                ("<", |lhs, rhs| Expr::compare_op(lhs, rhs, '<', false)),
-                (">", |lhs, rhs| Expr::compare_op(lhs, rhs, '>', false)),
+                ("<=", &|lhs, rhs| Expr::compare_op(lhs, rhs, '>', true)),
+                (">=", &|lhs, rhs| Expr::compare_op(lhs, rhs, '<', true)),
+                ("<", &|lhs, rhs| Expr::compare_op(lhs, rhs, '<', false)),
+                (">", &|lhs, rhs| Expr::compare_op(lhs, rhs, '>', false)),
             ],
         )
     }
 
     /// 2094-2099 `additive_expression`
     fn additive_expression(&self, first: &mut usize) -> PResult<Expr> {
-        let operators: &[(&str, fn(&mut Expr, &Expr) -> TResult<()>)] = &[("+", Expr::add_assign), ("-", Expr::sub_assign)];
+        let operators: &[(&str, &dyn Fn(&mut Expr, &Expr) -> TResult<()>)] = &[("+", &Expr::add_assign), ("-", &Expr::sub_assign)];
         self.binary(first, Self::multiplicative_expression, "multiplicative_expression", operators)
     }
 
     /// 2101-2107 `multiplicative_expression`
     fn multiplicative_expression(&self, first: &mut usize) -> PResult<Expr> {
-        let operators: &[(&str, fn(&mut Expr, &Expr) -> TResult<()>)] = &[("*", Expr::mul_assign), ("/", Expr::div_assign), ("%", Expr::rem_assign)];
+        let operators: &[(&str, &dyn Fn(&mut Expr, &Expr) -> TResult<()>)] = &[("*", &Expr::mul_assign), ("/", &Expr::div_assign), ("%", &Expr::rem_assign)];
         self.binary(first, Self::unary_expression, "unary_expression", operators)
     }
 
@@ -2028,7 +2369,21 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
             *first = iter;
             return Ok(Some(()));
         }
-        // 2130-2132: the copy of a whole vector variable is commented out in this engine.
+        // 2130-2132: the copy of a whole vector variable is commented out in Snapmaker Orca. OrcaSlicer 2454-2457:
+        // process it before conditional_expression, as conditional_expression requires a vector reference to be augmented with an index.
+        // Only process such variable references, which return a naked vector variable.
+        if self.ctx.language == Language::Orca {
+            let mut it = iter;
+            self.skip_over(&mut it)?;
+            if self.ctx.could_be_vector_variable_reference(&b) {
+                if let Some(rhs) = self.variable_reference(&mut it)? {
+                    if self.ctx.vector_variable_new_from_copy(global_variable, &b, &rhs)? {
+                        *first = it;
+                        return Ok(Some(()));
+                    }
+                }
+            }
+        }
         if let Some(value) = self.conditional_expression(&mut iter)? {
             self.ctx.scalar_variable_new_from_scalar_expression(global_variable, &b, &value)?;
             *first = iter;
@@ -2083,9 +2438,9 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
         // FactorActions::int_, double_ and bool_: in a block to be skipped the value stays empty.
         let literal = |data: Data, end_pos: usize| {
             if self.ctx.skipping() {
-                Expr { data: Data::Empty, it_range: (start_pos, start_pos) }
+                Expr::with(Data::Empty, (start_pos, start_pos))
             } else {
-                Expr { data, it_range: (start_pos, end_pos) }
+                Expr::with(data, (start_pos, end_pos))
             }
         };
         let val = 'alternatives: {
@@ -2102,7 +2457,7 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
                 self.expect_char(&mut it, ")")?;
                 let end_pos = self.iter_pos(&mut it)?;
                 iter = it;
-                break 'alternatives Expr { data: value.data, it_range: (start_pos, end_pos) };
+                break 'alternatives Expr { it_range: (start_pos, end_pos), ..value };
             }
             // | (lit('-') > unary_expression(_r1)) [FactorActions::minus_(_1, _val)]
             let mut it = iter;
@@ -2117,7 +2472,7 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
                 let value = self.expect(&mut it, "unary_expression", Self::unary_expression)?;
                 let end_pos = self.iter_pos(&mut it)?;
                 iter = it;
-                break 'alternatives Expr { data: value.data, it_range: (start_pos, end_pos) };
+                break 'alternatives Expr { it_range: (start_pos, end_pos), ..value };
             }
             // | ((kw["not"] | '!') > unary_expression(_r1) > iter_pos) [FactorActions::not_(_1, _val)]
             let mut it = iter;
@@ -2156,16 +2511,55 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
                     break 'alternatives val;
                 }
             }
+            if self.ctx.language == Language::Orca {
+                // OrcaSlicer 2484 | (kw["filament_change"] > '(' > conditional_expression(_r1) > ')') [filament_change(_r1, _1)]
+                let mut it = iter;
+                if self.kw(&mut it, "filament_change")? {
+                    self.expect_char(&mut it, "(")?;
+                    let value = self.expect(&mut it, "conditional_expression", Self::conditional_expression)?;
+                    self.expect_char(&mut it, ")")?;
+                    self.ctx.filament_change(&value)?;
+                    iter = it;
+                    break 'alternatives Expr::with(Data::Empty, (start_pos, start_pos));
+                }
+                // 2489-2490 | (kw["regex_replace"] > '(' > conditional_expression(_r1) [_val = _1] > ',' > regular_expression > ','
+                //       > conditional_expression(_r1) > ')') [regex_replace(_r1, _val, _2, _3)]
+                let mut it = iter;
+                if self.kw(&mut it, "regex_replace")? {
+                    self.expect_char(&mut it, "(")?;
+                    let mut val = self.expect(&mut it, "conditional_expression", Self::conditional_expression)?;
+                    self.expect_char(&mut it, ",")?;
+                    let pattern = self.expect(&mut it, "regular_expression", Self::regular_expression)?;
+                    self.expect_char(&mut it, ",")?;
+                    let replacement = self.expect(&mut it, "conditional_expression", Self::conditional_expression)?;
+                    self.expect_char(&mut it, ")")?;
+                    // 1882-1886: the replacement may put a deferred tag into the result.
+                    Expr::regex_replace(&mut val, self.src, pattern, &replacement)?;
+                    self.ctx.mark_deferred(&mut val);
+                    iter = it;
+                    break 'alternatives val;
+                }
+            }
             // | (kw["int"] > '(' > conditional_expression(_r1) > ')') [FactorActions::to_int(_1, _val)]
             // | (kw["round"] > '(' > conditional_expression(_r1) > ')') [FactorActions::round(_1, _val)]
-            for name in ["int", "round"] {
+            // and OrcaSlicer's "ceil" and "floor", 2493-2494
+            let integer_functions: &[&str] = match self.ctx.language {
+                Language::Snapmaker => &["int", "round"],
+                Language::Orca => &["int", "round", "ceil", "floor"],
+            };
+            for &name in integer_functions {
                 let mut it = iter;
                 if self.kw(&mut it, name)? {
                     self.expect_char(&mut it, "(")?;
                     let value = self.expect(&mut it, "conditional_expression", Self::conditional_expression)?;
                     self.expect_char(&mut it, ")")?;
                     iter = it;
-                    break 'alternatives if name == "int" { value.unary_integer(start_pos)? } else { value.round(start_pos)? };
+                    break 'alternatives match name {
+                        "int" => value.unary_integer(start_pos)?,
+                        "round" => value.round(start_pos)?,
+                        "ceil" => value.ceil(start_pos)?,
+                        _ => value.floor(start_pos)?,
+                    };
                 }
             }
             // | (kw["is_nil"] > '(' > variable_reference(_r1) > ')') [is_nil_test(_r1, _1, _val)]
@@ -2193,7 +2587,7 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
                 if self.kw(&mut it, name)? {
                     let opt = self.variable_parameter(&mut it)?;
                     iter = it;
-                    let mut val = Expr { data: Data::Empty, it_range: opt.it_range };
+                    let mut val = Expr::with(Data::Empty, opt.it_range);
                     if !self.ctx.skipping() {
                         let size = self.ctx.vector_size(&opt, name)?;
                         val.data = if name == "empty" { Data::Bool(size == 0) } else { Data::Int(size as i32) };
@@ -2239,7 +2633,7 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
             // | raw[lexeme['"' > *((utf8char - char_('\\') - char_('"')) | ('\\' > char_)) > '"']] [FactorActions::string_(_r1, _1, _val)]
             self.skip_over(&mut iter)?;
             if let Some(it_range) = self.quoted(&mut iter, b'"')? {
-                break 'alternatives Expr { data: if self.ctx.skipping() { Data::Empty } else { self.unescape(it_range)? }, it_range };
+                break 'alternatives Expr::with(if self.ctx.skipping() { Data::Empty } else { self.unescape(it_range)? }, it_range);
             }
             return Ok(None);
         };
@@ -2372,7 +2766,7 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
         self.expect_char(&mut iter, ",")?;
         let table = self.interpolate_table_list(&mut iter, &a)?;
         let mut val = Expr::new();
-        interpolate_table_evaluate(&a, &table, &mut val)?;
+        interpolate_table_evaluate(&a, &table, &mut val, self.ctx.language)?;
         *first = iter;
         Ok(Some(val))
     }
@@ -2416,7 +2810,7 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
         let start_pos = self.iter_pos(&mut iter)?;
         if self.lit(&mut iter, ")")? {
             *first = iter;
-            return Ok(Some(Expr { data: Data::Empty, it_range: (start_pos, start_pos) }));
+            return Ok(Some(Expr::with(Data::Empty, (start_pos, start_pos))));
         }
         if self.lit(&mut iter, ",")? {
             let val = self.expect(&mut iter, "conditional_expression", Self::conditional_expression)?;
@@ -2462,7 +2856,7 @@ impl<'c> MacroProcessor<'_, 'c, '_> {
 }
 
 /// 2342-2352 `static std::string process_macro(const std::string &templ, client::MyContext &context)`
-pub fn process_macro(templ: &str, ctx: MacroContext<'_>) -> Result<String, PlaceholderParserException> {
+pub fn process_macro(templ: &str, ctx: MacroContext<'_>, language: Language) -> Result<String, PlaceholderParserException> {
     let context = MyContext {
         external_config: ctx.external_config,
         config: ctx.config,
@@ -2470,11 +2864,13 @@ pub fn process_macro(templ: &str, ctx: MacroContext<'_>) -> Result<String, Place
         config_outputs: ctx.config_outputs.map(RefCell::new),
         global_config: ctx.global_config.map(RefCell::new),
         config_local: RefCell::new(DynamicConfig::new()),
-        current_extruder_id: ctx.current_extruder_id,
+        current_extruder_id: Cell::new(ctx.current_extruder_id),
         context_data: ctx.context_data.map(RefCell::new),
         just_boolean_expression: ctx.just_boolean_expression,
         error_message: RefCell::new(String::new()),
         m_depth_suppressed: Cell::new(0),
+        language,
+        deferred_tags: ctx.deferred_tags.filter(|_| language == Language::Orca),
     };
     let src = templ.as_bytes();
     // phrase_parse(templ.begin(), templ.end(), g_macro_processor_instance(&context), client::skipper{}, output);

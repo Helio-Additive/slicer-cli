@@ -28,6 +28,7 @@ use crate::gcode::tool_ordering::{ToolOrdering, NO_EXTRUDER};
 use crate::gcode::wipe_tower::Vec2f;
 use crate::print::{object_config, region_config, Print, PrintInstance, TL_SMOOTH};
 use crate::print_config::bed_exclude::has_bed_exclude_volumes;
+use crate::gcode::timelapse_pos_picker::TimelapsePosPicker;
 use crate::print_config::enums::{BedType, GCodeFlavor, InputShaperType, PowerLossRecoveryMode, PrintOrder, WipeTowerType};
 use crate::print_config::variants::PRINTER_OPTIONS_WITH_VARIANT_2;
 use libslic3r::bounding_box::BoundingBoxf;
@@ -666,7 +667,6 @@ impl<'a> GCode<'a> {
         for (key, what) in [
             ("belt_printer", "a belt printer"),
             ("is_imex", "independent carriages"),
-            ("farthest_point_timelapse", "the photo at the farthest point"),
             ("enable_pre_heating", "the preheating of the next nozzle"),
         ] {
             if config.boolean(key) {
@@ -681,10 +681,6 @@ impl<'a> GCode<'a> {
         }
         if config.booleans("filament_is_mixed").iter().any(|on| *on != 0) {
             return refuse("mixed filaments");
-        }
-        let time_lapse_gcode = config.string("time_lapse_gcode");
-        if ["timelapse_pos", "has_timelapse_safe_pos", "clear_to_x0"].iter().any(|name| time_lapse_gcode.contains(name)) {
-            return refuse("a time-lapse G-code that asks for the place of the photo");
         }
         if (0..self.print.num_print_regions()).any(|id| region_config(self.print.get_print_region(id)).boolean("zaa_enabled")) {
             return refuse("Z contouring");
@@ -743,6 +739,12 @@ impl<'a> GCode<'a> {
     fn _do_export(&mut self, file: &mut GCodeOutputStream) -> ExportResult<()> {
         let print = self.print;
         let config = print.config();
+        let (x, y) = self.m_writer.get_xy_offset();
+        self.m_timelapse_pos_picker = Some(TimelapsePosPicker::new(print, Point::new(x as i64, y as i64)));
+        // Runs the costly per-layer snapshot picker only for a template that names its results.
+        let templ = config.string("time_lapse_gcode");
+        self.m_timelapse_uses_pos = templ.contains("timelapse_pos") || templ.contains("has_timelapse_safe_pos");
+        self.m_timelapse_uses_clear_to_x0 = templ.contains("clear_to_x0");
         // init as filament map
         self.update_layer_related_config(0);
 
@@ -1062,6 +1064,7 @@ impl<'a> GCode<'a> {
                 // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
                 // and export G-code into file.
                 tool_ordering.cal_most_used_extruder(config);
+                self.m_printed_objects.push(object);
                 let layers: Vec<_> = Self::collect_layers_to_print(print, object)?.into_iter().map(|layer| (layer.print_z(), vec![layer])).collect();
                 self.process_layers(
                     &LayersToPrint {
@@ -1496,7 +1499,8 @@ impl<'a> GCode<'a> {
             ("total_wipe_tower_cost", ETags::TotalWipeTowerCostPlaceholder),
             ("total_wipe_tower_filament", ETags::TotalWipeTowerFilamentPlaceholder),
         ] {
-            self.set_placeholder(key, self.tag(tag));
+            let tag = self.tag(tag);
+            self.m_placeholder_parser_integration.parser.set_deferred(key, &tag);
         }
 
         // Sync variant-mapped params into placeholder_parser before processing start gcode

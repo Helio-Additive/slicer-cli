@@ -47,8 +47,8 @@ fn the_installed_engine_answers_the_shared_code() {
     libslic3r_orca::install().expect("the first engine installs");
     libslic3r_orca::install().expect("the same engine again is no error");
     // Utils.cpp:1171 and 1176: the same shared functions, this engine's answer.
-    assert_eq!(libslic3r::utils::header_slic3r_generated(), "OrcaSlicer 2.5.2");
-    assert_eq!(libslic3r::utils::header_gcodeviewer_generated(), "OrcaSlicer G-code Viewer 2.5.2");
+    assert_eq!(libslic3r::utils::header_slic3r_generated(), "OrcaSlicer 2.5.4");
+    assert_eq!(libslic3r::utils::header_gcodeviewer_generated(), "OrcaSlicer G-code Viewer 2.5.4");
     assert_eq!(libslic3r::semver::slic3r_version(), version::SLIC3R_VERSION);
 
     // The version the Bambu Studio engine writes about itself: that of the pin the gate PIN_7AFF212_VERSION names.

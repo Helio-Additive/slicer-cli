@@ -15,7 +15,7 @@ use crate::gcode::tool_ordering::ToolOrdering;
 use crate::print_apply::print_config_diffs;
 use crate::print_config::bed_exclude::active_bed_exclude_volume_mode;
 use crate::print_config::enums::{BedExcludeVolumeMode, BrimType, DraftShield, NozzleVolumeType, SkirtType, WipeTowerType};
-use crate::print_config::variants::FILAMENT_OPTIONS_WITH_VARIANT;
+use crate::print_config::variants::{update_values_to_printer_extruders_for_multiple_filaments, FILAMENT_OPTIONS_WITH_VARIANT};
 use crate::print_config::{
     compute_filament_override_value, get_extruder_nozzle_volume_count, get_index_for_extruder, has_multi_variant_filament, is_bbl_printer,
     nozzle_diameter_for_filament, support_different_extruders,
@@ -207,6 +207,35 @@ pub struct Print<'a> {
     m_skirt_convex_hull: Vec<Point>,
 }
 
+/// PrintApply.cpp:1612-1640, in `Print::apply()`: `filament_map_2`, the place of each filament's extruder variant in the values of
+/// the printer and of the process.
+fn slots_of_filaments(full_config: &DynamicPrintConfig, filament_maps: &[i32]) -> Vec<i32> {
+    // Orca: seeded with 0-based extruder indices so the copy stays a valid slot map even when the variant options are absent.
+    let mut filament_map_2: Vec<i32> = filament_maps.iter().map(|map| map - 1).collect();
+    let mut extruder_count = 1;
+    support_different_extruders(full_config, &mut extruder_count);
+    let extruder_volume_type_count = get_extruder_nozzle_volume_count(full_config, extruder_count, &mut Vec::new());
+    let has = |key: &str| full_config.option(key).is_some();
+    if !has("extruder_type") || !has("nozzle_volume_type") {
+        return filament_map_2;
+    }
+    let volume_maps = if has("filament_volume_map") { full_config.ints("filament_volume_map") } else { &[] };
+    for (index, slot) in filament_map_2.iter_mut().enumerate() {
+        let extruder = *slot as usize;
+        let extruder_type = full_config.int_at("extruder_type", extruder);
+        let mut nozzle_volume_type = full_config.int_at("nozzle_volume_type", extruder);
+        if extruder_volume_type_count > extruder_count && volume_maps.len() == filament_maps.len() {
+            nozzle_volume_type = volume_maps[index];
+        }
+        let slot_index =
+            get_index_for_extruder(full_config, filament_maps[index], "print_extruder_id", extruder_type, nozzle_volume_type, "print_extruder_variant", 1);
+        if slot_index >= 0 {
+            *slot = slot_index;
+        }
+    }
+    filament_map_2
+}
+
 impl<'a> Print<'a> {
     /// The print whose toolpaths are done, for the export.
     pub fn new(live: &'a libslic3r::print::Print, model: &'a Model) -> Result<Self, String> {
@@ -236,9 +265,14 @@ impl<'a> Print<'a> {
         let m_full_print_config = libslic3r::print::full_print_config_from_settings(settings);
         let mut m_config = live.config().engine_options.get().clone();
         let mut m_filament_overrides = DynamicPrintConfig::default();
+        // PrintApply.cpp:1474: the full configuration before the filaments' values were reduced to those of their extruders.
+        let mut m_ori_full_print_config = m_full_print_config.clone();
+        if let Some(ori) = &live.ori_full_print_config {
+            let keys: Vec<String> = FILAMENT_OPTIONS_WITH_VARIANT.iter().copied().chain(["filament_self_index"]).map(str::to_owned).collect();
+            m_ori_full_print_config.apply_only(ori, &keys, true).map_err(|e| e.to_string())?;
+        }
         // PrintApply.cpp:1529-1541, 1687-1708: `m_config` gets the values that changed, then the filaments' retraction
-        // values. A printer with one extruder variant gets no values of another variant (1454-1463), so the full
-        // configuration is `m_ori_full_print_config` too (1465).
+        // values.
         let plate_index = usize::try_from(model.curr_plate_index).unwrap_or(0);
         let filament_maps = m_full_print_config.option("filament_map").map(|_| m_full_print_config.ints("filament_map").to_vec()).unwrap_or_default();
         let mut print_diff =
@@ -247,6 +281,7 @@ impl<'a> Print<'a> {
         print_diff.retain(|key| key != "filament_map_2");
         m_config.apply_only(&m_full_print_config, &print_diff, true).map_err(|e| e.to_string())?;
         m_config.apply(&m_filament_overrides, true).map_err(|e| e.to_string())?;
+        ints_mut(&mut m_config, "filament_map_2").map_err(|e| e.to_string())?.values = slots_of_filaments(&m_full_print_config, &filament_maps);
         let class = |name: &str| libslic3r::engine_options::EngineOptions::new(name, &m_full_print_config).get().clone();
 
         // An object of a project has all its instances (PrintApply.cpp, print_objects_from_model_object). One of a model file
@@ -289,7 +324,7 @@ impl<'a> Print<'a> {
             m_default_object_config: class("PrintObjectConfig"),
             m_default_region_config: class("PrintRegionConfig"),
             m_config,
-            m_ori_full_print_config: m_full_print_config.clone(),
+            m_ori_full_print_config,
             m_full_print_config,
             m_layered_nozzle_group_result: None,
             m_has_auto_filament_map_result: false,
@@ -797,10 +832,8 @@ impl<'a> Print<'a> {
 
             self.m_full_print_config = self.m_ori_full_print_config.clone();
             if expand_filaments {
-                // `update_values_to_printer_extruders_for_multiple_filaments`: the front end refuses printers with several
-                // extruders or extruder variants, and filaments with several variants.
-                let _ = FILAMENT_OPTIONS_WITH_VARIANT;
-                return Err("OrcaSlicer's values of a filament for each extruder variant are not ported yet (Print.cpp Print::update_filament_maps_to_config)".into());
+                update_values_to_printer_extruders_for_multiple_filaments(&mut self.m_full_print_config, extruder_count, extruder_volume_type_count)
+                    .map_err(err)?;
             }
 
             let extruder_retract_keys = libslic3r::print_config::config_def::print_config_def().extruder_retract_keys();

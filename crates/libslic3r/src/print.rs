@@ -208,6 +208,9 @@ pub struct Print {
     /// through it.
     pub(crate) print_variant_index: Vec<i32>,
 
+    /// `m_ori_full_print_config` as the engine's `config_before_print_apply` left it, for the engine's own export.
+    pub ori_full_print_config: Option<crate::print_config::config_def::DynamicPrintConfig>,
+
     /// R1024 (gate LIVE_BRIM_PIN): the supports' brim (Print::m_supportBrimMap of the live object).
     live_support_brim: ExtrusionEntityCollection,
     /// R1032 (several model files, gate CLI_SEVERAL_MODEL_FILES): each live object's brim, in its own
@@ -793,6 +796,7 @@ impl Print {
             plate_index: 0,
             extruders_model: None,
             print_variant_index: vec![0],
+            ori_full_print_config: None,
             live_support_brim: ExtrusionEntityCollection::new(),
             live_object_brims: Vec::new(),
             applied_brims: None,
@@ -9667,7 +9671,12 @@ pub fn full_print_config_from_settings(settings: &serde_json::Value) -> crate::p
         }
     }
     if !of_config {
+        // cli_json_config.cpp: the front end applies what `load_from_json` made of the file, then each value of the file itself.
+        let thumbnails = settings.get("thumbnails").and_then(|value| value.as_str());
         let _ = crate::engine::engine().handle_legacy_composite(&mut config);
+        if let Some(thumbnails) = thumbnails.filter(|_| config.has("thumbnails")) {
+            let _ = config.set_deserialize_nothrow("thumbnails", thumbnails, &mut ctxt, false);
+        }
     }
     let missing: Vec<String> = defaults.keys().into_iter().filter(|k| !config.has(k)).collect();
     let _ = config.apply_only(&defaults, &missing, true);

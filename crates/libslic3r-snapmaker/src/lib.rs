@@ -504,7 +504,7 @@ impl Engine for SnapmakerOrca {
         templ: &str,
         context: ::libslic3r::placeholder_parser::MacroContext<'_>,
     ) -> Result<String, ::libslic3r::placeholder_parser::PlaceholderParserException> {
-        placeholder_parser::process_macro(templ, context)
+        placeholder_parser::process_macro(templ, context, placeholder_parser::Language::Snapmaker)
     }
 
     /// GCodeReader.cpp:115-137.
@@ -619,7 +619,7 @@ impl Engine for SnapmakerOrca {
         Some(print_object_slice::finish_slices)
     }
 
-    fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
+    fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<::libslic3r::engine::PrintApplySettings, String>> {
         Some(front_end::config_before_print_apply)
     }
 

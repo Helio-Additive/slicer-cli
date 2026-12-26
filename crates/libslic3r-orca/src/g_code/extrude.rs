@@ -954,8 +954,7 @@ impl<'a> GCode<'a> {
     /// GCode.cpp:9264-10375 `_extrude` and `_extrude_piece`. `sloped` is the path itself when it is an `ExtrusionPathSloped`.
     ///
     /// FIDELITY-NOTE: partial. Left out are the pieces of a path over a belt (`belt_cut_at_band_edges`), paths whose height
-    /// follows the surface (`z_contoured`), the photo at the point farthest from the camera (`check_and_insert_timelapse`)
-    /// and `m_config.apply(m_calib_config)`. The export refuses the prints that need them.
+    /// follows the surface (`z_contoured`) and `m_config.apply(m_calib_config)`. The export refuses the prints that need them.
     pub(super) fn _extrude(&mut self, path: &ExtrusionPath, sloped: Option<&ExtrusionPathSloped>, description: &str, mut speed: f64) -> ExportResult<String> {
         let mut gcode = String::new();
         let role = path.role;
@@ -1279,6 +1278,7 @@ impl<'a> GCode<'a> {
                             self.m_writer.extrude_to_xyz(dest3d, d_e * slope.e_ratio, &line_comment, path.is_force_no_extrusion())
                         }
                     };
+                    self.check_and_insert_timelapse(&mut gcode, line.b)?;
                 }
             } else {
                 // BBS: start to generate gcode from arc fitting data which includes line and arc
@@ -1293,6 +1293,7 @@ impl<'a> GCode<'a> {
                                 }
                                 let (d_e, line_comment) = self.segment_extrusion(path, needs_safc, e_per_mm, line_length, &description);
                                 gcode += &self.m_writer.extrude_to_xy(self.point_to_gcode(line.b), d_e, &line_comment, path.is_force_no_extrusion());
+                                self.check_and_insert_timelapse(&mut gcode, line.b)?;
                             }
                         }
                         EMovePathType::ArcMoveCw | EMovePathType::ArcMoveCcw => {
@@ -1313,6 +1314,7 @@ impl<'a> GCode<'a> {
                                 &line_comment,
                                 path.is_force_no_extrusion(),
                             );
+                            self.check_and_insert_timelapse(&mut gcode, arc.end_point)?;
                         }
                         // BBS: should never happen that a empty path_type has been stored
                         EMovePathType::NoopMove => {}
@@ -1398,6 +1400,7 @@ impl<'a> GCode<'a> {
                         self.m_writer.extrude_to_xyz(dest3d, d_e * slope.e_ratio, &line_comment, false)
                     }
                 };
+                self.check_and_insert_timelapse(&mut gcode, processed_point.p)?;
 
                 prev = p;
             }

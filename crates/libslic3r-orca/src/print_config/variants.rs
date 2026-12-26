@@ -1,5 +1,11 @@
-//! PrintConfig.cpp: which settings hold one value per nozzle variant.
+//! PrintConfig.cpp: which settings hold one value per nozzle variant, and the values of the variants in use.
 
+use super::{get_extruder_variant_string, get_index_for_extruder, split_compress, ET_DIRECT_DRIVE};
+use crate::print_config::enums::NozzleVolumeType;
+use libslic3r::config::{
+    CfgResult, ConfigBase, ConfigOption, ConfigOptionEnumsGeneric, ConfigOptionInts, ConfigOptionResolver, ConfigOptionStrings, FloatOrPercent,
+};
+use libslic3r::print_config::config_def::{print_config_def, DynamicPrintConfig};
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
@@ -69,3 +75,195 @@ pub static FILAMENT_DEV_OPTIONS: LazyLock<BTreeSet<&'static str>> = LazyLock::ne
         "filament_dev_drying_cooling_temperature", "filament_dev_drying_softening_temperature",
     ])
 });
+
+/// `dynamic_cast<const ConfigOptionEnumsGeneric*>(config.option(key))`
+fn enums_of(config: &DynamicPrintConfig, key: &str) -> Option<Vec<i32>> {
+    config.option(key).and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionEnumsGeneric>()).map(|opt| opt.values.clone())
+}
+
+/// `dynamic_cast<const ConfigOptionInts*>(config.option(key))`
+fn ints_of(config: &DynamicPrintConfig, key: &str) -> Option<Vec<i32>> {
+    config.option(key).and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionInts>()).map(|opt| opt.values.clone())
+}
+
+/// `ConfigOptionVector::get_at(size_t)`: a place past the end, a negative one too, gives the first value.
+fn get_at(values: &[i32], i: i32) -> i32 {
+    usize::try_from(i).ok().and_then(|i| values.get(i)).copied().unwrap_or_else(|| values[0])
+}
+
+/// `opt->values`, gathered from the places `indices`; a place it has not got gives the first value.
+fn gather(opt: &mut dyn ConfigOption, indices: &[usize]) {
+    fn rows<T: Clone>(values: &mut Vec<T>, indices: &[usize]) {
+        if let Some(first) = values.first().cloned() {
+            *values = indices.iter().map(|&index| values.get(index).unwrap_or(&first).clone()).collect();
+        }
+    }
+    let Some(values) = opt.vector_values_any_mut() else { return };
+    if let Some(values) = values.downcast_mut::<Vec<f64>>() {
+        rows(values, indices);
+    } else if let Some(values) = values.downcast_mut::<Vec<i32>>() {
+        rows(values, indices);
+    } else if let Some(values) = values.downcast_mut::<Vec<u8>>() {
+        rows(values, indices);
+    } else if let Some(values) = values.downcast_mut::<Vec<FloatOrPercent>>() {
+        rows(values, indices);
+    } else if let Some(values) = values.downcast_mut::<Vec<String>>() {
+        rows(values, indices);
+    }
+}
+
+/// PrintConfig.cpp:11650-11686 `static void ensure_process_variant_columns(DynamicPrintConfig &config, const DynamicPrintConfig
+/// &printer_config)`: `print_extruder_id` and `print_extruder_variant` of a process that has one column, from the printer's
+/// `extruder_variant_list`.
+fn ensure_process_variant_columns(config: &mut DynamicPrintConfig) -> CfgResult<()> {
+    let length = |key: &str| config.option(key).and_then(|opt| opt.as_vector_base()).map(|opt| opt.size());
+    let Some(list) = config.option("extruder_variant_list").and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionStrings>()) else { return Ok(()) };
+    if length("print_extruder_id") != Some(1) || length("print_extruder_variant") != Some(1) {
+        return Ok(());
+    }
+
+    let (mut ids, mut variants) = (Vec::new(), Vec::new());
+    for (i, list) in list.values.iter().enumerate() {
+        for token in split_compress(list) {
+            let token = token.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b');
+            if !token.is_empty() {
+                ids.push(i as i32 + 1);
+                variants.push(token.to_string());
+            }
+        }
+    }
+    // A single column is the legitimate single-extruder layout, not a degenerate one.
+    if ids.len() <= 1 {
+        return Ok(());
+    }
+    super::created_value::<ConfigOptionInts>(config, "print_extruder_id")?.values = ids;
+    super::created_value::<ConfigOptionStrings>(config, "print_extruder_variant")?.values = variants;
+    Ok(())
+}
+
+/// PrintConfig.cpp:11688-11889 `std::vector<int> DynamicPrintConfig::update_values_to_printer_extruders(DynamicPrintConfig&
+/// printer_config, int extruder_count, int extruder_nozzle_volume_count, std::vector<std::vector<NozzleVolumeType>>& nv_types,
+/// std::set<std::string>& key_set, std::string id_name, std::string variant_name, unsigned int stride, ...)`: every key of
+/// `key_set` keeps the values of the variants the extruders have, `stride` values each. Returns the variants' places.
+///
+/// `printer_config` is the configuration itself, as in `Print::apply`; the values of one filament's extruder (`extruder_id`)
+/// belong to `PresetBundle`.
+#[allow(clippy::too_many_arguments)]
+pub fn update_values_to_printer_extruders(
+    this: &mut DynamicPrintConfig,
+    extruder_count: i32,
+    extruder_nozzle_volume_count: i32,
+    nv_types: &[Vec<i32>],
+    key_set: &BTreeSet<&'static str>,
+    id_name: &str,
+    variant_name: &str,
+    stride: usize,
+) -> CfgResult<Vec<i32>> {
+    let mut variant_index = Vec::new();
+    let (Some(opt_extruder_type), Some(opt_nozzle_volume_type)) = (enums_of(this, "extruder_type"), enums_of(this, "nozzle_volume_type")) else {
+        return Ok(variant_index);
+    };
+
+    if id_name == "print_extruder_id" {
+        ensure_process_variant_columns(this)?;
+    }
+    for e_index in 0..extruder_count {
+        let extruder_type = get_at(&opt_extruder_type, e_index);
+        let nozzle_volume_type = get_at(&opt_nozzle_volume_type, e_index);
+
+        let per_type_slots = extruder_nozzle_volume_count > extruder_count || nozzle_volume_type == NozzleVolumeType::NvtHybrid as i32;
+        let own_type = [nozzle_volume_type];
+        let volume_types: &[i32] = if per_type_slots { &nv_types[e_index as usize] } else { &own_type };
+        for &nozzle_volume_type in volume_types {
+            // Expected during transient UI states (e.g. popup windows), fall back to 0 silently.
+            variant_index.push(get_index_for_extruder(this, e_index + 1, id_name, extruder_type, nozzle_volume_type, variant_name, 1).max(0));
+        }
+    }
+
+    let places: Vec<usize> = variant_index.iter().flat_map(|&index| (0..stride).map(move |i| index as usize * stride + i)).collect();
+    for key in key_set {
+        if print_config_def().get(key).is_none() {
+            continue;
+        }
+        if let Some(opt) = this.option_mut(key, false)? {
+            gather(opt, &places);
+        }
+    }
+    Ok(variant_index)
+}
+
+/// PrintConfig.cpp:11911-12021 `void DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filaments(DynamicPrintConfig&
+/// printer_config, int extruder_count, int extruder_nozzle_volume_count, std::set<std::string>& key_set, std::string id_name,
+/// std::string variant_name)` with the keys, id and variant names every caller gives it (`filament_options_with_variant` and
+/// "filament_self_index", "filament_extruder_variant"): one value for each filament, that of the variant of its extruder.
+/// `printer_config` is the configuration itself, or a copy of it.
+pub fn update_values_to_printer_extruders_for_multiple_filaments(
+    this: &mut DynamicPrintConfig,
+    extruder_count: i32,
+    extruder_nozzle_volume_count: i32,
+) -> CfgResult<()> {
+    let (id_name, variant_name) = ("filament_self_index", "filament_extruder_variant");
+    let Some(mut filament_maps) = ints_of(this, "filament_map") else { return Ok(()) };
+    let opt_ids = ints_of(this, id_name);
+    // Orca: a map shorter than the filament count must not drop the filaments past its end; they take the first extruder.
+    if let Some(&last) = opt_ids.as_ref().and_then(|ids| ids.iter().max()) {
+        filament_maps.resize(filament_maps.len().max(usize::try_from(last).unwrap_or(0)), 1);
+    }
+    let filament_count = filament_maps.len();
+    // apply process settings
+    let (Some(opt_extruder_type), Some(opt_nozzle_volume_type)) = (enums_of(this, "extruder_type"), enums_of(this, "nozzle_volume_type")) else {
+        return Ok(());
+    };
+    // Orca: honour the per-filament volume map only when a producer sized it to the filament count.
+    let filament_volume_maps = ints_of(this, "filament_volume_map").filter(|map| map.len() == filament_count && !map.is_empty());
+
+    let mut variant_index = Vec::with_capacity(filament_count);
+    for (f_index, &extruder) in filament_maps.iter().enumerate() {
+        let extruder_type = get_at(&opt_extruder_type, extruder - 1);
+        let mut nozzle_volume_type = get_at(&opt_nozzle_volume_type, extruder - 1);
+        if extruder_nozzle_volume_count > extruder_count || nozzle_volume_type == NozzleVolumeType::NvtHybrid as i32 {
+            if let Some(filament_volume_maps) = &filament_volume_maps {
+                nozzle_volume_type = filament_volume_maps[f_index];
+            }
+        }
+
+        let index = get_index_for_extruder(this, f_index as i32 + 1, id_name, extruder_type, nozzle_volume_type, variant_name, 1);
+        // Orca: a filament need not define every extruder variant (a Direct Drive filament on a Bowden printer), so this is not
+        // an invalid state: the filament's first variant is used.
+        variant_index.push(usize::try_from(index).unwrap_or_else(|_| {
+            opt_ids.as_ref().and_then(|ids| ids.iter().position(|&id| id == f_index as i32 + 1)).unwrap_or(0)
+        }));
+    }
+
+    for &key in FILAMENT_OPTIONS_WITH_VARIANT.iter() {
+        let Some(optdef) = print_config_def().get(key) else { continue };
+        let Some(opt) = this.option_mut(key, false)? else { continue };
+        // An empty option has no first value to fall back on; give it one registered default per filament.
+        if let (Some(vec), Some(default_value)) = (opt.as_vector_base_mut(), optdef.default_value.as_deref()) {
+            if vec.empty() {
+                vec.resize(filament_count, Some(default_value))?;
+            }
+        }
+        gather(opt, &variant_index);
+    }
+    // remap the id list itself last: the lookups above still need the original ids
+    if opt_ids.is_some() {
+        if let Some(opt) = this.option_mut(id_name, false)? {
+            gather(opt, &variant_index);
+        }
+    }
+    Ok(())
+}
+
+/// PrintConfig.cpp:11453-11465 `void ensure_filament_variant_columns(DynamicPrintConfig &config, size_t filament_count)`
+pub fn ensure_filament_variant_columns(config: &mut DynamicPrintConfig, filament_count: usize) -> CfgResult<()> {
+    // Anything but 1..N is a multi-variant layout, or one that omits a filament.
+    if !ints_of(config, "filament_self_index").is_some_and(|columns| columns.into_iter().eq(1..=filament_count as i32)) {
+        return Ok(());
+    }
+    let variants = super::created_value::<ConfigOptionStrings>(config, "filament_extruder_variant")?;
+    if variants.values.len() < filament_count {
+        variants.values.resize(filament_count, get_extruder_variant_string(ET_DIRECT_DRIVE, NozzleVolumeType::NvtStandard as i32));
+    }
+    Ok(())
+}

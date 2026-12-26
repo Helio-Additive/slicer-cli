@@ -32,7 +32,7 @@ pub const DEFAULT_TIMELAPSE_POS: Point = Point { x: 0, y: 0 };
 pub const DEFAULT_CAMERA_POS: Point = Point { x: 0, y: 0 };
 
 // TimelapsePosPicker.cpp:5   constexpr int FILTER_THRESHOLD = 5;
-pub(crate) const FILTER_THRESHOLD: i32 = 5;
+pub const FILTER_THRESHOLD: i32 = 5;
 // TimelapsePosPicker.cpp:6   constexpr int MAX_CANDIDATE_SIZE = 5;
 const MAX_CANDIDATE_SIZE: usize = 5;
 
@@ -624,6 +624,20 @@ pub fn pick_pos_internal(
     detect_path_collision: bool,
     farthest_point: &Option<Point>,
 ) -> Point {
+    pick_pos_internal_with(curr_pos, safe_areas, detect_path_collision, farthest_point, |path| {
+        intersection_pl_clib(std::slice::from_ref(path), path_collision_area).is_empty()
+    })
+}
+
+/// The body of [`pick_pos_internal`]. `path_is_free` tells whether a path misses `path_collision_area`, which each engine asks its
+/// own polygon library.
+pub fn pick_pos_internal_with(
+    curr_pos: &Point,
+    safe_areas: &ExPolygons,
+    detect_path_collision: bool,
+    farthest_point: &Option<Point>,
+    path_is_free: impl Fn(&Polyline) -> bool,
+) -> Point {
     // struct CandidatePoint { double dist; Point point; bool operator<(other) const { return dist < other.dist; } };
 
     if safe_areas.iter().any(|p| p.contains(curr_pos, true)) {
@@ -704,7 +718,7 @@ pub fn pick_pos_internal(
 
         let path = Polyline::from_points(vec![*curr_pos, *p]);
 
-        if intersection_pl_clib(std::slice::from_ref(&path), path_collision_area).is_empty() {
+        if path_is_free(&path) {
             return *p;
         }
     }

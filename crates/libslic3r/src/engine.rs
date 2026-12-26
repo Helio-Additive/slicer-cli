@@ -495,7 +495,7 @@ pub trait Engine: Send + Sync {
 
     /// What the front end and the start of `Print::apply` (PrintApply.cpp) change in a job's settings before the engine's classes
     /// are set from them. `None`: the steps `app_slice` has, Bambu Studio's.
-    fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &FrontEndJob<'_>) -> Result<(), String>>;
+    fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &FrontEndJob<'_>) -> Result<PrintApplySettings, String>>;
 
     /// Whether the filament switcher and the smart filament assignment that needs it are off unless a flag states them, whatever
     /// the project or its plate saved (cli_load_slice_inputs.cpp `apply_slice_setting_flags`; BambuStudio.cpp 4436-4439,
@@ -847,6 +847,20 @@ pub struct FlowTypeConversion {
     pub old_value: String,
     pub new_value: String,
     pub message: String,
+}
+
+/// What `Print::apply` keeps beside the settings its classes are set from.
+pub struct PrintApplySettings {
+    /// `print_variant_index`: where each of the printer's extruder variants stands in an object's or part's own values.
+    pub print_variant_index: Vec<i32>,
+    /// `m_ori_full_print_config`, before the filaments' values were reduced to those of their extruders; `None` where they were not.
+    pub ori_full_print_config: Option<DynamicPrintConfig>,
+}
+
+impl Default for PrintApplySettings {
+    fn default() -> Self {
+        PrintApplySettings { print_variant_index: vec![0], ori_full_print_config: None }
+    }
 }
 
 /// What the front end's steps on the settings of a plate ask about the job.
@@ -1396,7 +1410,7 @@ mod bambu_pin {
             Ok(crate::interlocking::voxel_utils::spread_dots_lines_bambu(polygons, spacing))
         }
 
-        fn config_before_print_apply(&self) -> Option<fn(&mut super::DynamicPrintConfig, &super::FrontEndJob<'_>) -> Result<(), String>> {
+        fn config_before_print_apply(&self) -> Option<fn(&mut super::DynamicPrintConfig, &super::FrontEndJob<'_>) -> Result<super::PrintApplySettings, String>> {
             None
         }
         fn front_end_filament_switcher_off(&self) -> bool {

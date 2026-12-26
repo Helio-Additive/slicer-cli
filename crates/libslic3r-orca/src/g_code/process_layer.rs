@@ -1,12 +1,12 @@
 //! GCode.cpp:5650-6050 and 6140-8266: one layer of the print, its extrusions grouped by extruder, object and island.
 //!
 //! FIDELITY-NOTE: partial. Left out of `process_layer` are the apron of a belt printer (6655-6660, 7489-7497, 7660-7668,
-//! 8120-8147), the calibration prints (6796-6935), the sublayers of mixed filaments (7319-7322, 7535-7544, 7866-8117), the
-//! photo at the farthest point (6366-6526) and the picked place of a photo (6597). The export refuses a print that uses them
-//! (do_export.rs).
+//! 8120-8147), the calibration prints (6796-6935) and the sublayers of mixed filaments (7319-7322, 7535-7544, 7866-8117). The
+//! export refuses a print that uses them (do_export.rs).
 
 use super::extrude::{entity_role, Region};
 use super::nozzle_placeholders::nozzle_id_for_gcode_placeholder;
+use super::timelapse::SupportFilaments;
 use super::travel::get_instance_name;
 use super::{ETags, ExportResult, GCode, LayerResult, LayerToPrint};
 use libslic3r_snapmaker::config_access::ConfigAccess;
@@ -515,7 +515,7 @@ impl<'a> GCode<'a> {
     }
 
     /// `m_config.physical_extruder_map.get_at(extruder)`
-    fn physical_extruder(&self, extruder: usize) -> i32 {
+    pub(super) fn physical_extruder(&self, extruder: usize) -> i32 {
         self.m_config.int_at("physical_extruder_map", extruder)
     }
 
@@ -575,32 +575,14 @@ impl<'a> GCode<'a> {
         (limit, total_weight)
     }
 
-    /// GCode.cpp:6583-6612. The place of the photo is `DefaultTimelapsePos`: the export refuses a G-code that asks for another.
-    fn timelapse_gcode_config(&self, print_z: f64, most_used_extruder: usize) -> DynamicConfig {
-        let mut config = DynamicConfig::default();
-        let curr_extruder_id = self.m_writer.filament().expect("a filament is active").extruder_id();
-        config.set_key_value("layer_num", Box::new(ConfigOptionInt::with_value(self.m_layer_index)));
-        config.set_key_value("layer_z", Box::new(ConfigOptionFloat::with_value(print_z)));
-        config.set_key_value("max_layer_z", Box::new(ConfigOptionFloat::with_value(self.m_max_layer_z as f64)));
-        config.set_key_value("most_used_physical_extruder_id", Box::new(ConfigOptionInt::with_value(self.physical_extruder(most_used_extruder))));
-        config.set_key_value("curr_physical_extruder_id", Box::new(ConfigOptionInt::with_value(self.physical_extruder(curr_extruder_id))));
-        config.set_key_value("timelapse_pos_x", Box::new(ConfigOptionInt::with_value(0)));
-        config.set_key_value("timelapse_pos_y", Box::new(ConfigOptionInt::with_value(0)));
-        for key in ["has_timelapse_safe_pos", "timelapse_inline_photo", "farthest_point_timelapse_enabled", "clear_to_x0"] {
-            config.set_key_value(key, Box::new(ConfigOptionBool::with_value(false)));
-        }
-        config
-    }
-
-    /// The parsed `time_lapse_gcode`
-    fn time_lapse_gcode(&mut self, print_z: f64, most_used_extruder: usize) -> String {
-        let config = self.timelapse_gcode_config(print_z, most_used_extruder);
-        let filament_id = self.filament_id();
-        self.placeholder_parser_process("time_lapse_gcode", self.print.config().string("time_lapse_gcode"), filament_id, Some(&config)) + "\n"
-    }
-
     /// GCode.cpp:6528-6581
-    fn generate_timelapse_gcode(&mut self, print_z: f64, most_used_extruder: usize, layer_object_label_ids: &BTreeSet<usize>) -> ExportResult<String> {
+    pub(super) fn generate_timelapse_gcode(
+        &mut self,
+        print_z: f64,
+        most_used_extruder: usize,
+        layer_object_label_ids: &BTreeSet<usize>,
+        skip_pos_pick: bool,
+    ) -> ExportResult<String> {
         let print = self.print;
         if self.m_writer.filament().is_none() {
             return Ok(String::new());
@@ -608,7 +590,7 @@ impl<'a> GCode<'a> {
 
         let mut timelapse_gcode = String::new();
         if !print.config().string("time_lapse_gcode").is_empty() {
-            timelapse_gcode = self.time_lapse_gcode(print_z, most_used_extruder);
+            timelapse_gcode = self.time_lapse_gcode(print_z, most_used_extruder, skip_pos_pick);
         }
 
         if !timelapse_gcode.is_empty() {
@@ -746,7 +728,15 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:5817-5908: the extruders of an object's support.
-    fn group_support(&self, by_extruder: &mut ByExtruder<'a>, layer_tools: &LayerTools, layer_to_print: &LayerToPrint<'a>, layer_to_print_idx: usize, num_layers: usize) {
+    fn group_support(
+        &self,
+        support_filaments: &mut SupportFilaments,
+        by_extruder: &mut ByExtruder<'a>,
+        layer_tools: &LayerTools,
+        layer_to_print: &LayerToPrint<'a>,
+        layer_to_print_idx: usize,
+        num_layers: usize,
+    ) {
         let Some(support_fills) = layer_to_print.support_layer.and_then(|layer| layer.support_fills.as_ref()).filter(|fills| !fills.entities.is_empty()) else {
             return;
         };
@@ -812,6 +802,16 @@ impl<'a> GCode<'a> {
         // Both the support and the support interface are printed with the same extruder, therefore
         // the interface may be interleaved with the support base.
         let single_extruder = !has_support || support_extruder == interface_extruder;
+        // Farthest-point timelapse: record the extruder for each support role so
+        // compute_farthest_point can attribute farthest support points correctly.
+        if has_support {
+            support_filaments.push((layer_to_print_idx, ExtrusionRole::SupportMaterial, support_extruder));
+            support_filaments.push((layer_to_print_idx, ExtrusionRole::SupportTransition, support_extruder));
+        }
+        if has_interface {
+            let extruder = if single_extruder && has_support { support_extruder } else { interface_extruder };
+            support_filaments.push((layer_to_print_idx, ExtrusionRole::SupportMaterialInterface, extruder));
+        }
         // Assign an extruder to the base.
         let obj = object_by_extruder(by_extruder, if has_support { support_extruder } else { interface_extruder }, layer_to_print_idx, num_layers);
         obj.support = Some(support_fills);
@@ -1185,6 +1185,14 @@ impl<'a> GCode<'a> {
             need_insert_timelapse_gcode_for_traditional = (printer_structure_i3 && self.m_spiral_vase.is_none()) || is_multi_extruder;
         }
 
+        // Farthest-point timelapse enable-fold. Corexy-only: gated OFF for i3 (psI3 → A1/A2L), for
+        // smooth timelapse, and whenever the toggle is unset.
+        self.m_farthest_point_timelapse.enabled = self.m_config.boolean("farthest_point_timelapse")
+            && self.m_config.int("timelapse_type") == TL_TRADITIONAL
+            && !printer_structure_i3;
+        self.m_farthest_point_timelapse.most_used_extruder = most_used_extruder;
+        self.m_farthest_point_timelapse.inserted_this_layer = false;
+
         let mut has_insert_timelapse_gcode = false;
         let has_wipe_tower = layer_tools.has_wipe_tower && self.m_wipe_tower.is_some();
 
@@ -1199,7 +1207,7 @@ impl<'a> GCode<'a> {
         self.m_object_layer_over_raft = false;
 
         if !need_insert_timelapse_gcode_for_traditional && !self.m_config.string("time_lapse_gcode").is_empty() && !self.is_bbl_printer() {
-            gcode += &self.time_lapse_gcode(print_z, most_used_extruder);
+            gcode += &self.time_lapse_gcode(print_z, most_used_extruder, false);
         }
 
         if !self.m_config.string("layer_change_gcode").is_empty() {
@@ -1239,9 +1247,16 @@ impl<'a> GCode<'a> {
         let mut by_extruder: ByExtruder<'a> = BTreeMap::new();
         let is_anything_overridden = layer_tools.wiping_extrusions.is_anything_overridden();
 
+        let mut support_filaments = SupportFilaments::new();
         for (layer_to_print_idx, layer_to_print) in layers.iter().enumerate() {
-            self.group_support(&mut by_extruder, layer_tools, layer_to_print, layer_to_print_idx, layers.len());
+            self.group_support(&mut support_filaments, &mut by_extruder, layer_tools, layer_to_print, layer_to_print_idx, layers.len());
             self.group_object_layer(&mut by_extruder, layer_tools, layer_to_print, layer_to_print_idx, layers.len());
+        }
+
+        // Farthest-point timelapse: once all this layer's extrusions are grouped, find the point
+        // farthest from the camera. No-op when the subsystem is disabled.
+        if self.m_farthest_point_timelapse.enabled {
+            self.compute_farthest_point(layers, most_used_extruder, &support_filaments);
         }
 
         let mut filament_to_print_instances: BTreeMap<u32, FilamentPlan<'a>> = BTreeMap::new();
@@ -1255,12 +1270,20 @@ impl<'a> GCode<'a> {
         let layer_object_label_ids: BTreeSet<usize> =
             filament_to_print_instances.values().flat_map(|plan| &plan.instances).map(InstanceToPrint::label_object_id).collect();
 
-        if !need_insert_timelapse_gcode_for_traditional && self.is_bbl_printer() {
+        self.m_farthest_point_timelapse.layer_object_label_ids = layer_object_label_ids.clone();
+
+        // With farthest-point-is-photo-head active, the snapshot is deferred to the inline _extrude
+        // hook / layer-end fallback, so skip the layer-start placement here.
+        let inline_photo = self.m_farthest_point_timelapse.enabled && self.m_farthest_point_timelapse.farthest_is_photo_head;
+        // Case B (farthest point printed by a non-photo head): the firmware snapshots at the picked safe pos, so insert when
+        // leaving the photo head instead.
+        let is_case_b = self.m_farthest_point_timelapse.enabled && !self.m_farthest_point_timelapse.farthest_is_photo_head;
+        if !need_insert_timelapse_gcode_for_traditional && self.is_bbl_printer() && !inline_photo {
             // Equivalent to the timelapse gcode placed in layer_change_gcode
             if self.filament_bool("retract_when_changing_layer") {
                 gcode += &self.retract(false, false, auto_lift_type, true, ExtrusionRole::None);
             }
-            gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids)?;
+            gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids, false)?;
         }
 
         // A joined layer continues a tower layer whose first print is already done.
@@ -1311,19 +1334,24 @@ impl<'a> GCode<'a> {
                 }
             }
 
+            // The inline _extrude hook may already have taken the snapshot mid-extrusion on a
+            // previous extruder; sync so we don't insert it a second time.
+            has_insert_timelapse_gcode |= self.m_farthest_point_timelapse.inserted_this_layer;
+
             let two_nozzles = self.m_config.floats("nozzle_diameter").len() == 2;
             let curr_is_photo_head = self.m_writer.filament().is_some_and(|filament| self.get_extruder_id(filament.id()) == most_used_extruder);
+            let should_insert = curr_is_photo_head != is_case_b;
             let gcode_toolchange;
             if has_wipe_tower {
                 let finish_tower_layer = extruder_id == layer_tools.extruders[layer_tools.extruders.len() - 1] && layer_tools.wipe_tower_layer_ends;
                 if self.is_empty_wipe_tower_gcode(extruder_id as i32, finish_tower_layer)? {
                     gcode_toolchange = String::new();
                 } else {
-                    if need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode && (!two_nozzles || curr_is_photo_head) {
+                    if need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode && !inline_photo && (!two_nozzles || should_insert) {
                         gcode += &self.retract(false, false, auto_lift_type, true, ExtrusionRole::None);
                         self.m_writer.add_object_change_labels(&mut gcode);
 
-                        gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids)?;
+                        gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids, false)?;
                         has_insert_timelapse_gcode = true;
                     }
 
@@ -1337,14 +1365,16 @@ impl<'a> GCode<'a> {
             } else {
                 if need_insert_timelapse_gcode_for_traditional
                     && !has_insert_timelapse_gcode
+                    && !inline_photo
                     && self.m_writer.need_toolchange(extruder_id)
                     && two_nozzles
-                    && curr_is_photo_head
+                    && self.m_writer.filament().is_some()
+                    && should_insert
                 {
                     gcode += &self.retract(false, false, auto_lift_type, true, ExtrusionRole::None);
                     self.m_writer.add_object_change_labels(&mut gcode);
 
-                    gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids)?;
+                    gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids, false)?;
                     has_insert_timelapse_gcode = true;
                 }
 
@@ -1404,10 +1434,7 @@ impl<'a> GCode<'a> {
                         }
                     }
 
-                    // FIDELITY-NOTE: only `GCode::set_object_info` gives a PrintObject its id, and it returns at once for a
-                    // printer of Bambu Lab. The C++ then writes a member without a value, another number in every run.
-                    let object_id = if self.is_bbl_printer() { 0 } else { inst.object_idx };
-                    let object_label = format!("object {} id:{} copy {}\n", inst.model_object.name, object_id, inst.id);
+                    let object_label = format!("object {} id:{} copy {}\n", inst.model_object.name, inst.object_idx, inst.id);
                     if self.m_config.boolean("gcode_label_objects") {
                         gcode += "; printing ";
                         gcode += &object_label;
@@ -1483,7 +1510,7 @@ impl<'a> GCode<'a> {
                         {
                             gcode += &self.retract(false, false, auto_lift_type, true, ExtrusionRole::None);
 
-                            gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids)?;
+                            gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids, false)?;
                             has_insert_timelapse_gcode = true;
                         }
                         // Then print infill
@@ -1521,6 +1548,20 @@ impl<'a> GCode<'a> {
             self.m_initial_layer_extruders.extend(by_extruder.iter().filter(|(_, objects)| !objects.is_empty()).map(|(&id, _)| id));
         }
 
+        // The inline _extrude hook may have taken the snapshot; sync.
+        has_insert_timelapse_gcode |= self.m_farthest_point_timelapse.inserted_this_layer;
+
+        // Farthest-point-is-photo-head layer-end fallback. If the head never passed within tolerance of
+        // the farthest point during extrusion (so the inline hook never fired) insert the snapshot here.
+        if inline_photo && !has_insert_timelapse_gcode {
+            if self.filament_bool("retract_when_changing_layer") {
+                gcode += &self.retract(false, false, auto_lift_type, true, ExtrusionRole::None);
+            }
+            self.m_writer.add_object_change_labels(&mut gcode);
+            gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids, false)?;
+            has_insert_timelapse_gcode = true;
+        }
+
         if need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode {
             // The traditional model of thin-walled object will have flaws for I3
             let traditional = self.m_config.int("timelapse_type") == TL_TRADITIONAL;
@@ -1540,7 +1581,7 @@ impl<'a> GCode<'a> {
             }
             self.m_writer.add_object_change_labels(&mut gcode);
 
-            gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids)?;
+            gcode += &self.generate_timelapse_gcode(print_z, most_used_extruder, &layer_object_label_ids, false)?;
         }
 
         result.gcode = gcode;

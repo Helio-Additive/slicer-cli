@@ -1004,6 +1004,10 @@ fn apply_installed_nozzle_diameters(config: &mut DynamicPrintConfig, settings: &
 /// project_facts.current_nozzle_volume_type (cli_load_settings.cpp 552-555) is
 /// the config's own nozzle_volume_type; an STL has no project facts.
 fn settle_extruder_nozzle_stats(config: &mut DynamicPrintConfig, settings: &mut serde_json::Value, project: bool) -> Result<()> {
+    // `initialize_extruder_nozzle_stats` (cli_load_slice_inputs.cpp:917-1078) is Bambu Studio's alone.
+    if !crate::engine::engine().front_end_maps_filaments_to_nozzles() {
+        return Ok(());
+    }
     use crate::config::{ConfigOptionResolver, ConfigOptionStrings};
     use crate::preset_bundle::{
         build_extruder_full_stat_from_nozzle_stat, count_default_nozzle_volume_types,
@@ -3204,6 +3208,7 @@ fn slice_stl_print_files(
         };
         let full = with_bed_temperatures(crate::print::full_print_config_from_settings(&settings));
         let mut applied = crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &print_variant_index);
+        print.ori_full_print_config.clone_from(&ori_full_print_config);
         if let Some(ori) = ori_full_print_config {
             use crate::config::ConfigBase;
             let mut ori = with_bed_temperatures(ori);
@@ -8411,12 +8416,12 @@ fn settings_before_print_apply(
     };
     let loaded = crate::print::full_print_config_from_settings(settings);
     let mut config = loaded.clone();
-    config_before_print_apply(&mut config, job).map_err(anyhow::Error::msg)?;
+    let applied = config_before_print_apply(&mut config, job).map_err(anyhow::Error::msg)?;
     write_changed_settings(settings, &loaded, &config);
     if let Some(map) = settings.as_object_mut() {
         map.retain(|key, _| config.optptr(key).is_some() || loaded.optptr(key).is_none());
     }
-    Ok((vec![0], None))
+    Ok((applied.print_variant_index, applied.ori_full_print_config))
 }
 
 /// The options of `cfg` that are not those of `loaded` back into the settings, in the settings' own form.

@@ -56,6 +56,7 @@ pub mod multi_material_segmentation;
 pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
 pub mod perimeter_generator_no_bridge;
+pub mod placeholder_parser;
 pub mod print;
 pub mod print_apply;
 pub mod print_config;
@@ -441,7 +442,7 @@ impl Engine for OrcaSlicer {
     }
 
     fn placeholder_parser(&self, this: &mut ::libslic3r::placeholder_parser::PlaceholderParser<'_>) {
-        libslic3r_snapmaker::placeholder_parser::placeholder_parser(this)
+        placeholder_parser::placeholder_parser(this)
     }
 
     fn placeholder_parser_opts_equal(
@@ -450,7 +451,7 @@ impl Engine for OrcaSlicer {
         config_new: &::libslic3r::config::DynamicConfig,
         opt_key: &str,
     ) -> CfgResult<bool> {
-        libslic3r_snapmaker::placeholder_parser::opts_equal(config_old, config_new, opt_key)
+        placeholder_parser::opts_equal(config_old, config_new, opt_key)
     }
 
     fn process_macro(
@@ -458,7 +459,7 @@ impl Engine for OrcaSlicer {
         templ: &str,
         context: ::libslic3r::placeholder_parser::MacroContext<'_>,
     ) -> Result<String, ::libslic3r::placeholder_parser::PlaceholderParserException> {
-        libslic3r_snapmaker::placeholder_parser::process_macro(templ, context)
+        placeholder_parser::process_macro(templ, context)
     }
 
     /// GCodeReader.cpp: `update_coordinates` does not.
@@ -572,7 +573,7 @@ impl Engine for OrcaSlicer {
         Some(print_object_slice::finish_slices)
     }
 
-    fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
+    fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<::libslic3r::engine::PrintApplySettings, String>> {
         Some(front_end::config_before_print_apply)
     }
 

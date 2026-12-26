@@ -970,6 +970,9 @@ pub fn get_valid_nozzle_volume_type() -> std::collections::BTreeSet<i32> {
 /// PrintConfig.hpp:619-631 `nvtMaxNozzleVolumeType = nvtExtraHighFlow`
 pub const NVT_MAX_NOZZLE_VOLUME_TYPE: i32 = enums::NozzleVolumeType::NvtExtraHighFlow as i32;
 
+/// PrintConfig.hpp `etDirectDrive`
+pub const ET_DIRECT_DRIVE: i32 = 0;
+
 /// PrintConfig.hpp `etMaxExtruderType = etBowden`
 pub const ET_MAX_EXTRUDER_TYPE: i32 = 1;
 

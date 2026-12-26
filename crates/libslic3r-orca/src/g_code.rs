@@ -8,6 +8,7 @@ mod extrude;
 mod nozzle_placeholders;
 mod placeholder_parser_integration;
 mod process_layer;
+mod timelapse;
 mod travel;
 mod wipe;
 pub(crate) mod wipe_tower_integration;
@@ -31,6 +32,7 @@ use libslic3r_snapmaker::gcode::retract_when_crossing_perimeters::RetractWhenCro
 use crate::gcode::seam_placer::SeamPlacer;
 use crate::gcode::small_area_infill_flow_compensator::SmallAreaInfillFlowCompensator;
 use crate::gcode::spiral_vase::SpiralVase;
+use crate::gcode::timelapse_pos_picker::TimelapsePosPicker;
 use crate::print::{layer_object_config, object_config, Print, PrintInstance};
 use libslic3r::config::{ConfigBase, DynamicConfig};
 use libslic3r::extrusion_entity::ExtrusionRole;
@@ -40,6 +42,7 @@ use libslic3r::print_config::config_def::{static_print_config_defaults, DynamicP
 use libslic3r::libslic3r::scaling_factor;
 use libslic3r::libslic3r::EPSILON;
 use placeholder_parser_integration::PlaceholderParserIntegration;
+use timelapse::FarthestPointTimelapseContext;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// libslic3r.h:65
@@ -279,6 +282,13 @@ pub struct GCode<'a> {
     m_last_obj_copy: (Option<usize>, Point),
     m_timelapse_warning_code: i32,
     m_support_traditional_timelapse: bool,
+    pub(crate) m_timelapse_pos_picker: Option<TimelapsePosPicker<'a>>,
+    /// Whether the template of the photo names a result of the picker, which is costly (GCode.cpp:3431-3437).
+    m_timelapse_uses_pos: bool,
+    m_timelapse_uses_clear_to_x0: bool,
+    m_farthest_point_timelapse: FarthestPointTimelapseContext,
+    /// The objects printed one after another so far, by their places in `Print::objects()`.
+    m_printed_objects: Vec<usize>,
     /// some post-processing on the file, with their data class
     m_fan_mover: Option<FanMover>,
     // BBS
@@ -362,6 +372,11 @@ impl<'a> GCode<'a> {
             m_last_obj_copy: (None, Point::new(i64::MAX, i64::MAX)),
             m_timelapse_warning_code: 0,
             m_support_traditional_timelapse: true,
+            m_timelapse_pos_picker: None,
+            m_timelapse_uses_pos: false,
+            m_timelapse_uses_clear_to_x0: false,
+            m_farthest_point_timelapse: FarthestPointTimelapseContext::default(),
+            m_printed_objects: Vec::new(),
             m_fan_mover: None,
             m_toolchange_count: 0,
             m_nominal_z: 0.0,

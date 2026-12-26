@@ -21,7 +21,7 @@ use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigS
 use libslic3r::config::c_atoi_str;
 use libslic3r::custom_g_code::Type;
 use libslic3r::desktop_presets::{bed_type_name, offered_bed_types, PickedPrinter};
-use libslic3r::engine::{FlowTypeConversion, FrontEndJob};
+use libslic3r::engine::{FlowTypeConversion, FrontEndJob, PrintApplySettings};
 use libslic3r::geometry::geometry::Transform3d;
 use libslic3r::model::{Model, ModelObject, ModelVolumeType};
 use libslic3r::model_arrange::first_directory;
@@ -71,8 +71,8 @@ const PRESET_FILAMENT_OPTIONS: [&str; 113] = [
 ///
 /// `normalize_fdm`, which puts a `wipe_tower_filament` above the number of nozzles to 0, is for settings files that state both
 /// (`load_config_file`). The settings of `--config` (`load_json_config`) do not go through it.
-pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEndJob<'_>) -> Result<(), String> {
-    (|| -> CfgResult<()> {
+pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEndJob<'_>) -> Result<PrintApplySettings, String> {
+    (|| -> CfgResult<PrintApplySettings> {
         normalize_filament_config_vectors(config)?;
         if snapmaker_tower_default_applies(config, job.model_file, job.tower_given, job.arranged) {
             assemble_tower_default_corner(config, job.plate_index, WIPE_TOWER_MARGIN + config.float("prime_tower_width") as f32)?;
@@ -82,7 +82,7 @@ pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEnd
         normalize_fdm_1(config)?;
         let used_filaments = used_filaments(config, job.model);
         normalize_fdm_2(config, job.objects as i32, used_filaments.len() as i32)?;
-        Ok(())
+        Ok(PrintApplySettings::default())
     })()
     .map_err(|e| e.to_string())
 }

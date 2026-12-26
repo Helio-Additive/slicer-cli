@@ -1271,6 +1271,7 @@ fn slice_loaded_plate(
             }
         }
     }
+    let ori_full_print_config = settings.ori_full_print_config.clone();
     if let Some(ori) = settings.ori_full_print_config {
         let mut ori = with_bed_temperatures(ori);
         // What the command line lays over the run's configuration and no class of the engine holds; the settings block
@@ -1342,6 +1343,7 @@ fn slice_loaded_plate(
     print.set_raw_settings(Some(settings.value));
     print.config_block_settings = settings.config_block;
     print.print_variant_index = settings.print_variant_index;
+    print.ori_full_print_config = ori_full_print_config;
     print.cli_fill_density = job.overrides.and_then(|o| o.fill_density);
     print.cli_bed_temperature = job.overrides.and_then(|o| o.values.get("bed_temperature")?.parse().ok());
     print.set_live_brim_model(plate.clone());

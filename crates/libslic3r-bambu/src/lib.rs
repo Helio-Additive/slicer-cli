@@ -502,7 +502,7 @@ impl Engine for BambuStudio {
         None
     }
 
-    fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<(), String>> {
+    fn config_before_print_apply(&self) -> Option<fn(&mut DynamicPrintConfig, &::libslic3r::engine::FrontEndJob<'_>) -> Result<::libslic3r::engine::PrintApplySettings, String>> {
         None
     }
 

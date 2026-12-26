@@ -15,6 +15,7 @@ pub mod seam_placer;
 pub mod small_area_infill_flow_compensator;
 pub mod spiral_vase;
 pub mod thumbnails;
+pub mod timelapse_pos_picker;
 pub mod tool_ordering;
 pub mod wipe_path_helpers;
 pub mod wipe_tower;
