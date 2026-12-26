@@ -762,6 +762,10 @@ pub trait Engine: Send + Sync {
         fill_factory: &dyn crate::support::support_common::SupportFillFactory,
     ) -> crate::Result<()>;
 
+    /// `LayerRegion::simplify_path()` (LayerRegion.cpp): whether a path of this role is simplified by fitting arcs to it, in
+    /// a print that is not a spiral vase.
+    fn path_is_fitted_with_arcs(&self, print_config: &crate::print_config::PrintConfig, role: crate::extrusion_entity::ExtrusionRole) -> bool;
+
     /// Where the steps of the normal supports (Support/SupportMaterial.cpp) the engines share part.
     fn support_material_rules(&self) -> SupportMaterialRules;
 
@@ -1618,6 +1622,10 @@ mod bambu_pin {
             fill_factory: &dyn crate::support::support_common::SupportFillFactory,
         ) -> crate::Result<()> {
             crate::support::tree_support_3d::generate_support_material_bambu(this, idx, print, fill_factory)
+        }
+
+        fn path_is_fitted_with_arcs(&self, print_config: &crate::print_config::PrintConfig, _role: crate::extrusion_entity::ExtrusionRole) -> bool {
+            print_config.arc_fitting_enabled
         }
 
         fn support_material_rules(&self) -> SupportMaterialRules {

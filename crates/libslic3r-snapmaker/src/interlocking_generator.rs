@@ -15,6 +15,7 @@ use libslic3r::flow::FlowRole;
 use libslic3r::geometry::{ExPolygon, ExPolygons, Point, Polygon, Polygons, Polyline};
 use libslic3r::interlocking::voxel_utils::{DilationKernel, DilationKernelType, GridPoint3, VoxelUtils};
 use libslic3r::libslic3r::scaling_factor;
+use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_object::PrintObject;
 use libslic3r::surface::{to_expolygons, Surface, SurfaceType};
 use libslic3r::{Coord, Error, Result};
@@ -68,6 +69,18 @@ struct InterlockingGenerator<'a> {
 
 /// InterlockingGenerator.cpp:26-60 `void InterlockingGenerator::generate_interlocking_structure(PrintObject* print_object)`
 pub fn generate_interlocking_structure(print_object: &mut PrintObject) -> Result<()> {
+    generate_interlocking_structure_with(print_object, &|print_config, config, region| {
+        let role = FlowRole::ExternalPerimeter;
+        let flow = print_region::flow_of(print_config, config, region, role, 0.1, false)?;
+        Ok((print_region::extruder(region, role)?, flow.scaled_width()))
+    })
+}
+
+/// `PrintRegion::extruder(frExternalPerimeter)` and the width of `PrintRegion::flow(object, frExternalPerimeter, 0.1)` for the
+/// configurations of the print, the object and the region.
+pub type OuterWallOfRegion = dyn Fn(&DynamicPrintConfig, &DynamicPrintConfig, &DynamicPrintConfig) -> std::result::Result<(u32, Coord), String>;
+
+pub fn generate_interlocking_structure_with(print_object: &mut PrintObject, outer_wall_of_region: &OuterWallOfRegion) -> Result<()> {
     let config = object_config(print_object).clone();
     if !config.boolean("interlocking_beam") {
         return Ok(());
@@ -93,12 +106,10 @@ pub fn generate_interlocking_structure(print_object: &mut PrintObject) -> Result
     let cell_size = [cell_width, cell_width, 2 * beam_layer_count];
 
     // The filament and the width of the outer wall of each region, the latter at a layer height of 0.1 mm.
-    let role = FlowRole::ExternalPerimeter;
     let walls = (0..print_object.num_printing_regions())
         .map(|region_id| {
             let region = region_config(print_object.printing_region(region_id).ok_or("the region is missing")?);
-            let flow = print_region::flow_of(print_object.print_config.engine_options.get(), &config, region, role, 0.1, false)?;
-            Ok((print_region::extruder(region, role)?, flow.scaled_width()))
+            outer_wall_of_region(print_object.print_config.engine_options.get(), &config, region)
         })
         .collect::<std::result::Result<Vec<_>, String>>()
         .map_err(Error::Config)?;

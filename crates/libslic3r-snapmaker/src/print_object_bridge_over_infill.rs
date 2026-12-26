@@ -17,7 +17,7 @@ use libslic3r::clipper::libcxx_sort;
 use libslic3r::fill::lightning::generator::Generator;
 use libslic3r::flow::{Flow, FlowRole};
 use libslic3r::geometry::polygon::{get_extents_polygons, to_lines_polygons, to_polylines};
-use libslic3r::geometry::{area_polygons, get_extents_lines, to_lines_polylines, BoundingBox, ExPolygons, Line, Point, Points, Polygon, Polygons, Polylines};
+use libslic3r::geometry::{area_polygons, get_extents_lines, to_lines_polylines, BoundingBox, ExPolygon, ExPolygons, Line, Point, Points, Polygon, Polygons, Polylines};
 use libslic3r::layer::Layer;
 use libslic3r::libslic3r::EPSILON;
 use libslic3r::print_object::PrintObject;
@@ -918,6 +918,12 @@ pub fn put_bridges_in_layer(layer: &mut Layer, surfaces: &[CandidateSurface], ad
 /// PrintObject.cpp:3131-3204: the second internal bridge layer above the first one. The layers are gone over one after the
 /// other: a layer reads the first bridges of the layer below, which this loop does not change.
 pub fn second_internal_bridge_layer(this: &mut PrintObject) -> Result<()> {
+    second_internal_bridge_layer_with(this, &|_, _, _, _| {})
+}
+
+/// `join_dropped` gets every surface that a second bridge takes a part of, that part, the leftover and the offset distance,
+/// and may add to the part of the bridge.
+pub fn second_internal_bridge_layer_with(this: &mut PrintObject, join_dropped: &dyn Fn(&Surface, &mut ExPolygons, &[ExPolygon], f32)) -> Result<()> {
     // Process layers up to second-to-last
     for lidx in 0..this.layers.len().saturating_sub(1) {
         let layer = &this.layers[lidx];
@@ -977,6 +983,13 @@ pub fn second_internal_bridge_layer(this: &mut PrintObject) -> Result<()> {
                     continue;
                 }
 
+                // Calculate leftover polygons = s->expolygon - bridging_union
+                let mut leftover = diff_ex_safety(&s.expolygon, bridging_union.as_slice());
+                // Shrink + expand to remove trivial polygons
+                leftover = offset_ex(shrink_ex(leftover.as_slice(), offset_distance).as_slice(), offset_distance);
+
+                join_dropped(s, &mut overlap, &leftover, offset_distance);
+
                 // Overlapping portion found -> this will become the second internal bridge
                 next_new_surfaces.extend(overlap.into_iter().map(|expolygon| Surface {
                     surface_type: SurfaceType::SecondInternalBridge,
@@ -984,11 +997,6 @@ pub fn second_internal_bridge_layer(this: &mut PrintObject) -> Result<()> {
                     expolygon,
                     ..s.clone()
                 }));
-
-                // Calculate leftover polygons = s->expolygon - bridging_union
-                let mut leftover = diff_ex_safety(&s.expolygon, bridging_union.as_slice());
-                // Shrink + expand to remove trivial polygons
-                leftover = offset_ex(shrink_ex(leftover.as_slice(), offset_distance).as_slice(), offset_distance);
 
                 // Leftover polygons exist. Add them to the new surface maintaining their original attributes
                 if !leftover.is_empty() {

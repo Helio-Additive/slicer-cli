@@ -789,6 +789,11 @@ impl Engine for BambuStudio {
         ::libslic3r::support::tree_support_3d::generate_support_material_bambu(this, idx, print, fill_factory)
     }
 
+    /// LayerRegion.cpp `LayerRegion::simplify_path()`
+    fn path_is_fitted_with_arcs(&self, print_config: &::libslic3r::print_config::PrintConfig, _role: ::libslic3r::extrusion_entity::ExtrusionRole) -> bool {
+        print_config.arc_fitting_enabled
+    }
+
     fn support_material_rules(&self) -> ::libslic3r::engine::SupportMaterialRules {
         ::libslic3r::engine::SupportMaterialRules { layer_count_bias: 0., grid_pixel_of_rounded_resolution: false, enforcers_reach_the_model: true, arch_costs_of_each_call: false }
     }

@@ -7,8 +7,9 @@ use crate::infill_pattern::InfillPattern;
 use libslic3r::fill::fill_adaptive::RegionOctrees;
 use libslic3r::fill::lightning::generator::Generator;
 use libslic3r::flow::{Flow, FlowRole};
+use libslic3r::ex_polygon::ExPolygonArea;
 use libslic3r::geometry::polygon::{get_extents_polygons, to_polylines};
-use libslic3r::geometry::{deg2rad, get_extents, to_lines_polylines, BoundingBox, ExPolygon, Line, Polygon, Polygons, Polylines};
+use libslic3r::geometry::{deg2rad, get_extents, to_lines_polylines, BoundingBox, ExPolygon, ExPolygons, Line, Polygon, Polygons, Polylines};
 use libslic3r::layer::Layer;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_object::PrintObject;
@@ -20,7 +21,7 @@ use libslic3r_snapmaker::libslic3r::{scale_, scaled_epsilon};
 use libslic3r_snapmaker::print_object::{flow, printing_region_config, surfaces_to_polygons, throw_if_canceled, EBL_APPLY_TO_ALL, EBL_INTERNAL_BRIDGE_ONLY};
 use libslic3r_snapmaker::print_object_bridge_over_infill::{
     additional_ensuring_areas, areas_of_layer, candidates_over, cluster_layers, determine_bridging_angle, expand_solid_over_lightning,
-    layer_stands_on_lightning, presorted_candidates, put_bridges_in_layer, restore_fill_surfaces, second_internal_bridge_layer, thick_bridging_flow,
+    layer_stands_on_lightning, presorted_candidates, put_bridges_in_layer, restore_fill_surfaces, second_internal_bridge_layer_with, thick_bridging_flow,
     AreasOfLayer, BridgeScan, CandidateSurface, SurfacesByLayer, IBF_DISABLED,
 };
 use std::collections::BTreeMap;
@@ -114,7 +115,7 @@ pub fn bridge_over_infill(this: &mut PrintObject) -> Result<()> {
     // ORCA: Create a second internal bridge layer above the first bridge layer.
     let extra_bridge_layer = this.config.engine_options.get().int("enable_extra_bridge_layer");
     if extra_bridge_layer == EBL_APPLY_TO_ALL || extra_bridge_layer == EBL_INTERNAL_BRIDGE_ONLY {
-        second_internal_bridge_layer(this)?;
+        second_internal_bridge_layer_with(this, &join_dropped_solid_infill)?;
         // ORCA: Interim workaround - for now the new stSecondInternalBridge surfaces are re-classified
         // back to an internal bridge. As a starting point, this improves bridging reliability as it extrudes
         // two external bridge layers.
@@ -129,6 +130,22 @@ pub fn bridge_over_infill(this: &mut PrintObject) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// PrintObject.cpp:4207-4217. ORCA: solid infill that neither opening keeps would leave a hole. Pieces sharing more than half a
+/// line of edge with the second bridge join it, and the rest are still dropped.
+fn join_dropped_solid_infill(s: &Surface, overlap: &mut ExPolygons, leftover: &[ExPolygon], offset_distance: f32) {
+    if s.surface_type != SurfaceType::InternalSolid {
+        return;
+    }
+    let bridge_grown = offset_ex(overlap.as_slice(), 2f32 * scaled_epsilon() as f32);
+    let min_contact = 0.5 * offset_distance as f64 * 2. * scaled_epsilon();
+    for ep in diff_ex(diff_ex(&s.expolygon, overlap.as_slice()).as_slice(), leftover) {
+        if intersection_ex(std::slice::from_ref(&ep), bridge_grown.as_slice()).as_slice().area() > min_contact {
+            overlap.push(ep);
+        }
+    }
+    *overlap = union_ex(overlap.as_slice());
 }
 
 /// PrintObject.cpp:3122-3210: the parts of the internal solid surfaces of a layer that are worth bridging.

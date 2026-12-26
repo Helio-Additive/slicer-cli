@@ -130,8 +130,10 @@ impl Engine for OrcaSlicer {
         false
     }
 
-    fn lightning_intersection_start_carries_over(&self, realign_depth: i32) -> bool {
-        realign_depth >= 2
+    /// Fill/Lightning/TreeNode.cpp:165-197. In the reference build the compiler keeps the uninitialised point in a register
+    /// that it sets to zero at the start of every call.
+    fn lightning_intersection_start_carries_over(&self, _realign_depth: i32) -> bool {
+        false
     }
 
     fn tree_support_mesh_group_settings(
@@ -840,6 +842,15 @@ impl Engine for OrcaSlicer {
         // The support code makes OrcaSlicer's own fillers (FillBase.cpp:65-104), not the ones it is handed.
         let _ = (idx, fill_factory);
         support::generate_support_material(this, print)
+    }
+
+    /// LayerRegion.cpp:1102-1115
+    fn path_is_fitted_with_arcs(&self, print_config: &::libslic3r::print_config::PrintConfig, role: ::libslic3r::extrusion_entity::ExtrusionRole) -> bool {
+        use crate::print_config::enums::ArcFittingMode;
+        use libslic3r_snapmaker::config_access::ConfigAccess;
+        let arc_fitting = print_config.engine_options.get().int("enable_arc_fitting");
+        arc_fitting == ArcFittingMode::Enabled as i32
+            || (arc_fitting == ArcFittingMode::SparseInfill as i32 && role == ::libslic3r::extrusion_entity::ExtrusionRole::InternalInfill)
     }
 
     /// SupportMaterial.cpp:2770, 3036-3055, 759-760; Fill/FillBase.cpp:2730-2736

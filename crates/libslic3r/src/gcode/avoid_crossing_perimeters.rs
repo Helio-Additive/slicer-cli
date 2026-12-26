@@ -29,8 +29,9 @@
 
 // AvoidCrossingPerimeters.cpp:1-14 — includes
 use crate::clipper::{ClipType, JoinType, Path, Paths, PolyFillType, PolyTree};
+use crate::clipper_calls as calls;
 use crate::clipper_utils::{
-    _clipper_ex, clipper_do, clipper_do_polytree, expolygons_offset_pt, offset_paths, poly_tree_to_ex_polygons, raw_offset,
+    _clipper_ex, clipper_do, clipper_do_polytree, cpp, expolygons_offset_pt, offset_paths, poly_tree_to_ex_polygons, raw_offset,
     variable_offset_inner_ex_clib, ApplySafetyOffset,
 };
 use crate::edge_grid::EdgeGrid;
@@ -1434,6 +1435,8 @@ fn scaled_epsilon_d() -> f64 {
     crate::libslic3r::EPSILON / crate::libslic3r::scaling_factor()
 }
 
+// The calls of ClipperUtils below: over the clipping library of the engine. The bodies are those of ClipperLib.
+
 /// `ClipperUtils::SinglePathProvider(polygon.points)`
 fn polygon_path(polygon: &Polygon) -> Path {
     polygon.points.iter().map(|p| crate::clipper::IntPoint::new(p.x as i32, p.y as i32)).collect()
@@ -1463,38 +1466,59 @@ fn paths_polygons(paths: &Paths) -> Vec<Polygon> {
 
 /// ClipperUtils.cpp:815-816 `ExPolygons union_ex(const ExPolygons &subject)`
 fn union_ex(subject: &[ExPolygon]) -> Vec<ExPolygon> {
+    if cpp::clipper2().is_some() {
+        return calls::union_ex(subject);
+    }
     poly_tree_to_ex_polygons(&clipper_do_polytree(ClipType::ctUnion, &expolygons_paths(subject), &Paths::new(), PolyFillType::pftNonZero))
 }
 
 /// ClipperUtils.cpp:813-814 `ExPolygons union_ex(const Polygons &subject, ClipperLib::PolyFillType fill_type = pftNonZero)`
 fn union_ex_polygons(subject: &[Polygon]) -> Vec<ExPolygon> {
+    if cpp::clipper2().is_some() {
+        return calls::union_ex_polygons(subject);
+    }
     _clipper_ex(ClipType::ctUnion, &polygons_paths(subject), &Paths::new(), ApplySafetyOffset::No, PolyFillType::pftNonZero)
 }
 
 /// ClipperUtils.cpp:570-571 `ExPolygons offset_ex(const ExPolygons &expolygons, const float delta)`, with
 /// the default join type and miter limit.
 fn offset_ex(expolygons: &[ExPolygon], delta: f32) -> Vec<ExPolygon> {
+    if cpp::clipper2().is_some() {
+        return calls::offset_ex(expolygons, delta);
+    }
     let expolys: Vec<(Path, Paths)> = expolygons.iter().map(|e| (polygon_path(&e.contour), polygons_paths(&e.holes))).collect();
     poly_tree_to_ex_polygons(&expolygons_offset_pt(&expolys, delta as f64, JoinType::jtMiter, 3.0))
 }
 
 /// ClipperUtils.cpp:415-416 `ExPolygons offset_ex(const Polygons &polygons, const float delta)`
 fn offset_ex_polygons(polygons: &[Polygon], delta: f32) -> Vec<ExPolygon> {
+    if cpp::clipper2().is_some() {
+        return calls::offset_ex(polygons, delta);
+    }
     poly_tree_to_ex_polygons(&offset_paths::<PolyTree>(&polygons_paths(polygons), delta as f64, JoinType::jtMiter, 3.0))
 }
 
 /// ClipperUtils.cpp:413-414 `Polygons offset(const Polygons &polygons, const float delta)`
 fn offset_polygons(polygons: &[Polygon], delta: f32) -> Vec<Polygon> {
+    if cpp::clipper2().is_some() {
+        return calls::offset(polygons, delta);
+    }
     paths_polygons(&offset_paths::<Paths>(&polygons_paths(polygons), delta as f64, JoinType::jtMiter, 3.0))
 }
 
 /// ClipperUtils.cpp:410-411 `Polygons offset(const Polygon &polygon, const float delta)`
 fn offset_polygon(polygon: &Polygon, delta: f32) -> Vec<Polygon> {
+    if cpp::clipper2().is_some() {
+        return calls::offset(polygon, delta);
+    }
     paths_polygons(&raw_offset(&vec![polygon_path(polygon)], delta as f64, JoinType::jtMiter, 3.0, crate::clipper::EndType::etClosedPolygon))
 }
 
 /// ClipperUtils.cpp:755-756 `ExPolygons diff_ex(const ExPolygons &subject, const ExPolygons &clip)`
 fn diff_ex(subject: &[ExPolygon], clip: &[ExPolygon]) -> Vec<ExPolygon> {
+    if cpp::clipper2().is_some() {
+        return calls::diff_ex(subject, clip);
+    }
     _clipper_ex(ClipType::ctDifference, &expolygons_paths(subject), &expolygons_paths(clip), ApplySafetyOffset::No, PolyFillType::pftNonZero)
 }
 
@@ -3056,16 +3080,25 @@ mod legacy {
 
     /// ClipperUtils.cpp:677-678 `Polygons diff(const Polygons &subject, const Polygons &clip)`
     fn diff(subject: &[Polygon], clip: &[Polygon]) -> Vec<Polygon> {
+        if cpp::clipper2().is_some() {
+            return calls::diff(subject, clip);
+        }
         paths_polygons(&clipper_do::<Paths>(ClipType::ctDifference, &polygons_paths(subject), &polygons_paths(clip), PolyFillType::pftNonZero))
     }
 
     /// ClipperUtils.cpp:741-742 `ExPolygons diff_ex(const Polygons &subject, const Polygons &clip)`
     fn diff_ex_polygons(subject: &[Polygon], clip: &[Polygon]) -> Vec<ExPolygon> {
+        if cpp::clipper2().is_some() {
+            return calls::diff_ex(subject, clip);
+        }
         _clipper_ex(ClipType::ctDifference, &polygons_paths(subject), &polygons_paths(clip), ApplySafetyOffset::No, PolyFillType::pftNonZero)
     }
 
     /// ClipperUtils.cpp:802-803 `ExPolygons intersection_ex(const ExPolygons &subject, const ExPolygons &clip)`
     fn intersection_ex(subject: &[ExPolygon], clip: &[ExPolygon]) -> Vec<ExPolygon> {
+        if cpp::clipper2().is_some() {
+            return calls::intersection_ex(subject, clip);
+        }
         _clipper_ex(ClipType::ctIntersection, &expolygons_paths(subject), &expolygons_paths(clip), ApplySafetyOffset::No, PolyFillType::pftNonZero)
     }
 

@@ -910,6 +910,11 @@ impl Engine for SnapmakerOrca {
         support::generate_support_material(this, idx, print, &support::support_common::FillFactory)
     }
 
+    /// LayerRegion.cpp `LayerRegion::simplify_path()`
+    fn path_is_fitted_with_arcs(&self, print_config: &::libslic3r::print_config::PrintConfig, _role: ::libslic3r::extrusion_entity::ExtrusionRole) -> bool {
+        print_config.arc_fitting_enabled
+    }
+
     /// Support/SupportMaterial.cpp:2940-3041.
     fn support_material_rules(&self) -> ::libslic3r::engine::SupportMaterialRules {
         ::libslic3r::engine::SupportMaterialRules { layer_count_bias: 0., grid_pixel_of_rounded_resolution: false, enforcers_reach_the_model: true, arch_costs_of_each_call: false }

@@ -3227,9 +3227,8 @@ impl PrintConfig {
                 true
             }
             "enable_arc_fitting" => {
-                if let Some(v) = parse_bool(value) {
-                    self.arc_fitting_enabled = v;
-                }
+                // `ArcFittingMode::Enabled` where the option is an enumeration.
+                self.arc_fitting_enabled = parse_bool(value) == Some(true) || value == "enabled";
                 true
             }
             "avoid_crossing_curled_overhangs" => {
@@ -6159,7 +6158,7 @@ impl PrintConfig {
                 }
             }
             "enable_arc_fitting" => {
-                self.arc_fitting_enabled = parse_bool(value);
+                self.arc_fitting_enabled = parse_bool(value) || value == "enabled";
             }
             "has_scarf_joint_seam" if crate::faithful_gate("PROCESSOR_LAYER_TAG_PROFILES") => {
                 return self.set_deserialize(key, value);

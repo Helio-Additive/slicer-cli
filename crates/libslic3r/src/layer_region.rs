@@ -334,7 +334,7 @@ impl LayerRegion {
         //      const auto scaled_resolution = scaled<double>(print_config.resolution.value);
         // Read off the stored print-config Arc (field mapping:
         // spiral_mode -> spiral_vase, enable_arc_fitting -> arc_fitting_enabled).
-        let (spiral_mode, enable_arc_fitting, scaled_resolution) = self.simplify_print_params();
+        let (spiral_mode, print_config, scaled_resolution) = self.simplify_print_params();
 
         // LayerRegion.cpp:793-794
         // if (enable_arc_fitting && !spiral_mode) {
@@ -345,7 +345,7 @@ impl LayerRegion {
         } else {
             (crate::geometry::Point::new(0, 0), crate::geometry::Point::new(0, 0))
         };
-        if enable_arc_fitting && !spiral_mode {
+        if !spiral_mode && crate::engine::engine().path_is_fitted_with_arcs(print_config, path.role) {
             // LayerRegion.cpp:795-798
             // if (path->role() == erInternalInfill)
             //     path->simplify_by_fitting_arc(SCALED_SPARSE_INFILL_RESOLUTION);
@@ -387,14 +387,14 @@ impl LayerRegion {
     /// C++: void LayerRegion::simplify_loop(ExtrusionLoop* loop)
     pub fn simplify_loop(&self, loop_: &mut ExtrusionLoop) {
         // LayerRegion.cpp:826-829 — same print-config reads as simplify_path.
-        let (spiral_mode, enable_arc_fitting, scaled_resolution) = self.simplify_print_params();
+        let (spiral_mode, print_config, scaled_resolution) = self.simplify_print_params();
 
         // LayerRegion.cpp:831
         // for (size_t i = 0; i < loop->paths.size(); ++i) {
         for path in loop_.paths.iter_mut() {
             // LayerRegion.cpp:832-833
             // if (enable_arc_fitting && !spiral_mode) {
-            if enable_arc_fitting && !spiral_mode {
+            if !spiral_mode && crate::engine::engine().path_is_fitted_with_arcs(print_config, path.role) {
                 // LayerRegion.cpp:834-837
                 // if (loop->paths[i].role() == erInternalInfill)
                 //     loop->paths[i].simplify_by_fitting_arc(SCALED_SPARSE_INFILL_RESOLUTION);
@@ -425,14 +425,14 @@ impl LayerRegion {
     /// is added.
     pub fn simplify_multi_path(&self, multipath: &mut ExtrusionMultiPath) {
         // LayerRegion.cpp:806-809 — same print-config reads as simplify_path.
-        let (spiral_mode, enable_arc_fitting, scaled_resolution) = self.simplify_print_params();
+        let (spiral_mode, print_config, scaled_resolution) = self.simplify_print_params();
 
         // LayerRegion.cpp:811
         // for (size_t i = 0; i < multipath->paths.size(); ++i) {
         for path in multipath.paths.iter_mut() {
             // LayerRegion.cpp:812-813
             // if (enable_arc_fitting && !spiral_mode) {
-            if enable_arc_fitting && !spiral_mode {
+            if !spiral_mode && crate::engine::engine().path_is_fitted_with_arcs(print_config, path.role) {
                 // LayerRegion.cpp:814-817
                 // if (multipath->paths[i].role() == erInternalInfill)
                 //     multipath->paths[i].simplify_by_fitting_arc(SCALED_SPARSE_INFILL_RESOLUTION);
@@ -453,15 +453,16 @@ impl LayerRegion {
 
     /// The three print-config reads shared by every C++ `simplify_*` member
     /// (LayerRegion.cpp:788-791 / 806-809 / 826-829):
-    /// `(spiral_mode, enable_arc_fitting, scaled<double>(resolution))`.
-    fn simplify_print_params(&self) -> (bool, bool, f64) {
+    /// `spiral_mode` and `scaled<double>(resolution)`; whether a path is fitted with arcs the engine says of its role
+    /// ([`crate::engine::Engine::path_is_fitted_with_arcs`]).
+    fn simplify_print_params(&self) -> (bool, &crate::print_config::PrintConfig, f64) {
         let print_config = self
             .print_config
             .as_deref()
             .expect("config hierarchy not wired — call wire_layer_hierarchy");
         (
             print_config.spiral_vase,
-            print_config.arc_fitting_enabled,
+            print_config,
             print_config.resolution * crate::units_per_mm(),
         )
     }
