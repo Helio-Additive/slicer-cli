@@ -145,7 +145,7 @@ fn mk_point_vec2d(point: PointF) -> Point {
 // Slic3r::cross2 for a scaled-double Vec2d (a.x*b.y - a.y*b.x).
 #[inline]
 fn cross2f(a: PointF, b: PointF) -> f64 {
-    a.x * b.y - a.y * b.x
+    crate::geometry::cross2f(a, b)
 }
 
 // MultiMaterialSegmentation.cpp:38-42 mk_point() from Voronoi vertices and

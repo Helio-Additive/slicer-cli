@@ -1987,6 +1987,10 @@ pub fn slots_with_per_part_gradient(config: &DynamicPrintConfig) -> Vec<bool> {
     if !crate::faithful_gate("PRINT_APPLY_GRADIENT_PER_PART") {
         return Vec::new();
     }
+    // Snapmaker Orca mixes filaments in another way and has none of these options.
+    if config.option("filament_is_mixed").is_none() {
+        return Vec::new();
+    }
     let gradient = cfg_bools(config, "filament_mixed_gradient");
     let per_part = cfg_bools(config, "filament_mixed_gradient_per_part");
     let components = cfg_strings(config, "filament_mixed_components");

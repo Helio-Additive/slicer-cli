@@ -140,6 +140,8 @@ fn separate_bodies(this: &mut PrintObject) -> Result<()> {
         // Orca: Merge the bounding boxes of the islands of each body.
         this.separated_body_bboxes = vec![BoundingBox::default(); bodies];
         for (layer, ids) in this.layers.iter_mut().zip(ids) {
+            // PrintObjectSlice.cpp:957-960: the boxes the slicing keeps beside the islands.
+            layer.lslices_bboxes = layer.lslices.iter().map(|expoly| BoundingBox::from_points(&expoly.contour.points)).collect();
             for (bbox, &id) in layer.lslices_bboxes.iter().zip(&ids) {
                 this.separated_body_bboxes[id].merge(bbox);
             }

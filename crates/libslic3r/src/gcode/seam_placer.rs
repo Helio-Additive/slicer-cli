@@ -1612,6 +1612,7 @@ fn occlusion_set_from_volumes(po: &PrintObject) -> Option<(indexed_triangle_set,
         return None;
     }
     let (volumes, trafo_centered) = po.occlusion_volumes.as_ref()?;
+    let trafo_centered = po.belt_frame.as_ref().map_or(trafo_centered, |(trafo_sliced, _)| trafo_sliced);
     use crate::normal_utils::{indexed_triangle_set as NuIts, Vec3crd};
     // `(t * v.cast<double>()).cast<float>()` with the matrix in the 12-number
     // layout of the loader: rows of the linear part, then the translation.
@@ -3856,10 +3857,14 @@ impl SeamPlacer {
         let mut seams = Self::gather_all_seams_of_object(&self.seam_data.layers);
 
         // SeamPlacer.cpp:1187-1189 — stable_sort by is_first_better.
-        // std::stable_sort with a strict-weak "is_first_better(left,right)" comparator:
-        // left should sort before right when it is the better seam.
-        {
-            let layers = &self.seam_data.layers;
+        // left should sort before right when it is the better seam. The comparison is no strict weak
+        // ordering, so the merges of libc++'s `std::stable_sort` decide the order.
+        let layers = &self.seam_data.layers;
+        if crate::faithful_gate("SEAM_STABLE_SORT") {
+            crate::fill::lightning::distance_field::libcxx_stable_sort(&mut seams, |l: &(usize, usize), r: &(usize, usize)| {
+                comparator.is_first_better(&layers[l.0].points[l.1], &layers[r.0].points[r.1], &Vec2f::new(0.0, 0.0))
+            });
+        } else {
             seams.sort_by(|&l, &r| {
                 let a = &layers[l.0].points[l.1];
                 let b = &layers[r.0].points[r.1];

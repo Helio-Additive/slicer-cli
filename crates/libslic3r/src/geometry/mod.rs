@@ -197,9 +197,21 @@ pub fn cross2(v1: Point, v2: Point) -> i128 {
 #[inline]
 /// Calculate the cross product of two 2D vectors (floating-point version)
 /// Point.hpp:147-150
+///
+/// `v1.x() * v2.y() - v1.y() * v2.x()` is one expression, so clang fuses the left product into the difference
+/// (`Polygon::area` of both engines: `fmadd d1, x1, y2, -(y1 * x2)`), under the gate CROSS2_FMA_PIN. Beyond 2^53
+/// the residual decides the sign: a loop that runs out and back on itself has a tiny area instead of 0.
 pub fn cross2f(v1: PointF, v2: PointF) -> CoordF {
     // Point.hpp:148
+    if cross2_fma_pin() {
+        return v1.x.mul_add(v2.y, -(v1.y * v2.x));
+    }
     v1.x * v2.y - v1.y * v2.x
+}
+
+fn cross2_fma_pin() -> bool {
+    static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *G.get_or_init(|| crate::faithful_gate("CROSS2_FMA_PIN"))
 }
 
 /// Returns true if the two line segments (ip1,ip2) and (jp1,jp2) intersect,

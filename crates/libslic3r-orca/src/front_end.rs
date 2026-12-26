@@ -175,7 +175,6 @@ pub fn slice_warning_sentence(key: &str, config: &DynamicPrintConfig, used_extru
 /// `normalize_plate_before_apply` of its cli_plate_print.cpp), and what `Print::apply` (PrintApply.cpp:1348-1500 and
 /// 2290-2330) changes in them.
 pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEndJob<'_>) -> Result<PrintApplySettings, String> {
-    refuse_not_ported(config)?;
     (|| -> CfgResult<PrintApplySettings> {
         // cli_plate_print.cpp:265-273: a project that stores one value per filament but one filament_extruder_variant entry.
         let presets = config.option("filament_settings_id").and_then(|opt| opt.as_vector_base()).map_or(0, |vec| vec.size());
@@ -237,15 +236,6 @@ fn values_of_extruder_variants(config: &mut DynamicPrintConfig) -> CfgResult<Pri
         config.set_key_value("physical_extruder_map", option(&map));
     }
     Ok(applied)
-}
-
-/// The printers and settings whose part of OrcaSlicer is not in this program.
-fn refuse_not_ported(config: &DynamicPrintConfig) -> Result<(), String> {
-    let refuse = |what: &str| Err(format!("{what} not in the Rust program yet; slicer_cli-orcaslicer takes them"));
-    if config.boolean("belt_printer") {
-        return refuse("belt printers are");
-    }
-    Ok(())
 }
 
 /// cli_filament_config.cpp `normalize_filament_config_vectors`: a value for every filament in the filaments' options, as
@@ -331,12 +321,7 @@ pub fn volume_extruders(volume: &ModelVolume, object: &ModelObject) -> Vec<i32> 
     {
         return Vec::new();
     }
-    let mut volume_extruders = Vec::new();
-    if !volume.mmu_segmentation_facets.is_empty() {
-        let mut its_per_type = Vec::new();
-        volume.mmu_segmentation_facets.get_facets_per_type(volume.mesh(), &mut its_per_type);
-        volume_extruders.extend(its_per_type.iter().enumerate().skip(1).filter(|(_, its)| !its.indices.is_empty()).map(|(idx, _)| idx as i32));
-    }
+    let mut volume_extruders = volume.mmuseg_extruders(ModelVolume::mmuseg_extruders_of_facets).0.clone();
     let volume_extruder_id = volume.extruder_id(object);
     if volume_extruder_id > 0 {
         volume_extruders.push(volume_extruder_id);

@@ -11,6 +11,7 @@ use crate::gcode::extrusion_processor::{to_unscaled_linesf, unscaled};
 use crate::print::{layer_object_config, object_config, raft_layers, Print};
 use libslic3r::extrusion_entity::{ClosestPathPoint, ExtrusionEntityType, ExtrusionLoop, ExtrusionRole};
 use libslic3r::flow::FlowRole;
+use libslic3r::fill::lightning::distance_field::libcxx_stable_sort;
 use libslic3r::gcode::seam_placer::{
     calculate_polygon_angles_at_vertices, compute_angle_penalty, compute_global_occlusion_from, eigen_normalized_2f, eigen_normalized_3f,
     gather_enforcers_blockers, gauss, seam_find_nearby_points, EnforcedBlockedSeamPoint, GlobalModelInfo, Vec2f, Vec3f, ANGLE_IMPORTANCE_ALIGNED,
@@ -684,15 +685,8 @@ fn align_seam_points(po: &PrintObject, layers: &mut [LayerSeams], comparator: &S
     {
         let no_preference = Vec2f::new(0.0, 0.0);
         let better = |l: &(usize, usize), r: &(usize, usize)| comparator.is_first_better(&layers[l.0].points[l.1], &layers[r.0].points[r.1], &no_preference);
-        seams.sort_by(|l, r| {
-            if better(l, r) {
-                std::cmp::Ordering::Less
-            } else if better(r, l) {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        });
+        // `std::stable_sort`: the comparison is no strict weak ordering, so the merges of libc++ decide the order.
+        libcxx_stable_sort(&mut seams, better);
     }
 
     // align the seam points - start with the best, and check if they are aligned, if yes, skip, else start alignment

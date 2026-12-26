@@ -1008,6 +1008,32 @@ impl FacetsAnnotation {
         self.data.0.is_empty()
     }
 
+    /// `m_data.used_states`: which states the painted triangles have, as `TriangleSplittingData::update_used_states`
+    /// (TriangleSelector.cpp) reads them from the bits of each triangle that is added.
+    pub fn used_states(&self) -> Vec<bool> {
+        let mut used_states = vec![false; crate::triangle_selector::EnforcerBlockerType::extruder_max().0 as usize + 1];
+        let mut nibbles = self.data.1.chunks_exact(4).map(|bits| bits.iter().enumerate().fold(0usize, |code, (i, &bit)| code | usize::from(bit) << i));
+        while let Some(code) = nibbles.next() {
+            if code & 0b11 != 0 {
+                continue; // split
+            }
+            let mut facet_state = code >> 2;
+            if code & 0b1100 == 0b1100 {
+                let mut extension_count = 0;
+                let mut next_code = nibbles.next().unwrap_or(0);
+                while next_code == 0b1111 {
+                    extension_count += 1;
+                    next_code = nibbles.next().unwrap_or(0);
+                }
+                facet_state = next_code + 15 * extension_count + 3;
+            }
+            if let Some(used) = used_states.get_mut(facet_state) {
+                *used = true;
+            }
+        }
+        used_states
+    }
+
     /// Number of triangles carrying an annotation.
     pub fn facet_count(&self) -> usize {
         self.data.0.len()
@@ -2083,6 +2109,26 @@ impl ModelVolume {
         self.set_offset(&offset);
     }
 
+    /// The filaments of the volume's paint, 1-based, and whether some of it is not painted (`mmuseg_extruders` and
+    /// `m_mmuseg_extruders_has_0_extruder`): read with `read` when the paint has changed since the last call.
+    pub fn mmuseg_extruders(&self, read: impl FnOnce(&ModelVolume) -> (Vec<i32>, bool)) -> (std::cell::Ref<'_, Vec<i32>>, bool) {
+        if self.mmu_segmentation_facets.timestamp() != self.mmuseg_ts.get() {
+            let (extruders, has_0_extruder) = read(self);
+            *self.mmuseg_extruders.borrow_mut() = extruders;
+            self.m_mmuseg_extruders_has_0_extruder.set(has_0_extruder);
+            self.mmuseg_ts.set(self.mmu_segmentation_facets.timestamp());
+        }
+        (self.mmuseg_extruders.borrow(), self.m_mmuseg_extruders_has_0_extruder.get())
+    }
+
+    /// The painted filaments from the triangles the paint leaves, for [`Self::mmuseg_extruders`].
+    pub fn mmuseg_extruders_of_facets(&self) -> (Vec<i32>, bool) {
+        let mut its_per_type: Vec<indexed_triangle_set> = Vec::new();
+        self.mmu_segmentation_facets.get_facets_per_type(self.mesh(), &mut its_per_type);
+        let extruders = its_per_type.iter().enumerate().skip(1).filter(|(_, its)| !its.indices.is_empty()).map(|(idx, _)| idx as i32).collect();
+        (extruders, its_per_type.first().is_none_or(|its| !its.indices.is_empty()))
+    }
+
     /// Model.cpp:3416-3466 `get_extruders(global_features)`: `object` is the parent.
     pub fn get_extruders(&self, object: &ModelObject, global_features: &GlobalFeatureFilaments) -> Vec<i32> {
         if self.m_type == ModelVolumeType::Invalid
@@ -2094,31 +2140,13 @@ impl ModelVolume {
             return Vec::new();
         }
 
-        if self.mmu_segmentation_facets.timestamp() != self.mmuseg_ts.get() {
-            let mut its_per_type: Vec<indexed_triangle_set> = Vec::new();
-            let mut mmuseg_extruders = self.mmuseg_extruders.borrow_mut();
-            mmuseg_extruders.clear();
-            self.mmuseg_ts.set(self.mmu_segmentation_facets.timestamp());
-            self.mmu_segmentation_facets.get_facets_per_type(self.mesh(), &mut its_per_type);
-            for (idx, its) in its_per_type.iter().enumerate().skip(1) {
-                if its.indices.is_empty() {
-                    continue;
-                }
-                mmuseg_extruders.push(idx as i32);
-            }
-            if !its_per_type.is_empty() && its_per_type[0].indices.is_empty() {
-                self.m_mmuseg_extruders_has_0_extruder.set(false);
-            } else {
-                self.m_mmuseg_extruders_has_0_extruder.set(true);
-            }
-        }
-
-        let mut volume_extruders = self.mmuseg_extruders.borrow().clone();
+        let (mmuseg_extruders, has_0_extruder) = self.mmuseg_extruders(ModelVolume::mmuseg_extruders_of_facets);
+        let mut volume_extruders = mmuseg_extruders.clone();
         let volume_extruder_id = self.extruder_id(object);
         // Slicing ignores MMU paint on non-model-part volumes (modifiers, etc.),
         // so their volume extruder is always effective regardless of paint coverage.
         let paint_affects_slicing = self.is_model_part();
-        if (!paint_affects_slicing || self.m_mmuseg_extruders_has_0_extruder.get()) && volume_extruder_id > 0 {
+        if (!paint_affects_slicing || has_0_extruder) && volume_extruder_id > 0 {
             volume_extruders.push(volume_extruder_id);
         }
 

@@ -54,7 +54,7 @@ pub fn gcode_flavor(config: &DynamicPrintConfig) -> GCodeFlavor {
 
 /// `is_zero(double)`, `is_approx(a, b)` (libslic3r.h)
 pub fn is_zero(value: f64) -> bool {
-    value.abs() < EPSILON
+    value.abs() < 1e-6
 }
 
 pub fn is_approx(value: f64, test_value: f64) -> bool {
@@ -62,7 +62,7 @@ pub fn is_approx(value: f64, test_value: f64) -> bool {
 }
 
 /// GCodeWriter.hpp:207 `using FirstLayerPointTest`
-pub type FirstLayerPointTest = Box<dyn Fn(Vec3d) -> bool>;
+pub type FirstLayerPointTest = Box<dyn Fn(Vec3d, &GCodeWriter) -> bool>;
 
 /// GCodeWriter.hpp:25-323 `class GCodeWriter`
 pub struct GCodeWriter {
@@ -227,7 +227,7 @@ impl GCodeWriter {
     /// GCodeWriter.cpp:54-59
     fn point_on_first_layer(&self, point_logical: Vec3d) -> bool {
         match &self.m_first_layer_point_test {
-            Some(test) => test(point_logical),
+            Some(test) => test(point_logical, self),
             None => self.m_is_first_layer,
         }
     }

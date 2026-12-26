@@ -575,15 +575,15 @@ mod line_alg {
         let v1 = PointF::new((l1.b.x - l1.a.x) as f64, (l1.b.y - l1.a.y) as f64);
         let v2 = PointF::new((l2.b.x - l2.a.x) as f64, (l2.b.y - l2.a.y) as f64);
         // Line.hpp:129 — cross2(v1, v2)
-        let denom = v1.x * v2.y - v1.y * v2.x;
+        let denom = crate::geometry::cross2f(v1, v2);
         // Line.hpp:130-136 (#if 0 branch is disabled in C++; the active branch returns false)
         if denom.abs() < crate::libslic3r::EPSILON {
             return false;
         }
         // Line.hpp:137-139
         let v12 = PointF::new((l1.a.x - l2.a.x) as f64, (l1.a.y - l2.a.y) as f64);
-        let nume_a = v2.x * v12.y - v2.y * v12.x; // cross2(v2, v12)
-        let nume_b = v1.x * v12.y - v1.y * v12.x; // cross2(v1, v12)
+        let nume_a = crate::geometry::cross2f(v2, v12);
+        let nume_b = crate::geometry::cross2f(v1, v12);
         let t1 = nume_a / denom;
         let t2 = nume_b / denom;
         // Line.hpp:142 — note the C++ compares against 1.0f (float literal); use f64 here.

@@ -900,11 +900,11 @@ pub fn region_perimeters(objects: &[PrintObject]) -> HashMap<usize, ExtrusionEnt
 /// address, which here is another one in every [`Print`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct EntityPlace {
-    object_idx: usize,
-    layer_idx: usize,
-    region_idx: usize,
-    is_fill: bool,
-    idx: usize,
+    pub object_idx: usize,
+    pub layer_idx: usize,
+    pub region_idx: usize,
+    pub is_fill: bool,
+    pub idx: usize,
 }
 
 pub fn entity_places(objects: &[PrintObject], perimeters: &HashMap<usize, ExtrusionEntityCollection>) -> HashMap<usize, EntityPlace> {
@@ -974,14 +974,15 @@ pub(crate) fn volume_extruders(volume: &ModelVolume, object: &ModelObject) -> Ve
         return Vec::new();
     }
 
-    let mut extruders = Vec::new();
-    let mut has_0_extruder = true;
-    if !volume.mmu_segmentation_facets.is_empty() {
-        let mut its_per_type = Vec::new();
-        volume.mmu_segmentation_facets.get_facets_per_type(volume.mesh(), &mut its_per_type);
-        extruders.extend(its_per_type.iter().enumerate().skip(1).filter(|(_, its)| !its.indices.is_empty()).map(|(idx, _)| idx as i32));
-        has_0_extruder = its_per_type.first().is_none_or(|its| !its.indices.is_empty());
-    }
+    // The painted filaments are read from the states of the paint, not from its triangles.
+    let (mmuseg_extruders, has_0_extruder) = volume.mmuseg_extruders(|volume| {
+        let facets = &volume.mmu_segmentation_facets;
+        let used_states = facets.used_states();
+        let painted = used_states.iter().enumerate().skip(1).filter(|(_, &used)| used).map(|(idx, _)| idx as i32).collect();
+        // Roots that were never painted or split are not serialized and keep the default state 0.
+        (painted, used_states[0] || facets.facet_count() < volume.mesh().its.indices.len())
+    });
+    let mut extruders = mmuseg_extruders.clone();
     if has_0_extruder {
         // extruder_id == 0 means "default", which is equivalent to extruder 1 for statistics.
         let volume_extruder_id = volume.extruder_id(object);
