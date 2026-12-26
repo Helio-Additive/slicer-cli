@@ -88,6 +88,8 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
     let exported = crate::g_code::GCode::do_export(&print).map_err(libslic3r::Error::GCode)?;
     std::fs::write(output_path, exported.gcode)?;
     let result = &exported.result;
+    let printable = exported.filament_printable;
+    live.set_export_check(result.gcode_check_result.clone(), result.limit_filament_maps.clone(), (printable.conflict_filament, printable.plate_name));
     live.set_export_result(
         result.print_statistics.clone(),
         result.filament_densities.clone(),
@@ -643,7 +645,7 @@ impl<'a> Print<'a> {
     }
 
     /// Print.cpp:4997-5031
-    fn get_physical_unprintable_filaments(&self, used_filaments: &[u32]) -> Vec<BTreeSet<i32>> {
+    pub fn get_physical_unprintable_filaments(&self, used_filaments: &[u32]) -> Vec<BTreeSet<i32>> {
         let extruder_num = self.m_config.floats("nozzle_diameter").len();
         let mut physical_unprintables = vec![BTreeSet::new(); extruder_num];
         if extruder_num < 2 {

@@ -19,7 +19,7 @@ fn every_option_and_static_class_is_the_cpp_engines() {
     flate2::read::GzDecoder::new(file).read_to_string(&mut text).expect("gzip");
     let lines = |of: &dyn Fn(&str) -> bool| -> Vec<String> { text.lines().filter(|l| of(l)).map(str::to_string).collect() };
     let expected = lines(&|l| !l.starts_with("exact ") && !l.starts_with("static "));
-    assert_eq!(expected.iter().filter(|l| l.starts_with("def ")).count(), 881);
+    assert_eq!(expected.iter().filter(|l| l.starts_with("def ")).count(), 882);
     // Config.hpp:221-226 and 2318-2339.
     let numbers = Numbers {
         modes: vec![ComSimple, ComAdvanced, ComExpert, ComDevelop],

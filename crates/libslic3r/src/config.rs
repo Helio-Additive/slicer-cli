@@ -129,6 +129,15 @@ pub enum ForwardCompatibilitySubstitutionRule {
 // FloatOrPercent (Config.hpp:30-47)
 // ===========================================================================
 
+/// Whether Config.hpp takes two values of a setting for the same: `==`, or `is_approx()` where the engine compares so.
+fn float_values_equal(l: f64, r: f64) -> bool {
+    if crate::engine::engine().config_compares_floats_approximately() {
+        (l - r).abs() < crate::libslic3r::EPSILON
+    } else {
+        l == r
+    }
+}
+
 // Config.hpp:30-43  struct FloatOrPercent
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FloatOrPercent {
@@ -174,7 +183,7 @@ impl Default for FloatOrPercent {
 // Config.hpp:45  inline bool operator==(const FloatOrPercent& l, const FloatOrPercent& r)
 impl PartialEq for FloatOrPercent {
     fn eq(&self, other: &Self) -> bool {
-        self.value == other.value && self.percent == other.percent
+        float_values_equal(self.value, other.value) && self.percent == other.percent
     }
 }
 
@@ -242,6 +251,7 @@ pub fn escape_strings_cstyle(strs: &[String]) -> String {
     // 2) Fill in the buffer.
     // Config.cpp:94-95  std::vector<char> out(outbuflen, 0); char *outptr = out.data();
     let mut out: Vec<u8> = Vec::with_capacity(outbuflen);
+    let quotes_semicolons = crate::engine::engine().config_quotes_semicolons();
     // Config.cpp:96-132
     for (j, str) in strs.iter().enumerate() {
         // Config.cpp:97-99  if (j > 0) separate the strings.
@@ -255,7 +265,7 @@ pub fn escape_strings_cstyle(strs: &[String]) -> String {
         let mut should_quote = strs.len() == 1 && str.is_empty();
         // Config.cpp:104-110
         for &c in bytes {
-            if c == b' ' || c == b'\t' || c == b'\\' || c == b'"' || c == b'\r' || c == b'\n' {
+            if c == b' ' || c == b'\t' || (c == b';' && quotes_semicolons) || c == b'\\' || c == b'"' || c == b'\r' || c == b'\n' {
                 should_quote = true;
                 break;
             }
@@ -2646,6 +2656,25 @@ macro_rules! cfg_single_set_eq_hash {
     };
 }
 
+/// The same for `ConfigOptionFloat` and what derives from it, whose `operator==` an engine may override.
+macro_rules! cfg_float_set_eq_hash {
+    () => {
+        fn set(&mut self, rhs: &dyn ConfigOption) -> CfgResult<()> {
+            let this_type = self.r#type();
+            ConfigOptionSingle::<f64>::set(&mut self.value, this_type, rhs)
+        }
+        fn operator_eq(&self, rhs: &dyn ConfigOption) -> CfgResult<bool> {
+            if rhs.r#type() != self.r#type() {
+                return Err(ConfigurationError::new("ConfigOptionSingle: Comparing incompatible types"));
+            }
+            Ok(float_values_equal(self.value, f64::from_single(rhs)))
+        }
+        fn hash(&self) -> u64 {
+            ConfigOptionSingle::<f64>::hash(&self.value)
+        }
+    };
+}
+
 /// The ConfigOptionVector<T> part of a vector class inside `impl ConfigOption`: the casts,
 /// `hash`, `overriden_by`, `apply_override`.
 macro_rules! cfg_vector_common {
@@ -2786,7 +2815,7 @@ fn lexicographical_less<T>(v1: &[T], v2: &[T], less: impl Fn(&T, &T) -> bool) ->
 
 /// Config.hpp:47 `operator<(const FloatOrPercent&, const FloatOrPercent&)`
 fn float_or_percent_less(l: &FloatOrPercent, r: &FloatOrPercent) -> bool {
-    l.value < r.value || (l.value == r.value && (l.percent as i32) < (r.percent as i32))
+    l.value < r.value || (float_values_equal(l.value, r.value) && (l.percent as i32) < (r.percent as i32))
 }
 
 /// Config.hpp:822-859 `class ConfigOptionFloat : public ConfigOptionSingle<double>`
@@ -2828,7 +2857,7 @@ impl ConfigOptionStaticType for ConfigOptionFloat {
 impl ConfigOption for ConfigOptionFloat {
     cfg_option_any!();
     cfg_single_value!(f64);
-    cfg_single_set_eq_hash!(f64);
+    cfg_float_set_eq_hash!();
     /// Config.hpp:829
     fn r#type(&self) -> ConfigOptionType {
         Self::static_type()
@@ -2961,7 +2990,7 @@ impl<const NULLABLE: bool> ConfigOptionFloatsTempl<NULLABLE> {
                 return false;
             }
             for (it1, it2) in v1.iter().zip(v2.iter()) {
-                if !((it1.is_nan() && it2.is_nan()) || *it1 == *it2) {
+                if !((it1.is_nan() && it2.is_nan()) || float_values_equal(*it1, *it2)) {
                     return false;
                 }
             }
@@ -3491,7 +3520,7 @@ impl ConfigOptionStaticType for ConfigOptionPercent {
 impl ConfigOption for ConfigOptionPercent {
     cfg_option_any!();
     cfg_single_value!(f64);
-    cfg_single_set_eq_hash!(f64);
+    cfg_float_set_eq_hash!();
     /// Config.hpp:1210
     fn r#type(&self) -> ConfigOptionType {
         Self::static_type()
@@ -3724,7 +3753,7 @@ impl ConfigOption for ConfigOptionFloatOrPercent {
             .as_any()
             .downcast_ref::<ConfigOptionFloatOrPercent>()
             .expect("static_cast<const ConfigOptionFloatOrPercent*>");
-        Ok(self.value == rhs.value && self.percent == rhs.percent)
+        Ok(float_values_equal(self.value, rhs.value) && self.percent == rhs.percent)
     }
     /// Config.hpp:1317-1318
     fn hash(&self) -> u64 {

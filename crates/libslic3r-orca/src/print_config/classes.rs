@@ -8,7 +8,7 @@ use libslic3r::print_config::enums as core;
 
 /// Name, parent classes, members (class of the member, key).
 pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
-    // PrintConfig.hpp:1282
+    // PrintConfig.hpp:1288
     (
         "PrintObjectConfig",
         &[],
@@ -147,7 +147,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionString", "imex_head_filament_map"),
         ],
     ),
-    // PrintConfig.hpp:1452
+    // PrintConfig.hpp:1458
     (
         "PrintRegionConfig",
         &[],
@@ -331,7 +331,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionFloat", "zaa_minimize_perimeter_height"),
         ],
     ),
-    // PrintConfig.hpp:1652
+    // PrintConfig.hpp:1658
     (
         "MachineEnvelopeConfig",
         &[],
@@ -369,7 +369,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionFloat", "input_shaping_damp_y"),
         ],
     ),
-    // PrintConfig.hpp:1706
+    // PrintConfig.hpp:1712
     (
         "GCodeConfig",
         &[],
@@ -586,7 +586,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionFloats", "filament_dev_drying_cooling_temperature"),
         ],
     ),
-    // PrintConfig.hpp:1956
+    // PrintConfig.hpp:1962
     (
         "PrintConfig",
         &["MachineEnvelopeConfig", "GCodeConfig"],
@@ -777,14 +777,14 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionFloat", "adaptive_bed_mesh_margin"),
         ],
     ),
-    // PrintConfig.hpp:2188
+    // PrintConfig.hpp:2194
     (
         "FullPrintConfig",
         &["PrintObjectConfig", "PrintRegionConfig", "PrintConfig"],
         &[
         ],
     ),
-    // PrintConfig.hpp:2196
+    // PrintConfig.hpp:2202
     (
         "SLAPrintConfig",
         &[],
@@ -792,7 +792,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionString", "filename_format"),
         ],
     ),
-    // PrintConfig.hpp:2201
+    // PrintConfig.hpp:2207
     (
         "SLAPrintObjectConfig",
         &[],
@@ -837,7 +837,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionFloat", "hollowing_closing_distance"),
         ],
     ),
-    // PrintConfig.hpp:2345
+    // PrintConfig.hpp:2351
     (
         "SLAMaterialConfig",
         &[],
@@ -856,7 +856,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionEnum<SLAMaterialSpeed>", "material_print_speed"),
         ],
     ),
-    // PrintConfig.hpp:2362
+    // PrintConfig.hpp:2368
     (
         "SLAPrinterConfig",
         &[],
@@ -888,7 +888,7 @@ pub static STATIC_PRINT_CONFIG_CLASSES: &[StaticPrintConfigClass] = &[
             ("ConfigOptionFloat", "max_initial_exposure_time"),
         ],
     ),
-    // PrintConfig.hpp:2392
+    // PrintConfig.hpp:2398
     (
         "SLAFullPrintConfig",
         &["SLAPrinterConfig", "SLAPrintConfig", "SLAPrintObjectConfig", "SLAMaterialConfig"],

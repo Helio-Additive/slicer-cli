@@ -40,7 +40,7 @@ use libslic3r::config::{
 };
 use libslic3r::extrusion_entity::ExtrusionRole;
 use libslic3r::flow::{Flow, FlowRole};
-use libslic3r::gcode::g_code_processor::get_gcode_last_filament;
+use libslic3r::gcode::g_code_processor::{get_gcode_last_filament, FilamentPrintableResult};
 use libslic3r::geometry::{get_extents_polygons, Point, Polygon, Vec2d, Vec3d};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
 use libslic3r::placeholder_parser::PlaceholderValue;
@@ -60,6 +60,8 @@ pub struct Exported {
     pub print_statistics: PrintStatistics,
     /// `GCodeProcessorResult::label_object_enabled`
     pub label_object_enabled: bool,
+    /// `GCodeProcessorResult::filament_printable_reuslt`
+    pub filament_printable: FilamentPrintableResult,
 }
 
 /// PrintConfig.hpp:457-481
@@ -85,6 +87,19 @@ pub fn get_bed_temp_1st_layer_key(bed_type: i32) -> &'static str {
         BedType::BtPEI => "hot_plate_temp_initial_layer",
         BedType::BtPTE => "textured_plate_temp_initial_layer",
         _ => "",
+    }
+}
+
+/// PrintConfig.hpp:701-730
+fn bed_type_to_gcode_string(bed_type: i32) -> &'static str {
+    match BedType::from_int(bed_type) {
+        BedType::BtSuperTack => "supertack_plate",
+        BedType::BtPC => "cool_plate",
+        BedType::BtPCT => "textured_cool_plate",
+        BedType::BtEP => "eng_plate",
+        BedType::BtPEI => "hot_plate",
+        BedType::BtPTE => "textured_plate",
+        _ => "unknown",
     }
 }
 
@@ -650,8 +665,22 @@ impl<'a> GCode<'a> {
             total_wipe_tower_filament: this.m_print_statistics.total_wipe_tower_filament,
         };
 
-        // FIDELITY-NOTE: partial. `filament_printable_reuslt` (3015-3027) and what `check_multi_extruder_gcode_valid` finds
-        // (3028-3036) are not filled in, nothing of a command line reads them.
+        // GCode.cpp:3029-3040. BBS:check bed and filament compatible
+        let curr_bed_type = this.m_config.int("curr_bed_type");
+        let bed_temp_key = get_bed_temp_1st_layer_key(curr_bed_type);
+        let conflict_filament = this.m_initial_layer_extruders.iter().filter(|&&id| this.m_config.int_at(bed_temp_key, id as usize) == 0);
+        let filament_printable =
+            FilamentPrintableResult::with_conflicts(conflict_filament.map(|&id| id as i32).collect(), bed_type_to_gcode_string(curr_bed_type).to_string());
+        // GCode.cpp:3041-3048. check gcode is valid in machine printabele area and multi_extruder printabele area
+        processor.check_multi_extruder_gcode_valid(
+            print.config().floats("nozzle_diameter").len(),
+            print.config().points("printable_area"),
+            print.config().float("printable_height"),
+            &print.get_extruder_unprintable_polygons(),
+            print.config().floats("extruder_printable_height"),
+            &print.get_filament_maps(),
+            &print.get_physical_unprintable_filaments(print.get_slice_used_filaments(false)),
+        );
 
         let gcode = processor.finalize(Some(&file.text)).ok_or("the G-code processor gave no text back")?;
         this.update_print_estimated_stats(&processor);
@@ -659,7 +688,7 @@ impl<'a> GCode<'a> {
         // Orca: label_object_enabled reflects whether objects are labeled in the g-code (EXCLUDE_OBJECT /
         // M486), which is driven by exclude_object for every printer
         let label_object_enabled = this.m_enable_exclude_object;
-        Ok(Exported { gcode, result: processor.into_result(), print_statistics: this.m_print_statistics, label_object_enabled })
+        Ok(Exported { gcode, result: processor.into_result(), print_statistics: this.m_print_statistics, label_object_enabled, filament_printable })
     }
 
     /// What of the C++ is not here yet: the export says so instead of writing another file than the C++ would.
@@ -1711,6 +1740,8 @@ impl<'a> GCode<'a> {
 
         for (idx, (print_z, layers)) in layers_to_print.iter().enumerate() {
             let layer_tools = what.tool_ordering.tools_for_layer(*print_z);
+            // GCode.cpp:5206, 5310
+            self.print.live.set_status(80, &format!("Generating G-code: layer {}", idx + 1));
             // A layer that joined the tower layer below continues it.
             if what.ordering.is_some() && layer_tools.has_wipe_tower {
                 if let Some(wipe_tower) = &mut self.m_wipe_tower {

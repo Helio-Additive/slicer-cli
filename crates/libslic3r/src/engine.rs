@@ -249,6 +249,13 @@ pub trait Engine: Send + Sync {
     /// fans where a file has none for them, and take a `reduce_infill_retraction` of 0 as a mode.
     fn config_base_converts_fan_settings(&self) -> bool;
 
+    /// Whether the `operator==` of the settings made of doubles (Config.hpp) is `is_approx()`: the single ones, those that may
+    /// be a percentage, and the lists that may hold "nil".
+    fn config_compares_floats_approximately(&self) -> bool;
+
+    /// Whether `escape_strings_cstyle` (Config.cpp) puts a text that holds a semicolon in quotes.
+    fn config_quotes_semicolons(&self) -> bool;
+
     /// The names of the engine in the front end's sentences and records.
     fn front_end_names(&self) -> FrontEndNames;
 
@@ -1257,6 +1264,12 @@ mod bambu_pin {
         }
         fn config_base_converts_fan_settings(&self) -> bool {
             true
+        }
+        fn config_compares_floats_approximately(&self) -> bool {
+            false
+        }
+        fn config_quotes_semicolons(&self) -> bool {
+            false
         }
         fn front_end_names(&self) -> super::FrontEndNames {
             super::FrontEndNames { app: "BambuStudio", engine: "bambustudio" }

@@ -683,6 +683,14 @@ impl Print {
         }
     }
 
+    /// What the export's check of the finished G-code found: `gcode_check_result`, `limit_filament_maps` and
+    /// `filament_printable_reuslt`.
+    pub fn set_export_check(&self, check: crate::gcode::g_code_processor::GCodeCheckResult, limit_filament_maps: Vec<i32>, printable: (Vec<i32>, String)) {
+        if let Ok(mut slot) = self.export_limit_filament_maps.lock() {
+            *slot = Some((check, limit_filament_maps, Some(printable)));
+        }
+    }
+
     /// `GCodeProcessorResult::timelapse_warning_code` of the last export, where the export says it.
     pub fn export_timelapse_warning_code(&self) -> Option<i32> {
         self.export_timelapse_warning_code.lock().ok().and_then(|code| *code)

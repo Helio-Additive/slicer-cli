@@ -351,6 +351,16 @@ impl Engine for SnapmakerOrca {
         false
     }
 
+    /// Config.hpp compares them with `==`.
+    fn config_compares_floats_approximately(&self) -> bool {
+        false
+    }
+
+    /// Config.cpp does not.
+    fn config_quotes_semicolons(&self) -> bool {
+        false
+    }
+
     fn front_end_names(&self) -> ::libslic3r::engine::FrontEndNames {
         ::libslic3r::engine::FrontEndNames { app: "Snapmaker Orca", engine: "snapmaker" }
     }

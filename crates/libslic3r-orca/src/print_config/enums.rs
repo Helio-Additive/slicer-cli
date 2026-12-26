@@ -19,7 +19,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:624
+/// PrintConfig.cpp:638
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_NozzleType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -51,7 +51,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:224
+/// PrintConfig.cpp:238
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_GCodeFlavor: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -73,7 +73,7 @@ pub static s_keys_map_GCodeFlavor: LazyLock<t_config_enum_values> = LazyLock::ne
 config_option_enum_define_static_maps!(GCodeFlavor, s_keys_map_GCodeFlavor, s_keys_names_GCodeFlavor);
 
 cpp_enum! {
-    /// PrintConfig.hpp:77 `enum FuzzySkinType`
+    /// PrintConfig.hpp:76 `enum FuzzySkinType`
     FuzzySkinType {
         None = 0,
         External = 1,
@@ -84,7 +84,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:269
+/// PrintConfig.cpp:283
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_FuzzySkinType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -99,7 +99,7 @@ pub static s_keys_map_FuzzySkinType: LazyLock<t_config_enum_values> = LazyLock::
 config_option_enum_define_static_maps!(FuzzySkinType, s_keys_map_FuzzySkinType, s_keys_names_FuzzySkinType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:93 `enum TopSurfaceExpansionDirection`
+    /// PrintConfig.hpp:92 `enum TopSurfaceExpansionDirection`
     TopSurfaceExpansionDirection {
         InwardAndOutward = 0,
         Inward = 1,
@@ -107,7 +107,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:303
+/// PrintConfig.cpp:317
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_TopSurfaceExpansionDirection: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -119,7 +119,7 @@ pub static s_keys_map_TopSurfaceExpansionDirection: LazyLock<t_config_enum_value
 config_option_enum_define_static_maps!(TopSurfaceExpansionDirection, s_keys_map_TopSurfaceExpansionDirection, s_keys_names_TopSurfaceExpansionDirection);
 
 cpp_enum! {
-    /// PrintConfig.hpp:99 `enum CenterOfSurfacePattern`
+    /// PrintConfig.hpp:98 `enum CenterOfSurfacePattern`
     CenterOfSurfacePattern {
         Each_Surface = 0,
         Each_Model = 1,
@@ -127,7 +127,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:263
+/// PrintConfig.cpp:277
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_CenterOfSurfacePattern: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -139,7 +139,7 @@ pub static s_keys_map_CenterOfSurfacePattern: LazyLock<t_config_enum_values> = L
 config_option_enum_define_static_maps!(CenterOfSurfacePattern, s_keys_map_CenterOfSurfacePattern, s_keys_names_CenterOfSurfacePattern);
 
 cpp_enum! {
-    /// PrintConfig.hpp:105 `enum NoiseType`
+    /// PrintConfig.hpp:104 `enum NoiseType`
     NoiseType {
         Classic = 0,
         Perlin = 1,
@@ -150,7 +150,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:279
+/// PrintConfig.cpp:293
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_NoiseType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -165,14 +165,14 @@ pub static s_keys_map_NoiseType: LazyLock<t_config_enum_values> = LazyLock::new(
 config_option_enum_define_static_maps!(NoiseType, s_keys_map_NoiseType, s_keys_names_NoiseType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:114 `enum WipeTowerType`
+    /// PrintConfig.hpp:113 `enum WipeTowerType`
     WipeTowerType {
         Type1 = 0,
         Type2 = 1,
     }
 }
 
-/// PrintConfig.cpp:289
+/// PrintConfig.cpp:303
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_WipeTowerType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -183,7 +183,7 @@ pub static s_keys_map_WipeTowerType: LazyLock<t_config_enum_values> = LazyLock::
 config_option_enum_define_static_maps!(WipeTowerType, s_keys_map_WipeTowerType, s_keys_names_WipeTowerType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:119 `enum PrintHostType`
+    /// PrintConfig.hpp:118 `enum PrintHostType`
     PrintHostType {
         HtPrusaLink = 0,
         HtPrusaConnect = 1,
@@ -205,7 +205,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:197
+/// PrintConfig.cpp:211
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_PrintHostType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -231,7 +231,7 @@ pub static s_keys_map_PrintHostType: LazyLock<t_config_enum_values> = LazyLock::
 config_option_enum_define_static_maps!(PrintHostType, s_keys_map_PrintHostType, s_keys_names_PrintHostType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:127 `enum InfillPattern`
+    /// PrintConfig.hpp:126 `enum InfillPattern`
     InfillPattern {
         IpMonotonic = 0,
         IpMonotonicLine = 1,
@@ -268,7 +268,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:310
+/// PrintConfig.cpp:324
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_InfillPattern: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -306,7 +306,7 @@ pub static s_keys_map_InfillPattern: LazyLock<t_config_enum_values> = LazyLock::
 config_option_enum_define_static_maps!(InfillPattern, s_keys_map_InfillPattern, s_keys_names_InfillPattern);
 
 cpp_enum! {
-    /// PrintConfig.hpp:232 `enum PowerLossRecoveryMode`
+    /// PrintConfig.hpp:231 `enum PowerLossRecoveryMode`
     PowerLossRecoveryMode {
         PrinterConfiguration = 0,
         Enable = 1,
@@ -314,7 +314,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:248
+/// PrintConfig.cpp:262
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_PowerLossRecoveryMode: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -326,7 +326,7 @@ pub static s_keys_map_PowerLossRecoveryMode: LazyLock<t_config_enum_values> = La
 config_option_enum_define_static_maps!(PowerLossRecoveryMode, s_keys_map_PowerLossRecoveryMode, s_keys_names_PowerLossRecoveryMode);
 
 cpp_enum! {
-    /// PrintConfig.hpp:239 `enum ArcFittingMode`
+    /// PrintConfig.hpp:238 `enum ArcFittingMode`
     ArcFittingMode {
         Disabled = 0,
         Enabled = 1,
@@ -334,7 +334,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:256
+/// PrintConfig.cpp:270
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_ArcFittingMode: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -346,7 +346,7 @@ pub static s_keys_map_ArcFittingMode: LazyLock<t_config_enum_values> = LazyLock:
 config_option_enum_define_static_maps!(ArcFittingMode, s_keys_map_ArcFittingMode, s_keys_names_ArcFittingMode);
 
 cpp_enum! {
-    /// PrintConfig.hpp:254 `enum WallDirection`
+    /// PrintConfig.hpp:253 `enum WallDirection`
     WallDirection {
         CounterClockwise = 0,
         Clockwise = 1,
@@ -354,7 +354,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:372
+/// PrintConfig.cpp:386
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_WallDirection: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -365,7 +365,7 @@ pub static s_keys_map_WallDirection: LazyLock<t_config_enum_values> = LazyLock::
 config_option_enum_define_static_maps!(WallDirection, s_keys_map_WallDirection, s_keys_names_WallDirection);
 
 cpp_enum! {
-    /// PrintConfig.hpp:263 `enum ImexToolLayout`
+    /// PrintConfig.hpp:262 `enum ImexToolLayout`
     ImexToolLayout {
         FrontLeft = 0,
         FrontRight = 1,
@@ -375,7 +375,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:751
+/// PrintConfig.cpp:765
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_ImexToolLayout: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -388,7 +388,7 @@ pub static s_keys_map_ImexToolLayout: LazyLock<t_config_enum_values> = LazyLock:
 config_option_enum_define_static_maps!(ImexToolLayout, s_keys_map_ImexToolLayout, s_keys_names_ImexToolLayout);
 
 cpp_enum! {
-    /// PrintConfig.hpp:273 `enum ImexVizTheme`
+    /// PrintConfig.hpp:272 `enum ImexVizTheme`
     ImexVizTheme {
         Standard = 0,
         Deuteranopia = 1,
@@ -398,7 +398,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:759
+/// PrintConfig.cpp:773
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_ImexVizTheme: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -411,7 +411,7 @@ pub static s_keys_map_ImexVizTheme: LazyLock<t_config_enum_values> = LazyLock::n
 config_option_enum_define_static_maps!(ImexVizTheme, s_keys_map_ImexVizTheme, s_keys_names_ImexVizTheme);
 
 cpp_enum! {
-    /// PrintConfig.hpp:283 `enum SurfaceFillOrder`
+    /// PrintConfig.hpp:282 `enum SurfaceFillOrder`
     SurfaceFillOrder {
         Default = 0,
         Outward = 1,
@@ -420,7 +420,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:379
+/// PrintConfig.cpp:393
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_SurfaceFillOrder: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -432,7 +432,7 @@ pub static s_keys_map_SurfaceFillOrder: LazyLock<t_config_enum_values> = LazyLoc
 config_option_enum_define_static_maps!(SurfaceFillOrder, s_keys_map_SurfaceFillOrder, s_keys_names_SurfaceFillOrder);
 
 cpp_enum! {
-    /// PrintConfig.hpp:291 `enum AdaptiveInfillMode`
+    /// PrintConfig.hpp:290 `enum AdaptiveInfillMode`
     AdaptiveInfillMode {
         Disabled = 0,
         DistanceWarp = 1,
@@ -446,7 +446,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:387
+/// PrintConfig.cpp:401
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_AdaptiveInfillMode: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -463,7 +463,7 @@ pub static s_keys_map_AdaptiveInfillMode: LazyLock<t_config_enum_values> = LazyL
 config_option_enum_define_static_maps!(AdaptiveInfillMode, s_keys_map_AdaptiveInfillMode, s_keys_names_AdaptiveInfillMode);
 
 cpp_enum! {
-    /// PrintConfig.hpp:304 `enum AdaptiveInfillGradient`
+    /// PrintConfig.hpp:303 `enum AdaptiveInfillGradient`
     AdaptiveInfillGradient {
         Linear = 0,
         Quadratic = 1,
@@ -471,7 +471,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:399
+/// PrintConfig.cpp:413
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_AdaptiveInfillGradient: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -483,7 +483,7 @@ pub static s_keys_map_AdaptiveInfillGradient: LazyLock<t_config_enum_values> = L
 config_option_enum_define_static_maps!(AdaptiveInfillGradient, s_keys_map_AdaptiveInfillGradient, s_keys_names_AdaptiveInfillGradient);
 
 cpp_enum! {
-    /// PrintConfig.hpp:318 `enum PrintOrder`
+    /// PrintConfig.hpp:317 `enum PrintOrder`
     PrintOrder {
         Default = 0,
         AsObjectList = 1,
@@ -493,7 +493,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:413
+/// PrintConfig.cpp:427
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_PrintOrder: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -506,7 +506,7 @@ pub static s_keys_map_PrintOrder: LazyLock<t_config_enum_values> = LazyLock::new
 config_option_enum_define_static_maps!(PrintOrder, s_keys_map_PrintOrder, s_keys_names_PrintOrder);
 
 cpp_enum! {
-    /// PrintConfig.hpp:341 `enum BeltRotationAxis`
+    /// PrintConfig.hpp:340 `enum BeltRotationAxis`
     BeltRotationAxis {
         None = 0,
         X = 1,
@@ -515,7 +515,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:428
+/// PrintConfig.cpp:442
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_BeltRotationAxis: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -528,7 +528,7 @@ pub static s_keys_map_BeltRotationAxis: LazyLock<t_config_enum_values> = LazyLoc
 config_option_enum_define_static_maps!(BeltRotationAxis, s_keys_map_BeltRotationAxis, s_keys_names_BeltRotationAxis);
 
 cpp_enum! {
-    /// PrintConfig.hpp:349 `enum RemapAxis`
+    /// PrintConfig.hpp:348 `enum RemapAxis`
     RemapAxis {
         PosX = 0,
         PosY = 1,
@@ -542,7 +542,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:436
+/// PrintConfig.cpp:450
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_RemapAxis: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -560,7 +560,7 @@ pub static s_keys_map_RemapAxis: LazyLock<t_config_enum_values> = LazyLock::new(
 config_option_enum_define_static_maps!(RemapAxis, s_keys_map_RemapAxis, s_keys_names_RemapAxis);
 
 cpp_enum! {
-    /// PrintConfig.hpp:363 `enum SupportMaterialStyle`
+    /// PrintConfig.hpp:362 `enum SupportMaterialStyle`
     SupportMaterialStyle {
         SmsDefault = 0,
         SmsGrid = 1,
@@ -572,7 +572,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:459
+/// PrintConfig.cpp:473
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_SupportMaterialStyle: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -588,7 +588,7 @@ pub static s_keys_map_SupportMaterialStyle: LazyLock<t_config_enum_values> = Laz
 config_option_enum_define_static_maps!(SupportMaterialStyle, s_keys_map_SupportMaterialStyle, s_keys_names_SupportMaterialStyle);
 
 cpp_enum! {
-    /// PrintConfig.hpp:374 `enum SupportMaterialInterfacePattern`
+    /// PrintConfig.hpp:373 `enum SupportMaterialInterfacePattern`
     SupportMaterialInterfacePattern {
         SmipAuto = 0,
         SmipRectilinear = 1,
@@ -599,7 +599,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:470
+/// PrintConfig.cpp:484
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_SupportMaterialInterfacePattern: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -614,7 +614,7 @@ pub static s_keys_map_SupportMaterialInterfacePattern: LazyLock<t_config_enum_va
 config_option_enum_define_static_maps!(SupportMaterialInterfacePattern, s_keys_map_SupportMaterialInterfacePattern, s_keys_names_SupportMaterialInterfacePattern);
 
 cpp_enum! {
-    /// PrintConfig.hpp:395 `enum SeamPosition`
+    /// PrintConfig.hpp:394 `enum SeamPosition`
     SeamPosition {
         SpNearest = 0,
         SpAligned = 1,
@@ -624,7 +624,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:488
+/// PrintConfig.cpp:502
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_SeamPosition: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -638,7 +638,7 @@ pub static s_keys_map_SeamPosition: LazyLock<t_config_enum_values> = LazyLock::n
 config_option_enum_define_static_maps!(SeamPosition, s_keys_map_SeamPosition, s_keys_names_SeamPosition);
 
 cpp_enum! {
-    /// PrintConfig.hpp:407 `enum EnsureVerticalShellThickness`
+    /// PrintConfig.hpp:406 `enum EnsureVerticalShellThickness`
     EnsureVerticalShellThickness {
         EvstNone = 0,
         EvstCriticalOnly = 1,
@@ -647,7 +647,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:506
+/// PrintConfig.cpp:520
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_EnsureVerticalShellThickness: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -660,7 +660,7 @@ pub static s_keys_map_EnsureVerticalShellThickness: LazyLock<t_config_enum_value
 config_option_enum_define_static_maps!(EnsureVerticalShellThickness, s_keys_map_EnsureVerticalShellThickness, s_keys_names_EnsureVerticalShellThickness);
 
 cpp_enum! {
-    /// PrintConfig.hpp:415 `enum InternalBridgeFilter`
+    /// PrintConfig.hpp:414 `enum InternalBridgeFilter`
     InternalBridgeFilter {
         IbfDisabled = 0,
         IbfLimited = 1,
@@ -668,7 +668,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:515
+/// PrintConfig.cpp:529
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_InternalBridgeFilter: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -680,7 +680,7 @@ pub static s_keys_map_InternalBridgeFilter: LazyLock<t_config_enum_values> = Laz
 config_option_enum_define_static_maps!(InternalBridgeFilter, s_keys_map_InternalBridgeFilter, s_keys_names_InternalBridgeFilter);
 
 cpp_enum! {
-    /// PrintConfig.hpp:420 `enum EnableExtraBridgeLayer`
+    /// PrintConfig.hpp:419 `enum EnableExtraBridgeLayer`
     EnableExtraBridgeLayer {
         EblDisabled = 0,
         EblExternalBridgeOnly = 1,
@@ -689,7 +689,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:522
+/// PrintConfig.cpp:536
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_EnableExtraBridgeLayer: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -702,7 +702,7 @@ pub static s_keys_map_EnableExtraBridgeLayer: LazyLock<t_config_enum_values> = L
 config_option_enum_define_static_maps!(EnableExtraBridgeLayer, s_keys_map_EnableExtraBridgeLayer, s_keys_names_EnableExtraBridgeLayer);
 
 cpp_enum! {
-    /// PrintConfig.hpp:425 `enum GapFillTarget`
+    /// PrintConfig.hpp:424 `enum GapFillTarget`
     GapFillTarget {
         GftEverywhere = 0,
         GftTopBottom = 1,
@@ -710,7 +710,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:531
+/// PrintConfig.cpp:545
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_GapFillTarget: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -722,7 +722,7 @@ pub static s_keys_map_GapFillTarget: LazyLock<t_config_enum_values> = LazyLock::
 config_option_enum_define_static_maps!(GapFillTarget, s_keys_map_GapFillTarget, s_keys_names_GapFillTarget);
 
 cpp_enum! {
-    /// PrintConfig.hpp:455 `enum BrimType`
+    /// PrintConfig.hpp:454 `enum BrimType`
     BrimType {
         BtAutoBrim = 0,
         BtEar = 1,
@@ -735,7 +735,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:557
+/// PrintConfig.cpp:571
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_BrimType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -752,14 +752,14 @@ pub static s_keys_map_BrimType: LazyLock<t_config_enum_values> = LazyLock::new(|
 config_option_enum_define_static_maps!(BrimType, s_keys_map_BrimType, s_keys_names_BrimType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:474 `enum SkirtType`
+    /// PrintConfig.hpp:473 `enum SkirtType`
     SkirtType {
         StCombined = 0,
         StPerObject = 1,
     }
 }
 
-/// PrintConfig.cpp:576
+/// PrintConfig.cpp:590
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_SkirtType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -770,14 +770,14 @@ pub static s_keys_map_SkirtType: LazyLock<t_config_enum_values> = LazyLock::new(
 config_option_enum_define_static_maps!(SkirtType, s_keys_map_SkirtType, s_keys_names_SkirtType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:478 `enum DraftShield`
+    /// PrintConfig.hpp:477 `enum DraftShield`
     DraftShield {
         DsDisabled = 0,
         DsEnabled = 1,
     }
 }
 
-/// PrintConfig.cpp:582
+/// PrintConfig.cpp:596
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_DraftShield: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -788,14 +788,14 @@ pub static s_keys_map_DraftShield: LazyLock<t_config_enum_values> = LazyLock::ne
 config_option_enum_define_static_maps!(DraftShield, s_keys_map_DraftShield, s_keys_names_DraftShield);
 
 cpp_enum! {
-    /// PrintConfig.hpp:491 `enum ToolChangeOrderingType`
+    /// PrintConfig.hpp:490 `enum ToolChangeOrderingType`
     ToolChangeOrderingType {
         Default = 0,
         Cyclic = 1,
     }
 }
 
-/// PrintConfig.cpp:673
+/// PrintConfig.cpp:687
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_ToolChangeOrderingType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -806,7 +806,7 @@ pub static s_keys_map_ToolChangeOrderingType: LazyLock<t_config_enum_values> = L
 config_option_enum_define_static_maps!(ToolChangeOrderingType, s_keys_map_ToolChangeOrderingType, s_keys_names_ToolChangeOrderingType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:508 `enum BedType`
+    /// PrintConfig.hpp:507 `enum BedType`
     BedType {
         BtDefault = 0,
         BtPC = 1,
@@ -819,7 +819,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:606
+/// PrintConfig.cpp:620
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_BedType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -835,7 +835,7 @@ pub static s_keys_map_BedType: LazyLock<t_config_enum_values> = LazyLock::new(||
 config_option_enum_define_static_maps!(BedType, s_keys_map_BedType, s_keys_names_BedType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:566 `enum InputShaperType`
+    /// PrintConfig.hpp:565 `enum InputShaperType`
     InputShaperType {
         Default = 0,
         MZV = 1,
@@ -853,7 +853,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:650
+/// PrintConfig.cpp:664
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_InputShaperType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -875,7 +875,7 @@ pub static s_keys_map_InputShaperType: LazyLock<t_config_enum_values> = LazyLock
 config_option_enum_define_static_maps!(InputShaperType, s_keys_map_InputShaperType, s_keys_names_InputShaperType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:591 `enum RetractLiftEnforceType`
+    /// PrintConfig.hpp:590 `enum RetractLiftEnforceType`
     RetractLiftEnforceType {
         RletAllSurfaces = 0,
         RletTopOnly = 1,
@@ -884,7 +884,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:687
+/// PrintConfig.cpp:701
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_RetractLiftEnforceType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -897,7 +897,7 @@ pub static s_keys_map_RetractLiftEnforceType: LazyLock<t_config_enum_values> = L
 config_option_enum_define_static_maps!(RetractLiftEnforceType, s_keys_map_RetractLiftEnforceType, s_keys_names_RetractLiftEnforceType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:598 `enum GCodeThumbnailsFormat`
+    /// PrintConfig.hpp:597 `enum GCodeThumbnailsFormat`
     GCodeThumbnailsFormat {
         PNG = 0,
         JPG = 1,
@@ -907,7 +907,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:695
+/// PrintConfig.cpp:709
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_GCodeThumbnailsFormat: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -921,7 +921,7 @@ pub static s_keys_map_GCodeThumbnailsFormat: LazyLock<t_config_enum_values> = La
 config_option_enum_define_static_maps!(GCodeThumbnailsFormat, s_keys_map_GCodeThumbnailsFormat, s_keys_names_GCodeThumbnailsFormat);
 
 cpp_enum! {
-    /// PrintConfig.hpp:606 `enum WipeTowerWallType`
+    /// PrintConfig.hpp:605 `enum WipeTowerWallType`
     WipeTowerWallType {
         WtwRectangle = 0,
         WtwCone = 1,
@@ -929,7 +929,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:711
+/// PrintConfig.cpp:725
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_WipeTowerWallType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -941,7 +941,7 @@ pub static s_keys_map_WipeTowerWallType: LazyLock<t_config_enum_values> = LazyLo
 config_option_enum_define_static_maps!(WipeTowerWallType, s_keys_map_WipeTowerWallType, s_keys_names_WipeTowerWallType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:619 `enum NozzleVolumeType`
+    /// PrintConfig.hpp:618 `enum NozzleVolumeType`
     NozzleVolumeType {
         NvtStandard = 0,
         NvtHighFlow = 1,
@@ -952,7 +952,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:724
+/// PrintConfig.cpp:738
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_NozzleVolumeType: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -967,7 +967,7 @@ pub static s_keys_map_NozzleVolumeType: LazyLock<t_config_enum_values> = LazyLoc
 config_option_enum_define_static_maps!(NozzleVolumeType, s_keys_map_NozzleVolumeType, s_keys_names_NozzleVolumeType);
 
 cpp_enum! {
-    /// PrintConfig.hpp:633 `enum FilamentMapMode`
+    /// PrintConfig.hpp:632 `enum FilamentMapMode`
     FilamentMapMode {
         FmmAutoForFlush = 0,
         FmmAutoForMatch = 1,
@@ -977,7 +977,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:734
+/// PrintConfig.cpp:748
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_FilamentMapMode: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[
@@ -990,7 +990,7 @@ pub static s_keys_map_FilamentMapMode: LazyLock<t_config_enum_values> = LazyLock
 config_option_enum_define_static_maps!(FilamentMapMode, s_keys_map_FilamentMapMode, s_keys_names_FilamentMapMode);
 
 cpp_enum! {
-    /// PrintConfig.hpp:643 `enum BedExcludeVolumeMode`
+    /// PrintConfig.hpp:642 `enum BedExcludeVolumeMode`
     BedExcludeVolumeMode {
         Shared = 0,
         ToolheadOffset = 1,
@@ -998,7 +998,7 @@ cpp_enum! {
     }
 }
 
-/// PrintConfig.cpp:742
+/// PrintConfig.cpp:756
 #[allow(non_upper_case_globals)]
 pub static s_keys_map_BedExcludeVolumeMode: LazyLock<t_config_enum_values> = LazyLock::new(|| {
     keys_map(&[

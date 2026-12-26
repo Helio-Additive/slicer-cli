@@ -283,6 +283,16 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    /// Config.hpp:62, 834, 854-860, 985-996, 1348-1356.
+    fn config_compares_floats_approximately(&self) -> bool {
+        true
+    }
+
+    /// Config.cpp:119
+    fn config_quotes_semicolons(&self) -> bool {
+        true
+    }
+
     fn front_end_names(&self) -> ::libslic3r::engine::FrontEndNames {
         ::libslic3r::engine::FrontEndNames { app: "OrcaSlicer", engine: "orcaslicer" }
     }

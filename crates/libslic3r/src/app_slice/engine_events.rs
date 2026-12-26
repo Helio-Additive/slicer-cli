@@ -100,6 +100,8 @@ pub(super) fn emit_slice_warnings(print: &Print) {
             0 => "tip",
             1 => "warning",
             2 => "error",
+            // OrcaSlicer's bed temperature warning.
+            3 => "warning",
             _ => "unknown",
         };
         let mut sentence = crate::engine::engine().slice_warning_sentence(&warning.msg, &settings, &used_extruders);

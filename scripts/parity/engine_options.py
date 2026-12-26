@@ -33,6 +33,12 @@ ENGINES = {
     "snapmaker": ("SnapmakerOrca", "Snapmaker Orca"),
 }
 
+# Options the shared table defines for Bambu Studio's pin 7aff212 alone (`pin_7aff212!("CONFIG")` in print_config.rs).
+PIN_7AFF212_ONLY = {
+    "cross_part_color_penetration", "effect_plate_temp", "effect_plate_temp_initial_layer", "filament_dev_value_count",
+    "process_nozzle_diameter_mode", "project_support_top_z_distance", "seam_embedded_headroom",
+}
+
 FIELDS = (
     "key type nullable gui_type gui_flags label full_label printer_technology category tooltip sidetext cli "
     "cli_params ratio_over multiline full_width is_code readonly height width min max max_literal mode aliases "
@@ -495,7 +501,7 @@ class Writer:
         changed, added = [], []
         for key in dict.fromkeys(self.order):
             new = self.options[key]
-            if key in self.bambu:
+            if key in self.bambu and key not in PIN_7AFF212_ONLY:
                 old = dict(self.bambu[key])
                 for f, limit in unlimited.items():
                     if old[f] == limit:

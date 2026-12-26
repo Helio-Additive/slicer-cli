@@ -65,7 +65,7 @@ pub fn is_support_necessary(this: &mut pf::PrintObject, print: &pf::Print) -> Re
     let reason = if tree_support.has_sharp_tails {
         "floating regions"
     } else if tree_support.has_cantilever && tree_support.max_cantilever_dist > cantilevel_dist_thresh {
-        "floating cantilever"
+        "a floating cantilever"
     } else {
         return Ok(None);
     };

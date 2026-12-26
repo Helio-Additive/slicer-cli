@@ -4,13 +4,14 @@
 //! Bambu Studio's processor is another one by now (its printers have several extruders and nozzles), so this one is
 //! ported whole. The plain types of the result are the shared crate's, whose `total_filament_changes` it uses.
 //!
-//! Partial. What only the preview reads is left out: the actual speed, travelled distance, acceleration, jerk, pressure
-//! advance and print height of a move, the objects' labels, and the statistics of the travels and of the loading times. So are
+//! Partial. What only the preview reads is left out: the actual speed, travelled distance, acceleration, jerk and pressure
+//! advance of a move, and the statistics of the travels and of the loading times. So are
 //! what an export of this crate refuses: belt printers, the exclusion volumes and the masses of the objects.
 //!
 //! Not here: the settings of Simplify3D's and SuperSlicer's G-code and the comments of the foreign slicers. `Producers` lists
 //! none of them, so the C++ never gets there either.
 
+mod check_valid;
 mod commands;
 mod filament_change;
 mod kinematics;
@@ -29,7 +30,7 @@ use libslic3r::extruder::ExtruderType;
 use libslic3r::extrusion_entity::ExtrusionRole as SharedRole;
 use libslic3r::g_code_reader::{Axis, GCodeLine, GCodeReader};
 use libslic3r::gcode::g_code_processor::{
-    self as shared, parse_number, skip_type_map, AxisCoords, CachedPosition, CpColor, EMoveType, EPositioningType, ETimeMode, EUnits,
+    self as shared, get_object_label_id, get_z_height, parse_number, skip_type_map, AxisCoords, CachedPosition, CpColor, EMoveType, EPositioningType, ETimeMode, EUnits,
     MachineLimits, Mode, MoveVertex, SeamsDetector, SkipType, SliceWarning, SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER,
 };
 use libslic3r::libslic3r::EPSILON;
@@ -714,6 +715,9 @@ pub struct GCodeProcessor {
     m_extra_loading_move: f32,
     m_skippable: bool,
     m_skippable_type: SkipType,
+    /// The object being printed, -1 between objects
+    m_object_label_id: i32,
+    m_print_z: f32,
     /// Whether the waits of the end G-code no longer count
     m_skip_end_gcode_delays: bool,
     /// The arc whose chords are being timed
@@ -822,6 +826,8 @@ impl GCodeProcessor {
             m_extra_loading_move: 0.0,
             m_skippable: false,
             m_skippable_type: SkipType::StNone,
+            m_object_label_id: -1,
+            m_print_z: 0.0,
             m_skip_end_gcode_delays: false,
             m_smooth_arc: None,
             m_remaining_volume: Vec::new(),
@@ -1588,8 +1594,8 @@ impl GCodeProcessor {
 
     /// GCodeProcessor.cpp:4499-4770
     fn process_tags(&mut self, comment: &str, producers_enabled: bool) {
-        // The tags a producer adds to its own: none of those this engine knows has any. The tags of the objects, of the height
-        // of the layer and of the settings are for the preview.
+        // The tags a producer adds to its own: none of those this engine knows has any. The tags of the settings are for the
+        // preview, the layer's Z of the other printers for belt printers.
 
         let tag = |tag: ETags| reserved_tag(tag, self.s_is_bbl_printer);
 
@@ -1600,6 +1606,24 @@ impl GCodeProcessor {
                 self.m_seams_detector.activate(true);
             }
             self.m_processing_start_custom_gcode = self.m_extrusion_role == ExtrusionRole::Custom && self.m_g1_line_id == 0;
+            return;
+        }
+
+        // ; OBJECT_ID  start
+        if comment.starts_with(" start printing object") {
+            self.m_object_label_id = get_object_label_id(comment);
+            return;
+        }
+
+        // ; OBJECT_ID  end
+        if comment.starts_with(" stop printing object") {
+            self.m_object_label_id = -1;
+            return;
+        }
+
+        // ; Z_HEIGHT:
+        if comment.starts_with(" Z_HEIGHT:") {
+            self.m_print_z = get_z_height(comment);
             return;
         }
 
@@ -1823,6 +1847,8 @@ impl GCodeProcessor {
             temperature: self.m_extruder_temps[filament_id],
             // The number of the layer, for good.
             layer_duration: self.m_layer_id as f32,
+            object_label_id: self.m_object_label_id,
+            print_z: self.m_print_z,
             ..Default::default()
         };
         self.m_result.moves.push(vertex);

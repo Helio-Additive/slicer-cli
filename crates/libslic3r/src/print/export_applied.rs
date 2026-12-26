@@ -221,10 +221,8 @@ impl super::Print {
         std::fs::write(output_path, exported.gcode)?;
 
         let result = exported.result;
-        if let Ok(mut slot) = self.export_limit_filament_maps.lock() {
-            let printable = exported.filament_printable;
-            *slot = Some((result.gcode_check_result, result.limit_filament_maps, Some((printable.conflict_filament, printable.plate_name))));
-        }
+        let printable = exported.filament_printable;
+        self.set_export_check(result.gcode_check_result, result.limit_filament_maps, (printable.conflict_filament, printable.plate_name));
         self.set_export_result(result.print_statistics, result.filament_densities, result.warnings, result.timelapse_warning_code);
         Ok(())
     }
