@@ -565,8 +565,6 @@ struct LayersToPrint<'p, 'a> {
     /// The order of the instances, none when a single one is printed.
     ordering: Option<&'p [PrintInstance<'a>]>,
     single_object_instance_idx: Option<usize>,
-    /// BBS: prime extruder if extruder change happens before this object instance
-    prime_extruder: bool,
 }
 
 impl<'a> GCode<'a> {
@@ -1028,8 +1026,9 @@ impl<'a> GCode<'a> {
                 }
                 self.set_origin(unscale_point(instance.shift));
 
-                // BBS: prime extruder if extruder change happens before this object instance
-                let prime_extruder = finished_objects > 0 && self.move_to_next_object(file, instance, finished_objects, initial_extruder_id)?;
+                if finished_objects > 0 {
+                    self.move_to_next_object(file, instance, finished_objects, initial_extruder_id)?;
+                }
                 // Reset the cooling buffer internal state (the current position, feed rate, accelerations).
                 let position = self.m_writer.get_position();
                 let extruder_id = self.get_extruder_id(initial_extruder_id);
@@ -1048,7 +1047,6 @@ impl<'a> GCode<'a> {
                         layers: &layers,
                         ordering: None,
                         single_object_instance_idx: Some(instance.id),
-                        prime_extruder,
                     },
                     file,
                 )?;
@@ -1086,7 +1084,6 @@ impl<'a> GCode<'a> {
                     layers: &layers_to_print,
                     ordering: Some(&print_object_instances_ordering),
                     single_object_instance_idx: None,
-                    prime_extruder: false,
                 },
                 file,
             )?;
@@ -1610,8 +1607,8 @@ impl<'a> GCode<'a> {
         Ok(())
     }
 
-    /// GCode.cpp:4685-4730: from an object that is finished to the one printed next. Tells whether the filament changed.
-    fn move_to_next_object(&mut self, file: &mut GCodeOutputStream, instance: &PrintInstance<'a>, finished_objects: i32, initial_extruder_id: u32) -> ExportResult<bool> {
+    /// GCode.cpp:4685-4730: from an object that is finished to the one printed next.
+    fn move_to_next_object(&mut self, file: &mut GCodeOutputStream, instance: &PrintInstance<'a>, finished_objects: i32, initial_extruder_id: u32) -> ExportResult<()> {
         let config = self.print.config();
         let mut prime_extruder = false;
         // Move to the origin position for the copy we're going to print.
@@ -1649,7 +1646,7 @@ impl<'a> GCode<'a> {
         self._print_first_layer_bed_temperature(file, &gcode, initial_extruder_id, false);
         self._print_first_layer_extruder_temperatures(file, &gcode, initial_extruder_id, false);
         file.writeln(&gcode);
-        Ok(prime_extruder)
+        Ok(())
     }
 
     /// GCode.cpp:4759-4765, 4835-4838: disable power loss recovery if it was enabled earlier
@@ -1661,12 +1658,9 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:5189-5380, both `process_layers`: generate the G-code of each layer, run the filters.
-    /// FIDELITY-NOTE: `process_layer` does not read `prime_extruder` of the C++ yet; a print by object is refused before.
+    /// OrcaSlicer's `process_layer()` takes `prime_extruder`, whether the filament changed before the object, and never reads it.
     fn process_layers(&mut self, what: &LayersToPrint<'_, 'a>, file: &mut GCodeOutputStream) -> ExportResult<()> {
         let layers_to_print = what.layers;
-        if what.prime_extruder {
-            return Err("the priming of a filament that changes between two objects is not ported yet (GCode.cpp process_layer)".to_string());
-        }
         if self.m_spiral_vase.is_some() {
             // The writer has no filament yet when the tower's priming sets it.
             let extruder = self.m_writer.filament().map_or(0, |filament| filament.extruder_id());

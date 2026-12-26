@@ -749,7 +749,7 @@ impl PrintObject {
         if let Some(apply_conical_overhang) = engine.apply_conical_overhang() {
             apply_conical_overhang(self)?;
         }
-        let mm_painted = self.mm_painted;
+        let mut mm_painted = self.mm_painted;
         if mm_painted {
             if let Some(apply_mm_segmentation) = engine.apply_mm_segmentation() {
                 apply_mm_segmentation(self)?;
@@ -760,7 +760,7 @@ impl PrintObject {
         }
         if self.fuzzy_skin_submesh.is_some() {
             if let Some(apply_fuzzy_skin_segmentation) = engine.apply_fuzzy_skin_segmentation() {
-                apply_fuzzy_skin_segmentation(self)?;
+                mm_painted |= apply_fuzzy_skin_segmentation(self)?;
             }
         }
         if let Some(make_slices_compensated) = engine.make_slices_compensated() {
@@ -1335,10 +1335,11 @@ impl PrintObject {
         }
         // PrintObjectSlice.cpp "Is any ModelVolume fuzzy skin painted?". The layers' lslices are made again in
         // `Engine::make_slices_compensated`.
+        let mut fuzzy_painting_applies = false;
         if self.fuzzy_skin_submesh.is_some() {
             if let Some(apply_fuzzy_skin_segmentation) = crate::engine::engine().apply_fuzzy_skin_segmentation() {
                 self.wire_layer_hierarchy();
-                apply_fuzzy_skin_segmentation(self)?;
+                fuzzy_painting_applies = apply_fuzzy_skin_segmentation(self)?;
             }
         }
         if crate::probe_enabled("LSLPROBE") {
@@ -1444,7 +1445,7 @@ impl PrintObject {
         // trimmed by the result. =0 compensates each region's slices by
         // themselves in make_perimeters (the single-region branch, :2295-2313).
         if let Some(make_slices_compensated) = make_slices_compensated {
-            let mm_painted = !self.painted_submeshes.is_empty();
+            let mm_painted = !self.painted_submeshes.is_empty() || fuzzy_painting_applies;
             make_slices_compensated(self, mm_painted)?;
             self.l0_efc_done_in_slice = true;
         } else if self.l0_efc_multi_region_applies() {

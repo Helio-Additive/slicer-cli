@@ -1420,9 +1420,9 @@ pub fn verify_update_print_object_regions(
             }
             let parent_region = &layer_range.volume_regions[region.parent as usize];
             let mut cfg = parent_region.region.as_ref().unwrap().borrow().config().clone();
-            *cfg.opt_int_mut("wall_filament") = region.extruder_id as i32;
-            *cfg.opt_int_mut("solid_infill_filament") = region.extruder_id as i32;
-            *cfg.opt_int_mut("sparse_infill_filament") = region.extruder_id as i32;
+            for key in crate::engine::engine().painted_region_filament_keys() {
+                *cfg.opt_int_mut(key) = region.extruder_id as i32;
+            }
             if !update_region(region.region.as_ref().unwrap(), cfg, callback_invalidate) {
                 return false;
             }
@@ -2186,9 +2186,9 @@ pub fn generate_print_object_regions(
                     && crate::engine::engine().mm_paint_applies_to_parent_region(&out.layer_ranges[ilr], parent_region_id as i32, model_object)
                 {
                     let mut cfg = parent_region.as_ref().unwrap().borrow().config().clone();
-                    *cfg.opt_int_mut("wall_filament") = painted_extruder_id as i32;
-                    *cfg.opt_int_mut("solid_infill_filament") = painted_extruder_id as i32;
-                    *cfg.opt_int_mut("sparse_infill_filament") = painted_extruder_id as i32;
+                    for key in crate::engine::engine().painted_region_filament_keys() {
+                        *cfg.opt_int_mut(key) = painted_extruder_id as i32;
+                    }
                     let region = get_create_region(&mut out.all_regions, cfg, ObjectID::default_invalid());
                     out.layer_ranges[ilr].painted_regions.push(PaintedRegion {
                         extruder_id: painted_extruder_id,

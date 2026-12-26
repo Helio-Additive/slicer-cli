@@ -478,6 +478,14 @@ impl Engine for SnapmakerOrca {
         print_apply::mm_paint_applies_to_parent_region(layer_range, parent_region_id, object)
     }
 
+    fn painted_region_filament_keys(&self) -> &'static [&'static str] {
+        &["wall_filament", "solid_infill_filament", "sparse_infill_filament"]
+    }
+
+    fn paint_is_projected_in_the_frame_of_the_slices(&self) -> bool {
+        false
+    }
+
     fn placeholder_parser(&self, this: &mut ::libslic3r::placeholder_parser::PlaceholderParser<'_>) {
         placeholder_parser::placeholder_parser(this)
     }
@@ -595,7 +603,7 @@ impl Engine for SnapmakerOrca {
         Some(print_object_slice::apply_mixed_region_surface_offsets)
     }
 
-    fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
+    fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<bool>> {
         Some(print_object_slice::apply_fuzzy_skin_segmentation)
     }
 

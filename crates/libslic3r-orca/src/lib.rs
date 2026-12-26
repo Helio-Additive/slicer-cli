@@ -52,6 +52,7 @@ pub mod line_split;
 pub mod marching_squares;
 pub mod material_type;
 pub mod model;
+pub mod multi_material_segmentation;
 pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
 pub mod perimeter_generator_no_bridge;
@@ -423,6 +424,22 @@ impl Engine for OrcaSlicer {
         true
     }
 
+    fn painted_region_filament_keys(&self) -> &'static [&'static str] {
+        // PrintApply.cpp:905-910, 1222-1227
+        &[
+            "outer_wall_filament_id",
+            "inner_wall_filament_id",
+            "internal_solid_filament_id",
+            "top_surface_filament_id",
+            "bottom_surface_filament_id",
+            "sparse_infill_filament_id",
+        ]
+    }
+
+    fn paint_is_projected_in_the_frame_of_the_slices(&self) -> bool {
+        true
+    }
+
     fn placeholder_parser(&self, this: &mut ::libslic3r::placeholder_parser::PlaceholderParser<'_>) {
         libslic3r_snapmaker::placeholder_parser::placeholder_parser(this)
     }
@@ -527,7 +544,7 @@ impl Engine for OrcaSlicer {
     }
 
     fn apply_mm_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
-        Some(libslic3r_snapmaker::print_object_slice::apply_mm_segmentation)
+        Some(print_object_slice::apply_mm_segmentation)
     }
 
     fn apply_conical_overhang(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
@@ -539,8 +556,8 @@ impl Engine for OrcaSlicer {
         None
     }
 
-    fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()>> {
-        Some(libslic3r_snapmaker::print_object_slice::apply_fuzzy_skin_segmentation)
+    fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<bool>> {
+        Some(print_object_slice::apply_fuzzy_skin_segmentation)
     }
 
     fn limit_region_config(&self, config: &mut ::libslic3r::region_config::PrintRegionConfig) {

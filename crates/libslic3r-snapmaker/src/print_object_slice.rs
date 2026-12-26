@@ -5,7 +5,7 @@ mod local_z_pass_heights;
 pub mod local_z_plan;
 mod local_z_sequence;
 mod mixed_offsets;
-mod mm_segmentation;
+pub mod mm_segmentation;
 mod polyholes;
 
 pub use conical_overhang::apply_conical_overhang;
@@ -283,10 +283,17 @@ fn compensate_regions(
 
 /// PrintObjectSlice.cpp:5145-5249 `template<typename ThrowOnCancel> void apply_fuzzy_skin_segmentation(PrintObject
 /// &print_object, ThrowOnCancel throw_on_cancel)`: the slices of each region that are painted with fuzzy skin go to the region
-/// that prints it.
-pub fn apply_fuzzy_skin_segmentation(this: &mut PrintObject) -> Result<()> {
+/// that prints it. The XY size compensation stays.
+pub fn apply_fuzzy_skin_segmentation(this: &mut PrintObject) -> Result<bool> {
     // Returns fuzzy skin segmentation based on painting in the fuzzy skin painting gizmo.
-    let segmentation = fuzzy_skin_segmentation_by_painting(this)?;
+    let segmentation: Vec<ExPolygons> = fuzzy_skin_segmentation_by_painting(this)?.into_iter().map(|mut states| states.swap_remove(1)).collect();
+    split_by_fuzzy_skin(this, &segmentation)?;
+    Ok(false)
+}
+
+/// The loop of `apply_fuzzy_skin_segmentation()` over the layers. `segmentation` is what is painted of each layer. Returns whether
+/// any geometry moved to a region of painted fuzzy skin.
+pub fn split_by_fuzzy_skin(this: &mut PrintObject, segmentation: &[ExPolygons]) -> Result<bool> {
     let by_region = {
         let layers = this.layers();
         PrintObject::parallel_for(layers.len(), |layer_id| {
@@ -296,11 +303,13 @@ pub fn apply_fuzzy_skin_segmentation(this: &mut PrintObject) -> Result<()> {
             } else {
                 &mm_segmentation::layer_range_at(&this.painted_layer_ranges, layer.slice_z).fuzzy_skin_painted_regions
             };
-            Ok(split_layer_by_fuzzy_skin(layer, &segmentation[layer_id][1], painted_regions))
+            Ok(split_layer_by_fuzzy_skin(layer, &segmentation[layer_id], painted_regions))
         })?
     };
+    let mut any_geometry_moved = false;
     for (layer, by_region) in this.layers_mut().iter_mut().zip(by_region) {
-        let Some(by_region) = by_region else { continue };
+        let Some((by_region, moved)) = by_region else { continue };
+        any_geometry_moved |= moved;
         // Re-create Surfaces of LayerRegions.
         for (layerm, expolygons) in layer.regions_mut().iter_mut().zip(by_region) {
             let mut surfaces = SurfaceCollection::new();
@@ -308,18 +317,20 @@ pub fn apply_fuzzy_skin_segmentation(this: &mut PrintObject) -> Result<()> {
             layerm.slices = surfaces;
         }
     }
-    Ok(())
+    Ok(any_geometry_moved)
 }
 
-/// The body of the loop over the layers: the expolygons of every region, or `None` for a layer without painted fuzzy skin.
+/// The body of the loop over the layers: the expolygons of every region and whether any of them moved to a region of painted
+/// fuzzy skin, or `None` for a layer without painted fuzzy skin.
 /// `painted_regions` is (parent region, region of its painted fuzzy skin), by parent.
-fn split_layer_by_fuzzy_skin(layer: &Layer, fuzzy_skin_segmentation: &ExPolygons, painted_regions: &[(usize, usize)]) -> Option<Vec<ExPolygons>> {
+fn split_layer_by_fuzzy_skin(layer: &Layer, fuzzy_skin_segmentation: &ExPolygons, painted_regions: &[(usize, usize)]) -> Option<(Vec<ExPolygons>, bool)> {
     if fuzzy_skin_segmentation.is_empty() {
         return None;
     }
     let fuzzy_skin_segmentation_bbox = libslic3r::ex_polygon::get_extents(fuzzy_skin_segmentation);
 
     // Split LayerRegions by painted fuzzy skin regions.
+    let mut any_geometry_moved = false;
     let mut by_region: Vec<(ExPolygons, bool)> = vec![(ExPolygons::new(), false); layer.regions().len()];
     let append = |dst: &mut (ExPolygons, bool), expolygons: ExPolygons| {
         if dst.0.is_empty() {
@@ -343,6 +354,7 @@ fn split_layer_by_fuzzy_skin(layer: &Layer, fuzzy_skin_segmentation: &ExPolygons
             // Steal from this region.
             let stolen = intersection_ex(&slices[..], &fuzzy_skin_segmentation[..]);
             if !stolen.is_empty() {
+                any_geometry_moved = true;
                 append(&mut by_region[target_region_id], stolen);
             }
 
@@ -360,7 +372,7 @@ fn split_layer_by_fuzzy_skin(layer: &Layer, fuzzy_skin_segmentation: &ExPolygons
             append(&mut by_region[parent_region_id], union_ex_polygons(&layer_region_remaining));
         }
     }
-    Some(
+    Some((
         by_region
             .into_iter()
             .map(|(expolygons, needs_merge)| {
@@ -372,5 +384,6 @@ fn split_layer_by_fuzzy_skin(layer: &Layer, fuzzy_skin_segmentation: &ExPolygons
                 }
             })
             .collect(),
-    )
+        any_geometry_moved,
+    ))
 }

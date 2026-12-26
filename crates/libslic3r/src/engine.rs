@@ -358,6 +358,15 @@ pub trait Engine: Send + Sync {
         object: &crate::model::ModelObject,
     ) -> bool;
 
+    /// `generate_print_object_regions()` and `verify_update_print_object_regions()` (PrintApply.cpp): the options that name the
+    /// filament of a painted region.
+    fn painted_region_filament_keys(&self) -> &'static [&'static str];
+
+    /// `segmentation_by_painting()` (MultiMaterialSegmentation.cpp): whether the painted triangles are projected in the frame of
+    /// the slices, `(trafo_sliced() * get_matrix()).cast<float>()`; if not, the lines of `trafo().cast<float>() *
+    /// get_matrix().cast<float>()` are moved by `center_offset()` after.
+    fn paint_is_projected_in_the_frame_of_the_slices(&self) -> bool;
+
     /// The body of `PlaceholderParser::PlaceholderParser(const DynamicConfig *external_config)` (PlaceholderParser.cpp).
     fn placeholder_parser(&self, this: &mut crate::placeholder_parser::PlaceholderParser<'_>);
 
@@ -476,8 +485,9 @@ pub trait Engine: Send + Sync {
 
     /// `apply_fuzzy_skin_segmentation()` with `fuzzy_skin_segmentation_by_painting()` (PrintObjectSlice.cpp,
     /// MultiMaterialSegmentation.cpp): the slices of an object painted with fuzzy skin, split between its regions and those of
-    /// their painted fuzzy skin. `None`: the live slice of this crate does not read the painted fuzzy skin, Bambu Studio's.
-    fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>>;
+    /// their painted fuzzy skin. `None`: the live slice of this crate does not read the painted fuzzy skin, Bambu Studio's. The
+    /// result is whether the paint drops the XY size compensation of the object, as painted filaments do.
+    fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<bool>>;
 
     /// The limits at the end of `region_config_from_model_volume()` (PrintObject.cpp) for a region the live path makes without
     /// that function. Nothing for Bambu Studio, whose live path does not have them.
@@ -1273,6 +1283,12 @@ mod bambu_pin {
         ) -> bool {
             true
         }
+        fn painted_region_filament_keys(&self) -> &'static [&'static str] {
+            &["wall_filament", "solid_infill_filament", "sparse_infill_filament"]
+        }
+        fn paint_is_projected_in_the_frame_of_the_slices(&self) -> bool {
+            false
+        }
         fn placeholder_parser(&self, this: &mut crate::placeholder_parser::PlaceholderParser<'_>) {
             crate::placeholder_parser::placeholder_parser(this)
         }
@@ -1366,7 +1382,7 @@ mod bambu_pin {
             None
         }
 
-        fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<()>> {
+        fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<bool>> {
             None
         }
 

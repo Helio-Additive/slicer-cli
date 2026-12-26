@@ -27,12 +27,12 @@ use libslic3r::triangle_mesh_slicer::{slice_mesh_at_z_transformed, slice_mesh_sl
 use libslic3r::{Error, Result};
 
 /// `scaled<float>(double)`
-fn scaled(v: f64) -> f32 {
+pub fn scaled(v: f64) -> f32 {
     (v / scaling_factor()) as f32
 }
 
 /// `scaled<float>(float)`
-fn scaled_f32(v: f32) -> f32 {
+pub fn scaled_f32(v: f32) -> f32 {
     v / scaling_factor() as f32
 }
 
@@ -110,9 +110,16 @@ fn segmentation_by_painting(print_object: &PrintObject, segmentation: &Segmentat
     let num_facets_states = segmentation.num_facets_states;
 
     // Merge all regions and remove small holes
-    let input_expolygons = PrintObject::parallel_for(num_layers, |layer_idx| Ok(preprocess_slices(&layers[layer_idx])))?;
+    let input_expolygons = preprocess_slices(layers)?;
     let edge_grids = edge_grids_of(layers, &input_expolygons);
-    let painted_lines = project_painted_triangles(print_object, segmentation.painted_submeshes, num_facets_states, &input_expolygons, &edge_grids);
+    let painted_lines = project_painted_triangles(
+        layers,
+        print_object.painted_center_offset(),
+        segmentation.painted_submeshes,
+        num_facets_states,
+        &input_expolygons,
+        &edge_grids,
+    );
 
     let mut segmented_regions = PrintObject::parallel_for(num_layers, |layer_idx| {
         if painted_lines[layer_idx].is_empty() {
@@ -152,8 +159,12 @@ fn segmentation_by_painting(print_object: &PrintObject, segmentation: &Segmentat
     merge_segmented_layers(&segmented_regions, &top_and_bottom_layers, num_facets_states)
 }
 
-/// MultiMaterialSegmentation.cpp:2001-2033: the slices of all the regions of a layer in one, without small parts and holes.
-fn preprocess_slices(layer: &Layer) -> ExPolygons {
+/// MultiMaterialSegmentation.cpp:2001-2033: the slices of all the regions of each layer in one, without small parts and holes.
+pub fn preprocess_slices(layers: &[Layer]) -> Result<Vec<ExPolygons>> {
+    PrintObject::parallel_for(layers.len(), |layer_idx| Ok(preprocess_layer(&layers[layer_idx])))
+}
+
+fn preprocess_layer(layer: &Layer) -> ExPolygons {
     let grow = (10. * scaled_epsilon()) as f32;
     let mut ex_polygons = ExPolygons::new();
     for region in layer.regions() {
@@ -178,7 +189,7 @@ fn preprocess_slices(layer: &Layer) -> ExPolygons {
 }
 
 /// MultiMaterialSegmentation.cpp:2035-2058.
-fn edge_grids_of(layers: &[Layer], input_expolygons: &[ExPolygons]) -> Vec<EdgeGrid> {
+pub fn edge_grids_of(layers: &[Layer], input_expolygons: &[ExPolygons]) -> Vec<EdgeGrid> {
     let num_layers = layers.len();
     let layer_bboxes: Vec<BoundingBox> = layers
         .iter()
@@ -212,16 +223,16 @@ fn edge_grids_of(layers: &[Layer], input_expolygons: &[ExPolygons]) -> Vec<EdgeG
 }
 
 /// MultiMaterialSegmentation.cpp:2060-2159 "Projection of painted triangles": the lines of the contours of each layer that
-/// the painted triangles touch. `painted_submeshes` are the facets after `trafo() * get_matrix()`.
-fn project_painted_triangles(
-    print_object: &PrintObject,
+/// the painted triangles touch. `painted_submeshes` are the facets in the frame of the object, whose center, that of the slices,
+/// is at `center_offset`.
+pub fn project_painted_triangles(
+    layers: &[Layer],
+    center_offset: Point,
     painted_submeshes: &[(u8, indexed_triangle_set)],
     num_facets_states: usize,
     input_expolygons: &[ExPolygons],
     edge_grids: &[EdgeGrid],
 ) -> Vec<Vec<PaintedLine>> {
-    let layers = print_object.layers();
-    let center_offset = print_object.painted_center_offset();
     let mut painted_lines: Vec<Vec<PaintedLine>> = vec![Vec::new(); layers.len()];
     for (extruder_idx, custom_facets) in painted_submeshes {
         if *extruder_idx as usize >= num_facets_states {
@@ -301,7 +312,7 @@ fn project_painted_triangles(
 
 /// MultiMaterialSegmentation.cpp:1160-1184 `cut_segmented_layers()`: the paint goes no deeper than `cut_width` into the
 /// object, and `interlocking_depth` in every other layer.
-fn cut_segmented_layers(
+pub fn cut_segmented_layers(
     input_expolygons: &[ExPolygons],
     segmented_regions: &mut Vec<Vec<ExPolygons>>,
     cut_width: f32,
@@ -378,9 +389,9 @@ fn layer_color_stat(print_object: &PrintObject, layer: &Layer, color_idx: usize)
 /// The painted triangles of one color projected on the top and the bottom surfaces of every layer; no layer at all for a
 /// color without a triangle.
 #[derive(Clone, Default)]
-struct Projection {
-    top: Vec<Polygons>,
-    bottom: Vec<Polygons>,
+pub struct Projection {
+    pub top: Vec<Polygons>,
+    pub bottom: Vec<Polygons>,
 }
 
 impl Projection {
@@ -401,8 +412,8 @@ impl Projection {
 
 /// MultiMaterialSegmentation.cpp:1216-1257: project upwards pointing painted triangles over top surfaces, project downwards
 /// pointing painted triangles over bottom surfaces.
-fn project_on_surfaces(painted: &indexed_triangle_set, zs: &[f32], volume_trafo: &[f64; 16]) -> Projection {
-    let slabs = |zs: &[f32]| slice_mesh_slabs_trafo(painted, zs, volume_trafo, true, true, &|| {});
+fn project_on_surfaces(painted: &indexed_triangle_set, zs: &[f32], volume_trafo: &[f64; 16], (want_top, want_bottom): (bool, bool)) -> Projection {
+    let slabs = |zs: &[f32]| slice_mesh_slabs_trafo(painted, zs, volume_trafo, want_top, want_bottom, &|| {});
     let vertices_transformed = transform_mesh_vertices_for_slicing(painted, volume_trafo);
     // is_volume_sinking(painted, volume_trafo)
     if zs.is_empty() || !vertices_transformed.iter().any(|vertex| vertex.z < SINKING_Z_THRESHOLD) {
@@ -413,36 +424,33 @@ fn project_on_surfaces(painted: &indexed_triangle_set, zs: &[f32], volume_trafo:
     zs_sinking.extend_from_slice(zs);
     let (mut top, mut bottom) = slabs(&zs_sinking);
     let bottom_slice = slice_mesh_at_z_transformed(painted, &vertices_transformed, zs[0]);
-    top.remove(0);
-    bottom.remove(0);
-    bottom[0] = union_2(&bottom[0], &bottom_slice);
+    if want_top {
+        top.remove(0);
+    }
+    if want_bottom {
+        bottom.remove(0);
+        bottom[0] = union_2(&bottom[0], &bottom_slice);
+    }
     Projection { top, bottom }
 }
 
-/// MultiMaterialSegmentation.cpp:1197-1492 `segmentation_top_and_bottom_layers()`: the paint on the top and bottom surfaces
-/// and how deep it goes, `[state][layer]`.
-fn segmentation_top_and_bottom_layers(print_object: &PrintObject, input_expolygons: &[ExPolygons], num_facets_states: usize) -> Result<Vec<Vec<ExPolygons>>> {
-    let num_layers = input_expolygons.len();
+/// MultiMaterialSegmentation.cpp:1218-1330: the painted triangles of every color on the top and the bottom surfaces, `[state]`,
+/// those that are `wanted`; without what is too small to print and what another layer covers.
+pub fn project_painted_surfaces(
+    print_object: &PrintObject,
+    input_expolygons: &[ExPolygons],
+    num_facets_states: usize,
+    wanted: (bool, bool),
+) -> Result<Vec<Projection>> {
     let layers = print_object.layers();
-
-    // Maximum number of top / bottom layers accounts for maximum overlap of one thread group into a neighbor thread group.
-    let mut granularity = 1;
-    for region in (0..print_object.num_printing_regions()).filter_map(|region_id| print_object.printing_region(region_id)) {
-        let config = region_config(region);
-        // Clamp to >= 1: 0 means "surface layer only"; negatives would wrap to SIZE_MAX.
-        let top_penetration = config.int("top_color_penetration_layers").max(1);
-        let bottom_penetration = config.int("bottom_color_penetration_layers").max(1);
-        granularity = granularity.max(top_penetration.max(bottom_penetration) - 1);
-    }
-    let granularity = granularity as usize;
-
+    let num_layers = layers.len();
     let zs: Vec<f32> = layers.iter().map(|layer| layer.slice_z as f32).collect();
     let mut raw = vec![Projection::default(); num_facets_states];
     for (i, (state, painted)) in print_object.painted_submeshes_strict.iter().enumerate() {
         let volume_trafo = print_object.painted_strict_trafos.get(i).or(print_object.paint_tb_trafo.as_ref());
         let volume_trafo = volume_trafo.ok_or_else(|| Error::Slicing("a painted part without its place in the object".to_string()))?;
         if (*state as usize) < num_facets_states {
-            raw[*state as usize].merge(project_on_surfaces(painted, &zs, volume_trafo));
+            raw[*state as usize].merge(project_on_surfaces(painted, &zs, volume_trafo, wanted));
         }
     }
 
@@ -462,6 +470,27 @@ fn segmentation_top_and_bottom_layers(print_object: &PrintObject, input_expolygo
             }
         }
     }
+    Ok(raw)
+}
+
+/// MultiMaterialSegmentation.cpp:1197-1492 `segmentation_top_and_bottom_layers()`: the paint on the top and bottom surfaces
+/// and how deep it goes, `[state][layer]`.
+fn segmentation_top_and_bottom_layers(print_object: &PrintObject, input_expolygons: &[ExPolygons], num_facets_states: usize) -> Result<Vec<Vec<ExPolygons>>> {
+    let num_layers = input_expolygons.len();
+    let layers = print_object.layers();
+
+    // Maximum number of top / bottom layers accounts for maximum overlap of one thread group into a neighbor thread group.
+    let mut granularity = 1;
+    for region in (0..print_object.num_printing_regions()).filter_map(|region_id| print_object.printing_region(region_id)) {
+        let config = region_config(region);
+        // Clamp to >= 1: 0 means "surface layer only"; negatives would wrap to SIZE_MAX.
+        let top_penetration = config.int("top_color_penetration_layers").max(1);
+        let bottom_penetration = config.int("bottom_color_penetration_layers").max(1);
+        granularity = granularity.max(top_penetration.max(bottom_penetration) - 1);
+    }
+    let granularity = granularity as usize;
+
+    let raw = project_painted_surfaces(print_object, input_expolygons, num_facets_states, (true, true))?;
 
     // `triangles_by_color_top` and `shell_triangles_by_color_top` of the C++ have two halves, for the even and the odd groups of
     // `granularity` layers, and are appended to in the order of the layers within each half.
@@ -485,21 +514,35 @@ fn segmentation_top_and_bottom_layers(print_object: &PrintObject, input_expolygo
         }
     }
 
+    merge_painted_surfaces(num_layers, num_facets_states, &|color_idx, layer_idx| {
+        [triangles[color_idx][layer_idx].concat(), shell_top[color_idx][layer_idx].concat(), shell_bottom[color_idx][layer_idx].concat()]
+    })
+}
+
+/// MultiMaterialSegmentation.cpp:1451-1489: the paint of every color on every layer, `[state][layer]`. `surfaces` gives what one
+/// color has on a layer: the painted surfaces of the layer itself, then what reaches it from the top surfaces above and from
+/// the bottom surfaces below.
+pub fn merge_painted_surfaces(
+    num_layers: usize,
+    num_facets_states: usize,
+    surfaces: &(dyn Fn(usize, usize) -> [ExPolygons; 3] + Sync),
+) -> Result<Vec<Vec<ExPolygons>>> {
     let by_layer = PrintObject::parallel_for(num_layers, |layer_idx| {
         let mut merged = Vec::with_capacity(num_facets_states);
+        let mut shells = Vec::with_capacity(num_facets_states);
         let mut painted_exploys = ExPolygons::new();
-        for triangles in &triangles {
-            let own = union_ex(&triangles[layer_idx].concat()[..]);
+        for color_idx in 0..num_facets_states {
+            let [own, shell_top, shell_bottom] = surfaces(color_idx, layer_idx);
+            shells.push([shell_top, shell_bottom]);
+            let own = union_ex(&own[..]);
             painted_exploys.extend(own.iter().cloned());
             merged.push(own);
         }
         painted_exploys = union_ex(&painted_exploys[..]);
 
         //BBS: merge the top and bottom shell layers
-        for (color_idx, own) in merged.iter_mut().enumerate() {
-            let shell_area = |shell: &[[ExPolygons; 2]]| diff_ex(&union_ex(&shell[layer_idx].concat()[..])[..], &painted_exploys[..]);
-            let top_area = shell_area(&shell_top[color_idx]);
-            let bottom_area = shell_area(&shell_bottom[color_idx]);
+        for (own, shells) in merged.iter_mut().zip(&shells) {
+            let [top_area, bottom_area] = shells.each_ref().map(|shell| diff_ex(&union_ex(&shell[..])[..], &painted_exploys[..]));
             own.extend(top_area);
             own.extend(bottom_area);
             *own = union_ex(&own[..]);

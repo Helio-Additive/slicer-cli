@@ -3680,6 +3680,11 @@ pub fn transform_verts_affine_f32_pair(a16: &[f64; 16], b16: &[f64; 16], verts_i
     transform_flat(&tr, verts_in, [0.0; 3])
 }
 
+/// `trafo.cast<float>() * v` per vertex.
+pub fn transform_verts_affine_f32(trafo: &[f64; 16], verts_in: &[f32]) -> Vec<f32> {
+    transform_flat(&transform3d_cast_float(trafo), verts_in, [0.0; 3])
+}
+
 // ---------------------------------------------------------------------------
 // Cutting a mesh into two halves: TriangleMeshSlicer.cpp:50-56, 323-473,
 // 1386-1431, 2279-2401, 2430-2788.

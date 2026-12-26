@@ -1340,6 +1340,12 @@ pub fn post_process_painted_lines(
     });
     }
 
+    filter_sorted_painted_lines(contours, &painted_lines)
+}
+
+/// The end of `post_process_painted_lines()` (MultiMaterialSegmentation.cpp:706-716): what `filter_painted_lines()` keeps of the
+/// painted lines of each segment, the lines being sorted.
+pub fn filter_sorted_painted_lines(contours: &[Contour], painted_lines: &[PaintedLine]) -> Vec<Vec<PaintedLine>> {
     // MultiMaterialSegmentation.cpp:706-716
     let mut filtered_painted_lines: Vec<Vec<PaintedLine>> = vec![Vec::new(); contours.len()];
     let mut prev_painted_line_idx = 0usize;
@@ -1359,7 +1365,7 @@ pub fn post_process_painted_lines(
                 &line_to_process,
                 prev_painted_line_idx,
                 curr_painted_line_idx,
-                &painted_lines,
+                painted_lines,
             );
             filtered_painted_lines[contour_idx].extend(filtered);
             prev_painted_line_idx = next_painted_line_idx;

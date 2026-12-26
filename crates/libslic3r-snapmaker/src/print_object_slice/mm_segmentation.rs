@@ -18,7 +18,7 @@ use libslic3r::Result;
 use std::sync::Arc;
 
 /// `scaled<float>(value * EPSILON)`
-fn scaled_epsilons(value: f64) -> f32 {
+pub fn scaled_epsilons(value: f64) -> f32 {
     (value * EPSILON / scaling_factor()) as f32
 }
 
@@ -78,7 +78,7 @@ fn painted_layer_ranges(this: &PrintObject) -> Vec<PaintedLayerRange> {
 }
 
 /// PrintObjectSlice.cpp:228-253 `layer_range_first()` and `layer_range_next()`: the range of a layer.
-pub(super) fn layer_range_at(layer_ranges: &[PaintedLayerRange], slice_z: f64) -> &PaintedLayerRange {
+pub fn layer_range_at(layer_ranges: &[PaintedLayerRange], slice_z: f64) -> &PaintedLayerRange {
     let range = layer_ranges.iter().find(|range| range.layer_height_range.1 > slice_z + EPSILON);
     range.expect("the height ranges cover every layer")
 }
