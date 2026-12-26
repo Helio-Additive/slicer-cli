@@ -250,6 +250,20 @@ pub struct PlacedInstance {
     pub shift: (i64, i64),
 }
 
+/// The triangles that OrcaSlicer's SeamPlacer.cpp 1098-1168 `gather_enforcers_blockers` collects from an object with a
+/// painted seam, through `trafo_centered() * volume matrix`.
+#[derive(Clone, Debug, Default)]
+pub struct SeamPainting {
+    /// `get_facets(ENFORCER)` and `get_facets(BLOCKER)` of the parts, merged.
+    pub enforcers: crate::triangle_mesh::indexed_triangle_set,
+    pub blockers: crate::triangle_mesh::indexed_triangle_set,
+    /// `get_facets_strict()` of each part: triangles without T-joints.
+    pub enforcers_strict: Vec<crate::triangle_mesh::indexed_triangle_set>,
+    pub blockers_strict: Vec<crate::triangle_mesh::indexed_triangle_set>,
+    /// The surface that is not green, when some is green.
+    pub non_enforcers: crate::triangle_mesh::indexed_triangle_set,
+}
+
 /// PrintObject - Individual object to be printed
 /// Print.hpp:378-693 (316 lines)
 pub struct PrintObject {
@@ -422,6 +436,9 @@ pub struct PrintObject {
         crate::triangle_mesh::indexed_triangle_set,
         crate::triangle_mesh::indexed_triangle_set,
     )>,
+    /// The painted seam as an engine that reads the exact edges of the paint takes it
+    /// ([`crate::engine::Engine::seam_placer_reads_exact_paint`]).
+    pub seam_painting: Option<SeamPainting>,
     /// R805 — negative volumes as (volume-local mesh, exact 4x4 slicing transform).
     pub negative_volumes_raw: Vec<(crate::triangle_mesh::TriangleMesh, [f64; 16])>,
 
@@ -527,6 +544,7 @@ impl PrintObject {
             object_size: None,
             default_shell_layers: None,
             seam_facets: None,
+            seam_painting: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
@@ -584,6 +602,7 @@ impl PrintObject {
             object_size: None,
             default_shell_layers: None,
             seam_facets: None,
+            seam_painting: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,

@@ -549,6 +549,10 @@ impl Engine for SnapmakerOrca {
         true
     }
 
+    fn seam_placer_reads_exact_paint(&self) -> bool {
+        false
+    }
+
     fn num_total_filaments(&self, num_extruders: usize, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> usize {
         mixed_filament::mixed_filament_manager(config).total_filaments(num_extruders)
     }

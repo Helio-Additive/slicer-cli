@@ -432,6 +432,11 @@ pub trait Engine: Send + Sync {
     /// whose G-code is compared with them.
     fn painted_objects_read_the_model(&self) -> bool;
 
+    /// Whether the seam placer reads the exact edges of a painted seam and the surface that is not green
+    /// ([`crate::print_object::SeamPainting`]), and turns the triangles of mirrored parts right (`fix_left_handed` of
+    /// `its_transform`): OrcaSlicer's SeamPlacer.cpp 958-1010 and 1098-1176.
+    fn seam_placer_reads_exact_paint(&self) -> bool;
+
     /// `slices_to_regions()` (PrintObjectSlice.cpp): which of two overlapping parts of an object keeps the overlap.
     fn overlap_carving(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> crate::print_object_slice::OverlapCarving;
 
@@ -1296,6 +1301,10 @@ mod bambu_pin {
             this.bridging_flow_bambu(role, thick_bridge, layer_height)
         }
         fn painted_objects_read_the_model(&self) -> bool {
+            false
+        }
+
+        fn seam_placer_reads_exact_paint(&self) -> bool {
             false
         }
 

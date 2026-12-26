@@ -10,6 +10,7 @@ pub mod machine_kinematics;
 pub mod ordering_strategies;
 pub mod pressure_equalizer;
 pub mod print_extents;
+pub mod seam_contour;
 pub mod seam_placer;
 pub mod small_area_infill_flow_compensator;
 pub mod spiral_vase;

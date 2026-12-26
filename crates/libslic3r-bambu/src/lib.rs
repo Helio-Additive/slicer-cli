@@ -436,6 +436,10 @@ impl Engine for BambuStudio {
         false
     }
 
+    fn seam_placer_reads_exact_paint(&self) -> bool {
+        false
+    }
+
     /// A mixed filament of Bambu Studio is one of the filaments of the project (`filament_is_mixed`).
     fn num_total_filaments(&self, num_extruders: usize, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> usize {
         let _ = config;

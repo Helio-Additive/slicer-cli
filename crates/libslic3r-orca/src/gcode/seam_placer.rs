@@ -1,18 +1,22 @@
 //! OrcaSlicer's `GCode/SeamPlacer.cpp` and `.hpp`.
 //!
-//! The parts that read the same in Bambu Studio's file (the sampled visibility of the mesh, the painted triangles, the
-//! angles of a polygon, the corner penalty) are the shared `libslic3r::gcode::seam_placer`.
+//! The parts that read the same in Bambu Studio's file (the sampled visibility of the mesh, the angles of a polygon, the
+//! corner penalty) are the shared `libslic3r::gcode::seam_placer`.
+//!
+//! PARTIAL: the Precise Seam modifiers (`GCode/PreciseSeam.cpp`) are not here. The shared `ModelVolume` has no volume of
+//! their types (`ModelVolumeType::PRECISE_SEAM_*`), so no print has one yet.
 
-use libslic3r_snapmaker::aabb_tree_lines::LinesDistancer;
-use libslic3r_snapmaker::config_access::ConfigAccess;
+mod paint;
+
+use super::seam_contour;
 use crate::g_code::entity_role;
 use crate::gcode::extrusion_processor::{to_unscaled_linesf, unscaled};
 use crate::print::{layer_object_config, object_config, raft_layers, Print};
-use libslic3r::extrusion_entity::{ClosestPathPoint, ExtrusionEntityType, ExtrusionLoop, ExtrusionRole};
+use libslic3r::extrusion_entity::{ClosestPathPoint, ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole, ExtrusionRole};
 use libslic3r::flow::FlowRole;
 use libslic3r::gcode::seam_placer::{
-    calculate_polygon_angles_at_vertices, compute_angle_penalty, compute_global_occlusion_from, eigen_normalized_2f, eigen_normalized_3f,
-    gather_enforcers_blockers, gauss, seam_find_nearby_points, EnforcedBlockedSeamPoint, GlobalModelInfo, Vec2f, Vec3f, ANGLE_IMPORTANCE_ALIGNED,
+    calculate_polygon_angles_at_vertices, compute_angle_penalty, compute_global_occlusion_from, eigen_normalized_2f, eigen_normalized_3f, gauss,
+    seam_find_nearby_points, EnforcedBlockedSeamPoint, GlobalModelInfo, Vec2d as Vec2, Vec2f, Vec3f, ANGLE_IMPORTANCE_ALIGNED,
     ANGLE_IMPORTANCE_NEAREST, ENFORCER_OVERSAMPLING_DISTANCE, OVERHANG_ANGLE_THRESHOLD, SEAM_ALIGN_MINIMUM_STRING_SEAMS, SEAM_ALIGN_MM_PER_SEGMENT,
     SEAM_ALIGN_SCORE_TOLERANCE, SEAM_ALIGN_TOLERABLE_DIST_FACTOR, SHARP_ANGLE_SNAPPING_THRESHOLD,
 };
@@ -24,8 +28,10 @@ use libslic3r::layer::{Layer, LayerRegion};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
 use libslic3r::print_object::PrintObject;
 use libslic3r::triangle_set_sampling::{eigen_dot3f, eigen_squared_norm3f};
-use libslic3r::utils::next_idx_modulo;
-use std::collections::VecDeque;
+use libslic3r::utils::{next_idx_modulo, prev_idx_modulo};
+use libslic3r_snapmaker::aabb_tree_lines::LinesDistancer;
+use libslic3r_snapmaker::config_access::ConfigAccess;
+use paint::{exact_painted_intervals, fully_enforced_loop, PaintInfo, PaintedInterval, ENFORCED_END_TOLERANCE};
 use std::sync::Arc;
 
 /// PrintConfig.hpp:179-181 `enum SeamPosition`
@@ -51,19 +57,30 @@ impl SeamPosition {
     }
 }
 
-/// SeamPlacer.hpp:42-53 `struct Perimeter`
-#[derive(Clone, Debug)]
+/// SeamPlacer.hpp:44-67 `struct Perimeter`
+#[derive(Clone, Debug, Default)]
 struct Perimeter {
+    /// Preserve boundary type before candidate polygons become CCW.
+    is_hole: bool,
+    /// Open paths must retain the legacy continuation search.
+    contour_reliable: bool,
+    contour_index: usize,
     start_index: usize,
     end_index: usize,
     seam_index: usize,
     flow_width: f32,
-    /// During alignment, a final position may be stored here. In that case, finalized is set to true.
+    /// Enforced candidates span the painted ranges exactly, their ends included, instead of reaching flow_width around the
+    /// paint.
+    exact_enforced_ends: bool,
+    /// Red paint is reconstructed on the contour; its edge samples remain Blocked.
+    exact_blocked_ends: bool,
+    /// Alignment and Random may store a final position here, then set finalized. It lies on the perimeter polygon, though
+    /// not necessarily at a candidate point.
     finalized: bool,
     final_seam_position: Vec3f,
 }
 
-/// SeamPlacer.hpp:58-77 `struct SeamCandidate`
+/// SeamPlacer.hpp:72-91 `struct SeamCandidate`
 #[derive(Clone, Debug)]
 struct SeamCandidate {
     position: Vec3f,
@@ -83,10 +100,10 @@ struct SeamCandidate {
     central_enforcer: bool,
 }
 
-/// SeamPlacer.hpp:79-87 and 92: the tree reads the positions of the candidates.
+/// SeamPlacer.hpp:93-101 and 110: the tree reads the positions of the candidates.
 type SeamCandidatesTree = KDTreeIndirect<3, f32, Box<dyn Fn(usize, usize) -> f32 + Send + Sync>>;
 
-/// SeamPlacer.hpp:94-99 `struct LayerSeams`
+/// SeamPlacer.hpp:112-117 `struct LayerSeams`
 #[derive(Default)]
 struct LayerSeams {
     perimeters: Vec<Perimeter>,
@@ -104,35 +121,48 @@ impl LayerSeams {
     }
 }
 
-/// SeamPlacer.cpp:406-450 `Polygons extract_perimeter_polygons(const Layer *layer, std::vector<const LayerRegion*>
-/// &corresponding_regions_out)`
-fn extract_perimeter_polygons<'l>(print: &Print<'_>, layer: &'l Layer) -> Vec<(Polygon, Option<&'l LayerRegion>)> {
+/// A polygon of [`extract_perimeter_polygons`], its region, and whether it bounds a hole when it is a closed loop.
+struct PerimeterPolygon<'l> {
+    polygon: Polygon,
+    region: Option<&'l LayerRegion>,
+    boundary_hole: Option<bool>,
+}
+
+/// SeamPlacer.cpp:473-544 `Polygons extract_perimeter_polygons(const Layer *layer, std::vector<const LayerRegion*>
+/// &corresponding_regions_out, std::vector<std::optional<bool>> &boundary_types_out, bool has_precise_seam_modifiers)`
+fn extract_perimeter_polygons<'l>(print: &Print<'_>, layer: &'l Layer) -> Vec<PerimeterPolygon<'l>> {
     let mut polygons = Vec::new();
     for layer_region in layer.regions() {
-        for ex_entity in &print.perimeters(layer_region).entities {
+        let polygon_of = |entity: &ExtrusionEntityType| {
             let mut p = Vec::new();
+            collect_points(entity, &mut p);
+            let boundary_hole = match entity {
+                ExtrusionEntityType::Loop(extrusion_loop) => Some(extrusion_loop.loop_role().contains(ExtrusionLoopRole::PERIMETER_HOLE)),
+                _ => None,
+            };
+            PerimeterPolygon { polygon: Polygon::from_points(p), region: Some(layer_region), boundary_hole }
+        };
+        for ex_entity in &print.perimeters(layer_region).entities {
             if let ExtrusionEntityType::Collection(collection) = ex_entity {
                 // collection of inner, outer, and overhang perimeters
+                let collection_begin = polygons.len(); // The fallback below applies per collection, not per layer.
                 for perimeter in &collection.entities {
                     let mut role = entity_role(perimeter);
                     if let ExtrusionEntityType::Loop(extrusion_loop) = perimeter {
-                        if extrusion_loop.paths.iter().any(|path| path.role == ExtrusionRole::ExternalPerimeter) {
+                        // A fully overhanging outer loop has no external paths but keeps inset_idx 0.
+                        if extrusion_loop.paths.iter().any(|path| path.role == ExtrusionRole::ExternalPerimeter) || extrusion_loop.inset_idx == 0 {
                             role = ExtrusionRole::ExternalPerimeter;
                         }
                     }
                     if role == ExtrusionRole::ExternalPerimeter {
-                        let mut p = Vec::new();
-                        collect_points(perimeter, &mut p);
-                        polygons.push((Polygon::from_points(p), Some(layer_region)));
+                        polygons.push(polygon_of(perimeter));
                     }
                 }
-                if polygons.is_empty() {
-                    collect_points(ex_entity, &mut p);
-                    polygons.push((Polygon::from_points(p), Some(layer_region)));
+                if polygons.len() == collection_begin {
+                    polygons.push(polygon_of(ex_entity));
                 }
             } else {
-                collect_points(ex_entity, &mut p);
-                polygons.push((Polygon::from_points(p), Some(layer_region)));
+                polygons.push(polygon_of(ex_entity));
             }
         }
     }
@@ -140,7 +170,7 @@ fn extract_perimeter_polygons<'l>(print: &Print<'_>, layer: &'l Layer) -> Vec<(P
     if polygons.is_empty() {
         // If there are no perimeter polygons for whatever reason (disabled perimeters .. ) insert dummy point
         // it is easier than checking everywhere if the layer is not emtpy, no seam will be placed to this layer anyway
-        polygons.push((Polygon::from_points(vec![Point::new(0, 0)]), None));
+        polygons.push(PerimeterPolygon { polygon: Polygon::from_points(vec![Point::new(0, 0)]), region: None, boundary_hole: None });
     }
     polygons
 }
@@ -162,16 +192,22 @@ fn unscaled_distance(a: &Point, b: &Point) -> f64 {
     (d.x * d.x + d.y * d.y).sqrt()
 }
 
-/// SeamPlacer.cpp:452-598 `void process_perimeter_polygon(const Polygon &orig_polygon, float z_coord, const LayerRegion
-/// *region, const GlobalModelInfo &global_model_info, PrintObjectSeamData::LayerSeams &result)`
+/// `Vec3f(float(p.x()), float(p.y()), z_coord)`
+fn to_3f(p: &Vec2, z_coord: f32) -> Vec3f {
+    Vec3f::new(p.x as f32, p.y as f32, z_coord)
+}
+
+/// SeamPlacer.cpp:670-956 `void process_perimeter_polygon(const Polygon &orig_polygon, float z_coord, const LayerRegion
+/// *region, const GlobalModelInfo &global_model_info, PrintObjectSeamData::LayerSeams &result, ...)`: a SeamCandidate for
+/// each vertex of the perimeter polygon, with its position, angle and type (Enforcer / Blocker / Neutral).
 fn process_perimeter_polygon(
-    orig_polygon: &Polygon,
+    orig_polygon: &PerimeterPolygon<'_>,
     z_coord: f32,
-    region: Option<&LayerRegion>,
     layer_height: f64,
-    global_model_info: &GlobalModelInfo,
+    paint: Option<&PaintInfo>,
     result: &mut LayerSeams,
 ) -> Result<(), String> {
+    let PerimeterPolygon { polygon: orig_polygon, region, boundary_hole } = orig_polygon;
     if orig_polygon.len() == 0 {
         return Ok(());
     }
@@ -188,54 +224,24 @@ fn process_perimeter_polygon(
     let perimeter_index = result.perimeters.len();
     let start_index = result.points.len();
     let flow_width = flow.as_ref().map_or(0.0f32, |flow| flow.width() as f32);
+    let mut perimeter = Perimeter {
+        // The loop role is independent of the configured printing direction.
+        is_hole: boundary_hole.unwrap_or(was_clockwise),
+        contour_reliable: boundary_hole.is_some(), // Keep unknown roles out of geometric matching.
+        contour_index: perimeter_index,
+        start_index,
+        flow_width,
+        ..Default::default()
+    };
 
-    let mut orig_polygon_points: VecDeque<Vec3f> = points
+    let loop_xy: Vec<Vec2> = points
         .iter()
         .map(|p| {
-            let unscaled_p = unscaled(p);
-            Vec3f::new(unscaled_p.x as f32, unscaled_p.y as f32, z_coord)
+            let p = unscaled(p);
+            Vec2::new(p.x, p.y)
         })
         .collect();
-    let first = orig_polygon_points[0];
-    let mut oversampled_points: VecDeque<Vec3f> = VecDeque::new();
-    let mut orig_angle_index = 0;
-    let mut some_point_enforced = false;
-    while !orig_polygon_points.is_empty() || !oversampled_points.is_empty() {
-        let mut r#type = EnforcedBlockedSeamPoint::Neutral;
-        let mut local_ccw_angle = 0.0f32;
-        let mut orig_point = false;
-        let position = if let Some(position) = oversampled_points.pop_front() {
-            position
-        } else {
-            let position = orig_polygon_points.pop_front().expect("one of the two queues holds a point");
-            local_ccw_angle = if was_clockwise { -polygon_angles[orig_angle_index] } else { polygon_angles[orig_angle_index] };
-            orig_angle_index += 1;
-            orig_point = true;
-            position
-        };
-
-        if global_model_info.is_enforced(&position, flow_width) {
-            r#type = EnforcedBlockedSeamPoint::Enforced;
-        }
-        if global_model_info.is_blocked(&position, flow_width) {
-            r#type = EnforcedBlockedSeamPoint::Blocked;
-        }
-        some_point_enforced = some_point_enforced || r#type == EnforcedBlockedSeamPoint::Enforced;
-
-        if orig_point {
-            let pos_of_next = orig_polygon_points.front().copied().unwrap_or(first);
-            let distance_to_next = norm3f(&(position - pos_of_next));
-            if global_model_info.is_enforced(&position, distance_to_next) {
-                let vec_to_next = eigen_normalized_3f(pos_of_next - position);
-                let step_size = ENFORCER_OVERSAMPLING_DISTANCE;
-                let mut step = step_size;
-                while step < distance_to_next {
-                    oversampled_points.push_back(position + vec_to_next * step);
-                    step += step_size;
-                }
-            }
-        }
-
+    let mut push = |position: Vec3f, local_ccw_angle: f32, r#type: EnforcedBlockedSeamPoint| {
         result.points.push(SeamCandidate {
             position,
             perimeter: perimeter_index,
@@ -248,20 +254,158 @@ fn process_perimeter_polygon(
             r#type,
             central_enforcer: false,
         });
+    };
+    let angle_of = |index: usize| if was_clockwise { -polygon_angles[index] } else { polygon_angles[index] };
+
+    let mut some_point_enforced = false;
+    let mut interval_middles = Vec::new();
+    if let Some(paint) = paint {
+        let mut type_at = |position: &Vec3f, green: bool, red: bool| {
+            let mut r#type = EnforcedBlockedSeamPoint::Neutral;
+            if green && paint.is_enforced(position, flow_width) {
+                r#type = EnforcedBlockedSeamPoint::Enforced;
+            }
+            if red && paint.is_blocked(position, flow_width) {
+                r#type = EnforcedBlockedSeamPoint::Blocked;
+            }
+            some_point_enforced = some_point_enforced || r#type == EnforcedBlockedSeamPoint::Enforced;
+            r#type
+        };
+
+        // Painted ranges bounded exactly by the paint contour crossing this layer; without them, points within
+        // flow_width of paint are Enforced.
+        let count = loop_xy.len();
+        let mut loop_arc = vec![0.0f64];
+        for i in 0..count {
+            loop_arc.push(loop_arc[i] + (loop_xy[(i + 1) % count] - loop_xy[i]).norm());
+        }
+        let loop_length = loop_arc[count];
+        let reach = flow_width as f64;
+        let intervals = exact_painted_intervals(&loop_xy, &loop_arc, z_coord as f64, reach, &paint.enforcer_contour);
+        let blocked_intervals = exact_painted_intervals(&loop_xy, &loop_arc, z_coord as f64, reach, &paint.blocker_contour);
+        perimeter.exact_blocked_ends = !blocked_intervals.is_empty();
+        let exact_marks = !intervals.is_empty() || perimeter.exact_blocked_ends;
+        let ignore_full_paint = intervals.is_empty() && fully_enforced_loop(&loop_xy, z_coord as f64, reach, paint);
+        perimeter.exact_enforced_ends = !intervals.is_empty();
+        let in_interval = |at: f64, ranges: &[PaintedInterval]| {
+            ranges.iter().any(|interval| {
+                [at, at + loop_length].into_iter().any(|s| s >= interval.begin - ENFORCED_END_TOLERANCE && s <= interval.end + ENFORCED_END_TOLERANCE)
+            })
+        };
+        let point_at = |s: f64| {
+            let i = loop_arc.partition_point(|arc| *arc <= s).min(count) - 1;
+            let length = loop_arc[i + 1] - loop_arc[i];
+            let along = if length > 0.0 { (s - loop_arc[i]) / length } else { 0.0 };
+            to_3f(&(loop_xy[i] + along * (loop_xy[(i + 1) % count] - loop_xy[i])), z_coord)
+        };
+        // Green paint without exact ends: an edge whose start is within the edge length of paint gets a point every
+        // enforcer_oversampling_distance, passed to emit as its distance from the start.
+        let oversample_green = |start: &Vec3f, length: f32, emit: &mut dyn FnMut(f32)| {
+            if ignore_full_paint || !paint.is_enforced(start, length) {
+                return;
+            }
+            let mut step = ENFORCER_OVERSAMPLING_DISTANCE;
+            while step < length {
+                emit(step);
+                step += ENFORCER_OVERSAMPLING_DISTANCE;
+            }
+        };
+        // Points to insert: the range ends, middles and every enforcer_oversampling_distance from their begin, and the
+        // middle of each gap between ranges, which keeps neighboring ranges apart as patches; as sorted loop positions
+        // in [0, loop_length).
+        let mut marks: Vec<f64> = Vec::new();
+        for (k, interval) in intervals.iter().enumerate() {
+            let middle = 0.5 * (interval.begin + interval.end);
+            // Ranges come in loop order from the first vertex.
+            let next_begin = intervals.get(k + 1).map_or(intervals[0].begin + loop_length, |next| next.begin);
+            marks.extend([interval.begin, interval.end, middle, 0.5 * (interval.end + next_begin)]);
+            let mut s = interval.begin + ENFORCER_OVERSAMPLING_DISTANCE as f64;
+            while s < interval.end - ENFORCED_END_TOLERANCE {
+                marks.push(s);
+                s += ENFORCER_OVERSAMPLING_DISTANCE as f64;
+            }
+            // Middle point and length of each range.
+            interval_middles.push((point_at(middle % loop_length), interval.end - interval.begin));
+        }
+        for (k, interval) in blocked_intervals.iter().enumerate() {
+            let next_begin = blocked_intervals.get(k + 1).map_or(blocked_intervals[0].begin + loop_length, |next| next.begin);
+            let gap = next_begin - interval.end;
+            // Keep the boundary itself blocked, with a permitted sample just outside it. Both alignment and
+            // the iterative solvers stop at these samples, within 2 um of the geometric paint edge.
+            let guard = (2.0 * ENFORCED_END_TOLERANCE).min(0.25 * gap);
+            marks.extend([
+                interval.begin,
+                interval.end,
+                0.5 * (interval.begin + interval.end),
+                interval.end + guard,
+                next_begin - guard,
+                0.5 * (interval.end + next_begin),
+            ]);
+        }
+        if perimeter.exact_blocked_ends && !perimeter.exact_enforced_ends {
+            // Red marks must not suppress legacy green oversampling when its boundary is uncertain.
+            for i in 0..count {
+                oversample_green(&point_at(loop_arc[i]), (loop_arc[i + 1] - loop_arc[i]) as f32, &mut |step| marks.push(loop_arc[i] + step as f64));
+            }
+        }
+        for s in &mut marks {
+            *s %= loop_length;
+        }
+        marks.sort_by(f64::total_cmp);
+        // A mark closer than the tolerance to the last one kept is the same point.
+        let mut kept: Vec<f64> = Vec::with_capacity(marks.len());
+        for mark in marks {
+            if kept.last().is_none_or(|last| mark - last >= ENFORCED_END_TOLERANCE) {
+                kept.push(mark);
+            }
+        }
+        let marks = kept;
+
+        // Projected ends bound paint but cannot prove that a detour between them stays near its surface.
+        let exact_green = perimeter.exact_enforced_ends;
+        let exact_red = perimeter.exact_blocked_ends;
+        let green = |at: f64| !ignore_full_paint && (!exact_green || in_interval(at, &intervals));
+        let red = |at: f64| !exact_red || in_interval(at, &blocked_intervals);
+        for index in 0..count {
+            let position = to_3f(&loop_xy[index], z_coord);
+            let (from, to) = (loop_arc[index], loop_arc[index + 1]);
+            push(position, angle_of(index), type_at(&position, green(from), red(from)));
+            if exact_marks {
+                // Marks strictly inside the edge from this vertex; one at a vertex is the vertex itself.
+                let first = marks.partition_point(|mark| *mark <= from + ENFORCED_END_TOLERANCE);
+                for &mark in marks[first..].iter().take_while(|mark| **mark < to - ENFORCED_END_TOLERANCE) {
+                    let position = point_at(mark);
+                    push(position, 0.0, type_at(&position, green(mark), red(mark)));
+                }
+            } else {
+                let pos_of_next = to_3f(&loop_xy[(index + 1) % count], z_coord);
+                let vec_to_next = eigen_normalized_3f(pos_of_next - position);
+                let mut oversampled = Vec::new();
+                oversample_green(&position, norm3f(&(position - pos_of_next)), &mut |step| oversampled.push(position + vec_to_next * step));
+                for position in oversampled {
+                    push(position, 0.0, type_at(&position, green(0.0), red(0.0)));
+                }
+            }
+        }
+    } else {
+        for (index, p) in loop_xy.iter().enumerate() {
+            push(to_3f(p, z_coord), angle_of(index), EnforcedBlockedSeamPoint::Neutral);
+        }
     }
 
-    let end_index = result.points.len();
-    result.perimeters.push(Perimeter { start_index, end_index, seam_index: 0, flow_width, finalized: false, final_seam_position: Vec3f::new(0.0, 0.0, 0.0) });
+    perimeter.end_index = result.points.len();
+    let end_index = perimeter.end_index;
+    result.perimeters.push(perimeter);
 
     if some_point_enforced {
-        choose_central_enforcer(&mut result.points, start_index, end_index);
+        choose_central_enforcer(&mut result.points, start_index, end_index, &interval_middles);
     }
     Ok(())
 }
 
-/// SeamPlacer.cpp:531-596: choose the longest patch (a continuous section of enforced points) and select the middle point
-/// or sharp point (depending on the angle). This point will have high priority on this perimeter.
-fn choose_central_enforcer(points: &mut [SeamCandidate], start_index: usize, end_index: usize) {
+/// SeamPlacer.cpp:887-955: choose the continuous enforced patch with the most candidates, then select its middle candidate
+/// or a sharp corner. Patch length here is a point count, not geometric distance.
+fn choose_central_enforcer(points: &mut [SeamCandidate], start_index: usize, end_index: usize, interval_middles: &[(Vec3f, f64)]) {
     let perimeter_size = end_index - start_index;
     let next_index = |idx: usize| start_index + next_idx_modulo(idx - start_index, perimeter_size);
     let enforced = |points: &[SeamCandidate], i: usize| points[i].r#type == EnforcedBlockedSeamPoint::Enforced;
@@ -284,7 +428,8 @@ fn choose_central_enforcer(points: &mut [SeamCandidate], start_index: usize, end
     let mut longest_patch = (0usize, 0usize);
     let patch_len = |start_end: (usize, usize)| {
         if start_end.1 < start_end.0 {
-            start_end.0.wrapping_add(perimeter_size.wrapping_sub(start_end.1))
+            // Count [start, end) across the closing edge, independently of the contour's start.
+            perimeter_size - (start_end.0 - start_end.1)
         } else {
             start_end.1 - start_end.0
         }
@@ -305,11 +450,26 @@ fn choose_central_enforcer(points: &mut [SeamCandidate], start_index: usize, end
         }
         point_idx = next_index(point_idx);
     }
-    let chosen = if large_angle_points_indices.is_empty() { &viable_points_indices } else { &large_angle_points_indices };
-    points[chosen[chosen.len() / 2]].central_enforcer = true;
+    let central_idx = if large_angle_points_indices.is_empty() {
+        let mut central_idx = viable_points_indices[viable_points_indices.len() / 2];
+        // With exact ranges, the middle of the longest range in the patch.
+        let mut longest = -1.0;
+        for &idx in &viable_points_indices {
+            for (middle, length) in interval_middles {
+                if *length > longest && norm3f(&(points[idx].position - middle)) as f64 <= ENFORCED_END_TOLERANCE {
+                    central_idx = idx;
+                    longest = *length;
+                }
+            }
+        }
+        central_idx
+    } else {
+        large_angle_points_indices[large_angle_points_indices.len() / 2]
+    };
+    points[central_idx].central_enforcer = true;
 }
 
-/// SeamPlacer.cpp:738-850 `struct SeamComparator`
+/// SeamPlacer.cpp:1177-1290 `struct SeamComparator`
 #[derive(Clone, Copy)]
 struct SeamComparator {
     setup: SeamPosition,
@@ -330,7 +490,7 @@ impl SeamComparator {
         self.setup == SeamPosition::spAligned || self.setup == SeamPosition::spAlignedBack
     }
 
-    /// SeamPlacer.cpp:747-793. Standard comparator, must respect the requirements of comparators (e.g. give same result on
+    /// SeamPlacer.cpp:1186-1232. Standard comparator, must respect the requirements of comparators (e.g. give same result on
     /// same inputs) for sorting usage. Should return if a is better seamCandidate than b.
     fn is_first_better(&self, a: &SeamCandidate, b: &SeamCandidate, preffered_location: &Vec2f) -> bool {
         if self.prefers_central_enforcer() && a.central_enforcer != b.central_enforcer {
@@ -371,7 +531,7 @@ impl SeamComparator {
         self.penalty(a) + distance_penalty(a) < self.penalty(b) + distance_penalty(b)
     }
 
-    /// SeamPlacer.cpp:795-845. Comparator used during alignment. If there is close potential aligned point, it is compared
+    /// SeamPlacer.cpp:1234-1285. Comparator used during alignment. If there is close potential aligned point, it is compared
     /// to the current seam point of the perimeter, to find out if the aligned point is not much worse than the current
     /// seam. Also used by the random seam generator.
     fn is_first_not_much_worse(&self, a: &SeamCandidate, b: &SeamCandidate) -> bool {
@@ -380,14 +540,12 @@ impl SeamComparator {
             // Prefer centers of enforcers.
             return a.central_enforcer;
         }
-        if a.r#type == EnforcedBlockedSeamPoint::Enforced {
-            return true;
-        }
-        if a.r#type == EnforcedBlockedSeamPoint::Blocked {
-            return false;
-        }
         if a.r#type != b.r#type {
             return a.r#type as i32 > b.r#type as i32;
+        }
+        // Two Blocked points fall through like Neutral ones, so a perimeter blocked all round still gets a proper seam.
+        if a.r#type == EnforcedBlockedSeamPoint::Enforced {
+            return true;
         }
 
         // avoid overhangs
@@ -419,7 +577,7 @@ impl SeamComparator {
     }
 }
 
-/// SeamPlacer.cpp:912-938 `pick_seam_point` and `pick_nearest_seam_point_index`: the best point of the perimeter that
+/// SeamPlacer.cpp:1351-1377 `pick_seam_point` and `pick_nearest_seam_point_index`: the best point of the perimeter that
 /// starts at `start_index`.
 fn best_seam_point_index(layer: &LayerSeams, start_index: usize, comparator: &SeamComparator, preffered_location: &Vec2f) -> usize {
     let end_index = layer.perimeter(start_index).end_index;
@@ -432,7 +590,7 @@ fn best_seam_point_index(layer: &LayerSeams, start_index: usize, comparator: &Se
     seam_index
 }
 
-/// SeamPlacer.cpp:940-1003 `void pick_random_seam_point(const std::vector<SeamCandidate> &perimeter_points, size_t
+/// SeamPlacer.cpp:1379-1469 `void pick_random_seam_point(const std::vector<SeamCandidate> &perimeter_points, size_t
 /// start_index)`: picks random seam point uniformly, respecting enforcers blockers and overhang avoidance.
 fn pick_random_seam_point(layer: &mut LayerSeams, start_index: usize) {
     let comparator = SeamComparator::new(SeamPosition::spRandom);
@@ -452,7 +610,15 @@ fn pick_random_seam_point(layer: &mut LayerSeams, start_index: usize) {
         edge: Vec3f,
     }
     let viable = |index: usize| {
-        let edge = perimeter_points[if index == end_index - 1 { start_index } else { index + 1 }].position - perimeter_points[index].position;
+        let next = if index == end_index - 1 { start_index } else { index + 1 };
+        let perimeter = layer.perimeter(index);
+        let (own, following) = (perimeter_points[index].r#type, perimeter_points[next].r#type);
+        // The exact green endpoint is Enforced, but its outgoing edge leaves the permitted painted run.
+        let leaves_green =
+            perimeter.exact_enforced_ends && own == EnforcedBlockedSeamPoint::Enforced && following != EnforcedBlockedSeamPoint::Enforced;
+        // Random samples the outgoing edge, not just the candidate; do not sample toward a closed red boundary.
+        let enters_red = perimeter.exact_blocked_ends && own != EnforcedBlockedSeamPoint::Blocked && following == EnforcedBlockedSeamPoint::Blocked;
+        let edge = if leaves_green || enters_red { Vec3f::zeros() } else { perimeter_points[next].position - perimeter_points[index].position };
         Viable { index, edge_length: norm3f(&edge), edge }
     };
     let mut viables: Vec<Viable> = Vec::new();
@@ -480,18 +646,228 @@ fn pick_random_seam_point(layer: &mut LayerSeams, start_index: usize) {
     let mut picked_len = len_sum * rand;
 
     let mut point_idx = 0;
-    while picked_len - viables[point_idx].edge_length > 0.0 {
+    // Float accumulation can leave a positive residual after the final edge, including a zero-length edge.
+    while point_idx + 1 < viables.len() && picked_len - viables[point_idx].edge_length > 0.0 {
         picked_len -= viables[point_idx].edge_length;
         point_idx += 1;
     }
+    picked_len = picked_len.clamp(0.0, viables[point_idx].edge_length);
 
     let seam_index = viables[point_idx].index;
-    let final_seam_position = perimeter_points[seam_index].position + eigen_normalized_3f(viables[point_idx].edge) * picked_len;
+    let along = if viables[point_idx].edge_length > 0.0 { eigen_normalized_3f(viables[point_idx].edge) * picked_len } else { Vec3f::zeros() };
+    let final_seam_position = perimeter_points[seam_index].position + along;
     let perimeter_index = perimeter_points[start_index].perimeter;
     let perimeter = &mut layer.perimeters[perimeter_index];
     perimeter.seam_index = seam_index;
     perimeter.final_seam_position = final_seam_position;
     perimeter.finalized = true;
+}
+
+/// SeamPlacer.cpp:1471-1477: a painted seam keeps its pull (t >= 0.4) toward the discrete candidate only near a measured
+/// corner; on a smooth contour that pull makes the seam jump between candidates from layer to layer.
+const ENFORCED_CORNER_ANGLE_MIN: f32 = 15.0 * std::f32::consts::PI / 180.0;
+const ENFORCED_CORNER_ANGLE_MAX: f32 = 30.0 * std::f32::consts::PI / 180.0;
+/// The corner influence fades out along the perimeter between R0 and this multiple of R0.
+const ENFORCED_CORNER_FADE_FACTOR: f32 = 2.0;
+
+/// SeamPlacer.cpp:1479-1482
+fn smoothstep01(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (-2.0f32).mul_add(x, 3.0)
+}
+
+/// SeamPlacer.cpp:1484-1513 `enforced_corner_influence()`: strength in [0, 1] of the measured corners around the candidate:
+/// a corner of at least ENFORCED_CORNER_ANGLE_MAX within `protect` along the perimeter counts fully, then fades out by
+/// `fade_end`.
+fn enforced_corner_influence(layer: &LayerSeams, index: usize, protect: f32, fade_end: f32) -> f32 {
+    let points = &layer.points;
+    let perimeter = layer.perimeter(index);
+    let start = perimeter.start_index;
+    let count = perimeter.end_index - start;
+    let contribution = |i: usize, distance: f32| {
+        let corner = smoothstep01((points[i].local_ccw_angle.abs() - ENFORCED_CORNER_ANGLE_MIN) / (ENFORCED_CORNER_ANGLE_MAX - ENFORCED_CORNER_ANGLE_MIN));
+        let weight = if distance <= protect { 1.0 } else { 1.0 - smoothstep01((distance - protect) / (fade_end - protect)) };
+        corner * weight
+    };
+    let mut influence = contribution(index, 0.0);
+    for forward in [false, true] {
+        let mut i = index;
+        let mut distance = 0.0f32;
+        // At most count - 1 steps per direction, so short loops and zero-length edges terminate.
+        let mut step = 1;
+        while step < count && influence < 1.0 {
+            let j = start + if forward { next_idx_modulo(i - start, count) } else { prev_idx_modulo(i - start, count) };
+            distance += (points[j].position - points[i].position).xy().norm();
+            if distance >= fade_end {
+                break;
+            }
+            influence = influence.max(contribution(j, distance));
+            i = j;
+            step += 1;
+        }
+    }
+    influence
+}
+
+/// SeamPlacer.cpp:1515-1520: unit normal of the edge from a to b, zero for a zero-length edge.
+fn edge_normal(a: &Vec2, b: &Vec2) -> Vec2 {
+    let d = b - a;
+    let length = d.norm();
+    if length > 0.0 {
+        Vec2::new(-d.y / length, d.x / length)
+    } else {
+        Vec2::zeros()
+    }
+}
+
+/// SeamPlacer.cpp:1522-1664 `place_on_loop()`: seam position on the loop for a `target`: the closest loop point to it whose
+/// normal passes through it, or, if that lies outside the arc allowed around the candidate at `index`, the arc end closer
+/// to that point.
+fn place_on_loop(layer: &LayerSeams, index: usize, target: &Vec3f) -> Vec3f {
+    let points = &layer.points;
+    let perimeter = layer.perimeter(index);
+    let start = perimeter.start_index;
+    let count = perimeter.end_index - start;
+    if count < 2 {
+        return points[index].position;
+    }
+    let next = |i: usize| start + next_idx_modulo(i - start, count);
+    let prev = |i: usize| start + prev_idx_modulo(i - start, count);
+    let xy = |i: usize| Vec2::new(points[i].position.x as f64, points[i].position.y as f64);
+    // Nearest neighbor at a different position, so that duplicated points share one normal.
+    let distinct = |i: usize, forward: bool| {
+        let mut j = i;
+        for _ in 1..count {
+            j = if forward { next(j) } else { prev(j) };
+            if xy(j) != xy(i) {
+                return j;
+            }
+        }
+        i
+    };
+    let vertex_normal = |i: usize| {
+        let sum = edge_normal(&xy(distinct(i, false)), &xy(i)) + edge_normal(&xy(i), &xy(distinct(i, true)));
+        if sum.norm_squared() > 0.0 {
+            sum / sum.norm_squared().sqrt()
+        } else {
+            Vec2::zeros()
+        }
+    };
+    let cross = |a: &Vec2, b: &Vec2| a.x.mul_add(b.y, -(a.y * b.x));
+
+    // Allowed arc on one side: the Enforced run for an Enforced candidate, plus the oversampling distance unless
+    // the run ends exactly at the paint; up to a Blocked candidate otherwise. Returns its length and end point;
+    // infinite length if unlimited.
+    let enforced = points[index].r#type == EnforcedBlockedSeamPoint::Enforced;
+    let blocked = points[index].r#type == EnforcedBlockedSeamPoint::Blocked;
+    let allowed_arc = |forward: bool| {
+        let mut arc = 0.0f64;
+        let mut extension = if enforced && !perimeter.exact_enforced_ends { ENFORCER_OVERSAMPLING_DISTANCE as f64 } else { 0.0 };
+        let mut in_run = true;
+        let mut i = index;
+        // All count edges, the closing one back to the candidate included, before the arc is unlimited.
+        for _ in 1..=count {
+            let j = if forward { next(i) } else { prev(i) };
+            let r#type = points[j].r#type;
+            if in_run && (if enforced { r#type != EnforcedBlockedSeamPoint::Enforced } else { !blocked && r#type == EnforcedBlockedSeamPoint::Blocked }) {
+                in_run = false;
+            }
+            if !in_run && (!enforced || r#type == EnforcedBlockedSeamPoint::Blocked) {
+                return (arc, xy(i)); // Only an Enforced run is extended, and never into a Blocked candidate.
+            }
+            let length = (xy(j) - xy(i)).norm();
+            if !in_run {
+                let reach = length.min(extension);
+                extension -= reach;
+                if reach < length {
+                    return (arc + reach, xy(i) + (reach / length) * (xy(j) - xy(i)));
+                }
+            }
+            arc += length;
+            i = j;
+        }
+        (f64::INFINITY, xy(index))
+    };
+
+    // Closest solution over the whole loop, walking outward on the shorter side first so that solutions near
+    // the candidate prune the edges farther from the target than them.
+    let p = Vec2::new(target.x as f64, target.y as f64);
+    let mut best: Option<Vec2> = None;
+    let mut best_distance = f64::INFINITY;
+    let mut best_forward = true;
+    let mut best_arc = 0.0f64;
+    let mut arc = [0.0f64, 0.0]; // Walked arc behind and ahead of the candidate.
+    let mut cursor = [index, index];
+    for _ in 0..count {
+        let forward = arc[1] <= arc[0];
+        let side = forward as usize;
+        let i = cursor[side];
+        let j = if forward { next(i) } else { prev(i) };
+        // The edge in index order; P(u) = xy(a) + u * d.
+        let (a, b) = if forward { (i, j) } else { (j, i) };
+        let d = xy(b) - xy(a);
+        let length = d.norm();
+        let g = p - xy(a);
+        let u_closest = if length > 0.0 { (g.dot(&d) / (length * length)).clamp(0.0, 1.0) } else { 0.0 };
+        if length > 0.0 && (g - u_closest * d).norm_squared() < best_distance {
+            // Solve cross(p - P(u), N(u)) = 0 with the normal N blended linearly between the vertex normals.
+            let mut na = vertex_normal(a);
+            let mut nb = vertex_normal(b);
+            if na.norm_squared() == 0.0 || nb.norm_squared() == 0.0 {
+                nb = edge_normal(&xy(a), &xy(b));
+                na = nb;
+            }
+            let m = nb - na;
+            let c0 = cross(&g, &na);
+            let c1 = cross(&g, &m) - cross(&d, &na);
+            let c2 = -cross(&d, &m);
+            let mut consider = |u: f64| {
+                if u < 0.0 || u > 1.0 {
+                    return;
+                }
+                let distance = (g - u * d).norm_squared();
+                if distance < best_distance {
+                    best = Some(xy(a) + u * d);
+                    best_distance = distance;
+                    best_forward = forward;
+                    best_arc = (if forward { u } else { 1.0 - u }).mul_add(length, arc[side]);
+                }
+            };
+            // Absolute threshold on the coefficients (mm), only to tell the degenerate equations apart.
+            const EPS: f64 = 1e-12;
+            if c2.abs() < EPS && c1.abs() < EPS {
+                if c0.abs() < EPS {
+                    consider(u_closest); // Every point is a solution.
+                }
+            } else if c2.abs() < EPS {
+                consider(-c0 / c1);
+            } else {
+                let discriminant = c1.mul_add(c1, -(4.0 * c2 * c0));
+                if discriminant >= 0.0 {
+                    let root = discriminant.sqrt();
+                    consider((-c1 - root) / (2.0 * c2));
+                    consider((-c1 + root) / (2.0 * c2));
+                }
+            }
+        }
+        arc[side] += length;
+        cursor[side] = j;
+    }
+    let Some(best) = best else {
+        return points[index].position;
+    };
+
+    // A solution outside the allowed arc gives way to the arc end closer to it, so that a solution leaving
+    // the arc stays at the end it left through.
+    let mut result = best;
+    let loop_length = arc[0] + arc[1];
+    let ahead = if best_forward { best_arc } else { loop_length - best_arc };
+    let (ahead_limit, ahead_end) = allowed_arc(true);
+    let (behind_limit, behind_end) = allowed_arc(false);
+    if ahead > ahead_limit && loop_length - ahead > behind_limit {
+        result = if (ahead_end - best).norm_squared() <= (behind_end - best).norm_squared() { ahead_end } else { behind_end };
+    }
+    to_3f(&result, points[index].position.z)
 }
 
 /// `tbb::parallel_for` over the layers: each thread takes a run of them.
@@ -511,9 +887,9 @@ fn for_each_layer(layers: &mut [LayerSeams], f: impl Fn(usize, &mut LayerSeams) 
     })
 }
 
-/// SeamPlacer.cpp:1007-1036 `void SeamPlacer::gather_seam_candidates(const PrintObject *po, const
-/// SeamPlacerImpl::GlobalModelInfo &global_model_info)`
-fn gather_seam_candidates(print: &Print<'_>, po: &PrintObject, global_model_info: &GlobalModelInfo) -> Result<Vec<LayerSeams>, String> {
+/// SeamPlacer.cpp:1668-1706 `void SeamPlacer::gather_seam_candidates(const PrintObject *po, const
+/// SeamPlacerImpl::GlobalModelInfo &global_model_info, PreciseSeam::PreciseSeamWarnings* warnings)`
+fn gather_seam_candidates(print: &Print<'_>, po: &PrintObject, paint: Option<&PaintInfo>) -> Result<Vec<LayerSeams>, String> {
     let object_layers = po.layers();
     let polygons: Vec<_> = object_layers.iter().map(|layer| extract_perimeter_polygons(print, layer)).collect();
     let mut layers: Vec<LayerSeams> = Vec::new();
@@ -521,8 +897,8 @@ fn gather_seam_candidates(print: &Print<'_>, po: &PrintObject, global_model_info
     for_each_layer(&mut layers, |layer_idx, layer_seams| {
         let layer = &object_layers[layer_idx];
         let unscaled_z = layer.slice_z;
-        for (polygon, region) in &polygons[layer_idx] {
-            process_perimeter_polygon(polygon, unscaled_z as f32, *region, layer.height, global_model_info, layer_seams)?;
+        for polygon in &polygons[layer_idx] {
+            process_perimeter_polygon(polygon, unscaled_z as f32, layer.height, paint, layer_seams)?;
         }
         let positions: Arc<[Vec3f]> = layer_seams.points.iter().map(|point| point.position).collect();
         let functor: Box<dyn Fn(usize, usize) -> f32 + Send + Sync> = Box::new(move |index, dim| positions[index][dim]);
@@ -532,7 +908,7 @@ fn gather_seam_candidates(print: &Print<'_>, po: &PrintObject, global_model_info
     Ok(layers)
 }
 
-/// SeamPlacer.cpp:1038-1052 `SeamPlacer::calculate_candidates_visibility`
+/// SeamPlacer.cpp:1708-1722 `SeamPlacer::calculate_candidates_visibility`
 fn calculate_candidates_visibility(layers: &mut [LayerSeams], global_model_info: &GlobalModelInfo) -> Result<(), String> {
     let mesh_samples_tree = global_model_info.build_mesh_samples_tree();
     for_each_layer(layers, |_, layer| {
@@ -543,7 +919,7 @@ fn calculate_candidates_visibility(layers: &mut [LayerSeams], global_model_info:
     })
 }
 
-/// SeamPlacer.cpp:1054-1101 `SeamPlacer::calculate_overhangs_and_layer_embedding`
+/// SeamPlacer.cpp:1724-1773 `SeamPlacer::calculate_overhangs_and_layer_embedding`
 fn calculate_overhangs_and_layer_embedding(po: &PrintObject, layers: &mut [LayerSeams]) -> Result<(), String> {
     let object_layers = po.layers();
     for_each_layer(layers, |layer_idx, layer_seams| {
@@ -571,7 +947,7 @@ fn calculate_overhangs_and_layer_embedding(po: &PrintObject, layers: &mut [Layer
     })
 }
 
-/// SeamPlacer.cpp:1103-1172 `SeamPlacer::find_next_seam_in_layer`: estimates, if there is good seam point in the layer_idx
+/// SeamPlacer.cpp:1775-1859 `SeamPlacer::find_next_seam_in_layer`: estimates, if there is good seam point in the layer_idx
 /// which is close to last_point_pos.
 fn find_next_seam_in_layer(
     layers: &[LayerSeams],
@@ -579,10 +955,20 @@ fn find_next_seam_in_layer(
     layer_idx: usize,
     max_distance: f32,
     comparator: &SeamComparator,
+    contours: &seam_contour::Resolver,
+    previous: (usize, usize),
 ) -> Option<(usize, usize)> {
+    // Contours of the geometric continuation. Empty when there is no geometric match, which preserves the legacy radius
+    // search; occupancy never expands a known set.
+    let source = layers[previous.0].perimeter(previous.1);
+    let direction = if layer_idx > previous.0 { 1 } else { -1 };
+    let continuation = contours.resolve(previous.0, source.contour_index, previous.1 - source.start_index, direction, max_distance as f64).contours;
+
     let layer = &layers[layer_idx];
     let nearby_points_indices =
-        seam_find_nearby_points(layer.points_tree(), |index, dim| layer.points[index].position[dim], projected_position, max_distance, |_| true);
+        seam_find_nearby_points(layer.points_tree(), |index, dim| layer.points[index].position[dim], projected_position, max_distance, |index| {
+            continuation.is_empty() || continuation.contains(&layer.perimeter(index).contour_index)
+        });
 
     let mut best_nearby_point_index = *nearby_points_indices.first()?;
     let mut nearest_point_index = best_nearby_point_index;
@@ -628,8 +1014,14 @@ fn find_next_seam_in_layer(
     None
 }
 
-/// SeamPlacer.cpp:1174-1226 `SeamPlacer::find_seam_string`
-fn find_seam_string(po: &PrintObject, layers: &[LayerSeams], start_seam: (usize, usize), comparator: &SeamComparator) -> Vec<(usize, usize)> {
+/// SeamPlacer.cpp:1861-1917 `SeamPlacer::find_seam_string`
+fn find_seam_string(
+    po: &PrintObject,
+    layers: &[LayerSeams],
+    start_seam: (usize, usize),
+    comparator: &SeamComparator,
+    contours: &seam_contour::Resolver,
+) -> Vec<(usize, usize)> {
     let layer_idx = start_seam.0 as i32;
 
     // initialize searching for seam string - cluster of nearby seams on previous and next layers
@@ -650,16 +1042,16 @@ fn find_seam_string(po: &PrintObject, layers: &[LayerSeams], start_seam: (usize,
         let mut projected_position = layers[prev_point_index.0].points[prev_point_index.1].position;
         projected_position.z = po.layers()[next_layer as usize].slice_z as f32;
 
-        if let Some(next_seam) = find_next_seam_in_layer(layers, &projected_position, next_layer as usize, max_distance, comparator) {
+        if let Some(next_seam) = 
+            find_next_seam_in_layer(layers, &projected_position, next_layer as usize, max_distance, comparator, contours, prev_point_index)
+        {
             // String added, prev_point_index updated
             seam_string.push(next_seam);
             prev_point_index = next_seam;
         } else if step == 1 {
-            // reverse_lookup_direction
+            // Continue right below the start seam; stepping now would skip that layer.
             (step, prev_point_index, next_layer) = (-1, start_seam, layer_idx - 1);
-            if next_layer < 0 {
-                break;
-            }
+            continue;
         } else {
             break;
         }
@@ -668,11 +1060,30 @@ fn find_seam_string(po: &PrintObject, layers: &[LayerSeams], start_seam: (usize,
     seam_string
 }
 
-/// SeamPlacer.cpp:1228-1421 `SeamPlacer::align_seam_points`: clusters already chosen seam points into strings across
+/// SeamPlacer.cpp:1948-1976: the contours of every layer, for the matching of the walls. Immutable contour geometry is reused
+/// across all alternative string starts.
+fn contour_resolver(layers: &[LayerSeams], max_nozzle_diameter: f64) -> seam_contour::Resolver {
+    let contour_of = |layer: &LayerSeams, perimeter: &Perimeter| seam_contour::Contour {
+        points: layer.points[perimeter.start_index..perimeter.end_index]
+            .iter()
+            .map(|point| Vec2::new(point.position.x as f64, point.position.y as f64))
+            .collect(),
+        hole: perimeter.is_hole,
+        reliable: perimeter.contour_reliable,
+        width: perimeter.flow_width as f64,
+        nozzle: max_nozzle_diameter,
+        ..Default::default()
+    };
+    let geometry = layers.iter().map(|layer| layer.perimeters.iter().map(|perimeter| contour_of(layer, perimeter)).collect()).collect();
+    seam_contour::Resolver::new(geometry, seam_contour::Options::default())
+}
+
+/// SeamPlacer.cpp:1919-2170 `SeamPlacer::align_seam_points`: clusters already chosen seam points into strings across
 /// multiple layers, and then aligns the strings via polynomial fit. Does not change the positions of the SeamCandidates
-/// themselves, instead stores the new aligned position into the shared Perimeter structure of each perimeter. Note that
-/// this position does not necesarilly lay on the perimeter.
-fn align_seam_points(po: &PrintObject, layers: &mut [LayerSeams], comparator: &SeamComparator) {
+/// themselves, instead stores the new aligned position into the shared Perimeter structure of each perimeter. This
+/// position lies on the perimeter polygon; placement on the printed loop may still move it.
+fn align_seam_points(po: &PrintObject, layers: &mut [LayerSeams], comparator: &SeamComparator, max_nozzle_diameter: f64) {
+    let contours = contour_resolver(layers, max_nozzle_diameter);
     // gather vector of all seams on the print_object - pair of layer_index and seam__index within that layer
     let mut seams: Vec<(usize, usize)> = Vec::new();
     for (layer_idx, layer) in layers.iter().enumerate() {
@@ -703,13 +1114,13 @@ fn align_seam_points(po: &PrintObject, layers: &mut [LayerSeams], comparator: &S
             // This perimeter is already aligned, skip seam
             continue;
         }
-        let mut seam_string = find_seam_string(po, layers, (layer_idx, seam_index), comparator);
+        let mut seam_string = find_seam_string(po, layers, (layer_idx, seam_index), comparator, &contours);
         let step_size = 1 + seam_string.len() / 20;
         let mut alternative_start = 0;
         while alternative_start < seam_string.len() {
             let (start_layer_idx, point_idx) = seam_string[alternative_start];
             let seam_idx = layers[start_layer_idx].perimeter(point_idx).seam_index;
-            let alternative_seam_string = find_seam_string(po, layers, (start_layer_idx, seam_idx), comparator);
+            let alternative_seam_string = find_seam_string(po, layers, (start_layer_idx, seam_idx), comparator, &contours);
             if alternative_seam_string.len() > seam_string.len() {
                 seam_string = alternative_seam_string;
             }
@@ -769,17 +1180,32 @@ fn align_seam_points(po: &PrintObject, layers: &mut [LayerSeams], comparator: &S
         // Do alignment - compute fitted point for each point in the string from its Z coord, and store the position into
         // Perimeter structure of the point; also set flag aligned to true
         for pair in &seam_string {
-            let point = &layers[pair.0].points[pair.1];
+            let layer = &layers[pair.0];
+            let point = &layer.points[pair.1];
             let mut t = (point.local_ccw_angle.abs() / SHARP_ANGLE_SNAPPING_THRESHOLD).powf(3.0).min(1.0);
-            if point.r#type == EnforcedBlockedSeamPoint::Enforced {
-                t = t.max(0.4);
-            }
 
             let current_pos = point.position;
             let fitted_pos = curve.get_fitted_value::<CubicBSplineKernel>(current_pos.z);
 
             // interpolate between current and fitted position, prefer current pos for large weights.
-            let final_position = t * current_pos + (1.0f32 - t) * Vec3f::new(fitted_pos[0], fitted_pos[1], current_pos.z);
+            let final_position = if t >= 1.0 {
+                current_pos
+            } else {
+                if point.r#type == EnforcedBlockedSeamPoint::Enforced {
+                    // Keep the 0.4 pull toward the candidate near a measured corner only, then keep the seam on the paint.
+                    let mut protect = point.flow_width.max(max_nozzle_diameter as f32);
+                    if protect <= 0.0 {
+                        protect = 0.5;
+                    }
+                    let corner = if point.local_ccw_angle.abs() >= ENFORCED_CORNER_ANGLE_MAX {
+                        1.0
+                    } else {
+                        enforced_corner_influence(layer, pair.1, protect, ENFORCED_CORNER_FADE_FACTOR * protect)
+                    };
+                    t = t.max(0.4 * corner);
+                }
+                place_on_loop(layer, pair.1, &(t * current_pos + (1.0f32 - t) * Vec3f::new(fitted_pos[0], fitted_pos[1], current_pos.z)))
+            };
 
             let perimeter_index = point.perimeter;
             let perimeter = &mut layers[pair.0].perimeters[perimeter_index];
@@ -805,7 +1231,7 @@ fn unscaled_f(p: &Point) -> Vec2f {
     Vec2f::new(p.x as f32 * scaling_factor() as f32, p.y as f32 * scaling_factor() as f32)
 }
 
-/// SeamPlacer.hpp:111-161 `class SeamPlacer`
+/// SeamPlacer.hpp:134-193 `class SeamPlacer`
 #[derive(Default)]
 pub struct SeamPlacer {
     /// The layers of each object.
@@ -813,16 +1239,19 @@ pub struct SeamPlacer {
 }
 
 impl SeamPlacer {
-    /// SeamPlacer.cpp:1423-1494 `void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_canceled_func)`
+    /// SeamPlacer.cpp:2172-2333 `void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_canceled_func)`
     pub fn init(&mut self, print: &Print<'_>) -> Result<(), String> {
         self.m_seam_per_object.clear();
+        // Share the largest nozzle diameter between contour bounds and corner protection.
+        let max_nozzle_diameter = print.config().floats("nozzle_diameter").iter().fold(0.0f64, |max, diameter| max.max(*diameter));
         for po in print.objects() {
             let configured_seam_preference = SeamPosition::from_config(object_config(po).int("seam_position"));
             let comparator = SeamComparator::new(configured_seam_preference);
             let uses_visibility = matches!(configured_seam_preference, SeamPosition::spAligned | SeamPosition::spNearest | SeamPosition::spAlignedBack);
 
-            let mut global_model_info = if uses_visibility {
-                // SeamPlacer.cpp:165-168
+            let paint = paint::gather_enforcers_blockers(po)?;
+            let global_model_info = if uses_visibility {
+                // SeamPlacer.cpp:196-199
                 compute_global_occlusion_from(po, &|normal| {
                     if configured_seam_preference == SeamPosition::spAlignedBack {
                         let front_adjustment = ((eigen_dot3f(normal, &Vec3f::new(0.0, -1.0, 0.0)) + 1.2f32) * 0.5f32).clamp(0.0, 1.0);
@@ -834,8 +1263,7 @@ impl SeamPlacer {
             } else {
                 GlobalModelInfo::default()
             };
-            gather_enforcers_blockers(&mut global_model_info, po);
-            let mut layers = gather_seam_candidates(print, po, &global_model_info)?;
+            let mut layers = gather_seam_candidates(print, po, paint.as_ref())?;
             if uses_visibility {
                 calculate_candidates_visibility(&mut layers, &global_model_info)?;
             }
@@ -860,14 +1288,14 @@ impl SeamPlacer {
                 })?;
             }
             if matches!(configured_seam_preference, SeamPosition::spAligned | SeamPosition::spRear | SeamPosition::spAlignedBack) {
-                align_seam_points(po, &mut layers, &comparator);
+                align_seam_points(po, &mut layers, &comparator, max_nozzle_diameter);
             }
             self.m_seam_per_object.push(layers);
         }
         Ok(())
     }
 
-    /// SeamPlacer.cpp:1496-1626 `void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop, const Point &last_pos,
+    /// SeamPlacer.cpp:2335-2457 `void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop, const Point &last_pos,
     /// float& overhang) const`. `object` is the object of `layer`, the one at `object_idx`.
     pub fn place_seam(&self, object: &PrintObject, object_idx: usize, layer: &Layer, extrusion_loop: &mut ExtrusionLoop, last_pos: Point, overhang: &mut f32) {
         // Object layer IDs are incremented by the number of raft layers.
@@ -939,8 +1367,14 @@ impl SeamPlacer {
             let index_of_prev = if seam_index == perimeter.start_index { perimeter.end_index - 1 } else { seam_index - 1 };
             let index_of_next = if seam_index == perimeter.end_index - 1 { perimeter.start_index } else { seam_index + 1 };
 
+            // At a hairpin (angle close to -pi) beta_angle is close to zero and the snap below would move the point
+            // millions of mm away, so such corners are treated like convex ones.
+            const MIN_CONCAVE_BETA_ANGLE: f32 = 0.05; // corners sharper than about 174 degrees
             // seam is on perimeter point, in concave angles
-            if eigen_squared_norm3f(&(seam_position - perimeter_point.position)) < depth && (perimeter_point.local_ccw_angle as f64) < -EPSILON {
+            if eigen_squared_norm3f(&(seam_position - perimeter_point.position)) < depth
+                && (perimeter_point.local_ccw_angle as f64) < -EPSILON
+                && beta_angle > MIN_CONCAVE_BETA_ANGLE
+            {
                 // In this case, we are at internal perimeter, where the external perimeter has seam in concave angle. We want to align
                 // the internal seam into the concave corner, and not on the perpendicular projection on the closest edge (which is
                 // what the split_at function does)
@@ -967,6 +1401,8 @@ impl SeamPlacer {
                 // fix depth, it is sometimes strongly underestimated
                 let width = extrusion_loop.paths[projected_point.path_idx].width as f32;
                 depth = if width < depth { depth } else { width };
+                // Whole laps end where they started; dropping them keeps the walk below one lap. The walk measures in XY.
+                depth %= (extrusion_loop.polygon().length() * scaling_factor()) as f32;
 
                 while depth > 0.0 {
                     let mut next_point = get_next_loop_point(extrusion_loop, projected_point);

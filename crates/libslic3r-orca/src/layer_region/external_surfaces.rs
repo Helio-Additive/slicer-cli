@@ -9,6 +9,7 @@ use crate::region_expansion::{
 use libslic3r::flow::FlowRole;
 use libslic3r::geometry::{ExPolygon, ExPolygons};
 use libslic3r::layer::LayerRegion;
+use libslic3r::libslic3r::EPSILON;
 use libslic3r::surface::{Surface, SurfaceType, Surfaces};
 use libslic3r::Result;
 use libslic3r_snapmaker::config_access::ConfigAccess;
@@ -18,8 +19,40 @@ use libslic3r_snapmaker::layer_region_surfaces::{
 use libslic3r_snapmaker::libslic3r::{scale_, scaled_epsilon, std_sort};
 use libslic3r_snapmaker::perimeter_generator::union_ex_2;
 
-/// LayerRegion.cpp:965-1003, the text of Snapmaker Orca's.
-pub use libslic3r_snapmaker::layer_region_surfaces::prepare_fill_surfaces;
+/// LayerRegion.cpp:965-1003 `prepare_fill_surfaces()`. `PrintObject::infill_only_where_needed` is always false. The
+/// regions too small for sparse infill are turned solid later, in `process_external_surfaces()`.
+pub fn prepare_fill_surfaces(this: &mut LayerRegion) {
+    let spiral_mode = this.print_config().engine_options.get().boolean("spiral_mode");
+    let config = this.region().config().engine_options.get();
+    let top_shell_layers = config.int("top_shell_layers");
+    let bottom_shell_layers = config.int("bottom_shell_layers");
+    let sparse_infill_density = config.float("sparse_infill_density");
+
+    // if no solid layers are requested, turn top/bottom surfaces to internal
+    if !spiral_mode && top_shell_layers == 0 {
+        for surface in &mut this.fill_surfaces.surfaces {
+            if surface.surface_type == SurfaceType::Top {
+                surface.surface_type = SurfaceType::Internal;
+            }
+        }
+    }
+    if bottom_shell_layers == 0 {
+        for surface in &mut this.fill_surfaces.surfaces {
+            if matches!(surface.surface_type, SurfaceType::Bottom | SurfaceType::BottomBridge) {
+                surface.surface_type = SurfaceType::Internal;
+            }
+        }
+    }
+
+    if !spiral_mode && (sparse_infill_density - 100.).abs() < EPSILON {
+        // Turn all internal sparse infill into solid infill, if sparse_infill_density is 100%
+        for surface in &mut this.fill_surfaces.surfaces {
+            if surface.surface_type == SurfaceType::Internal {
+                surface.surface_type = SurfaceType::InternalSolid;
+            }
+        }
+    }
+}
 
 /// LayerRegion.cpp:89-108 `slices_to_fill_surfaces_clipped()`: fills in fill_surfaces by trimming the slices by the
 /// cumulative fill_surfaces.

@@ -177,6 +177,53 @@ fn seam_facets(object: &ModelObject, trafo_centered: &Transform3d) -> Option<(in
     out
 }
 
+/// OrcaSlicer's SeamPlacer.cpp:1098-1168 `gather_enforcers_blockers`, up to the trees; `None` without a painted seam.
+fn seam_painting(object: &ModelObject, trafo: &Transform3d) -> Option<crate::print_object::SeamPainting> {
+    use crate::triangle_mesh::its_merge;
+    use crate::triangle_selector::EnforcerBlockerType;
+    let mut out = crate::print_object::SeamPainting::default();
+    let mut painted_non_green = indexed_triangle_set::default(); // Used only if the object has green paint.
+    // its_transform(its, trafo * mv->get_matrix(), fix_left_handed = true)
+    let transform = |mut its: indexed_triangle_set, volume: &crate::model::ModelVolume| {
+        let m = rows12(&crate::model::eigen_mul_affine(trafo, &volume.get_matrix(false, false, false, false)));
+        for v in its.vertices.iter_mut() {
+            let (x, y, z) = (v.x as f64, v.y as f64, v.z as f64);
+            v.x = (m[0] * x + m[1] * y + m[2] * z + m[9]) as f32;
+            v.y = (m[3] * x + m[4] * y + m[5] * z + m[10]) as f32;
+            v.z = (m[6] * x + m[7] * y + m[8] * z + m[11]) as f32;
+        }
+        if crate::gcode::seam_placer::is_left_handed(&m) {
+            its.indices.iter_mut().for_each(|i| i.swap((0, 0), (1, 0)));
+        }
+        its
+    };
+    // Collect painting only from model parts (what the gizmo edits) and negative volumes (the only way
+    // to paint a hole's wall); painting left on modifiers and helpers after a type change is ignored.
+    let volumes: Vec<_> = object.volumes.iter().filter(|volume| volume.is_model_part() || volume.is_negative_volume()).collect();
+    if !volumes.iter().any(|volume| volume.is_seam_painted()) {
+        return None;
+    }
+    for volume in volumes.iter().filter(|volume| volume.is_seam_painted()) {
+        // One selector serves every paint state; each FacetsAnnotation query would rebuild it from the mesh.
+        let selector = volume.seam_facets.selector_of(volume.mesh());
+        its_merge(&mut out.enforcers, &transform(selector.get_facets(EnforcerBlockerType::ENFORCER), volume));
+        out.enforcers_strict.push(transform(selector.get_facets_strict(EnforcerBlockerType::ENFORCER), volume));
+        its_merge(&mut out.blockers, &transform(selector.get_facets(EnforcerBlockerType::BLOCKER), volume));
+        out.blockers_strict.push(transform(selector.get_facets_strict(EnforcerBlockerType::BLOCKER), volume));
+        its_merge(&mut painted_non_green, &transform(selector.get_facets(EnforcerBlockerType::NONE), volume));
+    }
+    // Unpainted objects need no extra surface copy or tree; only green paint requires a coverage proof.
+    if !out.enforcers.indices.is_empty() {
+        out.non_enforcers = painted_non_green;
+        for volume in volumes.iter().filter(|volume| !volume.is_seam_painted()) {
+            its_merge(&mut out.non_enforcers, &transform(volume.mesh().its.clone(), volume));
+        }
+        let blockers = out.blockers.clone();
+        its_merge(&mut out.non_enforcers, &blockers); // Red paint must also prevent full-green normalization.
+    }
+    Some(out)
+}
+
 /// Diagnostic only (PROJECT_SETTINGS_PROBE=1): a setting of an object or a region that the typed configs have no field for.
 fn not_read(scope: &str, key: &str) {
     if crate::probe_enabled("PROJECT_SETTINGS_PROBE") {
@@ -308,6 +355,7 @@ pub(super) fn sliced_objects(
             })
             .collect();
         let seam = seam_facets(model_object, &trafo_centered);
+        let painting = if crate::engine::engine().seam_placer_reads_exact_paint() { seam_painting(model_object, &trafo_centered) } else { None };
         let params = object.slicing_parameters();
         let shares_regions = k > 0
             && match (&print.m_objects[k - 1].m_shared_regions, &object.m_shared_regions) {
@@ -337,6 +385,7 @@ pub(super) fn sliced_objects(
             );
             live.occlusion_volumes = Some((volumes.clone(), rows12(&trafo_centered)));
             live.seam_facets = seam.clone();
+            live.seam_painting = painting.clone();
             live.num_total_filaments = filaments;
             live.engine_plan = sliced.engine_plan.clone();
             live.object_size = Some(object.m_size);

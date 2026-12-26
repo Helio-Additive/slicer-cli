@@ -1589,6 +1589,12 @@ fn finish_global_occlusion(
     result
 }
 
+/// Whether the linear part of a transform mirrors: `t.matrix().block(0, 0, 3, 3).determinant() < 0`, the nine numbers of its
+/// rows first.
+pub fn is_left_handed(t: &[f64; 12]) -> bool {
+    t[0] * (t[4] * t[8] - t[5] * t[7]) - t[1] * (t[3] * t[8] - t[5] * t[6]) + t[2] * (t[3] * t[7] - t[4] * t[6]) < 0.0
+}
+
 /// SEAM_OCCL_VOLUMES (on): the occlusion mesh as `compute_global_occlusion`
 /// builds it (SeamPlacer.cpp:577-606) when the object's volumes are known one by
 /// one. Each MODEL_PART and NEGATIVE_VOLUME is put through its own matrix
@@ -1598,6 +1604,9 @@ fn finish_global_occlusion(
 /// the whole goes through `trafo_centered()`. Returns the set and the index of
 /// the first negative-volume triangle. =0 decimates the placed mesh of the parts
 /// alone.
+///
+/// An engine that turns mirrored parts right ([`crate::engine::Engine::seam_placer_reads_exact_paint`]) swaps two corners
+/// of their triangles after each transform.
 fn occlusion_set_from_volumes(po: &PrintObject) -> Option<(indexed_triangle_set, usize)> {
     if !crate::faithful_gate("SEAM_OCCL_VOLUMES") {
         return None;
@@ -1614,6 +1623,7 @@ fn occlusion_set_from_volumes(po: &PrintObject) -> Option<(indexed_triangle_set,
             (t[6] * x + t[7] * y + t[8] * z + t[11]) as f32,
         )
     };
+    let fix_left_handed = crate::engine::engine().seam_placer_reads_exact_paint();
     let mut triangle_set = NuIts { vertices: Vec::new(), indices: Vec::new() };
     let mut negative_volumes_set = NuIts { vertices: Vec::new(), indices: Vec::new() };
     for (mesh, matrix, negative) in volumes {
@@ -1625,8 +1635,9 @@ fn occlusion_set_from_volumes(po: &PrintObject) -> Option<(indexed_triangle_set,
                 .iter()
                 .map(|v| transform(matrix, &Vec3f::new(v.x as f32, v.y as f32, v.z as f32))),
         );
+        let (first, second) = if fix_left_handed && is_left_handed(matrix) { (1, 0) } else { (0, 1) };
         dst.indices.extend(mesh.indices().iter().map(|t| {
-            Vec3crd::new(t.indices[0] as i32 + n, t.indices[1] as i32 + n, t.indices[2] as i32 + n)
+            Vec3crd::new(t.indices[first] as i32 + n, t.indices[second] as i32 + n, t.indices[2] as i32 + n)
         }));
     }
     let occ_dbg = |tag: &str, its: &NuIts| {
@@ -1669,6 +1680,9 @@ fn occlusion_set_from_volumes(po: &PrintObject) -> Option<(indexed_triangle_set,
         .extend(negative_volumes_set.indices.iter().map(|t| Vec3crd::new(t.x + n, t.y + n, t.z + n)));
     for v in triangle_set.vertices.iter_mut() {
         *v = transform(trafo_centered, v);
+    }
+    if fix_left_handed && is_left_handed(trafo_centered) {
+        triangle_set.indices.iter_mut().for_each(|t| t.swap((0, 0), (1, 0)));
     }
     occ_dbg("sampin", &triangle_set);
     Some((

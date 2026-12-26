@@ -491,6 +491,10 @@ impl Engine for OrcaSlicer {
         true
     }
 
+    fn seam_placer_reads_exact_paint(&self) -> bool {
+        true
+    }
+
     /// A mixed filament of OrcaSlicer is one of the filaments of the project (`filament_is_mixed`).
     fn num_total_filaments(&self, num_extruders: usize, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> usize {
         let _ = config;

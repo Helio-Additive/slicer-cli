@@ -298,6 +298,11 @@ pub struct ExtrusionPath {
 /// overlaps into gaps and fragmenting the gap band (R145). `delta_scaled` in
 /// scaled units.
 pub(crate) fn offset_polyline_clib(polyline: &crate::geometry::Polyline, delta_scaled: f64) -> Vec<Polygon> {
+    // An engine whose ClipperUtils run on Clipper2 offsets with its own.
+    if crate::clipper_utils::cpp::clipper2().is_some() {
+        use crate::clipper_utils::cpp::{OffsetPolyline, DEFAULT_END_TYPE, DEFAULT_LINE_JOIN_TYPE, DEFAULT_LINE_MITER_LIMIT};
+        return polyline.offset(delta_scaled as f32, DEFAULT_LINE_JOIN_TYPE, DEFAULT_LINE_MITER_LIMIT, DEFAULT_END_TYPE);
+    }
     let pts = polyline.points();
     if pts.len() < 2 {
         return Vec::new();
