@@ -27,6 +27,10 @@ slice() { # slice <nozzle> <process> <model> <name> [flags]
         --filament-preset "Generic PETG @Piocreat G5 Ultra" "$@" -o "$o.gcode" > "$o.log" 2>&1
 }
 for n in 2.0 3.0; do for p in Vase Standard; do ( slice $n "1.00mm $p" box.stl "$n$p" || true ) & done; done
+for n in 2.0 3.0; do
+    ( "$W/pkg/slicer_cli-orcaslicer" box.stl --printer-preset "Piocreat G5 Ultra $n nozzle" \
+        --filament-preset "Generic PETG @Piocreat G5 Ultra" -o "$n-default.gcode" > "$n-default.log" 2>&1 || true ) &
+done
 ( slice 2.0 "1.00mm Vase" tall.stl tall && echo sliced || echo refused ) > tall.txt & wait
 for f in 2.0Vase 2.0Standard 3.0Vase 3.0Standard; do
     check "$f: heaters, plastic and limits" "$(python3 - "$f.gcode" <<'PY'
@@ -53,6 +57,11 @@ elif not 2. < area / dist < 3.2: print("bead area", round(area / dist, 2))
 else: print("good")
 PY
 )" good
+done
+for n in 2.0 3.0; do
+    check "$n: a job that names no process is a solid print" \
+        "$(grep -aE '^; (print_settings_id|spiral_mode) = ' "$n-default.gcode" 2>/dev/null | sort | tr -d '"' | tr '\n' ' ')" \
+        "; print_settings_id = 1.00mm Standard @Piocreat G5 Ultra $n ; spiral_mode = 0 "
 done
 check "a part taller than 400 mm is refused" "$(cat tall.txt)" refused
 exit "$fail"
