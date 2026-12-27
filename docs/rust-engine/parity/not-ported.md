@@ -56,7 +56,7 @@ tests (it builds the pin's Clipper2 sources for them). What its functions stood 
 #### Clipper2 1.5.2 (the pin) and 1.5.4
 
 Until R905 `clipper2_utils.rs` reached Clipper2 through `clipper2c-sys`, which is 1.5.4; the engine pins 1.5.2 and
-the port (`clipper2/`) follows the pin only. What 1.5.4 does otherwise in the code the engine reaches, found in R905
+the port (`crates/clipper2`) follows the pin only. What 1.5.4 does otherwise in the code the engine reaches, found in R905
 by making the port reproduce the 1.5.4 results exactly on 16,000 generated cases per function (the test and its
 probe are gone with the FFI arm; this list is what they established). A bump of the pin past 1.5.2 has to port these:
 
@@ -103,7 +103,7 @@ reference). The medial axis runs on it since R898, Arachne's skeletal trapezoida
 since R901 (`ARACHNE_VORONOI_PORT`, `MMSEG_VORONOI_PORT`); the `boostvoronoi` crate is left for the gate-off arms
 and the older helpers.
 
-Clipper2 is ported as far as the engine reaches it (R904-R905: `clipper2/clipper_core.rs`, `clipper_engine.rs`,
+Clipper2 is ported as far as the engine reaches it (R904-R905, today the crate `crates/clipper2`: `clipper_core.rs`, `clipper_engine.rs`,
 `clipper_offset.rs`, `clipper_h.rs`, both builds, equal to the pin's Clipper2 1.5.2) and since R906 the engine
 calls nothing else for it. Not ported, not reached: clipper.rectclip.cpp, `ClipperD`, clipper.minkowski.h.
 

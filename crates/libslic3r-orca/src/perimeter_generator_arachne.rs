@@ -9,7 +9,7 @@ use crate::wall_tool_paths::make_paths_params;
 use libslic3r::arachne::utils::extrusion_junction::ExtrusionJunction;
 use libslic3r::arachne::utils::extrusion_line::{extrusion_paths_append_line, extrusion_paths_append_zpaths, ExtrusionLine, VariableWidthLines};
 use libslic3r::arachne::wall_tool_paths::WallToolPaths;
-use libslic3r::clipper2::clipper2_z::ClipType;
+use clipper2::clipper2_z::ClipType;
 use libslic3r::clipper_utils::clip_clipper_polygon_with_subject_bbox;
 use libslic3r::clipper::EndType;
 use libslic3r::clipper_utils::cpp::{OffsetPolyline, DEFAULT_LINE_JOIN_TYPE, DEFAULT_LINE_MITER_LIMIT};

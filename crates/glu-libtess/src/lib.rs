@@ -1,5 +1,6 @@
 //! Port of the pin's `src/glu-libtess` (SGI GLU libtess, as Bambu Studio
-//! vendors it), one Rust file per C file. Tesselate.cpp triangulates with it.
+//! vendors it), one Rust file per C file. Tesselate.cpp triangulates with it
+//! (`tesselate.rs` of the crate `libslic3r`, whose test `tesselate_native_parity` holds both equal to the C++).
 
 pub mod dict;
 pub mod geom;

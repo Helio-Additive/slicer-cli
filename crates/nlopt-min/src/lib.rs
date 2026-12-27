@@ -19,8 +19,12 @@
 // OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
+//! NLopt 2.10.1 as far as the arrangement reaches it: the subplex method (`NLOPT_LN_SBPLX`, sbplx.c) over
+//! Nelder-Mead (nldrmd.c), with the options, the stopping rules and `nlopt_optimize` (api/options.c, util/stop.c,
+//! api/optimize.c), one Rust file per C file. The engines link NLopt as a library; libnest2d's wrapper of it is
+//! `arrange/nlopt_optimizer.rs` of the crate `libslic3r`.
+
 pub mod nldrmd;
-pub mod nlopt_optimizer;
 pub mod optimize;
 pub mod options;
 pub mod qsort_r;

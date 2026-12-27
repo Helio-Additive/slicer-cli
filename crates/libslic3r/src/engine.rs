@@ -1117,6 +1117,7 @@ pub fn install(engine: &'static dyn Engine) -> Result<(), AlreadyInstalled> {
         SCALING_FACTOR.store(scale.to_bits(), Ordering::Relaxed);
         UNITS_PER_MM.store((1.0 / scale).round().to_bits(), Ordering::Relaxed);
         CLIPPER_LIB.store(engine.clipper_lib() as u8, Ordering::Relaxed);
+        clipper2::set_v2_0_1(engine.clipper_lib() == ClipperLib::Clipper2);
         POINT_ROUNDS_HALF_AWAY.store(engine.point_rounds_half_away(), Ordering::Relaxed);
         EIGEN_3_3.store(engine.eigen_3_3(), Ordering::Relaxed);
         engine

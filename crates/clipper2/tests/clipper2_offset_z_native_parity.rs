@@ -1,6 +1,6 @@
 //! `src/clipper2/clipper_offset.rs` (clipper.offset.h and clipper.offset.cpp) and
 //! `src/clipper2/clipper_h.rs` (clipper.h) of Clipper2 with `USINGZ`,
-//! `namespace Clipper2Lib_Z` (`libslic3r::clipper2::clipper2_z`), against the library itself:
+//! `namespace Clipper2Lib_Z` (`clipper2::clipper2_z`), against the library itself:
 //! `cz2_ref_z_*` of `clipper2-z-sys`, which are the sources the engine pins
 //! (`references/BambuStudio/src/clipper2/Clipper2Lib`, version 1.5.2) compiled with `USINGZ`,
 //! as `clipper2_z.cpp` of the engine compiles them.
@@ -17,7 +17,7 @@
 mod clipper2_offset_parity;
 
 use clipper2_offset_parity as common;
-use libslic3r::clipper2::clipper2_z as c2;
+use clipper2::clipper2_z as c2;
 
 const Z: bool = true;
 

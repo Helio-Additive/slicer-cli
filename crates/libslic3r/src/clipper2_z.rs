@@ -1,5 +1,5 @@
 //! The two Clipper2-Z operations BambuStudio's `RegionExpansion.cpp::wave_seeds` uses
-//! (`Clipper2Lib_Z`), on `crate::clipper2::clipper2_z`, the Rust port of the library.
+//! (`Clipper2Lib_Z`), on `clipper2::clipper2_z`, the Rust port of the library.
 //! `tests/clipper2_utils_native_parity.rs` holds them equal to the library itself
 //! (`cz2_offset_z`, `cz2_intersect_open_z` of `clipper2-z-sys`). Unlike `clipper_z.rs` (ClipperLib_Z = Clipper1, used by
 //! OverhangDetector / FloatingConcentric), this is Clipper2 with `USINGZ`, the
@@ -27,10 +27,10 @@ pub struct WaveClip {
 // ---------------------------------------------------------------------------
 // The bodies of `cz2_offset_z` and `cz2_intersect_open_z`
 // (crates/clipper2-z-sys/shim/clipper2_z_shim.cpp, the test reference), statement for
-// statement, on `crate::clipper2::clipper2_z` (`namespace Clipper2Lib_Z`).
+// statement, on `clipper2::clipper2_z` (`namespace Clipper2Lib_Z`).
 // ---------------------------------------------------------------------------
 
-use crate::clipper2::clipper2_z as c2z;
+use clipper2::clipper2_z as c2z;
 
 /// `read_zpaths` of clipper2_z_shim.cpp: (x, y, z) triples into `Clipper2Lib_Z::Paths64`.
 fn read_zpaths(paths: &ZPaths) -> c2z::Paths64 {

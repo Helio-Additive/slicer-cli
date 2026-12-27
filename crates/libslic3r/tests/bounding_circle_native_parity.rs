@@ -1,5 +1,5 @@
 //! Native parity of libnest2d's placers::boundingCircle / minimizeCircle (nfpplacer.hpp:407-463;
-//! arrange::nfpplacer::bounding_circle, over crate::nlopt's subplex) against vectors the pin wrote
+//! arrange::nfpplacer::bounding_circle, over nlopt_min's subplex) against vectors the pin wrote
 //! (tests/data/bounding_circle/gen.cpp): the centre and the radius, bit for bit.
 use libslic3r::arrange::nfpplacer::bounding_circle;
 use libslic3r::geometry::{ExPolygon, Point, Polygon};

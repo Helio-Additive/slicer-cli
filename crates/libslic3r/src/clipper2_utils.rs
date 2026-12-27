@@ -4,7 +4,7 @@
 //!
 //! C++ Reference: `src/libslic3r/Clipper2Utils.cpp`, `src/libslic3r/Clipper2Utils.hpp`
 //!
-//! Every function here runs on `crate::clipper2`, the Rust port of the Clipper2 the engine
+//! Every function here runs on `clipper2`, the Rust port of the Clipper2 the engine
 //! pins (1.5.2), called the way Clipper2Utils.cpp calls the library: the coordinates are
 //! the Slic3r `coord_t` (i64), unscaled, as `Clipper2Lib::Paths64` has them.
 //! `tests/clipper2_utils_native_parity.rs` holds the functions equal to the calls of
@@ -34,10 +34,10 @@ pub type Path64 = Vec<Point64>;
 pub type Paths64 = Vec<Path64>;
 
 // ============================================================================
-// `crate::clipper2` (`namespace Clipper2Lib` of the pin).
+// `clipper2` (`namespace Clipper2Lib` of the pin).
 // ============================================================================
 
-use crate::clipper2 as c2;
+use clipper2 as c2;
 
 /// This file's `Paths64` (pairs) as `Clipper2Lib::Paths64`.
 fn paths64_to_c2(paths: &Paths64) -> c2::Paths64 {
@@ -321,7 +321,7 @@ pub enum ClipType {
 /// C++:     return out;
 /// C++: }
 fn clipper2_pl_open(clip_type: ClipType, subject: &[Polyline], clip: &[Polygon]) -> Vec<Polyline> {
-    // Clipper2Utils.cpp:119-136, on `crate::clipper2`.
+    // Clipper2Utils.cpp:119-136, on `clipper2`.
     let mut c = c2::Clipper64::new();
     c.add_open_subject(&paths64_to_c2(&slic3r_polylines_to_paths64(subject)));
     c.add_clip(&paths64_to_c2(&slic3r_polygons_points_to_paths64(clip)));
@@ -424,7 +424,7 @@ pub fn union_ex_2_expolygons(expolygons: &ExPolygons) -> ExPolygons {
 /// C++:     return results;
 /// C++: }
 pub fn offset_ex_2(expolygons: &ExPolygons, delta: f64) -> ExPolygons {
-    // Clipper2Utils.cpp:174-184, on `crate::clipper2`.
+    // Clipper2Utils.cpp:174-184, on `clipper2`.
     let subject = paths64_to_c2(&slic3r_expolygons_to_paths64(expolygons));
     let mut offsetter = c2::ClipperOffset::default();
     offsetter.add_paths(&subject, c2::JoinType::Round, c2::EndType::Polygon);
@@ -460,7 +460,7 @@ pub fn offset_ex_2(expolygons: &ExPolygons, delta: f64) -> ExPolygons {
 /// C++:     return results;
 /// C++: }
 pub fn offset2_ex_2(expolygons: &ExPolygons, delta1: f64, delta2: f64) -> ExPolygons {
-    // Clipper2Utils.cpp:186-208, on `crate::clipper2`.
+    // Clipper2Utils.cpp:186-208, on `clipper2`.
     // 1st offset
     let subject = paths64_to_c2(&slic3r_expolygons_to_paths64(expolygons));
     let mut offsetter = c2::ClipperOffset::default();
@@ -487,7 +487,7 @@ pub fn offset2_ex_2(expolygons: &ExPolygons, delta1: f64, delta2: f64) -> ExPoly
 // points and their helpers (`mittered_offset_path_scaled`,
 // `fix_after_inner_offset`, `fix_after_outer_offset`) live in
 // `src/libslic3r/ClipperUtils.cpp` upstream, but they are implemented here, on
-// `crate::clipper2`.
+// `clipper2`.
 //
 // BACKEND NOTE: upstream `ClipperUtils.cpp` uses the legacy Clipper1
 // (`ClipperLib::Clipper`) with `ReverseSolution()` + `pftNegative`/`pftPositive`

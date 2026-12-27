@@ -1,38 +1,38 @@
-//! `src/clipper2` (Clipper2 without Z: `clipper_core.rs` is clipper.core.h, `clipper_engine.rs`
-//! is clipper.engine.h and clipper.engine.cpp, `namespace Clipper2Lib`) against the library
-//! itself: `cz2_ref_xy_*` of `clipper2-z-sys`, which are the sources the engine pins
-//! (`references/BambuStudio/src/clipper2/Clipper2Lib`, version 1.5.2) compiled without
-//! `USINGZ`, as the engine compiles them.
+//! `src/clipper2/clipper2_z.rs` (Clipper2 with `USINGZ`: `clipper_core.rs` and
+//! `clipper_engine.rs` compiled a second time, `namespace Clipper2Lib_Z`) against the library
+//! itself: `cz2_ref_z_*` of `clipper2-z-sys`, which are the sources the engine pins
+//! (`references/BambuStudio/src/clipper2/Clipper2Lib`, version 1.5.2) compiled with `USINGZ`,
+//! as the engine's clipper2_z.cpp compiles them.
 //!
-//! `Clipper64::Execute` has to give the same answer bit for bit: the same return value, the
-//! same number of closed and open paths in the same order, each from the same start vertex
-//! with the same coordinates; with a `PolyTree64` the same nodes in the same pre-order with
-//! the same parent, `IsHole()` and polygon. Every case takes one of the 128 combinations of
-//! clip type, fill rule, PreserveCollinear, ReverseSolution and paths-or-tree in turn; the
-//! order the paths are added in, whether they go in together or one by one, and whether the
-//! clipper has already run once are drawn. One case in 257 is `ClipType::NoClip`.
+//! Everything `clipper2_engine_native_parity.rs` holds equal is held equal here too, and with
+//! it the z of every point that comes out, how often the Z callback ran and what it was
+//! given. The input gets its z in six ways in turn (all zero; every vertex its own; the
+//! number of its path, as the engine marks a contour; a drawn number per path; a few small
+//! values; anything), and the clipper one of three callbacks: none, the engine's
+//! (`Clipper2ZIntersectionVisitor`, Clipper2ZUtils.hpp, as `cz2_intersect_open_z` of
+//! clipper2_z_shim.cpp has it: the two source z of an intersection go into a table and the
+//! point gets minus the size of the table), and one that hashes the number of the call, its
+//! four edge end points and the point it is given (with the z the clipper put there before
+//! the call) into the z it returns. `DefaultZ` is drawn.
 //!
-//! The helpers of clipper.core.h are compared one by one as well (`core_helpers`,
-//! `point_in_polygon`, `area`), on inputs that sit where they decide.
-//!
-//! The generator and the comparison are in `clipper2_engine_parity/mod.rs`, shared with
-//! `clipper2_engine_z_native_parity.rs`; see there for the environment variables that write
-//! failing cases and the counts to a file.
+//! The generator and the comparison are in `clipper2_engine_parity/mod.rs`.
 
 mod clipper2_engine_parity;
 
 use clipper2_engine_parity as common;
 use common::{Case, CoreOut, Flat, Stats};
-use libslic3r::clipper2::{
+use clipper2::clipper2_z::{
     area, cross_product, distance_sqr, dot_product, get_closest_point_on_segment, get_segment_intersect_pt, is_collinear,
     mid_point, perpendic_dist_from_line_sqrd, point_in_polygon, products_128_count, products_are_equal, segments_intersect,
-    ClipType, Clipper64, FillRule, Path64, Paths64, Point64, PointInPolygonResult, PolyPath64, PolyTree64,
+    ClipType, Clipper64, FillRule, Path64, Paths64, Point64, PointInPolygonResult, PolyPath64, PolyTree64, ZCallback64,
 };
+use std::cell::RefCell;
+use std::rc::Rc;
 
-const Z: bool = false;
+const Z: bool = true;
 
 fn to_path(p: &common::Path) -> Path64 {
-    p.iter().map(|q| Point64::new(q[0], q[1])).collect()
+    p.iter().map(|q| Point64::new_xyz(q[0], q[1], q[2])).collect()
 }
 
 fn to_paths(ps: &common::Paths) -> Paths64 {
@@ -40,7 +40,7 @@ fn to_paths(ps: &common::Paths) -> Paths64 {
 }
 
 fn from_path(p: &Path64) -> common::Path {
-    p.iter().map(|q| [q.x, q.y, 0]).collect()
+    p.iter().map(|q| [q.x, q.y, q.z]).collect()
 }
 
 fn walk(node: &PolyPath64, parent: i32, flat: &mut Flat) {
@@ -54,13 +54,59 @@ fn walk(node: &PolyPath64, parent: i32, flat: &mut Flat) {
     }
 }
 
-/// The case through the Rust port, as `cz2_ref_xy_execute` (clipper2_ref_shim.cpp) runs it
+/// What the callbacks keep: the number of calls, the hash, the table of intersections.
+#[derive(Default)]
+struct CallbackState {
+    calls: u64,
+    hash: u64,
+    intersections: Vec<(i64, i64)>,
+}
+
+/// The case through the Rust port, as `cz2_ref_z_execute` (clipper2_ref_shim.cpp) runs it
 /// through the library.
 fn rust_execute(case: &Case) -> (Flat, Stats) {
     let products_before = products_128_count();
     let mut clipper = Clipper64::new();
     clipper.set_preserve_collinear(case.preserve_collinear);
     clipper.set_reverse_solution(case.reverse_solution);
+
+    clipper.default_z = case.default_z;
+    let state = Rc::new(RefCell::new(CallbackState { calls: 0, hash: common::HASH_START, intersections: Vec::new() }));
+    if case.z_callback == 1 {
+        // Clipper2ZIntersectionVisitor::operator() (Clipper2ZUtils.hpp), as in
+        // cz2_intersect_open_z of clipper2_z_shim.cpp, without the assert.
+        let st = state.clone();
+        clipper.set_z_callback(ZCallback64::new(move |e1bot: &Point64, e1top: &Point64, e2bot: &Point64, e2top: &Point64, pt: &mut Point64| {
+            let mut st = st.borrow_mut();
+            st.calls += 1;
+            let mut srcs = vec![e1bot.z, e1top.z, e2bot.z, e2top.z];
+            srcs.sort();
+            srcs.dedup();
+            if srcs.len() == 1 {
+                pt.z = srcs[0];
+            } else if srcs.len() == 2 {
+                st.intersections.push((srcs[0], srcs[1]));
+                pt.z = -(st.intersections.len() as i64);
+            }
+        }));
+    } else if case.z_callback == 2 {
+        // Every argument, the z the clipper gave the point before the call, and the number
+        // of the call go into the z that comes out.
+        let st = state.clone();
+        clipper.set_z_callback(ZCallback64::new(move |e1bot: &Point64, e1top: &Point64, e2bot: &Point64, e2top: &Point64, pt: &mut Point64| {
+            let mut st = st.borrow_mut();
+            st.calls += 1;
+            let mut h = common::HASH_START;
+            common::mix(&mut h, st.calls as i64);
+            for p in [*e1bot, *e1top, *e2bot, *e2top, *pt] {
+                common::mix(&mut h, p.x);
+                common::mix(&mut h, p.y);
+                common::mix(&mut h, p.z);
+            }
+            pt.z = (h >> 1) as i64;
+            common::mix(&mut st.hash, pt.z);
+        }));
+    }
 
     let add = |clipper: &mut Clipper64, paths: &common::Paths, kind: i32| {
         let mut one = |ps: &Paths64| match kind {
@@ -111,6 +157,16 @@ fn rust_execute(case: &Case) -> (Flat, Stats) {
         flat.add(&from_path(p));
     }
     flat.num_open = open_paths.len() as i32;
+    {
+        let mut st = state.borrow_mut();
+        let intersections = std::mem::take(&mut st.intersections);
+        for (a, b) in intersections {
+            common::mix(&mut st.hash, a);
+            common::mix(&mut st.hash, b);
+        }
+        flat.cb_calls = st.calls;
+        flat.cb_hash = st.hash;
+    }
 
     let st = clipper.stats;
     let stats: Stats = [
@@ -134,18 +190,21 @@ fn rust_execute(case: &Case) -> (Flat, Stats) {
     (flat, stats)
 }
 
-/// The helpers of clipper.core.h on four points, as `cz2_ref_xy_core` calls them.
+/// The helpers of clipper.core.h on four points, as `cz2_ref_z_core` calls them: with z, the
+/// intersection point starts as (0, 0, z -7) and takes the z of an end point where it is
+/// one, the closest point is a new point (z 0) or the end of a segment without length, the
+/// midpoint has z 0, and `==` looks at x and y only.
 fn rust_core(p: &[i64; 12]) -> CoreOut {
-    let a = Point64::new(p[0], p[1]);
-    let b = Point64::new(p[3], p[4]);
-    let c = Point64::new(p[6], p[7]);
-    let d = Point64::new(p[9], p[10]);
-    let mut ip = Point64::new(0, 0);
+    let a = Point64::new_xyz(p[0], p[1], p[2]);
+    let b = Point64::new_xyz(p[3], p[4], p[5]);
+    let c = Point64::new_xyz(p[6], p[7], p[8]);
+    let d = Point64::new_xyz(p[9], p[10], p[11]);
+    let mut ip = Point64::new_xyz(0, 0, -7);
     let hit = get_segment_intersect_pt(&a, &b, &c, &d, &mut ip);
     let cp = get_closest_point_on_segment(&a, &b, &c);
     let mp = mid_point(&a, &b);
     CoreOut {
-        ints: [ip.x, ip.y, 0, cp.x, cp.y, 0, mp.x, mp.y, 0],
+        ints: [ip.x, ip.y, ip.z, cp.x, cp.y, cp.z, mp.x, mp.y, mp.z],
         doubles: [cross_product(&a, &b, &c), dot_product(&a, &b, &c), perpendic_dist_from_line_sqrd(&a, &b, &c), distance_sqr(a, b)]
             .map(f64::to_bits),
         bools: [
@@ -174,7 +233,7 @@ fn core_helpers() {
     let mut hits = [0u64; 6];
     let before = products_128_count();
     for index in 0..N {
-        let mut s = common::case_seed(101, index);
+        let mut s = common::case_seed(201, index);
         let p = common::core_input(index, &mut s);
         let rust = rust_core(&p);
         let cpp = common::cpp_core(&p, Z);
@@ -214,7 +273,7 @@ fn point_in_polygon_helper() {
     let mut seen = [0u64; 3];
     let mut asked = 0u64;
     for index in 0..N {
-        let mut s = common::case_seed(102, index);
+        let mut s = common::case_seed(202, index);
         let (poly, pts) = common::point_in_polygon_input(index, &mut s);
         let path = to_path(&poly);
         for (x, y) in pts {
@@ -245,7 +304,7 @@ fn area_helper() {
     let mut differ = 0u64;
     let mut first = String::new();
     for index in 0..N {
-        let mut s = common::case_seed(103, index);
+        let mut s = common::case_seed(203, index);
         let poly = if index % 2 == 0 {
             common::point_in_polygon_input(index / 2, &mut s).0
         } else {
@@ -265,24 +324,32 @@ fn area_helper() {
     assert!(differ == 0, "{differ} of {N} polygons differ. The first: {first}");
 }
 
+/// Every way of giving the input its z met every callback, the callbacks ran, and z came out.
+fn z_was_exercised(t: &common::Totals) {
+    assert_eq!(t.z_pairs.len(), 18, "not every pair of z assignment and callback was run");
+    assert!(t.cb_calls > 10_000, "the Z callback hardly ran");
+    assert!(t.nonzero_z_out > 1_000, "hardly any z came out");
+}
+
 #[test]
 fn random_polygons() {
-    let t = common::run_category("random_polygons", 1, 20_000, common::gen_random, Z, rust_execute);
+    let t = common::run_category("random_polygons", 101, 20_000, common::gen_random, Z, rust_execute);
     assert!(t.nonempty > 10_000);
     assert!(t.stat("split_ops") > 0, "no self-intersection was fixed");
     assert!(t.stat("intersect_reorders") > 0);
+    z_was_exercised(&t);
 }
 
 #[test]
 fn huge_coordinates() {
-    let t = common::run_category("huge_coordinates", 2, 12_800, common::gen_huge, Z, rust_execute);
+    let t = common::run_category("huge_coordinates", 102, 12_800, common::gen_huge, Z, rust_execute);
     assert!(t.nonempty > 5_000);
     assert!(t.stat("products_128") > 10_000, "the 128-bit multiply was not reached");
 }
 
 #[test]
 fn coincident_and_collinear() {
-    let t = common::run_category("coincident_and_collinear", 3, 16_000, common::gen_coincident, Z, rust_execute);
+    let t = common::run_category("coincident_and_collinear", 103, 16_000, common::gen_coincident, Z, rust_execute);
     assert!(t.stat("collinear_removed") > 10_000);
     assert!(t.stat("edge_joins") > 0 && t.stat("edge_splits") > 0, "no edges were joined and split");
     assert!(t.stat("horz_joins") > 0);
@@ -290,7 +357,7 @@ fn coincident_and_collinear() {
 
 #[test]
 fn horizontal_edges() {
-    let t = common::run_category("horizontal_edges", 4, 12_000, common::gen_horizontal, Z, rust_execute);
+    let t = common::run_category("horizontal_edges", 104, 12_000, common::gen_horizontal, Z, rust_execute);
     assert!(t.stat("horizontals") > 50_000);
     assert!(t.stat("horz_joins") > 1_000, "no horizontal joins");
     assert!(t.stat("horz_join_splits") > 0, "no horizontal join split a path");
@@ -298,13 +365,13 @@ fn horizontal_edges() {
 
 #[test]
 fn touching_and_overlapping() {
-    let t = common::run_category("touching_and_overlapping", 5, 10_000, common::gen_touching, Z, rust_execute);
+    let t = common::run_category("touching_and_overlapping", 105, 10_000, common::gen_touching, Z, rust_execute);
     assert!(t.stat("edge_joins") > 0);
 }
 
 #[test]
 fn self_intersecting() {
-    let t = common::run_category("self_intersecting", 6, 10_000, common::gen_self_intersecting, Z, rust_execute);
+    let t = common::run_category("self_intersecting", 106, 10_000, common::gen_self_intersecting, Z, rust_execute);
     assert!(t.stat("split_ops") > 100, "no self-intersection was fixed");
     assert!(t.stat("split_new_outrecs") > 0, "no split made a new path");
     assert!(t.stat("intersect_list_max") > 24, "the intersection sort never left its insertion sort");
@@ -312,26 +379,27 @@ fn self_intersecting() {
 
 #[test]
 fn open_subjects() {
-    let t = common::run_category("open_subjects", 7, 14_000, common::gen_open, Z, rust_execute);
+    let t = common::run_category("open_subjects", 107, 14_000, common::gen_open, Z, rust_execute);
     assert!(t.open_paths > 5_000, "no open paths came out");
+    z_was_exercised(&t);
 }
 
 #[test]
 fn nested() {
-    let t = common::run_category("nested", 8, 8_000, common::gen_nested, Z, rust_execute);
+    let t = common::run_category("nested", 108, 8_000, common::gen_nested, Z, rust_execute);
     assert!(t.tree_holes > 1_000 && t.tree_deepest >= 4, "the trees are flat");
     assert!(t.stat("path1_inside_path2_midpoint") > 0);
 }
 
 #[test]
 fn dense_intersections() {
-    let t = common::run_category("dense_intersections", 9, 3_072, common::gen_dense, Z, rust_execute);
+    let t = common::run_category("dense_intersections", 109, 3_072, common::gen_dense, Z, rust_execute);
     assert!(t.stat("intersect_list_max") > 128, "the intersection sort never took its ninther");
     assert!(t.stat("intersect_reorders") > 0);
 }
 
 #[test]
 fn nearly_parallel() {
-    let t = common::run_category("nearly_parallel", 10, 6_016, common::gen_nearly_parallel, Z, rust_execute);
+    let t = common::run_category("nearly_parallel", 110, 6_016, common::gen_nearly_parallel, Z, rust_execute);
     assert!(t.stat("intersect_corrections") > 0, "no intersection point had to be brought back into its scanbeam");
 }

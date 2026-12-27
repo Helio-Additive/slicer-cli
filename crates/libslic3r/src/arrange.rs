@@ -95,6 +95,9 @@ pub fn unscaled(v: &Point) -> crate::geometry::Vec2d {
 // libnest2d (header-only, src/libnest2d/include/libnest2d) — the parts the helpers use
 // ============================================================================
 
+/// libnest2d's `NloptOptimizer` (optimizers/nlopt), over the crate `nlopt_min`.
+pub mod nlopt_optimizer;
+
 /// The libnest2d pieces Arrange.cpp's helpers call, with `RawShape = Slic3r::ExPolygon`,
 /// `Point = Slic3r::Point` (int32 coordinates), `TCompute<Point> = int64_t`
 /// (geometry_traits.hpp:76) and `boost::rational<LargeInt>` (Arrange.cpp:25-32, `LargeInt` is
@@ -3448,7 +3451,7 @@ pub mod nfpplacer {
     /// contour found by the subplex optimizer (30 evaluations, relative score difference 1e-3) over the
     /// offset of the centre from the bounding box's, in units of the box diagonal; the radius is the score.
     pub fn bounding_circle(sh: &ExPolygon) -> super::libnest2d::_Circle {
-        use crate::nlopt::nlopt_optimizer::{bound, NloptOptimizer, StopCriteria};
+        use crate::arrange::nlopt_optimizer::{bound, NloptOptimizer, StopCriteria};
         let ctr = &sh.contour.points;
         if ctr.is_empty() {
             return super::libnest2d::_Circle::new(Point::new(0, 0), 0.0);
@@ -3790,7 +3793,7 @@ pub mod nfpplacer {
         /// the same independent calls on threads, with the same results.
         pub fn _trypack(&mut self, item: &mut _Item, remaining: &[_Item]) -> PackResult {
             use super::libnest2d::{bounding_box_of_boxes, distance, is_inside_box_box, NfpPConfigAlignment};
-            use crate::nlopt::nlopt_optimizer::{bound, NloptOptimizer, OptResult, StopCriteria};
+            use crate::arrange::nlopt_optimizer::{bound, NloptOptimizer, OptResult, StopCriteria};
 
             let mut can_pack = false;
             let mut global_score = f64::MAX;

@@ -1,4 +1,4 @@
-//! What `clipper_core.rs`, `clipper_engine.rs`, `clipper_offset.rs` and `clipper_h.rs` are compiled with as `crate::clipper2`,
+//! What `clipper_core.rs`, `clipper_engine.rs`, `clipper_offset.rs` and `clipper_h.rs` are compiled with as `clipper2`,
 //! the C++ `namespace Clipper2Lib`: the sources without `USINGZ`. `build_xyz.rs` defines
 //! the same names for the build with the macro; the two files are what the macro stands for.
 

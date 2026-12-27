@@ -1,7 +1,7 @@
 //! `include/clipper2/clipper.h` of Clipper2 as the engine pins it (version 1.5.2,
 //! `src/clipper2/Clipper2Lib`): the simple interface to the library, for `Path64`.
-//! Compiled twice, see `mod.rs`. (The file is `clipper_h.rs` because `crate::clipper` is
-//! the older ClipperLib.)
+//! Compiled twice, see `lib.rs`. (The file is `clipper_h.rs` because `clipper.rs` of the crate
+//! `libslic3r` is the older ClipperLib.)
 //!
 //! A name without a suffix is the `Path64` overload or the `int64_t` instance of a
 //! template; `_d` is the `PathD` one. The `PathsD` interface scales by a power of ten
@@ -274,7 +274,7 @@ pub fn ellipse(center: &Point64, radius_x: f64, mut radius_y: f64, mut steps: us
 
     // `std::sin(2 * PI / steps)` and `std::cos(2 * PI / steps)`: one argument, one call
     // of `__sincos_stret` in the reference build.
-    let (si, co) = crate::clipper::sin_cos(2.0 * PI / steps as f64);
+    let (si, co) = crate::sin_cos(2.0 * PI / steps as f64);
     let (mut dx, mut dy) = (co, si);
     let mut result = Path64::with_capacity(steps);
     result.push(point64_from_doubles(center.x as f64 + radius_x, center.y as f64, 0));
@@ -970,7 +970,7 @@ pub fn ellipse_d(center: &PointD, radius_x: f64, mut radius_y: f64, mut steps: u
         steps = (PI * ((radius_x + radius_y) / 2.0).sqrt()) as usize;
     }
 
-    let (si, co) = crate::clipper::sin_cos(2.0 * PI / steps as f64);
+    let (si, co) = crate::sin_cos(2.0 * PI / steps as f64);
     let (mut dx, mut dy) = (co, si);
     let mut result = PathD::with_capacity(steps);
     result.push(PointD::new(center.x + radius_x, center.y));

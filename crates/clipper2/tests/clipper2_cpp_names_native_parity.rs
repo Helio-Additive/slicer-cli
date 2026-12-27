@@ -1,5 +1,5 @@
 //! Clipper2's clipper.h and clipper.core.h free functions under their C++ names (crate
-//! `libslic3r::clipper2`) against the pin's Clipper2 (src/clipper2, libClipper2.a and its headers),
+//! `clipper2`) against the pin's Clipper2 (src/clipper2, libClipper2.a and its headers),
 //! on the random paths of `tests/data/clipper2_cpp_names/gen.cpp` (13 groups of 1,000 calls,
 //! 200 calls per group of the double overloads; gzip -9n). clipper.core.h: GetBounds x3, StripNearEqual x2, StripDuplicates x2,
 //! CrossProduct x2, DotProduct x2, Area x2, GetSegmentIntersectPt, Rect64 Width / Height /
@@ -9,7 +9,7 @@
 //! Ellipse(Rect64), and the PathD / PathsD / RectD / PointD overloads of all of them. Integers and doubles
 //! (bit for bit) must be equal.
 
-use libslic3r::clipper2::*;
+use clipper2::*;
 use std::io::Read;
 
 struct Tok<'a>(std::str::SplitWhitespace<'a>);

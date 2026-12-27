@@ -1,4 +1,4 @@
-//! Native parity of crate::nlopt (NLopt 2.10.1's subplex chain and libnest2d's NloptOptimizer) against
+//! Native parity of nlopt_min (NLopt 2.10.1's subplex chain and libnest2d's NloptOptimizer) against
 //! traces the Homebrew NLopt 2.10.1 library wrote on macOS arm64 (tests/data/nlopt_sbplx):
 //! - v.txt (gen.cpp): LN_SBPLX as libnest2d's placer drives it, 200 cases;
 //! - v2.txt (gen2.cpp): LN_SBPLX and LN_NELDERMEAD with n = 1..8, bounds, starts on a bound, fixed
@@ -10,14 +10,14 @@
 //!   qsort_r_fallback.
 //! Every evaluation point and value, the result code, the minimum, the optimum and the evaluation count
 //! compare bit for bit. Not checked: Linux and Windows builds of the library, the max-time stop.
-use libslic3r::nlopt::nlopt_optimizer::{bound, Bound, NloptOptimizer, OptDir, StopCriteria};
-use libslic3r::nlopt::optimize::nlopt_optimize;
-use libslic3r::nlopt::options::{
+use libslic3r::arrange::nlopt_optimizer::{bound, Bound, NloptOptimizer, OptDir, StopCriteria};
+use nlopt_min::optimize::nlopt_optimize;
+use nlopt_min::options::{
     nlopt_create, nlopt_set_ftol_abs, nlopt_set_ftol_rel, nlopt_set_lower_bounds, nlopt_set_max_objective, nlopt_set_maxeval,
     nlopt_set_min_objective, nlopt_set_stopval, nlopt_set_upper_bounds, nlopt_set_xtol_rel,
 };
-use libslic3r::nlopt::qsort_r::qsort_r_bsd;
-use libslic3r::nlopt::NloptAlgorithm;
+use nlopt_min::qsort_r::qsort_r_bsd;
+use nlopt_min::NloptAlgorithm;
 use std::cell::{Cell, RefCell};
 use std::io::Read;
 use std::rc::Rc;

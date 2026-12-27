@@ -1,5 +1,5 @@
 //! What `clipper_core.rs`, `clipper_engine.rs`, `clipper_offset.rs` and `clipper_h.rs` are compiled with as
-//! `crate::clipper2::clipper2_z`, the C++ `namespace Clipper2Lib_Z`: the sources with
+//! `clipper2::clipper2_z`, the C++ `namespace Clipper2Lib_Z`: the sources with
 //! `USINGZ` (clipper2_z.cpp:1-8). See `build_xy.rs`, which defines the same names for the
 //! build without the macro.
 

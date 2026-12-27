@@ -1,0 +1,9 @@
+[package]
+name = "nlopt-min"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Safe Rust port of the parts of NLopt 2.10.1 that the arrangement of the slicing engines runs: the subplex method over Nelder-Mead"
+publish = false
+
+[dependencies]

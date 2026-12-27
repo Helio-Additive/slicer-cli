@@ -766,7 +766,7 @@ pub fn helper_path(index: u64, s: &mut u64) -> Path {
 }
 
 /// The tests of one build. The file that expands this has `c2` (the module of the build:
-/// `libslic3r::clipper2` or `libslic3r::clipper2::clipper2_z`), `Z`, `mk` (a point of the build
+/// `clipper2` or `clipper2::clipper2_z`), `Z`, `mk` (a point of the build
 /// from x, y, z), `zof` (the z of a point of the build, 0 without Z) and `install_zcb` (gives
 /// the offsetter its Z callback; nothing without Z).
 #[macro_export]
@@ -1086,7 +1086,7 @@ macro_rules! offset_parity_tests {
             for i in 0..n {
                 let x = 2.0 * c2::PI / (3.0 + i as f64 * 0.37);
                 let c = common::cpp_sin_cos(x, Z);
-                let (s_r, c_r) = libslic3r::clipper::sin_cos(x);
+                let (s_r, c_r) = clipper2::sin_cos(x);
                 assert_eq!([s_r.to_bits(), c_r.to_bits()], [c[0], c[1]], "sin_cos({x}) is not what the reference's paired call gives");
                 if x.sin().to_bits() != c[0] || x.cos().to_bits() != c[1] {
                     ulp += 1;

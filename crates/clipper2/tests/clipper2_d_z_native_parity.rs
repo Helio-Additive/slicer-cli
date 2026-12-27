@@ -1,16 +1,19 @@
-//! `src/clipper2/clipper_rectclip.rs` (clipper.rectclip.h and clipper.rectclip.cpp) of Clipper2 with `USINGZ`, `namespace Clipper2Lib_Z`
-//! (`libslic3r::clipper2::clipper2_z`), against the library itself: `cz2_ref_z_ext` of
+//! The double-precision half of Clipper2 with `USINGZ`, `namespace Clipper2Lib_Z`
+//! (`clipper2::clipper2_z`), against the library itself: `cz2_ref_z_ext` of
 //! `clipper2-z-sys`, which is the sources the engine pins
 //! (`references/BambuStudio/src/clipper2/Clipper2Lib`, version 1.5.2) compiled with `USINGZ`,
 //! as `clipper2_z.cpp` of the engine compiles them. The z of every point has to be equal too.
 //!
-//! `RectClip64::Execute` and `RectClipLines64::Execute` (clipper.rectclip.cpp) and the
-//! `RectClip` / `RectClipLines` wrappers of clipper.h, on `Paths64`, one `Path64`, and on
-//! doubles for every precision -8..8 and some outside it (the exception). The answers have to
-//! be equal: the same paths in the same order, each from the same start vertex. The paths
-//! are made about the rectangle: on its edges and corners, inside, outside, around it, along
-//! an edge, across it; the rectangle is small, of one unit, empty, inverted or huge.
-//! `GetSegmentIntersection` and `StartLocsAreClockwise` are compared on their own.
+//! `ClipperD` and `PolyPathD` (clipper.engine.h, clipper.engine.cpp), the `PathsD`
+//! interface of clipper.h (`BooleanOp` and its wrappers, `InflatePaths`, `TrimCollinear`,
+//! `TranslatePath`, `SimplifyPath`, `RamerDouglasPeucker`, `Ellipse`, `MakePath`, the outline
+//! of a PolyTree), clipper.minkowski.h, `ReuseableDataContainer64` with
+//! `ClipperBase::AddReuseableData`, and the templates of clipper.core.h on doubles
+//! (`ScalePath(s)`, `TransformPath(s)`, `ScaleRect`, `Rect<double>`, `GetBounds`,
+//! `StripNearEqual`, `CheckPrecisionRange`, `PointInPolygon`, `Area` and the point
+//! functions). Every double of an answer has to be equal bit for bit. The precisions are
+//! -8..8 and some outside (the library throws: the number of the exception is compared, and
+//! `ErrorCode()` after it).
 //!
 //! The generators, the operations on both sides and the tests are in
 //! `clipper2_ext_parity/mod.rs`.
@@ -18,7 +21,7 @@
 mod clipper2_ext_parity;
 
 use clipper2_ext_parity as common;
-use libslic3r::clipper2::clipper2_z as c2;
+use clipper2::clipper2_z as c2;
 
 const Z: bool = true;
 
@@ -49,4 +52,4 @@ fn install_zcb_d(c: &mut c2::ClipperD, state: std::rc::Rc<std::cell::RefCell<(u6
     }));
 }
 
-rectclip_parity_tests!();
+d_parity_tests!();

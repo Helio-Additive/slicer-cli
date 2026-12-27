@@ -1,5 +1,6 @@
 //! Clipper2 (`src/clipper2/Clipper2Lib` of Bambu Studio, version 1.5.2 as it pins it; `deps_src/clipper2`
-//! of OrcaSlicer, version 2.0.1 with its own changes, is the same files where `v2_0_1()` asks),
+//! of OrcaSlicer, version 2.0.1 with its own changes, is the same files where
+//! `clipper_core::v2_0_1()` asks; [`set_v2_0_1`] picks one for the process),
 //! ported file by file: `clipper_core.rs` is `include/clipper2/clipper.core.h`,
 //! `clipper_engine.rs` is `include/clipper2/clipper.engine.h` and `src/clipper.engine.cpp`,
 //! `clipper_offset.rs` is `include/clipper2/clipper.offset.h` and `src/clipper.offset.cpp`,
@@ -27,8 +28,10 @@
 //!
 //! Not ported: `include/clipper2/clipper.export.h` (a C interface for other languages; no
 //! file of the engine includes it and the engine's build does not compile it) and the
-//! stream operators. The engine's callers are `crate::clipper2_utils` and
-//! `crate::clipper2_z`; they reach `Clipper64`, `ClipperOffset` and clipper.h on `Path64`.
+//! stream operators. The callers in the crate `libslic3r` are `clipper2_utils.rs` and
+//! `clipper2_z.rs`; they reach `Clipper64`, `ClipperOffset` and clipper.h on `Path64`.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[path = "build_xy.rs"]
 mod clipper2_build;
@@ -41,6 +44,18 @@ pub mod clipper_offset;
 pub mod clipper_rectclip;
 
 pub mod clipper2_z;
+mod sin_cos;
+
+pub use sin_cos::sin_cos;
+
+static V2_0_1: AtomicBool = AtomicBool::new(false);
+
+/// Runs Clipper2 as OrcaSlicer builds it, version 2.0.1 with its changes, or as Bambu Studio pins it, 1.5.2, which is
+/// what runs when nobody asks. A program links one of the two in the C++, so this is one choice for the whole process:
+/// it is made once, before the first call.
+pub fn set_v2_0_1(on: bool) {
+    V2_0_1.store(on, Ordering::Relaxed);
+}
 
 pub use clipper_core::*;
 pub use clipper_engine::*;

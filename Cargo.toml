@@ -49,6 +49,9 @@ members = [
     "crates/boost-polygon-voronoi",
     "crates/boost-voronoi-sys",
     "crates/libcxx-sort",
+    "crates/clipper2",
+    "crates/glu-libtess",
+    "crates/nlopt-min",
     "crates/cgal-min",
     "crates/qhull-min",
     "crates/mcut-min",
@@ -115,6 +118,31 @@ debug-assertions = false
 opt-level = 3
 
 [profile.test.package.qhull-min]
+opt-level = 3
+
+# The libraries the engine's polygon, triangulation and arrangement code runs on, in the engine's profiles.
+[profile.dev.package.clipper2]
+debug-assertions = false
+opt-level = 3
+
+[profile.test.package.clipper2]
+debug-assertions = true
+opt-level = 3
+
+[profile.dev.package.glu-libtess]
+debug-assertions = false
+opt-level = 3
+
+[profile.test.package.glu-libtess]
+debug-assertions = true
+opt-level = 3
+
+[profile.dev.package.nlopt-min]
+debug-assertions = false
+opt-level = 3
+
+[profile.test.package.nlopt-min]
+debug-assertions = true
 opt-level = 3
 
 # Tests keep the engine's debug assertions on: several of them guard real

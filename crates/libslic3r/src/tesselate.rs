@@ -10,7 +10,7 @@
 //! triangles (3 consecutive vertices = 1 triangle), honoring the `m_flipped`
 //! winding flag.
 //!
-//! R947: `glu-libtess` is ported to Rust in `crate::glu_libtess` (one file per
+//! R947: `glu-libtess` is ported to Rust in `glu_libtess` (one file per
 //! C file), and with the gate `GLU_LIBTESS_PIN` (faithful, on unless =0) the
 //! wrapper feeds it exactly as Tesselate.cpp does and replays its callbacks
 //! through `tessBegin` / `tessVertex` / `tessEnd` / `tessCombine`; the triangles
@@ -251,13 +251,13 @@ impl GluTessWrapper {
 
     /// Tesselate.cpp:35-54 (one ExPolygon; also the loop body of
     /// Tesselate.cpp:76-96): feed the contour and the holes to glu-libtess
-    /// (`crate::glu_libtess`), the vertex data being the fed (x, y) in mm
+    /// (`glu_libtess`), the vertex data being the fed (x, y) in mm
     /// (`unscale<double>` = `v * SCALING_FACTOR`, libslic3r.h:58), then replay
     /// the tessellator's callbacks through tessBegin / tessVertex / tessEnd.
     /// tessCombine (Tesselate.cpp:159-163) gives a new vertex the combined
     /// (x, y); tessError is a no-op.
     fn tesselate_one_expoly_glu(&mut self, expoly: &ExPolygon) {
-        use crate::glu_libtess::{GluTesselator, TessOut};
+        use glu_libtess::{GluTesselator, TessOut};
         fn combine(new_vertex: &[f64; 3], _data: &[Option<[f64; 2]>; 4], _weight: &[f32; 4]) -> Option<[f64; 2]> {
             Some([new_vertex[0], new_vertex[1]])
         }
@@ -278,8 +278,8 @@ impl GluTessWrapper {
         for ev in std::mem::take(&mut tess.out) {
             match ev {
                 TessOut::Begin(which) => self.tess_begin(match which {
-                    crate::glu_libtess::tess::GL_TRIANGLE_FAN => GlPrimitive::TriangleFan,
-                    crate::glu_libtess::tess::GL_TRIANGLE_STRIP => GlPrimitive::TriangleStrip,
+                    glu_libtess::tess::GL_TRIANGLE_FAN => GlPrimitive::TriangleFan,
+                    glu_libtess::tess::GL_TRIANGLE_STRIP => GlPrimitive::TriangleStrip,
                     _ => GlPrimitive::Triangles,
                 }),
                 TessOut::Vertex(d) => match d {

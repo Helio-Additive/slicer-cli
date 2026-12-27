@@ -9,7 +9,7 @@ use crate::print_config::enums::{BrimType, SupportMaterialStyle};
 use crate::print_config::is_bbl_printer;
 use crate::support::support_parameters::SupportParameters;
 use libslic3r::clipper::JoinType;
-use libslic3r::clipper2::clipper2_z::ClipType;
+use clipper2::clipper2_z::ClipType;
 use libslic3r::extrusion_entity::{ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionMultiPath, ExtrusionPath, ExtrusionRole};
 use libslic3r::flow::{Flow, FlowResult};
 use libslic3r::geometry::{ExPolygon, ExPolygons, Point, Polygon, Polygons, Polylines};

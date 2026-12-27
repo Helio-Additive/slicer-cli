@@ -120,19 +120,20 @@ def rows_of_unpaired(units, name, rust_index):
 
 
 # C++ the engine compiles that sits outside `src/libslic3r`: a unit name for the checklist, the
-# files, and the Rust file that ports it. ClipperLib is what `clipper-z-sys` wraps.
+# files, and the Rust file that ports it, in `crates/libslic3r/src` or, from `crates/` on, in a crate of its own.
+# ClipperLib is what `clipper-z-sys` wraps.
 EXTRA_UNITS = [
     ("clipper/clipper", ["clipper/clipper.cpp", "clipper/clipper.hpp"], "clipper.rs"),
-    ("clipper2/clipper.core", ["clipper2/Clipper2Lib/include/clipper2/clipper.core.h"], "clipper2/clipper_core.rs"),
+    ("clipper2/clipper.core", ["clipper2/Clipper2Lib/include/clipper2/clipper.core.h"], "crates/clipper2/src/clipper_core.rs"),
     ("clipper2/clipper.engine", ["clipper2/Clipper2Lib/src/clipper.engine.cpp",
-                                 "clipper2/Clipper2Lib/include/clipper2/clipper.engine.h"], "clipper2/clipper_engine.rs"),
-    ("clipper2/clipper", ["clipper2/Clipper2Lib/include/clipper2/clipper.h"], "clipper2/clipper_h.rs"),
+                                 "clipper2/Clipper2Lib/include/clipper2/clipper.engine.h"], "crates/clipper2/src/clipper_engine.rs"),
+    ("clipper2/clipper", ["clipper2/Clipper2Lib/include/clipper2/clipper.h"], "crates/clipper2/src/clipper_h.rs"),
     ("clipper2/clipper.offset", ["clipper2/Clipper2Lib/src/clipper.offset.cpp",
-                                 "clipper2/Clipper2Lib/include/clipper2/clipper.offset.h"], "clipper2/clipper_offset.rs"),
+                                 "clipper2/Clipper2Lib/include/clipper2/clipper.offset.h"], "crates/clipper2/src/clipper_offset.rs"),
     ("clipper2/clipper.rectclip", ["clipper2/Clipper2Lib/src/clipper.rectclip.cpp",
-                                   "clipper2/Clipper2Lib/include/clipper2/clipper.rectclip.h"], "clipper2/clipper_rectclip.rs"),
+                                   "clipper2/Clipper2Lib/include/clipper2/clipper.rectclip.h"], "crates/clipper2/src/clipper_rectclip.rs"),
     ("clipper2/clipper.minkowski", ["clipper2/Clipper2Lib/include/clipper2/clipper.minkowski.h"],
-     "clipper2/clipper_minkowski.rs"),
+     "crates/clipper2/src/clipper_minkowski.rs"),
 ]
 
 
@@ -140,7 +141,7 @@ def rows_of_extra(name, files, rust, verified):
     """Rows of a unit outside libslic3r: a function is ported when the Rust file has one of
     that name, verified when the evidence list names it."""
     src_root = os.path.dirname(fm.CPP_ROOT)
-    rs_path = os.path.join(fm.RS_ROOT, rust)
+    rs_path = os.path.join(fm.REPO if rust.startswith("crates/") else fm.RS_ROOT, rust)
     # Every Rust function of a name (an overload under the C++ name through a trait counts as one more).
     have = defaultdict(list)
     rs_files = []

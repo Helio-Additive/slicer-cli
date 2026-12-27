@@ -3,7 +3,7 @@
 //! the C++-named entry points (`scale_rect`, `scale_path`, `scale_paths`, `transform_path`, `transform_paths`, the
 //! instantiations clipper.h uses) and every other instantiation, results, error codes and throws (a zero scale or a
 //! scale out of range: the engine's Clipper2 throws, the port returns the error) bit for bit.
-use libslic3r::clipper2::*;
+use clipper2::*;
 use std::io::Read;
 
 fn hd(s: &str) -> f64 {

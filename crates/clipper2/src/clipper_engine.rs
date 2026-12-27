@@ -1,6 +1,6 @@
 //! `include/clipper2/clipper.engine.h` and `src/clipper.engine.cpp` of Clipper2 as the
 //! engine pins it (version 1.5.2, `src/clipper2/Clipper2Lib`): the polygon clipping module,
-//! `ClipperBase` and `Clipper64`. Compiled twice, see `mod.rs`; `super::clipper2_build` is
+//! `ClipperBase` and `Clipper64`. Compiled twice, see `lib.rs`; `super::clipper2_build` is
 //! the build file that stands for `USINGZ`, and `if USINGZ { .. }` is an `#ifdef USINGZ` arm.
 //!
 //! The C++ links its objects with pointers: vertices, local minima, edges (`Active`),
@@ -3190,7 +3190,7 @@ impl ClipperBase {
         // `std::sort` of libc++, which is not stable: the order of nodes at one point is
         // what that algorithm leaves.
         self.stats.intersect_list_max = self.stats.intersect_list_max.max(self.intersect_nodes_.len() as u64);
-        crate::clipper::libcxx_sort(&mut self.intersect_nodes_, intersect_list_sort);
+        libcxx_sort::libcxx_sort(&mut self.intersect_nodes_, intersect_list_sort);
         //Now as we process these intersections, we must sometimes adjust the order
         //to ensure that intersecting edges are always adjacent ...
 

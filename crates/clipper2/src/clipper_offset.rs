@@ -1,13 +1,13 @@
 //! `include/clipper2/clipper.offset.h` and `src/clipper.offset.cpp` of Clipper2 as the
 //! engine pins it (version 1.5.2, `src/clipper2/Clipper2Lib`): Path Offset (Inflate/Shrink).
-//! Compiled twice, see `mod.rs`; `super::clipper2_build` is the build file that stands for
+//! Compiled twice, see `lib.rs`; `super::clipper2_build` is the build file that stands for
 //! `USINGZ`.
 //!
 //! Floating point follows the reference build (Apple clang, arm64, `-ffp-contract=on`): a
 //! product that feeds a sum or a difference inside one expression is fused, and is a
 //! `mul_add` here; a product passed as an argument, kept in a variable or returned by a
 //! function is rounded first. `std::sin(a)` and `std::cos(a)` of one argument are one call
-//! of `__sincos_stret` in an optimized build of the C++ (`crate::clipper::sin_cos`).
+//! of `__sincos_stret` in an optimized build of the C++ (`crate::sin_cos`).
 
 use super::clipper2_build::{bind_zcb, point_set_z, point_xyz, point_z, pointd_xyz};
 use super::clipper_core::*;
@@ -677,7 +677,7 @@ impl ClipperOffset {
                 if self.arc_tolerance_ > FLOATING_POINT_TOLERANCE { std_min(abs_delta, self.arc_tolerance_) } else { abs_delta * ARC_CONST };
             let steps_per_360 = std_min(PI / (1.0 - arc_tol / abs_delta).acos(), abs_delta * PI);
             // `std::sin(2 * PI / steps_per_360)` and `std::cos(2 * PI / steps_per_360)`
-            (self.step_sin_, self.step_cos_) = crate::clipper::sin_cos(2.0 * PI / steps_per_360);
+            (self.step_sin_, self.step_cos_) = crate::sin_cos(2.0 * PI / steps_per_360);
             if self.group_delta_ < 0.0 {
                 self.step_sin_ = -self.step_sin_;
             }
@@ -929,7 +929,7 @@ impl ClipperOffset {
 
             let steps_per_360 = std_min(PI / (1.0 - arc_tol / abs_delta).acos(), abs_delta * PI);
             // `std::sin(2 * PI / steps_per_360)` and `std::cos(2 * PI / steps_per_360)`
-            (self.step_sin_, self.step_cos_) = crate::clipper::sin_cos(2.0 * PI / steps_per_360);
+            (self.step_sin_, self.step_cos_) = crate::sin_cos(2.0 * PI / steps_per_360);
             if self.group_delta_ < 0.0 {
                 self.step_sin_ = -self.step_sin_;
             }

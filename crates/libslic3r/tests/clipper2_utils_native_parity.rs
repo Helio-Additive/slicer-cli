@@ -1,6 +1,6 @@
 //! The engine's Clipper2 wrappers against the C++ they stand for, on generated inputs:
 //! every function of Clipper2Utils.cpp in `clipper2_utils.rs` and the two of `clipper2_z.rs`.
-//! They run on `crate::clipper2`, the Rust port of the Clipper2 the engine pins (1.5.2); the
+//! They run on `clipper2`, the Rust port of the Clipper2 the engine pins (1.5.2); the
 //! C++ side is `clipper2-z-sys`, built from the same sources:
 //!  - `rust_arm_is_the_pin`: `union_ex_2`, `union_ex_2_expolygons`, `offset_ex_2`,
 //!    `offset2_ex_2`, `intersection_pl_2`, `diff_pl_2` against the calls Clipper2Utils.cpp
@@ -12,7 +12,7 @@
 //! Equal, always. What Clipper2 1.5.4 does otherwise (the version the engine reached through
 //! `clipper2c-sys` until R905) is recorded in docs/rust-engine/parity/not-ported.md.
 
-#[path = "clipper2_engine_parity/mod.rs"]
+#[path = "../../clipper2/tests/clipper2_engine_parity/mod.rs"]
 mod engine;
 
 use engine::{below, between, case_seed, chance, r};

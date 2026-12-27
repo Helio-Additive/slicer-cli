@@ -1,5 +1,5 @@
 //! OrcaSlicer's `ClipperUtils.cpp` and `ClipperUtils.hpp`. It has no ClipperLib: every polygon operation runs on
-//! Clipper2 2.0.1 (`libslic3r::clipper2`), and the functions here make that library answer in Clipper1's terms.
+//! Clipper2 2.0.1 (`clipper2`), and the functions here make that library answer in Clipper1's terms.
 //!
 //! The overloads of ClipperUtils.hpp are the shared ones, `libslic3r::clipper_utils::cpp`; they ask
 //! [`OrcaClipperUtils`] (the trait [`Clipper2Utils`]) instead of ClipperLib. The calls with their default
@@ -7,7 +7,7 @@
 //! what OrcaSlicer added to the header.
 
 use libslic3r::clipper::{libcxx_sort, ClipType, EndType, JoinType, PolyFillType};
-use libslic3r::clipper2::{self as c2, Clipper64, ClipperOffset, Path64, Paths64, Point64, PolyPath64, PolyTree64, Rect64};
+use clipper2::{self as c2, Clipper64, ClipperOffset, Path64, Paths64, Point64, PolyPath64, PolyTree64, Rect64};
 use libslic3r::clipper_utils::cpp::{
     clip_clipper_polygon_with_subject_bbox, ClipClipperPolygons, Clipper2Utils, ExPolygonsProvider, Expand, MultiPointsProvider, Provider, CLIPPER_OFFSET_SHORTEST_EDGE_FACTOR,
     DEFAULT_JOIN_TYPE,

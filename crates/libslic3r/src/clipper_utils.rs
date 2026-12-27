@@ -4509,7 +4509,7 @@ pub mod cpp {
     use crate::clipper::{ClipType, EndType, IntPoint, JoinType, Path, Paths, PolyFillType, PolyTree};
     use crate::geometry::{ExPolygon, ExPolygons, Line, Lines, Point, Points, Polygon, Polygons, Polyline, Polylines};
     use crate::surface::Surface;
-    use crate::clipper2::{Path64, Paths64, Point64};
+    use clipper2::{Path64, Paths64, Point64};
 
     /// The bounding box the functions of this module take: its `min` and `max` are read, as the C++ reads them.
     pub type BoundingBox = crate::geometry::BoundingBox;

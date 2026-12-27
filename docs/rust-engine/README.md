@@ -15,7 +15,8 @@ program built from it; it is not packaged.
 | `crates/eigen-transform/` | Safe Rust port of the affine Eigen operations used to transform mesh vertices and compose transforms during slicing |
 | `crates/boost-polygon-voronoi/` | Safe Rust port of the Boost.Polygon point and segment Voronoi builder. The engine uses it for Arachne and medial-axis geometry |
 | `crates/libcxx-sort/` | Safe Rust port of libc++ comparator sorting and its heap fallback. The engine's polygon sweeps and the Voronoi builder use the same tie ordering |
-| `crates/eigen-min/`, `cgal-min/`, `qhull-min/`, `mcut-min/`, `libnoise-min/` | The parts of Eigen, CGAL, Qhull, mcut and libnoise that the engine reaches, ported to Rust with the same results to the last bit |
+| `crates/eigen-min/`, `cgal-min/`, `qhull-min/`, `mcut-min/`, `libnoise-min/`, `nlopt-min/` | The parts of Eigen, CGAL, Qhull, mcut, libnoise and NLopt that the engine reaches, ported to Rust with the same results to the last bit |
+| `crates/clipper2/`, `glu-libtess/` | Clipper2 (Bambu Studio's 1.5.2 and OrcaSlicer's 2.0.1) and the GLU tessellator, ported to Rust file by file |
 | `crates/nanosvg/` | Safe Rust port of NanoSVG's XML callbacks, coordinate units, lines, polygons, polylines, circles, ellipses, sharp and rounded rectangles, and transformed cubic paths with curve bounds. The engine linearizes these paths. Full styled shapes and image parsing remain partial |
 | `crates/clipper-z-sys/`, `clipper2-z-sys/`, `eigen-transform-sys/`, `boost-voronoi-sys/` | The C++ the port replaced, behind C shims: Bambu's ClipperLib and ClipperLib_Z, Clipper2 with `USINGZ`, Eigen's f32 transforms, boost::polygon voronoi. None is a dependency of the engine any more (R883, R884, R903, R906); they are dev-dependencies, the reference the `*_native_parity` tests compare the Rust with |
 | Root `Cargo.toml` and `src/` | `slicer_cli-rust` (`src/engine_cli.rs`) and `slicer-parity` (`src/parity/`) |
@@ -567,7 +568,7 @@ order; a raft is not laid yet.
 
 R1027 brought the arrangement's optimizer and placer into the engine and went
 on with the job on the defaults; the fixtures and the eight jobs above keep
-their bytes. `crate::nlopt` is a port of NLopt's subplex chain (sbplx.c,
+their bytes. `crates/nlopt-min` is a port of NLopt's subplex chain (sbplx.c,
 nldrmd.c, redblack.c, stop.c, qsort_r.c) and of libnest2d's `NloptOptimizer`;
 it replays 1,320 recorded optimizer runs evaluation by evaluation, bit for bit.
 On it, `arrange::nfpplacer` has libnest2d's `EdgeCache`, `calcnfp` and the
@@ -1345,7 +1346,7 @@ object per build item, and the arrangement's settings read as doubles
   `--slice`, `slicer_cli`
   arranges them (main.cpp 11178-11246) with libnest2d's nester. Of that, the
   engine has the no-fit polygon of two convex shapes and the placer's bed and
-  vertex helpers (R1026), the optimizer (`crate::nlopt`) and the placer's
+  vertex helpers (R1026), the optimizer (`crates/nlopt-min`) and the placer's
   edge cache, `calcnfp` and `trypack` for a box bed (R1027), and the
   arrangement's own object function for a box bed (Arrange.cpp 286-823;
   R1028), and `_Nester::execute`, the first-fit selection, the placer's

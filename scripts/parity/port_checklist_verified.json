@@ -225,7 +225,7 @@
  {
   "unit": "clipper2/clipper.core",
   "round": "904",
-  "evidence": "tests/clipper2_engine_native_parity.rs and clipper2_engine_z_native_parity.rs: Clipper64::Execute equal to Clipper2 built from the pin's sources on 111,888 cases per build (every clip type, fill rule and option; paths, trees, open paths, Z and callback calls), and the clipper.core.h helpers compared bit for bit on 400,000 inputs",
+  "evidence": "crates/clipper2/tests/clipper2_engine_native_parity.rs and clipper2_engine_z_native_parity.rs: Clipper64::Execute equal to Clipper2 built from the pin's sources on 111,888 cases per build (every clip type, fill rule and option; paths, trees, open paths, Z and callback calls), and the clipper.core.h helpers compared bit for bit on 400,000 inputs",
   "functions": [
    "Area",
    "AsPath",
@@ -270,7 +270,7 @@
  {
   "unit": "clipper2/clipper.engine",
   "round": "904",
-  "evidence": "tests/clipper2_engine_native_parity.rs and clipper2_engine_z_native_parity.rs: Clipper64::Execute equal to Clipper2 built from the pin's sources on 111,888 cases per build (every clip type, fill rule and option; paths, trees, open paths, Z and callback calls), and the clipper.core.h helpers compared bit for bit on 400,000 inputs",
+  "evidence": "crates/clipper2/tests/clipper2_engine_native_parity.rs and clipper2_engine_z_native_parity.rs: Clipper64::Execute equal to Clipper2 built from the pin's sources on 111,888 cases per build (every clip type, fill rule and option; paths, trees, open paths, Z and callback calls), and the clipper.core.h helpers compared bit for bit on 400,000 inputs",
   "functions": [
    "AddChild",
    "AddClip",
@@ -477,7 +477,7 @@
  {
   "unit": "clipper2/clipper",
   "round": "905",
-  "evidence": "tests/clipper2_offset_native_parity.rs and clipper2_offset_z_native_parity.rs: 134,000 and 138,000 offsets (every join and end type, paths and trees), 354,867 helper calls and 12,000 boolean calls per build, equal to Clipper2 built from the pin's sources",
+  "evidence": "crates/clipper2/tests/clipper2_offset_native_parity.rs and clipper2_offset_z_native_parity.rs: 134,000 and 138,000 offsets (every join and end type, paths and trees), 354,867 helper calls and 12,000 boolean calls per build, equal to Clipper2 built from the pin's sources",
   "functions": [
    "BooleanOp",
    "CheckPolytreeFullyContainsChildren",
@@ -507,7 +507,7 @@
  {
   "unit": "clipper2/clipper.offset",
   "round": "905",
-  "evidence": "tests/clipper2_offset_native_parity.rs and clipper2_offset_z_native_parity.rs: 134,000 and 138,000 offsets (every join and end type, paths and trees), 354,867 helper calls and 12,000 boolean calls per build, equal to Clipper2 built from the pin's sources",
+  "evidence": "crates/clipper2/tests/clipper2_offset_native_parity.rs and clipper2_offset_z_native_parity.rs: 134,000 and 138,000 offsets (every join and end type, paths and trees), 354,867 helper calls and 12,000 boolean calls per build, equal to Clipper2 built from the pin's sources",
   "functions": [
    "AlmostZero",
    "ClipperOffset::AddPath",
@@ -548,7 +548,7 @@
  {
   "unit": "clipper2/clipper.rectclip",
   "round": "907",
-  "evidence": "tests/clipper2_rectclip_native_parity.rs and clipper2_rectclip_z_native_parity.rs: 176,000 cases per build (RectClip and RectClipLines on integer and double paths, GetSegmentIntersection, StartLocsAreClockwise), equal to Clipper2 built from the pin's sources",
+  "evidence": "crates/clipper2/tests/clipper2_rectclip_native_parity.rs and clipper2_rectclip_z_native_parity.rs: 176,000 cases per build (RectClip and RectClipLines on integer and double paths, GetSegmentIntersection, StartLocsAreClockwise), equal to Clipper2 built from the pin's sources",
   "functions": [
    "AddToEdge",
    "AreOpposites",
@@ -585,7 +585,7 @@
  {
   "unit": "clipper2/clipper.minkowski",
   "round": "907",
-  "evidence": "tests/clipper2_d_native_parity.rs and clipper2_d_z_native_parity.rs: MinkowskiSum and MinkowskiDiff on Path64 and PathD among 32,500 helper cases per build, equal to Clipper2 built from the pin's sources",
+  "evidence": "crates/clipper2/tests/clipper2_d_native_parity.rs and clipper2_d_z_native_parity.rs: MinkowskiSum and MinkowskiDiff on Path64 and PathD among 32,500 helper cases per build, equal to Clipper2 built from the pin's sources",
   "functions": [
    "Minkowski",
    "MinkowskiDiff",
@@ -596,7 +596,7 @@
  {
   "unit": "clipper2/clipper",
   "round": "907",
-  "evidence": "tests/clipper2_d_native_parity.rs, clipper2_rectclip_native_parity.rs and their Z twins: 80,000 cases on doubles and 176,000 rectangle clips per build, equal to Clipper2 built from the pin's sources",
+  "evidence": "crates/clipper2/tests/clipper2_d_native_parity.rs, clipper2_rectclip_native_parity.rs and their Z twins: 80,000 cases on doubles and 176,000 rectangle clips per build, equal to Clipper2 built from the pin's sources",
   "functions": [
    "MakePath",
    "MakePathD",
@@ -615,7 +615,7 @@
  {
   "unit": "clipper2/clipper.core",
   "round": "907",
-  "evidence": "tests/clipper2_d_native_parity.rs and clipper2_d_z_native_parity.rs: 80,000 cases per build over the double instances, scaling, RectD and the precision check, equal by bits to Clipper2 built from the pin's sources",
+  "evidence": "crates/clipper2/tests/clipper2_d_native_parity.rs and clipper2_d_z_native_parity.rs: 80,000 cases per build over the double instances, scaling, RectD and the precision check, equal by bits to Clipper2 built from the pin's sources",
   "functions": [
    "CheckPrecisionRange",
    "Clipper2Exception::what",
@@ -636,7 +636,7 @@
  {
   "unit": "clipper2/clipper.engine",
   "round": "907",
-  "evidence": "tests/clipper2_d_native_parity.rs and clipper2_d_z_native_parity.rs: ClipperD, PolyPathD and ReuseableDataContainer64 on 34,000 cases per build, equal by bits to Clipper2 built from the pin's sources",
+  "evidence": "crates/clipper2/tests/clipper2_d_native_parity.rs and clipper2_d_z_native_parity.rs: ClipperD, PolyPathD and ReuseableDataContainer64 on 34,000 cases per build, equal by bits to Clipper2 built from the pin's sources",
   "functions": [
    "BuildPathD",
    "ClipperBase::AddReuseableData",
@@ -4525,7 +4525,7 @@
  {
   "unit": "Tesselate",
   "round": 947,
-  "evidence": "tests/tesselate_native_parity.rs (tesselate_native_parity): the pin's Tesselate.cpp triangulation (9-247) over glu-libtess, ported line for line into src/glu_libtess (GLU_LIBTESS_PIN), against tests/data/tesselate/gen.cpp on 500 random ExPolygons with holes (37,173 pin triangles; 323 cases through the combine callback with 7,133 intersection vertices): 0 differ on each of the six functions; with the gate at 0 (earcut), all 500 differ.",
+  "evidence": "tests/tesselate_native_parity.rs (tesselate_native_parity): the pin's Tesselate.cpp triangulation (9-247) over glu-libtess, ported line for line into crates/glu-libtess (GLU_LIBTESS_PIN), against tests/data/tesselate/gen.cpp on 500 random ExPolygons with holes (37,173 pin triangles; 323 cases through the combine callback with 7,133 intersection vertices): 0 differ on each of the six functions; with the gate at 0 (earcut), all 500 differ.",
   "functions": [
    "triangulate_expolygon_3d",
    "triangulate_expolygons_3d",
@@ -5152,7 +5152,7 @@
  {
   "unit": "clipper2/clipper",
   "round": 953,
-  "evidence": "tests/clipper2_cpp_names_native_parity.rs against tests/data/clipper2_cpp_names/gen.cpp (vectors.txt.gz, 1.97 MB), which calls the pin's Clipper2 (src/clipper2: clipper.h over libClipper2.a): 78 groups, 0 mismatches, integers exact and doubles bit for bit. Path64 overloads, 1,000 calls each on random stars and point clouds with repeated and collinear points: BooleanOp (all four clip types, all four fill rules), Intersect, Union (subjects + clips, and subjects only), Difference, Xor, InflatePaths (all join and end types, miter limit, arc tolerance), TranslatePath, TranslatePaths, RectClip (paths, path), RectClipLines (lines, line), TrimCollinear (open and closed), Ellipse(Point64 center), RamerDouglasPeucker (path, paths), SimplifyPath, Distance, Length, NearCollinear. Double overloads, 200 calls each: BooleanOp, Intersect, Union x2, Difference, Xor, InflatePaths with PathsD and precision 0-4, TranslatePath(s) with PathD, RectClip x2 and RectClipLines x2 with RectD, TrimCollinear(PathD, precision), Ellipse(PointD), Ellipse(Rect64), RamerDouglasPeucker x2, SimplifyPath, Length on PathD, MakePath(std::vector<int64_t>), MakePathD(std::vector<double>). Rust: clipper2/clipper_h.rs (boolean_op, intersect, union, union_subjects, difference, xor, inflate_paths, translate_path(s), rect_clip(_path), rect_clip_lines(_path), trim_collinear, ellipse, ellipse_rect, ramer_douglas_peucker(_paths), simplify_path, distance, length, near_collinear, make_path, make_path_d and the _d forms).",
+  "evidence": "crates/clipper2/tests/clipper2_cpp_names_native_parity.rs against crates/clipper2/tests/data/clipper2_cpp_names/gen.cpp (vectors.txt.gz, 1.97 MB), which calls the pin's Clipper2 (src/clipper2: clipper.h over libClipper2.a): 78 groups, 0 mismatches, integers exact and doubles bit for bit. Path64 overloads, 1,000 calls each on random stars and point clouds with repeated and collinear points: BooleanOp (all four clip types, all four fill rules), Intersect, Union (subjects + clips, and subjects only), Difference, Xor, InflatePaths (all join and end types, miter limit, arc tolerance), TranslatePath, TranslatePaths, RectClip (paths, path), RectClipLines (lines, line), TrimCollinear (open and closed), Ellipse(Point64 center), RamerDouglasPeucker (path, paths), SimplifyPath, Distance, Length, NearCollinear. Double overloads, 200 calls each: BooleanOp, Intersect, Union x2, Difference, Xor, InflatePaths with PathsD and precision 0-4, TranslatePath(s) with PathD, RectClip x2 and RectClipLines x2 with RectD, TrimCollinear(PathD, precision), Ellipse(PointD), Ellipse(Rect64), RamerDouglasPeucker x2, SimplifyPath, Length on PathD, MakePath(std::vector<int64_t>), MakePathD(std::vector<double>). Rust: crates/clipper2/src/clipper_h.rs (boolean_op, intersect, union, union_subjects, difference, xor, inflate_paths, translate_path(s), rect_clip(_path), rect_clip_lines(_path), trim_collinear, ellipse, ellipse_rect, ramer_douglas_peucker(_paths), simplify_path, distance, length, near_collinear, make_path, make_path_d and the _d forms).",
   "functions": [
    "BooleanOp",
    "Intersect",
@@ -5178,7 +5178,7 @@
  {
   "unit": "clipper2/clipper.core",
   "round": 953,
-  "evidence": "tests/clipper2_cpp_names_native_parity.rs, same generator (clipper.core.h of the pin's src/clipper2), 0 mismatches: GetBounds(Path64), GetBounds(Paths64), GetBounds<double, int64_t>(Path64), GetBounds(PathD), GetBounds(PathsD); StripNearEqual (Path64, Paths64, PathD, PathsD); StripDuplicates (Path64, Paths64, PathD, PathsD; open and closed); CrossProduct and DotProduct (three Point64, two PointD vectors, three PointD, two Point64 vectors); Area (Path64, Paths64, PathD, PathsD); GetSegmentIntersectPt (Point64 with a fifth collinear, PointD); Rect64 Width / Height / Contains(Point64) / Contains(Rect64); RectD Width / Height / Contains(PointD). 1,000 calls per Path64 group, 200 per double group. Rust: clipper2/clipper_core.rs.",
+  "evidence": "crates/clipper2/tests/clipper2_cpp_names_native_parity.rs, same generator (clipper.core.h of the pin's src/clipper2), 0 mismatches: GetBounds(Path64), GetBounds(Paths64), GetBounds<double, int64_t>(Path64), GetBounds(PathD), GetBounds(PathsD); StripNearEqual (Path64, Paths64, PathD, PathsD); StripDuplicates (Path64, Paths64, PathD, PathsD; open and closed); CrossProduct and DotProduct (three Point64, two PointD vectors, three PointD, two Point64 vectors); Area (Path64, Paths64, PathD, PathsD); GetSegmentIntersectPt (Point64 with a fifth collinear, PointD); Rect64 Width / Height / Contains(Point64) / Contains(Rect64); RectD Width / Height / Contains(PointD). 1,000 calls per Path64 group, 200 per double group. Rust: crates/clipper2/src/clipper_core.rs.",
   "functions": [
    "GetBounds",
    "StripNearEqual",
@@ -7654,7 +7654,7 @@
  {
   "unit": "clipper2/clipper.core",
   "round": 1042,
-  "evidence": "tests/clipper2_scale_native_parity.rs (clipper2_scale_matches_the_pin) against tests/data/clipper2_scale/gen.cpp (the pin's Clipper2 clipper.core.h templates compiled with the engine's flags): clipper2/clipper_core.rs scale_rect (ScaleRect<int64_t, double>) and the other three ScaleRect instantiations on 2,000 random rectangles and scales; scale_path (ScalePath<int64_t, double>, scale_x / scale_y) and ScalePath<double, int64_t> with one scale, transform_path (TransformPath<int64_t, double>) and TransformPath<double, int64_t> on 1,500 random paths; scale_paths (ScalePaths<int64_t, double>, with the range check of an integral target) and ScalePaths<double, int64_t> with one scale, transform_paths on 500 random path sets: results, error codes and the 486 throws (zero scales and scales out of range, where the engine's Clipper2 throws and the port returns the error) equal bit for bit.",
+  "evidence": "crates/clipper2/tests/clipper2_scale_native_parity.rs (clipper2_scale_matches_the_pin) against crates/clipper2/tests/data/clipper2_scale/gen.cpp (the pin's Clipper2 clipper.core.h templates compiled with the engine's flags): crates/clipper2/src/clipper_core.rs scale_rect (ScaleRect<int64_t, double>) and the other three ScaleRect instantiations on 2,000 random rectangles and scales; scale_path (ScalePath<int64_t, double>, scale_x / scale_y) and ScalePath<double, int64_t> with one scale, transform_path (TransformPath<int64_t, double>) and TransformPath<double, int64_t> on 1,500 random paths; scale_paths (ScalePaths<int64_t, double>, with the range check of an integral target) and ScalePaths<double, int64_t> with one scale, transform_paths on 500 random path sets: results, error codes and the 486 throws (zero scales and scales out of range, where the engine's Clipper2 throws and the port returns the error) equal bit for bit.",
   "functions": [
    "ScaleRect",
    "ScalePath",

@@ -1,4 +1,4 @@
-//! `src/clipper2/clipper_rectclip.rs` (clipper.rectclip.h and clipper.rectclip.cpp) of Clipper2 without Z, `namespace Clipper2Lib` (`libslic3r::clipper2`), against the
+//! `src/clipper_rectclip.rs` (clipper.rectclip.h and clipper.rectclip.cpp) of Clipper2 without Z, `namespace Clipper2Lib` (`clipper2`), against the
 //! library itself: `cz2_ref_xy_ext` of `clipper2-z-sys`, which is the sources the engine pins
 //! (`references/BambuStudio/src/clipper2/Clipper2Lib`, version 1.5.2) compiled without
 //! `USINGZ`, as the engine compiles them.
@@ -17,7 +17,7 @@
 mod clipper2_ext_parity;
 
 use clipper2_ext_parity as common;
-use libslic3r::clipper2 as c2;
+use clipper2 as c2;
 
 const Z: bool = false;
 

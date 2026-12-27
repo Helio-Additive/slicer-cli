@@ -1,7 +1,7 @@
 //! ClipperZUtils.{hpp,cpp}: boolean operations on paths whose points carry a third number through the operation.
 //! OrcaSlicer does them with Clipper2's build with Z; the two other engines use ClipperLib 1.
 
-use libslic3r::clipper2::clipper2_z::{ClipType, Clipper64, FillRule, Path64, Paths64, Point64, ZCallback64};
+use clipper2::clipper2_z::{ClipType, Clipper64, FillRule, Path64, Paths64, Point64, ZCallback64};
 use libslic3r::geometry::{ExPolygon, Point};
 use std::cell::RefCell;
 use std::rc::Rc;

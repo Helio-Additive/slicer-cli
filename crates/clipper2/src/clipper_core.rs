@@ -1,6 +1,6 @@
 //! `include/clipper2/clipper.core.h` of Clipper2 as the engine pins it (version 1.5.2,
 //! `src/clipper2/Clipper2Lib`): the structures and functions the clipping engine is built
-//! on, for `Point64`. Compiled twice, see `mod.rs`; `super::clipper2_build` is the build
+//! on, for `Point64`. Compiled twice, see `lib.rs`; `super::clipper2_build` is the build
 //! file that stands for `USINGZ`.
 //!
 //! The reference is built by Apple clang for arm64, where `-ffp-contract=on` is the default:
@@ -28,11 +28,11 @@ use std::cell::Cell;
 use super::clipper2_build::{point_set_z, point_xyz, point_z, pointd_xyz, pointd_z};
 pub use super::clipper2_build::{Point64, PointD, ZCallback64, ZCallbackD, USINGZ};
 
-/// Whether the engine builds Clipper2 2.0.1 (see [`crate::engine::ClipperLib::Clipper2`]); the code is 1.5.2's where
-/// nothing asks, and the comments that say 2.0.1 cite that version's files.
+/// Whether the process runs Clipper2 2.0.1 ([`crate::set_v2_0_1`]); the code is 1.5.2's where nothing asks, and the
+/// comments that say 2.0.1 cite that version's files.
 #[inline(always)]
 pub(crate) fn v2_0_1() -> bool {
-    crate::engine::clipper_lib() == crate::engine::ClipperLib::Clipper2
+    crate::V2_0_1.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 // clipper.core.h:51-56 error codes (2^n)

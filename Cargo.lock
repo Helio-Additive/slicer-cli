@@ -291,6 +291,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "clipper2"
+version = "0.1.0"
+dependencies = [
+ "clipper2-z-sys",
+ "flate2",
+ "libcxx-sort",
+]
+
+[[package]]
 name = "clipper2-z-sys"
 version = "0.1.0"
 dependencies = [
@@ -593,6 +602,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "glu-libtess"
+version = "0.1.0"
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -771,6 +784,7 @@ dependencies = [
  "chrono",
  "clap",
  "clipper-z-sys",
+ "clipper2",
  "clipper2-z-sys",
  "criterion",
  "earcutr",
@@ -779,6 +793,7 @@ dependencies = [
  "eigen-transform-sys",
  "env_logger",
  "flate2",
+ "glu-libtess",
  "libcxx-sort",
  "libnoise-min",
  "libslic3r",
@@ -786,6 +801,7 @@ dependencies = [
  "mcut-min",
  "nalgebra",
  "nanosvg",
+ "nlopt-min",
  "ordered-float 4.6.0",
  "parking_lot",
  "pretty_assertions",
@@ -813,6 +829,7 @@ dependencies = [
 name = "libslic3r-orca"
 version = "0.1.0"
 dependencies = [
+ "clipper2",
  "eigen-min",
  "flate2",
  "libnoise-min",
@@ -917,6 +934,10 @@ dependencies = [
 
 [[package]]
 name = "nanosvg"
+version = "0.1.0"
+
+[[package]]
+name = "nlopt-min"
 version = "0.1.0"
 
 [[package]]

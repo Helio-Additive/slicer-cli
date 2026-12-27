@@ -19,7 +19,7 @@
 mod clipper2_offset_parity;
 
 use clipper2_offset_parity as common;
-use libslic3r::clipper2 as c2;
+use clipper2 as c2;
 
 const Z: bool = false;
 

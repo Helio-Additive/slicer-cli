@@ -1,5 +1,5 @@
 //! `include/clipper2/clipper.minkowski.h` of Clipper2 as the engine pins it (version 1.5.2,
-//! `src/clipper2/Clipper2Lib`): Minkowski Sum and Difference. Compiled twice, see `mod.rs`.
+//! `src/clipper2/Clipper2Lib`): Minkowski Sum and Difference. Compiled twice, see `lib.rs`.
 //!
 //! `tests/clipper2_d_native_parity.rs` and its `_z` twin hold it equal to the library.
 

@@ -39,6 +39,9 @@ ordered-float = "4.2"
 boostvoronoi = "0.12"
 boost-polygon-voronoi = { path = "../boost-polygon-voronoi" }
 libcxx-sort = { path = "../libcxx-sort" }
+clipper2 = { path = "../clipper2" }
+glu-libtess = { path = "../glu-libtess" }
+nlopt-min = { path = "../nlopt-min" }
 cgal-min = { path = "../cgal-min" }
 mcut-min = { path = "../mcut-min" }
 qhull-min = { path = "../qhull-min" }
@@ -95,7 +98,7 @@ eigen-transform-sys = { path = "../eigen-transform-sys" }
 # C++: out of the engine since R903, the reference of the *_native_parity tests.
 clipper-z-sys = { path = "../clipper-z-sys" }
 # Clipper2 as C++ (the engine's pin, with and without USINGZ): out of the engine, which runs
-# on the port (src/clipper2) since R905; the reference of the clipper2_*_native_parity tests.
+# on the port (the crate clipper2) since R905; the reference of clipper2_utils_native_parity.
 clipper2-z-sys = { path = "../clipper2-z-sys" }
 criterion = "0.5"
 approx = "0.5"

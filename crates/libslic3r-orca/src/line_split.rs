@@ -4,7 +4,7 @@
 use crate::clipper_z_utils::{clip_zpaths, to_zpath, zpoint, ZPath, ZPaths, ZPoint};
 use libslic3r::aabb_tree_lines::LinesDistancer;
 use libslic3r::clipper::libcxx_sort;
-use libslic3r::clipper2::clipper2_z::ClipType;
+use clipper2::clipper2_z::ClipType;
 use libslic3r::geometry::{ExPolygon, Line, Point};
 use libslic3r_snapmaker::libslic3r::scaled_epsilon;
 pub use libslic3r_snapmaker::line_split::{SplitLineJunction, SplittedLine};

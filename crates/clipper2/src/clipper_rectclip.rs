@@ -1,6 +1,6 @@
 //! `include/clipper2/clipper.rectclip.h` and `src/clipper.rectclip.cpp` of Clipper2 as the
 //! engine pins it (version 1.5.2, `src/clipper2/Clipper2Lib`): FAST rectangular clipping,
-//! `RectClip64` and `RectClipLines64`. Compiled twice, see `mod.rs`.
+//! `RectClip64` and `RectClipLines64`. Compiled twice, see `lib.rs`.
 //!
 //! The C++ links its `OutPt2` with pointers into `op_container_` (a `std::deque`, whose
 //! elements never move). Here `op_container_` is a `Vec` and a pointer is an index into it,

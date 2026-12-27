@@ -23,12 +23,12 @@
 //! optimizers/nlopt/subplex.hpp (`TOptimizer<Method::L_SUBPLEX>` = `NLOPT_LN_SBPLX`) and the
 //! `StopCriteria` of optimizer.hpp:96-116: the settings it hands to NLopt and the result it returns.
 
-use super::optimize::nlopt_optimize;
-use super::options::{
+use nlopt_min::optimize::nlopt_optimize;
+use nlopt_min::options::{
     nlopt_create, nlopt_set_ftol_abs, nlopt_set_ftol_rel, nlopt_set_lower_bounds, nlopt_set_max_objective, nlopt_set_maxeval,
     nlopt_set_min_objective, nlopt_set_stopval, nlopt_set_upper_bounds,
 };
-use super::{NloptAlgorithm, NloptResult};
+use nlopt_min::{NloptAlgorithm, NloptResult};
 
 /// optimizer.hpp:96-116 `struct StopCriteria`.
 ///

@@ -3,7 +3,7 @@
 use crate::clipper_utils::{clip_near, intersection_fill, union_ex_polygons, OrcaClipperUtils};
 use crate::clipper_z_utils::{clip_zpaths, expolygons_to_zpaths, from_zpath, to_zpath, zpoint_lower, ClipperZIntersectionVisitor, ZPath, ZPaths, ZPoint};
 use libslic3r::clipper::{libcxx_sort, EndType, JoinType, PolyFillType};
-use libslic3r::clipper2::clipper2_z::ClipType;
+use clipper2::clipper2_z::ClipType;
 use libslic3r::clipper_utils::cpp::{to_path64, Clipper2Utils, DEFAULT_MITER_LIMIT};
 use libslic3r::geometry::{BoundingBox, ExPolygon, Point, Polygon, Polygons};
 use libslic3r::region_expansion::{build_aabb_tree_over_expolygons, sample_in_expolygons};
