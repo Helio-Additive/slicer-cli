@@ -660,6 +660,8 @@ impl Engine for OrcaSlicer {
     fn project_reader(&self) -> &'static ::libslic3r::engine::ProjectReader {
         const READER: ::libslic3r::engine::ProjectReader = ::libslic3r::engine::ProjectReader {
             applications: &["BambuStudio-", "OrcaSlicer-"],
+            // bbs_3mf.cpp:199 `ORCASLICER_TAG`
+            version_metadata: Some("OrcaSlicer"),
             settings_of_every_file: true,
             other_layers_end_below_int_max: false,
             centers_text_parts: true,

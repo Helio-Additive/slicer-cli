@@ -3826,6 +3826,8 @@ pub struct _BBS_3MF_Importer {
     m_origin_file: String,
     // Semantic version of Bambu Studio, that generated this 3MF.
     m_bambuslicer_generator_version: Option<crate::semver::Semver>,
+    // Semantic version from the OrcaSlicer metadata tag (if present).
+    m_orca_slicer_version: Option<crate::semver::Semver>,
     m_fdm_supports_painting_version: u32,
     m_seam_painting_version: u32,
     m_mm_painting_version: u32,
@@ -3923,6 +3925,7 @@ impl _BBS_3MF_Importer {
             m_backup_path: String::new(),
             m_origin_file: String::new(),
             m_bambuslicer_generator_version: None,
+            m_orca_slicer_version: None,
             m_fdm_supports_painting_version: 0,
             m_seam_painting_version: 0,
             m_mm_painting_version: 0,
@@ -4109,7 +4112,9 @@ impl _BBS_3MF_Importer {
         if let Some(b) = is_bbl_3mf {
             *b = self.m_is_bbl_3mf;
         }
-        if let Some(v) = &self.m_bambuslicer_generator_version {
+        // bbs_3mf.cpp:1541-1554 of OrcaSlicer: If the OrcaSlicer tag is present, use it as file_version (ignoring the Bambu
+        // Application version). Otherwise fall back to the version parsed from the Application tag.
+        if let Some(v) = self.m_orca_slicer_version.as_ref().or(self.m_bambuslicer_generator_version.as_ref()) {
             *file_version = v.clone();
         }
         // save for restore
@@ -6735,6 +6740,12 @@ impl _BBS_3MF_Importer {
                     self.m_is_bbl_3mf = true;
                     self.m_bambuslicer_generator_version = crate::semver::Semver::parse(version);
                 }
+            }
+        } else if crate::engine::engine().project_reader().version_metadata == Some(name.as_str()) {
+            // bbs_3mf.cpp:4183-4188 of OrcaSlicer: OrcaSlicer version tag (written from OrcaSlicer 2.3.2 onwards)
+            self.m_orca_slicer_version = crate::semver::Semver::parse(&chars);
+            if self.m_orca_slicer_version.is_some() {
+                self.m_is_bbl_3mf = true;
             }
         //TODO: currently use version 0, no need to load&&save this string
         } else if name == BBL_MODEL_ID_TAG {

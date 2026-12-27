@@ -720,6 +720,7 @@ impl Engine for SnapmakerOrca {
     fn project_reader(&self) -> &'static ::libslic3r::engine::ProjectReader {
         const READER: ::libslic3r::engine::ProjectReader = ::libslic3r::engine::ProjectReader {
             applications: &["BambuStudio-", "Snapmaker_Orca-"],
+            version_metadata: None,
             settings_of_every_file: true,
             model_config_error_of_every_file: true,
             plate_filament_maps: false,

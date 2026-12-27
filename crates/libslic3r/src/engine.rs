@@ -33,6 +33,8 @@ pub type LoadProjectSettings =
 pub struct ProjectReader {
     /// The prefixes of the metadata `Application` whose files are the engine's own kind of project, each before a version.
     pub applications: &'static [&'static str],
+    /// The metadata that states the version of the engine's app, which counts before the one of `Application`.
+    pub version_metadata: Option<&'static str>,
     /// The settings, the presets and the plates' G-code of a file are read whatever program wrote it.
     pub settings_of_every_file: bool,
     /// A model_settings.config that cannot be read refuses every file, not only one of `applications`.
@@ -58,6 +60,7 @@ impl ProjectReader {
     /// Bambu Studio's.
     pub const BAMBU_STUDIO: Self = Self {
         applications: &["BambuStudio-"],
+        version_metadata: None,
         settings_of_every_file: false,
         model_config_error_of_every_file: false,
         plate_filament_maps: true,
