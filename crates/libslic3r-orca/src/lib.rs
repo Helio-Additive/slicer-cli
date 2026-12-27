@@ -964,6 +964,8 @@ impl Engine for OrcaSlicer {
             step_without_clearance: (0.1 / ::libslic3r::libslic3r::scaling_factor()) as ::libslic3r::Coord,
             merge_buckets_of_four: true,          // TreeSupport3D.cpp:2430-2436
             base_interface_takes_one_layer: true, // TreeSupportCommon.hpp:765-776
+            lost_branches_are_marked: true,       // TreeSupport3D.cpp:2023-2026 and 2081-2083
+            smallest_placeable_areas_are_kept: true, // TreeModelVolumes.hpp:67-79
         }
     }
 

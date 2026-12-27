@@ -32,6 +32,8 @@ use crate::{Coord};
 
 use super::FillParams;
 
+pub mod new_from_type;
+
 // Point.hpp:298-302 — `lerp(Point a, Point b, double t)`:
 //   ((1 - t) * a.cast<double>() + t * b.cast<double>()).cast<coord_t>()
 // Eigen's `.cast<coord_t>()` on a Vec2d static_casts each component, i.e. it

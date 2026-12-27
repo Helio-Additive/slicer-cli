@@ -1600,7 +1600,7 @@ impl SupportFillFactory for FillFactory {
     }
 }
 
-/// The pattern of Snapmaker Orca's `enum InfillPattern` (PrintConfig.hpp:67-78) of the same name. The two the support code
+/// The pattern of Snapmaker Orca's `enum InfillPattern` (PrintConfig.hpp:67-78) of the same name. Those the support code
 /// cannot ask for in Snapmaker Orca, having no such pattern, are the `default:` of FillBase.cpp:77.
 fn fill_infill_pattern(pattern: InfillPattern) -> crate::infill_pattern::InfillPattern {
     use crate::infill_pattern::InfillPattern as S;
@@ -1631,7 +1631,10 @@ fn fill_infill_pattern(pattern: InfillPattern) -> crate::infill_pattern::InfillP
         InfillPattern::CrossZag => S::CrossZag,
         InfillPattern::LockedZag => S::LockedZag,
         // FillBase.cpp:77  default: throw Slic3r::InvalidArgument("unknown type");
-        InfillPattern::FloatingConcentric | InfillPattern::Lattice2D => panic!("Fill::new_from_type({pattern:?}): unknown type (FillBase.cpp:77)"),
+        InfillPattern::FloatingConcentric
+        | InfillPattern::Lattice2D
+        | InfillPattern::IroningArchimedeanSpiral
+        | InfillPattern::GlobalMonotonicLine => panic!("Fill::new_from_type({pattern:?}): unknown type (FillBase.cpp:77)"),
     }
 }
 

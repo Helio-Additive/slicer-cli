@@ -987,7 +987,7 @@ pub struct FrontEndJob<'a> {
 }
 
 /// What the engines do differently in the steps of the organic tree supports they share ([`Engine::tree_support_rules`]).
-/// The default is what Bambu Studio and Snapmaker Orca do.
+/// The default is what Bambu Studio does.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct TreeSupportRules {
     /// `TreeSupportSettings`: taken off the gap between the raft and the object before it is cut into layers of the largest
@@ -1010,6 +1010,12 @@ pub struct TreeSupportRules {
     pub merge_buckets_of_four: bool,
     /// `InterfacePlacer::add_roof_unguarded()`: with base interface layers, one interface layer fewer is a top interface.
     pub base_interface_takes_one_layer: bool,
+    /// `increase_areas_one_layer()`: an element whose area is lost is marked (`SupportElementState::verylost`), and its branch
+    /// is drawn down to the first layer. Bambu Studio has the flags and never sets them.
+    pub lost_branches_are_marked: bool,
+    /// `TreeModelVolumes::clear_all_but_object_collision()`: the placeable areas of the smallest radius are kept, which the
+    /// bottom contacts of the drawn branches are cut from.
+    pub smallest_placeable_areas_are_kept: bool,
 }
 
 /// What the engines do differently in the steps of the normal supports they share ([`Engine::support_material_rules`]).

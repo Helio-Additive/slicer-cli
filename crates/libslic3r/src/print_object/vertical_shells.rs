@@ -36,7 +36,7 @@ struct NewInternalSurfaces {
 /// PrintObject.cpp:2301-2685 `void PrintObject::discover_vertical_shells()`
 ///
 /// Not read here: the shell numbers of `multi_nozzle_diameter_mode` (:2255-2298, 2364-2368), which the front end does not
-/// take yet, and `layer_skips_periodic_modifier` (:2245-2253), as the live regions carry no periodic modifier.
+/// take yet.
 pub(super) fn discover_vertical_shells(this: &mut PrintObject) -> Result<()> {
     let num_layers = if this.print_config.spiral_vase {
         (printing_region_config(this, 0).bottom_solid_layers as usize).min(this.layers.len())
@@ -171,6 +171,26 @@ pub(super) fn discover_vertical_shells(this: &mut PrintObject) -> Result<()> {
     Ok(())
 }
 
+/// PrintConfig.hpp:1348-1357 `inline bool periodic_modifier_active(const PrintRegionConfig &cfg, int layer_id)`
+fn periodic_modifier_active(cfg: &crate::region_config::PrintRegionConfig, layer_id: i32) -> bool {
+    if !cfg.periodic_modifier || cfg.periodic_modifier_apply_layers < 1 || layer_id < 0 {
+        return true;
+    }
+    let m = cfg.periodic_modifier_apply_layers;
+    let n = cfg.periodic_modifier_skip_layers.max(0);
+    (layer_id % (m + n)) < m
+}
+
+/// PrintObject.cpp:2341-2349 `static bool layer_skips_periodic_modifier(const PrintObject &object, int layer_id)`. Each
+/// layer has every printing region of the object. Gate PERIODIC_MODIFIER_SHELLS_PIN (`=0`: no layer skips it).
+fn layer_skips_periodic_modifier(layer: &Layer, layer_id: i32) -> bool {
+    crate::faithful_gate("PERIODIC_MODIFIER_SHELLS_PIN")
+        && layer.regions().iter().any(|layerm| {
+            let cfg = layerm.region().config();
+            cfg.periodic_modifier && !periodic_modifier_active(cfg, layer_id)
+        })
+}
+
 /// The body of the parallel loop over the layers of `discover_vertical_shells`, PrintObject.cpp:2447-2668: the surfaces of
 /// one region of one layer that take the place of its internal ones, none when they stay.
 fn vertical_shell_of_layer(
@@ -279,7 +299,11 @@ fn vertical_shell_of_layer(
         SurfaceType::InternalSolid,
     ]));
     shell = shell.as_slice().intersection(polygons_internal.as_slice(), ApplySafetyOffset::Yes);
-    shell.extend(diff(polygons_internal.as_slice(), holes.as_slice()));
+    // A skipped periodic modifier leaves a 0-wall layer next to a walled layer.
+    // Do not fill that missing-wall band with solid infill.
+    if !layer_skips_periodic_modifier(layer, idx_layer as i32) {
+        shell.extend(diff(polygons_internal.as_slice(), holes.as_slice()));
+    }
     if shell.is_empty() {
         return Ok(None);
     }

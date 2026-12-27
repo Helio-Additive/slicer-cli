@@ -2440,6 +2440,11 @@ impl Layer {
         }
     }
 
+    /// `this->object()->bounding_box()` (Print.hpp:442)
+    pub fn object_bounding_box(&self) -> Option<crate::geometry::BoundingBox> {
+        self.object_bounding_box
+    }
+
     /// Get layer ID
     /// Layer.hpp:204
     pub fn id(&self) -> usize {
@@ -3771,6 +3776,12 @@ impl Layer {
         support_fill_octree: Option<&crate::fill::fill_adaptive::Octree>,
         lightning_generator: Option<&crate::fill::lightning::generator::Generator>,
     ) -> Result<()> {
+        // MAKE_FILLS_PIN (faithful): Fill.cpp:688-862 line by line over the classes of `Fill::new_from_type`
+        // (fill/fill/make_fills.rs). =0: the body below, which is not a line-by-line port.
+        if let (true, Some(lower_unsupport_expolys)) = (crate::faithful_gate("MAKE_FILLS_PIN"), lower_unsupport_faithful) {
+            let generators = crate::fill::fill::make_fills::InfillGenerators { adaptive_fill_octree, support_fill_octree, lightning_generator };
+            return self.make_fills_pin(lower_internal_areas, lower_sparse_polys, lower_unsupport_expolys, object_base_z, generators);
+        }
         // Fill.cpp:600
         // C++: const auto resolution = this->object()->print()->config().resolution.value;
         // Read up front through the layer's own print-config Arc (stamped by
@@ -5916,6 +5927,10 @@ impl Layer {
         support_fill_octree: Option<&crate::fill::fill_adaptive::Octree>,
         lightning_generator: Option<&crate::fill::lightning::generator::Generator>,
     ) -> Result<Vec<Polyline>> {
+        if crate::faithful_gate("MAKE_FILLS_PIN") {
+            let generators = crate::fill::fill::make_fills::InfillGenerators { adaptive_fill_octree, support_fill_octree, lightning_generator };
+            return self.generate_sparse_infill_polylines_for_anchoring_pin(object_base_z, generators);
+        }
         // NOTE: `surface_fill.params.pattern` is `crate::fill::InfillPattern`
         // (group_fills' type), which is the `InfillPattern` already imported at
         // the top of this module (layer.rs:23). Do NOT import

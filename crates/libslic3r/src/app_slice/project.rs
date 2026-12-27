@@ -658,6 +658,7 @@ struct ProjectSettings {
     print_variant_index: Vec<i32>,
     /// `m_ori_full_print_config` (PrintApply.cpp:1453)
     ori_full_print_config: Option<DynamicPrintConfig>,
+    machine_rows: MachineRows,
     /// The engine ships no presets for the project and the load did not lay it over presets either: its settings lie
     /// over the command line's own defaults.
     flat: bool,
@@ -955,7 +956,7 @@ fn project_settings(
     let config_block = config_block_settings_before_patch(&value);
     let loaded = crate::print::full_print_config_from_settings(&value);
     let given = |key: &str| job.overrides.is_some_and(|o| o.values.contains_key(key));
-    let (print_variant_index, ori_full_print_config) = settings_before_print_apply(
+    let (print_variant_index, ori_full_print_config, machine_rows) = settings_before_print_apply(
         &mut value,
         &crate::engine::FrontEndJob {
             model: Some(plate),
@@ -970,7 +971,7 @@ fn project_settings(
             filament_volume_type_given: given("filament_volume_type"),
         },
     )?;
-    Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, flat, replaced, replaced_file_values, file_variant_index, file_parent, loaded })
+    Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, machine_rows, flat, replaced, replaced_file_values, file_variant_index, file_parent, loaded })
 }
 
 /// src/cli_plate_print.cpp:312-315: the plate's own print sequence, unless it is that of the project.
@@ -1293,7 +1294,7 @@ fn slice_loaded_plate(
         crate::g_code::front_end_state_plate_bed_temperatures(&mut config.base);
         config
     };
-    let full = with_bed_temperatures(crate::print::full_print_config_from_settings(&settings.value));
+    let full = with_bed_temperatures(settings.machine_rows.full_print_config(&settings.value));
     if let Some(check_applied_plate) = crate::engine::engine().check_applied_plate() {
         check_applied_plate(&plate_checks::AppliedPlate { loaded: &settings.loaded, config: &full, model: Some(&plate), plate_id: call.plate_id })?;
     }

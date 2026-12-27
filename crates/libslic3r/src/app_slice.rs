@@ -2907,7 +2907,7 @@ fn slice_stl_print_files(
     let placed_model = (inputs.len() == 1 && tower_on && crate::engine::engine().config_before_print_apply().is_some()).then(|| {
         crate::object_id::with_ids_given_back(|| live_model_from_desktop_placement(&desktop_place_stl(&mesh, &settings_value), &settings_value, ""))
     });
-    let (print_variant_index, ori_full_print_config) = settings_before_print_apply(
+    let (print_variant_index, ori_full_print_config, machine_rows) = settings_before_print_apply(
         &mut settings_value,
         &crate::engine::FrontEndJob {
             model: None,
@@ -3219,7 +3219,7 @@ fn slice_stl_print_files(
             crate::g_code::front_end_state_plate_bed_temperatures(&mut config.base);
             config
         };
-        let full = with_bed_temperatures(crate::print::full_print_config_from_settings(&settings));
+        let full = with_bed_temperatures(machine_rows.full_print_config(&settings));
         let mut applied = crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &print_variant_index);
         print.ori_full_print_config.clone_from(&ori_full_print_config);
         if let Some(ori) = ori_full_print_config {
@@ -8422,16 +8422,17 @@ fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) -> (Vec<i3
 /// that (PrintApply.cpp:1453 `m_ori_full_print_config`).
 fn settings_before_print_apply(
     settings: &mut serde_json::Value, job: &crate::engine::FrontEndJob<'_>,
-) -> Result<(Vec<i32>, Option<DynamicPrintConfig>)> {
+) -> Result<(Vec<i32>, Option<DynamicPrintConfig>, MachineRows)> {
     use crate::config::ConfigOptionResolver;
     let Some(config_before_print_apply) = crate::engine::engine().config_before_print_apply() else {
-        let before = engine_settings_as_the_pin_reads(settings);
+        let (print_variant_index, ori_full_print_config) = engine_settings_as_the_pin_reads(settings);
+        let machine_rows = MachineRows::of(settings);
         if crate::faithful_gate("FILAMENT_OVERRIDES_ALL_KEYS") {
             apply_filament_overrides_in_json(settings);
         } else {
             patch_filament_overrides_in_json(settings);
         }
-        return Ok(before);
+        return Ok((print_variant_index, ori_full_print_config, machine_rows));
     };
     let loaded = crate::print::full_print_config_from_settings(settings);
     let mut config = loaded.clone();
@@ -8440,7 +8441,33 @@ fn settings_before_print_apply(
     if let Some(map) = settings.as_object_mut() {
         map.retain(|key, _| config.optptr(key).is_some() || loaded.optptr(key).is_none());
     }
-    Ok((applied.print_variant_index, applied.ori_full_print_config))
+    Ok((applied.print_variant_index, applied.ori_full_print_config, MachineRows::default()))
+}
+
+/// The printer's own values of the retraction options. The settings the live engine reads have the filaments' overrides
+/// in their place, one row per filament. `Print::apply` itself takes the printer's rows (PrintApply.cpp:1290): it
+/// normalizes them (1316-1318, where spiral mode clears every row of `retract_when_changing_layer`), keeps them for the
+/// settings block (1450, 1668) and lays the overrides over its own configuration only (1494, 1662). Gate
+/// PRINT_APPLY_MACHINE_ROWS (`=0`: it takes the filaments' rows).
+#[derive(Default)]
+struct MachineRows(Vec<(&'static str, serde_json::Value)>);
+
+impl MachineRows {
+    fn of(settings: &serde_json::Value) -> Self {
+        if !crate::faithful_gate("PRINT_APPLY_MACHINE_ROWS") {
+            return Self::default();
+        }
+        Self(EXTRUDER_RETRACT_KEYS.into_iter().filter_map(|key| Some((key, settings.get(key)?.clone()))).collect())
+    }
+
+    /// The configuration `Print::apply` takes.
+    fn full_print_config(&self, settings: &serde_json::Value) -> DynamicPrintConfig {
+        let mut settings = settings.clone();
+        for (key, rows) in &self.0 {
+            settings[*key] = rows.clone();
+        }
+        crate::print::full_print_config_from_settings(&settings)
+    }
 }
 
 /// The elements of a list as a settings file writes them; a number that six digits do not hold with all its digits, as the

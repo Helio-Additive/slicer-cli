@@ -321,12 +321,15 @@ impl From<crate::print_config::InfillPattern> for InfillPattern {
             // them to Rectilinear (the prior behaviour) chained the lines into long
             // polylines, the opposite of native's traveled top/solid topology.
             crate::print_config::InfillPattern::Monotonic => InfillPattern::Monotonic,
-            crate::print_config::InfillPattern::MonotonicLine => InfillPattern::MonotonicLine,
+            crate::print_config::InfillPattern::MonotonicLine | crate::print_config::InfillPattern::GlobalMonotonicLine => {
+                InfillPattern::MonotonicLine
+            }
             // Aligned rectilinear has no monotonic ordering; plain rectilinear core.
             crate::print_config::InfillPattern::AlignedRectilinear => InfillPattern::Rectilinear,
             // Decorative / specialty patterns fall back to nearest equivalent
             crate::print_config::InfillPattern::HilbertCurve
             | crate::print_config::InfillPattern::ArchimedeanChords
+            | crate::print_config::InfillPattern::IroningArchimedeanSpiral
             | crate::print_config::InfillPattern::OctagramSpiral => InfillPattern::Concentric,
             crate::print_config::InfillPattern::SupportCubic
             | crate::print_config::InfillPattern::Lattice2D => InfillPattern::Grid,
@@ -1848,6 +1851,9 @@ pub struct FillParams {
     pub monotonic: bool,
     /// FillBase.hpp:99 — `bool locked_zag{false}`.
     pub locked_zag: bool,
+    /// For 2D lattice. FillBase.hpp:111-112 — `coordf_t lattice_angle_1{0.f}`, `lattice_angle_2{0.f}`.
+    pub lattice_angle_1: f64,
+    pub lattice_angle_2: f64,
 }
 
 impl FillParams {
@@ -1884,6 +1890,8 @@ impl FillParams {
             conformal_hub_radius: 0.0,
             monotonic: false,
             locked_zag: false,
+            lattice_angle_1: 0.0,
+            lattice_angle_2: 0.0,
         }
     }
 

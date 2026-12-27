@@ -257,6 +257,12 @@ pub struct PrintRegionConfig {
     /// C++ name: infill_instead_top_bottom_surfaces
     pub infill_instead_top_bottom_surfaces: bool,
 
+    /// `periodic_modifier`, `periodic_modifier_skip_layers`, `periodic_modifier_apply_layers` (PrintConfig.hpp
+    /// PrintRegionConfig)
+    pub periodic_modifier: bool,
+    pub periodic_modifier_skip_layers: i32,
+    pub periodic_modifier_apply_layers: i32,
+
     /// `interlocking_beam` (PrintConfig.hpp PrintRegionConfig)
     pub interlocking_beam: bool,
 
@@ -937,6 +943,22 @@ impl PrintRegionConfig {
                 }
                 true
             }
+            "periodic_modifier" => {
+                if let Some(v) = parse_bool(value) {
+                    self.periodic_modifier = v;
+                }
+                true
+            }
+            "periodic_modifier_skip_layers" | "periodic_modifier_apply_layers" => {
+                if let Ok(v) = value.trim().trim_matches('"').parse::<i32>() {
+                    if key == "periodic_modifier_skip_layers" {
+                        self.periodic_modifier_skip_layers = v;
+                    } else {
+                        self.periodic_modifier_apply_layers = v;
+                    }
+                }
+                true
+            }
             "interlocking_beam" if crate::faithful_gate("HORIZONTAL_SHELLS_PIN") => {
                 if let Some(v) = parse_bool(value) {
                     self.interlocking_beam = v;
@@ -1371,6 +1393,10 @@ impl Default for PrintRegionConfig {
             infill_lock_depth: 1.0,
             // C++ default: PrintConfig.cpp:5570 ConfigOptionBool(false)
             infill_instead_top_bottom_surfaces: false,
+            // C++ defaults: PrintConfig.cpp ConfigOptionBool(false), ConfigOptionInt(1), ConfigOptionInt(1)
+            periodic_modifier: false,
+            periodic_modifier_skip_layers: 1,
+            periodic_modifier_apply_layers: 1,
             interlocking_beam: false,
             alternate_extra_wall: false,
             counterbore_hole_bridging: 0,

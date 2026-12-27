@@ -53,7 +53,7 @@ pub mod spiral_vase_helpers {
     /// The pin's arithmetic in `distance` (the double `pow`, SpiralVase.cpp:13) and `dot` (a
     /// contracted float multiply-add, SpiralVase.cpp:31); `SPIRAL_VASE_HELPERS_PIN=0` restores the
     /// earlier float arithmetic.
-    fn spiral_vase_helpers_pin() -> bool {
+    pub(super) fn spiral_vase_helpers_pin() -> bool {
         crate::faithful_gate("SPIRAL_VASE_HELPERS_PIN")
     }
 
@@ -412,7 +412,9 @@ impl SpiralVase {
                             // SpiralVase.cpp:163-164
                             // This line is the core of Spiral Vase mode, ramp up the Z smoothly
                             // line.set(reader, Z, z + factor * layer_height);
-                            line.set(reader, Axis::Z, z + factor * layer_height, 3);
+                            // clang contracts the expression into one float multiply-add.
+                            let ramped = if spiral_vase_helpers::spiral_vase_helpers_pin() { factor.mul_add(layer_height, z) } else { z + factor * layer_height };
+                            line.set(reader, Axis::Z, ramped, 3);
                             // SpiralVase.cpp:165: if (smooth_spiral) {
                             if smooth_spiral {
                                 // SpiralVase.cpp:166-167

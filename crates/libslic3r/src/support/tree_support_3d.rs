@@ -5433,6 +5433,7 @@ pub fn increase_areas_one_layer(
     mergelayer: bool,
     throw_on_cancel: ThrowOnCancel,
 ) {
+    let lost_branches_are_marked = crate::engine::engine().tree_support_rules().lost_branches_are_marked;
     for merging_area in merging_areas.iter_mut() {
         debug_assert!(merging_area.parents.len() == 1);
         let parent_idx = merging_area.parents[0] as usize;
@@ -5664,7 +5665,7 @@ pub fn increase_areas_one_layer(
                     }
                 }
             }
-            let result: Option<SupportElementState>;
+            let mut result: Option<SupportElementState>;
             inc_wo_collision.clear();
             if !settings.no_error {
                 // ERROR CASE
@@ -5692,6 +5693,9 @@ pub fn increase_areas_one_layer(
                     mergelayer,
                 );
                 tree_supports_show_error("Potentially lost branch!", true);
+                if let Some(result) = result.as_mut().filter(|_| lost_branches_are_marked) {
+                    result.lost = true;
+                }
             } else {
                 result = increase_single_area(
                     volumes,
@@ -5764,6 +5768,9 @@ pub fn increase_areas_one_layer(
             let parent = &mut layer_elements[parent_idx];
             parent.state.result_on_layer_reset();
             parent.state.to_model_gracious = false;
+            if lost_branches_are_marked {
+                parent.state.verylost = true;
+            }
         }
         throw_on_cancel();
     }

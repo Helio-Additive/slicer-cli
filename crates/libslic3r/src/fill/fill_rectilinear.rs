@@ -5594,6 +5594,8 @@ pub fn sample_grid_pattern_polygons(
 
 use super::fill_base::Fill;
 use super::FillParams;
+
+mod fill_surface_extrusion;
 use crate::surface::Surface;
 
 /// `FILL_RECTILINEAR_PIN` (on unless `=0`): the entries of the slicing path lay their lines through the
@@ -6367,6 +6369,34 @@ impl FillCubic {
             ],
             &mut polylines_out,
         );
+        polylines_out
+    }
+}
+
+impl Fill2DLattice {
+    /// FillRectilinear.cpp:3167-3180 — `Polylines Fill2DLattice::fill_surface(const Surface *surface, const FillParams &params)`
+    pub fn fill_surface(&mut self, surface: &Surface, params: &FillParams) -> Vec<Polyline> {
+        let mut polylines_out: Vec<Polyline> = Vec::new();
+        // Geometry::deg2rad(double)
+        let deg2rad = |angle: f64| std::f64::consts::PI * angle / 180.;
+        let z = self.0.base.z;
+        // protect from very large tan value (the clamped second angle, `lattice_angle_2`, is not used by the C++)
+        let lattice_angle_1 = params.lattice_angle_1.clamp(-85., 85.);
+        let dx1 = deg2rad(lattice_angle_1).tan() * z; // tan(angel_1)*z get the x direction delta
+        let dx2 = deg2rad(params.lattice_angle_2).tan() * z;
+        let angle_base = (std::f64::consts::PI / 2.) as f32;
+        self.0.fill_surface_by_multilines(
+            surface,
+            params.clone(),
+            &[SweepParams { angle_base, pattern_shift: dx1 as f32 }, SweepParams { angle_base, pattern_shift: dx2 as f32 }],
+            &mut polylines_out,
+        );
+
+        if self.0.base.layer_id % 2 == 1 {
+            for pl in polylines_out.iter_mut() {
+                pl.points.reverse();
+            }
+        }
         polylines_out
     }
 }

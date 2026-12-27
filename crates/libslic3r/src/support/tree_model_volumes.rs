@@ -641,7 +641,6 @@ impl RadiusLayerPolygonCache {
 
     // TreeModelVolumes.hpp:288-295  void clear_all_but_radius0()
     // Keeps the first entry of every layer (the one of the smallest radius).
-    #[allow(dead_code)]
     fn clear_all_but_radius0(&self) {
         let mut data = self.m_data.lock().unwrap();
         for l in data.iter_mut() {
@@ -1195,6 +1194,8 @@ impl TreeModelVolumes {
     pub fn clear(&mut self) {
         self.clear_all_but_object_collision();
         self.m_collision_cache.clear();
+        // OrcaSlicer's TreeModelVolumes.hpp:65 and Snapmaker Orca's :57; empty already in Bambu Studio.
+        self.m_placeable_areas_cache.clear();
     }
 
     // TreeModelVolumes.hpp:58-70  void clear_all_but_object_collision()
@@ -1205,7 +1206,11 @@ impl TreeModelVolumes {
         self.m_avoidance_cache_slow.clear();
         self.m_avoidance_cache_to_model.clear();
         self.m_avoidance_cache_to_model_slow.clear();
-        self.m_placeable_areas_cache.clear();
+        if crate::engine::engine().tree_support_rules().smallest_placeable_areas_are_kept {
+            self.m_placeable_areas_cache.clear_all_but_radius0();
+        } else {
+            self.m_placeable_areas_cache.clear();
+        }
         self.m_avoidance_cache_holefree.clear();
         self.m_avoidance_cache_holefree_to_model.clear();
         self.m_wall_restrictions_cache.clear();

@@ -997,7 +997,11 @@ impl Engine for SnapmakerOrca {
 
     /// Support/SupportMaterial.cpp:2940-3041.
     fn tree_support_rules(&self) -> ::libslic3r::engine::TreeSupportRules {
-        ::libslic3r::engine::TreeSupportRules::default()
+        ::libslic3r::engine::TreeSupportRules {
+            lost_branches_are_marked: true,          // TreeSupport3D.cpp:1983-1986 and 2041-2043
+            smallest_placeable_areas_are_kept: true, // TreeModelVolumes.hpp:59-72
+            ..Default::default()
+        }
     }
 
     fn support_material_rules(&self) -> ::libslic3r::engine::SupportMaterialRules {

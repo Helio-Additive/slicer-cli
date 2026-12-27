@@ -44,7 +44,9 @@ use crate::geometry::{
 };
 use crate::layer::{Layer, LayerRegion};
 use crate::libslic3r::{scale, EPSILON, scaled_epsilon};
-use crate::print_config::InfillPattern;
+use crate::print_config::{ConformalPole, ConformalStagger, InfillPattern};
+
+pub mod make_fills;
 use crate::surface::SurfaceType;
 use crate::Coord;
 
@@ -122,12 +124,22 @@ pub struct SurfaceFillParams {
     pub sparse_infill_speed: f32,
     pub top_surface_speed: f32,
     pub solid_infill_speed: f32,
+    pub bridge_speed: f32,
+    pub initial_layer_flow_ratio: f32,
     // Fill.cpp:72
     pub infill_shift_step: f32, // param for cross zag
     // Fill.cpp:73
     pub infill_rotate_step: f32, // param for zig zag to get cross texture
     // Fill.cpp:74
     pub symmetric_infill_y_axis: bool,
+    // Fill.cpp:77-83 (7aff212)
+    pub conformal_infill: bool,
+    pub conformal_stagger: ConformalStagger,
+    pub conformal_link_keep_layers: i32,
+    pub conformal_link_flip_layers: i32,
+    pub conformal_pole: ConformalPole,
+    pub conformal_ray_count: i32,
+    pub conformal_hub_radius: f32,
 
     // Fill.cpp:76-78
     // Params for 2Dlattice infill angles
@@ -163,9 +175,18 @@ impl Default for SurfaceFillParams {
             sparse_infill_speed: 0.,
             top_surface_speed: 0.,
             solid_infill_speed: 0.,
+            bridge_speed: 0.,
+            initial_layer_flow_ratio: 1.,
             infill_shift_step: 0.,
             infill_rotate_step: 0.,
             symmetric_infill_y_axis: false,
+            conformal_infill: false,
+            conformal_stagger: ConformalStagger::None,
+            conformal_link_keep_layers: 1,
+            conformal_link_flip_layers: 0,
+            conformal_pole: ConformalPole::Layer,
+            conformal_ray_count: 0,
+            conformal_hub_radius: 0.,
             lattice_angle_1: -45.0,
             lattice_angle_2: 45.0,
         }
@@ -243,12 +264,16 @@ impl SurfaceFillParams {
         return_compare_non_equal!(self.bridge as u32, rhs.bridge as u32);
         // Fill.cpp:102  RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, extrusion_role);
         return_compare_non_equal!(self.extrusion_role as u32, rhs.extrusion_role as u32);
+        // Fill.cpp:112 (7aff212)
+        return_compare_non_equal!(self.initial_layer_flow_ratio, rhs.initial_layer_flow_ratio);
         // Fill.cpp:103
         return_compare_non_equal!(self.sparse_infill_speed, rhs.sparse_infill_speed);
         // Fill.cpp:104
         return_compare_non_equal!(self.top_surface_speed, rhs.top_surface_speed);
         // Fill.cpp:105
         return_compare_non_equal!(self.solid_infill_speed, rhs.solid_infill_speed);
+        // Fill.cpp:116 (7aff212)
+        return_compare_non_equal!(self.bridge_speed, rhs.bridge_speed);
         // Fill.cpp:106
         return_compare_non_equal!(self.infill_shift_step, rhs.infill_shift_step);
         // Fill.cpp:107
@@ -258,6 +283,14 @@ impl SurfaceFillParams {
             self.symmetric_infill_y_axis as u32,
             rhs.symmetric_infill_y_axis as u32
         );
+        // Fill.cpp:120-126 (7aff212)
+        return_compare_non_equal!(self.conformal_infill as u32, rhs.conformal_infill as u32);
+        return_compare_non_equal!(self.conformal_stagger as u32, rhs.conformal_stagger as u32);
+        return_compare_non_equal!(self.conformal_link_keep_layers, rhs.conformal_link_keep_layers);
+        return_compare_non_equal!(self.conformal_link_flip_layers, rhs.conformal_link_flip_layers);
+        return_compare_non_equal!(self.conformal_pole as u32, rhs.conformal_pole as u32);
+        return_compare_non_equal!(self.conformal_ray_count, rhs.conformal_ray_count);
+        return_compare_non_equal!(self.conformal_hub_radius, rhs.conformal_hub_radius);
         // Fill.cpp:109
         return_compare_non_equal!(self.lattice_angle_1, rhs.lattice_angle_1);
         // Fill.cpp:110
@@ -290,12 +323,21 @@ impl PartialEq for SurfaceFillParams {
             && self.anchor_length_max == rhs.anchor_length_max
             && self.flow == rhs.flow
             && self.extrusion_role == rhs.extrusion_role
+            && self.initial_layer_flow_ratio == rhs.initial_layer_flow_ratio
             && self.sparse_infill_speed == rhs.sparse_infill_speed
             && self.top_surface_speed == rhs.top_surface_speed
             && self.solid_infill_speed == rhs.solid_infill_speed
+            && self.bridge_speed == rhs.bridge_speed
             && self.infill_shift_step == rhs.infill_shift_step
             && self.infill_rotate_step == rhs.infill_rotate_step
             && self.symmetric_infill_y_axis == rhs.symmetric_infill_y_axis
+            && self.conformal_infill == rhs.conformal_infill
+            && self.conformal_stagger == rhs.conformal_stagger
+            && self.conformal_link_keep_layers == rhs.conformal_link_keep_layers
+            && self.conformal_link_flip_layers == rhs.conformal_link_flip_layers
+            && self.conformal_pole == rhs.conformal_pole
+            && self.conformal_ray_count == rhs.conformal_ray_count
+            && self.conformal_hub_radius == rhs.conformal_hub_radius
             && self.lattice_angle_1 == rhs.lattice_angle_1
             && self.lattice_angle_2 == rhs.lattice_angle_2
             && self.skin_pattern == rhs.skin_pattern
@@ -586,6 +628,31 @@ fn group_fills_lower(
                     .map_err(crate::Error::Config)?;
                 // Fill.cpp:239
                 params.pattern = region_config.fill_pattern;
+                // Gate SURFACE_FILL_KEYS_PIN (`=0`: the fills are grouped without the keys below and the bridge speed).
+                let keys_of_pin = crate::faithful_gate("SURFACE_FILL_KEYS_PIN");
+                if keys_of_pin {
+                    // Fill.cpp:246-255 (7aff212)
+                    let surface_height = if surface.thickness > 0.0 { surface.thickness } else { layer.height };
+                    let starts_at_object_base = (layer.print_z - surface_height - object_base_z).abs() <= EPSILON;
+                    let touches_bed = starts_at_object_base && object_base_z.abs() <= EPSILON;
+                    if touches_bed {
+                        params.initial_layer_flow_ratio = region_config.initial_layer_flow_ratio as f32;
+                    }
+                    // Fill.cpp:257-267 (7aff212)
+                    params.conformal_infill = region_config.conformal_infill && !surface.is_solid();
+                    if params.conformal_infill {
+                        params.conformal_stagger = match region_config.conformal_stagger {
+                            ConformalStagger::HalfStep => ConformalStagger::Alternate,
+                            ConformalStagger::Orthogonal => ConformalStagger::None,
+                            stagger => stagger,
+                        };
+                        params.conformal_link_keep_layers = region_config.conformal_link_keep_layers;
+                        params.conformal_link_flip_layers = region_config.conformal_link_flip_layers;
+                        params.conformal_pole = region_config.conformal_pole;
+                        params.conformal_ray_count = region_config.conformal_ray_count;
+                        params.conformal_hub_radius = region_config.conformal_hub_radius as f32;
+                    }
+                }
                 // Fill.cpp:251 — C++ Percent .value is the raw percent number;
                 // the Rust field stores a 0..1 ratio.
                 params.density = (region_config.fill_density * 100.0) as f32;
@@ -650,7 +717,7 @@ fn group_fills_lower(
                             };
                     }
                     // Fill.cpp:282-283
-                    if params.pattern == InfillPattern::MonotonicLine {
+                    if matches!(params.pattern, InfillPattern::MonotonicLine | InfillPattern::GlobalMonotonicLine) {
                         params.monotonic_travel_into_wall =
                             region_config.monotonic_travel_into_wall as f32;
                     }
@@ -791,6 +858,9 @@ fn group_fills_lower(
                             params.solid_infill_speed = region_config.bridge_speed as f32;
                         }
                     }
+                } else if keys_of_pin && params.extrusion_role == ExtrusionRole::BridgeInfill {
+                    // Fill.cpp:365-367 (7aff212)
+                    params.bridge_speed = region_config.bridge_speed as f32;
                 }
                 // Calculate flow spacing for infill pattern generation.
                 // Fill.cpp:277-294

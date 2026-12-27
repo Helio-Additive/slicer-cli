@@ -5596,13 +5596,17 @@ pub enum InfillPattern {
     LockedZag,
     /// PrintConfig.hpp:79 — ip2DLattice.
     Lattice2D,
+    /// PrintConfig.hpp:93 — ipIroningArchimedeanSpiral.
+    IroningArchimedeanSpiral,
+    /// PrintConfig.hpp:93 — ipGlobalMonotonicLine.
+    GlobalMonotonicLine,
 }
 
 impl InfillPattern {
     /// Number of patterns; mirrors the C++ `ipCount` sentinel
     /// (PrintConfig.hpp:80). Kept as a constant instead of a Rust enum
     /// variant so that `match` arms stay exhaustive over real patterns.
-    pub const COUNT: usize = 27;
+    pub const COUNT: usize = 29;
 
     /// Parse from BambuStudio config string.
     ///
@@ -5661,6 +5665,9 @@ impl InfillPattern {
             "lockedzag" => InfillPattern::LockedZag,
             // PrintConfig.cpp:232
             "2dlattice" => InfillPattern::Lattice2D,
+            // PrintConfig.cpp:826-827
+            "ironingarchimedeanspiral" => InfillPattern::IroningArchimedeanSpiral,
+            "globalmonotonicline" => InfillPattern::GlobalMonotonicLine,
             _ => InfillPattern::Grid,
         }
     }
