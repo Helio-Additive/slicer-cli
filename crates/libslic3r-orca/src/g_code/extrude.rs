@@ -1,5 +1,6 @@
 //! GCode.cpp:8422-9135 and 9195-10407: layer changes and the extrusion of loops, paths, infill and support.
 
+use super::pellet_routing::{pellet_wall_start, pellet_walls};
 use super::{role_number, role_to_string, ETags, ExportResult, GCode, Thrown};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::extruder::{cpp_max, cpp_min};
@@ -7,6 +8,7 @@ use crate::extrusion_entity::extrusion_loop_sloped;
 use crate::g_code_writer::{full_gcode_comment, GCodeFormatter};
 use crate::gcode::extrusion_processor::ProcessedPoint;
 use crate::gcode::wipe_path_helpers::{offset_wipe_path_toward_support, wipe_offset_direction, wipe_on_loops_destination, WipeInwardSupport};
+use crate::pellet_single_path::is_single_path;
 use crate::print::region_config;
 use crate::print_config::enums::{ArcFittingMode, GCodeFlavor, InfillPattern, WallDirection};
 use crate::shortest_path::chain_and_reorder_extrusion_entities;
@@ -55,6 +57,16 @@ pub(crate) fn entity_role(entity: &ExtrusionEntityType) -> ExtrusionRole {
         ExtrusionEntityType::MultiPath(multipath) => multipath.role(),
         ExtrusionEntityType::Loop(extrusion_loop) => extrusion_loop.role(),
         ExtrusionEntityType::Collection(collection) => collection.role(),
+    }
+}
+
+/// ExtrusionEntity.hpp `collect_points` of the entity classes
+pub(crate) fn collect_points(entity: &ExtrusionEntityType, dst: &mut Vec<Point>) {
+    match entity {
+        ExtrusionEntityType::Path(path) => dst.extend_from_slice(path.polyline.points()),
+        ExtrusionEntityType::MultiPath(multi) => multi.paths.iter().for_each(|path| dst.extend_from_slice(path.polyline.points())),
+        ExtrusionEntityType::Loop(l) => l.paths.iter().for_each(|path| dst.extend_from_slice(path.polyline.points())),
+        ExtrusionEntityType::Collection(collection) => collection.entities.iter().for_each(|e| collect_points(e, dst)),
     }
 }
 
@@ -177,10 +189,11 @@ impl<'a> GCode<'a> {
         let last_pos = start_point.unwrap_or_else(|| self.last_pos());
         let mut seam_overhang = f32::MIN;
         match self.m_layer {
-            Some(layer) if !spiral_mode && description == "perimeter" => {
+            Some(layer) if start_point.is_none() && !spiral_mode && description == "perimeter" => {
                 let object = &self.print.objects()[self.m_layer_object_idx];
                 self.m_seam_placer.place_seam(object, self.m_layer_object_idx, layer, &mut extrusion_loop, last_pos, &mut seam_overhang);
             }
+            // Pellet printers (GingerSlicer): the wall ends where the infill starts, so nothing is travelled between.
             _ => extrusion_loop.split_at(&last_pos, false, 0.001 / scaling_factor()),
         }
 
@@ -531,12 +544,13 @@ impl<'a> GCode<'a> {
         speed: f64,
         region_perimeters: &[&ExtrusionEntityType],
         wipe_support: Option<&WipeInwardSupport>,
+        start_point: Option<Point>,
     ) -> ExportResult<String> {
         match entity {
             ExtrusionEntityType::Path(path) => self.extrude_path(path.clone(), description, speed),
             ExtrusionEntityType::MultiPath(multipath) => self.extrude_multi_path(multipath, description, speed),
             ExtrusionEntityType::Loop(extrusion_loop) => {
-                self.extrude_loop(extrusion_loop.clone(), description, speed, region_perimeters, None, wipe_support)
+                self.extrude_loop(extrusion_loop.clone(), description, speed, region_perimeters, start_point, wipe_support)
             },
             ExtrusionEntityType::Collection(_) => Err(Thrown::invalid_argument("Invalid argument supplied to extrude()".to_string())),
         }
@@ -583,7 +597,7 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:8953-9010. Extrude perimeters: Decide where to put seams (hide or align seams).
-    pub(super) fn extrude_perimeters(&mut self, by_region: &[Region<'_>], is_first_layer: bool, is_infill_first: bool, unsupported_loops_only: bool) -> ExportResult<String> {
+    pub(super) fn extrude_perimeters(&mut self, by_region: &[Region<'_>], is_first_layer: bool, is_infill_first: bool, unsupported_loops_only: bool, next_island: Option<Point>) -> ExportResult<String> {
         let mut gcode = String::new();
         for (region_id, region) in by_region.iter().enumerate() {
             if region.perimeters.is_empty() {
@@ -637,11 +651,26 @@ impl<'a> GCode<'a> {
                 }
             }
 
+            // Pellet printers (GingerSlicer): walls joined by ribs, each started where the least travel follows.
+            if let Some(layer) = self.m_layer.filter(|_| is_single_path(&self.m_config, &self.m_config)) {
+                let mut walls = pellet_walls(layer, &region.perimeters);
+                walls.retain(|wall| !defer_unsupported || waits_for_infill(&wall.entity) == unsupported_loops_only);
+                let infills = (!is_infill_first && !unsupported_loops_only).then_some(&region.infills[..]);
+                for (i, wall) in walls.iter().enumerate() {
+                    let start = pellet_wall_start(wall, i + 1 == walls.len(), self.last_pos(), infills, next_island);
+                    gcode += &self.extrude_entity(&wall.entity, "perimeter", -1.0, &region.perimeters, wipe_support.as_ref(), Some(start))?;
+                    if let Some(wipe_support) = &mut wipe_support {
+                        wipe_support.append(&wall.entity, entity_as_polyline(&wall.entity)?.lines());
+                    }
+                }
+                continue;
+            }
+
             for ee in &region.perimeters {
                 if defer_unsupported && waits_for_infill(ee) != unsupported_loops_only {
                     continue;
                 }
-                gcode += &self.extrude_entity(ee, "perimeter", -1.0, &region.perimeters, wipe_support.as_ref())?;
+                gcode += &self.extrude_entity(ee, "perimeter", -1.0, &region.perimeters, wipe_support.as_ref(), None)?;
                 if let Some(wipe_support) = &mut wipe_support {
                     wipe_support.append(ee, entity_as_polyline(ee)?.lines());
                 }
@@ -655,12 +684,17 @@ impl<'a> GCode<'a> {
         let mut gcode = String::new();
         let extrusion_name = if ironing { "ironing" } else { "infill" };
         for (region_id, region) in by_region.iter().enumerate() {
-            let mut extrusions: Vec<ExtrusionEntityType> =
-                region.infills.iter().filter(|ee| (entity_role(ee) == ExtrusionRole::Ironing) == ironing).map(|&ee| ee.clone()).collect();
+            let extrusions: Vec<&ExtrusionEntityType> =
+                region.infills.iter().copied().filter(|ee| (entity_role(ee) == ExtrusionRole::Ironing) == ironing).collect();
             if extrusions.is_empty() {
                 continue;
             }
             self.m_config.apply(region_config(self.print.get_print_region(region_id)), false).map_err(|e| e.to_string())?;
+            if !ironing && is_single_path(&self.m_config, &self.m_config) {
+                gcode += &self.extrude_infill_routed(&extrusions, extrusion_name)?;
+                continue;
+            }
+            let mut extrusions: Vec<ExtrusionEntityType> = extrusions.into_iter().cloned().collect();
             chain_and_reorder_extrusion_entities(&mut extrusions, &self.m_last_pos);
             for fill in extrusions {
                 if let ExtrusionEntityType::Collection(eec) = fill {
@@ -669,10 +703,10 @@ impl<'a> GCode<'a> {
                         chain_and_reorder_extrusion_entities(&mut entities, &self.m_last_pos);
                     }
                     for ee in &entities {
-                        gcode += &self.extrude_entity(ee, extrusion_name, -1.0, &[], None)?;
+                        gcode += &self.extrude_entity(ee, extrusion_name, -1.0, &[], None, None)?;
                     }
                 } else {
-                    gcode += &self.extrude_entity(&fill, extrusion_name, -1.0, &[], None)?;
+                    gcode += &self.extrude_entity(&fill, extrusion_name, -1.0, &[], None, None)?;
                 }
             }
         }

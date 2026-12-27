@@ -6,6 +6,7 @@ use super::discover_vertical_shells::vertical_shell_of_layer;
 use crate::connected_bodies::connected_bodies;
 use crate::infill_pattern::{is_octree_infill_pattern, CenterOfSurfacePattern, InfillPattern};
 use crate::layer_region::{prepare_fill_surfaces, process_external_surfaces};
+use crate::pellet_wall_ribs::generate_wall_ribs;
 use crate::print_config::{is_bbl_printer, nozzle_diameter_for_filament};
 use libslic3r::geometry::{BoundingBox, ExPolygon};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
@@ -83,6 +84,10 @@ pub fn prepare_infill(this: &mut PrintObject) -> Result<()> {
     combine_infill(this, max_combined_height)?;
     throw_if_canceled(this)?;
     pp_typed("h_combine", &this.layers);
+
+    // Pellet printers (GingerSlicer): plans the wall ribs and cuts their room out of the infill.
+    generate_wall_ribs(this)?;
+    throw_if_canceled(this)?;
 
     this.set_step_done(PrintObjectStep::PrepareInfill);
     Ok(())

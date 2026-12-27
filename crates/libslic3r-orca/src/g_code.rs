@@ -5,8 +5,9 @@
 
 pub(crate) mod do_export;
 mod belt;
-mod extrude;
+pub(crate) mod extrude;
 mod nozzle_placeholders;
+mod pellet_routing;
 mod placeholder_parser_integration;
 mod process_layer;
 mod timelapse;

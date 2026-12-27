@@ -41,7 +41,9 @@ pub(crate) fn fill_surface_single(this: &Fill, params: &FillParams, expolygon: E
     let mut fill_lines = intersection_pl(fill_lines.as_slice(), &expolygon);
     join_cut_outlines(&mut fill_lines, params);
 
-    Fill::chain_or_connect_infill(fill_lines, &expolygon, polylines_out, this.base.spacing, params);
+    // Pellet printers (GingerSlicer): as one path, keep the line along the wall on layers with few branches.
+    let connect_params = FillParams { sparse_wall_lining: params.connect_polygons, ..params.clone() };
+    Fill::chain_or_connect_infill(fill_lines, &expolygon, polylines_out, this.base.spacing, &connect_params);
 }
 
 /// Lightning/Generator.cpp:90-125 `Generator::Generator(const PrintObject &, ...)` over the infill outlines of the layers.

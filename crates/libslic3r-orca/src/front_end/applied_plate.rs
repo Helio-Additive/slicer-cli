@@ -3,7 +3,6 @@
 //! the second time the command line applies the settings changes nothing.
 
 use super::{used_filaments, volume_extruders};
-use crate::gcode::pellet_g_code::is_pellet_printer;
 use libslic3r::app_slice::plate_checks::{check_toolheads, warn_filament_not_defined, AppliedPlate, PlateRefusal};
 use libslic3r::config::{ConfigOption, ConfigOptionResolver};
 use libslic3r::custom_g_code::Type;
@@ -17,30 +16,9 @@ use std::collections::BTreeSet;
 /// The checks in the order of `configure_plate_checks`.
 pub fn check_applied_plate(plate: &AppliedPlate<'_>) -> Result<(), PlateRefusal> {
     let AppliedPlate { config, model, plate_id, .. } = *plate;
-    if is_pellet_printer(config) && single_path_is_on(config, model) {
-        // Not ported: PelletSinglePath.inc, PelletRouting.inc and PelletWallRibs.cpp of libslic3r/orcaslicer-pellet.
-        return Err(PlateRefusal::error(format!(
-            "Plate {} asks for the infill of a pellet printer in one path (single_path_mode), which slicer_cli-rust does not have yet. Slice it with slicer_cli-orcaslicer, or turn single_path_mode off.",
-            plate_id.max(1)
-        )));
-    }
     warn_filament_not_defined(config, plate_id, &real_filaments(config, plate_extruders(config, model, plate_id)));
     let used = used_filaments(config, model).into_iter().map(|filament| filament as i32 + 1).collect();
     check_toolheads(config, plate_id, &real_filaments(config, used))
-}
-
-/// Whether a region of the plate has `single_path_mode` on: by the settings of the run, an object, a part or a height range.
-fn single_path_is_on(config: &DynamicPrintConfig, model: Option<&Model>) -> bool {
-    let on = |opt: Option<&dyn ConfigOption>| opt.and_then(|opt| opt.get_bool().ok()).unwrap_or(false);
-    const KEY: &str = "single_path_mode";
-    on(config.option(KEY))
-        || model.is_some_and(|model| {
-            model.objects.iter().any(|object| {
-                on(object.config.option(KEY))
-                    || object.volumes.iter().any(|volume| on(volume.config.option(KEY)))
-                    || object.layer_config_ranges.values().any(|range| on(range.option(KEY)))
-            })
-        })
 }
 
 /// cli_plate_print.cpp:146-181 `real_filaments`: a mixed filament as the filaments it is made of.

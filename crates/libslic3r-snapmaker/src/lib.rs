@@ -647,6 +647,10 @@ impl Engine for SnapmakerOrca {
         print_apply::append_mixed_component_extruders(painting_extruders, num_extruders, config)
     }
 
+    fn part_boxes_in_place(&self) -> bool {
+        false
+    }
+
     /// PrintObjectSlice.cpp:430-484, with the setting `enable_overlap_area_carving`; 2.4.1 always took the smaller area.
     fn overlap_carving(&self, config: &DynamicPrintConfig) -> ::libslic3r::print_object_slice::OverlapCarving {
         if !pin_e8f1aa0!("SLICES_TO_REGIONS") || config.opt_bool("enable_overlap_area_carving") {

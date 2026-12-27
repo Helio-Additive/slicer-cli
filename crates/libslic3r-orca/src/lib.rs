@@ -62,6 +62,8 @@ pub mod model;
 pub mod multi_material_segmentation;
 pub mod multi_nozzle_utils;
 pub mod pellet_adaptive_layers;
+pub mod pellet_single_path;
+pub mod pellet_wall_ribs;
 pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
 pub mod perimeter_generator_no_bridge;
@@ -80,6 +82,7 @@ pub mod slicing;
 pub mod support;
 pub mod triangle_mesh_slicer;
 pub mod variable_width;
+pub mod wall_ribs;
 pub mod wall_tool_paths;
 
 use ::libslic3r::config::{CfgResult, ConfigDef, ConfigOption, ConfigOptionDef};
@@ -585,6 +588,11 @@ impl Engine for OrcaSlicer {
         config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
     ) {
         let _ = (painting_extruders, num_extruders, config);
+    }
+
+    /// PrintApply.cpp:629-637: "Keep the volume's local XY offset for multipart overlap checks, but remove the object's bed placement."
+    fn part_boxes_in_place(&self) -> bool {
+        ::libslic3r::faithful_gate("PART_BOXES_IN_PLACE")
     }
 
     /// PrintObjectSlice.cpp:503-516

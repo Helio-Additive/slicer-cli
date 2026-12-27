@@ -14,13 +14,15 @@ refuses to slice with it; use `slicer_cli-orcaslicer`. `UNFINISHED_ENGINE=1` let
 run through, for work on the port.
 
 Pellet printers are the exception to the pin: `slicer_cli-orcaslicer` is built with the changes of
-`libslic3r/orcaslicer-pellet`, and so is this port, except for the infill of a layer in one path (`single_path_mode`), which
-is refused by name. The gate `PELLET_PRINTERS=0` slices such a printer like any other. Of 77 jobs, 72 are byte-identical
-and two are refused by both programs. One is the refused `single_path_mode`. The last two have the engine's own
-extrusion rate smoothing on (`max_volumetric_extrusion_rate_slope` without the flow ramps): there the C++ program with these
-changes writes lines that only set a speed, which the C++ program without them does not, and neither does this one. Two
-functions of the same name (`is_just_line_with_extrude_set_speed_tag`, in PressureEqualizer.cpp and
-PelletPressureEqualizer.cpp) end up as one in that build. `tests/rust-engine/pellet_printers.py` checks a selection.
+`libslic3r/orcaslicer-pellet`, and so is this port. The gate `PELLET_PRINTERS=0` slices such a printer like any other. Of 77
+jobs with the flow ramps, the heating zones, the cooling and the adaptive layers, 73 are byte-identical and two are refused by
+both programs. The last two have the engine's own extrusion rate smoothing on (`max_volumetric_extrusion_rate_slope` without the
+flow ramps): there the C++ program with these changes writes lines that only set a speed, which the C++ program without them does
+not, and neither does this one. Two functions of the same name (`is_just_line_with_extrude_set_speed_tag`, in
+PressureEqualizer.cpp and PelletPressureEqualizer.cpp) end up as one in that build; with both of them `static` the C++ gives what
+this port gives. The infill of a layer in one path with its wall ribs (`single_path_mode`, `single_path_wall_ribs`) adds 280 jobs:
+277 are byte-identical and three are refused by both programs. The supports of thick layers add 144: 124 are byte-identical and 20
+are refused by both. `tests/rust-engine/pellet_printers.py` checks a selection.
 
 Here today, from the pin (`references/OrcaSlicer`, `74449c7`, OrcaSlicer 2.5.4), each checked against the C++:
 

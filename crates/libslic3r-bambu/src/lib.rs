@@ -506,6 +506,10 @@ impl Engine for BambuStudio {
         let _ = (painting_extruders, num_extruders, config);
     }
 
+    fn part_boxes_in_place(&self) -> bool {
+        false
+    }
+
     fn overlap_carving(&self, config: &DynamicPrintConfig) -> ::libslic3r::print_object_slice::OverlapCarving {
         ::libslic3r::print_object_slice::OverlapCarving::Volumes { order_independent: config.opt_bool("enable_order_independent_overlap_carving") }
     }

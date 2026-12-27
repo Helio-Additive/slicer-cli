@@ -2,9 +2,9 @@
 //! not enter.
 
 use crate::clipper_utils::{offset_ex, union_ex_polygons};
+use crate::ex_polygon::contains;
 use crate::exclusion_volume_geometry::{active_bed_exclusion_footprints, bed_exclusion_z_ranges_overlap};
 use crate::print_config::bed_exclude::{get_bed_excluded_regions_by_extruder, get_bed_shape, BedExcludeRegion};
-use libslic3r::geometry::polygon::contains_polygon;
 use libslic3r::geometry::{BoundingBox, ExPolygon, ExPolygons, Point, Polygon, Polyline, Vec2d, Vec3d};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
@@ -137,11 +137,6 @@ fn contour_intersections(a: Point, b: Point, polygon: &Polygon) -> Vec<SegmentIn
 
     intersections.sort_by(|lhs, rhs| lhs.t.total_cmp(&rhs.t));
     intersections
-}
-
-/// ExPolygon.cpp:115-125 `bool ExPolygon::contains(const Point &point, bool border_result) const`
-fn contains(expolygon: &ExPolygon, point: Point, border_result: bool) -> bool {
-    contains_polygon(&expolygon.contour, &point, border_result) && !expolygon.holes.iter().any(|hole| contains_polygon(hole, &point, !border_result))
 }
 
 /// ExclusionVolumeTravelAvoidance.cpp:119-124

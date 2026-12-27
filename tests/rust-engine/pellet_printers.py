@@ -13,14 +13,19 @@ zones...   the temperatures of the heating zones and the volume of the screw and
            change of filament (GCode/PelletGCode.hpp): on Klipper, and on Marlin with a prime tower.
 adaptive   layer heights from the overhang (PelletAdaptiveLayers.cpp), which keep the height two ranges state.
 spiral     a vase, which the ramps and the zones leave as it is.
+single...  the infill of a layer in one path (Fill/PelletSinglePath.inc) and the islands in the order with the least travel
+           (GCode/PelletRouting.inc): a part of each filament side by side, and a plate with a hole on every pattern that
+           can be joined; -ribs with the walls joined by ribs too (WallRibs.cpp, PelletWallRibs.cpp).
+parts      nine separate parts in one object on a printer that is no pellet printer: they keep their order, for they cannot
+           overlap (trafo_for_bbox(), PrintApply.cpp 629-637), and the tour of the islands starts from it.
 other      all of it on a printer that is no pellet printer: nothing changes.
 
 Each call must give what slicer_cli-orcaslicer gave (data/pellet_printers.json): the exit status, the G-code (SHA-256 and
-line count, without the line that states the time), the error lines and the tags of the events. One path for the infill
-of a layer (single_path_mode) is not ported: that call must be refused by name.
+line count, without the line that states the time), the error lines and the tags of the events.
 
 --engine orca is not switched on yet, so the calls state UNFINISHED_ENGINE=1. Without the work it checks the test fails:
-PELLET_PRINTERS=0 slices for any other printer.
+PELLET_PRINTERS=0 slices for any other printer, SINGLE_PATH_MODE=0 without the joined paths, PART_BOXES_IN_PLACE=0 as if the
+nine parts overlapped.
 
 Usage: python3 pellet_printers.py <slicer_cli-rust>
        python3 pellet_printers.py <slicer_cli-orcaslicer> --record
@@ -52,6 +57,18 @@ def cone(radius, top, height, sides=48):
     return vertices[:sides] + [(x * top / radius, y * top / radius, z) for x, y, z in vertices[sides:]], faces
 
 
+def plate_with_hole(width, depth, hole, height):
+    """A box with a square hole through it."""
+    corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
+    vertices = [(x * w / 2, y * d / 2, z) for z in (0, height) for w, d in ((width, depth), (hole, hole)) for x, y in corners]
+    faces = []
+    for k in range(4):
+        m = (k + 1) % 4
+        for a, b, c, d in ((k, m, m + 8, k + 8), (m + 4, k + 4, k + 12, m + 12), (m, k, k + 4, m + 4), (k + 8, m + 8, m + 12, k + 12)):
+            faces += [(a, b, c), (a, c, d)]
+    return vertices, faces
+
+
 def cases():
     part = "normal_part"
     two = [{"parts": [(box(60, 60, 0, 12), part, {"extruder": 1}), (box(30, 50, 0, 12, 50), part, {"extruder": 2})],
@@ -60,6 +77,13 @@ def cases():
     ranges = [(5, 10, {"layer_height": 1.2, "extruder": 0}), (10, 12, {"layer_height": 0.6, "extruder": 0})]
     everything = {**RAMPS, **FLOW, **COOLING, **ZONES, **SCREW, **ADAPTIVE}
     tower, no_tower = {"enable_prime_tower": "1"}, {"enable_prime_tower": "0"}
+    holed = [{"parts": [(plate_with_hole(120, 90, 30, 9), part, {"extruder": 1})], "at": [(250, 250, 0.0)]}]
+    nine = [{"parts": [(box(40, 40, 0, 6, x, y), part, {"extruder": 1}) for x in (-60, 0, 60) for y in (-50, 0, 50)], "at": [(250, 250, 0.0)]}]
+    single = {**no_tower, "single_path_mode": "1", "sparse_infill_density": "20%"}
+    joined = {
+        f"single-{pattern}": (holed, {**single, "sparse_infill_pattern": pattern, **own})
+        for pattern, own in {"rectilinear": {}, "grid": {"fill_multiline": "2"}, "cubic": {}, "lightning": {}, "crosszag": {}, "lockedzag": {}}.items()
+    }
     return {
         "plain": (two, no_tower),
         "ramps-linear": (two, {**no_tower, **RAMPS, "pellet_ers_ramp_profile": "linear"}),
@@ -71,7 +95,10 @@ def cases():
         "adaptive": ([{**lean[0], "ranges": ranges}], {**no_tower, **ADAPTIVE}),
         "spiral": (lean, {**no_tower, **RAMPS, **ZONES, **VASE}),
         "other": (two, {**no_tower, **everything, "max_volumetric_extrusion_rate_slope": "0", "pellet_modded_printer": "0"}),
-        "single-path": (two, {**no_tower, "single_path_mode": "1"}),
+        **joined,
+        "single-path": (two, single),
+        "single-ribs": (holed, {**single, "single_path_wall_ribs": "1", "single_path_wall_rib_max_length": "60", "sparse_infill_pattern": "grid", "wall_loops": "3"}),
+        "parts": (nine, {**no_tower, "pellet_modded_printer": "0"}),
     }
 
 
@@ -86,7 +113,6 @@ def main():
             os.makedirs(folder)
             write_project(os.path.join(folder, "model.3mf"), objects, stale=own, app="OrcaSlicer-2.5.2", settings=settings)
             seen[name] = observe([program] + ([] if record else ["--engine", "orca"]), folder, [AS_SAVED])
-    refused = seen.pop("single-path")
     if record:
         with open(EXPECTED, "w") as out:
             out.write("{\n" + ",\n".join("  " + json.dumps(k) + ": " + json.dumps(v) for k, v in seen.items()) + "\n}\n")
@@ -95,8 +121,6 @@ def main():
     problems = []
     for name, expected in json.load(open(EXPECTED)).items():
         problems += [f"{name} {key}: {json.dumps(seen[name][key])[:400]}" for key in expected if seen[name][key] != expected[key]]
-    if refused["exit"] == 0 or not any("single_path_mode" in line for line in refused["errors"]):
-        problems.append(f"single-path is not refused: {json.dumps(refused)[:400]}")
     print("pellet-printers: " + ("equal" if not problems else "DIFFERS " + "; ".join(problems)))
     return 1 if problems else 0
 

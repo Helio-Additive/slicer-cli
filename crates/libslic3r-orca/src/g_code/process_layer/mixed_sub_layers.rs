@@ -107,7 +107,7 @@ impl<'a> GCode<'a> {
                             &subset_storage
                         }
                     };
-                    self.extrude_island(gcode, by_region_specific, context, has_insert_timelapse_gcode)?;
+                    self.extrude_island(gcode, by_region_specific, None, context, has_insert_timelapse_gcode)?;
                 }
             }
 

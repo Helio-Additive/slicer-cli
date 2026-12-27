@@ -1,5 +1,6 @@
 //! Layer.cpp: the walls of a layer.
 
+use crate::gcode::pellet_g_code::is_pellet_printer;
 use crate::clipper_utils::{diff_ex_safety, intersection_ex, offset_ex, to_polygons, union_ex};
 use crate::layer_region;
 use crate::print::get_extruder_id;
@@ -52,6 +53,8 @@ const PERIMETER_OPTIONS: [&str; 30] = [
     "outer_wall_line_width",
 ];
 
+const SINGLE_PATH_OPTIONS: [&str; 3] = ["single_path_mode", "single_path_wall_ribs", "single_path_wall_rib_max_length"];
+
 /// The speeds it compares for the extruder of the outer wall.
 const PERIMETER_SPEEDS: [&str; 5] = ["inner_wall_speed", "outer_wall_speed", "small_perimeter_speed", "small_support_perimeter_speed", "gap_infill_speed"];
 
@@ -67,6 +70,8 @@ pub fn is_perimeter_compatible(print_config: &DynamicPrintConfig, config: &Dynam
             let (a, b) = (config.member(key), other_config.member(key));
             vector_item(a, extruder, key) == vector_item(b, extruder, key)
         })
+        // Pellet printers (GingerSlicer): the ribs join the walls of one region.
+        && (!is_pellet_printer(print_config) || SINGLE_PATH_OPTIONS.iter().all(|key| equal(key)))
 }
 
 /// `ConfigOptionVector::get_at(i)`, serialized: the speeds are numbers or numbers and percents.

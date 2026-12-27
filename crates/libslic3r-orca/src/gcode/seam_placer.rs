@@ -6,6 +6,7 @@
 mod paint;
 
 use super::{precise_seam, seam_contour};
+use crate::g_code::extrude::collect_points;
 use crate::g_code::entity_role;
 use crate::gcode::extrusion_processor::{to_unscaled_linesf, unscaled};
 use crate::print::{layer_object_config, object_config, raft_layers, Print};
@@ -187,16 +188,6 @@ fn extract_perimeter_polygons<'l>(print: &Print<'_>, layer: &'l Layer, has_preci
         polygons.push(PerimeterPolygon { polygon: Polygon::from_points(vec![Point::new(0, 0)]), region: None, boundary_hole: None });
     }
     polygons
-}
-
-/// ExtrusionEntity.hpp `collect_points` of the entity classes
-fn collect_points(entity: &ExtrusionEntityType, dst: &mut Vec<Point>) {
-    match entity {
-        ExtrusionEntityType::Path(path) => dst.extend_from_slice(path.polyline.points()),
-        ExtrusionEntityType::MultiPath(multi) => multi.paths.iter().for_each(|path| dst.extend_from_slice(path.polyline.points())),
-        ExtrusionEntityType::Loop(l) => l.paths.iter().for_each(|path| dst.extend_from_slice(path.polyline.points())),
-        ExtrusionEntityType::Collection(collection) => collection.entities.iter().for_each(|e| collect_points(e, dst)),
-    }
 }
 
 /// `unscale(a) - unscale(b)`, its norm

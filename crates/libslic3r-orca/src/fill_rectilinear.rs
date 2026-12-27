@@ -6,6 +6,7 @@ use crate::clipper_utils::*;
 use crate::fill_base::{connect_infill_polygons, join_cut_outlines, multiline_fill, set_reverse, Fill, FillParams, InfillResult};
 use crate::fill_corner_smoothing::smooth_polylines_corners;
 use crate::infill_pattern::InfillPattern;
+use crate::pellet_single_path::pellet_single_path_lines;
 use libslic3r::extrusion_entity::{extrusion_entities_append_paths, ExtrusionEntityCollection, ExtrusionEntityType};
 use libslic3r::fill::fill_base::Fill as SharedFill;
 use libslic3r::fill::fill_rectilinear::{
@@ -199,6 +200,28 @@ impl Fill<'_> {
 
         let mut line_spacing = (self.scaled_spacing() / params.density as f64) as Coord;
 
+        // Pellet printers (GingerSlicer): sparse lines as one path. Solid layers stay monotonic.
+        if params.connect_polygons && !params.full_infill() {
+            let offset = scale_(0.5f64.mul_add(self.base.spacing, self.base.overlap)) as f32;
+            let base = ExPolygonWithOffset::new_pin(&surface.expolygon, 0., offset as Coord, 0);
+            let mut fill_lines = Polylines::new();
+            make_fill_lines(
+                &ExPolygonWithOffset::new_rotated(&base, -rotate_vector.0),
+                point_rotated(rotate_vector.1, -rotate_vector.0 as f64),
+                rotate_vector.0 as f64,
+                self.scaled_spacing() as Coord + scaled_epsilon() as Coord,
+                line_spacing,
+                ((scale_(pattern_shift as f64) as Coord) as f32 - params.horiz_move) as Coord,
+                &mut fill_lines,
+            )?;
+            let single = FillParams { multiline: 1, ..params.clone() };
+            pellet_single_path_lines(fill_lines, &surface.expolygon, polylines_out, self.base.spacing, &single, 0.);
+            if params.symmetric_infill_y_axis {
+                polylines_out[n_polylines_out_initial..].iter_mut().for_each(|pl| symmetric_y(&mut pl.points, params.symmetric_y_axis));
+            }
+            return Ok(());
+        }
+
         // On the polygons of poly_with_offset, the infill lines will be connected.
         let poly_with_offset = ExPolygonWithOffset::new_pin(
             &surface.expolygon,
@@ -324,6 +347,11 @@ impl Fill<'_> {
                 scale_(sweep.pattern_shift as f64) as Coord,
                 &mut fill_lines,
             )?;
+        }
+
+        if params.connect_polygons {
+            pellet_single_path_lines(fill_lines, &surface.expolygon, polylines_out, self.base.spacing, &params, 0.);
+            return Ok(());
         }
 
         // Apply multiline offset if needed
@@ -636,6 +664,15 @@ impl Fill<'_> {
 
         // Only the centerlines within d1 / 2 of the surface have outlines reaching it.
         polylines = intersection_pl(polylines.as_slice(), offset(&expolygon, (d1 / 2) as f32).as_slice());
+
+        if params.connect_polygons {
+            let first = polylines_out.len();
+            pellet_single_path_lines(polylines, &expolygon, polylines_out, self.base.spacing, params, scale_(0.8 * self.base.spacing));
+            if base_angle.abs() >= EPSILON {
+                polylines_out[first..].iter_mut().for_each(|pl| rotate_around(&mut pl.points, base_angle, rotate_vector.1));
+            }
+            return;
+        }
 
         // Apply multiline fill
         multiline_fill(&mut polylines, params, self.base.spacing as f32);

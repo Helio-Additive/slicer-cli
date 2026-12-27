@@ -1407,11 +1407,21 @@ fn mark_boundary_segments_overlapping_infill(
 }
 
 // FillBase.cpp:1353-1487
-pub fn create_boundary_infill_graph(
+pub fn create_boundary_infill_graph(infill_ordered: &[Polyline], boundary_src: &[&Polygon], bbox: &BoundingBox, spacing: f64) -> BoundaryInfillGraph {
+    boundary_infill_graph(infill_ordered, boundary_src, bbox, spacing, false)
+}
+
+/// The graph with the whole boundary free (`skip_trimming` of OrcaSlicer's pellet printers).
+pub fn create_boundary_infill_graph_untrimmed(infill_ordered: &[Polyline], boundary_src: &[&Polygon], bbox: &BoundingBox, spacing: f64) -> BoundaryInfillGraph {
+    boundary_infill_graph(infill_ordered, boundary_src, bbox, spacing, true)
+}
+
+fn boundary_infill_graph(
     infill_ordered: &[Polyline],
     boundary_src: &[&Polygon],
     bbox: &BoundingBox,
     spacing: f64,
+    skip_trimming: bool,
 ) -> BoundaryInfillGraph {
     // FILL_BASE_INTERNALS_PROBE (diagnostics only, R1036): which helpers of connect_infill a run reaches.
     if crate::probe_enabled("FILL_BASE_INTERNALS_PROBE") { eprintln!("FILL_BASE_INTERNALS create_boundary_infill_graph"); }
@@ -1592,7 +1602,7 @@ pub fn create_boundary_infill_graph(
 
         // Mark the points and segments of split out.boundary as consumed if they are very close to some of the infill line.
         // FillBase.cpp:1474-1483
-        {
+        if !skip_trimming {
             // @supermerill used 2. * scale_(spacing)
             let clip_distance = 1.7 * scale_f(spacing);
             // Allow a bit of overlap.

@@ -7,6 +7,7 @@ mod mixed_sub_layers;
 use mixed_sub_layers::MixedSlotToPrint;
 use super::belt::print_has_belt_brim;
 use super::extrude::{entity_role, Region};
+use super::pellet_routing::pellet_island_order;
 use super::nozzle_placeholders::nozzle_id_for_gcode_placeholder;
 use super::timelapse::SupportFilaments;
 use super::travel::get_instance_name;
@@ -20,7 +21,8 @@ use crate::gcode::ordering_strategies::order_points_with_strategy;
 use crate::gcode::pellet_g_code::{has_zones, zone_temperatures};
 use super::do_export::get_imex_active_tools;
 use crate::imex_helpers::{is_parallel_mode, physical_head_of, resolve_filament_for_head};
-use crate::print::{layer_object_config, object_config, region_config, PrintInstance};
+use crate::pellet_single_path::is_single_path;
+use crate::print::{layer_object_config, object_config, region_config, Print, PrintInstance};
 use crate::print_config::enums::{BedExcludeVolumeMode, GCodeFlavor, PowerLossRecoveryMode, PrintOrder, SkirtType};
 use crate::g_code_writer::LiftType;
 use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionBool, ConfigOptionFloat, ConfigOptionInt, DynamicConfig};
@@ -150,6 +152,13 @@ fn object_label(inst: &PrintInstance<'_>) -> String {
 /// The flavors that tell the objects apart with M486
 fn labels_objects_like_marlin(flavor: GCodeFlavor) -> bool {
     matches!(flavor, GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware | GCodeFlavor::GcfRepRapFirmware)
+}
+
+/// Whether `single_path_mode` is on in any region with something to print: a height range or a modifier can turn it on for a part.
+fn prints_single_path(print: &Print, islands: &[Island<'_>]) -> bool {
+    islands.iter().flat_map(|island| island.by_region.iter().enumerate()).any(|(region_id, region)| {
+        !(region.perimeters.is_empty() && region.infills.is_empty()) && is_single_path(print.config(), region_config(print.get_print_region(region_id)))
+    })
 }
 
 /// What the islands of a layer have in common.
@@ -529,7 +538,7 @@ impl<'a> GCode<'a> {
             self.m_avoid_crossing_perimeters.use_external_mp(true);
             for ee in &brim.brim.entities {
                 let speed = self.nozzle_float("support_speed");
-                gcode += &self.extrude_entity(ee, "brim", speed, &[], None)?;
+                gcode += &self.extrude_entity(ee, "brim", speed, &[], None, None)?;
             }
             self.m_avoid_crossing_perimeters.use_external_mp(false);
             self.m_avoid_crossing_perimeters.disable_once();
@@ -741,11 +750,11 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:7788-7815: the extrusions of an island.
-    fn extrude_island(&mut self, gcode: &mut String, by_region: &[Region<'a>], context: &IslandContext<'_>, has_insert_timelapse_gcode: &mut bool) -> ExportResult<()> {
+    fn extrude_island(&mut self, gcode: &mut String, by_region: &[Region<'a>], next_island: Option<Point>, context: &IslandContext<'_>, has_insert_timelapse_gcode: &mut bool) -> ExportResult<()> {
         // FIXME the following code prints regions in the order they are defined, the path is not optimized in any way.
 
         // Print perimeters of regions that has is_infill_first == false
-        *gcode += &self.extrude_perimeters(by_region, context.first_layer, false, false)?;
+        *gcode += &self.extrude_perimeters(by_region, context.first_layer, false, false, next_island)?;
         if context.timelapse_before_infill && !*has_insert_timelapse_gcode && by_region.iter().any(|region| !region.infills.is_empty()) {
             *gcode += &self.retract(false, false, context.auto_lift_type, true, ExtrusionRole::None);
 
@@ -755,9 +764,9 @@ impl<'a> GCode<'a> {
         // Then print infill
         *gcode += &self.extrude_infill(by_region, false)?;
         // Then the walls left hanging in mid air, now that the infill can anchor them
-        *gcode += &self.extrude_perimeters(by_region, context.first_layer, false, true)?;
+        *gcode += &self.extrude_perimeters(by_region, context.first_layer, false, true, None)?;
         // Then print perimeters of regions that has is_infill_first == true
-        *gcode += &self.extrude_perimeters(by_region, context.first_layer, true, false)?;
+        *gcode += &self.extrude_perimeters(by_region, context.first_layer, true, false, next_island)?;
         // ironing
         *gcode += &self.extrude_infill(by_region, true)?;
         Ok(())
@@ -1647,7 +1656,19 @@ impl<'a> GCode<'a> {
                         self.m_object_layer_over_raft = object_layer_over_raft;
                     }
                     // Sequential tool path ordering of multiple parts within the same object, aka. perimeter tracking (#5511)
-                    for island_idx in self.island_order(visit, object_by_extruder, layer_to_print.object_layer) {
+                    let mut island_order = self.island_order(visit, object_by_extruder, layer_to_print.object_layer);
+                    // Pellet printers (GingerSlicer): order them by the real distance between them, and tell each island where
+                    // the next one starts.
+                    let mut island_entry = None;
+                    if prints_single_path(print, &object_by_extruder.islands) {
+                        let (tour, entry) = pellet_island_order(&object_by_extruder.islands, self.last_pos());
+                        if visit.islands.is_empty() {
+                            island_order = tour;
+                        }
+                        island_entry = Some(entry);
+                    }
+                    for (island_seq, &island_idx) in island_order.iter().enumerate() {
+                        let next_island = island_entry.as_ref().and_then(|entry| island_order.get(island_seq + 1).map(|&next| entry[next]));
                         let island = &object_by_extruder.islands[island_idx];
                         let by_region_specific = if is_anything_overridden {
                             std::borrow::Cow::Owned(island.by_region_per_copy(inst.id, extruder_id, print_wipe_extrusions))
@@ -1655,7 +1676,7 @@ impl<'a> GCode<'a> {
                             std::borrow::Cow::Borrowed(&island.by_region[..])
                         };
                         self.start_object_copy(inst);
-                        self.extrude_island(&mut gcode, &by_region_specific, &island_context, &mut has_insert_timelapse_gcode)?;
+                        self.extrude_island(&mut gcode, &by_region_specific, next_island, &island_context, &mut has_insert_timelapse_gcode)?;
                     }
 
                     if self.m_config.boolean("gcode_label_objects") {

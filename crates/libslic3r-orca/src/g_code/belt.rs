@@ -306,7 +306,7 @@ impl<'a> GCode<'a> {
         self.m_avoid_crossing_perimeters.use_external_mp(true);
         for ee in &brim.entities {
             let speed = self.nozzle_float("support_speed");
-            gcode += &self.extrude_entity(ee, "brim", speed, &[], None)?;
+            gcode += &self.extrude_entity(ee, "brim", speed, &[], None, None)?;
         }
         self.m_avoid_crossing_perimeters.use_external_mp(false);
         self.m_avoid_crossing_perimeters.disable_once();

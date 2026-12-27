@@ -514,6 +514,11 @@ pub trait Engine: Send + Sync {
     /// [`crate::model::ModelVolumeType`]): OrcaSlicer's GCode/PreciseSeam.cpp.
     fn has_precise_seam_modifiers(&self) -> bool;
 
+    /// `trafo_for_bbox()` (PrintApply.cpp): whether the box of a part, which tells the parts that may overlap from those that
+    /// cannot, lies where the part is in its object. `false`: every box is laid around the origin, so that all parts of an object
+    /// seem to overlap.
+    fn part_boxes_in_place(&self) -> bool;
+
     /// `slices_to_regions()` (PrintObjectSlice.cpp): which of two overlapping parts of an object keeps the overlap.
     fn overlap_carving(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> crate::print_object_slice::OverlapCarving;
 
@@ -1588,6 +1593,10 @@ mod bambu_pin {
             _num_extruders: usize,
             _config: &crate::print_config::config_def::DynamicPrintConfig,
         ) {
+        }
+
+        fn part_boxes_in_place(&self) -> bool {
+            false
         }
 
         fn overlap_carving(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> crate::print_object_slice::OverlapCarving {

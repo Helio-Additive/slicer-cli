@@ -6,11 +6,12 @@ use crate::adaptive_infill_field::AdaptiveInfillField;
 use crate::fill_corner_smoothing::{corner_smoothing_tolerance, CornerSmoothing};
 use crate::infill_pattern::{AdaptiveInfillGradient, AdaptiveInfillMode, CenterOfSurfacePattern, InfillPattern, SurfaceFillOrder};
 use crate::libslic3r::SCALING_FACTOR;
+use crate::pellet_single_path::{pellet_chain_or_connect_infill, pellet_connect_infill};
 use crate::variable_width::variable_width;
 use libslic3r::aabb_tree_lines::LinesDistancer;
 use libslic3r::clipper::{libcxx_sort, EndType, JoinType};
 use libslic3r::clipper_utils::cpp::{Clipper2Utils, MultiPointsProvider, Provider};
-use libslic3r::extrusion_entity::{extrusion_entities_append_paths, is_bridge, ExtrusionEntity, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionRole};
+use libslic3r::extrusion_entity::{extrusion_entities_append_loops_and_paths, extrusion_entities_append_paths, is_bridge, ExtrusionEntity, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionRole};
 use libslic3r::fill::fill_adaptive::Octree;
 use libslic3r::fill::fill_base::{
     closed_contour_distance_ccw, closed_contour_distance_cw, could_connect_next, could_connect_prev, create_boundary_infill_graph,
@@ -33,7 +34,7 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 /// libslic3r.h:109 `SCALED_EPSILON`
-const SCALED_EPSILON: f64 = EPSILON / SCALING_FACTOR;
+pub(crate) const SCALED_EPSILON: f64 = EPSILON / SCALING_FACTOR;
 
 /// PrintConfig.hpp:209-211 `enum GapFillTarget`
 const GFT_EVERYWHERE: i32 = 0;
@@ -95,6 +96,12 @@ pub struct FillParams<'a> {
     pub infill_lock_depth: f32,
     pub skin_infill_depth: f32,
     pub center_of_surface_pattern: CenterOfSurfacePattern,
+    /// Pellet printers (GingerSlicer), see pellet_single_path.rs: join the infill into one path along the inner wall
+    pub connect_polygons: bool,
+    /// the joined line is doubled later, not printed itself
+    pub multiline_intermediate: bool,
+    /// prefer the path that covers the most wall
+    pub sparse_wall_lining: bool,
 }
 
 impl Default for FillParams<'_> {
@@ -134,6 +141,9 @@ impl Default for FillParams<'_> {
             infill_lock_depth: 0.,
             skin_infill_depth: 0.,
             center_of_surface_pattern: CenterOfSurfacePattern::EachSurface,
+            connect_polygons: false,
+            multiline_intermediate: false,
+            sparse_wall_lining: false,
         }
     }
 }
@@ -229,6 +239,12 @@ impl<'a> Fill<'a> {
     pub fn no_sort(&self) -> bool {
         use InfillPattern::*;
         matches!(self.pattern, Monotonic | MonotonicLine | Concentric | SpiralInset | ConcentricInternal)
+    }
+
+    /// FillBase.hpp of the pellet printers. Whether an infill joined into one path may be entered from either end although
+    /// `no_sort()` is set.
+    fn reversible_when_connected(&self) -> bool {
+        matches!(self.pattern, InfillPattern::Concentric | InfillPattern::Monotonic | InfillPattern::MonotonicLine)
     }
 
     /// FillBase.hpp:170 and its overrides. Return true if infill has a consistent pattern between layers.
@@ -397,7 +413,7 @@ impl<'a> Fill<'a> {
             // Save into layer.
             let mut eec = ExtrusionEntityCollection::new();
             // Only concentric fills are not sorted.
-            eec.no_sort = self.no_sort();
+            eec.no_sort = self.no_sort() && !(params.connect_polygons && self.reversible_when_connected());
             // ORCA: special flag for flow rate calibration
             let is_flow_calib = params.extrusion_role == ExtrusionRole::TopSolidInfill && self.calib_flowrate_topinfill_special_order();
             // Orca: a forced surface fill order must survive the G-code path planner, which would
@@ -410,6 +426,9 @@ impl<'a> Fill<'a> {
             if params.use_arachne {
                 let new_flow = params.flow.with_spacing(self.base.spacing)?;
                 variable_width(&thick_polylines, params.extrusion_role, &new_flow, &mut eec.entities);
+            } else if params.connect_polygons {
+                // Pellet printers (GingerSlicer): a closed path is a loop, which can start where the last wall ends.
+                extrusion_entities_append_loops_and_paths(&mut eec.entities, polylines, params.extrusion_role, flow_mm3_per_mm, flow_width as f32, params.flow.height() as f32);
             } else {
                 // Orca: sparse infill lines whose ends are next to each other print as one path, without a travel between them.
                 if params.extrusion_role == ExtrusionRole::InternalInfill && !eec.no_sort {
@@ -517,6 +536,8 @@ impl<'a> Fill<'a> {
                 } else {
                     polylines_out.extend(infill_ordered);
                 }
+            } else if params.connect_polygons {
+                pellet_chain_or_connect_infill(infill_ordered, boundary, polylines_out, spacing, params);
             } else {
                 connect_infill_expolygon(infill_ordered, boundary, polylines_out, spacing, params);
             }
@@ -703,6 +724,11 @@ pub fn connect_infill_polygons(infill_ordered: Polylines, boundary_src: &[Polygo
 /// FillBase.cpp:1731-2086 `void Fill::connect_infill(Polylines &&infill_ordered, const std::vector<const Polygon*> &boundary_src,
 /// const BoundingBox &bbox, Polylines &polylines_out, const double spacing, const FillParams &params)`
 pub fn connect_infill(mut infill_ordered: Polylines, boundary_src: &[&Polygon], bbox: &BoundingBox, polylines_out: &mut Polylines, spacing: f64, params: &FillParams) {
+    if params.connect_polygons {
+        pellet_connect_infill(infill_ordered, boundary_src, bbox, polylines_out, spacing, params);
+        return;
+    }
+
     let anchor_length = scale_(params.anchor_length as f64);
     let anchor_length_max = scale_(params.anchor_length_max as f64);
 

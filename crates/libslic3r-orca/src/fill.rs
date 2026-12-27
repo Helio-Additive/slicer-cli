@@ -5,6 +5,7 @@ use crate::adaptive_infill_field::AdaptiveInfillFields;
 use crate::clipper_utils::*;
 use crate::fill_base::{Fill, FillParams, LockRegionParam};
 use crate::infill_pattern::*;
+use crate::pellet_single_path::is_single_path;
 use crate::print_config::{get_extruder_index, is_bbl_printer, nozzle_diameter_for_filament};
 use crate::{layer_region, print_region};
 use libslic3r::config::ConfigBase;
@@ -87,6 +88,8 @@ struct SurfaceFillParams {
     density: f32,
     /// Infill line multiplier count.
     multiline: i32,
+    /// Pellet printers (GingerSlicer): join the infill into one path.
+    connect_polygons: bool,
     /// Length of the infill anchor along the perimeter line.
     /// 1000mm is roughly the maximum length line that fits into a 32bit coord_t.
     anchor_length: f32,
@@ -146,6 +149,7 @@ impl Default for SurfaceFillParams {
             bridge_angle: 0.,
             density: 0.,
             multiline: 1,
+            connect_polygons: false,
             anchor_length: 1000.,
             anchor_length_max: 1000.,
             flow: Flow::default_constructed(),
@@ -200,6 +204,7 @@ impl SurfaceFillParams {
             |p: &Self| p.fixed_angle,
             |p: &Self| p.density,
             |p: &Self| p.multiline,
+            |p: &Self| p.connect_polygons,
             |p: &Self| p.anchor_length,
             |p: &Self| p.anchor_length_max,
             |p: &Self| p.flow.width(),
@@ -421,6 +426,15 @@ fn group_fills(layer: &Layer, object: &FilledObject, lock_param: &mut LockRegion
             let is_sparse_infill = params.extrusion_role == ExtrusionRole::InternalInfill;
             // Orca: apply fill multiline only for sparse infill
             params.multiline = if is_sparse_infill { region_config.int("fill_multiline") } else { 1 };
+            // Pellet printers (GingerSlicer): only patterns made of lines can be joined.
+            params.connect_polygons = is_single_path(layer.object().print().config().engine_options.get(), region_config)
+                && match params.extrusion_role {
+                    ExtrusionRole::InternalInfill => matches!(
+                        InfillPattern::from_int(region_config.int("sparse_infill_pattern")),
+                        Rectilinear | AlignedRectilinear | Grid | Triangles | Stars | Cubic | QuarterCubic | ZigZag | CrossZag | LockedZag | Lightning
+                    ),
+                    role => matches!(role, ExtrusionRole::SolidInfill | ExtrusionRole::TopSolidInfill | ExtrusionRole::BottomSurface),
+                };
 
             // Orca: Pass through separated_infills only where it can move the pattern.
             params.separated_infills = region_config.boolean("separated_infills")
@@ -723,6 +737,7 @@ fn new_fill_params(layer: &Layer, surface_fill: &SurfaceFill) -> FillParams<'sta
     FillParams {
         density: (0.01 * params.density as f64) as f32,
         multiline: params.multiline,
+        connect_polygons: params.connect_polygons,
         dont_adjust: false, //  surface_fill.params.dont_adjust;
         anchor_length: params.anchor_length,
         anchor_length_max: params.anchor_length_max,
@@ -790,7 +805,7 @@ pub fn make_fills(layer: &Layer, object: &FilledObject, fill_octrees: Option<&Re
         } else if surface_fill.params.pattern == Honeycomb3D {
             params.infill_complete_top = surface_fill.params.infill_complete_top;
         }
-        if surface_fill.params.pattern == Grid {
+        if surface_fill.params.pattern == Grid && !params.connect_polygons {
             params.can_reverse = false;
         }
         for mut expoly in std::mem::take(&mut surface_fill.expolygons) {

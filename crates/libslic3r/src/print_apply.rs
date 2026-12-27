@@ -1100,6 +1100,12 @@ pub fn model_volume_solid_or_modifier(mv: &ModelVolume) -> bool {
 
 /// PrintApply.cpp:551-557 `static inline Transform3f trafo_for_bbox(const Transform3d &object_trafo, const Transform3d &volume_trafo)`
 pub fn trafo_for_bbox(object_trafo: &Transform3d, volume_trafo: &Transform3d) -> Transform3f {
+    if crate::engine::engine().part_boxes_in_place() {
+        let mut object_trafo_local = *object_trafo;
+        object_trafo_local[(0, 3)] = 0.0;
+        object_trafo_local[(1, 3)] = 0.0;
+        return crate::model::eigen_mul_affine(&object_trafo_local, volume_trafo).map(|v| v as f32);
+    }
     let mut m = crate::model::eigen_mul_affine(object_trafo, volume_trafo);
     m[(0, 3)] = 0.0;
     m[(1, 3)] = 0.0;

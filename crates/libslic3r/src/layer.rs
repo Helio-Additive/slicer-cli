@@ -2285,6 +2285,24 @@ impl Default for LoopNode {
     }
 }
 
+/// WallRibs.hpp of OrcaSlicer's pellet printers `struct WallRibMerge`: one planned merge of an island's wall loops into a single
+/// closed walk.
+#[derive(Debug, Clone, Default)]
+pub struct WallRibMerge {
+    /// `first_point()` of every consumed source loop: the loop identity when the G-code is written.
+    pub loop_keys: Vec<Point>,
+    /// The resulting single closed walk (source loops + rib links, cuts applied).
+    pub merged: Polygon,
+    /// One expanded quad per rib, to subtract from the layer's fill surfaces.
+    pub corridors: Polygons,
+    /// One anchor per rib: the middle of its attach pair.
+    pub anchors: Vec<Point>,
+    /// One attach pair per rib (walk-side point, loop-side point); the next layer's ribs stay on them.
+    pub links: Vec<(Point, Point)>,
+    /// The region whose walls these are.
+    pub region_id: usize,
+}
+
 /// Represents a layer in the print
 /// Layer.hpp:150
 #[derive(Debug, Clone)]
@@ -2344,6 +2362,9 @@ pub struct Layer {
     /// OrcaSlicer's and Snapmaker Orca's `CurledLines curled_lines` (Layer.hpp:138-139), a line and how high it curls up:
     /// extrusions estimated to be seriously malformed (`Engine::print_estimate_curled_extrusions`). Empty for Bambu Studio.
     pub curled_lines: Vec<(crate::geometry::Line, f32)>,
+
+    /// Layer.hpp of OrcaSlicer's pellet printers: the walls to join with ribs, planned by `PrintObject::generate_wall_ribs()`.
+    pub wall_ribs: Vec<WallRibMerge>,
 
     // Regions
     /// Layer.hpp:196
@@ -2417,6 +2438,7 @@ impl Layer {
             loverhangs_bbox: BoundingBox::empty(),
             loop_nodes: Vec::new(),
             curled_lines: Vec::new(),
+            wall_ribs: Vec::new(),
             regions: Vec::new(),
             support_fills: None,
             support_inner_tree: false,

@@ -954,8 +954,9 @@ impl TreeSupportSettings {
         // fused multiply-adds. The result is truncated to `coord_t` on return.
         let base: f64 = if distance_to_top <= self.tip_layers {
             // tip
+            // Layers higher than the tip leave no tip layers: a division by 0, which gives 0 on arm64 and stops the C++ on x86.
             (self.min_radius as u64).wrapping_add(
-                ((self.branch_radius - self.min_radius) as u64).wrapping_mul(distance_to_top as u64) / self.tip_layers as u64,
+                ((self.branch_radius - self.min_radius) as u64).wrapping_mul(distance_to_top as u64).checked_div(self.tip_layers as u64).unwrap_or(0),
             ) as f64
         } else {
             // base + gradual increase

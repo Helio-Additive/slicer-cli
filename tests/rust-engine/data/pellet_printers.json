@@ -8,5 +8,14 @@
   "zones-marlin": {"exit": 0, "gcode": {"model.gcode": ["cfcb9d058c5af63cd9d8c5336f862ef8e7e884a79d35e877e286fc5cd350ece0", 5614]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
   "adaptive": {"exit": 0, "gcode": {"model.gcode": ["60ab91febd8f2b0fb10ff41216e67f9f89efc8c6e785527204399df63b4110b8", 8536]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
   "spiral": {"exit": 0, "gcode": {"model.gcode": ["501c976fbb8d911a681b6ba3cc8dd17002b1855dfea288e699d5ad2bd93948ce", 12309]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
-  "other": {"exit": 0, "gcode": {"model.gcode": ["e9a09a132fad5d747ae7bb9674b9c8e096bee55e1f9db9a6b26e84d6a422617a", 3112]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]}
+  "other": {"exit": 0, "gcode": {"model.gcode": ["e9a09a132fad5d747ae7bb9674b9c8e096bee55e1f9db9a6b26e84d6a422617a", 3112]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "single-rectilinear": {"exit": 0, "gcode": {"model.gcode": ["fdcc56ca4d8ab06f3727faa0a72f04dc10444d842cef57830bb0ef941017239a", 2667]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "single-grid": {"exit": 0, "gcode": {"model.gcode": ["f38f27e1d0090802dd8f8a1fb5de169951a8898eaaad8732ba4a953262a81d16", 2951]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "single-cubic": {"exit": 0, "gcode": {"model.gcode": ["ebd941daf1e96f19b271ebf9566b8d6af44c168233ffd3957fd381dbcd9b57ef", 2659]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "single-lightning": {"exit": 0, "gcode": {"model.gcode": ["939b767c86a638ead2a11851725ab175d87b31bbdf675eb3197b3730b76c972e", 2918]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "single-crosszag": {"exit": 0, "gcode": {"model.gcode": ["10c90c029fa94447674ef47ea3d35c7aeee7b61258e61def070e646d50e1f5cc", 2662]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "single-lockedzag": {"exit": 0, "gcode": {"model.gcode": ["947477dea1529eaa36f96201c10fae93bf8cac6b0e046fb00bb75b670c496cf7", 3134]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "single-path": {"exit": 0, "gcode": {"model.gcode": ["d20809700aafcfbb02bedd2ae0fd6382550310b87bb4e8a83badab4d729cf45e", 3075]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "single-ribs": {"exit": 0, "gcode": {"model.gcode": ["37d64e03c996a7ecf3b8c04305de90f9d0402641f4738ba987270cbcd2f4da39", 3451]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "parts": {"exit": 0, "gcode": {"model.gcode": ["63c00be9f7c5439dace6f8593f929c384cce18d95508977814daa3f943a12cb0", 5368]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]}
 }

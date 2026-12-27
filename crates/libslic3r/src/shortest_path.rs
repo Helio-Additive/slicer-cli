@@ -1509,7 +1509,7 @@ pub fn entity_can_reverse(ee: &ExtrusionEntityType) -> bool {
     }
 }
 
-fn entity_reverse(ee: &mut ExtrusionEntityType) {
+pub fn entity_reverse(ee: &mut ExtrusionEntityType) {
     match ee {
         ExtrusionEntityType::Path(p) => p.reverse(),
         ExtrusionEntityType::MultiPath(m) => m.reverse(),
