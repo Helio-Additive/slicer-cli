@@ -694,6 +694,11 @@ pub trait Engine: Send + Sync {
     /// layer.
     fn print_object_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()>;
 
+    /// The id (`ObjectBase::s_last_id`) that the first object of the model files gets in the engine's program, and how many ids
+    /// each file takes: its reader's model, object and volume with their settings and painted facets, and the copies of them.
+    /// Measured on 1, 2, 3, 4, 6 and 8 files (`; model label id`, and the ids of the objects in result.json).
+    fn ids_of_a_model_file(&self) -> (usize, usize);
+
     /// The belt printer of these settings (OrcaSlicer's `belt_printer`): it slices in a frame turned by the tilt of its belt.
     fn belt(&self, print_config: &crate::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn Belt>;
 
@@ -1672,6 +1677,9 @@ mod bambu_pin {
         }
         fn print_object_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()> {
             this.infill_bambu()
+        }
+        fn ids_of_a_model_file(&self) -> (usize, usize) {
+            (18, 25)
         }
         fn belt(&self, _print_config: &crate::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn crate::engine::Belt> {
             None

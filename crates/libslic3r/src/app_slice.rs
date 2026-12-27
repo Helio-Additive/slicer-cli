@@ -44,7 +44,8 @@ fn normalized_model_config(mut config: DynamicPrintConfig) -> Result<DynamicPrin
     Ok(config)
 }
 
-/// Apply the flag before building the config block and typed processor config.
+/// What `Print::apply()` changes in the settings for this model, before the config block and the typed processor config are made
+/// of them.
 fn apply_model_scarf_flag(
     settings: &mut serde_json::Value,
     config: &DynamicPrintConfig,
@@ -53,6 +54,17 @@ fn apply_model_scarf_flag(
     let has_scarf = config.opt_bool("has_scarf_joint_seam") || crate::engine::engine().model_uses_scarf_seam(model, config);
     if has_scarf || settings.get("has_scarf_joint_seam").is_some() {
         settings["has_scarf_joint_seam"] = serde_json::Value::String(u8::from(has_scarf).to_string());
+    }
+    apply_belt_tilt(settings, config);
+}
+
+/// OrcaSlicer's PrintApply.cpp:1392-1402: the support tilt of a belt printer follows its slicing rotation.
+fn apply_belt_tilt(settings: &mut serde_json::Value, config: &DynamicPrintConfig) {
+    if let Some(belt) = crate::engine::engine().belt(config) {
+        let (tilt_x, tilt_y) = belt.physical_tilt(config);
+        for (key, tilt) in [("build_plate_tilt_x", tilt_x), ("build_plate_tilt_y", tilt_y)] {
+            settings[key] = serde_json::Value::String(crate::config::ConfigOption::serialize(&crate::config::ConfigOptionFloat::with_value(tilt)).unwrap_or_default());
+        }
     }
 }
 
@@ -1925,8 +1937,8 @@ pub fn slice_mode_files_for_cli(
     }
     match applied.as_mut() {
         // MODEL_FILES_GCODE_CLASS: the class `GCode` writes the plate.
-        Some(applied) => print.export_applied(applied, &gcode_path),
-        None => print.export_gcode(&gcode_path),
+        Some(applied) if crate::engine::engine().finishes_applied_print() => print.export_applied(applied, &gcode_path),
+        _ => print.export_gcode(&gcode_path),
     }
     .with_context(|| format!("Failed to export G-code to {:?}", gcode_path))?;
     crate::g_code::correct_filament_volume_line(&gcode_path)?;
@@ -1998,8 +2010,8 @@ fn slice_files_to_gcode_for_cli(
     let __t_exp = std::time::Instant::now();
     match applied.as_mut() {
         // MODEL_FILES_GCODE_CLASS: the class `GCode` writes the plate.
-        Some(applied) => print.export_applied(applied, output),
-        None => print.export_gcode(output),
+        Some(applied) if crate::engine::engine().finishes_applied_print() => print.export_applied(applied, output),
+        _ => print.export_gcode(output),
     }
     .with_context(|| format!("Failed to export G-code to {:?}", output))?;
     crate::g_code::correct_filament_volume_line(output)?;
@@ -2245,8 +2257,10 @@ fn cli_model_files_desktop_cells(model: &mut crate::model::Model, settings: &ser
 /// ones (cli_model_load.cpp `desktop_place_on_bed`'s `add_instance` in file order), with no other ObjectBase made
 /// between the loads and the placement. Wrong in the same cases, and for `--repetitions` / clones (more
 /// instances). The port's own counter gives the instances 10 n + 3 + k (33, 34, 35 for three files).
+///
+/// An engine whose parts carry more objects with an id takes more ids per file (`Engine::ids_of_a_model_file`).
 fn cli_model_files_label_id(n: usize, k: usize) -> usize {
-    25 * n + 3 + k
+    crate::engine::engine().ids_of_a_model_file().1 * n + 3 + k
 }
 
 /// R1034: main.cpp 714-905 `load_json_config`'s per-key loop for the `--config` file and 214-238
@@ -2750,7 +2764,8 @@ impl CliArrangedTower {
 /// between the loads (an assemble list, `--load-settings` with a model of its own); measured right on 1, 2, 3, 4,
 /// 6 and 8 Cube_25.6 (18; 18, 43; 18, 43, 68; ...).
 fn cli_model_files_object_id(_n: usize, k: usize) -> usize {
-    18 + 25 * k
+    let (first, per_file) = crate::engine::engine().ids_of_a_model_file();
+    first + per_file * k
 }
 
 /// [`slice_stl_print`] for one or (with `arrange`, R1032, gate CLI_SEVERAL_MODEL_FILES, faithful from R1033) several model files.
@@ -2853,6 +2868,7 @@ fn slice_stl_print_files(
         }
     }
     legacy_gcode.apply(&mut settings_value);
+    apply_belt_tilt(&mut settings_value, &config);
     if crate::faithful_gate("PRINT_APPLY_SCARF_SEAM") && profile_can_enable_scarf(&config) {
         use crate::model::{Model, ModelMesh, ModelVolume, ModelVolumeType};
         // STL.cpp:36-39, Model.cpp:605-621,3416-3466. get_extruders uses
@@ -4695,6 +4711,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     let mut model_slots = None;
     let mut model_walls = None;
     let mut geometry_regions = None;
+    apply_belt_tilt(&mut settings_value, &config);
     if needs_scarf || needs_filament || scoped.region_geometry {
         let ImportedProject { model, config: embedded, .. } = match imported { Some(loaded) => loaded, None => load_bbs_model_and_config(input)? };
         let full = normalized_model_config(if settings_override.is_some() {

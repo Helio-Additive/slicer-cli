@@ -6084,7 +6084,11 @@ impl Print {
                     if let (false, Some((tell, check)), Some(print)) =
                         (obj.has_support() || !tells[at], support_need, support_need_print.as_mut())
                     {
-                        if let Some(need) = crate::support::support_need::live_support_need(check, print, obj.place_in(print), obj.layers())? {
+                        let place = obj.place_in(print);
+                        if let Some(place) = place {
+                            obj.lend_belt(&mut print.m_objects[place]);
+                        }
+                        if let Some(need) = crate::support::support_need::live_support_need(check, print, place, obj.layers())? {
                             tell(&need);
                             self.support_needs.push(need);
                         }
@@ -7582,7 +7586,7 @@ fn clamp_exturder_to_default_protect0(opt: &mut usize, num_extruders: usize) {
 /// counter at the time the instance was made (Model.hpp:1474). It counts every
 /// object the front end allocated before it and is not derived here: it is the
 /// value read off the oracle's `; OBJECT_ID:` lines for one STL on the plate.
-/// STL_OBJECT_ID_28 (on): 28, which this repository's `slicer_cli` writes. =0:
+/// STL_OBJECT_ID_28 (on): 28, which this repository's `slicer_cli` writes (43 of `slicer_cli-orcaslicer`). =0:
 /// 13, the value of the engine the port was first written against.
 /// GCode.cpp:1576-1766 `GCode::collect_layers_to_print(const PrintObject& object, ...)`: the object layers and the
 /// support layers paired by print_z (GCode.cpp:1626-1645): each step takes the next layer of each list, keeps the
@@ -7642,7 +7646,7 @@ fn collect_layers_to_print_object<'a>(
 
 pub fn stl_instance_object_id() -> usize {
     if crate::faithful_gate("STL_OBJECT_ID_28") {
-        28
+        crate::engine::engine().ids_of_a_model_file().1 + 3
     } else {
         13
     }

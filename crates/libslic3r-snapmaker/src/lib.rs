@@ -815,6 +815,10 @@ impl Engine for SnapmakerOrca {
         fill::print_object_infill(this)
     }
 
+    fn ids_of_a_model_file(&self) -> (usize, usize) {
+        (18, 25)
+    }
+
     fn belt(&self, _print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn ::libslic3r::engine::Belt> {
         None
     }

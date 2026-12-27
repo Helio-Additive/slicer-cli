@@ -10768,6 +10768,8 @@ pub fn faithful_layers_from_live(obj: &mut pf::PrintObject, layers: &[crate::lay
         let mut layer = src.clone();
         layer.lower_layer_id = None;
         layer.upper_layer_id = None;
+        // PrintObjectSlice.cpp:957-960, the boxes that slice() ends with: the live layers come without them.
+        layer.lslices_bboxes = layer.lslices.iter().map(crate::support::tree_support::get_extents_expolygon).collect();
         if layer_id > 0 {
             layer.lower_layer_id = Some(layer_id - 1);
             obj.m_layers[layer_id - 1].upper_layer_id = Some(layer_id);

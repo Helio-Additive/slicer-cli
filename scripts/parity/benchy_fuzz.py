@@ -6,7 +6,7 @@ shuffled into a deck and dealt out, a hand of 1 to 32 per job, on top of the set
 that a long run covers every pair and many combinations. Both programs slice the model with the same settings
 file. A job passes when the G-code is identical (the line with the time of slicing left out), or when both
 programs refuse it with the same exit code and the same sentence. A job both refuse is split in halves, so
-that one refused value does not hide the others. A job that differs is reduced to the smallest set of
+that one refused value does not hide the others. A base that differs by itself is reported and left out. A job that differs is reduced to the smallest set of
 settings that still differs.
 
     python3 scripts/parity/benchy_fuzz.py --engine orca --cpp <slicer_cli-orcaslicer> --rust <slicer_cli-rust> \\
@@ -175,7 +175,7 @@ class Fuzz:
     # ---- one slice
     @staticmethod
     def sentence(text):
-        return '\n'.join(l for l in text.splitlines() if l.startswith('Error'))[:2000]
+        return '\n'.join(l for l in text.splitlines() if l.startswith('Error') or ' error: ' in l)[:2000]
 
     def bundle(self, base, hand):
         b = dict(self.base[base])
@@ -191,12 +191,15 @@ class Fuzz:
         with open(config, 'w') as f: json.dump(self.bundle(base, hand), f, indent=1, sort_keys=True)
         cmd = [self.a.cpp] if who == 'cpp' else [self.a.rust, '--engine', self.a.engine]
         tmp = os.path.join(folder, 'tmp-' + who); os.makedirs(tmp, exist_ok=True)
+        env = dict(self.env[who], TMPDIR=tmp)
+        # fuzzy skin draws its numbers layer by layer: one worker draws them in the order of the C++ program's one worker
+        if who == 'rust' and self.bundle(base, hand).get('fuzzy_skin', 'none') not in ('none', 'disabled_fuzzy'): env['RAYON_NUM_THREADS'] = '1'
         t = time.time()
         try:
             r = subprocess.run(cmd + ['--config', config, '-o', out, self.a.model], capture_output=True, text=True, errors='replace',
-                               timeout=self.a.timeout, env=dict(self.env[who], TMPDIR=tmp), cwd=folder)
+                               timeout=self.a.timeout, env=env, cwd=folder)
             code, text = r.returncode, self.sentence(r.stdout + '\n' + r.stderr)
-            if code and not text: text = '\n'.join(l for l in r.stderr.splitlines() if 'panicked' in l or l.startswith('libc++'))[:500]
+            if code and not text: text = '\n'.join([l for l in r.stderr.splitlines() if 'panicked' in l or l.startswith('libc++')] or r.stderr.splitlines()[-2:])[:500]
         except subprocess.TimeoutExpired: code, text = 'timeout', ''
         shutil.rmtree(tmp, ignore_errors=True)
         ans = {'code': code, 'text': text.replace(folder, ''), 'seconds': round(time.time() - t, 1)}
@@ -291,6 +294,18 @@ class Fuzz:
             return [(name + 'a', base, {k: hand[k] for k in keys[:half]}), (name + 'b', base, {k: hand[k] for k in keys[half:]})]
         return []
 
+    def bases_that_pass(self):
+        """A base that differs without any change would make every job of it differ: it is reported once and left out."""
+        good = []
+        for b in self.base:
+            folder = os.path.join(self.a.out, 'work', 'base-' + re.sub(r'[^\w.]+', '_', b)); kind, c, r = self.kind(b, {}, folder)
+            if kind == 'same': good.append(b); shutil.rmtree(folder, ignore_errors=True); continue
+            o = {'job': 'base', 'base': b, 'kind': kind}
+            if kind == 'differs': o['first'] = self.first_difference(b, {}, folder)
+            else: o.update(texts=[c.get('text'), r.get('text')], codes=[c.get('code'), r.get('code')])
+            print(line_of(o) + '\n      its jobs are left out', flush=True)
+        return good
+
     def run(self, jobs):
         with concurrent.futures.ThreadPoolExecutor(self.a.jobs) as pool:
             going = {pool.submit(self.job, *j) for j in jobs}
@@ -347,6 +362,7 @@ def main():
         for k, v in json.load(open(saved)).items():
             if not getattr(a, k): setattr(a, k, v)
     if not (a.engine and a.cpp and a.rust): p.error('--engine, --cpp and --rust are needed')
+    if not os.path.exists(a.model): p.error(f'no model {a.model}: --model names another copy')
     a.cpp, a.rust = os.path.abspath(a.cpp), os.path.abspath(a.rust)
     os.makedirs(a.out, exist_ok=True)
     json.dump({k: getattr(a, k) for k in ('engine', 'cpp', 'rust', 'printer', 'base', 'cpp_env', 'rust_env', 'fuzzy_skin')}, open(saved, 'w'), indent=1)
@@ -360,6 +376,7 @@ def main():
             jobs += [(name, b, hand) for i, (name, hand) in enumerate(deal(deck[b], z.settings, a.seed, a.count, a.start, not a.fuzzy_skin), a.start) if i % len(bases) == n]
         jobs = [j for j in jobs if (j[0], j[1]) not in had]
         z.known = [o for o in had.values() if o.get('why')]
+    good = z.bases_that_pass(); jobs = [j for j in jobs if j[1] in good]
     t = time.time(); z.run(jobs); print(f'{len(jobs)} jobs in {(time.time() - t) / 60:.1f} min'); report(a.out, False)
 
 

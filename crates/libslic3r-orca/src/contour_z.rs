@@ -122,9 +122,15 @@ fn make_contour_z(layer: &Layer, mesh: &IndexedMesh) -> Result<Vec<ContouredRegi
             };
             let mut fills = layerm.fills.entities.clone();
             contour.handle_extrusion_collection(&mut fills, &[TopSolidInfill, Ironing, Perimeter, ExternalPerimeter, Mixed])?;
-            let mut perimeters = layerm.perimeters.entities.clone();
-            contour.handle_extrusion_collection(&mut perimeters, &[Perimeter, ExternalPerimeter, Mixed])?;
-            Ok((Some(perimeters), Some(fills)))
+            // The C++ keeps the walls of an island in a collection of their own, and asks for its role: `Mixed` when the first
+            // paths of its loops differ, so a loop that starts with an overhang is contoured too when it is not alone.
+            let mut perimeters = layerm.perimeter_island_collections();
+            contour.handle_extrusion_collection(&mut perimeters.entities, &[Perimeter, ExternalPerimeter, Mixed])?;
+            let perimeters = perimeters.entities.into_iter().flat_map(|entity| match entity {
+                ExtrusionEntityType::Collection(island) => island.entities,
+                wall => vec![wall],
+            });
+            Ok((Some(perimeters.collect()), Some(fills)))
         })
         .collect()
 }

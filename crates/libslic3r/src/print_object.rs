@@ -6556,6 +6556,7 @@ lines={} grown_polys={} grown_verts={}",
             return Ok(false);
         }
         let Some(place) = self.place_in(print) else { return Ok(false) };
+        self.lend_belt(&mut print.m_objects[place]);
         let Some(res) = crate::support::tree_support_3d::generate_live_normal_support(print, place, &self.layers) else {
             return Ok(false);
         };
@@ -6594,6 +6595,7 @@ lines={} grown_polys={} grown_verts={}",
             return Ok(false);
         }
         let Some(place) = self.place_in(print) else { return Ok(false) };
+        self.lend_belt(&mut print.m_objects[place]);
         let Some(res) = crate::support::tree_support_3d::generate_live_tree_support_at(print, place, &self.layers) else {
             return Ok(false);
         };
@@ -6607,6 +6609,15 @@ lines={} grown_polys={} grown_verts={}",
         }
         self.set_step_done(PrintObjectStep::SupportMaterial);
         Ok(true)
+    }
+
+    /// The place of this object on the belt of a belt printer, which `slice()` of OrcaSlicer finds, for the print object that the
+    /// support step runs on.
+    pub fn lend_belt(&self, object: &mut crate::print::faithful::PrintObject) {
+        if let Some((_, global_z_offset)) = self.belt_frame {
+            object.m_belt_global_z_offset = global_z_offset;
+            object.m_slicing_params.belt_floor = self.belt_floor;
+        }
     }
 
     /// PrintObject.cpp `void PrintObject::ironing()` of the engine.

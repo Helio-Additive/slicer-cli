@@ -748,15 +748,14 @@ fn intersection_ln(subject: &Lines, clip: &Polygons) -> Lines {
     }
 
     // perform operation
-    let paths = u::_clipper_pl_open(ClipType::ctIntersection, &cu::polylines_provider(&polylines), &cu::polygons_provider(clip));
+    let clipped = u::cpp::_clipper_pl_open(ClipType::ctIntersection, &cu::polylines_provider(&polylines), &cu::polygons_provider(clip));
 
     // convert Polylines to Lines
     let mut retval: Lines = Vec::new();
-    for polyline in paths.iter() {
+    for polyline in clipped.iter() {
         if polyline.len() >= 2 {
             //FIXME It may happen, that Clipper produced a polyline with more than 2 collinear points by clipping a single line with polygons. It is a very rare issue, but it happens, see GH #6933.
-            let (front, back) = (&polyline[0], &polyline[polyline.len() - 1]);
-            retval.push(Line::new(Point::new(front.x as Coord, front.y as Coord), Point::new(back.x as Coord, back.y as Coord)));
+            retval.push(Line::new(polyline.first_point(), polyline.last_point()));
         }
     }
     retval

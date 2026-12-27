@@ -780,6 +780,11 @@ impl Engine for OrcaSlicer {
         fill::print_object_infill(this)
     }
 
+    /// An object, a part and their settings of OrcaSlicer have more members with an id of their own than Bambu Studio's.
+    fn ids_of_a_model_file(&self) -> (usize, usize) {
+        (25, 40)
+    }
+
     /// PrintObjectSlice.cpp:56-81.
     fn belt(&self, print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn ::libslic3r::engine::Belt> {
         belt_transform::belt(print_config)
