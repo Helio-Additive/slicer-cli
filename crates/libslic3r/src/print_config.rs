@@ -990,6 +990,16 @@ pub const CIRCLE_COMPENSATION_FLOATS_KEYS: [&str; 12] = [
     "hole_limit_max",
 ];
 
+/// `DynamicPrintConfig::normalize_fdm` and `normalize_fdm_1` (PrintConfig.cpp 9054-9056, 9103-9105): "Resolution will be
+/// above 1um." RESOLUTION_ABOVE_1UM (on unless =0); =0 keeps the value as it was written.
+fn resolution_above_1um(resolution: f64) -> f64 {
+    if resolution < 0.001 && crate::faithful_gate("RESOLUTION_ABOVE_1UM") {
+        0.001
+    } else {
+        resolution
+    }
+}
+
 impl PrintConfig {
     /// R1038: `filament_soluble.get_at(idx)` (ConfigOptionVector::get_at, Config.hpp: the entry, or the first past
     /// the end); the scalar when the settings carried no list.
@@ -3184,7 +3194,7 @@ impl PrintConfig {
             }
             "resolution" => {
                 if let Some(v) = parse_f64(value) {
-                    self.resolution = v;
+                    self.resolution = resolution_above_1um(v);
                 }
                 true
             }
@@ -4726,7 +4736,7 @@ impl Default for PrintObjectConfig {
             scarf_seam_gap: 0.0,
             scarf_seam_min_length: 0.0,
             scarf_seam_conditional: false,
-            scarf_angle_threshold: 0.0,
+            scarf_angle_threshold: 155.0,
             // PrintConfig.cpp:4657-4665 — coPercent, default 15 (% of nozzle).
             seam_gap: 15.0,
 
@@ -6334,7 +6344,7 @@ impl PrintConfig {
             }
             "resolution" => {
                 if let Some(v) = parse_f64(value) {
-                    self.resolution = v;
+                    self.resolution = resolution_above_1um(v);
                 }
             }
             "machine_start_gcode" => {

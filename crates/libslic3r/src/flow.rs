@@ -507,6 +507,12 @@ impl Flow {
             .expect("Flow::mm3_per_mm() produced negative flow")
     }
 
+    /// `mm3_per_mm()` for a caller without a result of its own: `throw FlowErrorNegativeFlow()` (Flow.cpp:209-210), which
+    /// `app_slice::process_catching_exception` catches.
+    pub fn mm3_per_mm_or_throw(&self) -> f64 {
+        self.mm3_per_mm().unwrap_or_else(|error| std::panic::panic_any(error))
+    }
+
     // === Elephant Foot Compensation ===
 
     /// Get the spacing for elephant foot compensation detection.

@@ -141,7 +141,7 @@ pub struct PerimeterGenerator<'a> {
 }
 
 fn mm3_per_mm(flow: &Flow) -> f64 {
-    flow.mm3_per_mm().expect("Flow::mm3_per_mm()")
+    flow.mm3_per_mm_or_throw()
 }
 
 /// PerimeterGenerator.cpp:1354-1382 `static void reorient_perimeters(ExtrusionEntityCollection &entities, bool

@@ -1,6 +1,7 @@
 //! Support/TreeSupportCommon.hpp. What OrcaSlicer does as Bambu Studio is `libslic3r::support::tree_support_common`.
 
 use super::support_parameters::number_of_support_interface_bottom_layers;
+use crate::extruder::cpp_clamp;
 use crate::flow::{support_material_flow, support_material_interface_flow};
 use crate::print_config::enums::SupportMaterialInterfacePattern as Pattern;
 use crate::print_region;
@@ -74,7 +75,7 @@ pub fn tree_support_mesh_group_settings(print_object: &pf::PrintObject, print: &
     this.support_roof_line_distance = scaled_coord(config.float("support_interface_spacing")) + this.support_roof_line_width;
     this.support_tree_branch_distance = scaled_coord(config.float("tree_support_branch_distance_organic"));
     this.support_tree_angle = (config.float("tree_support_branch_angle_organic") * M_PI / 180.).clamp(0., 0.5 * M_PI - EPSILON);
-    this.support_tree_angle_slow = (config.float("tree_support_angle_slow") * M_PI / 180.).clamp(0., this.support_tree_angle - EPSILON);
+    this.support_tree_angle_slow = cpp_clamp(config.float("tree_support_angle_slow") * M_PI / 180., 0., this.support_tree_angle - EPSILON);
     this.support_tree_branch_diameter = scaled_coord(config.float("tree_support_branch_diameter_organic"));
     this.support_tree_branch_diameter_angle = (config.float("tree_support_branch_diameter_angle") * M_PI / 180.).clamp(0., 0.5 * M_PI - EPSILON);
     this.support_tree_top_rate = config.float("tree_support_top_rate"); // percent

@@ -339,40 +339,118 @@ pub fn inside(polygons: &[Polygon], p: &Point) -> bool {
 
 // The value TreeNode.cpp:166 compares against first. The aggregate initialiser at TreeNode.cpp:181 leaves
 // Visitor::intersection_pt uninitialised, so that comparison reads what the stack slot of `visitor` holds.
-// Engine::lightning_intersection_start_carries_over says when that is the last intersection point of the call
-// just before; the start is zero otherwise. Faithful gate LIGHTNING_INTERSECTION_START (0: always zero).
+// Where Engine::lightning_intersection_starts_from_the_stack says so, the slot is followed here as the frames of the
+// engine's reference build (arm64) lay it out; the start is zero otherwise.
+//
+// `Node::realign()` has a frame of 0x70 bytes and `lineSegmentPolygonsIntersection()` one of 0xe0, with the point at 0x68.
+// For the calls `realign()` makes at nesting depth k that is 0x78 (x) and 0x70 (y) below the stack pointer of its caller:
+//  - y is where `Point coll` of the child's `realign()`, called just before, has its x: zero, or a coordinate, whose integer
+//    read as a double is next to nothing when it is positive and not a number when it is negative. No intersection is
+//    nearer than not a number, so none is found then;
+//  - x is one word below the frame of the child's `realign()`: the return address of whatever that calls, next to nothing
+//    too. A child without children calls nothing that has a frame, and x is what it was: the last intersection found at
+//    this depth.
+// For the call of `Layer::reconnectRoots()` y is what the iteration before left there: -1, not a number as a double, once it
+// has put a new root in place or given the old one to another tree (the -1 that a release of a shared_ptr adds, in a register
+// a callee saves), and a pointer, next to nothing, otherwise.
+// Faithful gate LIGHTNING_INTERSECTION_START (0: always zero).
 thread_local! {
+    // x of the point, by nesting depth of Node::realign(); the first entry is depth 1.
+    static INTERSECTION_X: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+    // y of the point, likewise.
+    static INTERSECTION_Y: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+    // y of the point for the calls of Layer::reconnectRoots() is not a number.
+    static RECONNECT_ROOTS_LEFT_NAN: Cell<bool> = const { Cell::new(false) };
     // Nesting depth of Node::realign() on this thread; 0 outside it.
-    static REALIGN_DEPTH: Cell<i32> = Cell::new(0);
-    // The realign depth and last intersection_pt of the previous lineSegmentPolygonsIntersection() call.
-    static LAST_INTERSECTION: Cell<(i32, Vec2d)> = Cell::new((-1, Vec2d::new(0.0, 0.0)));
+    static REALIGN_DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
-fn intersection_start(realign_depth: i32) -> Vec2d {
-    let (last_depth, last_point) = LAST_INTERSECTION.with(Cell::get);
-    if crate::faithful_gate("LIGHTNING_INTERSECTION_START")
-        && last_depth == realign_depth
-        && crate::engine::engine().lightning_intersection_start_carries_over(realign_depth)
-    {
-        last_point
-    } else {
-        Vec2d::new(0.0, 0.0)
+// The x left at a nesting depth; zero outside realign().
+fn intersection_x(depth: usize) -> f64 {
+    if depth == 0 || !crate::faithful_gate("LIGHTNING_INTERSECTION_START") || !crate::engine::engine().lightning_intersection_starts_from_the_stack() {
+        return 0.0;
+    }
+    INTERSECTION_X.with_borrow(|slots| slots.get(depth - 1).copied().unwrap_or(0.0))
+}
+
+fn set_intersection_x(depth: usize, x: f64) {
+    if depth > 0 {
+        INTERSECTION_X.with_borrow_mut(|slots| {
+            if slots.len() < depth {
+                slots.resize(depth, 0.0);
+            }
+            slots[depth - 1] = x;
+        });
     }
 }
 
-// Counts the nesting of Node::realign() for intersection_start().
-struct RealignDepth;
+// What an iteration of Layer::reconnectRoots() leaves for the next one.
+pub(super) fn reconnect_roots_leaves_nan(nan: bool) {
+    RECONNECT_ROOTS_LEFT_NAN.set(nan);
+}
+
+// The y left at a nesting depth: `coll.x` of the realign() one deeper.
+fn intersection_y(depth: usize) -> f64 {
+    if !crate::faithful_gate("LIGHTNING_INTERSECTION_START") || !crate::engine::engine().lightning_intersection_starts_from_the_stack() {
+        return 0.0;
+    }
+    if depth == 0 {
+        return if RECONNECT_ROOTS_LEFT_NAN.get() { f64::NAN } else { 0.0 };
+    }
+    INTERSECTION_Y.with_borrow(|slots| slots.get(depth - 1).copied().unwrap_or(0.0))
+}
+
+// realign() at this depth sets its `Point coll`.
+fn set_coll(depth: usize, coll: &Point) {
+    if depth > 1 {
+        INTERSECTION_Y.with_borrow_mut(|slots| {
+            if slots.len() < depth - 1 {
+                slots.resize(depth - 1, 0.0);
+            }
+            slots[depth - 2] = f64::from_bits(coll.x as i64 as u64);
+        });
+    }
+}
+
+// realign() at this depth calls a function that has a frame: its return address lies where the parent's x is.
+fn realign_calls(depth: usize) {
+    set_intersection_x(depth.saturating_sub(1), 0.0);
+}
+
+// `rerooted_parts.push_back(child)`: the vector grows from nothing by doubling, and the calls it makes then reach further.
+fn push_rerooted_part(rerooted_parts: &mut Vec<NodeSPtr>, child: &NodeSPtr, depth: usize) {
+    realign_calls(depth);
+    if rerooted_parts.is_empty() || rerooted_parts.len().is_power_of_two() {
+        set_intersection_x(depth, 0.0);
+    }
+    rerooted_parts.push(Rc::clone(child));
+}
+
+// The last owner of a child lets it go.
+fn release_child(depth: usize) {
+    realign_calls(depth);
+    set_intersection_x(depth, 0.0);
+}
+
+// Counts the nesting of Node::realign().
+struct RealignDepth(usize);
 
 impl RealignDepth {
     fn enter() -> Self {
-        REALIGN_DEPTH.with(|depth| depth.set(depth.get() + 1));
-        RealignDepth
+        let depth = REALIGN_DEPTH.get() + 1;
+        REALIGN_DEPTH.set(depth);
+        if depth == 1 {
+            INTERSECTION_X.with_borrow_mut(Vec::clear);
+        } else {
+            realign_calls(depth - 1);
+        }
+        RealignDepth(depth)
     }
 }
 
 impl Drop for RealignDepth {
     fn drop(&mut self) {
-        REALIGN_DEPTH.with(|depth| depth.set(depth.get() - 1));
+        REALIGN_DEPTH.set(self.0 - 1);
     }
 }
 
@@ -392,14 +470,17 @@ pub fn line_segment_polygons_intersection(
         intersection_pt: Vec2d,
         d2min: f64,
     }
-    let realign_depth = REALIGN_DEPTH.with(Cell::get);
+    let realign_depth = REALIGN_DEPTH.get();
+    if realign_depth > 0 {
+        realign_calls(realign_depth);
+    }
     let mut visitor = Visitor {
         // line_a = a.cast<double>()
         line_a: Vec2d::new(a.x as f64, a.y as f64),
         // line_b = b.cast<double>()
         line_b: Vec2d::new(b.x as f64, b.y as f64),
-        // left uninitialised; see intersection_start()
-        intersection_pt: intersection_start(realign_depth),
+        // left uninitialised; see intersection_x()
+        intersection_pt: Vec2d::new(intersection_x(realign_depth), intersection_y(realign_depth)),
         // d2min { std::numeric_limits<double>::max() }
         d2min: f64::MAX,
     };
@@ -443,7 +524,7 @@ pub fn line_segment_polygons_intersection(
         // TreeNode.cpp:171-172 — Continue traversing the grid along the edge. (return true)
         true
     });
-    LAST_INTERSECTION.with(|last| last.set((realign_depth, visitor.intersection_pt)));
+    set_intersection_x(realign_depth, visitor.intersection_pt.x);
 
     // TreeNode.cpp:183 — if (visitor.d2min < double(within_max_dist) * double(within_max_dist))
     if visitor.d2min < (within_max_dist as f64) * (within_max_dist as f64) {
@@ -468,7 +549,7 @@ pub fn realign(
     outline_locator: &EdgeGrid,
     rerooted_parts: &mut Vec<NodeSPtr>,
 ) -> bool {
-    let _depth = RealignDepth::enter();
+    let depth = RealignDepth::enter();
     // TreeNode.cpp:192-193 — if (outlines.empty()) return false;
     if outlines.is_empty() {
         return false;
@@ -480,14 +561,17 @@ pub fn realign(
         // Only keep children that have an unbroken connection to here, realign will put the rest in rerooted parts due to recursion:
         // TreeNode.cpp:197 — Point coll;
         let mut coll = Point::new(0, 0);
+        set_coll(depth.0, &coll);
         // TreeNode.cpp:198 — bool reground_me = false;
         let mut reground_me = false;
         // TreeNode.cpp:199-211 — m_children.erase(std::remove_if(...), m_children.end());
         let children: Vec<NodeSPtr> = node.borrow().m_children.iter().map(Rc::clone).collect();
         let mut kept: Vec<NodeSPtr> = Vec::new();
+        let mut lost: Vec<bool> = Vec::new();
         for child in &children {
             // TreeNode.cpp:200 — bool connect_branch = child->realign(outlines, outline_locator, rerooted_parts);
             let mut connect_branch = realign(child, outlines, outline_locator, rerooted_parts);
+            let mut rerooted = false;
             // TreeNode.cpp:201-202 — Find an intersection of the line segment from p to child->p, at maximum outline_locator.resolution() * 2 distance from p.
             let child_p = child.borrow().m_p;
             if connect_branch
@@ -499,6 +583,7 @@ pub fn realign(
                     outline_locator.resolution() * 2,
                 )
             {
+                set_coll(depth.0, &coll);
                 // TreeNode.cpp:203 — child->m_last_grounding_location.reset();
                 child.borrow_mut().m_last_grounding_location = None;
                 // TreeNode.cpp:204 — child->m_parent.reset();
@@ -506,16 +591,25 @@ pub fn realign(
                 // TreeNode.cpp:205 — child->m_is_root = true;
                 child.borrow_mut().m_is_root = true;
                 // TreeNode.cpp:206 — rerooted_parts.push_back(child);
-                rerooted_parts.push(Rc::clone(child));
+                push_rerooted_part(rerooted_parts, child, depth.0);
                 // TreeNode.cpp:207 — reground_me = true;
                 reground_me = true;
                 // TreeNode.cpp:208 — connect_branch = false;
                 connect_branch = false;
+                rerooted = true;
             }
             // TreeNode.cpp:210 — return ! connect_branch; (remove_if predicate; keep when connect_branch)
             if connect_branch {
+                // remove_if moves the child over the one that is there, and a child that was not rerooted goes with that.
+                if lost.get(kept.len()).copied().unwrap_or(false) {
+                    release_child(depth.0);
+                }
                 kept.push(Rc::clone(child));
             }
+            lost.push(!connect_branch && !rerooted);
+        }
+        if lost.iter().skip(kept.len()).any(|&lost| lost) {
+            release_child(depth.0);
         }
         node.borrow_mut().m_children = kept;
         // TreeNode.cpp:212-213 — if (reground_me) m_last_grounding_location.reset();
@@ -538,7 +632,9 @@ pub fn realign(
             // TreeNode.cpp:222 — child->m_is_root = true;
             child.borrow_mut().m_is_root = true;
             // TreeNode.cpp:223 — rerooted_parts.push_back(child);
-            rerooted_parts.push(Rc::clone(child));
+            push_rerooted_part(rerooted_parts, child, depth.0);
+        } else {
+            release_child(depth.0); // by the clear() below
         }
     }
 

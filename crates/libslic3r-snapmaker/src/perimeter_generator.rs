@@ -166,7 +166,7 @@ pub struct PerimeterGenerator<'a> {
 }
 
 fn mm3_per_mm(flow: &Flow) -> f64 {
-    flow.mm3_per_mm().expect("Flow::mm3_per_mm()")
+    flow.mm3_per_mm_or_throw()
 }
 
 /// PerimeterGenerator.cpp:60-101 `static bool detect_steep_overhang(config, is_contour, extrusion_bboxs, extrusion_width,

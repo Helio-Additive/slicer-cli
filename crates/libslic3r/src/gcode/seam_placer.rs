@@ -4078,6 +4078,9 @@ impl SeamPlacer {
     pub fn filter_scarf_seam_switch_by_angle(angle: f32, layers: &mut [LayerSeams]) {
         // SeamPlacer.cpp:1325
         let seams = Self::gather_all_seams_of_object(layers);
+        if seams.is_empty() {
+            return;
+        }
 
         // SeamPlacer.cpp:1327
         let max_distance = SEAM_ALIGN_TOLERABLE_DIST_FACTOR
@@ -4136,7 +4139,8 @@ impl SeamPlacer {
                     }
 
                     // SeamPlacer.cpp:1358-1360
-                    if PI - angle > next_seam_angle {
+                    // (PI is the double of libslic3r.h.)
+                    if std::f64::consts::PI - angle as f64 > next_seam_angle as f64 {
                         layers[seams[next_seam].0].points[seams[next_seam].1].enable_scarf_seam =
                             true;
                     }
@@ -4462,6 +4466,12 @@ impl SeamPlacer {
             SeamPosition::spAligned | SeamPosition::spRear
         ) {
             self.align_seam_points(po, &comparator);
+            // SeamPlacer.cpp:1763-1770 (7aff212): whether each seam point may carry a scarf. SCARF_SEAM_ANGLE_FILTER=0 leaves
+            // every point without one. Only Bambu Studio's `extrude_loop` reads it; the other two engines ask the loop itself.
+            if crate::faithful_gate("SCARF_SEAM_ANGLE_FILTER") {
+                let angle = (po.config.scarf_angle_threshold as i32 as f32 / 180.0f32) as f64 * std::f64::consts::PI;
+                Self::filter_scarf_seam_switch_by_angle(angle as f32, &mut Arc::make_mut(&mut self.seam_data).layers);
+            }
         }
         self.seam_stage_dump("align");
         if std::env::var("SEAMDBG").is_ok() {

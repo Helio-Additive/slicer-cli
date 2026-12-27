@@ -195,14 +195,10 @@ impl Engine for SnapmakerOrca {
         true
     }
 
-    /// TreeNode.cpp:156-188, called from Node::realign (TreeNode.cpp:190-228). Measured on the reference build:
-    /// from depth 2 on, a call that follows one at the same depth finds that call's last intersection point in
-    /// the stack slot of its visitor; at depths 0 and 1 the slot holds values close to zero. Over the 849 calls of
-    /// a Lightning support job this gives the return value of every call. A few calls of that build start from
-    /// NaN, which never finds an intersection; this does not model them, and none of them finds one from zero
-    /// either in that job.
-    fn lightning_intersection_start_carries_over(&self, realign_depth: i32) -> bool {
-        realign_depth >= 2
+    /// TreeNode.cpp:156-188, called from Node::realign (TreeNode.cpp:190-228). The reference build has the visitor on the
+    /// stack: `Visitor::operator()` is a function of its own there.
+    fn lightning_intersection_starts_from_the_stack(&self) -> bool {
+        true
     }
 
     /// Support/TreeSupportCommon.hpp:38-100.

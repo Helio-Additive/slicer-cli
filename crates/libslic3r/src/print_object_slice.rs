@@ -2802,7 +2802,20 @@ impl PrintObject {
                     );
                     let manual_offset = (cfg_float(self.config(), "circle_compensation_manual_offset")
                         / crate::libslic3r::scaling_factor()) as f32;
-                    self.m_layers[layer_id].apply_auto_circle_compensation_with(&params, manual_offset);
+                    // Layer.cpp:41-43. The region is one of `all_regions` here, not a pointer of the layer's.
+                    if crate::faithful_gate("AUTO_CIRCLE_COMPENSATION_PIN") {
+                        for i in 0..self.m_layers[layer_id].regions().len() {
+                            let region_id = self.m_layers[layer_id].regions()[i].region_id();
+                            // PrintRegion.cpp `extruder(frPerimeter)`: `wall_filament`
+                            let wall_filament = self.printing_region(region_id).borrow().extruder(FlowRole::Perimeter) as i64;
+                            crate::layer::LayerRegion::auto_circle_compensation_for_wall_filament(
+                                wall_filament,
+                                &mut self.m_layers[layer_id].regions_mut()[i].slices,
+                                &params,
+                                manual_offset,
+                            );
+                        }
+                    }
                 }
                 self.m_layers[layer_id].make_slices();
             }

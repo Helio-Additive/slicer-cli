@@ -117,7 +117,7 @@ fn set_flow_of_width(path: &mut ExtrusionPath, flow: &Flow, w: f64) {
 }
 
 fn set_flow(path: &mut ExtrusionPath, flow: &Flow) {
-    path.mm3_per_mm = flow.mm3_per_mm().expect("Flow::mm3_per_mm()");
+    path.mm3_per_mm = flow.mm3_per_mm_or_throw();
     path.width = flow.width();
     path.height = flow.height();
 }

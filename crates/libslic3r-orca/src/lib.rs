@@ -143,7 +143,7 @@ impl Engine for OrcaSlicer {
 
     /// Fill/Lightning/TreeNode.cpp:165-197. In the reference build the compiler keeps the uninitialised point in a register
     /// that it sets to zero at the start of every call.
-    fn lightning_intersection_start_carries_over(&self, _realign_depth: i32) -> bool {
+    fn lightning_intersection_starts_from_the_stack(&self) -> bool {
         false
     }
 

@@ -139,10 +139,10 @@ pub trait Engine: Send + Sync {
     /// What Lightning's `lineSegmentPolygonsIntersection` (TreeNode.cpp) compares against first. Its
     /// `Visitor::intersection_pt` is left uninitialised and is read before it is first written (Bambu Studio and
     /// Snapmaker Orca TreeNode.cpp:166, OrcaSlicer TreeNode.cpp:175), so the first comparison reads whatever the
-    /// stack holds, which depends on the compiled program. The answer says whether, in the engine's reference
-    /// build, a call made at this nesting depth of `Node::realign` (0 outside it) right after a call at the same
-    /// depth starts from that call's last intersection point. When it does not, the start is taken as zero.
-    fn lightning_intersection_start_carries_over(&self, realign_depth: i32) -> bool;
+    /// stack holds, which depends on the compiled program. The answer says whether the point is on the stack in the
+    /// engine's reference build, where a call of `Node::realign` finds the x of the intersection found before. In the
+    /// others it is kept in registers, and the start is taken as zero.
+    fn lightning_intersection_starts_from_the_stack(&self) -> bool;
 
     /// `TreeSupportMeshGroupSettings(const PrintObject &print_object)` (Support/TreeSupportCommon.hpp): the settings of
     /// the organic tree support of one object, which each engine reads from its own options.
@@ -1213,7 +1213,7 @@ mod bambu_pin {
         fn edge_grid_clamps_line_to_grid(&self) -> bool {
             false // EdgeGrid.hpp:291-366
         }
-        fn lightning_intersection_start_carries_over(&self, _realign_depth: i32) -> bool {
+        fn lightning_intersection_starts_from_the_stack(&self) -> bool {
             false // TreeNode.cpp:166
         }
         fn tree_support_mesh_group_settings(

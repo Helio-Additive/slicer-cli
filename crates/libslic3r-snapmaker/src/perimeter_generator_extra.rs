@@ -237,7 +237,7 @@ pub fn generate_extra_perimeters_over_overhangs(
             0.,
             0,
             ExtrusionRole::OverhangPerimeter,
-            overhang_flow.mm3_per_mm().expect("Flow::mm3_per_mm()"),
+            overhang_flow.mm3_per_mm_or_throw(),
             overhang_flow.width() as f32,
             overhang_flow.height() as f32,
         );

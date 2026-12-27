@@ -71,9 +71,8 @@ impl Engine for BambuStudio {
         false
     }
 
-    /// TreeNode.cpp:156-188. In the reference build a start of zero gives the G-code of every Lightning job that
-    /// is byte-identical; carrying the last point over changes two of them.
-    fn lightning_intersection_start_carries_over(&self, _realign_depth: i32) -> bool {
+    /// TreeNode.cpp:156-188. The reference build keeps the visitor in registers.
+    fn lightning_intersection_starts_from_the_stack(&self) -> bool {
         false
     }
 

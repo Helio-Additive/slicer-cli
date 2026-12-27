@@ -24,22 +24,7 @@ use crate::geometry::{Point, PointF, ThickLine, ThickPolyline, ThickPolylines};
 use crate::{Coord, CoordF};
 use std::f64::consts::PI;
 
-/// `SCALED_EPSILON` expressed in this crate's scaled coordinate system.
-///
-/// libslic3r.h:84 `#define SCALED_EPSILON scale_(EPSILON)`, where
-/// libslic3r.h:81 `#define scale_(val) ((val) / SCALING_FACTOR)`,
-/// libslic3r.h:58 `SCALING_FACTOR = 0.00001`, and
-/// libslic3r.h:52 `EPSILON = 1e-4`. Therefore in C++:
-/// `SCALED_EPSILON = 1e-4 / 0.00001 = 10.0` scaled units (1 mm == 100_000 units).
-///
-/// This crate's `SCALING_FACTOR` is `100_000` (1 mm == 100_000 units), so the
-/// equivalent scaled value for `EPSILON = 1e-4 mm` is `1e-4 * 100_000 == 10.0`.
-/// Lengths here are in this crate's scaled units, so the comparison threshold
-/// is `10.0` (matching C++ exactly), NOT `1.0`.
-#[inline]
-fn scaled_epsilon() -> f64 {
-    1e-4 * crate::units_per_mm()
-}
+use crate::libslic3r::scaled_epsilon;
 
 // VariableWidth.cpp:5-8
 // ExtrusionMultiPath thick_polyline_to_multi_path(const ThickPolyline& thick_polyline, ExtrusionRole role, const Flow& flow, const float tolerance, const float merge_tolerance, double overhang)

@@ -298,7 +298,7 @@ impl FillPlanePath {
         }
     }
 
-    /// FillPlanePath.cpp:69-134 — `void FillPlanePath::_fill_surface_single(...)`.
+    /// FillPlanePath.cpp:94-225 — `void FillPlanePath::_fill_surface_single(...)`.
     pub fn _fill_surface_single(
         &mut self,
         params: &FillParams,
@@ -307,12 +307,19 @@ impl FillPlanePath {
         expolygon: ExPolygon,
         polylines_out: &mut Vec<Polyline>,
     ) {
-        // FillPlanePath.cpp:120-121
-        if let Some((polylines, expolygon, shift)) = self.clipped_path(params, direction, expolygon) {
-            // FillPlanePath.cpp:122
+        // FillPlanePath.cpp:101-102
+        let archimedean = self.pattern == PlanPathPattern::ArchimedeanChords && crate::faithful_gate("ARCHIMEDEAN_SPIRAL_PIN");
+        let archimedean_ironing = archimedean && params.extrusion_role == crate::extrusion_entity::ExtrusionRole::Ironing;
+        if let Some((mut polylines, expolygon, shift)) = self.clipped(params, direction, expolygon, archimedean_ironing) {
+            // FillPlanePath.cpp:169
+            if params.full_infill() && archimedean && polylines.len() > 1 {
+                polylines = self.without_slivers(polylines, &expolygon);
+            }
             let mut chained: Vec<Polyline>;
-            // FillPlanePath.cpp:123
-            if params.dont_connect() || params.density > 0.5 || polylines.len() <= 1 {
+            // FillPlanePath.cpp:213-218
+            if archimedean_ironing {
+                chained = spiral_center_out_skip_holes(polylines);
+            } else if params.dont_connect() || params.density > 0.5 || polylines.len() <= 1 {
                 // FillPlanePath.cpp:124
                 chained = chain_polylines(polylines, None);
             } else {
@@ -334,9 +341,51 @@ impl FillPlanePath {
         }
     }
 
-    /// FillPlanePath.cpp:76-121: the path over the bounding box, clipped by the expolygon, with the expolygon it was clipped by
+    /// FillPlanePath.cpp:164-210: drops the tiny tangency slivers the spiral leaves along the faceted rim. Clipping the spiral
+    /// against the surface makes every clipped piece start and end on a fresh boundary crossing, so a piece is a sliver purely
+    /// when its representative midpoint hugs the boundary; a piece that dives inside (interior fill, D-cut arc, narrow spur)
+    /// has a deep midpoint and is kept.
+    fn without_slivers(&self, polylines: Vec<Polyline>, expolygon: &ExPolygon) -> Vec<Polyline> {
+        // Max distance to the boundary a piece may keep and still be a sliver.
+        let max_sliver_depth = crate::scaled_f(self.spacing) * 0.1;
+        let search_radius = max_sliver_depth.ceil() as Coord;
+        let min_protected_vertex_count = 5;
+
+        let grid_resolution = (crate::scaled_f(self.spacing) as Coord).max(1);
+        let mut boundary_grid = crate::edge_grid::EdgeGrid::new();
+        boundary_grid.create_from_expolygon(expolygon, grid_resolution);
+
+        let half = |p: Point| Point::new(p.x / 2, p.y / 2);
+        let is_sliver = |pl: &Polyline| {
+            // Representative midpoint: for an even vertex count take the midpoint of the two central vertices, for an odd count
+            // take the central vertex.
+            let points = &pl.points;
+            let n = points.len();
+            let mid = if n == 3 {
+                // Special case: the lone middle vertex may sit almost on an endpoint, which would bias the probe. Blend the
+                // chord midpoint with the middle vertex instead.
+                half(half(points[0] + points[2]) + points[1])
+            } else if n % 2 == 0 {
+                half(points[n / 2 - 1] + points[n / 2])
+            } else {
+                points[n / 2]
+            };
+            n < min_protected_vertex_count
+                && boundary_grid.signed_distance_edges(&mid, search_radius).is_some_and(|(dist, _)| dist.abs() < max_sliver_depth)
+        };
+        if polylines.iter().all(is_sliver) {
+            return polylines;
+        }
+        polylines.into_iter().filter(|pl| !is_sliver(pl)).collect()
+    }
+
+    /// FillPlanePath.cpp:103-163: the path over the bounding box, clipped by the expolygon, with the expolygon it was clipped by
     /// (rotated and shifted) and the shift. None when the path has less than two points.
-    pub fn clipped_path(&self, params: &FillParams, direction: &(f32, Point), mut expolygon: ExPolygon) -> Option<(Vec<Polyline>, ExPolygon, Point)> {
+    pub fn clipped_path(&self, params: &FillParams, direction: &(f32, Point), expolygon: ExPolygon) -> Option<(Vec<Polyline>, ExPolygon, Point)> {
+        self.clipped(params, direction, expolygon, false)
+    }
+
+    fn clipped(&self, params: &FillParams, direction: &(f32, Point), mut expolygon: ExPolygon, archimedean_ironing: bool) -> Option<(Vec<Polyline>, ExPolygon, Point)> {
         // FillPlanePath.cpp:76
         expolygon.rotate(-(direction.0 as CoordF));
 
@@ -419,7 +468,21 @@ impl FillPlanePath {
             }
         }
 
-        // FillPlanePath.cpp:120
+        // FillPlanePath.cpp:147-160
+        if archimedean_ironing && polyline.points.len() > 1 {
+            // Keep the geometric center, skip the inner spiral up to the requested radius, then connect the center directly to
+            // the first retained arc.
+            const START_RADIUS_IN_SPACINGS: f64 = 3.;
+            let distance_between_lines = crate::scaled_f(self.spacing) / params.density as CoordF;
+            let start_radius_sq = START_RADIUS_IN_SPACINGS * START_RADIUS_IN_SPACINGS * distance_between_lines * distance_between_lines;
+            if let Some(first) = polyline.points.iter().position(|p| radius_sq(p) >= start_radius_sq) {
+                if first > 1 {
+                    polyline.points.drain(1..first);
+                }
+            }
+        }
+
+        // FillPlanePath.cpp:162
         if polyline.size() >= 2 {
             // FillPlanePath.cpp:121 — Polylines polylines = intersection_pl(polyline, expolygon);
             // FIDELITY-NOTE(F1): geo-clipper approximation vs C++ ClipperLib (fixed scale 1000).
@@ -806,8 +869,7 @@ pub fn radius_sq(p: &Point) -> f64 {
 /// FillPlanePath.cpp:79-92 `static Polylines spiral_center_out_skip_holes(Polylines &&pieces)`: every
 /// clipped piece of the Archimedean ironing spiral turned outward, then the pieces in increasing
 /// start radius (std::sort: libc++'s order on equal radii, reproduced by sorting the indices with
-/// the same comparisons). Ported; the `archimedean_ironing` arm of `_fill_surface_single` that calls
-/// it (FillPlanePath.cpp:213-214) is not in the Rust filler yet.
+/// the same comparisons).
 pub fn spiral_center_out_skip_holes(mut pieces: Vec<Polyline>) -> Vec<Polyline> {
     // FillPlanePath.cpp:84-86
     for pl in pieces.iter_mut() {

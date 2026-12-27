@@ -430,12 +430,17 @@ impl PerimeterGenerator<'_> {
         group_region_by_fuzzify(self);
 
         // other perimeters
+        self.m_mm3_per_mm = self.perimeter_flow.mm3_per_mm_or_throw();
         let perimeter_spacing = self.perimeter_flow.scaled_spacing();
 
         // external perimeters
+        self.m_ext_mm3_per_mm = self.ext_perimeter_flow.mm3_per_mm_or_throw();
         let ext_perimeter_width = self.ext_perimeter_flow.scaled_width();
         let ext_perimeter_spacing = self.ext_perimeter_flow.scaled_spacing();
         let ext_perimeter_spacing2 = scaled_coord_of_float(0.5f32 * (self.ext_perimeter_flow.spacing() as f32 + self.perimeter_flow.spacing() as f32));
+
+        // overhang perimeters
+        self.m_mm3_per_mm_overhang = self.overhang_flow.mm3_per_mm_or_throw();
 
         // solid infill
         let solid_infill_spacing = self.solid_infill_flow.scaled_spacing();

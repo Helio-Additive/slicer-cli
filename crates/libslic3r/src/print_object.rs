@@ -5997,6 +5997,9 @@ lines={} grown_polys={} grown_verts={}",
                                     crate::clipper_utils::OffsetJoinType::Miter,
                                 )
                             })
+                            // Fill.cpp:732 `if (this->lower_layer)`: a layer without a lower one has no such areas.
+                            // MAKE_FILLS_FIRST_LAYER_PIN=0: it is filled by the earlier body of `Layer::make_fills`.
+                            .or_else(|| crate::faithful_gate("MAKE_FILLS_FIRST_LAYER_PIN").then(Vec::new))
                     } else {
                         None
                     };

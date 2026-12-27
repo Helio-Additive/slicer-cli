@@ -36,6 +36,7 @@ use crate::clipper_utils::{
     union_safety_offset_ex_expolygons, ApplySafetyOffset, OffsetJoinType,
 };
 use crate::extrusion_entity::ExtrusionRole;
+use crate::fill::fill_base::new_from_type::Filler;
 use crate::fill::LockRegionParam;
 use crate::flow::{Flow, FlowRole};
 use crate::geometry::{
@@ -1523,49 +1524,15 @@ impl IroningParams {
     }
 }
 
-/// The filler of Fill.cpp:1104-1124: `Fill::new_from_type(ironing_params.pattern)`. The pin's ironing
-/// patterns are ipRectilinear ("zig-zag") and ipConcentric (PrintConfig.cpp:4832-4843); any other value
-/// runs the rectilinear filler, whose `fill_surface` the pin's types other than those share.
-enum IroningFiller<'a> {
-    Rectilinear(crate::fill::fill_rectilinear::FillRectilinear),
-    Concentric(crate::fill::fill_concentric::FillConcentric<'a>, crate::fill::fill_base::Fill),
-}
-
-impl<'a> IroningFiller<'a> {
-    // Fill.cpp:1104-1109, 1116-1123: new_from_type, set_bounding_box, layer_id, z, overlap = 0.
-    fn new(pattern: InfillPattern, bbox: &crate::geometry::BoundingBox, layer_id: usize, z: f64) -> Self {
-        let mut base = crate::fill::fill_base::Fill::new();
-        base.set_bounding_box(bbox);
-        base.layer_id = layer_id;
-        base.z = z;
-        base.overlap = 0.;
-        if pattern == InfillPattern::Concentric {
-            let c = crate::fill::fill_concentric::FillConcentric { spacing: base.spacing, loop_clipping: base.loop_clipping, print_config: None, print_object_config: None };
-            IroningFiller::Concentric(c, base)
-        } else {
-            let mut r = crate::fill::fill_rectilinear::FillRectilinear::new();
-            r.base = base;
-            IroningFiller::Rectilinear(r)
-        }
-    }
-    fn base_mut(&mut self) -> &mut crate::fill::fill_base::Fill {
-        match self {
-            IroningFiller::Rectilinear(r) => &mut r.base,
-            IroningFiller::Concentric(_, b) => b,
-        }
-    }
-    // `f->fill_surface(&surface_fill, fill_params)`: FillRectilinear::fill_surface (FillRectilinear.cpp:3075-3095)
-    // or Fill::fill_surface of FillConcentric (FillBase.cpp:99-113).
-    fn fill_surface(&mut self, surface: &crate::surface::Surface, params: &crate::fill::FillParams) -> Vec<crate::geometry::Polyline> {
-        match self {
-            IroningFiller::Rectilinear(r) => r.fill_surface(surface, params),
-            IroningFiller::Concentric(c, b) => {
-                c.spacing = b.spacing;
-                c.loop_clipping = b.loop_clipping;
-                c.fill_surface(surface, params, b.overlap)
-            }
-        }
-    }
+/// The filler of Fill.cpp:1104-1109 and 1116-1123: `Fill::new_from_type(ironing_params.pattern)`, `set_bounding_box`,
+/// `layer_id`, `z` and `overlap = 0`.
+fn ironing_filler<'a>(pattern: InfillPattern, bbox: &crate::geometry::BoundingBox, layer_id: usize, z: f64) -> Filler<'a> {
+    let mut f = Filler::new_from_type(pattern);
+    f.base.set_bounding_box(bbox);
+    f.base.layer_id = layer_id;
+    f.base.z = z;
+    f.base.overlap = 0.;
+    f
 }
 
 /// `config.ironing_type` of the pin (PrintConfig.hpp:1216, IroningType with NoIroning): this crate's
@@ -1672,7 +1639,7 @@ impl Layer {
         let layer_id = self.id();
         let print_z = self.print_z;
         let mut f_pattern = InfillPattern::Rectilinear;
-        let mut f = IroningFiller::new(f_pattern, &bbox, layer_id, print_z);
+        let mut f = ironing_filler(f_pattern, &bbox, layer_id, print_z);
         let mut i = 0usize;
         while i < by_extruder.len() {
             // Find span of regions equivalent to the ironing operation.
@@ -1680,7 +1647,7 @@ impl Layer {
             // Fill.cpp:1114-1124 Create the filler object.
             if f_pattern != ironing_params.pattern {
                 f_pattern = ironing_params.pattern;
-                f = IroningFiller::new(f_pattern, &bbox, layer_id, print_z);
+                f = ironing_filler(f_pattern, &bbox, layer_id, print_z);
             }
             // Fill.cpp:1126-1127
             let mut j = i + 1;
@@ -1776,7 +1743,7 @@ impl Layer {
 
             // Fill.cpp:1199-1206 Create the filler object.
             {
-                let b = f.base_mut();
+                let b = &mut f.base;
                 b.spacing = ironing_params.line_spacing;
                 b.angle = ironing_params.angle as f32;
                 b.link_max_length = ((3. * b.spacing) / crate::libslic3r::scaling_factor()) as Coord;

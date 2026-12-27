@@ -725,14 +725,14 @@ impl PerimeterGenerator<'_> {
         group_region_by_fuzzify(self);
 
         // other perimeters
-        self.m_mm3_per_mm = self.perimeter_flow.mm3_per_mm().expect("Flow::mm3_per_mm()");
+        self.m_mm3_per_mm = self.perimeter_flow.mm3_per_mm_or_throw();
         let perimeter_spacing = self.perimeter_flow.scaled_spacing();
 
         // external perimeters
-        self.m_ext_mm3_per_mm = self.ext_perimeter_flow.mm3_per_mm().expect("Flow::mm3_per_mm()");
+        self.m_ext_mm3_per_mm = self.ext_perimeter_flow.mm3_per_mm_or_throw();
         let ext_perimeter_width = self.ext_perimeter_flow.scaled_width();
         // overhang perimeters
-        self.m_mm3_per_mm_overhang = self.overhang_flow.mm3_per_mm().expect("Flow::mm3_per_mm()");
+        self.m_mm3_per_mm_overhang = self.overhang_flow.mm3_per_mm_or_throw();
 
         // prepare grown lower layer slices for overhang detection
         self.prepare_lower_slices_polygons();

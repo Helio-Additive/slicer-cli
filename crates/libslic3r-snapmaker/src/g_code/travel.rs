@@ -359,7 +359,10 @@ impl<'a> GCode<'a> {
         let travel_slope = self.m_writer.extruder().map_or(0.0, |extruder| extruder.travel_slope());
         let travel_len_thresh = (max_z_hop as f64 / travel_slope.tan() / scaling_factor()) as f32;
 
-        let mut clipped_travel = Polyline::from_points(vec![travel.points[0], travel.points[1]]);
+        // A detour around the perimeters that ends where it starts has one point (`to_polyline()` of AvoidCrossingPerimeters.cpp
+        // drops the repeated one); the C++ reads the second all the same, past the end.
+        let second = travel.points.get(1).unwrap_or(&travel.points[0]);
+        let mut clipped_travel = Polyline::from_points(vec![travel.points[0], *second]);
         if clipped_travel.length() > travel_len_thresh as f64 {
             let (front, back) = (clipped_travel.first_point(), clipped_travel.last_point());
             let delta = back - front;

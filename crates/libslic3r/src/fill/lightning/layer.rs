@@ -427,6 +427,7 @@ impl Layer {
         // Layer.cpp:235 — const coord_t within_max_dist = outline_locator.resolution() * 2;
         let within_max_dist: Coord = outline_locator.resolution() * 2;
         // Layer.cpp:236-303 — for (const auto &root_ptr : to_be_reconnected_tree_roots)
+        tree_node::reconnect_roots_leaves_nan(false);
         for root_ptr in to_be_reconnected_tree_roots {
             // Layer.cpp:238 — auto old_root_it = std::find(tree_roots.begin(), tree_roots.end(), root_ptr);
             let old_root_idx = self
@@ -467,6 +468,7 @@ impl Layer {
                         if let Some(idx) = old_root_idx {
                             self.tree_roots[idx] = new_root;
                         }
+                        tree_node::reconnect_roots_leaves_nan(true);
                         // Layer.cpp:255 — continue;
                         continue;
                     }
@@ -491,9 +493,11 @@ impl Layer {
             if let Some(boundary_location) = ground.boundary_location {
                 // Layer.cpp:275-276 — if (*ground.boundary_location == root_ptr->getLocation()) continue;
                 if boundary_location == root_ptr.borrow().get_location() {
+                    tree_node::reconnect_roots_leaves_nan(false);
                     continue;
                 }
 
+                tree_node::reconnect_roots_leaves_nan(true);
                 // Layer.cpp:278 — auto new_root = Node::create(ground.p(), ground.p());
                 let gp = ground.p();
                 let new_root = Node::create_with_grounding(gp, Some(gp));
@@ -517,6 +521,7 @@ impl Layer {
                     self.tree_roots[idx] = new_root;
                 }
             } else {
+                tree_node::reconnect_roots_leaves_nan(true);
                 // Layer.cpp:289-292 — asserts about ground.tree_node.
                 let ground_tree_node = ground.tree_node.take().unwrap();
                 debug_assert!(!std::rc::Rc::ptr_eq(&ground_tree_node, root_ptr));

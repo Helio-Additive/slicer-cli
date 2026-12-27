@@ -256,7 +256,10 @@ impl<'a> GCode<'a> {
         let max_z_hop = self.m_config.floats("z_hop").iter().fold(0.0_f32, |max, &z_hop| cpp_max(max, z_hop as f32));
         let travel_len_thresh = scale_(max_z_hop as f64 / SLOPE_THRESHOLD.tan()) as f32;
 
-        let mut clipped_travel = Polyline::from_points(vec![travel.points[0], travel.points[1]]);
+        // A detour around the perimeters that ends where it starts has one point (`to_polyline()` of AvoidCrossingPerimeters.cpp
+        // drops the repeated one); the C++ reads the second all the same, past the end.
+        let second = travel.points.get(1).unwrap_or(&travel.points[0]);
+        let mut clipped_travel = Polyline::from_points(vec![travel.points[0], *second]);
         if clipped_travel.length() > travel_len_thresh as f64 {
             let (front, back) = (clipped_travel.points[0], clipped_travel.points[1]);
             let delta = back - front;

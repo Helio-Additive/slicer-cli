@@ -72,7 +72,7 @@ const EPSILON: f64 = 1e-4;
 /// libslic3r.h: `#define SCALED_EPSILON scaled<double>(EPSILON)`
 #[inline]
 fn scaled_epsilon() -> f64 {
-    EPSILON * crate::units_per_mm()
+    EPSILON / crate::libslic3r::scaling_factor()
 }
 
 /// Epsilon for scene collision tests (plater UI)
