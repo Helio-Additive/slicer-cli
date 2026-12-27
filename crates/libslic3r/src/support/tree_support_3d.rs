@@ -4413,9 +4413,10 @@ impl<'a, 'b> RichInterfacePlacer<'a, 'b> {
         let mut circle: Polygons = vec![self.m_base_circle.clone()];
         circle[0].translate(p.0);
         {
-            // `p.first / ((config.min_radius + 1) / 10)`: integer divisions.
+            // `p.first / ((config.min_radius + 1) / 10)`: integer divisions. A tip without a width divides by zero, which
+            // gives 0 on arm64 and says nothing on other processors.
             let d = (config.min_radius + 1) / 10;
-            let hash_pos = Point::new(p.0.x / d, p.0.y / d);
+            let hash_pos = Point::new(p.0.x.checked_div(d).unwrap_or(0), p.0.y.checked_div(d).unwrap_or(0));
             if !self.m_already_inserted[insert_layer as usize].contains(&hash_pos) {
                 // normalize the point a bit to also catch points which are so close that inserting it would achieve nothing
                 self.m_already_inserted[insert_layer as usize].insert(hash_pos);

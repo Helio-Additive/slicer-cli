@@ -17563,6 +17563,16 @@ pub mod config_def {
         String::new()
     }
 
+    /// PrintConfig.hpp `get_bed_temp_key` and `get_bed_temp_1st_layer_key` for the plate types of the engine of this run,
+    /// which number them in their own order.
+    pub fn bed_temp_key_of_engine(bed_type: i32, first_layer: bool) -> String {
+        let key = crate::engine::engine().bed_temp_key(bed_type);
+        if key.is_empty() || !first_layer {
+            return key;
+        }
+        key + "_initial_layer"
+    }
+
     /// PrintConfig.hpp:518-536
     pub fn get_bed_temp_1st_layer_key(r#type: enums::BedType) -> String {
         use enums::BedType::*;

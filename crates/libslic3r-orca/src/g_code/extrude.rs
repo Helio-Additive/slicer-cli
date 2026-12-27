@@ -472,7 +472,7 @@ impl<'a> GCode<'a> {
 
         // FIXME Hiding the seams will not work nicely for very densely discretized contours!
         let ratio = 2.0 * dist / vec_norm;
-        let pt = Point::new((current_pos.x + vec_dist.x * ratio) as i64, (current_pos.y + vec_dist.y * ratio) as i64).rotate_around(angle, current_point);
+        let pt = Point::new((current_pos.x + vec_dist.x * ratio) as i64, (current_pos.y + vec_dist.y * ratio) as i64).rotate_around_fast_round_up(angle, current_point);
 
         // Search region perimeters for lines that are touching the de-retraction point.
         // If an internal perimeter exists, we should find 2 perimeters touching the de-retraction point

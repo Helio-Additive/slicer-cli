@@ -1053,5 +1053,5 @@ pub fn wipe_on_loops_destination(paths: &[ExtrusionPath], nozzle_diam_scaled: f6
     }
 
     let pt = sample_path_at_distance(paths, true, (0.2 * nozzle_diam_scaled).min(sample_distance));
-    Some(pt.rotate_around(angle, seam_start))
+    Some(pt.rotate_around_fast_round_up(angle, seam_start))
 }

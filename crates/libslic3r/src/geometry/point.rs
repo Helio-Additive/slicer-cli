@@ -195,6 +195,20 @@ impl Point {
         }
     }
 
+    /// `Point::rotate(double angle, const Point &center)` as OrcaSlicer (Point.cpp:57-66) and Snapmaker
+    /// Orca (Point.cpp:48-56) write it: rounded with `fast_round_up`, the sine's term of `y` first. clang
+    /// fuses both products of each sum.
+    #[inline]
+    pub fn rotate_around_fast_round_up(&self, angle: CoordF, center: Point) -> Self {
+        let (s, c) = (angle.sin(), angle.cos());
+        let (center_x, center_y) = (center.x as CoordF, center.y as CoordF);
+        let (dx, dy) = (self.x as CoordF - center_x, self.y as CoordF - center_y);
+        Self {
+            x: crate::libslic3r::fast_round_up((-s).mul_add(dy, c.mul_add(dx, center_x))),
+            y: crate::libslic3r::fast_round_up(c.mul_add(dy, s.mul_add(dx, center_y))),
+        }
+    }
+
     /// Rotate this point around a center point.
     ///
     /// Point.cpp:48-58

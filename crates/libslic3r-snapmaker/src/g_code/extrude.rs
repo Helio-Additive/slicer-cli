@@ -378,7 +378,7 @@ impl<'a> GCode<'a> {
                 let ratio = nd / l2.sqrt();
                 pt = Point::new((p1.x + threshold * v.x * ratio) as i64, (p1.y + threshold * v.y * ratio) as i64);
             }
-            let pt = pt.rotate_around(angle, front[0]);
+            let pt = pt.rotate_around_fast_round_up(angle, front[0]);
             // generate the travel move
             gcode += &self.m_writer.extrude_to_xy(self.point_to_gcode(pt), 0.0, "move inwards before travel", true);
         }
@@ -436,7 +436,7 @@ impl<'a> GCode<'a> {
 
         // FIXME Hiding the seams will not work nicely for very densely discretized contours!
         let ratio = 2.0 * dist / vec_norm;
-        let pt = Point::new((current_pos.x + vec_dist.x * ratio) as i64, (current_pos.y + vec_dist.y * ratio) as i64).rotate_around(angle, current_point);
+        let pt = Point::new((current_pos.x + vec_dist.x * ratio) as i64, (current_pos.y + vec_dist.y * ratio) as i64).rotate_around_fast_round_up(angle, current_point);
 
         // Search region perimeters for lines that are touching the de-retraction point.
         // If an internal perimeter exists, we should find 2 perimeters touching the de-retraction point

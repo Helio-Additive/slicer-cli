@@ -9,7 +9,7 @@ use crate::print_config::enums::BedType;
 use crate::print_config::{normalize_fdm_1, normalize_fdm_2};
 use crate::print_object::object_has_brim;
 use crate::print_region::collect_object_printing_extruders;
-use crate::g_code::do_export::{get_bed_temp_1st_layer_key, get_bed_temp_key};
+use libslic3r::print_config::config_def::bed_temp_key_of_engine;
 use crate::gcode::g_code_processor::{BED_TEMP_TOO_HIGH_THAN_FILAMENT, NOT_SUPPORT_TRADITIONAL_TIMELAPSE, NOZZLE_HRC_CHECKER};
 use crate::high_flow_compat::{HighFlowLists, HighFlowResult};
 use libslic3r::app_slice::emit_event;
@@ -149,7 +149,7 @@ pub fn slice_warning_sentence(key: &str, config: &DynamicPrintConfig, used_extru
 /// under it, with a space after it; empty when none does.
 pub fn bed_temperature_detail(config: &DynamicPrintConfig, used_extruders: &[usize]) -> String {
     let bed = config.int("curr_bed_type");
-    let (first, other) = (config.ints(get_bed_temp_1st_layer_key(bed)), config.ints(get_bed_temp_key(bed)));
+    let (first, other) = (config.ints(&bed_temp_key_of_engine(bed, true)), config.ints(&bed_temp_key_of_engine(bed, false)));
     let soften = config.ints("temperature_vitrification");
     // `ConfigOptionVector::get_at`: the first value past the end.
     let get_at = |values: &[i32], i: usize| values.get(i).or(values.first()).copied().unwrap_or(0);

@@ -560,13 +560,11 @@ pub fn get_instance_arrange_poly(
     if config.option("curr_bed_type").is_some() {
         ap.bed_temp = 0;
         ap.first_bed_temp = 0;
-        let bed = crate::print_config::enums::BedType::from_i32(
-            config.option("curr_bed_type").and_then(|o| o.get_int().ok()).unwrap_or(0),
-        );
-        if let Some(v) = int_at(&crate::print_config::config_def::get_bed_temp_key(bed), first_extruder_id) {
+        let bed = config.option("curr_bed_type").and_then(|o| o.get_int().ok()).unwrap_or(0);
+        if let Some(v) = int_at(&crate::print_config::config_def::bed_temp_key_of_engine(bed, false), first_extruder_id) {
             ap.bed_temp = v;
         }
-        if let Some(v) = int_at(&crate::print_config::config_def::get_bed_temp_1st_layer_key(bed), first_extruder_id) {
+        if let Some(v) = int_at(&crate::print_config::config_def::bed_temp_key_of_engine(bed, true), first_extruder_id) {
             ap.first_bed_temp = v;
         }
     }

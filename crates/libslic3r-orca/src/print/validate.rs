@@ -490,7 +490,7 @@ fn layered_print_cleareance_valid(print: &Print, warning: &mut StringObjectExcep
     let mut convex_hulls_temp: Vec<Polygon> = Vec::new();
     if has_wipe_tower(config) {
         let mut hull = Polygon::from_points(vec![corner(x, y), corner(x + width, y), corner(x + width, y + depth), corner(x, y + depth)]);
-        hull.rotate_around(angle, corner(x, y));
+        crate::fill_rectilinear::rotate_around(&mut hull.points, angle, corner(x, y));
         convex_hulls_temp.push(hull);
     }
     // Pre-generation the body grows by the brim only when its width is explicit; the auto brim and a Type2 cone base depend on the
