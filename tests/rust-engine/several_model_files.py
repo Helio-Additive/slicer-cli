@@ -15,7 +15,8 @@ config_unknown_keys and config_substituted, main.cpp 214-238; every progress lin
 lines included) must be the recorded ones
 (data/several_model_files.json from slicer_cli of 7aff212, data/several_model_files_pin_56a57d0.json from 56a57d0;
 pin_vectors.py picks), less the machine's times and the
-`settings_replaced_by_presets` keys the build recorded for 56a57d0 did not write yet.
+`settings_replaced_by_presets` keys, and for 56a57d0 the `settings_replaced_values` keys, that its build did not
+write yet.
 
 Usage: python3 several_model_files.py <slicer_cli-rust>
        python3 several_model_files.py <slicer_cli> --record   (the cases' answers; their inputs stay as written)
@@ -30,7 +31,7 @@ import sys
 import tempfile
 import zipfile
 
-from pin_vectors import pin_vectors
+from pin_vectors import pin_value, pin_vectors
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TIMES = {"prepare_time", "export_time", "sliced_time"}
@@ -38,7 +39,14 @@ TIMES = {"prepare_time", "export_time", "sliced_time"}
 # and the engine's Print::set_status lines, main.cpp 11842-11865) and the load / settings / arrangement events.
 KINDS = ("UnrecognizedConfigKeys", "ModelFileLoaded", "ObjectsArranged", "PlateOutOfRange",
          "ForwardCompatibilitySubstitution", "SliceProgress")
-NEWER = {"settings_replaced_by_presets"}
+# Keys left out of the comparison: the build recorded for 56a57d0 wrote neither, the one for 7aff212 writes the second.
+NEWER = {"settings_replaced_by_presets"} | pin_value(set(), {"settings_replaced_values"})
+
+
+def text_lines(path):
+    """result.json's lines, the times masked, without the keys above (each is one line: nothing was replaced here)."""
+    return [re.sub(r'("(prepare_time|export_time|sliced_time)": )\d+', r'\1T', line)
+            for line in open(path).read().splitlines() if not any(f'"{key}"' in line for key in NEWER)]
 
 
 def comparable(value):
@@ -114,16 +122,13 @@ def main():
                     case["sha256"] = digest
                 case["event"], case["events"], case["result"] = events[0], ported, result
                 if "result_text" in case:
-                    case["result_text"] = [re.sub(r'("(prepare_time|export_time|sliced_time)": )\d+', r'\1T', line)
-                                           for line in open(result_path).read().splitlines()
-                                           if '"settings_replaced_by_presets"' not in line]
+                    case["result_text"] = text_lines(result_path)
                 continue
             if result is None or comparable(result) != comparable(case["result"]):
                 problems.append(f"result.json {json.dumps(comparable(result))[:400] if result else 'missing'}")
             elif "result_text" in case:
                 # nlohmann's dump(4) byte for byte (write_result_json; its numbers by Grisu2), the times masked.
-                lines = [re.sub(r'("(prepare_time|export_time|sliced_time)": )\d+', r'\1T', line)
-                         for line in open(result_path).read().splitlines() if '"settings_replaced_by_presets"' not in line]
+                lines = text_lines(result_path)
                 if lines != case["result_text"]:
                     first = next((i for i, (a, b) in enumerate(zip(lines, case["result_text"])) if a != b), len(lines))
                     problems.append(f"result.json text at line {first + 1}")

@@ -13,7 +13,7 @@
 Job: data/single_diameter_map_tee.stl with the H2D settings of data/single_diameter_map_settings.json, sparse infill on
 filament 2, by `--slice 1`. Each case must give what a slicer_cli build limited to one worker gave
 (data/nozzle_types_of_model_file.json): the exit status, the `Error:` lines, the G-code (SHA-256 and line count) and
-result.json without its times and paths.
+result.json without its times and paths (and, for 56a57d0, without a key its build did not write yet).
 
 Usage: python3 nozzle_types_of_model_file.py <slicer_cli-rust>
        python3 nozzle_types_of_model_file.py <slicer_cli> --record
@@ -56,7 +56,8 @@ CASES.update(pin_value({
     "installed-diameters": {"multi_nozzle_diameter_mode": "1", "nozzle_diameter": ["0.4", "0.8"],
                             "filament_diameter_map": ["0.4"] * FILAMENTS},
 }, {}))
-TIMES = ("prepare_time", "export_time", "sliced_time", "gcode_file")
+# The build recorded for 56a57d0 did not write `settings_replaced_values` yet.
+LEFT_OUT = ("prepare_time", "export_time", "sliced_time", "gcode_file") + pin_value((), ("settings_replaced_values",))
 
 
 def observe(binary, directory, changes):
@@ -76,7 +77,7 @@ def observe(binary, directory, changes):
 
     def without_times(value):
         if isinstance(value, dict):
-            return {k: without_times(v) for k, v in value.items() if k not in TIMES}
+            return {k: without_times(v) for k, v in value.items() if k not in LEFT_OUT}
         return [without_times(v) for v in value] if isinstance(value, list) else value
     seen["result"] = without_times(json.loads(result.read_text())) if result.exists() else None
     return seen
