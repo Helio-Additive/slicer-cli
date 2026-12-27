@@ -3,13 +3,13 @@
 //! Faithful 1:1 port of BambuStudio's `FlushVolCalc.{hpp,cpp}`.
 //! Calculates the amount of filament to flush during tool changes.
 //!
-//! Precision note: the C++ helpers mix `float` and `double` arithmetic via the
-//! implicit promotions of unqualified `cos`/`sin` (which bind to the C library
-//! `double` overloads) versus `std::cos`/`std::sin` (the `float` overloads) and
-//! `double` literals. Those promotions are reproduced exactly below for
-//! byte-exact parity.
+//! Precision note: the C++ helpers mix `float` and `double` arithmetic through
+//! their `double` literals; `cos` and `sin` are the `float` overloads with and
+//! without `std::`. The promotions and the products clang fuses are reproduced
+//! below: over 2,000,000 pairs of colours the C++ gives the same volumes.
 
 // FlushVolCalc.cpp:1-5 (includes)
+use crate::fill::fill_rectilinear::sin_cos_f32;
 use crate::color_space_convert::rgb2hsv; // RGB2HSV from ColorSpaceConvert.hpp
 use crate::flush_vol_predictor::flush_predict::RGBColor;
 use crate::flush_vol_predictor::GenericFlushPredictor;
@@ -36,14 +36,12 @@ fn to_radians(degree: f32) -> f32 {
 fn get_luminance(r: f32, g: f32, b: f32) -> f32 {
     // C++: r * 0.3 + g * 0.59 + b * 0.11 with double literals -> computed in
     // double, narrowed to float on return.
-    (r as f64 * 0.3 + g as f64 * 0.59 + b as f64 * 0.11) as f32
+    (b as f64).mul_add(0.11, (r as f64).mul_add(0.3, g as f64 * 0.59)) as f32
 }
 
 // FlushVolCalc.cpp:26-29
 fn calc_triangle_3rd_edge(edge_a: f32, edge_b: f32, degree_ab: f32) -> f32 {
-    (edge_a * edge_a + edge_b * edge_b
-        - 2.0 * edge_a * edge_b * to_radians(degree_ab).cos())
-    .sqrt()
+    (-(2.0 * edge_a * edge_b)).mul_add(to_radians(degree_ab).cos(), edge_a.mul_add(edge_a, edge_b * edge_b)).sqrt()
 }
 
 // FlushVolCalc.cpp:31-40
@@ -53,17 +51,12 @@ fn delta_hs_bbs(h1: f32, s1: f32, v1: f32, h2: f32, s2: f32, v2: f32) -> f32 {
     let h1_rad = to_radians(h1);
     let h2_rad = to_radians(h2);
 
-    // FlushVolCalc.cpp:36
-    // std::cos(h1_rad) -> float overload; cos(h2_rad) -> double C overload.
-    let dx = (h1_rad.cos() * s1 * v1) as f64
-        - (h2_rad as f64).cos() * s2 as f64 * v2 as f64;
-    let dx = dx as f32;
-    // FlushVolCalc.cpp:37
-    let dy = (h1_rad.sin() * s1 * v1) as f64
-        - (h2_rad as f64).sin() * s2 as f64 * v2 as f64;
-    let dy = dy as f32;
+    // FlushVolCalc.cpp:36-37: `cos(h2_rad)` and `sin(h2_rad)` without `std::` are the float overloads too
+    let ((sin1, cos1), (sin2, cos2)) = (sin_cos_f32(h1_rad), sin_cos_f32(h2_rad));
+    let dx = (cos1 * s1).mul_add(v1, -(cos2 * s2 * v2));
+    let dy = (sin1 * s1).mul_add(v1, -(sin2 * s2 * v2));
     // FlushVolCalc.cpp:38
-    let dxy = (dx * dx + dy * dy).sqrt();
+    let dxy = dx.mul_add(dx, dy * dy).sqrt();
     // FlushVolCalc.cpp:39
     1.2f32.min(dxy)
 }
@@ -203,7 +196,7 @@ impl FlushVolCalculator {
             lumi_flush = (from_lumi - to_lumi) * 80.0;
 
             // FlushVolCalc.cpp:90: double literals -> computed in double, narrowed to float.
-            let inter_hsv_v = (0.67 * to_hsv_v as f64 + 0.33 * from_hsv_v as f64) as f32;
+            let inter_hsv_v = 0.67f64.mul_add(to_hsv_v as f64, 0.33 * from_hsv_v as f64) as f32;
             hs_dist = inter_hsv_v.min(hs_dist);
         }
         // FlushVolCalc.cpp:93
@@ -284,5 +277,36 @@ impl FlushVolCalculator {
         flush_volume += self.m_min_flush_vol as f32;
         // FlushVolCalc.cpp:127
         (flush_volume as i32).min(self.m_max_flush_vol)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flush_vol_predictor::flush_predict::calc_color_distance;
+
+    /// What FlushVolCalc.cpp and FlushVolPredictor.cpp give for these colours (from r, g, b, to r, g, b): the volume of
+    /// `calc_flush_vol_rgb()` and the bits of `calc_color_distance()`. The last pair rounds to 187 with one product fused otherwise.
+    #[test]
+    fn flush_volumes_of_the_cpp() {
+        let expected = [
+            ([60u8, 94, 129, 180, 12, 94], 149, 0x421a66bcu32),
+            ([255, 255, 0, 255, 0, 0], 256, 0x42809aa3),
+            ([170, 255, 0, 255, 255, 85], 208, 0x4156d152),
+            ([174, 136, 55, 175, 139, 56], 60, 0x3f964ae7),
+            ([33, 181, 149, 97, 67, 192], 177, 0x424f69cc),
+            ([255, 0, 0, 255, 0, 255], 307, 0x422a5780),
+            ([85, 255, 255, 170, 255, 255], 164, 0x40e13335),
+            ([39, 95, 175, 40, 96, 179], 60, 0x3f1a5402),
+            ([151, 223, 84, 4, 243, 59], 155, 0x4117a19f),
+            ([255, 0, 0, 0, 0, 0], 90, 0x4249a4ff),
+            ([112, 185, 3, 133, 245, 27], 186, 0x41630319),
+        ];
+        let calculator = FlushVolCalculator::new(100, 900, 1, 1.0);
+        for (c, volume, distance) in expected {
+            assert_eq!(calculator.calc_flush_vol_rgb(c[0], c[1], c[2], c[3], c[4], c[5]), volume, "{c:?}");
+            let bits = calc_color_distance(&RGBColor::new(c[0], c[1], c[2]), &RGBColor::new(c[3], c[4], c[5])).to_bits();
+            assert_eq!(bits, distance, "{c:?}");
+        }
     }
 }

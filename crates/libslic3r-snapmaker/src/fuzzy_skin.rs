@@ -91,7 +91,7 @@ fn fuzzy_polyline(poly: &mut Vec<Point>, mut closed: bool, slice_z: f64, cfg: &F
             let pa = p0 + cast_coord(PointF::new(p0p1.x * t, p0p1.y * t));
             let r = noise.get_value(unscale_(pa.x as f64), unscale_(pa.y as f64), slice_z) * cfg.thickness as f64;
             out.push(pa + cast_coord(perp_normalized(p0p1, r)));
-            p0pa_dist += min_dist_between_points + random_value() * range_random_point_dist;
+            p0pa_dist += random_value().mul_add(range_random_point_dist, min_dist_between_points);
         }
         dist_left_over = p0pa_dist - p0p1_size;
         p0 = p1;
@@ -144,7 +144,7 @@ fn fuzzy_extrusion_line(ext_lines: &mut Vec<ExtrusionJunction>, slice_z: f64, cf
             } else if cfg.mode == FuzzySkinDisplacementMode::Combined as i32 {
                 out.push(ExtrusionJunction::new(pa + cast_coord(perp_normalized(p0p1, (rad - p1.w as f64) / 2.)), rad as i64, p1.perimeter_index)); //0.05 - minimum width of extruded line
             }
-            p0pa_dist += min_dist_between_points + random_value() * range_random_point_dist;
+            p0pa_dist += random_value().mul_add(range_random_point_dist, min_dist_between_points);
         }
         dist_left_over = p0pa_dist - p0p1_size;
         p0 = p1;

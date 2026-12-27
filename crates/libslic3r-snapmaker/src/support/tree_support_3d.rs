@@ -116,7 +116,7 @@ pub fn generate_support_areas(
     throw_on_cancel: ThrowOnCancel,
 ) -> Result<()> {
     let print: &pf::Print = tree_support.m_print;
-    let flow_err = |e: libslic3r::flow::FlowError| Error::Slicing(e.to_string());
+    let flow_err = Error::Flow;
 
     // Settings with the indexes of meshes that use these settings.
     let grouped_meshes: Vec<(TreeSupportSettings, Vec<usize>)> = {

@@ -11792,7 +11792,7 @@ impl<'a> TreeSupport<'a> {
         // follow smoothing, which needs the fine grid samples, and precede everything that turns nodes into
         // geometry, so the floating support prune and the disks all see the folded tree.
         self.fold_nodes_multi_diameter();
-        self.smooth_line_width_multi_diameter().map_err(|e| crate::Error::Slicing(e.to_string()))?;
+        self.smooth_line_width_multi_diameter().map_err(crate::Error::Flow)?;
 
         //Generate support areas.
         profiler().stage_start(TreeSupportStage::StageDrawCircles);
@@ -11811,7 +11811,7 @@ impl<'a> TreeSupport<'a> {
         profiler().stage_start(TreeSupportStage::StageGenerateToolpaths);
         let support_toolpath_begin_time = std::time::Instant::now();
         self.m_print.base.base.set_status(70, "Generating support", 0, -1);
-        self.generate_toolpaths(fill_factory).map_err(|e| crate::Error::Slicing(e.to_string()))?;
+        self.generate_toolpaths(fill_factory).map_err(crate::Error::Flow)?;
         self.m_object.m_support_stage_times.toolpath_generate += support_toolpath_begin_time.elapsed().as_millis() as i64;
         profiler().stage_finish(TreeSupportStage::StageGenerateToolpaths);
 

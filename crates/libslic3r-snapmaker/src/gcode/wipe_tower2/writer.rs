@@ -45,7 +45,7 @@ fn squared_distance(a: Vec2f, b: Vec2f) -> f32 {
 /// `sin(x)` and `cos(x)` side by side. Out of line, so that the pair is folded into one call as it is in the C++.
 #[inline(never)]
 pub fn sincos(x: f64) -> (f64, f64) {
-    (x.sin(), x.cos())
+    libslic3r::clipper::sin_cos(x)
 }
 
 /// WipeTower2.cpp:255-263 `struct Segment` of the writer. An arc never comes up, see [`WipeTowerWriter2`].

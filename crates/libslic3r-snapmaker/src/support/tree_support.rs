@@ -246,7 +246,7 @@ pub fn generate(
     pp_areas(this);
 
     this.m_print.base.base.set_status(70, "Generating support", 0, -1);
-    generate_toolpaths(this, support_params, fill_factory).map_err(|e| libslic3r::Error::Slicing(e.to_string()))?;
+    generate_toolpaths(this, support_params, fill_factory).map_err(libslic3r::Error::Flow)?;
     Ok(())
 }
 
@@ -303,12 +303,12 @@ pub fn calc_branch_radius_layers(this: &TreeSupport<'_>, base_radius: CoordF, la
     let mut radius: f64;
     if !this.is_slim {
         if (layers_to_top + 1) > tip_layers {
-            radius = base_radius + base_radius * (layers_to_top + 1) as f64 * diameter_angle_scale_factor;
+            radius = (base_radius * (layers_to_top + 1) as f64).mul_add(diameter_angle_scale_factor, base_radius);
         } else {
             radius = base_radius * (layers_to_top + 1) as f64 / tip_layers as f64;
         }
     } else if (layers_to_top + 1) > tip_layers * 2 {
-        radius = base_radius + base_radius * (layers_to_top + 1) as f64 * diameter_angle_scale_factor;
+        radius = (base_radius * (layers_to_top + 1) as f64).mul_add(diameter_angle_scale_factor, base_radius);
     } else {
         radius = base_radius * (layers_to_top + 1) as f64 / (tip_layers * 2) as f64;
     }
@@ -322,7 +322,7 @@ pub fn calc_branch_radius(this: &TreeSupport<'_>, base_radius: CoordF, mm_to_top
     let mut radius: f64;
     let tip_height: CoordF = base_radius; // this is a 45 degree tip
     if mm_to_top > tip_height {
-        radius = base_radius + (mm_to_top - tip_height) * diameter_angle_scale_factor;
+        radius = (mm_to_top - tip_height).mul_add(diameter_angle_scale_factor, base_radius);
     } else {
         radius = mm_to_top; // this is a 45 degree tip
     }
@@ -3328,7 +3328,7 @@ pub fn draw_circles(this: &mut TreeSupport<'_>) -> libslic3r::Result<()> {
 
     if with_lightning_infill {
         let m_support_material_flow = crate::flow::support_material_flow(this.m_object, this.m_print, this.m_slicing_params.layer_height as f32)
-            .map_err(|e| libslic3r::Error::Slicing(e.to_string()))?;
+            .map_err(libslic3r::Error::Flow)?;
         make_lightning_generator(this, support_extrusion_width, m_support_material_flow.spacing());
     } else if !this.with_infill {
         move_holes_to_contours(this, holes_capacity, line_width_scaled);

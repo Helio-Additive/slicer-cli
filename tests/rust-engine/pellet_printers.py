@@ -18,6 +18,8 @@ single...  the infill of a layer in one path (Fill/PelletSinglePath.inc) and the
            can be joined; -ribs with the walls joined by ribs too (WallRibs.cpp, PelletWallRibs.cpp).
 parts      nine separate parts in one object on a printer that is no pellet printer: they keep their order, for they cannot
            overlap (trafo_for_bbox(), PrintApply.cpp 629-637), and the tour of the islands starts from it.
+spiral-lift  the lift on a spiral as short straight moves (GCodeWriter.cpp 1259-1267), printer as in parts.
+too-narrow a support line that is narrower than its layer is high: the exception of Flow.cpp 211 ends the slicing.
 other      all of it on a printer that is no pellet printer: nothing changes.
 
 Each call must give what slicer_cli-orcaslicer gave (data/pellet_printers.json): the exit status, the G-code (SHA-256 and
@@ -99,6 +101,8 @@ def cases():
         "single-path": (two, single),
         "single-ribs": (holed, {**single, "single_path_wall_ribs": "1", "single_path_wall_rib_max_length": "60", "sparse_infill_pattern": "grid", "wall_loops": "3"}),
         "parts": (nine, {**no_tower, "pellet_modded_printer": "0"}),
+        "spiral-lift": (nine, {**no_tower, "pellet_modded_printer": "0", "initial_layer_print_height": "0.15", "z_hop_types": ["Spiral Lift"]}),
+        "too-narrow": (two, {**no_tower, "layer_height": "0.24", "support_line_width": "0.45", "raft_layers": "2", "support_type": "tree(auto)"}),
     }
 
 

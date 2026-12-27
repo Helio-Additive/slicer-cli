@@ -551,7 +551,7 @@ pub(super) fn draw_circles(this: &mut TreeSupport<'_>) -> Result<()> {
     }
 
     if with_lightning_infill {
-        let flow = crate::flow::support_material_flow(this.m_object, print, this.m_slicing_params.layer_height as f32).map_err(|e| Error::Slicing(e.to_string()))?;
+        let flow = crate::flow::support_material_flow(this.m_object, print, this.m_slicing_params.layer_height as f32).map_err(Error::Flow)?;
         make_lightning_generator(this, support_extrusion_width, flow.spacing());
     } else if !this.with_infill {
         // move the holes to contour so they can be well supported

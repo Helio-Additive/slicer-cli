@@ -17,5 +17,7 @@
   "single-lockedzag": {"exit": 0, "gcode": {"model.gcode": ["947477dea1529eaa36f96201c10fae93bf8cac6b0e046fb00bb75b670c496cf7", 3134]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
   "single-path": {"exit": 0, "gcode": {"model.gcode": ["d20809700aafcfbb02bedd2ae0fd6382550310b87bb4e8a83badab4d729cf45e", 3075]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
   "single-ribs": {"exit": 0, "gcode": {"model.gcode": ["37d64e03c996a7ecf3b8c04305de90f9d0402641f4738ba987270cbcd2f4da39", 3451]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
-  "parts": {"exit": 0, "gcode": {"model.gcode": ["63c00be9f7c5439dace6f8593f929c384cce18d95508977814daa3f943a12cb0", 5368]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]}
+  "parts": {"exit": 0, "gcode": {"model.gcode": ["63c00be9f7c5439dace6f8593f929c384cce18d95508977814daa3f943a12cb0", 5368]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "spiral-lift": {"exit": 0, "gcode": {"model.gcode": ["f7967d7f3e23b1d30b2f8e1ee6bf17558dd96252bdb093724b5b63447b7c6cee", 10029]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "too-narrow": {"exit": 1, "gcode": {}, "errors": [], "events": [["slicing_error", null]]}
 }

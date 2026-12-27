@@ -1405,8 +1405,12 @@ impl GCodeWriter {
             // approximate the arc with small linear segments (without the last point which is added later to ensure exactness)
             for i in 1..segments {
                 let t = i as f64 / segments as f64; // parametric position along arc
-                let a = a0 + 2.0 * PI * t; // CCW arc param, full circle
-                emit_point(Vec3d::new(cx + radius * a.cos(), cy + radius * a.sin(), z_start + (z - z_start) * t), &mut output);
+                let a = (2.0 * PI).mul_add(t, a0); // CCW arc param, full circle
+                let (sin, cos) = libslic3r::clipper::sin_cos(a);
+                emit_point(
+                    Vec3d::new(radius.mul_add(cos, cx), radius.mul_add(sin, cy), (z - z_start).mul_add(t, z_start)),
+                    &mut output,
+                );
             }
             emit_point(Vec3d::new(px, py, z), &mut output); // final point to ensure exactness
         } else {
@@ -1500,8 +1504,9 @@ impl GCodeWriter {
 
         let mut out = String::new();
         for i in 1..=n {
-            let a = a0 + sweep * (f64::from(i) / f64::from(n));
-            let p = if i == n { point } else { Vec2d::new(centre.x + r * a.cos(), centre.y + r * a.sin()) };
+            let a = sweep.mul_add(f64::from(i) / f64::from(n), a0);
+            let (sin, cos) = libslic3r::clipper::sin_cos(a);
+            let p = if i == n { point } else { Vec2d::new(r.mul_add(cos, centre.x), r.mul_add(sin, centre.y)) };
             out.push_str(&self.extrude_to_xy(p, d_e / f64::from(n), if i == n { comment } else { "" }, force_no_extrusion));
         }
         out

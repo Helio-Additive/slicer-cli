@@ -367,7 +367,7 @@ fn layer_color_stat(print_object: &PrintObject, layer: &Layer, color_idx: usize)
         //BBS: the extrusion line width is outer wall rather than inner wall
         let outer_wall_line_width = config.float_or_percent("outer_wall_line_width").get_abs_value(nozzle_diameter);
         let spacing = Flow::rounded_rectangle_extrusion_spacing(outer_wall_line_width as f32 as f64, layer_height as f64)
-            .map_err(|e| Error::Slicing(e.to_string()))? as f32;
+            .map_err(Error::Flow)? as f32;
         out.extrusion_width = out.extrusion_width.max(outer_wall_line_width as f32);
         out.top_color_penetration_layers = out.top_color_penetration_layers.max(config.int("top_color_penetration_layers").max(1));
         out.bottom_color_penetration_layers = out.bottom_color_penetration_layers.max(config.int("bottom_color_penetration_layers").max(1));

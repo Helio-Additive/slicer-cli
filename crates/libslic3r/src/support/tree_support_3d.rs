@@ -10050,7 +10050,7 @@ pub fn generate_support_areas(
     use crate::support_merge_plan::Candidate;
     use ordered_float::OrderedFloat;
     use std::collections::BTreeMap;
-    let flow_err = |e: crate::flow::FlowError| crate::Error::Slicing(e.to_string());
+    let flow_err = crate::Error::Flow;
 
     // Settings with the indexes of meshes that use these settings.
     // :4797-4799
@@ -11101,7 +11101,7 @@ pub fn generate_support_material_bambu(
         // TreeSupport.cpp:632 m_machine_border.contour = get_bed_shape_with_excluded_area(*m_print_config);
         let bed = get_bed_shape_with_excluded_area(print.full_print_config(), false);
         // PrintObject.cpp: the SupportParameters constructor throws on an invalid flow.
-        let params = SupportParameters::new(this, print).map_err(|e| crate::Error::Slicing(format!("{e:?}")))?;
+        let params = SupportParameters::new(this, print).map_err(crate::Error::Flow)?;
         let organic = OrganicTreeSupport3D { idx, fill_factory, throw_on_cancel: &|| {} };
         let mut ts = crate::support::tree_support::TreeSupport::new(this, print, &sp, params, &bed);
         if painted {

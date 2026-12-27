@@ -558,5 +558,5 @@ pub fn get_real_skirt_dist(cfg: &DynamicPrintConfig) -> f32 {
     if width <= 0. {
         width = nozzle;
     }
-    dist + loops as f32 * width
+    (loops as f32).mul_add(width, dist)
 }

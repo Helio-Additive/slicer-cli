@@ -115,7 +115,7 @@ fn exclusion_areas(print: &pf::Print, print_object: &pf::PrintObject, config: &T
 /// The object is `tree_support.m_object`, the `idx`-th of `tree_support.m_print`.
 fn generate_support_areas(tree_support: &mut TreeSupport<'_>, build_volume: &BuildVolume, idx: usize, throw_on_cancel: ThrowOnCancel) -> Result<()> {
     let print: &pf::Print = tree_support.m_print;
-    let flow_err = |e: FlowError| Error::Slicing(e.to_string());
+    let flow_err = Error::Flow;
     let print_object_ids = [idx];
 
     // Contains config settings to avoid loading them in every function. This was done to improve readability of the code.

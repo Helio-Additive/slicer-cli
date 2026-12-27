@@ -22,7 +22,7 @@ use libslic3r_snapmaker::print_object::PaintedSupports;
 use support_parameters::SupportParameters;
 
 fn support_parameters(object: &pf::PrintObject, print: &pf::Print) -> Result<SupportParameters> {
-    SupportParameters::new(object, print).map_err(|e| Error::Slicing(format!("{e:?}")))
+    SupportParameters::new(object, print).map_err(Error::Flow)
 }
 
 /// `void PrintObject::_generate_support_material()` (PrintObject.cpp). `this` is the object `idx` of `print`, taken out of

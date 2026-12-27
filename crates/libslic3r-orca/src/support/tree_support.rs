@@ -215,7 +215,7 @@ pub fn generate(this: &mut TreeSupport<'_>, support_params: &SupportParameters, 
     sm::pp_areas(this);
 
     status(70, "Generating support");
-    toolpaths::generate_toolpaths(this, support_params).map_err(|e| Error::Slicing(e.to_string()))
+    toolpaths::generate_toolpaths(this, support_params).map_err(Error::Flow)
 }
 
 /// TreeSupport.cpp:792-879 `struct OverhangCluster` of detect_overhangs(): for small overhang removal.

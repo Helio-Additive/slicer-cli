@@ -75,9 +75,9 @@ pub mod flush_predict {
             let g = gamma(color.g as f64 / 255.0) * 100.0;
             let b = gamma(color.b as f64 / 255.0) * 100.0;
 
-            let x = 0.412453 * r + 0.357580 * g + 0.180423 * b;
-            let y = 0.212671 * r + 0.715160 * g + 0.072169 * b;
-            let z = 0.019334 * r + 0.119193 * g + 0.950227 * b;
+            let x = 0.180423f64.mul_add(b, 0.412453f64.mul_add(r, 0.357580 * g));
+            let y = 0.072169f64.mul_add(b, 0.212671f64.mul_add(r, 0.715160 * g));
+            let z = 0.950227f64.mul_add(b, 0.019334f64.mul_add(r, 0.119193 * g));
             (x, y, z)
         };
 
@@ -92,7 +92,7 @@ pub mod flush_predict {
             if t > THRESHOLD {
                 t.powf(1.0 / 3.0)
             } else {
-                7.787 * t + 0.137931
+                7.787f64.mul_add(t, 0.137931)
             }
         };
 
@@ -105,7 +105,7 @@ pub mod flush_predict {
         let yn = f(y / YN);
         let zn = f(z / ZN);
 
-        let l = 116.0 * yn - 16.0;
+        let l = 116.0f64.mul_add(yn, -16.0);
         let a = 500.0 * (xn - yn);
         let b = 200.0 * (yn - zn);
         LABColor::new(l, a, b)
@@ -118,10 +118,10 @@ pub mod flush_predict {
         let pow_25_to_7: f64 = (25.0f64).powi(7);
 
         // FlushVolPredictor.cpp:67-78
-        let c1 = (lab1.a * lab1.a + lab1.b * lab1.b).sqrt();
-        let c2 = (lab2.a * lab2.a + lab2.b * lab2.b).sqrt();
+        let c1 = lab1.a.mul_add(lab1.a, lab1.b * lab1.b).sqrt();
+        let c2 = lab2.a.mul_add(lab2.a, lab2.b * lab2.b).sqrt();
         let c_mean = (c1 + c2) / 2.0;
-        let pow_c_mean_to_7 = c_mean.powi(7);
+        let pow_c_mean_to_7 = c_mean.powf(7.0); // `pow(double, int)` is `pow(double, double)`
         let g = 0.5 * (1.0 - (pow_c_mean_to_7 / (pow_c_mean_to_7 + pow_25_to_7)).sqrt());
 
         let p_l1 = lab1.l;
@@ -130,8 +130,8 @@ pub mod flush_predict {
         let p_a2 = (1.0 + g) * lab2.a;
         let p_b1 = lab1.b;
         let p_b2 = lab2.b;
-        let p_c1 = (p_a1 * p_a1 + p_b1 * p_b1).sqrt();
-        let p_c2 = (p_a2 * p_a2 + p_b2 * p_b2).sqrt();
+        let p_c1 = p_a1.mul_add(p_a1, p_b1 * p_b1).sqrt();
+        let p_c2 = p_a2.mul_add(p_a2, p_b2 * p_b2).sqrt();
         // FlushVolPredictor.cpp:80-87
         let p_h1: f64;
         if p_a1 == 0.0 && p_b1 == 0.0 {
@@ -193,23 +193,23 @@ pub mod flush_predict {
         }
 
         // FlushVolPredictor.cpp:133
-        let t = 1.0 - 0.17 * (p_h_mean - deg_to_rad(30.0)).cos()
-            + 0.24 * (2.0 * p_h_mean).cos()
-            + 0.32 * (3.0 * p_h_mean + deg_to_rad(6.0)).cos()
-            - 0.2 * (4.0 * p_h_mean - deg_to_rad(63.0)).cos();
+        let t = (-0.17f64).mul_add((p_h_mean - deg_to_rad(30.0)).cos(), 1.0);
+        let t = 0.24f64.mul_add((2.0 * p_h_mean).cos(), t);
+        let t = 0.32f64.mul_add(3.0f64.mul_add(p_h_mean, deg_to_rad(6.0)).cos(), t);
+        let t = (-0.2f64).mul_add(4.0f64.mul_add(p_h_mean, -deg_to_rad(63.0)).cos(), t);
         // FlushVolPredictor.cpp:134
         let dtheta = deg_to_rad(30.0)
             * (-((p_h_mean - deg_to_rad(275.0)) / deg_to_rad(25.0)).powi(2)).exp();
 
         // FlushVolPredictor.cpp:136-137
-        let pow_p_cmean_to_7 = p_c_mean.powi(7);
+        let pow_p_cmean_to_7 = p_c_mean.powf(7.0);
         let r_c = 2.0 * (pow_p_cmean_to_7 / (pow_p_cmean_to_7 + pow_25_to_7)).sqrt();
 
         // FlushVolPredictor.cpp:139-143
         let pow_p_lmean_to_2 = (p_l_mean - 50.0).powi(2);
         let s_l = 1.0 + (0.015 * pow_p_lmean_to_2) / (20.0 + pow_p_lmean_to_2).sqrt();
-        let s_c = 1.0 + 0.045 * p_c_mean;
-        let s_h = 1.0 + 0.015 * p_c_mean * t;
+        let s_c = 0.045f64.mul_add(p_c_mean, 1.0);
+        let s_h = (0.015 * p_c_mean).mul_add(t, 1.0);
         let r_t = -(2.0 * dtheta).sin() * r_c;
 
         // FlushVolPredictor.cpp:145
@@ -218,11 +218,8 @@ pub mod flush_predict {
         let k_h = 1.0;
 
         // FlushVolPredictor.cpp:147-150
-        let de = ((delta_l / (k_l * s_l)).powi(2)
-            + (delta_c / (k_c * s_c)).powi(2)
-            + (delta_h / (k_h * s_h)).powi(2)
-            + (r_t * (delta_c / (k_c * s_c)) * (delta_h / (k_h * s_h))))
-        .sqrt();
+        let squares = (delta_l / (k_l * s_l)).powi(2) + (delta_c / (k_c * s_c)).powi(2) + (delta_h / (k_h * s_h)).powi(2);
+        let de = (r_t * (delta_c / (k_c * s_c))).mul_add(delta_h / (k_h * s_h), squares).sqrt();
         de as f32
     }
 

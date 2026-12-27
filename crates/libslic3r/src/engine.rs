@@ -1703,7 +1703,7 @@ mod bambu_pin {
         fn front_end_puts_towers_inside_plate(&self) -> bool {
             true
         }
-        fn front_end_prime_tower_box(&self, model: &crate::model::Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<crate::app_slice::PrimeTowerBox> {
+        fn front_end_prime_tower_box(&self, model: &crate::model::Model, config: &crate::print_config::config_def::DynamicPrintConfig, plate_index: usize) -> Option<crate::app_slice::PrimeTowerBox> {
             crate::app_slice::bambu_prime_tower_box(model, config, plate_index)
         }
         fn front_end_checks_extruder_areas(&self) -> bool {

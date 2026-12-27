@@ -45,7 +45,7 @@ pub fn is_support_necessary(this: &mut PrintObject, print: &Print) -> Result<Opt
     let need = {
         // TreeSupport tree_support(*this, m_slicing_params);
         let slicing_params = this.slicing_parameters().clone();
-        let support_params = SupportParameters::new(this, print).map_err(|e| crate::Error::Slicing(format!("{e:?}")))?;
+        let support_params = SupportParameters::new(this, print).map_err(crate::Error::Flow)?;
         let bed = crate::support::tree_support_3d::get_bed_shape_with_excluded_area(print.full_print_config(), false);
         let mut tree_support = TreeSupport::new(this, print, &slicing_params, support_params, &bed);
         // need to set support type to fully utilize the power of feature detection

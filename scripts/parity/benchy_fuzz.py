@@ -15,6 +15,10 @@ settings that still differs.
     python3 scripts/parity/benchy_fuzz.py --out <folder> --every      # all its jobs, after a change of the default route
     python3 scripts/parity/benchy_fuzz.py --out <folder> --report     # what the folder holds
 
+A --printer may name several filaments ("PRINTER|PROCESS|FILAMENT|FILAMENT"): the infill of its base prints in the
+second and the solid infill in the third, the settings that name a filament are varied too, and a value of a filament's
+setting goes to all the filaments, to the first or to the last alone.
+
 --route says how the model and the settings reach the program: `model`, the model file with the settings file;
 `saved`, a project that holds both, sliced with --project-settings-as-saved; `presets`, the same project loaded over
 the presets the program ships, the job's settings listed as the ones the maker changed; `flags`, the model file with
@@ -63,6 +67,8 @@ VALUES = {
 # At zero the C++ reads memory nothing has written (Arachne/WallToolPaths.hpp, `class WallToolPathsParams` without
 # initial values; OrcaSlicer's has them), so its G-code says nothing.
 UNSET_AT_ZERO = {'min_bead_width', 'initial_layer_min_bead_width', 'min_feature_size', 'wall_transition_length', 'wall_transition_filter_deviation'}
+# The settings that name a filament: only of use to a base that has several.
+FILAMENT_NUMBER = re.compile(r'^(?!filament_).*_filament(_id)?$')
 WIDTH = ['0', '0.38', '0.42', '0.45', '0.5', '0.6']
 # What must be on for a setting to matter: (settings it stands for, switches to turn on).
 SCENES = [
@@ -90,6 +96,15 @@ def number(x):
     return f'{x:.4f}'.rstrip('0').rstrip('.') or '0'
 
 
+def filaments_of(base):
+    names = base.get('filament_settings_id')
+    return len(names) if isinstance(names, list) else 1
+
+
+def names_a_filament(s, base):
+    return filaments_of(base) > 1 and s['type'] == 'int' and s.get('scope') == 'process' and bool(FILAMENT_NUMBER.match(s['key']))
+
+
 def values_of(s, base):
     """The values to try for one setting of --list-settings, the value of the base left out."""
     key, kind = s['key'], s['type'].rstrip('s') if s['type'] != 'floats_or_percents' else 'float_or_percent'
@@ -97,6 +112,7 @@ def values_of(s, base):
     if isinstance(now, list): now = now[0] if now else s.get('default', '')
     now = str(now)
     if key in VALUES: out = VALUES[key]
+    elif names_a_filament(s, base): out = [str(n) for n in range(max(0, int(s.get('min') or 0)), filaments_of(base) + 1)]
     elif kind == 'bool': out = ['0', '1']
     elif s.get('enum') and kind == 'enum': out = [str(e['value']) for e in s['enum']]
     elif kind in ('float', 'int', 'percent', 'float_or_percent'):
@@ -119,7 +135,7 @@ def deck_of(settings, base, engine):
     deck = []
     for s in settings:
         k = s['key']
-        if SKIP.match(k) and k not in KEEP or not (s.get('scope') or k in ALSO) or s.get('refused_as_flag') and k not in base: continue
+        if SKIP.match(k) and k not in KEEP and not names_a_filament(s, base) or not (s.get('scope') or k in ALSO) or s.get('refused_as_flag') and k not in base: continue
         deck += [(k, v) for v in values_of(s, base) if engine == 'orca' or k not in UNSET_AT_ZERO or v.rstrip('%') != '0']
     return deck
 
@@ -170,9 +186,10 @@ class Fuzz:
         if not self.base: sys.exit('name at least one --printer or --base')
 
     def make_base(self, name, f):
-        """"<printer>[|<process>[|<filament>]]" as the settings of the project the C++ program exports for it."""
+        """"<printer>[|<process>[|<filament>...]]" as the settings of the project the C++ program exports for it."""
         w = f + '.d'; shutil.rmtree(w, ignore_errors=True); os.makedirs(w)
-        flags = [x for flag, value in zip(('--printer-preset', '--process-preset', '--filament-preset'), name.split('|')) if value for x in (flag, value)]
+        parts = name.split('|'); names = ['--printer-preset', '--process-preset'] + ['--filament-preset'] * max(0, len(parts) - 2)
+        flags = [x for flag, value in zip(names, parts) if value for x in (flag, value)]
         r = subprocess.run([self.a.cpp, self.a.model, '--slice', '1', '--outputdir', w, '--no-plate-pictures', '--export-3mf', 'base.3mf'] + flags,
                            capture_output=True, text=True, errors='replace')
         project = os.path.join(w, 'base.3mf')
@@ -180,6 +197,9 @@ class Fuzz:
         if r.returncode or not os.path.exists(project): sys.exit(f'{name}: no base: {self.sentence(r.stdout + r.stderr) or r.returncode}')
         with zipfile.ZipFile(project) as z: b = json.loads(z.read('Metadata/project_settings.config'))
         for k in ('different_settings_to_system', 'inherits_group', 'from', 'name', 'version'): b.pop(k, None)
+        for n, role in ((2, 'sparse_infill'), (3, 'solid_infill')):
+            key = next((k for k in (role + '_filament', role + '_filament_id') if k in b), None)
+            if key and n <= filaments_of(b): b[key] = str(n)
         json.dump(b, open(f, 'w'), indent=1, sort_keys=True); shutil.rmtree(w)
 
     # ---- one slice
@@ -193,7 +213,13 @@ class Fuzz:
         b = dict(self.base[base])
         for k, v in hand.items():
             now, vector = b.get(k), self.settings.get(k, {}).get('vector')
-            b[k] = [v] * max(1, len(now) if isinstance(now, list) else 1) if isinstance(now, list) or vector else v
+            if not (isinstance(now, list) or vector): b[k] = v; continue
+            count, filaments = max(1, len(now) if isinstance(now, list) else 1), filaments_of(b)
+            b[k] = [v] * count
+            if filaments > 1 and count >= filaments and self.settings.get(k, {}).get('scope') == 'filament':
+                each, whose = count // filaments, hashlib.sha256(f'{k}={v}'.encode()).digest()[0] % 4
+                if whose == 1: b[k][each:] = now[each:]
+                if whose == 2: b[k][:count - each] = now[:count - each]
         return b
 
     def flags(self, base, hand):
@@ -393,7 +419,7 @@ def report(out, show):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--engine', choices=['bambu', 'orca', 'snapmaker']); p.add_argument('--cpp'); p.add_argument('--rust')
-    p.add_argument('--printer', action='append', default=[], metavar='"PRINTER[|PROCESS[|FILAMENT]]"', help='a preset the base settings come from; repeat for more')
+    p.add_argument('--printer', action='append', default=[], metavar='"PRINTER[|PROCESS[|FILAMENT...]]"', help='a preset the base settings come from; repeat for more')
     p.add_argument('--base', action='append', default=[], help='a settings file (JSON) as the base; repeat for more')
     p.add_argument('--model', default=BENCHY); p.add_argument('--out', required=True)
     p.add_argument('--seed', type=int, default=1); p.add_argument('--start', type=int, default=0); p.add_argument('--count', type=int, default=100)

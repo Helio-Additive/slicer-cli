@@ -24,7 +24,7 @@ use support_parameters::SupportParameters;
 pub fn generate_support_material(this: &mut pf::PrintObject, idx: usize, print: &pf::Print, fill_factory: &dyn SupportFillFactory) -> Result<()> {
     if is_tree(SupportType::from_int(this.config().int("support_type"))) {
         // TreeSupport tree_support(*this, m_slicing_params); tree_support.generate();
-        let support_params = SupportParameters::new(this, print).map_err(|e| Error::Slicing(format!("{e:?}")))?;
+        let support_params = SupportParameters::new(this, print).map_err(Error::Flow)?;
         let bed = libslic3r::support::tree_support_3d::get_bed_shape_with_excluded_area(print.full_print_config(), false);
         let organic = tree_support_3d::OrganicTreeSupport3D { idx, fill_factory, throw_on_cancel: &|| {} };
         let params = support_params.clone();
@@ -32,7 +32,7 @@ pub fn generate_support_material(this: &mut pf::PrintObject, idx: usize, print: 
         return tree_support::generate(&mut ts, &params, fill_factory, &organic);
     }
     // PrintObjectSupportMaterial support_material(this, m_slicing_params);
-    let support_params = SupportParameters::new(this, print).map_err(|e| Error::Slicing(format!("{e:?}")))?;
+    let support_params = SupportParameters::new(this, print).map_err(Error::Flow)?;
     let mut support_material = PrintObjectSupportMaterial {
         m_print: print,
         m_object_config: this.config().clone(),
@@ -52,7 +52,7 @@ pub fn generate_support_material(this: &mut pf::PrintObject, idx: usize, print: 
 /// before the regions are cleared.
 pub fn is_support_necessary(this: &mut pf::PrintObject, print: &pf::Print) -> Result<Option<SupportNeed>> {
     let cantilevel_dist_thresh = 6. / libslic3r::libslic3r::scaling_factor();
-    let support_params = SupportParameters::new(this, print).map_err(|e| Error::Slicing(format!("{e:?}")))?;
+    let support_params = SupportParameters::new(this, print).map_err(Error::Flow)?;
     let bed = libslic3r::support::tree_support_3d::get_bed_shape_with_excluded_area(print.full_print_config(), false);
     let object = this.model_object(print).name.clone();
     let tops: Vec<f64> = this.m_layers.iter().map(|layer| layer.print_z).collect();
