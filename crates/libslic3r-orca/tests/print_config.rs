@@ -9,7 +9,7 @@ use std::io::Read;
 
 #[path = "../../libslic3r/tests/print_config_def_lines/mod.rs"]
 mod print_config_def_lines;
-use print_config_def_lines::{compare, def_lines, static_class_lines, Numbers};
+use print_config_def_lines::{compare, def_lines, static_class_lines_of, Numbers};
 
 #[test]
 fn every_option_and_static_class_is_the_cpp_engines() {
@@ -31,5 +31,10 @@ fn every_option_and_static_class_is_the_cpp_engines() {
     compare("print_config_def", &expected, &def_lines(print_config_def(), &numbers));
     let expected = lines(&|l| l.starts_with("static "));
     assert_eq!(expected.len(), 12);
-    compare("static classes", &expected, &static_class_lines());
+    // PelletConfig: libslic3r/orcaslicer-pellet.
+    let classes = [
+        "PrintObjectConfig", "PrintRegionConfig", "MachineEnvelopeConfig", "GCodeConfig", "PelletConfig", "PrintConfig", "FullPrintConfig",
+        "SLAPrintConfig", "SLAPrintObjectConfig", "SLAMaterialConfig", "SLAPrinterConfig", "SLAFullPrintConfig",
+    ];
+    compare("static classes", &expected, &static_class_lines_of(&classes));
 }

@@ -246,11 +246,15 @@ pub fn push_config_classes(l: &mut Vec<String>, cfg: &DynamicPrintConfig) {
 
 /// gen.cpp gen_static(), over every static configuration class of the engines.
 pub fn static_class_lines() -> Vec<String> {
-    [
+    static_class_lines_of(&[
         "PrintObjectConfig", "PrintRegionConfig", "MachineEnvelopeConfig", "GCodeConfig", "PrintConfig", "FullPrintConfig",
         "SLAPrintConfig", "SLAPrintObjectConfig", "SLAMaterialConfig", "SLAPrinterConfig", "SLAFullPrintConfig",
-    ]
-    .iter()
+    ])
+}
+
+/// The same for the classes `names`, for an engine that has one of its own.
+pub fn static_class_lines_of(names: &[&str]) -> Vec<String> {
+    names.iter()
     .map(|name| {
         let mut l = vec!["static".to_string(), name.to_string()];
         push_config_classes(&mut l, static_print_config_defaults(name));

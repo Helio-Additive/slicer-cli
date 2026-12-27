@@ -134,6 +134,8 @@ fn needs_a_step_of_its_own(key: &str) -> bool {
             | "extruder_nozzle_count" | "extruder_nozzle_volume_type" | "extruder_nozzle_diameter" | "extruder_nozzle_slot"
             | "ams_nozzle_idx" | "filament_volume_type" | "filament_colour"
     )
+    // Its own arm of the parser takes it, unless its gate is off.
+    || key == "nozzle_diameter"
 }
 
 /// cli_command_line.cpp 141-162 `official_names`, for the print settings: the setting a flag names in the engine of this run.

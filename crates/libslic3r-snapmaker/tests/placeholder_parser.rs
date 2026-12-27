@@ -222,6 +222,8 @@ fn show(line: &str) -> String {
 
 #[test]
 fn placeholder_parser_matches_cpp() {
+    // Recorded from 2.4.2. PlaceholderParser.cpp and .hpp are the same in 2.4.3; only the variable `version` is not.
+    std::env::set_var("PIN_4E2CEC3_VERSION", "0");
     libslic3r_snapmaker::install();
     // gen.cpp main(): the variables apply_env_variables() and update_user_name() read.
     for (name, _) in std::env::vars_os() {
