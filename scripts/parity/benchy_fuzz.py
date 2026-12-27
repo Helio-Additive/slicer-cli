@@ -12,7 +12,13 @@ settings that still differs.
     python3 scripts/parity/benchy_fuzz.py --engine orca --cpp <slicer_cli-orcaslicer> --rust <slicer_cli-rust> \\
         --printer "Voron 2.4 350 0.4 nozzle" --count 200 --seed 1 --out <folder>
     python3 scripts/parity/benchy_fuzz.py --out <folder> --again      # the jobs that did not pass, after a fix
+    python3 scripts/parity/benchy_fuzz.py --out <folder> --every      # all its jobs, after a change of the default route
     python3 scripts/parity/benchy_fuzz.py --out <folder> --report     # what the folder holds
+
+--route says how the model and the settings reach the program: `model`, the model file with the settings file;
+`saved`, a project that holds both, sliced with --project-settings-as-saved; `presets`, the same project loaded over
+the presets the program ships, the job's settings listed as the ones the maker changed. Give each route a folder of
+its own.
 
 Use a C++ program that runs on one worker thread: the engines' own output can depend on the thread count. A
 job whose C++ output is not the same twice is set aside as "cpp-varies". The answers of the C++ are kept in
@@ -143,7 +149,7 @@ def deal(deck, known, seed, count, start, no_fuzzy):
 class Fuzz:
     def __init__(self, a):
         self.a, self.lock, self.known = a, threading.Lock(), []
-        self.base, self.settings = {}, {}
+        self.base, self.settings, self.project = {}, {}, {}
         os.makedirs(os.path.join(a.out, 'cpp'), exist_ok=True)
         self.env = {'cpp': dict(os.environ), 'rust': dict(os.environ, UNFINISHED_ENGINE='1')}
         for who, pairs in (('cpp', a.cpp_env), ('rust', a.rust_env)):
@@ -158,8 +164,8 @@ class Fuzz:
         self.settings = {s['key']: s for s in json.load(open(f))['settings']}
         for name in self.a.printer:
             f = os.path.join(self.a.out, 'base-' + re.sub(r'[^\w.]+', '_', name) + '.json')
-            if not os.path.exists(f): self.make_base(name, f)
-            self.base[name] = json.load(open(f))
+            if not os.path.exists(f) or self.a.route != 'model' and not os.path.exists(f + '.3mf'): self.make_base(name, f)
+            self.base[name] = json.load(open(f)); self.project[name] = f + '.3mf'
         for f in self.a.base: self.base[os.path.basename(f)] = json.load(open(f))
         if not self.base: sys.exit('name at least one --printer or --base')
 
@@ -170,6 +176,7 @@ class Fuzz:
         r = subprocess.run([self.a.cpp, self.a.model, '--slice', '1', '--outputdir', w, '--no-plate-pictures', '--export-3mf', 'base.3mf'] + flags,
                            capture_output=True, text=True, errors='replace')
         project = os.path.join(w, 'base.3mf')
+        if os.path.exists(project): shutil.copy(project, f + '.3mf')
         if r.returncode or not os.path.exists(project): sys.exit(f'{name}: no base: {self.sentence(r.stdout + r.stderr) or r.returncode}')
         with zipfile.ZipFile(project) as z: b = json.loads(z.read('Metadata/project_settings.config'))
         for k in ('different_settings_to_system', 'inherits_group', 'from', 'name', 'version'): b.pop(k, None)
@@ -189,11 +196,31 @@ class Fuzz:
             b[k] = [v] * max(1, len(now) if isinstance(now, list) else 1) if isinstance(now, list) or vector else v
         return b
 
+    def write_project(self, path, base, hand):
+        """The base's project with the job's settings, stated as changed (`different_settings_to_system`: the process, each
+        filament, the printer) for the route `presets`."""
+        with zipfile.ZipFile(self.project[base]) as z, zipfile.ZipFile(path + '.new', 'w', zipfile.ZIP_DEFLATED) as out:
+            for item in z.infolist():
+                data = z.read(item)
+                if item.filename == 'Metadata/project_settings.config':
+                    own = json.loads(data); own.update(self.bundle(base, hand)); changed = {'process': [], 'filament': [], 'printer': []}
+                    for k in hand: changed.get(self.settings.get(k, {}).get('scope'), changed['process']).append(k)
+                    filaments = max(1, len(own.get('filament_settings_id') or []))
+                    own['different_settings_to_system'] = [';'.join(sorted(changed[k])) for k in ['process'] + ['filament'] * filaments + ['printer']]
+                    data = json.dumps(own, indent=1).encode()
+                out.writestr(item, data)
+        os.replace(path + '.new', path)
+
     def slice(self, who, base, hand, folder):
         os.makedirs(folder, exist_ok=True)
         config, out = os.path.join(folder, 'settings.json'), os.path.join(folder, who + '.gcode')
         if os.path.exists(out): os.remove(out)
-        with open(config, 'w') as f: json.dump(self.bundle(base, hand), f, indent=1, sort_keys=True)
+        call = ['--config', config, '-o', out, self.a.model]
+        if self.a.route == 'model':
+            with open(config, 'w') as f: json.dump(self.bundle(base, hand), f, indent=1, sort_keys=True)
+        else:
+            project = os.path.join(folder, 'model.3mf'); self.write_project(project, base, hand)
+            call = (['--project-settings-as-saved'] if self.a.route == 'saved' else []) + ['-o', out, project]
         cmd = [self.a.cpp] if who == 'cpp' else [self.a.rust, '--engine', self.a.engine]
         tmp = os.path.join(folder, 'tmp-' + who); os.makedirs(tmp, exist_ok=True)
         env = dict(self.env[who], TMPDIR=tmp)
@@ -201,7 +228,7 @@ class Fuzz:
         if who == 'rust' and self.bundle(base, hand).get('fuzzy_skin', 'none') not in ('none', 'disabled_fuzzy'): env['RAYON_NUM_THREADS'] = '1'
         t = time.time()
         try:
-            r = subprocess.run(cmd + ['--config', config, '-o', out, self.a.model], capture_output=True, text=True, errors='replace',
+            r = subprocess.run(cmd + call, capture_output=True, text=True, errors='replace',
                                timeout=self.a.timeout, env=env, cwd=folder)
             code, text = r.returncode, self.sentence(r.stdout + '\n' + r.stderr)
             if code and not text: text = '\n'.join([l for l in r.stderr.splitlines() if 'panicked' in l or l.startswith('libc++')] or r.stderr.splitlines()[-2:])[:500]
@@ -215,7 +242,7 @@ class Fuzz:
         return ans
 
     def cpp(self, base, hand, folder):
-        name = hashlib.sha256(json.dumps(self.bundle(base, hand), sort_keys=True).encode()).hexdigest()[:24]
+        name = hashlib.sha256((json.dumps(self.bundle(base, hand), sort_keys=True) + ('' if self.a.route == 'model' else self.a.route + ' '.join(sorted(hand)))).encode()).hexdigest()[:24]
         f = os.path.join(self.a.out, 'cpp', name + '.json')
         if os.path.exists(f): return json.load(open(f))
         ans = self.slice('cpp', base, hand, folder)
@@ -360,20 +387,23 @@ def main():
     p.add_argument('--cpp-env', action='append', default=[], metavar='NAME=VALUE'); p.add_argument('--rust-env', action='append', default=[], metavar='NAME=VALUE')
     p.add_argument('--fuzzy-skin', action='store_true', help='vary fuzzy skin too: only for programs that both take a fixed seed (--cpp-env, --rust-env)')
     p.add_argument('--keep', action='store_true', help='keep the G-code of the jobs that fail'); p.add_argument('--only', help='only the jobs of this name')
-    p.add_argument('--again', action='store_true', help='the jobs that did not pass, once more'); p.add_argument('--report', action='store_true')
+    p.add_argument('--again', action='store_true', help='the jobs that did not pass, once more'); p.add_argument('--every', action='store_true', help='all the jobs of the folder, once more')
+    p.add_argument('--route', choices=['model', 'saved', 'presets'], default='', help='see above (default: model)'); p.add_argument('--report', action='store_true')
     a = p.parse_args(); a.out = os.path.abspath(a.out); a.model = os.path.abspath(a.model); saved = os.path.join(a.out, 'run.json')
     if a.report: return report(a.out, True)
     if os.path.exists(saved):
         for k, v in json.load(open(saved)).items():
             if not getattr(a, k): setattr(a, k, v)
+    a.route = a.route or 'model'
     if not (a.engine and a.cpp and a.rust): p.error('--engine, --cpp and --rust are needed')
     if not os.path.exists(a.model): p.error(f'no model {a.model}: --model names another copy')
     a.cpp, a.rust = os.path.abspath(a.cpp), os.path.abspath(a.rust)
     os.makedirs(a.out, exist_ok=True)
-    json.dump({k: getattr(a, k) for k in ('engine', 'cpp', 'rust', 'printer', 'base', 'cpp_env', 'rust_env', 'fuzzy_skin')}, open(saved, 'w'), indent=1)
+    json.dump({k: getattr(a, k) for k in ('engine', 'cpp', 'rust', 'printer', 'base', 'cpp_env', 'rust_env', 'fuzzy_skin', 'route')}, open(saved, 'w'), indent=1)
     z = Fuzz(a); z.load(); had = results(a.out); bases = list(z.base)
-    if a.again or a.only:
-        jobs = [(o['job'], o['base'], o['hand']) for o in had.values() if (z.bad(o['kind']) if a.again else o['job'] == a.only)]
+    if a.again or a.every or a.only:
+        jobs = [(o['job'], o['base'], o['hand']) for o in had.values()
+                if a.every and o['job'][-1].isdigit() or a.again and z.bad(o['kind']) or o['job'] == a.only]
     else:
         deck = {b: deck_of(z.settings.values(), z.base[b], z.a.engine) for b in bases}; jobs = []
         print(f"{len({k for d in deck.values() for k, _ in d})} settings, {max(len(d) for d in deck.values())} values, {len(bases)} base(s)")
