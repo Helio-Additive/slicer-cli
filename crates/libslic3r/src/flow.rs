@@ -704,8 +704,8 @@ impl Flow {
                     return self.with_width(width_new as f64);
                 } else {
                     // Create a rounded extrusion.
-                    // Flow.cpp:207-208  auto dmr = float(sqrt(area_new / M_PI));
-                    let dmr = ((area_new as f64 / PI).sqrt()) as f32;
+                    // Flow.cpp:207-208
+                    let dmr = crate::engine::engine().rounded_extrusion_diameter(area_new);
                     return Ok(Self::new_with_spacing(dmr as f64, dmr as f64, self.spacing, self.nozzle_diameter, false));
                 }
             } else {

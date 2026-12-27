@@ -457,6 +457,14 @@ python3 scripts/parity/benchy_fuzz.py --out target/fuzz-orca --report   # what d
 The C++ program must run on one worker thread, and random fuzzy skin is left out unless both programs take a fixed seed
 (`--fuzzy-skin`).
 
+`--missing 4` deals the values that no job with identical G-code holds yet, in small hands, so that a refusal hides none.
+Every difference that was found and fixed is kept as a regression test with the C++ program's answer
+(`--export <file> --failures-of <folder>` writes them):
+
+```sh
+python3 tests/rust-engine/benchy_settings.py target/release/slicer_cli-rust --model tests/rust-engine/fixtures/3DBenchy.stl
+```
+
 ## Scores
 
 In-order matched lines (`seq_parity.py`) against this repository's `slicer_cli`

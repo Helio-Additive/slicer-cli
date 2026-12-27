@@ -3384,7 +3384,7 @@ fn std_to_string_f32(v: f32) -> String {
 /// `Slic3r::float_to_string_decimal_point(v, precision)` (LocalesUtils.cpp:65-87,
 /// the stringstream branch): fixed notation, `precision` decimals.
 fn float_to_string_decimal_point(v: f64, precision: usize) -> String {
-    format!("{:.*}", precision, v)
+    crate::config::printf_f(v, precision)
 }
 
 /// The writer's segment of a fitted polyline (WipeTower.cpp:364-372 `Segment`

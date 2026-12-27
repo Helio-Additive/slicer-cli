@@ -114,8 +114,13 @@ impl ExPolygon {
         self.contour.bounding_box()
     }
 
-    /// Check if a point is inside the ExPolygon (inside contour and not inside any hole).
+    /// ExPolygon.cpp:109-119 `ExPolygon::contains(point)`, whose `border_result` is true when it is left out: a point on
+    /// the contour or on the edge of a hole is inside. Under the gate `EXPOLYGON_CONTAINS_HOLE_EDGE` (on unless
+    /// `EXPOLYGON_CONTAINS_HOLE_EDGE=0`); the earlier arm below takes the edge of a hole for the hole.
     pub fn contains_point(&self, p: &Point) -> bool {
+        if crate::faithful_gate("EXPOLYGON_CONTAINS_HOLE_EDGE") {
+            return self.contains(p, true);
+        }
         if !self.contour.contains_point(p) {
             return false;
         }
@@ -1606,6 +1611,9 @@ mod tests {
 
         // Point inside hole
         assert!(!expoly.contains_point(&Point::new(50, 50)));
+        // On the edge of the hole, and on the contour
+        assert!(expoly.contains_point(&expoly.holes[0].points[0]));
+        assert!(expoly.contains_point(&expoly.contour.points[0]));
 
         // Point outside contour
         assert!(!expoly.contains_point(&Point::new(-10, -10)));

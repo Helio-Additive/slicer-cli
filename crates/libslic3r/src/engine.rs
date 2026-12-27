@@ -931,6 +931,10 @@ pub trait Engine: Send + Sync {
     /// sample of the overhang, not only the outlines of the layer.
     fn lightning_distance_field_box_holds_samples(&self) -> bool;
 
+    /// `auto dmr = ...` of `Flow::with_cross_section()` (Flow.cpp): the diameter of the round extrusion that stands for a
+    /// flow too small for the height of its layer, from its cross section.
+    fn rounded_extrusion_diameter(&self, area: f32) -> f32;
+
     /// Fill/Lightning/TreeNode.cpp `Node::convertToPolylines(Polylines &, coord_t)`: the seed of the `std::mt19937_64` that
     /// picks the branches a line of the tree rooted at `root` goes on with. None where `rand()` picks them.
     fn lightning_tree_rng_seed(&self, root: &crate::geometry::Point) -> Option<u64>;
@@ -1946,6 +1950,10 @@ mod bambu_pin {
         }
         fn lightning_distance_field_box_holds_samples(&self) -> bool {
             false
+        }
+        fn rounded_extrusion_diameter(&self, area: f32) -> f32 {
+            // Flow.cpp:207
+            (area as f64 / std::f64::consts::PI).sqrt() as f32
         }
 
         fn lightning_tree_rng_seed(&self, _root: &crate::geometry::Point) -> Option<u64> {

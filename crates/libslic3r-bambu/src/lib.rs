@@ -925,6 +925,11 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn rounded_extrusion_diameter(&self, area: f32) -> f32 {
+        // Flow.cpp:207
+        (area as f64 / std::f64::consts::PI).sqrt() as f32
+    }
+
     fn lightning_distance_field_box_holds_samples(&self) -> bool {
         false
     }

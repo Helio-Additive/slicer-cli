@@ -1036,6 +1036,11 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    fn rounded_extrusion_diameter(&self, area: f32) -> f32 {
+        // Flow.cpp:200
+        (2. * (area as f64 / std::f64::consts::PI).sqrt()) as f32
+    }
+
     fn lightning_distance_field_box_holds_samples(&self) -> bool {
         // Fill/Lightning/DistanceField.cpp:83-87
         true

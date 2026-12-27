@@ -204,7 +204,7 @@ pub fn string_to_double_decimal_point(str: &str) -> (f64, usize) {
 pub fn float_to_string_decimal_point(value: f64, precision: i32) -> String {
     if precision >= 0 {
         // std::fixed << std::setprecision(precision) << value
-        format!("{:.*}", precision as usize, value)
+        crate::config::printf_f(value, precision as usize)
     } else {
         // Default stream / chars_format::general, precision 6.
         general_format(value, 6)
