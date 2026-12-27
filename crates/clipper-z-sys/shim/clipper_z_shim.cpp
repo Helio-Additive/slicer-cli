@@ -965,15 +965,13 @@ extern "C" void cz_smooth_compensation_banded(const int32_t *xy, int32_t n,
             int   j     = efc::prev_idx_modulo(i, n);
             float pprev_x = cx[j], pprev_y = cy[j];
             float prev  = compensation[j];
-            float dx = pthis_x - pprev_x, dy = pthis_y - pprev_y;
-            float l2 = dx * dx + dy * dy;
+            float l2 = (Eigen::Vector2f(pthis_x, pthis_y) - Eigen::Vector2f(pprev_x, pprev_y)).squaredNorm();
             if (l2 < dist_min2) {
                 float l = std::sqrt(l2);
                 int jprev = j; j = efc::prev_idx_modulo(j, n);
                 while (j != i) {
                     const float pp_x = cx[j], pp_y = cy[j];
-                    float ex = pp_x - pprev_x, ey = pp_y - pprev_y;
-                    const float lthis = std::sqrt(ex * ex + ey * ey);
+                    const float lthis = (Eigen::Vector2f(pp_x, pp_y) - Eigen::Vector2f(pprev_x, pprev_y)).norm();
                     const float lnext = l + lthis;
                     if (lnext > band) {
                         float t = (band - l) / lthis;
@@ -992,15 +990,13 @@ extern "C" void cz_smooth_compensation_banded(const int32_t *xy, int32_t n,
             j = efc::next_idx_modulo(i, n);
             pprev_x = cx[j]; pprev_y = cy[j];
             float next = compensation[j];
-            dx = pprev_x - pthis_x; dy = pprev_y - pthis_y;
-            l2 = dx * dx + dy * dy;
+            l2 = (Eigen::Vector2f(pprev_x, pprev_y) - Eigen::Vector2f(pthis_x, pthis_y)).squaredNorm();
             if (l2 < dist_min2) {
                 float l = std::sqrt(l2);
                 int jprev = j; j = efc::next_idx_modulo(j, n);
                 while (j != i) {
                     const float pp_x = cx[j], pp_y = cy[j];
-                    float ex = pp_x - pprev_x, ey = pp_y - pprev_y;
-                    const float lthis = std::sqrt(ex * ex + ey * ey);
+                    const float lthis = (Eigen::Vector2f(pp_x, pp_y) - Eigen::Vector2f(pprev_x, pprev_y)).norm();
                     const float lnext = l + lthis;
                     if (lnext > band) {
                         float t = (band - l) / lthis;

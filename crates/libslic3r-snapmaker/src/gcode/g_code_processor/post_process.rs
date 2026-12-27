@@ -9,6 +9,7 @@ use libslic3r::gcode::g_code_processor::{parse_number, ETimeMode};
 use libslic3r::log_crate as log;
 use libslic3r::locales_utils::{float_to_string_decimal_point, string_to_double_decimal_point};
 use libslic3r::utils::get_time_dhms;
+use libslic3r::config::printf_f;
 use std::collections::VecDeque;
 use std::f64::consts::PI;
 
@@ -278,7 +279,7 @@ impl UsedFilament {
         let mut line = tag.to_string();
         for (i, value) in values.iter().enumerate() {
             let end = if i == values.len() - 1 { "\n" } else { "," };
-            line.push_str(&format!(" {value:.2}{end}"));
+            line.push_str(&format!(" {}{end}", printf_f(*value, 2)));
         }
         Some(line)
     }

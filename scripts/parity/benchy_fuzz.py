@@ -12,6 +12,7 @@ settings that still differs.
     python3 scripts/parity/benchy_fuzz.py --engine orca --cpp <slicer_cli-orcaslicer> --rust <slicer_cli-rust> \\
         --printer "Voron 2.4 350 0.4 nozzle" --count 200 --seed 1 --out <folder>
     python3 scripts/parity/benchy_fuzz.py --out <folder> --again      # the jobs that did not pass, after a fix
+    python3 scripts/parity/benchy_fuzz.py --out <folder> --missing 4  # the values the random hands left out or a refusal hid
     python3 scripts/parity/benchy_fuzz.py --out <folder> --every      # all its jobs, after a change of the default route
     python3 scripts/parity/benchy_fuzz.py --out <folder> --report     # what the folder holds
 
@@ -28,7 +29,7 @@ Use a C++ program that runs on one worker thread: the engines' own output can de
 job whose C++ output is not the same twice is set aside as "cpp-varies". The answers of the C++ are kept in
 the folder (a hash per job), so a second run with a new Rust build slices only with Rust.
 """
-import argparse, concurrent.futures, hashlib, json, os, random, re, shutil, subprocess, sys, threading, time, zipfile
+import argparse, concurrent.futures, hashlib, json, os, random, re, shutil, signal, subprocess, sys, threading, time, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BENCHY = os.path.join(ROOT, 'tests/rust-engine/fixtures/3DBenchy.stl')
@@ -92,6 +93,13 @@ STEPS = {'mm': ['0.1', '0.4', '1', '3'], 'mm/s': ['20', '60', '150'], 'mm/s²': 
          '°': ['15', '45', '90'], '°C': ['40', '60'], 's': ['2', '10', '30'], 'layers': ['1', '3', '10']}
 
 
+def stop_with_children(pid):
+    """A program behind a shell script is stopped with the script."""
+    for child in subprocess.run(['pgrep', '-P', str(pid)], capture_output=True, text=True).stdout.split(): stop_with_children(int(child))
+    try: os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError: pass
+
+
 def number(x):
     return f'{x:.4f}'.rstrip('0').rstrip('.') or '0'
 
@@ -140,14 +148,18 @@ def deck_of(settings, base, engine):
     return deck
 
 
-def deal(deck, known, seed, count, start, no_fuzzy):
-    """The hands of the jobs `start`..`start+count`: the same for the same seed whatever part of them is asked for."""
+def deal(deck, known, seed, count, start, no_fuzzy, size_of=None):
+    """The hands of the jobs `start`..`start+count`: the same for the same seed whatever part of them is asked for.
+    With `size_of` the deck is dealt once, in hands of that size, and `count` is not read."""
     rng, out, pile, scenes = random.Random(f'deal {seed}'), [], [], [(re.compile(p), c) for p, c in SCENES]
     enums = {s['key']: {str(e['value']) for e in s.get('enum') or []} for s in known.values()}
     def usable(scene): return all(k in known and (not enums[k] or v in enums[k]) for k, v in scene.items())
-    for i in range(start + count):
-        hand, size, late = {}, rng.choice([1, 2, 4, 8, 12, 16, 24, 32]), []
-        while len(hand) < size:
+    if size_of:
+        pile = [c for c in deck if not (no_fuzzy and c[0].startswith('fuzzy_skin'))]; rng.shuffle(pile)
+    for i in range(len(pile) if size_of else start + count):
+        hand, size, late = {}, size_of or rng.choice([1, 2, 4, 8, 12, 16, 24, 32]), []
+        if size_of and not pile: break
+        while len(hand) < size and (pile or not size_of):
             if not pile:
                 pile = [c for c in deck if not (no_fuzzy and c[0].startswith('fuzzy_skin'))]; rng.shuffle(pile)
             k, v = pile.pop()
@@ -267,10 +279,12 @@ class Fuzz:
         if who == 'rust' and self.bundle(base, hand).get('fuzzy_skin', 'none') not in ('none', 'disabled_fuzzy'): env['RAYON_NUM_THREADS'] = '1'
         t = time.time()
         try:
-            r = subprocess.run(cmd + call, capture_output=True, text=True, errors='replace',
-                               timeout=self.a.timeout, env=env, cwd=folder)
-            code, text = r.returncode, self.sentence(r.stdout + '\n' + r.stderr)
-            if code and not text: text = '\n'.join([l for l in r.stderr.splitlines() if 'panicked' in l or l.startswith('libc++')] or r.stderr.splitlines()[-2:])[:500]
+            with subprocess.Popen(cmd + call, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors='replace',
+                                  env=env, cwd=folder) as p:
+                try: said, complained = p.communicate(timeout=self.a.timeout)
+                except subprocess.TimeoutExpired: stop_with_children(p.pid); p.communicate(); raise
+            code, text = p.returncode, self.sentence(said + '\n' + complained)
+            if code and not text: text = '\n'.join([l for l in complained.splitlines() if 'panicked' in l or l.startswith('libc++')] or complained.splitlines()[-2:])[:500]
         except subprocess.TimeoutExpired: code, text = 'timeout', ''
         shutil.rmtree(tmp, ignore_errors=True)
         ans = {'code': code, 'text': text.replace(folder, ''), 'seconds': round(time.time() - t, 1)}
@@ -427,6 +441,7 @@ def main():
     p.add_argument('--reduce-runs', type=int, default=60, help='at most this many slices to reduce one failure; 0: do not reduce')
     p.add_argument('--cpp-env', action='append', default=[], metavar='NAME=VALUE'); p.add_argument('--rust-env', action='append', default=[], metavar='NAME=VALUE')
     p.add_argument('--fuzzy-skin', action='store_true', help='vary fuzzy skin too: only for programs that both take a fixed seed (--cpp-env, --rust-env)')
+    p.add_argument('--missing', type=int, default=0, metavar='SIZE', help='instead of random hands: every value no job with identical G-code of the folder holds yet, once, in hands of SIZE')
     p.add_argument('--keep', action='store_true', help='keep the G-code of the jobs that fail'); p.add_argument('--only', help='only the jobs of this name')
     p.add_argument('--again', action='store_true', help='the jobs that did not pass, once more'); p.add_argument('--every', action='store_true', help='all the jobs of the folder, once more')
     p.add_argument('--route', choices=['model', 'saved', 'presets', 'flags'], default='', help='see above (default: model)'); p.add_argument('--report', action='store_true')
@@ -448,7 +463,16 @@ def main():
     else:
         deck = {b: deck_of(z.settings.values(), z.base[b], z.a.engine) for b in bases}; jobs = []
         print(f"{len({k for d in deck.values() for k, _ in d})} settings, {max(len(d) for d in deck.values())} values, {len(bases)} base(s)")
-        for n, b in enumerate(bases):
+        if a.missing:
+            seen = {c for o in had.values() if o['kind'] == 'same' for c in o['hand'].items()}; left = {}
+            for b in bases:
+                for c in deck[b]:
+                    if c not in seen: left.setdefault(c, []).append(b)
+            print(f'{len(left)} values are in no job with identical G-code')
+            part = {b: [] for b in bases}
+            for c, fit in left.items(): min((part[b] for b in fit), key=len).append(c)
+            for b in bases: jobs += [(f'm{a.missing}-{bases.index(b)}-{name}', b, hand) for name, hand in deal(part[b], z.settings, a.seed, 0, 0, not a.fuzzy_skin, a.missing)]
+        for n, b in enumerate([] if a.missing else bases):
             jobs += [(name, b, hand) for i, (name, hand) in enumerate(deal(deck[b], z.settings, a.seed, a.count, a.start, not a.fuzzy_skin), a.start) if i % len(bases) == n]
         jobs = [j for j in jobs if (j[0], j[1]) not in had]
         z.known = [o for o in had.values() if o.get('why')]

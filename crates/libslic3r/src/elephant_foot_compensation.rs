@@ -596,8 +596,7 @@ fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
 // ElephantFootCompensation.cpp:465-532
 //
 // Float arithmetic as the arm64 build contracts it: `lerp` is `fma(1 - t, a, t * b)`, and
-// `Vec2f::squaredNorm()` is `fma(dx, dx, dy * dy)`, but `dx * dx + dy * dy` with Eigen 3.3
-// ([`crate::engine::Engine::eigen_3_3`]), whose sum calls a function for each square.
+// `Vec2f::squaredNorm()` is `dx * dx + dy * dy`, not fused: Eigen adds the two squares of one vector.
 #[doc(hidden)]
 pub fn smooth_compensation_banded(
     contour: &Points,
@@ -613,8 +612,7 @@ pub fn smooth_compensation_banded(
     let mut out: Vec<f32> = compensation.clone();
     let dist_min2 = band * band;
     const USE_MIN: bool = false;
-    let eigen_3_3 = crate::engine::eigen_3_3();
-    let squared_norm = |dx: f32, dy: f32| if eigen_3_3 { dx * dx + dy * dy } else { dx.mul_add(dx, dy * dy) };
+    let squared_norm = |dx: f32, dy: f32| dx * dx + dy * dy;
     // ElephantFootCompensation.cpp:472-531
     for _iter in 0..num_iterations {
         for i in 0..compensation.len() as i32 {

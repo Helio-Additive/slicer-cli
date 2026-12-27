@@ -1274,8 +1274,11 @@ fn from_chars(buf: &[u8], begin: usize, end: usize) -> (f64, usize) {
         }
     }
     if !any_digits {
-        // No mantissa digits: parse failure, pend == begin.
-        return (0.0, begin);
+        // No mantissa digits: `inf`, `infinity` or `nan` (fast_float's parse_infnan), else a failure, pend == begin.
+        return match buf[..lim].get(start + usize::from(buf[start..lim].starts_with(b"-"))) {
+            Some(b'i' | b'I' | b'n' | b'N') => strtod_at(&buf[..lim], begin),
+            _ => (0.0, begin),
+        };
     }
     // exponent part
     if i < lim && (buf[i] == b'e' || buf[i] == b'E') {
@@ -1299,6 +1302,12 @@ fn from_chars(buf: &[u8], begin: usize, end: usize) -> (f64, usize) {
         Ok(v) => (v, i),
         Err(_) => (0.0, begin),
     }
+}
+
+/// The whole `strtod` of the C library over `buf[begin..]`, for what the short parsers here leave out.
+fn strtod_at(buf: &[u8], begin: usize) -> (f64, usize) {
+    let r = crate::config::strtod_c(&buf[begin..]);
+    (r.value, begin + r.consumed)
 }
 
 /// strtod(begin, &pend) over `buf` starting at `begin`.
@@ -1333,8 +1342,8 @@ fn strtod(buf: &[u8], begin: usize) -> (f64, usize) {
         }
     }
     if !any_digits {
-        // No conversion performed: pend == begin (strtod sets endptr to nptr).
-        return (0.0, begin);
+        // `inf`, `infinity`, `nan`, or no conversion performed: pend == begin (strtod sets endptr to nptr).
+        return strtod_at(buf, begin);
     }
     if i < n && (buf[i] == b'e' || buf[i] == b'E') {
         let mut j = i + 1;
@@ -1368,6 +1377,17 @@ mod tests {
         assert_eq!(Axis::P.index(), 7);
         assert_eq!(NUM_AXES, 8);
         assert_eq!(UNKNOWN_AXIS, 8);
+    }
+
+    /// A filament without a diameter gives `Einf`, which fast_float and strtod read as a number.
+    #[test]
+    fn infinity_is_a_number() {
+        assert_eq!(from_chars(b"inf F3000", 0, 9), (f64::INFINITY, 3));
+        assert_eq!(from_chars(b"-inf", 0, 4), (f64::NEG_INFINITY, 4));
+        assert_eq!(from_chars(b"+inf", 0, 4), (0.0, 0));
+        assert_eq!(from_chars(b"in", 0, 2), (0.0, 0));
+        assert_eq!(strtod(b"inf", 0), (f64::INFINITY, 3));
+        assert_eq!(strtod(b"x", 0), (0.0, 0));
     }
 
     #[test]

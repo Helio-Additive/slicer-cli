@@ -18549,11 +18549,10 @@ pub(crate) fn used_filament_lines(
     let format_filament_used_info = |info: &str, val_per_extruder: &std::collections::BTreeMap<usize, f64>| -> String {
         let mut buf = format!("; {} : ", info);
         for (idx, item) in val_per_extruder.values().enumerate() {
-            if idx == 0 {
-                buf.push_str(&format!("{:.2}", item));
-            } else {
-                buf.push_str(&format!(",{:.2}", item));
+            if idx > 0 {
+                buf.push(',');
             }
+            buf.push_str(&crate::config::printf_f(*item, 2));
         }
         buf.push('\n');
         buf

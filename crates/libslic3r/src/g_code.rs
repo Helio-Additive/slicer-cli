@@ -10051,16 +10051,16 @@ impl GCodeHeader {
             self.stats.layer_count
         ));
         header.push_str(&format!(
-            "; total filament length [mm] : {:.2}\n",
-            self.stats.filament_length_mm
+            "; total filament length [mm] : {}\n",
+            crate::config::printf_f(self.stats.filament_length_mm, 2)
         ));
         header.push_str(&format!(
-            "; total filament volume [cm^3] : {:.2}\n",
-            self.stats.filament_volume_cm3
+            "; total filament volume [cm^3] : {}\n",
+            crate::config::printf_f(self.stats.filament_volume_cm3, 2)
         ));
         header.push_str(&format!(
-            "; total filament weight [g] : {:.2}\n",
-            self.stats.filament_weight_g
+            "; total filament weight [g] : {}\n",
+            crate::config::printf_f(self.stats.filament_weight_g, 2)
         ));
         // GCode.cpp:2580-2621: the label ids and the objects' heights, with m_enable_label_object.
         if let Some((lines, _)) = &self.label_objects {
@@ -11208,7 +11208,7 @@ pub fn correct_filament_volume_line(path: &std::path::Path) -> std::io::Result<(
     let line = line.strip_suffix(b"\r").unwrap_or(line);
     let values: Option<Vec<String>> = String::from_utf8_lossy(line)
         .split(',')
-        .map(|value| value.trim().parse::<f64>().ok().map(|mm3| format!("{:.2}", mm3 / 1000.)))
+        .map(|value| value.trim().parse::<f64>().ok().map(|mm3| crate::config::printf_f(mm3 / 1000., 2)))
         .collect();
     // Not a number: the line stays as the engine wrote it.
     let Some(corrected) = values.map(|values| values.join(",")).filter(|text| !text.is_empty() && text.len() <= line.len()) else {

@@ -571,6 +571,14 @@ pub fn ostream_double(v: f64) -> String {
     crate::locales_utils::general_format(v, 6)
 }
 
+/// `%.<decimals>f` of printf. The BSD printf of Apple's libc prints "nan" whatever the sign bit; Rust writes "NaN".
+pub fn printf_f(v: f64, decimals: usize) -> String {
+    if v.is_nan() {
+        return "nan".to_string();
+    }
+    format!("{v:.decimals$}")
+}
+
 /// `std::ostringstream << int`.
 fn ostream_int(v: i32) -> String {
     v.to_string()

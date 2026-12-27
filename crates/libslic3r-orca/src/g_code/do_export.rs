@@ -42,7 +42,7 @@ use crate::gcode::timelapse_pos_picker::TimelapsePosPicker;
 use crate::print_config::enums::{BedType, GCodeFlavor, InputShaperType, PowerLossRecoveryMode, PrintOrder, WipeTowerType};
 use crate::print_config::variants::PRINTER_OPTIONS_WITH_VARIANT_2;
 use libslic3r::bounding_box::BoundingBoxf;
-use libslic3r::config::{
+use libslic3r::config::{printf_f,
     ConfigBase, ConfigEnum, ConfigOption, ConfigOptionBools, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts,
     ConfigOptionPoints, ConfigOptionStrings, DynamicConfig,
 };
@@ -562,7 +562,7 @@ fn update_print_stats_and_format_filament_stats(has_wipe_tower: bool, print: &Pr
             if dst.1 > 0 {
                 dst.0 += ", ";
             }
-            let _ = write!(dst.0, "{value:.2}");
+            dst.0 += &printf_f(value, 2);
             dst.1 += 1;
         };
         append(&mut out_filament_used_mm, used_filament);
@@ -1341,8 +1341,8 @@ impl<'a> GCode<'a> {
         self.m_print_statistics.initial_tool = initial_extruder_id;
         self.m_print_statistics.initial_no_support_tool = initial_non_support_extruder_id;
         if !is_bbl_printers {
-            file.write(&format!("; total filament used [g] = {:.2}\n", self.m_print_statistics.total_weight));
-            file.write(&format!("; total filament cost = {:.2}\n", self.m_print_statistics.total_cost));
+            file.write(&format!("; total filament used [g] = {}\n", printf_f(self.m_print_statistics.total_weight, 2)));
+            file.write(&format!("; total filament cost = {}\n", printf_f(self.m_print_statistics.total_cost, 2)));
             if self.m_print_statistics.total_toolchanges > 0 {
                 file.write(&format!("; total filament change = {}\n", self.m_print_statistics.total_toolchanges));
             }
