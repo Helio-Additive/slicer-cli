@@ -1153,7 +1153,13 @@ impl<'a> GCode<'a> {
                     self.m_object_layer_over_raft = object_layer_over_raft;
                     if self.m_config.boolean("reduce_crossing_wall") {
                         if let Some(layer) = self.m_layer {
-                            self.m_avoid_crossing_perimeters.init_layer(print, layer, inst.object_idx);
+                            // GCode.cpp 7054-7059 (2.4.3): once for a layer that is printed several times in a row. Upstream
+                            // calls that the same; it is not, as the boundary is that of the first path around it.
+                            let printed = Some((inst.object_idx, std::ptr::from_ref(layer)));
+                            if !crate::pin_4e2cec3!("AVOID_CROSSING") || self.m_avoid_crossing_last_init_layer != printed {
+                                self.m_avoid_crossing_perimeters.init_layer(print, layer, inst.object_idx);
+                                self.m_avoid_crossing_last_init_layer = printed;
+                            }
                         }
                     }
 

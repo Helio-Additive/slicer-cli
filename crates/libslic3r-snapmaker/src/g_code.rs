@@ -216,6 +216,8 @@ pub struct GCode<'a> {
     m_ooze_prevention: OozePrevention,
     pub(crate) m_wipe: Wipe,
     pub(crate) m_avoid_crossing_perimeters: AvoidCrossingPerimeters,
+    /// GCode.hpp:617 `const Layer* m_avoid_crossing_last_init_layer`, with the object the layer is of.
+    pub(crate) m_avoid_crossing_last_init_layer: Option<(usize, *const Layer)>,
     m_retract_when_crossing_perimeters: RetractWhenCrossingPerimeters<'a>,
     m_enable_loop_clipping: bool,
     /// resonance avoidance
@@ -318,6 +320,7 @@ impl<'a> GCode<'a> {
             m_ooze_prevention: OozePrevention::default(),
             m_wipe: Wipe::default(),
             m_avoid_crossing_perimeters: AvoidCrossingPerimeters::default(),
+            m_avoid_crossing_last_init_layer: None,
             m_retract_when_crossing_perimeters: RetractWhenCrossingPerimeters::default(),
             m_enable_loop_clipping: true,
             m_resonance_avoidance: true,

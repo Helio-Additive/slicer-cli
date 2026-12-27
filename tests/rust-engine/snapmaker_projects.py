@@ -18,7 +18,16 @@ painted   a colour-painted and a fuzzy-skin-painted object with an XY compensati
           warning (PrintObjectSlice.cpp 5322-5369). The fuzzy skin is on the top only, as its walls are random.
 tree-brim a brim beside the lowest layer of a slim tree: the brim keeps out of the support's slices (Brim.cpp 1067-1090),
           which SupportLayer::lslices holds and support_islands does not.
+waits     G-code of the printer's own at each layer change, in a layer that is slowed down: a wait given in milliseconds counts
+          for the layer's time, and a line with a mark of the cooling and no speed stays (CoolingBuffer.cpp 706-716, 1238-1251).
+no-gap    two filaments and a prime tower without gaps in its wall: the tool change starts with a travel to the tower
+          (GCode.cpp 1016-1021).
+supported two instances with supports whose travels go around the walls: the second one takes the boundary the first had
+          (GCode.cpp 7054-7059).
 wide...   an object wider than the bed: the refusal names the turn that fits it at full size (src/cli_bed_fit.cpp).
+
+The expectations of a slim tree come from a build of the C++ that breaks the ties between equal branches by their place
+and not by their address, as those differ from run to run.
 
 Each call must give what slicer_cli-snapmaker gave (data/snapmaker_projects.json): the exit status, every G-code
 (SHA-256 and line count, without the line that states the time), the error lines and the tags of the events.
@@ -26,7 +35,7 @@ Each call must give what slicer_cli-snapmaker gave (data/snapmaker_projects.json
 --engine snapmaker is not switched on yet, so the calls state UNFINISHED_ENGINE=1. The program runs from a folder of
 its own, with Snapmaker Orca's profiles beside it as a package has them (cmake/snapmaker_resources.cmake, which needs
 the submodules of references/SnapmakerOrca). The expectations are those of
-2.4.2 (e8f1aa0).
+2.4.3 (4e2cec3).
 
 Without the work it checks the test fails: SNAPMAKER_PROJECT_LOAD=0 loads the projects as Bambu Studio's are,
 PROCESS_FLOW_EXCEPTIONS=0 names a flow that cannot be made in the port's own words, SLICING_STEP_WARNINGS=0 drops the warnings of
@@ -187,6 +196,13 @@ def projects():
                                     "at": [(130, 130, 0.0)]}],
                           changed={"enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_slim",
                                    "brim_type": "outer_only", "brim_width": "12"}),
+        "waits": dict(objects=one, stale={
+            "layer_change_gcode": ";AFTER_LAYER_CHANGE\nG4 P1500\nG1 X5;_EXTRUDE_SET_SPEED\nG1 X6 ; at F ;_EXTRUDE_SET_SPEED",
+            "slow_down_layer_time": ["30", "30"]}),
+        "no-gap": dict(objects=two, stale={"wipe_tower_wall_gap": "0"}),
+        "supported": dict(objects=[{"parts": [(box(10, 10, 0, 5), part, first), (prism(24, 18, 5, 8), part, first)],
+                                    "at": [(90, 130, 0.0), (170, 130, 0.0)]}],
+                          stale={"reduce_crossing_wall": "1", "enable_support": "1", "support_type": "normal(auto)"}),
         "wide": dict(objects=[{"parts": [(box(300, 20, 0, 1), part, first)], "at": [(135, 135, 0.0)]}]),
         "wide-two": dict(objects=[{"parts": [(box(300, 20, 0, 1), part, first), (box(20, 20, 1, 2), part, second)],
                                    "at": [(135, 135, 0.0)]}]),
@@ -206,6 +222,9 @@ CALLS = {
     "heights": [["--slice", "1", "--outputdir", "out"]],
     "painted": [["--slice", "1", "--outputdir", "out"]],
     "tree-brim": [[]],
+    "waits": [[AS_SAVED]],
+    "no-gap": [[AS_SAVED]],
+    "supported": [[AS_SAVED]],
     "wide": [["--slice", "1", "--outputdir", "out"]],
     "wide-two": [["--slice", "1", "--outputdir", "out"]],
     "wide-and-more": [["--slice", "1", "--outputdir", "out"]],
