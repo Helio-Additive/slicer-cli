@@ -310,6 +310,10 @@ impl Engine for OrcaSlicer {
         true
     }
 
+    fn plate_report_names_rack_nozzles(&self) -> bool {
+        false
+    }
+
     fn front_end_lists_classed_warnings(&self) -> bool {
         true
     }
@@ -363,9 +367,9 @@ impl Engine for OrcaSlicer {
 
     fn add_validation_advice(
         &self, validation: &::libslic3r::print_base::StringObjectException, config: &DynamicPrintConfig,
-        applied: &dyn Fn() -> Option<::libslic3r::print::faithful::Print>, message: &mut String,
+        applied: &dyn Fn() -> Option<::libslic3r::print::faithful::Print>, tower_misfit: &::libslic3r::app_slice::PrimeTowerMisfit, message: &mut String,
     ) {
-        front_end::add_validation_advice(validation, config, applied, message);
+        front_end::add_validation_advice(validation, config, applied, tower_misfit, message);
     }
 
     fn bed_temp_key(&self, bed_type: i32) -> String {
@@ -726,6 +730,10 @@ impl Engine for OrcaSlicer {
     }
 
     /// BuildVolume.hpp:62 at f92a7c0: the constructor takes the extruders' areas and heights.
+    fn front_end_prime_tower_box(&self, model: &::libslic3r::model::Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<::libslic3r::app_slice::PrimeTowerBox> {
+        front_end::prime_tower_box(model, config, plate_index)
+    }
+
     fn front_end_checks_extruder_areas(&self) -> bool {
         true
     }

@@ -292,6 +292,9 @@ pub trait Engine: Send + Sync {
     /// Whether result.json names the nozzle of each filament on a printer with several (cli_plate_report.cpp:152-170).
     fn plate_report_names_nozzles(&self) -> bool;
 
+    /// Whether result.json names the nozzle of the rack each filament printed with (cli_plate_report.cpp:173-183).
+    fn plate_report_names_rack_nozzles(&self) -> bool;
+
     /// Whether the front end lists the replaced settings and the warnings of the plates in result.json with a class of their
     /// own (`strict_mode` and `warnings`, cli_result_json.cpp:278-306), and says each replaced setting on stderr
     /// (cli_engine_events.cpp:129-147).
@@ -328,10 +331,11 @@ pub trait Engine: Send + Sync {
     fn slice_warning_sentence(&self, key: &str, config: &DynamicPrintConfig, used_extruders: &[usize]) -> String;
 
     /// What the front end adds to the sentence of a check that refused the print, where only this engine has it
-    /// (cli_plate_print.cpp:903-957). `applied` makes the print as `Print::apply()` left it.
+    /// (cli_plate_print.cpp:903-957). `applied` makes the print as `Print::apply()` left it; `tower_misfit` says why the prime tower
+    /// does not fit the bed.
     fn add_validation_advice(
         &self, validation: &crate::print_base::StringObjectException, config: &DynamicPrintConfig,
-        applied: &dyn Fn() -> Option<crate::print::faithful::Print>, message: &mut String,
+        applied: &dyn Fn() -> Option<crate::print::faithful::Print>, tower_misfit: &crate::app_slice::PrimeTowerMisfit, message: &mut String,
     );
 
     /// PrintConfig.hpp `get_bed_temp_key`: the setting with the temperature of a plate, empty for one without.
@@ -646,6 +650,10 @@ pub trait Engine: Send + Sync {
     /// Whether the front end puts the prime tower back inside the plate when it loads a project or model files
     /// (cli_load_slice_inputs.cpp `put_project_towers_inside_plate`).
     fn front_end_puts_towers_inside_plate(&self) -> bool;
+
+    /// The prime tower of a plate with two filaments and more as the front end estimates it for its refusals
+    /// (cli_plate_arrange.cpp `downward_plate_bbox`). `None`: the plate prints none.
+    fn front_end_prime_tower_box(&self, model: &crate::model::Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<crate::app_slice::PrimeTowerBox>;
 
     /// Whether the plate's bed check reads each extruder's own area (`extruder_printable_area` and
     /// `extruder_printable_height`; cli_plate_arrange.cpp `check_objects_inside_bed`, cli_filament_map.cpp
@@ -982,12 +990,23 @@ pub struct PrintApplySettings {
     pub print_variant_index: Vec<i32>,
     /// `m_ori_full_print_config`, before the filaments' values were reduced to those of their extruders; `None` where they were not.
     pub ori_full_print_config: Option<DynamicPrintConfig>,
+    /// The prime tower's place, where one of these steps fitted it into the plate.
+    pub fitted_tower: Option<FittedTower>,
 }
 
 impl Default for PrintApplySettings {
     fn default() -> Self {
-        PrintApplySettings { print_variant_index: vec![0], ori_full_print_config: None }
+        PrintApplySettings { print_variant_index: vec![0], ori_full_print_config: None, fitted_tower: None }
     }
+}
+
+/// A prime tower that was fitted into its plate. The command line checks the plate's objects against the bed before it
+/// fits the tower, and tells of a tower that moved after that.
+pub struct FittedTower {
+    /// `wipe_tower_x` and `wipe_tower_y` before.
+    pub saved: [Vec<f64>; 2],
+    /// The event of a tower that moved.
+    pub moved: Option<serde_json::Value>,
 }
 
 /// What the front end's steps on the settings of a plate ask about the job.
@@ -1391,6 +1410,9 @@ mod bambu_pin {
         fn plate_report_names_nozzles(&self) -> bool {
             true
         }
+        fn plate_report_names_rack_nozzles(&self) -> bool {
+            true
+        }
         fn front_end_lists_classed_warnings(&self) -> bool {
             false
         }
@@ -1417,7 +1439,7 @@ mod bambu_pin {
         }
         fn add_validation_advice(
             &self, _validation: &crate::print_base::StringObjectException, _config: &super::DynamicPrintConfig,
-            _applied: &dyn Fn() -> Option<crate::print::faithful::Print>, _message: &mut String,
+            _applied: &dyn Fn() -> Option<crate::print::faithful::Print>, _tower_misfit: &crate::app_slice::PrimeTowerMisfit, _message: &mut String,
         ) {
         }
         fn bed_temp_key(&self, bed_type: i32) -> String {
@@ -1671,6 +1693,9 @@ mod bambu_pin {
         }
         fn front_end_puts_towers_inside_plate(&self) -> bool {
             true
+        }
+        fn front_end_prime_tower_box(&self, model: &crate::model::Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<crate::app_slice::PrimeTowerBox> {
+            crate::app_slice::bambu_prime_tower_box(model, config, plate_index)
         }
         fn front_end_checks_extruder_areas(&self) -> bool {
             true

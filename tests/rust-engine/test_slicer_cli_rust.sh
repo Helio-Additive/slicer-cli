@@ -434,6 +434,8 @@ expect_exit nozzles-of-each-layer 0 -- python3 "$ROOT/tests/rust-engine/nozzles_
 # exit status, G-code byte for byte, error lines and events. Recorded for the engine of 7aff212 alone.
 if [ "${PIN_7AFF212_VERSION:-1}" != 0 ]; then
 expect_exit setting-flags 0 -- python3 "$ROOT/tests/rust-engine/setting_flags.py" "$BIN"
+# What a plate whose prime tower has no room says, on the three engines.
+expect_exit prime-tower-misfit 0 -- python3 "$ROOT/tests/rust-engine/prime_tower_misfit.py" "$BIN"
 fi
 
 echo "Results: $PASS passed, $FAIL failed"

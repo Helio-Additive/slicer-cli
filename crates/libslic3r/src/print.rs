@@ -169,6 +169,8 @@ pub struct Print {
     pub support_coverage_note: Option<(usize, String)>,
     /// The warnings of the print's own steps.
     pub step_warnings: crate::print_base::StepWarnings,
+    /// Why the plate's prime tower does not fit its bed (cli_result_json.hpp `PlateOutcome::tower_misfit`).
+    pub tower_misfit: crate::app_slice::PrimeTowerMisfit,
 
     /// Skirt extrusions (first layer outline)
     /// Print.hpp:897
@@ -834,6 +836,7 @@ impl Print {
             support_needs: Vec::new(),
             support_coverage_note: None,
             step_warnings: Default::default(),
+            tower_misfit: Default::default(),
             skirt: ExtrusionEntityCollection::new(),
             skirt_first_layer: ExtrusionEntityCollection::new(),
             brim: ExtrusionEntityCollection::new(),
@@ -5201,6 +5204,15 @@ impl Print {
             return StringObjectException::default();
         }
 
+        // Gate VALIDATE_APPLIED_PRINT (faithful): Print.cpp:1413-1844 on the print that `Print::apply` makes of the
+        // plate's model, with the clearance of its objects and its prime tower; off, or without a model, the checks
+        // on the live print below.
+        if crate::faithful_gate("VALIDATE_APPLIED_PRINT") {
+            if let Some(mut applied) = self.applied_for_validate() {
+                return applied.validate(warnings, None, None);
+            }
+        }
+
         // Print.cpp:1293-1294 — no extrusions under current settings.
         if self.all_extruders().is_empty() {
             return StringObjectException {
@@ -5314,6 +5326,24 @@ impl Print {
 
         // Print.cpp:1657 — all checks passed.
         StringObjectException::default()
+    }
+
+    /// `Print::apply` of the plate's model and settings, on the plate's index. The C++ computes the convex hull of a volume
+    /// when the volume is made; the loader leaves it out for the model of a live print.
+    fn applied_for_validate(&self) -> Option<faithful::Print> {
+        let mut model = self.extruders_model.clone()?;
+        for volume in model.objects.iter_mut().flat_map(|object| &mut object.volumes) {
+            if volume.get_convex_hull_shared_ptr().is_none() {
+                volume.calculate_convex_hull();
+            }
+        }
+        let config = match self.full_print_config.as_ref() {
+            Some(config) => config.clone(),
+            None => full_print_config_from_settings(self.raw_settings.as_ref()?),
+        };
+        let mut applied = crate::support::tree_support_3d::assemble_faithful_print_with_variants(&model, &config, &self.print_variant_index);
+        applied.base.base.set_plate_index(self.plate_index);
+        Some(applied)
     }
 
     /// Print.cpp:1413-1844 `Print::validate` (the checks after `extruders.empty()`, Print.cpp:1423-1841) on

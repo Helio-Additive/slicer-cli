@@ -13,6 +13,7 @@ use crate::print_config::enums::BedType;
 use libslic3r::config::{c_atoi_str, ConfigEnum};
 use libslic3r::desktop_presets::{bed_type_name, offered_bed_types, PickedPrinter};
 use libslic3r::app_slice::plate_report::PlateTimes;
+use libslic3r::app_slice::PrimeTowerMisfit;
 use libslic3r::app_slice::validation_refusal::{filament_label, trim_end};
 use libslic3r::print::faithful::Print;
 use libslic3r::print_base::{StringExceptionType, StringObjectException};
@@ -74,6 +75,7 @@ pub mod applied_plate;
 pub mod load_project_archive;
 pub mod load_slice_inputs;
 mod plate_arrange;
+pub use plate_arrange::prime_tower_box;
 
 /// cli_plate_report.cpp:73-139 `record_plate_statistics`, OrcaSlicer: the time of the model keeps the purging, and the time of a
 /// feature is the sum of its moves' (`GCodeProcessor::update_estimated_times_stats` of this crate makes it), the internal
@@ -124,11 +126,13 @@ fn get_default_bed_type(printer: &PickedPrinter<'_>) -> i32 {
 /// cli_plate_print.cpp:903-957: the flags that move the prime tower or turn it off, and the two filaments whose temperatures do not
 /// go together. The engine's sentence sends the user to a preference of the application; `--allow-mix-temp` is this program's.
 pub fn add_validation_advice(
-    validation: &StringObjectException, config: &DynamicPrintConfig, applied: &dyn Fn() -> Option<Print>, message: &mut String,
+    validation: &StringObjectException, config: &DynamicPrintConfig, applied: &dyn Fn() -> Option<Print>, tower_misfit: &PrimeTowerMisfit,
+    message: &mut String,
 ) {
     if message.starts_with("Prime tower is") {
         trim_end(message, &['\n', ' ']);
-        *message += " Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with --enable-prime-tower=0.";
+        *message += " ";
+        *message += tower_misfit.advice_or("Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with --enable-prime-tower=0.");
     }
     if validation.r#type != StringExceptionType::StringExceptFilamentsDifferentTemp {
         return;
@@ -184,9 +188,10 @@ pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEnd
         }
         normalize_filament_config_vectors(config)?;
         // PARTIAL: several model files, which this program places after this step.
+        let mut fitted_tower = None;
         if let Some(model) = job.placed_model {
             let by_object = job.plate_prints_by_object.unwrap_or_else(|| config.int("print_sequence") == PrintSequence::ByObject as i32);
-            plate_arrange::fit_plate_tower_before_slice(config, model, job.plate_index, by_object)?;
+            fitted_tower = plate_arrange::fit_plate_tower_before_slice(config, model, job.plate_index, by_object)?;
         }
         normalize_fdm_1(config)?;
         filament_map_names_nozzles(config)?;
@@ -194,7 +199,7 @@ pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEnd
         // first time: only the second count of the filaments shows.
         let used_filaments = used_filaments(config, job.model);
         normalize_fdm_2(config, num_object_instances(job) as i32, used_filaments.len() as i32)?;
-        values_of_extruder_variants(config)
+        Ok(PrintApplySettings { fitted_tower, ..values_of_extruder_variants(config)? })
     })()
     .map_err(|e: ConfigurationError| e.to_string())
 }

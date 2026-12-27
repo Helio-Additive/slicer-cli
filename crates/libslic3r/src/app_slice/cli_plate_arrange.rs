@@ -1,9 +1,11 @@
 //! src/cli_plate_arrange.cpp and src/cli_filament_map.cpp: the plate's bed check before its slice.
 
 use super::{cli_bed_fit, cli_bed_size_text, cli_mm_text, emit_slicer_event, BedArrangement, DynamicPrintConfig, PostSliceRefusal};
-use crate::bounding_box::BoundingBoxf3;
+use crate::bounding_box::{BoundingBoxf, BoundingBoxf3};
 use crate::build_volume::{BuildVolume, ObjectState};
 use crate::config::{ConfigOptionFloatsNullable, ConfigOptionPoints, ConfigOptionPointsGroups, ConfigOptionResolver};
+use crate::geometry::{Vec2d, Vec3d};
+use crate::libslic3r::EPSILON;
 use crate::model::{GlobalFeatureFilaments, Model, ModelInstanceEPrintVolumeState, ModelObject};
 use crate::utils::{CLI_FILAMENT_CAN_NOT_MAP, CLI_NO_SUITABLE_OBJECTS, CLI_OBJECTS_PARTLY_INSIDE};
 
@@ -22,10 +24,202 @@ fn object_size_text(bbox: &BoundingBoxf3) -> String {
     format!("{} x {} x {} mm", cli_mm_text(size.x), cli_mm_text(size.y), cli_mm_text(size.z))
 }
 
+/// The prime tower of a plate as the engine's front end estimates it (cli_plate_arrange.cpp `downward_plate_bbox`), for the
+/// objects of the plate wherever they stand.
+pub struct PrimeTowerBox {
+    /// Width and depth, with the brim where the engine counts it.
+    pub size: Vec2d,
+    /// A rib wall sizes the tower by its volume alone.
+    pub rib_wall: bool,
+    /// The setting that states the volume of a filament change.
+    pub volume_setting: &'static str,
+    /// Whether the engine prints it without a check of the toolpaths against the bed after the slice.
+    pub told_after_slice: bool,
+}
+
+/// cli_result_json.hpp:41-42 `tower_misfit` and `tower_exceeds_bed`: why the prime tower of the plate cannot fit its bed, its size
+/// and the settings that change it. Empty when it fits, or when the plate prints none.
+#[derive(Debug, Clone, Default)]
+pub struct PrimeTowerMisfit {
+    pub sentence: String,
+    /// It is larger than the bed itself, whatever stands beside it, and no check after the slice says so.
+    pub told_after_slice: bool,
+}
+
+impl PrimeTowerMisfit {
+    /// The sentence, or `advice` where the tower fits.
+    pub fn advice_or<'a>(&'a self, advice: &'a str) -> &'a str {
+        if self.sentence.is_empty() { advice } else { &self.sentence }
+    }
+}
+
+/// The part of `downward_plate_bbox` that the engines share: the box of the objects, `None` where the plate prints no tower.
+fn objects_beside_a_tower(model: &Model, config: &DynamicPrintConfig) -> Option<BoundingBoxf3> {
+    let placed = |key: &str| config.option(key).and_then(|opt| opt.as_vector_base()).is_some_and(|values| values.size() > 0);
+    if !placed("wipe_tower_x") || !placed("wipe_tower_y") || !config.option("enable_prime_tower").is_some_and(|opt| opt.get_bool().unwrap_or(false)) {
+        return None;
+    }
+    let printable = model.objects.iter().flat_map(|object| &object.instances).filter(|instance| instance.printable).count();
+    let by_object = config.option("print_sequence").and_then(|opt| opt.get_int().ok()) == Some(crate::print_config::PrintSequence::ByObject as i32);
+    if printable == 0 || by_object && printable > 1 {
+        return None;
+    }
+    let mut objects_box = BoundingBoxf3::new();
+    for object in &model.objects {
+        objects_box.merge_bb(&object_world_bbox(object));
+    }
+    Some(objects_box)
+}
+
+/// The bed a tower is measured on: the printable area, grown to hold every object, wherever it stands.
+pub fn box_of_bed_and_objects(config: &DynamicPrintConfig, model: &Model) -> BoundingBoxf3 {
+    let mut objects_box = BoundingBoxf3::new();
+    for object in &model.objects {
+        objects_box.merge_bb(&object_world_bbox(object));
+    }
+    let bed = BoundingBoxf::new_from_points_slice(&super::cli_arrange_points(config, "printable_area"));
+    let height = config.option("printable_height").and_then(|opt| opt.get_float().ok()).unwrap_or(0.);
+    let mut plate_box = BoundingBoxf3::new_from_points(Vec3d::new(bed.min.x, bed.min.y, 0.), Vec3d::new(bed.max.x, bed.max.y, height));
+    plate_box.merge_bb(&objects_box.inflated(1.));
+    plate_box
+}
+
+/// `downward_plate_bbox` of Bambu Studio's build, from the filaments on (cli_plate_arrange.cpp:239-318).
+pub fn bambu_prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<PrimeTowerBox> {
+    let filaments = super::arrange_plate_extruders_of_plate(model, config, plate_index).len() as i32;
+    if filaments <= 1 {
+        return None;
+    }
+    let float = |key: &str| super::cli_arrange_opt(config, key).and_then(|opt| opt.get_float().ok()).unwrap_or(0.);
+    let boolean = |key: &str| config.option(key).and_then(|opt| opt.get_bool().ok());
+    let place = |key: &str| super::cli_arrange_get_at(&super::cli_arrange_floats(super::cli_arrange_opt(config, key)), plate_index) as f32;
+    let (wipe_x, wipe_y) = (place("wipe_tower_x"), place("wipe_tower_y"));
+    let mut brim_width = float("prime_tower_brim_width") as f32;
+    if brim_width < 0. {
+        let top = model.objects.iter().map(|object| object_world_bbox(object).max.z).fold(f64::NEG_INFINITY, f64::max);
+        brim_width = crate::gcode::wipe_tower::WipeTower::get_auto_brim_by_height(top as f32);
+    }
+    let volumes = super::cli_arrange_floats(super::cli_arrange_opt(config, "filament_prime_volume"));
+    let volume = if volumes.is_empty() { 0. } else { crate::utils::get_max_element(&volumes) };
+    let extruder_count = config.option("nozzle_diameter").and_then(|opt| opt.as_vector_base()).map_or(1, |nozzles| nozzles.size().max(1) as i32);
+    let tower = super::cli_arrange_estimate_wipe_tower_size(
+        model,
+        config,
+        float("prime_tower_width"),
+        volume,
+        extruder_count,
+        filaments,
+        boolean("enable_wrapping_detection").unwrap_or(false),
+        &box_of_bed_and_objects(config, model),
+        &[],
+        true,
+        &[],
+    );
+    let extent = |place: f32, size: f64| place as f64 + size + brim_width as f64 - (place - brim_width) as f64;
+    Some(PrimeTowerBox {
+        size: Vec2d::new(extent(wipe_x, tower.x), extent(wipe_y, tower.y)),
+        rib_wall: boolean("prime_tower_rib_wall").unwrap_or(true),
+        volume_setting: "filament_prime_volume",
+        told_after_slice: false,
+    })
+}
+
+/// src/cli_plate_arrange.cpp:335-373 `tower_has_room`: whether the tower has a place on the bed beside or between the objects,
+/// kept as they stand to each other and moved together into a corner of the bed. A box that has a place has one against the
+/// bed's or an object's edges.
+fn tower_has_room(model: &Model, objects_box: &BoundingBoxf3, tower: Vec2d, bed: Vec2d) -> bool {
+    let boxes: Vec<BoundingBoxf3> =
+        model.objects.iter().flat_map(|object| (0..object.instances.len()).map(|i| object.instance_bounding_box(i, false))).collect();
+    let spare = Vec2d::new(bed.x - objects_box.size().x, bed.y - objects_box.size().y);
+    for corner_x in [0., spare.x] {
+        for corner_y in [0., spare.y] {
+            let (move_x, move_y) = (corner_x - objects_box.min.x, corner_y - objects_box.min.y);
+            // The objects of a grid share their edges.
+            let places = |edges: &mut dyn Iterator<Item = f64>| {
+                let mut places: Vec<f64> = std::iter::once(0.).chain(edges).collect();
+                places.sort_by(f64::total_cmp);
+                places.dedup();
+                places
+            };
+            let xs = places(&mut boxes.iter().map(|b| b.max.x + move_x));
+            let ys = places(&mut boxes.iter().map(|b| b.max.y + move_y));
+            for &x in &xs {
+                for &y in &ys {
+                    let meets = |b: &BoundingBoxf3| {
+                        x < b.max.x + move_x - EPSILON && x + tower.x > b.min.x + move_x + EPSILON && y < b.max.y + move_y - EPSILON && y + tower.y > b.min.y + move_y + EPSILON
+                    };
+                    if x + tower.x <= bed.x + EPSILON && y + tower.y <= bed.y + EPSILON && !boxes.iter().any(meets) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// src/cli_plate_arrange.cpp:375-430 `prime_tower_misfit`: why the plate's prime tower cannot fit its bed: larger than the bed, or
+/// no room beside objects that fit the bed themselves.
+///
+/// Gate PRIME_TOWER_MISFIT (faithful). `=0`: the refusals blame the objects, as before.
+pub(super) fn prime_tower_misfit(model: &Model, config: &DynamicPrintConfig, plate_index: usize) -> PrimeTowerMisfit {
+    let none = PrimeTowerMisfit::default();
+    let area = super::cli_arrange_points(config, "printable_area");
+    if area.len() < 3 || !crate::faithful_gate("PRIME_TOWER_MISFIT") {
+        return none;
+    }
+    let Some(objects_box) = objects_beside_a_tower(model, config) else { return none };
+    let Some(tower_box) = crate::engine::engine().front_end_prime_tower_box(model, config, plate_index) else { return none };
+    let bed = BoundingBoxf::new_from_points_slice(&area).size();
+    let mut tower = tower_box.size;
+    let objects = objects_box.size();
+    // The engines print the tower turned by this angle; the estimate above leaves it out.
+    let angle = config.option("wipe_tower_rotation_angle").and_then(|opt| opt.get_float().ok()).unwrap_or(0.);
+    if angle != 0. {
+        let turn = crate::geometry::deg2rad(angle);
+        let (cos, sin) = (turn.cos().abs(), turn.sin().abs());
+        tower = Vec2d::new(tower.x.mul_add(cos, tower.y * sin), tower.x.mul_add(sin, tower.y * cos));
+    }
+    let fits = |width: f64, depth: f64| width <= bed.x + EPSILON && depth <= bed.y + EPSILON;
+    let exceeds = !fits(tower.x, tower.y);
+    let why = if exceeds {
+        format!("the bed is {}.", cli_bed_size_text(config))
+    } else if fits(objects.x, objects.y)
+        && !fits(objects.x + tower.x, 0.)
+        && !fits(0., objects.y + tower.y)
+        && !tower_has_room(model, &objects_box, tower, bed)
+    {
+        format!("it has no room beside the plate's objects ({} x {} mm) on the {} bed.", cli_mm_text(objects.x), cli_mm_text(objects.y), cli_bed_size_text(config))
+    } else {
+        return none;
+    };
+    PrimeTowerMisfit {
+        sentence: format!(
+            "The prime tower takes {} x {} mm with its brim; {why} Make the tower smaller with {}{} or prime_tower_brim_width, or turn it off with \
+             enable_prime_tower = 0 (--enable-prime-tower=0).",
+            cli_mm_text(tower.x),
+            cli_mm_text(tower.y),
+            if tower_box.rib_wall { "" } else { "prime_tower_width, " },
+            tower_box.volume_setting,
+        ),
+        told_after_slice: exceeds && tower_box.told_after_slice,
+    }
+}
+
+/// src/cli_plate_arrange.cpp:76-85 `refuse_tower_misfit`: a prime tower without room pushed the plate's objects off the bed, as the
+/// move onto a new bed centres them together: the tower is named, not an object that fits. The code stays the official one,
+/// without its sentence, which blames the objects.
+fn tower_refused(code: i32, misfit: &PrimeTowerMisfit) -> PostSliceRefusal {
+    let refusal = PostSliceRefusal { code, detail: misfit.sentence.clone(), without_the_code: true };
+    emit_slicer_event(&serde_json::json!({"event": "plate_error", "tag": "PrimeTowerDoesNotFit", "message": misfit.sentence}));
+    eprintln!("Error: {}", refusal.error_string());
+    refusal
+}
+
 /// The sentence on stderr, the event on stdout, and the plate's failure (src/cli_result_json.cpp:127-138
 /// `set_outcome_failure`).
 fn refused(code: i32, detail: String, event: serde_json::Value) -> PostSliceRefusal {
-    let refusal = PostSliceRefusal { code, detail };
+    let refusal = PostSliceRefusal { code, detail, without_the_code: false };
     emit_slicer_event(&event);
     // src/cli_slice_plate.cpp:613
     eprintln!("Error: {}", refusal.error_string());
@@ -43,10 +237,12 @@ fn refused(code: i32, detail: String, event: serde_json::Value) -> PostSliceRefu
 /// turned (gate CLI_BED_FIT_ADVICE).
 ///
 /// FIDELITY-NOTE: the replay arranges as Bambu Studio's engine does on every engine.
-pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintConfig, run: &BedArrangement) -> Result<(), PostSliceRefusal> {
+///
+/// The answer is what the refusals after it say about the plate's prime tower.
+pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintConfig, run: &BedArrangement) -> Result<PrimeTowerMisfit, PostSliceRefusal> {
     let Some(area) = config.option("printable_area").and_then(|o| o.as_any().downcast_ref::<ConfigOptionPoints>()).filter(|a| a.values.len() >= 3)
     else {
-        return Ok(()); // no bed to check against
+        return Ok(PrimeTowerMisfit::default()); // no bed to check against
     };
     let mut height = config.option("printable_height").and_then(|o| o.get_float().ok()).unwrap_or(0.);
     if height <= 0. {
@@ -72,11 +268,21 @@ pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintC
     let extruder_count = extruder_areas.len();
     let build_volume = BuildVolume::new_from_config(area.values.clone(), height, extruder_areas, extruder_heights);
     let inside = model.update_print_volume_state(&build_volume);
+    let misfit = prime_tower_misfit(model, config, run.plate_index);
+    // An object larger than the bed is the cause itself, whatever the tower is.
+    let bed_size = BoundingBoxf::new_from_points_slice(&area.values).size();
+    let fits_bed = |object: &ModelObject, instance: usize| {
+        let size = object.instance_bounding_box(instance, false).size();
+        size.x <= bed_size.x + EPSILON && size.y <= bed_size.y + EPSILON && size.z <= height + EPSILON
+    };
 
     for object in &model.objects {
         for (i, instance) in object.instances.iter().enumerate() {
             if instance.print_volume_state != ModelInstanceEPrintVolumeState::ModelInstancePvsPartlyOutside {
                 continue;
+            }
+            if !misfit.sentence.is_empty() && fits_bed(object, i) {
+                return Err(tower_refused(CLI_OBJECTS_PARTLY_INSIDE, &misfit));
             }
             let mut detail = format!(
                 "Object '{}' ({}) crosses the edge of the {} bed. Give --arrange 1 to re-arrange the plate on this bed, or use a \
@@ -100,6 +306,10 @@ pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintC
         }
     }
     if inside == 0 {
+        let all_fit_bed = !model.objects.is_empty() && model.objects.iter().all(|object| (0..object.instances.len()).all(|i| fits_bed(object, i)));
+        if !misfit.sentence.is_empty() && all_fit_bed {
+            return Err(tower_refused(CLI_NO_SUITABLE_OBJECTS, &misfit));
+        }
         let mut detail = String::new();
         for object in &model.objects {
             if !detail.is_empty() {
@@ -118,7 +328,7 @@ pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintC
             return Err(refused(CLI_FILAMENT_CAN_NOT_MAP, detail, event));
         }
     }
-    Ok(())
+    Ok(misfit)
 }
 
 /// src/cli_bed_fit.cpp:104-120 `passes_bed_checks`: the inside-bed checks a run makes before slicing. Every copy is

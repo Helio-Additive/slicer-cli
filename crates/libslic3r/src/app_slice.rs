@@ -162,6 +162,7 @@ mod cli_bed_fit;
 mod cli_model_load;
 pub mod cli_failure_reason;
 mod cli_plate_arrange;
+pub use cli_plate_arrange::{bambu_prime_tower_box, box_of_bed_and_objects, PrimeTowerBox, PrimeTowerMisfit};
 mod cli_plate_scope;
 mod cli_project_archive;
 mod plate_filament_map;
@@ -2004,7 +2005,7 @@ pub fn slice_mode_files_for_cli(
     if crate::faithful_gate("CLI_GCODE_PATH_CONFLICT_REFUSAL") {
         let conflict = print.get_conflict_string();
         if !conflict.is_empty() {
-            return Err(anyhow::Error::new(GcodePathConflictRefusal::new(&conflict, true)));
+            return Err(anyhow::Error::new(GcodePathConflictRefusal::new(&conflict, true, &print.tower_misfit)));
         }
     }
     match applied.as_mut() {
@@ -2020,7 +2021,7 @@ pub fn slice_mode_files_for_cli(
     // R1047 CLI_POST_SLICE_CHECKS (faithful): main.cpp 12232, the checks after the export end the plate (the G-code
     // stays written; the plate is not reported as sliced).
     if crate::faithful_gate("CLI_POST_SLICE_CHECKS") {
-        if let Some(refusal) = post_slice_checks(&print, &objects) {
+        if let Some(refusal) = post_slice_checks(&print, &objects, &mut plate, 1) {
             failed.sliced(&plate);
             return Err(anyhow::Error::new(refusal));
         }
@@ -2981,7 +2982,7 @@ fn slice_stl_print_files(
     let placed_model = (inputs.len() == 1 && tower_on && crate::engine::engine().config_before_print_apply().is_some()).then(|| {
         crate::object_id::with_ids_given_back(|| live_model_from_desktop_placement(&desktop_place_stl(&mesh, &settings_value), &settings_value, ""))
     });
-    let (print_variant_index, ori_full_print_config, machine_rows) = settings_before_print_apply(
+    let (print_variant_index, ori_full_print_config, machine_rows, fitted_tower) = settings_before_print_apply(
         &mut settings_value,
         &crate::engine::FrontEndJob {
             model: None,
@@ -2996,6 +2997,9 @@ fn slice_stl_print_files(
             filament_volume_type_given: overrides.is_some_and(|o| o.values.contains_key("filament_volume_type")),
         },
     )?;
+    if let Some(moved) = fitted_tower.and_then(|tower| tower.moved) {
+        engine_events::emit_event(&moved);
+    }
     let mut raw_settings_json = Some(settings_value.clone());
     let mut config_block_settings_json = config_block_settings_json;
     let (mut print_config, object_config, region_config) = load_bambustudio_settings(&settings_value)?;
@@ -3320,6 +3324,7 @@ fn slice_stl_print_files(
         print.print_variant_index = print_variant_index;
         print.set_live_brim_model(plate.clone());
         print.set_model(plate.clone());
+        print.tower_misfit = cli_plate_arrange::prime_tower_misfit(&plate, &full, 0);
         print.set_extruders_model(plate);
         applied.set_BBL_Printer(print.is_bbl_printer());
         if applied.is_sequential_print() {
@@ -6636,9 +6641,12 @@ impl GcodePathConflictRefusal {
 
     /// src/cli_plate_print.cpp:1163-1187: the engine's conflict and what moves the two apart. `objects_arranged`: the run has
     /// placed the plate's objects itself.
-    pub fn new(conflict: &str, objects_arranged: bool) -> Self {
+    pub fn new(conflict: &str, objects_arranged: bool, tower_misfit: &PrimeTowerMisfit) -> Self {
         let mut conflict = conflict.to_owned();
-        if conflict.to_lowercase().contains("tower") {
+        if conflict.to_lowercase().contains("tower") && !tower_misfit.sentence.is_empty() {
+            conflict += ". ";
+            conflict += tower_misfit.sentence.trim_end_matches('.');
+        } else if conflict.to_lowercase().contains("tower") {
             conflict += ". Here the tower is moved with --wipe-tower-x and --wipe-tower-y (mm from the plate's front left corner)";
             if !objects_arranged {
                 conflict += ", and --arrange 1 places the plate's objects and the tower again";
@@ -6739,6 +6747,8 @@ impl ModelLoadRefusal {
 pub struct PostSliceRefusal {
     pub code: i32,
     pub detail: String,
+    /// The detail stands alone, without the sentence of its code.
+    pub without_the_code: bool,
 }
 
 impl std::fmt::Display for PostSliceRefusal {
@@ -6750,8 +6760,15 @@ impl std::fmt::Display for PostSliceRefusal {
 impl std::error::Error for PostSliceRefusal {}
 
 impl PostSliceRefusal {
+    pub fn new(code: i32, detail: String) -> Self {
+        Self { code, detail, without_the_code: false }
+    }
+
     /// main.cpp 3189-3196 `set_outcome_failure`: the code's sentence, then " " and the detail when there is one.
     pub fn error_string(&self) -> String {
+        if self.without_the_code {
+            return self.detail.clone();
+        }
         let mut out = cli_error_sentence(self.code).to_owned();
         if !self.detail.is_empty() {
             out += " ";
@@ -6795,10 +6812,11 @@ fn post_slice_label_names(objects: &[serde_json::Value], labels: &std::collectio
 /// main.cpp 5361-5423 `post_slice_checks`, after the conflict check the slice mode already made before the export
 /// (12177-12187): the critical slicing warnings, the G-code check's bits (5385-5410) and the unprintable first-layer
 /// filaments (5411-5419).
-fn post_slice_checks(print: &Print, objects: &[serde_json::Value]) -> Option<PostSliceRefusal> {
+fn post_slice_checks(print: &Print, objects: &[serde_json::Value], plate: &mut SliceModePlate, plate_id: i32) -> Option<PostSliceRefusal> {
     if let Some(warning) = plate_report::critical_warning(print) {
-        return Some(PostSliceRefusal { code: crate::utils::CLI_SLICING_ERROR, detail: cli_failure_reason::engine_reason(&warning.message) });
+        return Some(PostSliceRefusal::new(crate::utils::CLI_SLICING_ERROR, cli_failure_reason::engine_reason(&warning.message)));
     }
+    plate_report::warn_oversized_tower(print, plate, plate_id);
     if let Some(check) = print.export_gcode_check() {
         let code = check.error_code;
         if code != 0 && code != (1 << 11) {
@@ -6816,19 +6834,20 @@ fn post_slice_checks(print: &Print, objects: &[serde_json::Value]) -> Option<Pos
                     format!("It comes from {}.", where_)
                 };
                 if labels.iter().next().is_some_and(|&l| l < 0) {
-                    detail += " Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with --enable-prime-tower=0.";
+                    detail += " ";
+                    detail += print.tower_misfit.advice_or("Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with --enable-prime-tower=0.");
                 }
-                PostSliceRefusal { code: crate::utils::CLI_GCODE_PATH_OUTSIDE, detail }
+                PostSliceRefusal::new(crate::utils::CLI_GCODE_PATH_OUTSIDE, detail)
             } else if code & 0b10000 != 0 {
-                PostSliceRefusal {
-                    code: crate::utils::CLI_GCODE_IN_WRAPPING_DETECT_AREA,
-                    detail: if where_.is_empty() { String::new() } else { format!("It comes from {}.", where_) },
-                }
+                PostSliceRefusal::new(
+                    crate::utils::CLI_GCODE_IN_WRAPPING_DETECT_AREA,
+                    if where_.is_empty() { String::new() } else { format!("It comes from {}.", where_) },
+                )
             } else {
-                PostSliceRefusal {
-                    code: crate::utils::CLI_GCODE_PATH_IN_UNPRINTABLE_AREA,
-                    detail: if where_.is_empty() { String::new() } else { format!("It comes from {}.", where_) },
-                }
+                PostSliceRefusal::new(
+                    crate::utils::CLI_GCODE_PATH_IN_UNPRINTABLE_AREA,
+                    if where_.is_empty() { String::new() } else { format!("It comes from {}.", where_) },
+                )
             };
             return Some(refusal);
         }
@@ -6836,10 +6855,10 @@ fn post_slice_checks(print: &Print, objects: &[serde_json::Value]) -> Option<Pos
     if let Some((conflict, plate_name)) = print.export_filament_printable() {
         if !conflict.is_empty() {
             let slots: Vec<String> = conflict.iter().map(|f| (f + 1).to_string()).collect();
-            return Some(PostSliceRefusal {
-                code: crate::utils::CLI_FILAMENT_UNPRINTABLE_ON_FIRST_LAYER,
-                detail: format!("Filament slot(s) {} cannot print on the {} plate.", slots.join(", "), plate_name),
-            });
+            return Some(PostSliceRefusal::new(
+                crate::utils::CLI_FILAMENT_UNPRINTABLE_ON_FIRST_LAYER,
+                format!("Filament slot(s) {} cannot print on the {} plate.", slots.join(", "), plate_name),
+            ));
         }
     }
     None
@@ -8504,7 +8523,7 @@ fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) -> (Vec<i3
 /// that (PrintApply.cpp:1453 `m_ori_full_print_config`).
 fn settings_before_print_apply(
     settings: &mut serde_json::Value, job: &crate::engine::FrontEndJob<'_>,
-) -> Result<(Vec<i32>, Option<DynamicPrintConfig>, MachineRows)> {
+) -> Result<(Vec<i32>, Option<DynamicPrintConfig>, MachineRows, Option<crate::engine::FittedTower>)> {
     use crate::config::ConfigOptionResolver;
     let Some(config_before_print_apply) = crate::engine::engine().config_before_print_apply() else {
         let (print_variant_index, ori_full_print_config) = engine_settings_as_the_pin_reads(settings);
@@ -8514,7 +8533,7 @@ fn settings_before_print_apply(
         } else {
             patch_filament_overrides_in_json(settings);
         }
-        return Ok((print_variant_index, ori_full_print_config, machine_rows));
+        return Ok((print_variant_index, ori_full_print_config, machine_rows, None));
     };
     let loaded = crate::print::full_print_config_from_settings(settings);
     let mut config = loaded.clone();
@@ -8523,7 +8542,7 @@ fn settings_before_print_apply(
     if let Some(map) = settings.as_object_mut() {
         map.retain(|key, _| config.optptr(key).is_some() || loaded.optptr(key).is_none());
     }
-    Ok((applied.print_variant_index, applied.ori_full_print_config, MachineRows::default()))
+    Ok((applied.print_variant_index, applied.ori_full_print_config, MachineRows::default(), applied.fitted_tower))
 }
 
 /// The printer's own values of the retraction options. The settings the live engine reads have the filaments' overrides
@@ -10433,6 +10452,10 @@ pub(crate) fn cli_arrange_model_files(
             );
         }
         detail += &turn_advice;
+        let misfit = cli_plate_arrange::prime_tower_misfit(model, config, run.plate_index);
+        if !misfit.sentence.is_empty() {
+            detail = misfit.sentence;
+        }
         return Err(ArrangeRefusal { detail, larger_than_bed: None });
     }
     for (aps, owners) in [(&selected, &owners), (&unprintable, &unprintable_owners)] {

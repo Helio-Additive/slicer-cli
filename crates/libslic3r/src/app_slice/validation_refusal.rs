@@ -30,7 +30,7 @@ pub(super) fn refusal_sentence(live: &Print, validation: &StringObjectException)
         message += " Pass --support-style tree_hybrid (or tree_slim, tree_strong), or --support-type \"normal(auto)\", to keep the supports \
                     and the layer heights.";
     }
-    crate::engine::engine().add_validation_advice(validation, &config, &applied, &mut message);
+    crate::engine::engine().add_validation_advice(validation, &config, &applied, &live.tower_misfit, &mut message);
     if validation.r#type == StringExceptionType::StringExceptFilamentNotMatchBedType {
         add_plates_to_pick(&config, &applied().map(|print| print.extruders(false)).unwrap_or_default(), &mut message);
     }

@@ -658,6 +658,8 @@ struct ProjectSettings {
     value: serde_json::Value,
     config_block: Option<serde_json::Value>,
     print_variant_index: Vec<i32>,
+    /// The prime tower's place before it was fitted into the plate.
+    fitted_tower: Option<crate::engine::FittedTower>,
     /// `m_ori_full_print_config` (PrintApply.cpp:1453)
     ori_full_print_config: Option<DynamicPrintConfig>,
     machine_rows: MachineRows,
@@ -958,7 +960,7 @@ fn project_settings(
     let config_block = config_block_settings_before_patch(&value);
     let loaded = crate::print::full_print_config_from_settings(&value);
     let given = |key: &str| job.overrides.is_some_and(|o| o.values.contains_key(key));
-    let (print_variant_index, ori_full_print_config, machine_rows) = settings_before_print_apply(
+    let (print_variant_index, ori_full_print_config, machine_rows, fitted_tower) = settings_before_print_apply(
         &mut value,
         &crate::engine::FrontEndJob {
             model: Some(plate),
@@ -973,7 +975,7 @@ fn project_settings(
             filament_volume_type_given: given("filament_volume_type"),
         },
     )?;
-    Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, machine_rows, flat, replaced, replaced_file_values, file_variant_index, file_parent, loaded })
+    Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, machine_rows, flat, replaced, replaced_file_values, file_variant_index, file_parent, loaded, fitted_tower })
 }
 
 /// src/cli_plate_print.cpp:312-315: the plate's own print sequence, unless it is that of the project.
@@ -1178,7 +1180,8 @@ pub(super) fn record_plate_nozzle_maps(config: &DynamicPrintConfig, filament_map
             }
         }
     }
-    let rack = config
+    let rack = crate::engine::engine().plate_report_names_rack_nozzles()
+        && config
         .option("extruder_max_nozzle_count")
         .and_then(|o| o.as_any().downcast_ref::<ConfigOptionIntsNullable>())
         .is_some_and(|counts| counts.values.iter().any(|&count| count > 1));
@@ -1237,7 +1240,7 @@ fn slice_loaded_plate(
     if call.slice_mode && project.model.objects.is_empty() {
         // src/cli_load_slice_inputs.cpp:190-194 `finish_loaded_geometry`: a plate without objects.
         eprintln!("No objects found in model");
-        return Err(anyhow::Error::new(PostSliceRefusal { code: crate::utils::CLI_NO_SUITABLE_OBJECTS, detail: String::new() }));
+        return Err(anyhow::Error::new(PostSliceRefusal::new(crate::utils::CLI_NO_SUITABLE_OBJECTS, String::new())));
     }
     let layout = PlateLayout::of(&project);
     let origin = if call.plate_id > 0 { layout.grid_origin(plate_index) } else { (0., 0.) };
@@ -1261,7 +1264,7 @@ fn slice_loaded_plate(
     if nothing_on_plate {
         // src/cli_slice_plate.cpp:584-590 `check_slice_plate_objects`: a plate with none of the run's instances.
         eprintln!("No objects found in model");
-        return Err(anyhow::Error::new(PostSliceRefusal { code: crate::utils::CLI_NO_SUITABLE_OBJECTS, detail: String::new() }));
+        return Err(anyhow::Error::new(PostSliceRefusal::new(crate::utils::CLI_NO_SUITABLE_OBJECTS, String::new())));
     }
     // src/cli_plate_report.cpp:194-195: the report's boxes are read in the project's scene.
     let scene_boxes: Vec<(usize, BoundingBoxf3)> = if call.slice_mode {
@@ -1279,11 +1282,21 @@ fn slice_loaded_plate(
     let project_options = project.loaded.as_ref().map(|loaded| loaded.project_options);
     drop(project);
     let mut plate_objects_of_result = Vec::new();
+    let mut tower_misfit = super::PrimeTowerMisfit::default();
     if call.slice_mode {
         // src/cli_slice_plate.cpp:572-622 `check_slice_plate_objects`: the plate's objects against the bed, with the
         // settings the plate is sliced with. An instance wholly outside is left out of the print
         // (ModelInstance::is_printable, PrintApply.cpp 145-155).
-        cli_plate_arrange::check_objects_inside_bed(&mut plate, &crate::print::full_print_config_from_settings(&settings.value), &arrangement)?;
+        let mut config = crate::print::full_print_config_from_settings(&settings.value);
+        if let Some(tower) = &settings.fitted_tower {
+            for (key, places) in ["wipe_tower_x", "wipe_tower_y"].into_iter().zip(&tower.saved) {
+                config.set_key_value(key, Box::new(crate::config::ConfigOptionFloats::from_values(places.clone())));
+            }
+        }
+        tower_misfit = cli_plate_arrange::check_objects_inside_bed(&mut plate, &config, &arrangement)?;
+        if let Some(moved) = settings.fitted_tower.as_ref().and_then(|tower| tower.moved.as_ref()) {
+            super::engine_events::emit_event(moved);
+        }
         plate_objects_of_result = plate_objects(&plate, &scene_boxes, origin);
         use crate::model::ModelInstanceEPrintVolumeState::ModelInstancePvsFullyOutside;
         // An object's first instance gives its hull and its center their frame, on the plate or not. Gate
@@ -1415,6 +1428,7 @@ fn slice_loaded_plate(
     print.set_live_brim_model(plate.clone());
     print.set_model(plate.clone());
     print.set_extruders_model(plate);
+    print.tower_misfit = tower_misfit;
     match call.progress.filter(|_| !call.pre_check) {
         // src/cli_plate_print.cpp:577-608 `install_plate_progress`
         Some(plate) => print.set_status_callback(move |percent, message| cli_emit_progress(plate, None, percent as i32, message)),
@@ -1462,7 +1476,7 @@ fn slice_loaded_plate(
     if slice_mode_checks {
         let conflict = print.get_conflict_string();
         if !conflict.is_empty() {
-            return Err(anyhow::Error::new(GcodePathConflictRefusal::new(&conflict, false)));
+            return Err(anyhow::Error::new(GcodePathConflictRefusal::new(&conflict, false, &print.tower_misfit)));
         }
     }
     info!("Exporting G-code...");
@@ -1481,7 +1495,7 @@ fn slice_loaded_plate(
     record_plate_statistics(&print, &mut report);
     if slice_mode_checks {
         // src/cli_plate_print.cpp:1311: the checks after the export end the plate; its G-code stays written.
-        if let Some(refusal) = post_slice_checks(&print, &plate_objects_of_result) {
+        if let Some(refusal) = post_slice_checks(&print, &plate_objects_of_result, &mut report, call.plate_id) {
             failed.sliced(&report);
             return Err(anyhow::Error::new(refusal));
         }

@@ -151,6 +151,17 @@ pub(super) fn note_support_coverage_not_checked(print: &mut crate::print::Print,
     print.support_coverage_note = Some((before, message));
 }
 
+/// cli_plate_report.cpp:595-607, in `post_slice_checks`: Snapmaker Orca checks no toolpath against the bed, so a tower larger than
+/// the bed is told here. It is no refusal: the engine's own command line slices it.
+pub(super) fn warn_oversized_tower(print: &crate::print::Print, plate: &mut SliceModePlate, plate_id: i32) {
+    if !print.tower_misfit.told_after_slice {
+        return;
+    }
+    let message = &print.tower_misfit.sentence;
+    emit_event(&json!({"event": "warning", "tag": "PrimeTowerDoesNotFit", "plate_id": plate_id, "message": message}));
+    plate.warnings.push(json!({"message": message, "level": "warning", "tag": "PrimeTowerDoesNotFit"}));
+}
+
 /// Gate SLICING_STEP_WARNINGS (faithful): the warnings of the print's steps are told and kept. `=0`: they are dropped.
 pub(super) fn says_step_warnings() -> bool {
     crate::faithful_gate("SLICING_STEP_WARNINGS")

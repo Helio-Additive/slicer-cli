@@ -398,6 +398,10 @@ impl Engine for SnapmakerOrca {
         false
     }
 
+    fn plate_report_names_rack_nozzles(&self) -> bool {
+        false
+    }
+
     fn front_end_lists_classed_warnings(&self) -> bool {
         false
     }
@@ -436,7 +440,7 @@ impl Engine for SnapmakerOrca {
 
     fn add_validation_advice(
         &self, _validation: &::libslic3r::print_base::StringObjectException, _config: &DynamicPrintConfig,
-        _applied: &dyn Fn() -> Option<::libslic3r::print::faithful::Print>, _message: &mut String,
+        _applied: &dyn Fn() -> Option<::libslic3r::print::faithful::Print>, _tower_misfit: &::libslic3r::app_slice::PrimeTowerMisfit, _message: &mut String,
     ) {
     }
 
@@ -795,6 +799,10 @@ impl Engine for SnapmakerOrca {
     }
 
     /// BuildVolume.hpp:36 at bac6fd5: the constructor takes one printable area.
+    fn front_end_prime_tower_box(&self, model: &::libslic3r::model::Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<::libslic3r::app_slice::PrimeTowerBox> {
+        front_end::prime_tower_box(model, config, plate_index)
+    }
+
     fn front_end_checks_extruder_areas(&self) -> bool {
         false
     }

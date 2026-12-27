@@ -5,14 +5,16 @@ use crate::config_access::ConfigAccess;
 use crate::print::volume_extruders;
 use crate::mixed_filament::mixed_filament_manager;
 use crate::print_apply::object_config_from_model_object;
-use crate::print_config::enums::BedType;
+use crate::print::applied::{enable_timelapse_print, has_wipe_tower};
+use crate::print_config::enums::{BedType, WipeTowerWallType};
 use crate::print_config::{normalize_fdm_1, normalize_fdm_2};
 use crate::print_object::object_has_brim;
 use crate::print_region::collect_object_printing_extruders;
 use libslic3r::print_config::config_def::bed_temp_key_of_engine;
 use crate::gcode::g_code_processor::{BED_TEMP_TOO_HIGH_THAN_FILAMENT, NOT_SUPPORT_TRADITIONAL_TIMELAPSE, NOZZLE_HRC_CHECKER};
 use crate::high_flow_compat::{HighFlowLists, HighFlowResult};
-use libslic3r::app_slice::emit_event;
+use libslic3r::app_slice::{emit_event, PrimeTowerBox};
+use libslic3r::geometry::Vec2d;
 use libslic3r::app_slice::plate_report::{feature_type_times, PlateTimes};
 use libslic3r::gcode::g_code_processor::{ETimeMode, PrintEstimatedStatistics};
 use crate::g_code::role_to_string;
@@ -397,6 +399,55 @@ fn plate_extruders(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<i3
     extruders.sort_unstable();
     extruders.dedup();
     extruders
+}
+
+/// cli_snapmaker.cpp:1073-1115 `snapmaker_wipe_tower_footprint` (PartPlate.cpp:2177-2248): the width and the depth of the tower for
+/// `filaments` filaments. It has no minimum by its height.
+fn snapmaker_wipe_tower_footprint(config: &DynamicPrintConfig, width: f64, wipe_volume: f64, filaments: i32, layer_height: f64, rib_width: f64) -> Vec2d {
+    let need_wipe_tower = enable_timelapse_print(config);
+    let extra_spacing = config.option("wipe_tower_extra_spacing").and_then(|opt| opt.get_float().ok()).map_or(1., |spacing| spacing / 100.);
+    let print_defaults = static_print_config_defaults("FullPrintConfig");
+    let extra_rib_length = print_defaults.float("wipe_tower_extra_rib_length");
+    let change_volumes = print_defaults.floats("filament_multitool_ramming_volume");
+    let filament_change_volume = change_volumes.iter().copied().reduce(f64::max).unwrap_or(0.5);
+    let volume = wipe_volume.mul_add(filaments as f64, filament_change_volume * (filaments - 1) as f64);
+    if config.option("wipe_tower_wall_type").is_some() && config.int("wipe_tower_wall_type") == WipeTowerWallType::WtwRib.to_int() {
+        let depth = (volume / layer_height * extra_spacing).sqrt();
+        if !need_wipe_tower && filaments <= 1 {
+            // The width starts at the wipe volume.
+            return Vec2d::new(wipe_volume, 0.);
+        }
+        let depth = rib_width.min(depth / 2.) + (depth + extra_rib_length).max(depth);
+        Vec2d::new(depth, depth)
+    } else {
+        Vec2d::new(width, volume / (layer_height * wipe_volume) * extra_spacing)
+    }
+}
+
+/// cli_plate_arrange.cpp:279-332, in `downward_plate_bbox` (check_plate_wipe_tower, Snapmaker_Orca.cpp:3186-3260): the tower of the
+/// plate with its brim on the sides only. A tower without all of its settings is none, and a negative brim is none either.
+pub fn prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<PrimeTowerBox> {
+    let filaments = plate_extruders(config, Some(model)).len() as i32;
+    let needed = ["prime_tower_width", "prime_tower_brim_width", "prime_volume", "prime_tower_brim_chamfer_max_width", "prime_tower_brim_chamfer"];
+    if filaments <= 1 || needed.iter().any(|key| !config.has(key)) {
+        return None;
+    }
+    let (wipe_x, wipe_y) = (config.float_at("wipe_tower_x", plate_index) as f32, config.float_at("wipe_tower_y", plate_index) as f32);
+    let brim_width = (config.float("prime_tower_brim_width") as f32).max(0.);
+    let layer_height = config.option("layer_height").and_then(|opt| opt.get_float().ok()).unwrap_or(0.08f32 as f64);
+    let rib_width = config.option("wipe_tower_rib_width").or_else(|| static_print_config_defaults("FullPrintConfig").option("wipe_tower_rib_width"));
+    let rib_width = rib_width.and_then(|opt| opt.get_float().ok()).unwrap_or(0.);
+    let tower = snapmaker_wipe_tower_footprint(config, config.float("prime_tower_width"), config.float("prime_volume"), filaments, layer_height, rib_width);
+    Some(PrimeTowerBox {
+        size: Vec2d::new(
+            wipe_x as f64 + tower.x + brim_width as f64 - (wipe_x - brim_width) as f64,
+            wipe_y as f64 + tower.y - wipe_y as f64,
+        ),
+        rib_wall: config.option("wipe_tower_wall_type").is_some() && config.int("wipe_tower_wall_type") == WipeTowerWallType::WtwRib.to_int(),
+        volume_setting: "prime_volume",
+        // This engine checks no toolpath against the bed.
+        told_after_slice: has_wipe_tower(config),
+    })
 }
 
 /// cli_snapmaker.cpp `force_u1_bed_type` (Plater.cpp:3646, 3821-3833): without `support_multi_bed_types` a Snapmaker U1

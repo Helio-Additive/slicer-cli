@@ -24,7 +24,8 @@ fn engine_reason_remedy(text: &str) -> Option<&'static str> {
     if has(&["no object can be printed", "no layers were detected"]) {
         return Some("Check the model's size: scale it (--scale), or read it as inches (--convert-unit).");
     }
-    has(&["prime tower is"]).then_some("Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with --enable-prime-tower=0.")
+    // A tower too big for its bed has its own advice: no other place helps it.
+    (has(&["prime tower is"]) && !has(&["make the tower smaller"])).then_some("Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with --enable-prime-tower=0.")
 }
 
 /// `add_engine_reason` for the plate's first reason.
@@ -83,7 +84,9 @@ pub fn failure_outcome(error: &anyhow::Error) -> Option<FailureOutcome> {
         }
         if let Some(refusal) = error.downcast_ref::<PostSliceRefusal>() {
             let error_reason = if refusal.code == CLI_SLICING_ERROR { refusal.detail.clone() } else { String::new() };
-            return Some(FailureOutcome { error_reason, ..FailureOutcome::new(refusal.code, &refusal.detail) });
+            let outcome = FailureOutcome { error_reason, ..FailureOutcome::new(refusal.code, &refusal.detail) };
+            // src/cli_plate_arrange.cpp `fail_if_objects_outside_bed`: the sentence without the one of the code.
+            return Some(if refusal.without_the_code { FailureOutcome { error_string: refusal.detail.clone(), ..outcome } } else { outcome });
         }
         if let Some(refusal) = error.downcast_ref::<GcodePathConflictRefusal>() {
             return Some(FailureOutcome::new(crate::utils::CLI_GCODE_PATH_CONFLICTS, &refusal.detail()));
