@@ -33,7 +33,7 @@ pub struct PlateRefusal {
 
 impl PlateRefusal {
     /// A refusal that stderr has with "Error: " before it.
-    fn error(sentence: String) -> Self {
+    pub fn error(sentence: String) -> Self {
         Self { text: format!("Error: {sentence}"), code: CLI_INVALID_PARAMS, sentence }
     }
 }

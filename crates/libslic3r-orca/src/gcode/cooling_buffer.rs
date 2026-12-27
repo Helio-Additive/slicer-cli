@@ -8,6 +8,7 @@
 
 use libslic3r_snapmaker::c_str::{atof, atoi};
 use libslic3r_snapmaker::config_access::ConfigAccess;
+use super::pellet_g_code::is_pellet_printer;
 use crate::g_code_writer::{gcode_flavor, GCodeWriter};
 use libslic3r::circle::ArcSegment;
 use libslic3r::clipper::libcxx_sort;
@@ -92,10 +93,17 @@ struct PerExtruderAdjustments {
     /// Minimum print speed allowed for this extruder.
     slow_down_min_speed: f32,
     dont_slow_down_outer_wall: bool,
+    // Pellet printers: the layer time from the thickest bead of the layer (0002-cooling-by-bead-size.patch).
+    pellet_printer: bool,
+    volume_based_cooling: bool,
+    cooling_time_per_cross_section: f32,
+    max_layer_height: f32,
     /// Parsed lines.
     lines: Vec<CoolingLine>,
     /// Number of adjustable lines, at the start of lines, set by sort_lines_by_decreasing_feedrate().
     n_lines_adjustable: usize,
+    /// Non-adjustable time of the lines behind them, set by sort_lines_by_decreasing_feedrate().
+    time_non_adjustable: f32,
     /// Current total time for this extruder.
     time_total: f32,
     /// Maximum time for this extruder, when the maximum slow down is applied.
@@ -176,6 +184,7 @@ impl PerExtruderAdjustments {
             }
         });
         self.n_lines_adjustable = self.lines.iter().take_while(|line| line.adjustable()).count();
+        self.time_non_adjustable = self.lines[self.n_lines_adjustable..].iter().fold(0.0, |total, line| total + line.time);
     }
 
     /// Calculate the maximum time stretch when slowing down to min_feedrate.
@@ -193,7 +202,8 @@ impl PerExtruderAdjustments {
     /// Slow down all adjustable lines down to min_feedrate.
     /// Slowdown to min_feedrate shall be allowed for this extruder's material.
     fn slow_down_to_feedrate(&mut self, min_feedrate: f32) {
-        let mut time_total = 0.0_f32;
+        // Pellet printers: count the lines that cannot be slowed down too.
+        let mut time_total = if self.pellet_printer { self.time_non_adjustable } else { 0.0_f32 };
         for line in &mut self.lines[..self.n_lines_adjustable] {
             if line.feedrate > min_feedrate {
                 line.time *= (line.feedrate / min_feedrate).max(1.0);
@@ -433,6 +443,8 @@ impl CoolingBuffer {
     /// Return the list of parsed lines, bucketed by an extruder.
     fn parse_layer_gcode(&mut self, gcode: &str, config: &DynamicPrintConfig) -> Vec<PerExtruderAdjustments> {
         let use_relative_e_distances = config.boolean("use_relative_e_distances");
+        let pellet_printer = is_pellet_printer(config);
+        let mut bead_height = 0.0_f32;
         let mut per_extruder_adjustments: Vec<PerExtruderAdjustments> = Vec::with_capacity(self.m_extruder_ids.len());
         let mut map_extruder_to_per_extruder_adjustment = vec![0_usize; self.m_num_extruders as usize];
         for (i, &extruder_id) in self.m_extruder_ids.iter().enumerate() {
@@ -443,6 +455,9 @@ impl CoolingBuffer {
                 slow_down_min_speed: config.float_at("slow_down_min_speed", id) as f32,
                 // ORCA: To enable dont slow down external perimeters feature per filament (extruder)
                 dont_slow_down_outer_wall: config.bool_at("dont_slow_down_outer_wall", id),
+                pellet_printer,
+                volume_based_cooling: pellet_printer && config.bool_at("volume_based_cooling", id),
+                cooling_time_per_cross_section: if pellet_printer { config.float_at("cooling_time_per_cross_section", id) as f32 } else { 0.0 },
                 ..Default::default()
             });
             map_extruder_to_per_extruder_adjustment[id] = i;
@@ -466,6 +481,15 @@ impl CoolingBuffer {
             let sline = full_line.strip_suffix('\n').unwrap_or(full_line);
             let mut line = CoolingLine::new(line_start, line_end);
             line_start = line_end;
+            // Every change of height is stated, and counts for the filament that extrudes next: one that goes on at the
+            // height of the one before it states none.
+            if pellet_printer {
+                if let Some(height) = sline.strip_prefix(";HEIGHT:") {
+                    bead_height = atof(height) as f32;
+                } else if ["G1 ", "G2 ", "G3 "].iter().any(|command| sline.starts_with(command)) && sline.contains(" X") && sline.contains(" E") && !sline.contains(" E-") {
+                    adjustment.max_layer_height = adjustment.max_layer_height.max(bead_height);
+                }
+            }
             line.ty = if sline.starts_with("G0 ") {
                 TYPE_G0
             } else if sline.starts_with("G1 ") {
@@ -482,6 +506,10 @@ impl CoolingBuffer {
             if line.ty != 0 {
                 // G0, G1 or G92
                 // Parse the G-code line.
+                // Pellet printers: with relative E a line without E must not take over the E of the line before it.
+                if pellet_printer && line.ty & TYPE_G92 == 0 && use_relative_e_distances {
+                    current_pos[3] = 0.0;
+                }
                 let mut new_pos = *current_pos;
                 let bytes = sline.as_bytes();
                 let mut c = 3;
@@ -1015,6 +1043,11 @@ fn calculate_layer_slowdown(per_extruder_adjustments: &mut [PerExtruderAdjustmen
     // Collect total print time of non-adjustable extruders.
     let mut elapsed_time_total0 = 0.0_f32;
     for (idx, adj) in per_extruder_adjustments.iter_mut().enumerate() {
+        // Pellet printers: a bead of height h needs h^2 * k seconds, k from the material.
+        // Without a height (custom G-code only) slow_down_layer_time stays.
+        if adj.volume_based_cooling && adj.max_layer_height > 0.0 {
+            adj.slow_down_layer_time = adj.max_layer_height * adj.max_layer_height * adj.cooling_time_per_cross_section;
+        }
         // Curren total time for this extruder.
         adj.time_total = adj.elapsed_time_total();
         // Maximum time for this extruder, when all extrusion moves are slowed down to min_extrusion_speed.

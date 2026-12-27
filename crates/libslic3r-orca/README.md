@@ -11,13 +11,22 @@ compared yet. `slicer_cli-rust` carries this crate and picks it with `--engine o
 refuses to slice with it; use `slicer_cli-orcaslicer`. `UNFINISHED_ENGINE=1` lets the
 run through, for work on the port.
 
+Pellet printers are the exception to the pin: `slicer_cli-orcaslicer` is built with the changes of
+`libslic3r/orcaslicer-pellet`, and so is this port, except for the infill of a layer in one path (`single_path_mode`), which
+is refused by name. The gate `PELLET_PRINTERS=0` slices such a printer like any other. Of 77 jobs, 72 are byte-identical
+and two are refused by both programs. One is the refused `single_path_mode`. The last two have the engine's own
+extrusion rate smoothing on (`max_volumetric_extrusion_rate_slope` without the flow ramps): there the C++ program with these
+changes writes lines that only set a speed, which the C++ program without them does not, and neither does this one. Two
+functions of the same name (`is_just_line_with_extrude_set_speed_tag`, in PressureEqualizer.cpp and
+PelletPressureEqualizer.cpp) end up as one in that build. `tests/rust-engine/pellet_printers.py` checks a selection.
+
 Here today, from the pin (`references/OrcaSlicer`, `f92a7c0`, OrcaSlicer 2.5.2), each checked against the C++:
 
 | File | What it is |
 |-|-|
 | `src/libslic3r_version.rs` | The names and the version |
 | `src/libslic3r.rs` | The unit of a coordinate, `SCALING_FACTOR` |
-| `src/print_config.rs`, `src/print_config/` | The option table, all 881 settings, and the static configuration classes. The files in the folder are written by `scripts/parity/engine_options.py orca` |
+| `src/print_config.rs`, `src/print_config/` | The option table, all 925 settings (43 of them from `libslic3r/orcaslicer-pellet`), and the static configuration classes. The files in the folder are written by `scripts/parity/engine_options.py orca` |
 
 What is left is the list in [`docs/parity/ENGINE_DIFFERENCES.md`](../../docs/parity/ENGINE_DIFFERENCES.md):
 2,111 changed and 2,535 added functions. Where this crate does not answer yet, `libslic3r` does what Bambu Studio does.

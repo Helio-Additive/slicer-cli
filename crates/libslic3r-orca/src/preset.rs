@@ -17,14 +17,21 @@ use std::rc::Rc;
 
 /// Preset.cpp:1183-1522 `s_Preset_print_options`
 #[rustfmt::skip]
-const PRINT_OPTIONS: [&str; 394] = [
+const PRINT_OPTIONS: [&str; 408] = [
+    // libslic3r/orcaslicer-pellet/patches/0001-flow-ramps.patch
+    "pellet_ers_mode", "pellet_ers_travel_threshold_mm", "pellet_ers_ramp_profile", "pellet_ers_deceleration_slope", "pellet_ers_min_rate",
+    "pellet_ers_rampup_flow", "pellet_ers_rampdown_flow", "pellet_ers_pressure_tau",
     "layer_height", "initial_layer_print_height", "wall_loops", "alternate_extra_wall", "slice_closing_radius", "spiral_mode", "spiral_mode_smooth",
     "spiral_mode_max_xy_smoothing", "spiral_starting_flow_ratio", "spiral_finishing_flow_ratio", "slicing_mode", "top_shell_layers",
     "top_shell_thickness", "top_color_penetration_layers", "top_surface_density", "bottom_surface_density", "bottom_shell_layers",
     "bottom_shell_thickness", "bottom_color_penetration_layers", "extra_perimeters_on_overhangs", "ensure_vertical_shell_thickness",
     "reduce_crossing_wall", "detect_thin_wall", "detect_overhang_wall", "unsupported_wall_last", "overhang_reverse", "overhang_reverse_threshold",
     "overhang_reverse_internal_only", "wall_direction", "seam_position", "staggered_inner_seams", "wall_sequence", "is_infill_first",
-    "sparse_infill_density", "fill_multiline", "adaptive_infill_mode", "adaptive_infill_interior_density", "adaptive_infill_gradient",
+    "sparse_infill_density",
+    // 0006-adaptive-layers.patch, 0004-single-path-infill.patch
+    "pellet_adaptive_layer_height", "adaptive_layer_surface_step", "adaptive_layer_min_height", "single_path_mode", "single_path_wall_ribs",
+    "single_path_wall_rib_max_length",
+    "fill_multiline", "adaptive_infill_mode", "adaptive_infill_interior_density", "adaptive_infill_gradient",
     "gyroid_optimized", "sparse_infill_pattern", "sparse_infill_smooth_factor", "lateral_lattice_angle_1", "lateral_lattice_angle_2",
     "infill_overhang_angle", "lightning_overhang_angle", "lightning_prune_angle", "lightning_straightening_angle", "top_surface_pattern",
     "top_surface_expansion", "top_surface_expansion_margin", "top_surface_expansion_direction", "bottom_surface_pattern", "top_surface_fill_order",
@@ -97,7 +104,15 @@ const PRINT_OPTIONS: [&str; 394] = [
 
 /// Preset.cpp:1524-1587 `s_Preset_filament_options`
 #[rustfmt::skip]
-const FILAMENT_OPTIONS: [&str; 152] = [
+const FILAMENT_OPTIONS: [&str; 176] = [
+    // libslic3r/orcaslicer-pellet/patches/0003-heating-zones-and-screw.patch, 0002-cooling-by-bead-size.patch
+    "extruder_rotation_volume", "mixing_stepper_rotation_volume",
+    "multi_zone_1_initial_layer", "multi_zone_1_temperature", "multi_zone_2_initial_layer", "multi_zone_2_temperature",
+    "multi_zone_3_initial_layer", "multi_zone_3_temperature", "multi_zone_4_initial_layer", "multi_zone_4_temperature",
+    "multi_zone_5_initial_layer", "multi_zone_5_temperature", "multi_zone_6_initial_layer", "multi_zone_6_temperature",
+    "multi_zone_7_initial_layer", "multi_zone_7_temperature", "multi_zone_8_initial_layer", "multi_zone_8_temperature",
+    "multi_zone_9_initial_layer", "multi_zone_9_temperature", "multi_zone_10_initial_layer", "multi_zone_10_temperature",
+    "volume_based_cooling", "cooling_time_per_cross_section",
     "default_filament_colour", "required_nozzle_HRC", "filament_diameter", "pellet_flow_coefficient", "volumetric_speed_coefficients",
     "filament_type", "filament_soluble", "filament_is_support", "filament_printable", "filament_extruder_compatibility",
     "filament_max_volumetric_speed", "filament_adaptive_volumetric_speed", "filament_flow_ratio", "filament_density",
@@ -149,7 +164,9 @@ const MACHINE_LIMITS_OPTIONS: [&str; 30] = [
 
 /// Preset.cpp:1604-1646 `s_Preset_printer_options`
 #[rustfmt::skip]
-const PRINTER_OPTIONS: [&str; 157] = [
+const PRINTER_OPTIONS: [&str; 162] = [
+    // libslic3r/orcaslicer-pellet/patches/0003-heating-zones-and-screw.patch
+    "multi_zone", "multi_zone_number", "use_extruder_rotation_volume", "use_active_pellet_feeding", "active_feeder_motor_name",
     "printer_technology", "printable_area", "extruder_printable_area", "support_parallel_printheads", "parallel_printheads_count",
     "parallel_printheads_bed_exclude_areas", "bed_exclude_area", "bed_custom_texture", "bed_custom_model", "build_plate_tilt_x", "build_plate_tilt_y",
     "belt_printer", "belt_printer_infinite_y", "belt_slice_rotation", "belt_slice_rotation_angle", "gcode_remap_x", "gcode_remap_y", "gcode_remap_z",

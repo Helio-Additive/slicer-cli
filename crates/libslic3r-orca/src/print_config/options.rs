@@ -1,5 +1,5 @@
 //! OrcaSlicer's options where they are not Bambu Studio's: 162 of Bambu Studio's 741 are
-//! gone, 465 changed, 304 added. Written by scripts/parity/engine_options.py from the table the
+//! gone, 465 changed, 347 added. Written by scripts/parity/engine_options.py from the table the
 //! C++ engine builds (tests/data/print_config_def.txt.gz); do not edit. Line numbers are those of the
 //! engine's PrintConfig.cpp at the pin.
 
@@ -65,7 +65,7 @@ pub const GONE: [&str; 162] = [
 ];
 
 /// Every option, in the order the engine defines them (`serialization_key_ordinal`), some twice.
-pub const ORDER: [&str; 885] = [
+pub const ORDER: [&str; 928] = [
     "printer_technology", "printable_area", "extruder_printable_area", "support_parallel_printheads",
     "parallel_printheads_count", "parallel_printheads_bed_exclude_areas", "bed_exclude_area", "bed_exclude_volumes",
     "bed_exclude_volume_mode", "extruder_bed_exclude_volumes", "bed_custom_texture", "bed_custom_model",
@@ -275,7 +275,20 @@ pub const ORDER: [&str; 885] = [
     "filament_pre_cooling_temperature", "filament_ramming_volumetric_speed", "filament_ramming_travel_time_nc",
     "filament_pre_cooling_temperature_nc", "filament_ramming_volumetric_speed_nc", "filament_retract_length_nc",
     "extruder_max_nozzle_count", "support_fast_purge_mode", "filament_prime_volume", "filament_prime_volume_nc",
-    "filament_preheat_temperature_delta", "detect_narrow_internal_solid_infill", "display_width", "display_height",
+    "filament_preheat_temperature_delta", "detect_narrow_internal_solid_infill", "pellet_ers_mode",
+    "pellet_ers_travel_threshold_mm", "pellet_ers_ramp_profile", "pellet_ers_deceleration_slope",
+    "pellet_ers_min_rate", "pellet_ers_rampup_flow", "pellet_ers_rampdown_flow", "pellet_ers_pressure_tau",
+    "single_path_mode", "single_path_wall_ribs", "single_path_wall_rib_max_length", "pellet_adaptive_layer_height",
+    "adaptive_layer_surface_step", "adaptive_layer_min_height", "volume_based_cooling",
+    "cooling_time_per_cross_section", "use_extruder_rotation_volume", "extruder_rotation_volume",
+    "use_active_pellet_feeding", "active_feeder_motor_name", "mixing_stepper_rotation_volume", "multi_zone",
+    "multi_zone_number", "multi_zone_1_initial_layer", "multi_zone_1_temperature", "multi_zone_2_initial_layer",
+    "multi_zone_2_temperature", "multi_zone_3_initial_layer", "multi_zone_3_temperature",
+    "multi_zone_4_initial_layer", "multi_zone_4_temperature", "multi_zone_5_initial_layer",
+    "multi_zone_5_temperature", "multi_zone_6_initial_layer", "multi_zone_6_temperature",
+    "multi_zone_7_initial_layer", "multi_zone_7_temperature", "multi_zone_8_initial_layer",
+    "multi_zone_8_temperature", "multi_zone_9_initial_layer", "multi_zone_9_temperature",
+    "multi_zone_10_initial_layer", "multi_zone_10_temperature", "display_width", "display_height",
     "display_pixels_x", "display_pixels_y", "display_mirror_x", "display_mirror_y", "display_orientation",
     "fast_tilt_time", "slow_tilt_time", "area_fill", "relative_correction", "relative_correction_x",
     "relative_correction_y", "relative_correction_z", "absolute_correction", "elefant_foot_min_width",
@@ -5197,6 +5210,409 @@ pub fn added(this: &mut PrintConfigDef) {
     def.printer_technology = PrinterTechnology::PtFFF;
     def.mode = ConfigOptionMode::ComDevelop;
     def.set_default_value(Box::new(ConfigOptionFloats::from_values(vec![0.0])));
+    // PelletPrintConfig.inc:5
+    def = this.add("pellet_ers_mode", ConfigOptionType::CoBool);
+    def.label = "Pellet extruder mode".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Enable this for pellet/screw extruders.\n\nWhen enabled, Extrusion Rate Smoothing is applied across ALL flow transitions, including travel moves, retracts, and any discontinuity in the extrusion path. The standard ERS only smooths within continuous extrusion segments and assumes pressure drops to zero after a travel move > 3mm.\n\nPellet extruders have high mechanical inertia in the screw and molten material in the barrel, so pressure persists through gaps. This mode removes the 3mm gap limit and treats the entire layer as one continuous flow segment.\n\nEnabling this unlocks additional pellet-specific settings:\n• ERS travel threshold — minimum travel distance that triggers ramp-up/down\n• ERS ramp profile — feedrate curve shape (Linear, Sqrt, Exponential)\n• ERS deceleration slope — separate slope for ramp-down\n• ERS minimum flow rate — volumetric rate at ramp boundaries\n\nRequires 'Extrusion rate smoothing' > 0 to have any effect.".to_string();
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionBool::with_value(false)));
+    // PelletPrintConfig.inc:26
+    def = this.add("pellet_ers_travel_threshold_mm", ConfigOptionType::CoFloat);
+    def.label = "ERS travel threshold".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Minimum travel move length (in mm) that triggers ramp-up/ramp-down in Pellet ERS mode.\n\nTravel moves shorter than this threshold are treated as continuous extrusion - no ramp-up or ramp-down is applied because the extruder pressure hasn't decayed significantly. This prevents unnecessary feedrate variations on small gaps between infill lines or close features.\n\nRecommended values:\n• 0mm: Always apply ramp-up/down (safest for large pressure changes)\n• 3-5mm: Good balance for most pellet extruders (default)\n• 10mm+: Aggressive - only ramp on large travels (requires fast pressure response)\n\nOnly affects Pellet ERS mode.".to_string();
+    def.sidetext = "mm".to_string();
+    def.min = 0.0;
+    def.max = 100.0;
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionFloat::with_value(3.0)));
+    // PelletPrintConfig.inc:45
+    def = this.add("pellet_ers_ramp_profile", ConfigOptionType::CoEnum);
+    def.label = "ERS ramp profile".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Shape of the feedrate curve during ramp-up and ramp-down in Pellet ERS mode.\n\n• Sqrt (recommended): kinematic law v² = v₀² + 2as — the ONLY profile with constant flow acceleration, exactly equal to the configured slope, along the whole ramp. Shortest possible ramp that respects the slope limit, and the only shape for which the pressure time constant compensation is exact. Use this for both calibration and production.\n\n• Linear: linear feedrate over distance. The effective slope is halved internally to keep the instantaneous peak within the configured limit, so ramps are ~2x longer than Sqrt. Keep as a control experiment only.\n\n• Exponential: not recommended — even with the internal 3x slope reduction the local peak still exceeds the configured limit, and the ramp never exactly reaches the target rate.\n\nOnly affects Pellet ERS mode.".to_string();
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.enum_values = strings(&["linear", "sqrt", "exponential"]);
+    def.enum_labels = strings(&["Linear", "Sqrt (kinematic)", "Exponential"]);
+    def.enum_keys_map = Some(ConfigOptionEnum::<enums::PelletERSRampProfile>::get_enum_values());
+    def.set_default_value(Box::new(ConfigOptionEnum::<enums::PelletERSRampProfile>::with_value(enums::PelletERSRampProfile::from_i32(1))));
+    // PelletPrintConfig.inc:72
+    def = this.add("pellet_ers_deceleration_slope", ConfigOptionType::CoFloat);
+    def.label = "ERS deceleration slope".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Separate volumetric extrusion rate slope for ALL flow decelerations: boundary ramp-downs before travels AND internal slowdowns (overhangs, slower features, width changes).\n\nWhen set to 0, decelerations use the same slope as accelerations (the main 'Extrusion rate smoothing' value).\n\nThe pressurize/release asymmetry is a property of the screw: residual pressure in the barrel makes the flow decay slower than it builds up, so the deceleration slope is typically LOWER than the main slope.\n\nReference values:\n• 0: symmetric response (start here, sweep only if the seam shows residual defects with a calibrated main slope)\n• 0.3–0.7 × main slope: typical range for screw extruders\n\nOnly affects Pellet ERS mode.".to_string();
+    def.sidetext = "mm³/s²".to_string();
+    def.min = 0.0;
+    def.max = 500.0;
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionFloat::with_value(0.0)));
+    // PelletPrintConfig.inc:95
+    def = this.add("pellet_ers_min_rate", ConfigOptionType::CoFloat);
+    def.label = "ERS minimum flow rate".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Minimum volumetric extrusion rate at the start of a ramp-up and at the end of a ramp-down, in mm³/s.\n\nThis is the flow rate the extruder starts from after a travel move (ramp-up) or decelerates to before a travel move (ramp-down). A higher value reduces the initial slow phase but may cause blobs if set above the extruder's minimum reliable flow.\n\nOnly affects Pellet ERS mode.".to_string();
+    def.sidetext = "mm³/s".to_string();
+    def.min = 0.1;
+    def.max = 50.0;
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionFloat::with_value(0.5)));
+    // PelletPrintConfig.inc:112
+    def = this.add("pellet_ers_rampup_flow", ConfigOptionType::CoPercent);
+    def.label = "ERS ramp-up flow".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Extrusion amount multiplier applied along the ERS ramp-up zones (Pellet mode).\n\nThe feedrate ramp alone cannot rebuild the screw pressure: while the commanded flow rises, part of the extruded material charges the melt reservoir instead of forming the bead, leaving the start of the path under-extruded (visible at the seam).\nValues above 100% feed extra material during ramp-up so the pressure builds faster and the bead stays at nominal volume.\n\nWith the Sqrt ramp profile the flow acceleration is constant along the ramp, so a constant percentage is the physically correct compensation.\n\nReference values:\n• 100%: no trim (recommended starting point — calibrate the pressure time constant τ first, this trim is only for the residual)\n• 105–130%: typical trim if some under-extrusion remains at path starts after calibrating τ\n• >150%: suspicious — usually means τ is set too low, recalibrate τ instead\n\nRequires relative extruder addressing. 100% = no compensation.".to_string();
+    def.sidetext = "%".to_string();
+    def.min = 10.0;
+    def.max = 300.0;
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionPercent::with_value(100.0)));
+    // PelletPrintConfig.inc:137
+    def = this.add("pellet_ers_rampdown_flow", ConfigOptionType::CoPercent);
+    def.label = "ERS ramp-down flow".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Extrusion amount multiplier applied along the ERS ramp-down zones (Pellet mode).\n\nDuring ramp-down the melt reservoir keeps pushing material out while the commanded flow decreases, leaving the end of the path over-extruded (visible at the seam).\nValues below 100% feed less material during ramp-down, letting the stored pressure supply the missing volume so the bead stays nominal.\n\nWith the Sqrt ramp profile the flow deceleration is constant along the ramp, so a constant percentage is the physically correct compensation.\n\nReference values:\n• 100%: no trim (recommended starting point — calibrate the pressure time constant τ first, this trim is only for the residual)\n• 60–90%: typical trim if some over-extrusion remains at path ends after calibrating τ\n• <50%: suspicious — usually means τ is set too low, recalibrate τ instead\n\nRequires relative extruder addressing. 100% = no compensation.".to_string();
+    def.sidetext = "%".to_string();
+    def.min = 10.0;
+    def.max = 300.0;
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionPercent::with_value(100.0)));
+    // PelletPrintConfig.inc:161
+    def = this.add("pellet_ers_pressure_tau", ConfigOptionType::CoFloat);
+    def.label = "ERS pressure time constant".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Time constant τ of the melt pressure reservoir (screw + barrel + nozzle), in seconds. 0 = disabled.\n\nWhen set, the extruded amount inside ERS ramps is compensated point by point with the first-order model: E_scale = 1 ± τ·slope/Q. During ramp-up extra material charges the reservoir, during ramp-down the stored pressure supplies part of the bead. The compensation automatically adapts to the configured slope and to the position along the ramp (stronger near the minimum flow rate).\n\nτ is a physical property of the machine/material/nozzle: calibrate it once per nozzle (expect it to grow steeply as the nozzle gets smaller) and it stays valid for any slope. The ramp-up/ramp-down flow percentages act as an additional trim on top of this compensation for what the linear model does not capture (shear-thinning, screw feed non-linearity).\n\nReference values:\n• 0: disabled (no compensation)\n• 0.05–0.15 s: typical starting range for large nozzles (4–8 mm); the ORNL BAAM extruder was measured at τ ≈ 0.06–0.09 s\n• 0.2–1 s: expected range for small nozzles (1–2 mm), where the flow resistance is much higher\nCalibration: sweep 0 → 0.5 s (step 0.005) on a seam tower and pick the height where the seam under/over-extrusion disappears.\n\nPhysical limit: when τ × slope exceeds the ERS minimum flow rate, the ramp-down tail would require negative extrusion (suction) and the compensation saturates. Keep τ ≤ min_rate/slope, or raise the minimum flow rate / lower the slope.\n\nRequires relative extruder addressing. Only affects Pellet ERS mode.".to_string();
+    def.sidetext = "s".to_string();
+    def.min = 0.0;
+    def.max = 10.0;
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionFloat::with_value(0.0)));
+    // PelletPrintConfig.inc:195
+    def = this.add("single_path_mode", ConfigOptionType::CoBool);
+    def.label = "Single path".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.category = "Others".to_string();
+    def.tooltip = "Pellet travel-minimization mode (similar to Cura's \"Connect Infill Lines\", taken further). When enabled: (1) connectable line-based infill (Rectilinear, Grid, Triangles, Lightning, ...) is joined into one continuous path along the inner wall, with no internal travel; (2) the inner wall ends exactly where the infill begins, so there is no wall-to-infill travel; (3) on islands with no connectable infill, the wall seam is placed at the point closest to where the previous island ended, minimizing the unavoidable travel between separate islands. Critical for pellet printers, where long travel moves degrade the melt. The infill-connect part (1) only applies to line-based patterns; the wall and inter-island seam optimization (2,3) applies to any pattern and even at 0% infill.".to_string();
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionBool::with_value(false)));
+    // PelletPrintConfig.inc:210
+    def = this.add("single_path_wall_ribs", ConfigOptionType::CoBool);
+    def.label = "Wall rib connectors".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.category = "Others".to_string();
+    def.tooltip = "Merge all wall loops of an island (outer wall and hole walls) into one continuous extrusion path by adding short rib connectors at their closest approach: two touching beads side by side, like a thin internal rib. Eliminates the travel moves between the outer wall and each hole wall at the cost of a small amount of extra material, and adds stiffness. Only walls printed as closed loops with the same role and width are merged. Requires Single path mode.".to_string();
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionBool::with_value(false)));
+    // PelletPrintConfig.inc:222
+    def = this.add("single_path_wall_rib_max_length", ConfigOptionType::CoFloat);
+    def.label = "Wall rib max length".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.category = "Others".to_string();
+    def.tooltip = "Maximum length of a wall rib connector. Wall loops farther apart than this are not merged: a very long rib would cross half the part (and everything below it), while the travel it replaces is already minimized by Single path mode. Keep it in the range of a sensible structural rib.".to_string();
+    def.sidetext = "mm".to_string();
+    def.min = 0.0;
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionFloat::with_value(20.0)));
+    // PelletPrintConfig.inc:235
+    def = this.add("pellet_adaptive_layer_height", ConfigOptionType::CoBool);
+    def.label = "Adaptive layer height".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.category = "Quality".to_string();
+    def.tooltip = "Print thinner layers where the part leans, so that each layer rests on the one below.".to_string();
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionBool::with_value(false)));
+    // PelletPrintConfig.inc:242
+    def = this.add("adaptive_layer_surface_step", ConfigOptionType::CoFloat);
+    def.label = "Surface step".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.category = "Quality".to_string();
+    def.tooltip = "Maximum step height visible on sloped surfaces. Smaller values produce finer layers on overhangs.".to_string();
+    def.sidetext = "mm".to_string();
+    def.min = 0.01;
+    def.max = 10.0;
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionFloat::with_value(1.0)));
+    // PelletPrintConfig.inc:253
+    def = this.add("adaptive_layer_min_height", ConfigOptionType::CoFloat);
+    def.label = "Minimum layer height".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.category = "Quality".to_string();
+    def.tooltip = "Minimum layer height when adaptive mode is active.".to_string();
+    def.sidetext = "mm".to_string();
+    def.min = 0.01;
+    def.max = 1.0;
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionFloat::with_value(0.08)));
+    // PelletPrintConfig.inc:263
+    def = this.add("volume_based_cooling", ConfigOptionType::CoBools);
+    def.label = "Volume-based cooling (Beta)".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "BETA: When enabled, the minimum layer time is computed from the layer height squared instead of using a fixed time threshold. Required time = layer_height² (mm²) × cooling time per cross-section (s/mm²). This replaces the fixed 'Layer time' slowdown setting and scales automatically across different process and printer profiles.".to_string();
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionBools::from_bools(&[false])));
+    // PelletPrintConfig.inc:273
+    def = this.add("cooling_time_per_cross_section", ConfigOptionType::CoFloats);
+    def.label = "Cooling time per cross-section".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Time in seconds required per mm² of layer_height² for the deposited bead to cool below the glass transition temperature (Tg) so the next layer can be supported safely. Minimum layer time is computed per-layer as: min_time = layer_height² (mm²) × this value (s/mm²). Width-independent by design: changing line_width or nozzle does not affect cooling time, since the dominant heat-conduction path is vertical (through layer height). Variable/adaptive layer heights are supported automatically: each layer is computed with its own height extracted from the G-code.\n\nMaterial-dependent. The coefficient k is derived from heat-conduction physics:\n  k = -ln((T_target - T_amb) / (T_extrusion - T_amb)) × 0.405 / α_eff\nwhere α_eff is the effective thermal diffusivity (mm²/s) and 0.405 ≈ 4/π². α_eff is ~3× lower than nominal α due to natural convection limits and contact with the hot underlying layer.\n\nDefault values empirically measured (T_amb = 25 °C, no heated chamber, T_target ≈ Tg):\n  PLA ~27, PETG ~13, ABS ~7, ASA ~8, HIPS ~8, PP ~22 s/mm².\nReference data points: PLA h=1.5 mm reaches 50 °C in ~60 s; PETG h=1.5 mm reaches 80 °C in ~30 s.\nFor heated chambers, recompute k with chamber temperature as T_amb (the value decreases).\n\nNote: a future refinement may add a width-correction factor for very wide beads (min_time = h² × k × max(1, w/(2h))). Currently disabled — the simple h² model is accurate for typical FDM/pellet geometries where width >= height.".to_string();
+    def.sidetext = "s/mm²".to_string();
+    def.min = 0.01;
+    def.max = 100.0;
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionFloats::from_values(vec![26.700000762939453])));
+    // PelletPrintConfig.inc:301
+    def = this.add("use_extruder_rotation_volume", ConfigOptionType::CoBool);
+    def.label = "Use extruder rotation volume".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Enable extruder rotation volume in material settings".to_string();
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionBool::with_value(false)));
+    // PelletPrintConfig.inc:308
+    def = this.add("extruder_rotation_volume", ConfigOptionType::CoFloats);
+    def.label = "Extruder rotation volume".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "The volume of material extruded (in mm³) for each full turn of the extruder motor. This parameter is crucial for configuring precise extrusion settings during printing.".to_string();
+    def.sidetext = "mm³".to_string();
+    def.min = 0.0;
+    def.set_default_value(Box::new(ConfigOptionFloats::from_values(vec![456.0])));
+    // PelletPrintConfig.inc:316
+    def = this.add("use_active_pellet_feeding", ConfigOptionType::CoBool);
+    def.label = "Use forced pellet feeding".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Enable this option if your printer has active pellet feeding".to_string();
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionBool::with_value(false)));
+    // PelletPrintConfig.inc:322
+    def = this.add("active_feeder_motor_name", ConfigOptionType::CoStrings);
+    def.label = "Active feeder motor name".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Name that identify the feeder motor".to_string();
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionStrings::from_values(vec!["".to_string()])));
+    // PelletPrintConfig.inc:328
+    def = this.add("mixing_stepper_rotation_volume", ConfigOptionType::CoFloats);
+    def.label = "Mixing stepper rotation volume".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "The value controlling how much material is actively fed into the extruder by the feeding mechanism. Used for fine-tuning the material flow in multi-material or pellet-based printing.".to_string();
+    def.sidetext = "mm³".to_string();
+    def.min = 0.0;
+    def.set_default_value(Box::new(ConfigOptionFloats::from_values(vec![6000.0])));
+    // PelletPrintConfig.inc:336
+    def = this.add("multi_zone", ConfigOptionType::CoBool);
+    def.label = "Multi heating zone".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Enable this option if your printer uses multi heating zone".to_string();
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionBool::with_value(false)));
+    // PelletPrintConfig.inc:342
+    def = this.add("multi_zone_number", ConfigOptionType::CoInt);
+    def.label = "Zones".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Number of heating zones".to_string();
+    def.min = 1.0;
+    def.max = 10.0;
+    def.mode = ConfigOptionMode::ComAdvanced;
+    def.set_default_value(Box::new(ConfigOptionInt::with_value(1)));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_1_initial_layer", ConfigOptionType::CoInts);
+    def.label = "Initial layer".to_string();
+    def.full_label = "Initial layer Zone 1 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 1 temperature to print initial layer when using this filament".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_1_temperature", ConfigOptionType::CoInts);
+    def.label = "Other layers".to_string();
+    def.full_label = "Zone 1 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 1 temperature for layers after the initial one".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_2_initial_layer", ConfigOptionType::CoInts);
+    def.label = "Initial layer".to_string();
+    def.full_label = "Initial layer Zone 2 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 2 temperature to print initial layer when using this filament".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_2_temperature", ConfigOptionType::CoInts);
+    def.label = "Other layers".to_string();
+    def.full_label = "Zone 2 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 2 temperature for layers after the initial one".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_3_initial_layer", ConfigOptionType::CoInts);
+    def.label = "Initial layer".to_string();
+    def.full_label = "Initial layer Zone 3 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 3 temperature to print initial layer when using this filament".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_3_temperature", ConfigOptionType::CoInts);
+    def.label = "Other layers".to_string();
+    def.full_label = "Zone 3 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 3 temperature for layers after the initial one".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_4_initial_layer", ConfigOptionType::CoInts);
+    def.label = "Initial layer".to_string();
+    def.full_label = "Initial layer Zone 4 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 4 temperature to print initial layer when using this filament".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_4_temperature", ConfigOptionType::CoInts);
+    def.label = "Other layers".to_string();
+    def.full_label = "Zone 4 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 4 temperature for layers after the initial one".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_5_initial_layer", ConfigOptionType::CoInts);
+    def.label = "Initial layer".to_string();
+    def.full_label = "Initial layer Zone 5 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 5 temperature to print initial layer when using this filament".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_5_temperature", ConfigOptionType::CoInts);
+    def.label = "Other layers".to_string();
+    def.full_label = "Zone 5 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 5 temperature for layers after the initial one".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_6_initial_layer", ConfigOptionType::CoInts);
+    def.label = "Initial layer".to_string();
+    def.full_label = "Initial layer Zone 6 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 6 temperature to print initial layer when using this filament".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_6_temperature", ConfigOptionType::CoInts);
+    def.label = "Other layers".to_string();
+    def.full_label = "Zone 6 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 6 temperature for layers after the initial one".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_7_initial_layer", ConfigOptionType::CoInts);
+    def.label = "Initial layer".to_string();
+    def.full_label = "Initial layer Zone 7 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 7 temperature to print initial layer when using this filament".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_7_temperature", ConfigOptionType::CoInts);
+    def.label = "Other layers".to_string();
+    def.full_label = "Zone 7 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 7 temperature for layers after the initial one".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_8_initial_layer", ConfigOptionType::CoInts);
+    def.label = "Initial layer".to_string();
+    def.full_label = "Initial layer Zone 8 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 8 temperature to print initial layer when using this filament".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_8_temperature", ConfigOptionType::CoInts);
+    def.label = "Other layers".to_string();
+    def.full_label = "Zone 8 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 8 temperature for layers after the initial one".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_9_initial_layer", ConfigOptionType::CoInts);
+    def.label = "Initial layer".to_string();
+    def.full_label = "Initial layer Zone 9 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 9 temperature to print initial layer when using this filament".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_9_temperature", ConfigOptionType::CoInts);
+    def.label = "Other layers".to_string();
+    def.full_label = "Zone 9 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 9 temperature for layers after the initial one".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_10_initial_layer", ConfigOptionType::CoInts);
+    def.label = "Initial layer".to_string();
+    def.full_label = "Initial layer Zone 10 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 10 temperature to print initial layer when using this filament".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
+    // PelletPrintConfig.inc:350
+    def = this.add("multi_zone_10_temperature", ConfigOptionType::CoInts);
+    def.label = "Other layers".to_string();
+    def.full_label = "Zone 10 temperature".to_string();
+    def.printer_technology = PrinterTechnology::PtFFF;
+    def.tooltip = "Zone 10 temperature for layers after the initial one".to_string();
+    def.sidetext = "°C".to_string();
+    def.min = 0.0;
+    def.max = 1500.0;
+    def.set_default_value(Box::new(ConfigOptionInts::from_values(vec![200])));
 }
 
 /// `m_extruder_option_keys`

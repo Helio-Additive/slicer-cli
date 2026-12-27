@@ -1067,6 +1067,21 @@ impl<'a> GCode<'a> {
     /// GCode.cpp:9264-9277. `sloped` is the path itself when it is an `ExtrusionPathSloped`.
     pub(super) fn _extrude(&mut self, path: &ExtrusionPath, sloped: Option<&ExtrusionPathSloped>, description: &str, speed: f64) -> ExportResult<String> {
         let pieces = self.belt_cut_at_band_edges(path, sloped.is_some());
+        if pieces.len() < 2 && self.m_pellet_pressure_equalizer.is_some() {
+            // Pellet printers (0001-flow-ramps.patch): where one line of plastic starts and ends, and the travel
+            // before it. PelletPressureEqualizer ramps the flow at these places.
+            let travel_dist = if self.m_last_pos_defined {
+                let (from, to) = (self.m_last_pos, path.first_point());
+                let (dx, dy) = ((from.x - to.x) as f64, (from.y - to.y) as f64);
+                (dx * dx + dy * dy).sqrt() * scaling_factor()
+            } else {
+                1000. // after a tool change: a stop
+            };
+            let id = self.m_pellet_polyline_id;
+            self.m_pellet_polyline_id += 1;
+            let marked = format!(";POLYLINE_START id={id} travel_mm={travel_dist:.6}\n");
+            return Ok(marked + &self._extrude_piece(path, sloped, description, speed, None)? + ";POLYLINE_END\n");
+        }
         if pieces.len() < 2 {
             return self._extrude_piece(path, sloped, description, speed, None);
         }
@@ -1411,6 +1426,7 @@ impl<'a> GCode<'a> {
             // Attention: G2 and G3 is not supported in spiral_mode mode
             if self.m_config.int("enable_arc_fitting") == ArcFittingMode::Disabled as i32
                 || path.polyline.fitting_result.is_empty()
+                || self.m_pellet_pressure_equalizer.is_some() // the flow ramps read straight lines only
                 || self.m_config.boolean("spiral_mode")
                 || sloped.is_some()
                 || path.polyline.has_heights()

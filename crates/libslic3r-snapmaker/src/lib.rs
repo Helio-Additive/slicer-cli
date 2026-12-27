@@ -64,6 +64,8 @@ pub const PIN_4E2CEC3_GATES: &[&str] = &[
     "PIN_4E2CEC3_WIPE_TOWER",
     // GCode/CoolingBuffer.cpp 711-714: the time of a G4 with P counts; 1238-1251: a marked line without an F word stays.
     "PIN_4E2CEC3_COOLING",
+    // GCode.cpp 7054-7059: the travels around the walls of a layer keep the boundary of the first instance or filament.
+    "PIN_4E2CEC3_AVOID_CROSSING",
 ];
 
 /// Whether the change of Snapmaker Orca 2.4.3 that the gate `PIN_4E2CEC3_<area>` stands for is on. Asked once per call
@@ -688,6 +690,13 @@ impl Engine for SnapmakerOrca {
 
     fn front_end_filament_switcher_off(&self) -> bool {
         false
+    }
+
+    fn front_end_settles_flags(
+        &self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig, flags: &mut std::collections::BTreeMap<String, String>,
+    ) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal> {
+        let _ = (config, flags);
+        Ok(())
     }
 
     /// Gate SNAPMAKER_PROJECT_MODEL_PATH (`=0`: a project's parts are joined into one mesh and sliced as one part, as before).

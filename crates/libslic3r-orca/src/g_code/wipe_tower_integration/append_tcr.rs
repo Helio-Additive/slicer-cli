@@ -8,6 +8,7 @@ use super::{
 };
 use crate::extruder::cpp_max;
 use crate::g_code_writer::{is_approx, LiftType};
+use crate::gcode::pellet_g_code::filament_change;
 use crate::gcode::wipe_tower::{ToolChangeResult, Vec2f};
 use crate::print_config::get_extruder_index;
 use libslic3r::bounding_box::BoundingBox;
@@ -403,6 +404,13 @@ impl WipeTowerIntegration<'_> {
             toolchange_gcode_str += &toolchange_command;
         } else {
             // We have informed the m_writer about the current extruder_id, we can ignore the generated G-code.
+        }
+        if !toolchange_command.is_empty() {
+            let pellet = filament_change(&gcodegen.m_config, new_filament, gcodegen.m_layer_index <= 0);
+            if !pellet.is_empty() {
+                check_add_eol(&mut toolchange_gcode_str);
+                toolchange_gcode_str += &pellet;
+            }
         }
 
         // The change G-code may move the carriage even when the incoming

@@ -60,6 +60,7 @@ pub mod marching_squares;
 pub mod material_type;
 pub mod model;
 pub mod multi_material_segmentation;
+pub mod pellet_adaptive_layers;
 pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
 pub mod perimeter_generator_no_bridge;
@@ -627,6 +628,12 @@ impl Engine for OrcaSlicer {
         true
     }
 
+    fn front_end_settles_flags(
+        &self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig, flags: &mut std::collections::BTreeMap<String, String>,
+    ) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal> {
+        front_end::load_slice_inputs::sync_pellet_flow(config, flags)
+    }
+
     fn slices_project_from_model(&self) -> bool {
         true
     }
@@ -923,13 +930,17 @@ impl Engine for OrcaSlicer {
         out_nozzle_range_reset: &mut bool,
         print_object: Option<(&::libslic3r::print::faithful::Print, &::libslic3r::print::faithful::PrintObject)>,
     ) -> bool {
-        let _ = (out_nozzle_range_reset, print_object);
+        let _ = out_nozzle_range_reset;
+        if let Some((print, object)) = print_object.filter(|(print, object)| pellet_adaptive_layers::has_pellet_adaptive_layers(print, object)) {
+            pellet_adaptive_layers::sliced_layer_height_profile(print, object, layer_height_profile);
+            return true;
+        }
         slicing::update_layer_height_profile(model_object, slicing_parameters, layer_height_profile)
     }
 
+    /// The adaptive layers of a pellet printer; an object can ask for them on its own.
     fn filaments_may_change_layer_heights(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> bool {
-        let _ = config;
-        false
+        gcode::pellet_g_code::is_pellet_printer(config)
     }
 
     fn print_object_generate_support_material(

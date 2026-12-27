@@ -1,0 +1,12 @@
+{
+  "plain": {"exit": 0, "gcode": {"model.gcode": ["ba8a41097e8797a11f22a40742dfe6c5d0c4f19739b3b5979b29abb1de0f04c0", 3176]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "ramps-linear": {"exit": 0, "gcode": {"model.gcode": ["3b0ec24c5839a630985195a37508b4238ca709e68508159d7e610b9d73cc1439", 10318]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "ramps-sqrt": {"exit": 0, "gcode": {"model.gcode": ["cf6aa3771679ab8f4ad516b39e4c8e0daff522a6cb330cd8c57a4766d05b89c7", 21909]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "ramps-exponential": {"exit": 0, "gcode": {"model.gcode": ["c49c689a1600fc651a6aa722db71aef5f03a2c47b9c1960e3e5d7dde1575c3e1", 12249]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "cooling": {"exit": 0, "gcode": {"model.gcode": ["c3a3c9e64b8e528dbcb0b62201f52c2f4cb997f70f1f3ddabded82597eecaed2", 3138]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "zones": {"exit": 0, "gcode": {"model.gcode": ["7c37687f69ea17c81d122b261b2e6f828818ea6763c60915ff6b8e3015b6efaf", 3204]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "zones-marlin": {"exit": 0, "gcode": {"model.gcode": ["cfcb9d058c5af63cd9d8c5336f862ef8e7e884a79d35e877e286fc5cd350ece0", 5614]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "adaptive": {"exit": 0, "gcode": {"model.gcode": ["60ab91febd8f2b0fb10ff41216e67f9f89efc8c6e785527204399df63b4110b8", 8536]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "spiral": {"exit": 0, "gcode": {"model.gcode": ["501c976fbb8d911a681b6ba3cc8dd17002b1855dfea288e699d5ad2bd93948ce", 12309]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]},
+  "other": {"exit": 0, "gcode": {"model.gcode": ["e9a09a132fad5d747ae7bb9674b9c8e096bee55e1f9db9a6b26e84d6a422617a", 3112]}, "errors": [], "events": [["filament_map_limited", "LimitFilamentMaps"]]}
+}

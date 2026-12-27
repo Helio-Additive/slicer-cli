@@ -15,6 +15,8 @@
 //   gzip -9 -n -c <output directory>/print_config_def.txt \
 //       > $REPO/crates/libslic3r-<engine>/tests/data/print_config_def.txt.gz
 //
+// OrcaSlicer's build applies libslic3r/orcaslicer-pellet, so its dump has those settings too.
+//
 // The dumps in the repository were made on macOS arm64 with Apple clang and libc++; the run is
 // deterministic. scripts/parity/engine_options.py reads them, and the engine's headers, and writes the
 // Rust tables; the crates' tests/print_config.rs compares the tables with the dump line by line.
@@ -262,6 +264,9 @@ static void gen_static_configs()
     gen_static<PrintRegionConfig>("PrintRegionConfig");
     gen_static<MachineEnvelopeConfig>("MachineEnvelopeConfig");
     gen_static<GCodeConfig>("GCodeConfig");
+#ifndef ENGINE_SNAPMAKER
+    gen_static<PelletConfig>("PelletConfig"); // libslic3r/orcaslicer-pellet
+#endif
     gen_static<PrintConfig>("PrintConfig");
     gen_static<FullPrintConfig>("FullPrintConfig");
     gen_static<SLAPrintConfig>("SLAPrintConfig");

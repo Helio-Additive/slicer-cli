@@ -25,7 +25,7 @@ use crate::print_config::bed_exclude::{
 use crate::print_config::enums::{s_keys_map_BedType, BrimType, FilamentMapMode, InfillPattern, SupportMaterialStyle};
 use crate::print_config::{is_bbl_printer, nozzle_diameter_for_filament};
 use crate::print_region;
-use crate::slicing::update_layer_height_profile;
+use crate::pellet_adaptive_layers::{has_pellet_adaptive_layers, sliced_layer_height_profile};
 use libslic3r::clipper::{libcxx_sort, JoinType};
 use libslic3r::clipper_utils::cpp::Offset;
 use libslic3r::config::{ConfigBase, ConfigEnum};
@@ -626,11 +626,12 @@ fn check_multi_filament_valid(print: &Print) -> StringObjectException {
     StringObjectException::default()
 }
 
-/// `PrintObject::update_layer_height_profile(*object.model_object(), object.slicing_parameters(), profile)` of every object
+/// `PrintObject::update_layer_height_profile(*object.model_object(), object.slicing_parameters(), profile)` of every object, or the
+/// adaptive layers of a pellet printer
 fn layer_height_profiles(print: &Print) -> Vec<Vec<f64>> {
     let profile = |object: &PrintObject| {
         let mut profile = Vec::new();
-        update_layer_height_profile(object.model_object(print), object.slicing_parameters(), &mut profile);
+        sliced_layer_height_profile(print, object, &mut profile);
         profile
     };
     print.objects().iter().map(profile).collect()
@@ -643,7 +644,7 @@ pub fn validate_wipe_tower_layering(print: &Print) -> StringObjectException {
     if objects.len() < 2 {
         return StringObjectException::default();
     }
-    let has_custom_layering = objects.iter().any(|object| object.model_object(print).has_custom_layering());
+    let has_custom_layering = objects.iter().any(|object| object.model_object(print).has_custom_layering() || has_pellet_adaptive_layers(print, object));
     let profiles = if has_custom_layering { layer_height_profiles(print) } else { Vec::new() };
     // `*(profile.end() - 2)`
     let top_of = |object: usize| profiles[object][profiles[object].len() - 2];
@@ -849,7 +850,7 @@ fn validate_print(print: &Print, warnings: Option<&mut Vec<StringObjectException
     for (object, profile) in objects.iter().zip(&layer_height_profiles) {
         if object.has_support_material()
             && prints_organic_supports(object.config())
-            && object.model_object(print).has_custom_layering()
+            && (object.model_object(print).has_custom_layering() || has_pellet_adaptive_layers(print, object))
             && !profile.is_empty()
             && !check_object_layers_fixed(object.slicing_parameters(), profile)
         {

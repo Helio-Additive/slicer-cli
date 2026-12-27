@@ -17,6 +17,7 @@ use crate::extruder::cpp_max;
 use crate::g_code_writer::{gcode_flavor, GCodeWriter};
 use crate::gcode::tool_ordering::{is_inner_wall, LayerTools};
 use crate::gcode::ordering_strategies::order_points_with_strategy;
+use crate::gcode::pellet_g_code::{has_zones, zone_temperatures};
 use super::do_export::get_imex_active_tools;
 use crate::imex_helpers::{is_parallel_mode, physical_head_of, resolve_filament_for_head};
 use crate::print::{layer_object_config, object_config, region_config, PrintInstance};
@@ -843,6 +844,11 @@ impl<'a> GCode<'a> {
         for extruder_id in self.m_writer.extruder_ids().into_iter().filter(|_| !parallel) {
             if current_only && extruder_id != self.filament_id() {
                 // In single extruder multi material mode, set the temperature for the current extruder only.
+                continue;
+            }
+            if has_zones(print.config()) {
+                let one_tool = !self.m_writer.multiple_extruders || print.config().boolean("single_extruder_multi_material");
+                *gcode += &zone_temperatures(print.config(), extruder_id, if one_tool { -1 } else { extruder_id as i32 }, false, false, false);
                 continue;
             }
             let fi = self.get_filament_config_index(extruder_id as i32);

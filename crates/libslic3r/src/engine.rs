@@ -566,6 +566,12 @@ pub trait Engine: Send + Sync {
     /// OrcaSlicer.cpp 1374-1380).
     fn front_end_filament_switcher_off(&self) -> bool;
 
+    /// What the front end settles between the settings and the flags before it lays the flags over the settings
+    /// (cli_load_slice_inputs.cpp `apply_slice_setting_flags`): it may add flags to `flags`, or refuse them.
+    fn front_end_settles_flags(
+        &self, config: &DynamicPrintConfig, flags: &mut std::collections::BTreeMap<String, String>,
+    ) -> Result<(), crate::app_slice::plate_checks::PlateRefusal>;
+
     /// Whether a project with the engine's own settings is sliced from its loaded Model (`app_slice::project`): one
     /// `Print::apply` over the plate's objects. An engine that says no merges the project's parts into one mesh first.
     fn slices_project_from_model(&self) -> bool;
@@ -1596,6 +1602,11 @@ mod bambu_pin {
         }
         fn front_end_filament_switcher_off(&self) -> bool {
             true
+        }
+        fn front_end_settles_flags(
+            &self, _: &super::DynamicPrintConfig, _: &mut std::collections::BTreeMap<String, String>,
+        ) -> Result<(), crate::app_slice::plate_checks::PlateRefusal> {
+            Ok(())
         }
         fn slices_project_from_model(&self) -> bool {
             true

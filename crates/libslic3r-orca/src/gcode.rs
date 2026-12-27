@@ -13,6 +13,8 @@ pub mod g_code_processor;
 pub mod machine_frame_transform;
 pub mod machine_kinematics;
 pub mod ordering_strategies;
+pub mod pellet_g_code;
+pub mod pellet_pressure_equalizer;
 mod precise_seam;
 pub mod pressure_equalizer;
 pub mod print_extents;

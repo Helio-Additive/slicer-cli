@@ -545,6 +545,13 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn front_end_settles_flags(
+        &self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig, flags: &mut std::collections::BTreeMap<String, String>,
+    ) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal> {
+        let _ = (config, flags);
+        Ok(())
+    }
+
     fn slices_project_from_model(&self) -> bool {
         true
     }

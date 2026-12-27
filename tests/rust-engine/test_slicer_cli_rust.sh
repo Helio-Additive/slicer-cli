@@ -419,10 +419,14 @@ expect_exit model-files-gcode-class 0 -- python3 "$ROOT/tests/rust-engine/model_
 
 # Projects of Snapmaker Orca through --engine snapmaker, which is not switched on yet (the test states
 # UNFINISHED_ENGINE=1): several parts, settings the maker changed, two plates, a newer file and an unknown printer;
-# slicer_cli-snapmaker's exit status, G-code byte for byte, error lines and events. For the engine of 2.4.2 alone.
-if [ "${PIN_E8F1AA0:-1}" != 0 ]; then
+# slicer_cli-snapmaker's exit status, G-code byte for byte, error lines and events. For the engine of 2.4.3 alone.
+if [ "${PIN_E8F1AA0:-1}" != 0 ] && [ "${PIN_4E2CEC3:-1}" != 0 ]; then
 expect_exit snapmaker-projects 0 -- python3 "$ROOT/tests/rust-engine/snapmaker_projects.py" "$BIN"
 fi
+
+# Pellet printers of OrcaSlicer through --engine orca, which is not switched on yet either: the flow ramps, the heating zones,
+# the cooling and the adaptive layers of libslic3r/orcaslicer-pellet.
+expect_exit pellet-printers 0 -- python3 "$ROOT/tests/rust-engine/pellet_printers.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

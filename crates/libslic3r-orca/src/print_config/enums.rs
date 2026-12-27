@@ -1008,3 +1008,23 @@ pub static s_keys_map_BedExcludeVolumeMode: LazyLock<t_config_enum_values> = Laz
     ])
 });
 config_option_enum_define_static_maps!(BedExcludeVolumeMode, s_keys_map_BedExcludeVolumeMode, s_keys_names_BedExcludeVolumeMode);
+
+cpp_enum! {
+    /// PrintConfig.hpp of libslic3r/orcaslicer-pellet `enum PelletERSRampProfile`
+    PelletERSRampProfile {
+        Linear = 0,
+        Sqrt = 1,
+        Exponential = 2,
+    }
+}
+
+/// PrintConfig.cpp of libslic3r/orcaslicer-pellet
+#[allow(non_upper_case_globals)]
+pub static s_keys_map_PelletERSRampProfile: LazyLock<t_config_enum_values> = LazyLock::new(|| {
+    keys_map(&[
+        ("linear", PelletERSRampProfile::Linear as i32),
+        ("sqrt", PelletERSRampProfile::Sqrt as i32),
+        ("exponential", PelletERSRampProfile::Exponential as i32),
+    ])
+});
+config_option_enum_define_static_maps!(PelletERSRampProfile, s_keys_map_PelletERSRampProfile, s_keys_names_PelletERSRampProfile);

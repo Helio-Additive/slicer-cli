@@ -1138,7 +1138,9 @@ fn checked_job_config_of_plate(
     let empty = std::collections::BTreeMap::new();
     let defaults = SliceOverrides { values: &empty, fill_density: None, report_rejections: &|| {} };
     let overrides = overrides.unwrap_or(&defaults);
-    for (key, value) in overrides.values {
+    let mut flags = overrides.values.clone();
+    crate::engine::engine().front_end_settles_flags(&file, &mut flags)?;
+    for (key, value) in &flags {
         if key == "nozzle_diameter" && crate::faithful_gate("CLI_NOZZLE_DIAMETER") {
             // main.cpp 9687, 10614–10681: the official extra_config supplies
             // the complete vector to the same consumers as a profile array.

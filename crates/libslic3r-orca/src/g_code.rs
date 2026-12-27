@@ -31,6 +31,7 @@ use crate::gcode::cooling_buffer::CoolingBuffer;
 use crate::gcode::exclusion_volume_travel_avoidance::ExclusionVolumeTravelAvoidance;
 use crate::gcode::extrusion_processor::ExtrusionQualityEstimator;
 use crate::gcode::fan_mover::FanMover;
+use crate::gcode::pellet_pressure_equalizer::PelletPressureEqualizer;
 use crate::gcode::pressure_equalizer::PressureEqualizer;
 use libslic3r_snapmaker::gcode::retract_when_crossing_perimeters::RetractWhenCrossingPerimeters;
 use crate::gcode::seam_placer::SeamPlacer;
@@ -279,6 +280,9 @@ pub struct GCode<'a> {
     m_cooling_buffer: Option<CoolingBuffer>,
     m_spiral_vase: Option<SpiralVase>,
     m_pressure_equalizer: Option<PressureEqualizer>,
+    /// Pellet printers use this one in place of the one above.
+    m_pellet_pressure_equalizer: Option<PelletPressureEqualizer>,
+    m_pellet_polyline_id: u32,
     m_pa_processor: Option<AdaptivePAProcessor>,
     m_wipe_tower: Option<WipeTowerIntegration<'a>>,
     m_small_area_infill_flow_compensator: Option<SmallAreaInfillFlowCompensator>,
@@ -390,6 +394,8 @@ impl<'a> GCode<'a> {
             m_cooling_buffer: None,
             m_spiral_vase: None,
             m_pressure_equalizer: None,
+            m_pellet_pressure_equalizer: None,
+            m_pellet_polyline_id: 0,
             m_pa_processor: None,
             m_wipe_tower: None,
             m_small_area_infill_flow_compensator: None,

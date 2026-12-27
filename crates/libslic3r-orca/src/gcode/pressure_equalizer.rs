@@ -8,10 +8,10 @@ use libslic3r::extrusion_entity::ExtrusionRole;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use std::collections::VecDeque;
 
-const EXTRUSION_ROLE_TAG: &[u8] = b";_EXTRUSION_ROLE:";
-const EXTRUDE_END_TAG: &str = ";_EXTRUDE_END";
-const EXTRUDE_SET_SPEED_TAG: &str = ";_EXTRUDE_SET_SPEED";
-const EXTERNAL_PERIMETER_TAG: &str = ";_EXTERNAL_PERIMETER";
+pub(super) const EXTRUSION_ROLE_TAG: &[u8] = b";_EXTRUSION_ROLE:";
+pub(super) const EXTRUDE_END_TAG: &str = ";_EXTRUDE_END";
+pub(super) const EXTRUDE_SET_SPEED_TAG: &str = ";_EXTRUDE_SET_SPEED";
+pub(super) const EXTERNAL_PERIMETER_TAG: &str = ";_EXTERNAL_PERIMETER";
 
 /// For how many GCode lines back will adjust a flow rate from the latest line.
 const MAX_LOOK_BACK_LIMIT: usize = 128;
@@ -21,28 +21,28 @@ const MAX_LOOK_BACK_LIMIT: usize = 128;
 const MAX_IGNORED_GAP_BETWEEN_EXTRUDING_SEGMENTS: f64 = 3.0;
 
 /// `size_t(ExtrusionRole::erCount)`
-const ROLE_COUNT: usize = 20;
+pub(super) const ROLE_COUNT: usize = 20;
 /// The numbers of the roles in ExtrusionEntity.hpp:20-43.
-const ER_EXTERNAL_PERIMETER: i32 = 2;
-const ER_OVERHANG_PERIMETER: i32 = 3;
-const ER_IRONING: i32 = 8;
-const ER_BRIDGE_INFILL: i32 = 9;
-const ER_SUPPORT_MATERIAL: i32 = 14;
-const ER_SUPPORT_TRANSITION: i32 = 16;
+pub(super) const ER_EXTERNAL_PERIMETER: i32 = 2;
+pub(super) const ER_OVERHANG_PERIMETER: i32 = 3;
+pub(super) const ER_IRONING: i32 = 8;
+pub(super) const ER_BRIDGE_INFILL: i32 = 9;
+pub(super) const ER_SUPPORT_MATERIAL: i32 = 14;
+pub(super) const ER_SUPPORT_TRANSITION: i32 = 16;
 
 /// PressureEqualizer.cpp:511
 const NON_TRIVIAL_RATE_DELTA: i32 = 10;
 
 /// `start + (end - start) * t`, fused
-fn lerp(start: f32, end: f32, t: f32) -> f32 {
+pub(super) fn lerp(start: f32, end: f32, t: f32) -> f32 {
     (end - start).mul_add(t, start)
 }
 
 /// PressureEqualizer.hpp:66-69: how fast could the volumetric extrusion rate increase / decrase? mm^3/sec^2
 #[derive(Clone, Copy, Default)]
-struct ExtrusionRateSlope {
-    positive: f32,
-    negative: f32,
+pub(super) struct ExtrusionRateSlope {
+    pub(super) positive: f32,
+    pub(super) negative: f32,
 }
 
 /// PressureEqualizer.hpp:101-170 `struct GCodeLine`. FIDELITY-NOTE: the type of the line, `extrude_set_speed_tag` and
@@ -100,7 +100,7 @@ impl GCodeLine {
 }
 
 /// `x * x + y * y + z * z` in one expression: the first and the last product are fused
-fn squared_norm(x: f32, y: f32, z: f32) -> f32 {
+pub(super) fn squared_norm(x: f32, y: f32, z: f32) -> f32 {
     z.mul_add(z, x.mul_add(x, y * y))
 }
 
@@ -828,7 +828,7 @@ fn is_just_line_with_extrude_set_speed_tag(line: &[u8]) -> Result<bool, String> 
     Ok(p_line.pos <= line.len() && is_eol(p_line.peek()))
 }
 
-fn contains(text: &[u8], what: &str) -> bool {
+pub(super) fn contains(text: &[u8], what: &str) -> bool {
     text.windows(what.len()).any(|window| window == what.as_bytes())
 }
 
@@ -838,42 +838,42 @@ fn is_ws(c: u8) -> bool {
 }
 
 /// Is it an end of line? Consider a comment to be an end of line as well.
-fn is_eol(c: u8) -> bool {
+pub(super) fn is_eol(c: u8) -> bool {
     matches!(c, 0 | b'\r' | b'\n' | b';')
 }
 
 /// Is it a white space or end of line?
-fn is_ws_or_eol(c: u8) -> bool {
+pub(super) fn is_ws_or_eol(c: u8) -> bool {
     is_ws(c) || is_eol(c)
 }
 
 /// A `const char *` into a zero terminated text, and the end of the current line.
-struct Cursor<'t> {
-    text: &'t [u8],
-    pos: usize,
-    end: usize,
+pub(super) struct Cursor<'t> {
+    pub(super) text: &'t [u8],
+    pub(super) pos: usize,
+    pub(super) end: usize,
 }
 
 impl Cursor<'_> {
-    fn peek(&self) -> u8 {
+    pub(super) fn peek(&self) -> u8 {
         self.text.get(self.pos).copied().unwrap_or(0)
     }
 
-    fn next(&mut self) -> u8 {
+    pub(super) fn next(&mut self) -> u8 {
         let c = self.peek();
         self.pos += 1;
         c
     }
 
     /// PressureEqualizer.cpp:218-223
-    fn eatws(&mut self) {
+    pub(super) fn eatws(&mut self) {
         while is_ws(self.peek()) {
             self.pos += 1;
         }
     }
 
     /// `strtol(line, &endptr, 10)`: the number and `endptr`, the current position when there is no number
-    fn strtol(&self) -> (i64, usize) {
+    pub(super) fn strtol(&self) -> (i64, usize) {
         let mut end = self.pos;
         let at = |i: usize| self.text.get(i).copied().unwrap_or(0);
         while matches!(at(end), b' ' | b'\t'..=b'\r') {
@@ -896,7 +896,7 @@ impl Cursor<'_> {
     }
 
     /// PressureEqualizer.cpp:225-235. `None` where the C++ throws `InvalidArgument`.
-    fn parse_int(&mut self) -> Option<i32> {
+    pub(super) fn parse_int(&mut self) -> Option<i32> {
         let (value, end) = self.strtol();
         if !is_ws_or_eol(self.text.get(end).copied().unwrap_or(0)) {
             return None;
@@ -906,7 +906,7 @@ impl Cursor<'_> {
     }
 
     /// PressureEqualizer.cpp:237-256, the number as `fast_float::from_chars` reads it.
-    fn parse_float(&mut self) -> Result<f32, String> {
+    pub(super) fn parse_float(&mut self) -> Result<f32, String> {
         let error = || "PressureEqualizer: Error parsing a float".to_string();
         let line = self.text.get(self.pos..self.end).unwrap_or(&[]);
         let digits = |from: usize| line[from..].iter().take_while(|c| c.is_ascii_digit()).count();

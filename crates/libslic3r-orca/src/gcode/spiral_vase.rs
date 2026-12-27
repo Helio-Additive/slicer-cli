@@ -21,6 +21,7 @@ pub struct SpiralVase {
     spiral_finishing_flow_ratio: f64,
     resolution: f64,
     high_precision_gcode: bool,
+    pellet: bool,
     m_reader: GCodeReader,
     m_max_xy_smoothing: f32,
     m_enabled: bool,
@@ -42,6 +43,7 @@ impl SpiralVase {
             spiral_finishing_flow_ratio: config.float("spiral_finishing_flow_ratio"),
             resolution: config.float("resolution"),
             high_precision_gcode: config.boolean("high_precision_gcode"),
+            pellet: super::pellet_g_code::is_pellet_printer(config),
             m_reader: reader,
             m_max_xy_smoothing: 0.0,
             m_enabled: false,
@@ -105,6 +107,7 @@ impl SpiralVase {
         let previous_layer = self.m_previous_layer.take();
 
         let smooth_spiral = self.m_smooth_spiral;
+        let pellet = self.pellet;
         let mut new_gcode = String::new();
         let mut transition_gcode = String::new();
         let max_xy_dist_for_smoothing = self.m_max_xy_smoothing;
@@ -201,7 +204,8 @@ impl SpiralVase {
             }
             new_gcode += line.raw();
             new_gcode.push('\n');
-            if transition_out {
+            // Pellet printers: the transition is the same layer. A second layer tag would halve its time.
+            if transition_out && !(pellet && matches!(line.raw(), ";LAYER_CHANGE" | "; CHANGE_LAYER")) {
                 transition_gcode += line.raw();
                 transition_gcode.push('\n');
             }

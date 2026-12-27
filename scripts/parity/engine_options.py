@@ -10,7 +10,8 @@ Reads
 both dumped by the C++ engines themselves (gen.cpp beside the first one and beside
 crates/libslic3r/tests/data/engine_print_config), and the engine's PrintConfig.hpp / PrintConfig.cpp at the
 pin, for the enums and the line numbers: references/<submodule>, or target/engine-sources/<submodule>, which
-`bun run diff` fills.
+`bun run diff` fills. OrcaSlicer's are read with the changes of libslic3r/orcaslicer-pellet, as its build compiles them;
+the line numbers stay those of the pin.
 
 Writes
   crates/libslic3r-<engine>/src/print_config/options.rs   the options gone, changed and added, and their order,
@@ -20,10 +21,15 @@ Writes
 `--check` writes nothing and exits 1 when a file would change. After an engine's pin moves: dump again, run
 this again, and the crate's test compares the table in Rust with the dump, line by line.
 """
+import difflib
 import gzip
+import os
 import re
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -138,6 +144,29 @@ def engine_sources(submodule):
     sys.exit(f"{submodule}: no source; run `git submodule update --init references/{submodule}` or `bun run diff`")
 
 
+def with_pellet_printers(source, at):
+    """cmake/pellet_engine.cmake for the headers and PrintConfig.cpp: a copy of `source` below `at` with the files and the
+    patches of libslic3r/orcaslicer-pellet."""
+    pellet = ROOT / "libslic3r/orcaslicer-pellet"
+    copy = Path(at) / "src/libslic3r"
+    for file in [source / "PrintConfig.cpp", *source.rglob("*.hpp")]:
+        (copy / file.relative_to(source)).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(file, copy / file.relative_to(source))
+    shutil.copytree(pellet / "files", copy, dirs_exist_ok=True)
+    for patch in sorted((pellet / "patches").glob("*.patch")):
+        only = ["--include=src/libslic3r/*.hpp", "--include=src/libslic3r/PrintConfig.cpp"]
+        subprocess.run(["git", "apply", "--whitespace=nowarn", *only, str(patch)], cwd=at, check=True, env={**os.environ, "GIT_CEILING_DIRECTORIES": str(Path(at).resolve().parent)})
+    return copy
+
+
+def lines_of_pin(old, new):
+    """For each line of `new`, its number in `old`, or None for a line `old` does not have."""
+    out = [None] * (new.count("\n") + 2)
+    for a, b, size in difflib.SequenceMatcher(None, old.split("\n"), new.split("\n")).get_matching_blocks():
+        out[b + 1 : b + size + 1] = range(a + 1, a + size + 1)
+    return out
+
+
 def strip_comments(text):
     """Comments and their contents blanked, lines kept."""
     blank = lambda m: re.sub(r"[^\n]", " ", m[0])
@@ -230,16 +259,28 @@ class Writer:
         self.crate = ROOT / f"crates/libslic3r-{engine}"
         self.bambu, _, self.bambu_lists = read_dump(CORE / "tests/data/print_config/print_config_def.txt.gz", "bambu")
         self.options, self.order, self.lists = read_dump(self.crate / "tests/data/print_config_def.txt.gz", engine)
-        source = engine_sources(self.submodule)
-        self.hpp = strip_comments((source / "PrintConfig.hpp").read_text(errors="replace"))
-        self.cpp = strip_comments((source / "PrintConfig.cpp").read_text(errors="replace"))
+        pin = engine_sources(self.submodule)
+        if engine == "orca":
+            with tempfile.TemporaryDirectory() as at:
+                self.read_sources(pin, with_pellet_printers(pin, at))
+        else:
+            self.read_sources(pin, pin)
+
+    def read_sources(self, pin, source):
+        """The headers and PrintConfig.cpp of `source`, which has its lines from `pin` but for the ones added to it."""
+        read = lambda at, name: (at / name).read_text(errors="replace")
+        self.pin_lines = {name: lines_of_pin(read(pin, name), read(source, name)) for name in ("PrintConfig.hpp", "PrintConfig.cpp") if source != pin}
+        self.hpp = strip_comments(read(source, "PrintConfig.hpp"))
+        self.cpp = strip_comments(read(source, "PrintConfig.cpp"))
+        self.pellet = strip_comments(read(source, "PelletPrintConfig.inc")) if source != pin else ""
         self.lines = {}
         for m in re.finditer(r'(?:this->add|add_nullable|\badd)\w*\s*\(\s*"(\w+)"', self.cpp):
             self.lines.setdefault(m[1], self.cpp.count("\n", 0, m.start()) + 1)
+        self.pellet_lines = {m[1]: self.pellet.count("\n", 0, m.start()) + 1 for m in re.finditer(r'this->add\("(\w+)"', self.pellet)}
         self.enums = {}
         for header in [source / "PrintConfig.hpp", *sorted(source.rglob("*.hpp"))]:
             for name, (line, members) in cpp_enums(strip_comments(header.read_text(errors="replace"))).items():
-                self.enums.setdefault(name, (f"{header.relative_to(source)}:{line}", members))
+                self.enums.setdefault(name, (self.place(str(header.relative_to(source)), line), members))
         rust = (CORE / "src/print_config.rs").read_text()
         self.core_enums = {
             m[1]: [(n, int(v)) for n, v in re.findall(r"(\w+)\s*=\s*(\d+)", m[2])]
@@ -254,14 +295,19 @@ class Writer:
         self.used = {}  # enum -> the engine's keys map
         self.paths = {}  # enum -> its path in the generated code
 
+    def place(self, name, line):
+        """`name:line` with the line of the pin."""
+        line = self.pin_lines[name][line] if name in self.pin_lines else line
+        return f"{name}:{line}" if line else f"{name} of libslic3r/orcaslicer-pellet"
+
     # enums ---------------------------------------------------------------------------------------------
 
     def enum_of(self, key):
         """The enum type whose key map the option `key` uses in the engine's source."""
-        line = self.lines.get(key) or self.lines.get(key.removeprefix("filament_"))
+        line = self.pellet_lines.get(key) or self.lines.get(key) or self.lines.get(key.removeprefix("filament_"))
         if line is None:
             sys.exit(f"{key}: no definition found in PrintConfig.cpp")
-        body = "\n".join(self.cpp.split("\n")[line : line + 60])
+        body = "\n".join((self.pellet if key in self.pellet_lines else self.cpp).split("\n")[line : line + 60])
         stop = re.search(r"\bdef\w*\s*=\s*(?:this->)?add", body)
         body = body[: stop.start()] if stop else body
         m = re.search(r"enum_keys_map\s*=\s*&\s*(?:ConfigOptionEnum<\s*(\w+)\s*>::get_enum_values|s_keys_map_(\w+))", body)
@@ -301,7 +347,7 @@ class Writer:
             "use std::sync::LazyLock;",
             "",
         ]
-        place = lambda n: (lambda file, _, line: (file, int(line)))(*self.enums[n][0].partition(":"))
+        place = lambda n: (lambda file, _, line: (file, int(line or 0)))(*self.enums[n][0].partition(":"))
         for name in sorted(self.used, key=place):
             at, members = self.enums[name]
             names = {}
@@ -316,7 +362,7 @@ class Writer:
             out.append("}")
             at = re.search(rf"s_keys_map_{name}\b", self.cpp)
             out.append("")
-            out.append(f"/// PrintConfig.cpp:{self.cpp.count(chr(10), 0, at.start()) + 1}")
+            out.append(f"/// {self.place('PrintConfig.cpp', self.cpp.count(chr(10), 0, at.start()) + 1)}")
             out.append("#[allow(non_upper_case_globals)]")
             out.append(f"pub static s_keys_map_{name}: LazyLock<t_config_enum_values> = LazyLock::new(|| {{")
             out.append("    keys_map(&[")
@@ -357,7 +403,7 @@ class Writer:
                 body = body[head.end() :]
             members = re.findall(r"\(\(\s*([\w<>]+)\s*,\s*(\w+)\s*\)\)", body)
             kinds |= {c for c, _ in members}
-            out.append(f"    // PrintConfig.hpp:{self.hpp.count(chr(10), 0, m.start()) + 1}")
+            out.append(f"    // {self.place('PrintConfig.hpp', self.hpp.count(chr(10), 0, m.start()) + 1)}")
             out.append("    (")
             out.append(f'        "{m[2]}",')
             out.append(f"        &[{', '.join(text(x) for x in parents)}],")
@@ -515,7 +561,12 @@ class Writer:
                 old = dict(blank, type=new["type"])
                 lines = self.assignments(key, new, old)
                 added.append((key, lines))
-        cite = lambda key: f"PrintConfig.cpp:{self.lines[key]}" if key in self.lines else "PrintConfig.cpp, a generated key"
+
+        def cite(key):
+            if key in self.pellet_lines or key.startswith("multi_zone_"):
+                return f"PelletPrintConfig.inc:{self.pellet_lines.get(key) or self.pellet.count(chr(10), 0, self.pellet.index('for (int zone')) + 1}"
+            return self.place("PrintConfig.cpp", self.lines[key]) if key in self.lines else "PrintConfig.cpp, a generated key"
+
 
         def keys(name, doc, names):
             out = [f"/// {doc}", f"pub const {name}: [&str; {len(names)}] = ["]

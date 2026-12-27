@@ -62,6 +62,9 @@ pub struct FaceZ {
     /// Sine of the normal vector towards the Z axis.
     /// SlicingAdaptive.hpp:31
     pub n_sin: f32,
+    /// The area of the face, which the adaptive layers of OrcaSlicer's pellet printers weigh the faces by
+    /// (libslic3r/orcaslicer-pellet, 0006-adaptive-layers.patch).
+    pub area: f32,
 }
 
 // for a given facet, compute maximum height within the allowed surface roughness / stairstepping deviation
@@ -204,10 +207,19 @@ impl SlicingAdaptive {
             // SlicingAdaptive.cpp:92
             // m_faces.emplace_back(FaceZ({ face_z_span, std::abs(n.z()), std::sqrt(n.x() * n.x() + n.y() * n.y()) }));
             // `std::sqrt(n.x() * n.x() + n.y() * n.y())` is one expression: `fma(n.x(), n.x(), n.y() * n.y())`.
+            // `0.5f * stl_vertex((vertex[1] - vertex[0]).cross(vertex[2] - vertex[0])).norm()`
+            let area = {
+                let (e2x, e2y, e2z) = (v2.x - v0.x, v2.y - v0.y, v2.z - v0.z);
+                let x = e1y.mul_add(e2z, -(e1z * e2y));
+                let y = e1z.mul_add(e2x, -(e1x * e2z));
+                let z = e1x.mul_add(e2y, -(e1y * e2x));
+                0.5 * (x * x + y * y + z * z).sqrt()
+            };
             self.m_faces.push(FaceZ {
                 z_span: face_z_span,
                 n_cos: nz.abs(),
                 n_sin: nx.mul_add(nx, ny * ny).sqrt(),
+                area,
             });
         }
 
@@ -424,7 +436,7 @@ mod tests {
         sa.m_faces.push(FaceZ {
             z_span: (0.0, 1.0),
             n_cos: 1.0,
-            n_sin: 0.0,
+            n_sin: 0.0, area: 0.0,
         });
         sa.clear();
         assert!(sa.m_faces.is_empty());
@@ -436,7 +448,7 @@ mod tests {
         let face = FaceZ {
             z_span: (1.0, 1.0),
             n_cos: 1.0,
-            n_sin: 0.0,
+            n_sin: 0.0, area: 0.0,
         };
         let h = layer_height_from_slope(&face, 0.2);
         assert!((h - 0.0).abs() < 1e-6);
@@ -448,7 +460,7 @@ mod tests {
         let face = FaceZ {
             z_span: (0.0, 10.0),
             n_cos: 0.0,
-            n_sin: 1.0,
+            n_sin: 1.0, area: 0.0,
         };
         let h = layer_height_from_slope(&face, 0.2);
         assert!((h - 0.2f32 / 0.184f32).abs() < 1e-6);

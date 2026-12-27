@@ -30,6 +30,8 @@ use crate::gcode::ordering_strategies::{chain_instances_best_of, chain_instances
 use crate::gcode::g_code_processor::{
     contains_reserved_tags, GCodeProcessor, GCodeProcessorResult, PositionState, PrintCosts, MACHINE_END_GCODE_START_TAG, MACHINE_START_GCODE_END_TAG,
 };
+use crate::gcode::pellet_g_code::{has_zones, is_pellet_printer, is_pellet_setting, zone_temperatures};
+use crate::gcode::pellet_pressure_equalizer::PelletPressureEqualizer;
 use crate::gcode::pressure_equalizer::PressureEqualizer;
 use crate::gcode::small_area_infill_flow_compensator::SmallAreaInfillFlowCompensator;
 use crate::gcode::spiral_vase::SpiralVase;
@@ -419,9 +421,10 @@ fn append_full_config(print: &Print<'_>, out: &mut String) -> ExportResult<()> {
         // temperature.
         "bed_temperature_formula",
     ];
+    let pellet_printer = is_pellet_printer(&config);
     for key in ConfigBase::keys(&config) {
         let is_banned = BANNED_KEYS.contains(&key.as_str()) && !(key == "bed_temperature_formula" && print.is_bbl_printer());
-        if is_banned || config.member(&key).is_nil() {
+        if is_banned || (!pellet_printer && is_pellet_setting(&key)) || config.member(&key).is_nil() {
             continue;
         }
         if key == "wipe_tower_x" || key == "wipe_tower_y" {
@@ -878,7 +881,9 @@ impl<'a> GCode<'a> {
         }
 
         self.m_enable_extrusion_role_markers = config.float("max_volumetric_extrusion_rate_slope") > 0.0;
-        if self.m_enable_extrusion_role_markers {
+        if self.m_enable_extrusion_role_markers && is_pellet_printer(config) && config.boolean("pellet_ers_mode") {
+            self.m_pellet_pressure_equalizer = Some(PelletPressureEqualizer::new(config));
+        } else if self.m_enable_extrusion_role_markers {
             self.m_pressure_equalizer = Some(PressureEqualizer::new(config));
         }
 
@@ -1942,7 +1947,7 @@ impl<'a> GCode<'a> {
             let result = self.process_layer(layers, layer_tools, last_layer, what.ordering, most_used_extruder, what.single_object_instance_idx)?;
             self.filter_layer(result, layers_to_print.len(), file)?;
         }
-        if self.m_pressure_equalizer.is_some() {
+        if self.m_pressure_equalizer.is_some() || self.m_pellet_pressure_equalizer.is_some() {
             // Pressure equalizer need insert empty input. Because it returns one layer back.
             // Insert NOP (no operation) layer;
             self.filter_layer(LayerResult::make_nop_layer_result(), layers_to_print.len(), file)?;
@@ -1959,7 +1964,9 @@ impl<'a> GCode<'a> {
                 layer.gcode = spiral_mode.process_layer(&layer.gcode, last_layer);
             }
         }
-        if let Some(pressure_equalizer) = &mut self.m_pressure_equalizer {
+        if let Some(pressure_equalizer) = &mut self.m_pellet_pressure_equalizer {
+            layer = pressure_equalizer.process_layer(layer)?;
+        } else if let Some(pressure_equalizer) = &mut self.m_pressure_equalizer {
             layer = pressure_equalizer.process_layer(layer)?;
         }
         let mut gcode = layer.gcode;
@@ -2118,6 +2125,17 @@ impl<'a> GCode<'a> {
             return;
         }
         // Custom G-code does not set the extruder temperature. Do it now.
+        if has_zones(config) {
+            // The same extruders as below, every zone of each.
+            let one_filament = config.boolean("single_extruder_multi_material");
+            let one_tool = !self.m_writer.multiple_extruders || one_filament;
+            for tool_id in self.print.extruders(false) {
+                if !one_filament || tool_id == first_printing_extruder_id {
+                    file.write(&zone_temperatures(config, tool_id, if one_tool { -1 } else { tool_id as i32 }, true, wait, true));
+                }
+            }
+            return;
+        }
         if config.boolean("single_extruder_multi_material") {
             // Set temperature of the first printing extruder only.
             let temp = first_layer_temperature(first_printing_extruder_id);

@@ -8,6 +8,7 @@ use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::extruder::{cpp_max, cpp_min};
 use crate::g_code_writer::{gcode_flavor, GCodeFormatter, GCodeWriter, LiftType};
 use crate::gcode::g_code_processor::PositionState;
+use crate::gcode::pellet_g_code::{filament_change, has_zones, rotation_volumes};
 use crate::gcode::tool_ordering::get_flush_volumes_matrix;
 use crate::imex_helpers::{imex_pem_tool_for, imex_suppresses_bare_toolchange};
 use crate::print::{scaled_epsilon, Print, PrintInstance};
@@ -924,7 +925,13 @@ impl<'a> GCode<'a> {
             }
             self.refresh_filament_config_index();
             // Firmware can change the temperature on a T command, so set it again here, as the multi-extruder path below does.
-            if emit_toolchange && self.m_config.boolean("single_extruder_multi_material") && !self.m_config.boolean("enable_prime_tower") {
+            // Without a T command this is the start of a print with one filament: the zones are set there.
+            gcode += &if emit_toolchange {
+                filament_change(&self.m_config, new_filament_id, self.m_layer_index <= 0)
+            } else {
+                rotation_volumes(&self.m_config, new_filament_id)
+            };
+            if emit_toolchange && !has_zones(&self.m_config) && self.m_config.boolean("single_extruder_multi_material") && !self.m_config.boolean("enable_prime_tower") {
                 let key = if self.m_layer_index <= 0 { "nozzle_temperature_initial_layer" } else { "nozzle_temperature" };
                 gcode += &self.m_writer.set_temperature(self.m_config.int_at(key, fi) as u32, false, -1);
             }
@@ -1195,7 +1202,10 @@ impl<'a> GCode<'a> {
         }
 
         // Set the temperature if the wipe tower didn't (not needed for non-single extruder MM)
-        if single_extruder_multi_material && !self.m_config.boolean("enable_prime_tower") {
+        // Pellet printers: the tower does not know the heating zones, so they are always set here.
+        // Before the start G-code of the filament, which can extrude.
+        gcode += &filament_change(&self.m_config, new_filament_id, self.m_layer_index <= 0);
+        if !has_zones(&self.m_config) && single_extruder_multi_material && !self.m_config.boolean("enable_prime_tower") {
             let key = if self.m_layer_index <= 0 { "nozzle_temperature_initial_layer" } else { "nozzle_temperature" };
             gcode += &self.m_writer.set_temperature(self.m_config.int_at(key, new_fi) as u32, false, -1);
         }
