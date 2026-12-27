@@ -15,7 +15,7 @@ use libslic3r::layer::Layer;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_object::PrintObject;
 use libslic3r::surface::{Surface, SurfaceType};
-use libslic3r::{Coord, Error, Result};
+use libslic3r::{Coord, Result};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::infill_pattern::InfillPattern as SnapmakerInfillPattern;
 use libslic3r_snapmaker::libslic3r::{scale_, scaled_epsilon};

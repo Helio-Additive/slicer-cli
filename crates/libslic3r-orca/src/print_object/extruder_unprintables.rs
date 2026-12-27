@@ -3,7 +3,6 @@
 
 use crate::clipper_utils::{diff_ex, intersection};
 use crate::model::intersects_bed_exclude_regions;
-use crate::print::applied::printing_extruders;
 use crate::print::{region_config, Print, PrintInstance};
 use crate::print_config::bed_exclude::get_bed_excluded_regions_by_extruder;
 use libslic3r::bounding_box::BoundingBox;

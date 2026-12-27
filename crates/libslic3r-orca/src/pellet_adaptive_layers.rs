@@ -2,7 +2,6 @@
 //! rests on the one below. Used for pellet printers only.
 
 use crate::gcode::pellet_g_code::is_pellet_printer;
-use libslic3r::config::ConfigBase;
 use libslic3r::libslic3r::EPSILON;
 use libslic3r::model::ModelObject;
 use libslic3r::print::faithful::{Print, PrintObject};

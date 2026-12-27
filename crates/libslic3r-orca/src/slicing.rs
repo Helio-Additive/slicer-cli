@@ -1,6 +1,5 @@
 //! Slicing.cpp: the layer heights. What OrcaSlicer does as Snapmaker Orca is `libslic3r_snapmaker::slicing`.
 
-use libslic3r::config::ConfigBase;
 use libslic3r::libslic3r::EPSILON;
 use libslic3r::model::{ModelObject, TLayerConfigRanges};
 use libslic3r::print_config::config_def::DynamicPrintConfig;

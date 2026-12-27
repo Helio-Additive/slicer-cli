@@ -37,7 +37,7 @@ use crate::gcode::small_area_infill_flow_compensator::SmallAreaInfillFlowCompens
 use crate::gcode::spiral_vase::SpiralVase;
 use crate::gcode::tool_ordering::{ToolOrdering, NO_EXTRUDER};
 use crate::gcode::wipe_tower::Vec2f;
-use crate::print::{object_config, region_config, Print, PrintInstance, TL_SMOOTH};
+use crate::print::{object_config, Print, PrintInstance, TL_SMOOTH};
 use crate::gcode::timelapse_pos_picker::TimelapsePosPicker;
 use crate::print_config::enums::{BedType, GCodeFlavor, InputShaperType, PowerLossRecoveryMode, PrintOrder, WipeTowerType};
 use crate::print_config::variants::PRINTER_OPTIONS_WITH_VARIANT_2;

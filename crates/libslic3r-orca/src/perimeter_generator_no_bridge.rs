@@ -3,7 +3,7 @@
 use crate::clipper_utils::*;
 use crate::perimeter_generator::PerimeterGenerator;
 use libslic3r::bridge_detector::BridgeDetector;
-use libslic3r::geometry::{ExPolygon, ExPolygons, Polygons};
+use libslic3r::geometry::{ExPolygon, ExPolygons};
 use libslic3r::perimeter_generator::pgcu::simplify_p;
 use libslic3r::surface::Surface;
 use libslic3r_snapmaker::config_access::ConfigAccess;

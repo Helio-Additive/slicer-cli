@@ -12,7 +12,7 @@ use libslic3r::geometry::{ExPolygon, ExPolygons};
 use libslic3r::layer::{Layer, LayerRegion};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_object::PrintObject;
-use libslic3r::surface::{Surface, SurfaceType, Surfaces};
+use libslic3r::surface::{SurfaceType, Surfaces};
 use libslic3r::Result;
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::libslic3r::{scale_, scaled_epsilon};

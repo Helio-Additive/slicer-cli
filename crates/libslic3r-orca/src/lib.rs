@@ -205,8 +205,8 @@ impl Engine for OrcaSlicer {
 
     fn tree_support_merge_reach(
         &self,
-        config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
-        bigger_radius: ::libslic3r::Coord,
+        _config: &::libslic3r::support::tree_support_common::TreeSupportSettings,
+        _bigger_radius: ::libslic3r::Coord,
         real_radius_delta: ::libslic3r::Coord,
     ) -> ::libslic3r::Coord {
         real_radius_delta

@@ -6,7 +6,7 @@ mod mixed_sub_layers;
 
 use mixed_sub_layers::MixedSlotToPrint;
 use super::belt::print_has_belt_brim;
-use super::extrude::{entity_role, Region};
+use super::extrude::Region;
 use super::pellet_routing::pellet_island_order;
 use super::nozzle_placeholders::nozzle_id_for_gcode_placeholder;
 use super::timelapse::SupportFilaments;
@@ -25,13 +25,12 @@ use crate::pellet_single_path::is_single_path;
 use crate::print::{layer_object_config, object_config, region_config, Print, PrintInstance};
 use crate::print_config::enums::{BedExcludeVolumeMode, GCodeFlavor, PowerLossRecoveryMode, PrintOrder, SkirtType};
 use crate::g_code_writer::LiftType;
-use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionBool, ConfigOptionFloat, ConfigOptionInt, DynamicConfig};
+use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionFloat, ConfigOptionInt, DynamicConfig};
 use libslic3r::custom_g_code::{Item, Type as CustomGCodeType};
 use libslic3r::extrusion_entity::{ExtrusionEntity, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionLoop, ExtrusionRole};
 use libslic3r::g_code_writer::format_g;
 use libslic3r::geometry::{BoundingBox, Point};
 use libslic3r::layer::Layer;
-use libslic3r::print_region::PrintRegion;
 use libslic3r::shortest_path::chain_points;
 use crate::shortest_path::chain_points_with_postprocessing;
 use crate::print_config::bed_exclude::{active_bed_exclude_volume_mode, has_bed_exclude_volumes};
@@ -200,26 +199,6 @@ fn object_islands_by_extruder<'m, 'a>(
         islands.resize_with(num_islands, Island::default);
     }
     islands
-}
-
-/// `ExtrusionEntity::first_point()`
-fn first_point_of(entity: &ExtrusionEntityType) -> Option<Point> {
-    match entity {
-        ExtrusionEntityType::Path(path) => Some(path.first_point()),
-        ExtrusionEntityType::MultiPath(multi_path) => Some(multi_path.first_point()),
-        ExtrusionEntityType::Loop(eloop) => Some(eloop.first_point()),
-        ExtrusionEntityType::Collection(collection) => collection.first_point(),
-    }
-}
-
-/// The entities of a collection and of the collections in it (ExtrusionEntityCollection.cpp:124-147 `flatten(false)`)
-fn flattened<'a>(collection: &'a ExtrusionEntityCollection, out: &mut Vec<&'a ExtrusionEntityType>) {
-    for entity in &collection.entities {
-        match entity {
-            ExtrusionEntityType::Collection(inner) => flattened(inner, out),
-            entity => out.push(entity),
-        }
-    }
 }
 
 impl<'a> Region<'a> {

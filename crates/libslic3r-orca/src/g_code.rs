@@ -24,7 +24,7 @@ pub use crate::gcode::g_code_processor::{reserved_tag, ETags};
 use crate::gcode::g_code_processor::PositionState;
 
 use libslic3r_snapmaker::config_access::ConfigAccess;
-use crate::g_code_writer::{GCodeWriter, LiftType};
+use crate::g_code_writer::GCodeWriter;
 use crate::belt_brim::{belt_brim_prologue, BeltBrimBand};
 use crate::gcode::adaptive_pa_processor::AdaptivePAProcessor;
 use crate::gcode::avoid_crossing_perimeters::AvoidCrossingPerimeters;

@@ -10,7 +10,7 @@ use crate::print::{object_config, Print, PrintInstance};
 use crate::print_config::bed_exclude::get_bed_excluded_area;
 use libslic3r::bounding_box::BoundingBoxf3;
 use libslic3r::clipper_utils::cpp::UnionEx;
-use libslic3r::config::{ConfigBase, ConfigOptionPointsGroups};
+use libslic3r::config::ConfigOptionPointsGroups;
 use libslic3r::gcode::timelapse_pos_picker::{pick_pos_internal_with, DEFAULT_CAMERA_POS, DEFAULT_TIMELAPSE_POS, FILTER_THRESHOLD};
 use libslic3r::geometry::{BoundingBox, ExPolygon, ExPolygons, Point, Polygon, Polygons, Vec2d};
 use libslic3r::libslic3r::{scaling_factor, PointRound};

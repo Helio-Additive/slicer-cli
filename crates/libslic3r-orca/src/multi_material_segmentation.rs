@@ -12,11 +12,10 @@ use crate::clipper_utils::{
 use crate::print::get_extruder_id;
 use crate::print_region;
 use libslic3r::edge_grid::Contour;
-use libslic3r::ex_polygon::get_extents;
 use libslic3r::flow::{Flow, FlowRole};
 use libslic3r::geometry::{BoundingBox, ExPolygon, ExPolygons, Point, Polygons};
 use libslic3r::layer::Layer;
-use libslic3r::libslic3r::{scaled_epsilon, scaling_factor};
+use libslic3r::libslic3r::scaled_epsilon;
 use libslic3r::multi_material_segmentation::{
     build_graph, colorize_contours, extract_colored_segments, filter_sorted_painted_lines, has_layer_only_one_color,
     remove_multiple_edges_in_vertices, ColoredLine, PaintedLine,

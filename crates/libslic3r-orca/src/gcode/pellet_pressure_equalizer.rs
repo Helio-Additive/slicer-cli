@@ -13,7 +13,6 @@ use super::pressure_equalizer::{
 use crate::g_code::{role_number, LayerResult};
 use crate::g_code_writer::GCodeFormatter;
 use crate::print_config::enums::PelletERSRampProfile;
-use libslic3r::config::ConfigEnum;
 use libslic3r::extrusion_entity::ExtrusionRole;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r_snapmaker::config_access::ConfigAccess;

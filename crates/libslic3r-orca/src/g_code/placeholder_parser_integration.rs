@@ -4,7 +4,7 @@ use super::{GCode, MAXIMUM_EXTRUDER_NUMBER};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::g_code_writer::{is_approx, GCodeWriter};
 use crate::print::Print;
-use libslic3r::config::{ConfigBase, ConfigOption, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionResolver, DynamicConfig};
+use libslic3r::config::{ConfigOption, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionResolver, DynamicConfig};
 use libslic3r::geometry::{Vec2d, Vec3d};
 use libslic3r::placeholder_parser::{ContextData, Mt19937, PlaceholderParser};
 use std::collections::BTreeMap;

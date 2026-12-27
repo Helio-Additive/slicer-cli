@@ -10,11 +10,10 @@ pub use crate::preset_bundle::PROJECT_OPTIONS;
 use crate::preset_bundle::PresetBundle;
 use libslic3r::app_slice::emit_event;
 use libslic3r::app_slice::project_load::{LoadedSettings, ProjectLoad, ProjectRefusal};
-use libslic3r::config::{CfgResult, ConfigBase, ConfigOption, ConfigOptionBools, ConfigOptionFloat, ConfigOptionResolver, ConfigOptionString, ConfigOptionStrings};
+use libslic3r::config::{CfgResult, ConfigOption, ConfigOptionBools, ConfigOptionFloat, ConfigOptionResolver, ConfigOptionString, ConfigOptionStrings};
 use libslic3r::engine::engine;
 use libslic3r::locales_utils::string_to_double_decimal_point;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
-use libslic3r::utils::CLI_INVALID_VALUES_IN_3MF;
 use libslic3r_snapmaker::front_end::load_project_archive::{
     check_printer, check_project_version, convert_project_object_values, keep_rebased, normalize_project_support_filaments, normative_check,
     project_preset_names, snapmaker_engine_made, take_rebased, widen_filament_settings, BambuValueAction, RawValues,
