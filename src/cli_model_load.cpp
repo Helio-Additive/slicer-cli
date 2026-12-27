@@ -27,11 +27,6 @@
 
 #include <expat.h>
 #include <boost/locale.hpp>
-#include <assimp/DefaultIOSystem.h>
-#include <assimp/Importer.hpp>
-#include <assimp/config.h>
-#include <assimp/postprocess.h>
-#include <assimp/scene.h>
 #include "libslic3r/Format/ResourcePathUtils.hpp"
 #include "libslic3r/Format/ExternalMixedFilament.hpp"
 #endif
@@ -712,67 +707,7 @@ std::vector<std::string> loader_side_files(const std::string& path, bool model_f
         }
         return out;
     }
-#ifdef ENGINE_BAMBU
-    if (model_file && (boost::algorithm::iends_with(path, ".glb") || boost::algorithm::iends_with(path, ".gltf") ||
-                       boost::algorithm::iends_with(path, ".fbx"))) {
-        // load_assimp_textured_model (AssimpImport.cpp 56-82, 154-166,
-        // 225-247, 270-318): the same import, with every file Assimp opens
-        // (a glTF's buffers, say) recorded, then each material's external
-        // diffuse or base-colour texture as collect_materials resolves it.
-        // DefaultIOSystem is final: wrap it and forward.
-        struct Recorder : Assimp::IOSystem {
-            Assimp::DefaultIOSystem   io;
-            std::vector<std::string>* seen = nullptr;
-            bool Exists(const char* file) const override { return io.Exists(file); }
-            char getOsSeparator() const override { return io.getOsSeparator(); }
-            bool ComparePaths(const char* one, const char* second) const override { return io.ComparePaths(one, second); }
-            void Close(Assimp::IOStream* stream) override { io.Close(stream); }
-            Assimp::IOStream* Open(const char* file, const char* mode = "rb") override {
-                Assimp::IOStream* stream = io.Open(file, mode);
-                if (stream)
-                    seen->push_back(file);
-                return stream;
-            }
-        };
-        Assimp::Importer importer;
-        auto* recorder = new Recorder;   // the importer owns it
-        recorder->seen = &out;
-        importer.SetIOHandler(recorder);
-        unsigned int flags = aiProcess_Triangulate | aiProcess_GenNormals | aiProcess_PreTransformVertices |
-                             aiProcess_SortByPType;
-        if (boost::algorithm::iends_with(path, ".fbx") || boost::algorithm::iends_with(path, ".glb"))
-            flags |= aiProcess_FlipUVs;
-        importer.SetPropertyInteger(AI_CONFIG_PP_SBP_REMOVE, aiPrimitiveType_POINT | aiPrimitiveType_LINE);
-        importer.SetPropertyBool(AI_CONFIG_PP_PTV_KEEP_HIERARCHY, true);
-        if (boost::algorithm::iends_with(path, ".fbx")) {
-            importer.SetPropertyBool(AI_CONFIG_IMPORT_FBX_READ_ALL_GEOMETRY_LAYERS, true);
-            importer.SetPropertyBool(AI_CONFIG_IMPORT_FBX_READ_MATERIALS, true);
-            importer.SetPropertyBool(AI_CONFIG_IMPORT_FBX_READ_TEXTURES, true);
-            importer.SetPropertyBool(AI_CONFIG_IMPORT_FBX_READ_ANIMATIONS, false);
-            importer.SetPropertyBool(AI_CONFIG_IMPORT_FBX_READ_LIGHTS, false);
-            importer.SetPropertyBool(AI_CONFIG_IMPORT_FBX_READ_CAMERAS, false);
-        }
-        const aiScene* scene = importer.ReadFile(path, flags);
-        if (!scene)
-            return out;
-        for (unsigned int i = 0; i < scene->mNumMaterials; ++i) {
-            const aiMaterial* material = scene->mMaterials[i];
-            if (!material)
-                continue;
-            aiString texture;
-            const bool has = (material->GetTextureCount(aiTextureType_DIFFUSE) > 0 &&
-                              material->GetTexture(aiTextureType_DIFFUSE, 0, &texture) == AI_SUCCESS) ||
-                             (material->GetTextureCount(aiTextureType_BASE_COLOR) > 0 &&
-                              material->GetTexture(aiTextureType_BASE_COLOR, 0, &texture) == AI_SUCCESS);
-            if (!has || scene->GetEmbeddedTexture(texture.C_Str()))
-                continue;
-            const fs::path resolved =
-                Slic3r::resource_path::resolve_external_resource_path(dir, texture.C_Str(), "export check: texture");
-            if (!resolved.empty())
-                out.push_back(resolved.string());
-        }
-    }
-#endif
+    // Bambu Studio's Assimp importer only reads the input itself.
     return out;
 }
 

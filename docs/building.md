@@ -215,6 +215,43 @@ tests/test-packaged-slice.sh ...
 rules, model files other than STL, the result document and the exported
 projects.
 
+### Release hardening and Assimp I/O
+
+On Linux and macOS, add `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` to the Release
+configuration above. After building, check the CLI and engine compile flags
+and, on Linux, the executable's RELRO and immediate binding. For Bambu Studio,
+run the Assimp test in a fresh directory for its temporary files.
+
+```sh
+python3 tests/test_hardening.py build-bambu/compile_commands.json build-bambu/slicer_cli
+cmake --build build-bambu --target test_assimp_io
+mkdir -p build-bambu/io-test
+(cd build-bambu/io-test && ../test_assimp_io)
+```
+
+### Fuzz the 3MF loader
+
+Use a separate build tree with Clang, libFuzzer and AddressSanitizer. On macOS,
+put Homebrew LLVM's `bin` directory first on PATH and pass
+`-DCMAKE_AR=/usr/bin/ar -DCMAKE_RANLIB=/usr/bin/ranlib` on the first configure
+so the static archives use Apple's format. Use the same dependency
+prefixes as for a normal build. For example, with `CGAL_DIR` pointing at
+the Bambu Studio CGAL package directory, run
+
+```sh
+CC=clang CXX=clang++ cmake -S . -B build-fuzz -DENGINE=bambu \
+  -DCMAKE_BUILD_TYPE=Release -DCGAL_DIR="$CGAL_DIR" -DSLICER_CLI_FUZZ_3MF=ON
+cmake --build build-fuzz --target fuzz_bbs_3mf
+mkdir -p build-fuzz/corpus
+cp tests/fixtures/calib_base.3mf build-fuzz/corpus/
+(cd build-fuzz && ./fuzz_bbs_3mf -runs=100 corpus)
+```
+
+The option instruments the engine and its bundled libraries. Only
+`fuzz_bbs_3mf` links the libFuzzer main function. Each input gets a fresh
+temporary directory and model. Omit `-runs=100` for a continuous run.
+Pass a single file instead of the corpus directory to replay it.
+
 ## The override layer
 
 The engine source under `references/` is never edited. When a libslic3r file
@@ -234,6 +271,7 @@ that file are lost.
 
 | File | What it changes | In the current pin? | Can it move to the front end? |
 |-|-|-|-|
+| `libslic3r/bambustudio/libslic3r/Format/AssimpImport.cpp` | Installs `SingleFileIO` for read-only access to the canonical input and uses embedded textures only. | Based on `7aff212`. | No. The engine constructs its own importer and collects textures internally. |
 | `libslic3r/bambustudio/libslic3r/Fill/FillFloatingConcentric.cpp` | Five crash/UB fixes: `is_floating` is kept the same length as `points` in both `rebase_at` (write the closure flag in place, never append); the floating-vertical-shell flag is read from the surviving line rather than one just erased; the extracted line's float flags are captured before `erase`/`insert` invalidate it; `prev`/`next` fall back to `curr` at the path ends instead of reading `path[-1]`/`path[size]`; the grid point buffer is owned by a vector that outlives the `EdgeGrid::Grid` query. Plus the engine's local `"../X.hpp"` includes rewritten as `<libslic3r/X.hpp>`. | Regenerated at v02.09.01.70: upstream changed the file once since v02.08.02.61 (the Arachne thresholds follow the nozzle that prints the fill, not the smallest one, and `wall_transition_length` is one nozzle diameter), and the override is that copy with the five fixes re-applied. The file is unchanged at v02.09.02.65 (`7aff212`). | No. All five are inside the fill path, and there is no front-end call site: the corrupting reads happen while a contour is resampled. The motivating input is `LV_nano_bag_rel_multipart.3mf` plates 2 and 3 (PR #25), where Windows PageHeap reported heap failure `0xC0000374`; the two use-after-frees were measured on a build whose only difference from the pin was elsewhere in the front end. |
 | `libslic3r/bambustudio/libslic3r/Thread.cpp`, `libslic3r/orcaslicer/libslic3r/Thread.cpp`, `libslic3r/snapmaker/libslic3r/Thread.cpp` | In `name_tbb_thread_pool_threads_set_locale()`, the wait for every TBB worker to reach the naming barrier (`cv.wait` at line 246 of the engine's `Thread.cpp`; line 259 in OrcaSlicer 2.5.2) gets one deadline, 1 s after the barrier starts, shared by every task (`cv.wait_until`). TBB does not promise to run all `max_concurrency` tasks at once, and a worker that is never woken held every other thread in that wait for ever: a macOS CI slice hung 21 min there. After the deadline a thread goes on, and tasks TBB runs in later waves do not wait again; a task that runs later still counts and wakes the rest. A task that stops waiting at the deadline still names its thread. Only a worker that never gets one of these tasks stays unnamed and keeps the process locale, which the command line never changes from "C". | No. The wait has no limit at any of the three pins. `Thread.cpp` is byte-identical in BambuStudio 926a719 and Snapmaker Orca bac6fd5; OrcaSlicer changed other parts of the file by v2.5.2 (`f92a7c0`), so its override is that release's file with the same change. None of the three files changed at the current pins (`7aff212`, `74449c7`, `e8f1aa0`). | No. `Print::process` calls it (BambuStudio `Print.cpp:1946`, OrcaSlicer `Print.cpp:3311`, Snapmaker Orca `Print.cpp:2411`), once per process, and the wait is local to it; the front end cannot reach it. |
 | `libslic3r/snapmaker/libslic3r/Fill/FillConcentric.cpp`, `libslic3r/snapmaker/libslic3r/Fill/FillConcentricInternal.cpp` | Each builds an `Arachne::WallToolPathsParams` and sets six of its eight members (`FillConcentric.cpp:86-91`, `FillConcentricInternal.cpp:30-35` at `bac6fd5`). `Arachne::WallToolPaths::removeSmallLines` reads the other two, `min_length_factor` and `is_top_or_bottom_layer` (`Arachne/WallToolPaths.cpp:682`), so leftover stack bytes decided which short odd lines of a concentric solid fill were dropped, and the same input could give different G-code from run to run. The overrides set the two members to 0.5 and false, the defaults OrcaSlicer gave them in `Arachne/WallToolPaths.hpp` (OrcaSlicer `e2fd46f82`). Plus the engine's local includes rewritten as `<libslic3r/X.hpp>`. | No. Snapmaker Orca 2.4.1, 2.4.2 and 2.4.3 (`4e2cec3`, the two files unchanged) leave the two members unset. OrcaSlicer has the fix from 2.5.0, so that engine needs no override. | No: the struct is built inside the engine's fill code. |

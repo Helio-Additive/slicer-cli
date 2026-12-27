@@ -724,7 +724,7 @@ jobs:
               EXTRA+=(-DCGAL_DIR="$CGAL_ORCA_DIR")
             fi
           fi
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
             -DENGINE=${{ matrix.engine }} \
@@ -776,6 +776,20 @@ jobs:
       - name: Build (Windows)
         if: runner.os == 'Windows'
         run: cmake --build build --config Release --parallel 16
+
+      - name: Check release hardening
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          python3 tests/test_hardening.py build/compile_commands.json "$ENGINE_BINARY"
+
+      - name: Test single-file Assimp I/O
+        if: matrix.engine == 'bambu' && runner.os != 'Windows'
+        shell: bash
+        run: |
+          cmake --build build --target test_assimp_io
+          mkdir build/io-test
+          (cd build/io-test && ../test_assimp_io)
 
       - name: Test existing G-code timing (${{ matrix.engine }})
         # Like the other build-tree tests: Windows runs this on the local
@@ -1502,7 +1516,7 @@ jobs:
               EXTRA+=(-DCGAL_DIR="$CGAL_ORCA_DIR")
             fi
           fi
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
             -DENGINE=${{ matrix.engine }} \
@@ -1554,6 +1568,20 @@ jobs:
       - name: Build (Windows)
         if: runner.os == 'Windows'
         run: cmake --build build --config Release --parallel 4
+
+      - name: Check release hardening
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          python3 tests/test_hardening.py build/compile_commands.json "$ENGINE_BINARY"
+
+      - name: Test single-file Assimp I/O
+        if: matrix.engine == 'bambu' && runner.os != 'Windows'
+        shell: bash
+        run: |
+          cmake --build build --target test_assimp_io
+          mkdir build/io-test
+          (cd build/io-test && ../test_assimp_io)
 
       - name: Test existing G-code timing (${{ matrix.engine }})
         # Like the other build-tree tests: Windows runs this on the local

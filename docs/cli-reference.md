@@ -51,7 +51,7 @@ OrcaSlicer or slicer-cli) comes first; other files are added to its plate.
 | Project or geometry 3MF | `.3mf` | all binaries |
 | STL, OBJ, AMF | `.stl`, `.obj`, `.amf` | all binaries |
 | STEP | `.step`, `.stp` | all binaries |
-| glTF, FBX | `.glb`, `.gltf`, `.fbx` | slicer_cli only (Bambu Studio engine) |
+| glTF, FBX | `.glb`, `.gltf`, `.fbx` | slicer_cli only (Bambu Studio engine). Embed buffers and textures in the input file. External buffers are unsupported and external textures are skipped. |
 | SVG | `.svg` | slicer_cli-orcaslicer and slicer_cli-snapmaker (the OrcaSlicer engines) |
 
 A project 3MF brings its printer, process, filaments and plates. Any other

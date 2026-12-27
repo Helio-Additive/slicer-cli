@@ -182,7 +182,7 @@ std::vector<std::string> named_input_files(CliRunContext& context, const CliOpti
 }
 
 /// The files the loaders read beside the models `paths` name (an OBJ's
-/// mtllib file and its textures, a glTF's buffers): the user's files too,
+/// mtllib file and its textures): the user's files too,
 /// named only inside the model, and the run reads them — check_run_outputs
 /// protects them the same way.
 static std::vector<std::string> model_side_files(const std::vector<std::string>& paths) {

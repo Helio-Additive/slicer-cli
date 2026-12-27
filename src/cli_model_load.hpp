@@ -63,9 +63,7 @@ std::string loadable_model_extensions();
 // reads an OBJ's mtllib files. For a model file (not an assemble-list part,
 // which cli_assemble reads with the mesh-only load_obj) BambuStudio's
 // Model::read_from_file also reads the map_Kd textures those name
-// (obj_to_textured_mesh), and for a glTF, GLB or FBX the files Assimp opens
-// plus the external textures (load_assimp_textured_model). STL, 3MF, AMF,
-// STEP and SVG loaders read only the file itself.
+// (obj_to_textured_mesh). The other loaders read only the file itself.
 std::vector<std::string> loader_side_files(const std::string& path, bool model_file);
 
 struct ModelLoadResult {
