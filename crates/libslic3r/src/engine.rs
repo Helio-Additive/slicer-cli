@@ -635,6 +635,10 @@ pub trait Engine: Send + Sync {
     /// (ToolOrderUtils.cpp `reorder_filaments_for_multi_nozzle_extruder`).
     fn layers_without_nozzle_keep_their_filaments(&self) -> bool;
 
+    /// Whether an extruder's nozzles are visited in ascending order after the one that printed last, instead of round
+    /// from that one (the same function; the two differ from three nozzles on).
+    fn nozzles_after_the_last_used_ascend(&self) -> bool;
+
     /// Whether the front end turns off the prime tower of a plate that prints one filament (cli_plate_settings.cpp
     /// `disable_unused_prime_tower`).
     fn front_end_disables_unused_prime_tower(&self) -> bool;
@@ -1655,6 +1659,9 @@ mod bambu_pin {
         }
         fn layers_without_nozzle_keep_their_filaments(&self) -> bool {
             false
+        }
+        fn nozzles_after_the_last_used_ascend(&self) -> bool {
+            true
         }
         fn front_end_disables_unused_prime_tower(&self) -> bool {
             true

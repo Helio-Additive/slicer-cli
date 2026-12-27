@@ -777,6 +777,11 @@ impl Engine for SnapmakerOrca {
         false
     }
 
+    /// Nor does anything ask this.
+    fn nozzles_after_the_last_used_ascend(&self) -> bool {
+        false
+    }
+
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         false
     }

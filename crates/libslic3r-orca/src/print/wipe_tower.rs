@@ -8,7 +8,9 @@ use super::{object_config, region_config, Print};
 use crate::belt_brim::make_belt_brims;
 use crate::belt_purge::{align_belt_purge_layers, plan_belt_purge, plans_belt_purge};
 use crate::g_code::{chain_print_object_instances, sort_object_instances_by_model_order};
-use crate::gcode::tool_ordering::{collect_sorted_used_filaments, get_flush_volumes_matrix, get_recommended_filament_maps, ToolOrdering, NO_EXTRUDER};
+use crate::gcode::tool_ordering::{
+    build_sequential_group_result, collect_sorted_used_filaments, get_flush_volumes_matrix, get_recommended_filament_maps, ToolOrdering, NO_EXTRUDER,
+};
 use crate::clipper_utils::{diff, intersection, offset, union_};
 use crate::extruder::cpp_max;
 use crate::gcode::wipe_tower::{wipe_tower_sparse_layers_skipped, ToolChangeResult, WipeTower as WipeTower1, WipeTowerSetup};
@@ -103,6 +105,8 @@ pub(crate) struct SequentialOrderings {
     first_layer_wall_extruder: Vec<Option<u32>>,
     /// `seq_mixed_resolution` of each object
     mixed_resolution: Vec<BTreeMap<u32, u32>>,
+    /// `Print::m_sequential_dynamic_orderings`: with the filament selector, the plan of each object by its index.
+    pub dynamic_orderings: BTreeMap<usize, ToolOrdering>,
 }
 
 /// The members of the print that `Print::update_filament_maps_to_config` (Print.cpp:4712-4810) and
@@ -220,8 +224,7 @@ fn first_print_z(print: &Print<'_>) -> f64 {
 }
 
 /// Print.cpp:3753-3889, the part of the step `psSkirtBrim` for a print by object. It writes the maps of the filaments and
-/// the group of the nozzles into the print. The choice of a nozzle for each filament on each layer
-/// (`is_dynamic_group_reorder()`) is refused where the orderings are sorted.
+/// the group of the nozzles into the print.
 fn sequential_orderings(print: &mut Print<'_>) -> Result<SequentialOrderings, String> {
     // Order object instances for sequential print.
     let objects_by_model_order: Vec<usize> = sort_object_instances_by_model_order(print).iter().map(|instance| instance.object_idx).collect();
@@ -251,10 +254,11 @@ fn sequential_orderings(print: &mut Print<'_>) -> Result<SequentialOrderings, St
     sort_remove_duplicates(&mut first_layer_used_filaments);
     let used_filaments = collect_sorted_used_filaments(&all_filaments);
 
+    let unprintables = print.unprintables(&used_filaments)?;
     // Selector (per-layer regroup) prints skip the static grouping: their print-wide result
     // is stitched from the per-object plans after the ordering loop below.
-    if !print.is_dynamic_group_reorder() {
-        let unprintables = print.unprintables(&used_filaments)?;
+    let dynamic_reorder = print.is_dynamic_group_reorder();
+    if !dynamic_reorder {
         let map_mode = print.get_filament_map_mode();
         // Grouping returns a nozzle-aware result; the 1-based extruder map for the by-object
         // path is derived from it. It is computed in every static map mode (in manual modes it
@@ -291,19 +295,68 @@ fn sequential_orderings(print: &mut Print<'_>) -> Result<SequentialOrderings, St
     let mut first_layer_wall_extruder = vec![None; print.objects().len()];
     let mut mixed_resolution = vec![BTreeMap::new(); print.objects().len()];
     let mut initial_extruder_id = NO_EXTRUDER;
+    let mut dynamic_orderings: BTreeMap<usize, ToolOrdering> = BTreeMap::new();
+    let mut prev_planned_object = None;
+    let mut seq_last_extruder = NO_EXTRUDER;
+    let mut nozzle_status = NozzleStatusRecorder::default();
+    let mut nozzle_map_per_layer: Vec<Vec<i32>> = Vec::new();
+    let mut stitched_layer_filaments: Vec<Vec<u32>> = Vec::new();
     for &object_idx in &objects_by_model_order {
-        let mut tool_ordering = ToolOrdering::new_for_object(print, object_idx, initial_extruder_id, false);
-        first_layer_wall_extruder[object_idx] = tool_ordering.object_first_layer_wall_extruders(object_idx).first().copied();
-        tool_ordering.sort_and_build_data_of_object(print, object_idx, initial_extruder_id, false)?;
-        if let Some(first) = tool_ordering.layer_tools().first() {
-            mixed_resolution[object_idx] = first.mixed_filament_resolution.clone();
-        }
+        let made;
+        let tool_ordering = if dynamic_reorder {
+            if prev_planned_object != Some(object_idx) {
+                // Plan each unique object once, threading the physical nozzle occupancy and
+                // the previous object's last filament into the next plan; repeated instances
+                // of an object reuse the plan, mirroring the export loop's reuse.
+                let mut ordering = ToolOrdering::new_for_object(print, object_idx, seq_last_extruder, false);
+                first_layer_wall_extruder[object_idx] = ordering.object_first_layer_wall_extruders(object_idx).first().copied();
+                ordering.set_nozzle_status(&nozzle_status);
+                ordering.sort_and_build_data_of_object(print, object_idx, seq_last_extruder, false)?;
+                nozzle_status = ordering.get_nozzle_status().clone();
+                if ordering.last_extruder() != NO_EXTRUDER {
+                    seq_last_extruder = ordering.last_extruder();
+                }
+                nozzle_map_per_layer.extend_from_slice(ordering.get_layered_nozzle_group_result().get_layer_filament_nozzle_maps());
+                // Orca: the stitch input comes from the same orderings that produced the
+                // per-layer maps. layer_tools() of a sorted
+                // ordering already carries the planned per-layer filament order.
+                stitched_layer_filaments.extend(ordering.layer_tools().iter().map(|layer_tools| layer_tools.extruders.clone()));
+                dynamic_orderings.insert(object_idx, ordering);
+                prev_planned_object = Some(object_idx);
+            }
+            &dynamic_orderings[&object_idx]
+        } else {
+            let mut ordering = ToolOrdering::new_for_object(print, object_idx, initial_extruder_id, false);
+            first_layer_wall_extruder[object_idx] = ordering.object_first_layer_wall_extruders(object_idx).first().copied();
+            ordering.sort_and_build_data_of_object(print, object_idx, initial_extruder_id, false)?;
+            if let Some(first) = ordering.layer_tools().first() {
+                mixed_resolution[object_idx] = first.mixed_filament_resolution.clone();
+            }
+            made = ordering;
+            &made
+        };
         initial_extruder_id = tool_ordering.first_extruder();
         if initial_extruder_id != NO_EXTRUDER {
             print_extruders.extend_from_slice(&tool_ordering.tools_for_layer(first_print_z).extruders);
         }
     }
-    Ok(SequentialOrderings { objects_by_model_order, first_layer_used_filaments, used_filaments, print_extruders, first_layer_wall_extruder, mixed_resolution })
+    if dynamic_reorder && print.objects().len() > 1 {
+        // Stitch the per-object plans into one print-wide selector result. A single-object
+        // sequential print publishes (and writes back) from its own ordering instead: the
+        // per-object publish gate treats one object as not sequential.
+        let stitched = build_sequential_group_result(print, nozzle_map_per_layer, &stitched_layer_filaments, &used_filaments, &unprintables)?;
+        print.set_nozzle_group_result(Arc::new(stitched.clone()));
+        print.update_to_config_by_nozzle_group_result(&stitched)?;
+    }
+    Ok(SequentialOrderings {
+        objects_by_model_order,
+        first_layer_used_filaments,
+        used_filaments,
+        print_extruders,
+        first_layer_wall_extruder,
+        mixed_resolution,
+        dynamic_orderings,
+    })
 }
 
 /// The step `psSkirtBrim` of `Print::process()` before it makes the brim (Print.cpp:3890-3937): `objPrintVec`, with the

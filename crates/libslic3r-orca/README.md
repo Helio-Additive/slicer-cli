@@ -6,8 +6,10 @@ What the three engines share is in [`crates/libslic3r`](../libslic3r); nothing s
 ## Status
 
 Of 974 jobs, compared with OrcaSlicer's own C++ at `74449c7`, 929 are byte-identical and 43 are refused by both programs; the
-two others have random fuzzy skin. Belt printers, the choice of a nozzle per layer and the calibration prints are not
-compared yet. `slicer_cli-rust` carries this crate and picks it with `--engine orca`, and still
+two others have random fuzzy skin. The choice of a nozzle per layer (`--enable-filament-dynamic-map=1`) adds 81 jobs on printers
+with several nozzles: 78 are byte-identical and three are refused by both programs, and `tests/rust-engine/nozzles_of_each_layer.py`
+checks a selection. Of 118 jobs on belt printers 107 are byte-identical and 11 are refused by both programs. The calibration prints
+are not compared yet. `slicer_cli-rust` carries this crate and picks it with `--engine orca`, and still
 refuses to slice with it; use `slicer_cli-orcaslicer`. `UNFINISHED_ENGINE=1` lets the
 run through, for work on the port.
 
@@ -20,7 +22,7 @@ changes writes lines that only set a speed, which the C++ program without them d
 functions of the same name (`is_just_line_with_extrude_set_speed_tag`, in PressureEqualizer.cpp and
 PelletPressureEqualizer.cpp) end up as one in that build. `tests/rust-engine/pellet_printers.py` checks a selection.
 
-Here today, from the pin (`references/OrcaSlicer`, `f92a7c0`, OrcaSlicer 2.5.2), each checked against the C++:
+Here today, from the pin (`references/OrcaSlicer`, `74449c7`, OrcaSlicer 2.5.4), each checked against the C++:
 
 | File | What it is |
 |-|-|

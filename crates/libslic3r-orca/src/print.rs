@@ -18,13 +18,16 @@ use crate::gcode::tool_ordering::{shared_nozzle_volume_type, ToolOrdering, Unpri
 use crate::print_apply::print_config_diffs;
 use crate::print_config::bed_exclude::active_bed_exclude_volume_mode;
 use crate::print_config::enums::{BedExcludeVolumeMode, BrimType, DraftShield, NozzleVolumeType, SkirtType, WipeTowerType};
-use crate::print_config::variants::{update_values_to_printer_extruders_for_multiple_filaments, FILAMENT_OPTIONS_WITH_VARIANT};
+use crate::print_config::variants::{
+    update_filament_config_values_for_multiple_extruders, update_values_to_printer_extruders_for_multiple_filaments, FilamentVariantUse, FILAMENT_OPTIONS_WITH_VARIANT,
+};
 use crate::print_config::{
     compute_filament_override_value, convert_to_nvt_type, get_extruder_nozzle_volume_count, get_index_for_extruder, has_multi_variant_filament, is_bbl_printer,
     nozzle_diameter_for_filament, support_different_extruders,
 };
 use crate::print_region::collect_object_printing_extruders;
-use libslic3r::multi_nozzle_utils::LayeredNozzleGroupResult;
+use libslic3r::filament_group_utils::update_used_filament_values;
+use libslic3r::multi_nozzle_utils::{LayeredNozzleGroupResult, NozzleInfo};
 use libslic3r_snapmaker::brim::make_brim_infill;
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r::bounding_box::{BoundingBox, BoundingBoxf, BoundingBoxf3};
@@ -34,7 +37,7 @@ use libslic3r::clipper_utils::cpp::{Offset, Offset2Ex, OffsetEx};
 use libslic3r::clipper_utils;
 use libslic3r::config::{
     CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionEnumsGeneric, ConfigOptionInt, ConfigOptionInts, ConfigOptionPointsGroups, ConfigOptionResolver, ConfigOptionString,
-    ConfigOptionStrings, DynamicConfig,
+    ConfigOptionStrings, ConfigurationError, DynamicConfig,
 };
 use libslic3r::extrusion_entity::{ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole, ExtrusionPath, ExtrusionRole};
 use libslic3r::extrusion_entity_collection::ExtrusionEntityCollection;
@@ -977,49 +980,138 @@ impl<'a> Print<'a> {
                     .map_err(err)?;
             }
 
-            let extruder_retract_keys = libslic3r::print_config::config_def::print_config_def().extruder_retract_keys();
-            let filament_prefix = "filament_";
-            let mut print_diff: Vec<String> = Vec::new();
-            let mut filament_overrides = DynamicPrintConfig::default();
-            for opt_key in extruder_retract_keys {
-                let opt_new_filament = self.m_full_print_config.option(&format!("{filament_prefix}{opt_key}"));
-                let opt_new_machine = self.m_full_print_config.option(opt_key);
-                let opt_old_machine = self.m_config.option(opt_key);
+            self.apply_filament_overrides(&mut filament_map_2, expand_filaments).map_err(err)?;
+        }
+        self.update_filament_self_index_cache();
+        self.m_has_auto_filament_map_result = true;
+        Ok(())
+    }
 
-                if let Some(opt_new_filament) = opt_new_filament {
-                    let (Some(opt_old_machine), Some(opt_new_machine)) = (opt_old_machine, opt_new_machine) else {
-                        return Err(format!("the configuration has no option {opt_key}"));
-                    };
-                    compute_filament_override_value(
-                        opt_key,
-                        opt_old_machine,
-                        opt_new_machine,
-                        opt_new_filament,
-                        &self.m_full_print_config,
-                        &mut print_diff,
-                        &mut filament_overrides,
-                        &mut filament_map_2,
-                    )
-                    .map_err(err)?;
+    /// What `update_filament_maps_to_config` and `update_to_config_by_nozzle_group_result` have in common (Print.cpp:4814-4838,
+    /// 4943-4966): the retraction settings of the filaments over the printer's, and the values of the filaments' variants, from
+    /// the full configuration.
+    fn apply_filament_overrides(&mut self, slot_machine_indices: &mut Vec<i32>, expand_filaments: bool) -> CfgResult<()> {
+        let extruder_retract_keys = libslic3r::print_config::config_def::print_config_def().extruder_retract_keys();
+        let filament_prefix = "filament_";
+        let mut print_diff: Vec<String> = Vec::new();
+        let mut filament_overrides = DynamicPrintConfig::default();
+        for opt_key in extruder_retract_keys {
+            let Some(opt_new_filament) = self.m_full_print_config.option(&format!("{filament_prefix}{opt_key}")) else { continue };
+            let (Some(opt_old_machine), Some(opt_new_machine)) = (self.m_config.option(opt_key), self.m_full_print_config.option(opt_key)) else {
+                return Err(ConfigurationError::new(format!("the configuration has no option {opt_key}")));
+            };
+            compute_filament_override_value(
+                opt_key,
+                opt_old_machine,
+                opt_new_machine,
+                opt_new_filament,
+                &self.m_full_print_config,
+                &mut print_diff,
+                &mut filament_overrides,
+                slot_machine_indices,
+            )?;
+        }
+
+        if expand_filaments {
+            // `m_config` is a PrintConfig, which has no more options than its class.
+            let keys: Vec<String> = FILAMENT_OPTIONS_WITH_VARIANT
+                .iter()
+                .copied()
+                .chain(["filament_self_index"])
+                .filter(|key| self.m_config.option(key).is_some())
+                .map(str::to_owned)
+                .collect();
+            self.m_config.apply_only(&self.m_full_print_config, &keys, true)?;
+        }
+        if !print_diff.is_empty() {
+            self.m_filament_overrides.apply(&filament_overrides, true)?;
+            self.m_config.apply(&filament_overrides, true)?;
+        }
+        Ok(())
+    }
+
+    /// Print.cpp:4845-4885. False for a configuration without the types of its filaments or extruders.
+    fn collect_filament_variant_uses(group_result: &LayeredNozzleGroupResult, config: &DynamicPrintConfig, uses: &mut BTreeMap<usize, Vec<FilamentVariantUse>>) -> bool {
+        let opt_filament_type = config.option("filament_type").and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionStrings>());
+        let opt_extruder_type = config.option("extruder_type").and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionEnumsGeneric>());
+        let (Some(opt_filament_type), Some(opt_extruder_type)) = (opt_filament_type, opt_extruder_type) else { return false };
+
+        // `std::set<FilamentVariantUse>`: by the two types, with the extruder that came first.
+        let variant_set = |nozzles: &[NozzleInfo]| {
+            let mut variant_set: BTreeMap<(i32, i32), i32> = BTreeMap::new();
+            for nozzle in nozzles {
+                // Orca: a persisted result can outlive a printer swap; never index the extruder
+                // arrays with a stale nozzle record.
+                if let Some(&extruder_type) = usize::try_from(nozzle.extruder_id).ok().and_then(|id| opt_extruder_type.values.get(id)) {
+                    variant_set.entry((extruder_type, nozzle.volume_type as i32)).or_insert(nozzle.extruder_id);
                 }
             }
-
-            if expand_filaments {
-                // `m_config` is a PrintConfig, which has no more options than its class.
-                let keys: Vec<String> = FILAMENT_OPTIONS_WITH_VARIANT
-                    .iter()
-                    .copied()
-                    .chain(["filament_self_index"])
-                    .filter(|key| self.m_config.option(key).is_some())
-                    .map(str::to_owned)
-                    .collect();
-                self.m_config.apply_only(&self.m_full_print_config, &keys, true).map_err(err)?;
+            variant_set
+        };
+        for f_index in 0..opt_filament_type.values.len() {
+            let mut variants = variant_set(&group_result.get_nozzles_for_filament(f_index as i32));
+            // A filament the plan never routes (not printed) still needs a deterministic slot: take
+            // its default-map assignment from the result itself.
+            if variants.is_empty() {
+                variants = variant_set(group_result.get_nozzle_for_filament(f_index as i32, -1).as_slice());
             }
-            if !print_diff.is_empty() {
-                self.m_filament_overrides.apply(&filament_overrides, true).map_err(err)?;
-                self.m_config.apply(&filament_overrides, true).map_err(err)?;
+            // Filaments still without a variant stay absent from the map: the slot rebuild then
+            // resolves them from their static filament_map / filament_volume_map assignment.
+            if !variants.is_empty() {
+                let variant = |((extruder_type, nozzle_volume_type), extruder_id)| FilamentVariantUse { extruder_type, nozzle_volume_type, extruder_id };
+                uses.insert(f_index, variants.into_iter().map(variant).collect());
             }
         }
+        true
+    }
+
+    /// Print.cpp:4887-4970
+    pub fn update_to_config_by_nozzle_group_result(&mut self, group_result: &LayeredNozzleGroupResult) -> Result<(), String> {
+        let err = |e: ConfigurationError| e.to_string();
+        let derived_maps = group_result.get_extruder_map(false, -1); // 1-based
+        if derived_maps.is_empty() {
+            return Ok(());
+        }
+
+        if !group_result.is_support_dynamic_nozzle_map() {
+            // No filament actually migrated between nozzles, so the plan reduces to a single
+            // grouping: write all maps like the static paths do.
+            let sized = |values: &[i32], value: i32| if values.len() == derived_maps.len() { values.to_vec() } else { vec![value; derived_maps.len()] };
+            let base_filament_map = sized(self.m_config.ints("filament_map"), 1);
+            let base_volume_map = sized(self.m_config.ints("filament_volume_map"), NozzleVolumeType::NvtStandard.to_int());
+            let used_filaments = group_result.get_used_filaments();
+            return self.update_filament_maps_to_config(
+                update_used_filament_values(&base_filament_map, &derived_maps, &used_filaments).map_err(|e| e.to_string())?,
+                update_used_filament_values(&base_volume_map, &group_result.get_volume_map(-1), &used_filaments).map_err(|e| e.to_string())?,
+                group_result.get_nozzle_map(-1),
+            );
+        }
+
+        // Orca: keep the coarse per-filament extruder map published even though the per-layer truth
+        // lives in the grouping result. The write is direct: the full map
+        // write-back's single-slot rebuild would undo the per-variant expansion below.
+        ints_mut(&mut self.m_ori_full_print_config, "filament_map").map_err(err)?.values = derived_maps.clone();
+        ints_mut(&mut self.m_config, "filament_map").map_err(err)?.values = derived_maps.clone();
+
+        let mut filament_variant_uses = BTreeMap::new();
+        if !Self::collect_filament_variant_uses(group_result, &self.m_ori_full_print_config, &mut filament_variant_uses) {
+            // Degenerate config (no filament/extruder typing): fall back to the single-slot
+            // write-back so the maps and overrides stay coherent.
+            return self.update_filament_maps_to_config(derived_maps, Vec::new(), Vec::new());
+        }
+
+        let mut extruder_count = 1;
+        support_different_extruders(&self.m_ori_full_print_config, &mut extruder_count);
+        let mut nozzle_volume_types: Vec<Vec<i32>> = Vec::new();
+        let extruder_volume_type_count = get_extruder_nozzle_volume_count(&self.m_ori_full_print_config, extruder_count, &mut nozzle_volume_types);
+
+        // filament_map_2 keeps its apply-time (static) derivation here; the per-slot machine
+        // indices below key the override merge instead.
+        self.m_full_print_config = self.m_ori_full_print_config.clone();
+        let mut slot_machine_indices =
+            update_filament_config_values_for_multiple_extruders(&mut self.m_full_print_config, &filament_variant_uses, extruder_count, extruder_volume_type_count)
+                .map_err(err)?;
+        self.apply_filament_overrides(&mut slot_machine_indices, true).map_err(err)?;
         self.update_filament_self_index_cache();
         self.m_has_auto_filament_map_result = true;
         Ok(())
@@ -1554,7 +1646,14 @@ impl<'a> Print<'a> {
     }
 
     /// The tool ordering of an object printed by itself: `ToolOrdering(object, first_extruder)` and `sort_and_build_data`.
+    ///
+    /// GCode.cpp:3626-3646, 4668-4678: a print by object with the filament selector takes the plans that `Print::process` made,
+    /// with the state of the nozzles handed from object to object; planning again would start from another state.
     pub fn tool_ordering_of_object(&self, object_idx: usize, first_extruder: u32) -> Result<ToolOrdering, String> {
+        let planned = self.m_wipe_tower.sequential.as_ref().and_then(|sequential| sequential.dynamic_orderings.get(&object_idx));
+        if let Some(planned) = planned.filter(|_| self.is_dynamic_group_reorder()) {
+            return Ok(planned.clone());
+        }
         let mut tool_ordering = ToolOrdering::new_for_object(self, object_idx, first_extruder, false);
         // With one object it writes the maps of the filaments into the print again, which `process_skirt_brim` did before.
         tool_ordering.sort_and_build_data_of_object(&mut self.clone(), object_idx, first_extruder, false)?;

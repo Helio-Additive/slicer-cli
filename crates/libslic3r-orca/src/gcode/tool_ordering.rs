@@ -1,12 +1,10 @@
 //! OrcaSlicer's `GCode/ToolOrdering.cpp`: the filaments of each layer in the order they are printed.
-//!
-//! Not here: the selector's plan for each layer. The front end refuses the jobs that need it.
 
 mod mixed_filaments;
 mod nozzle_grouping;
 
-pub use nozzle_grouping::{get_recommended_filament_maps, shared_nozzle_volume_type, Unprintables};
-use nozzle_grouping::{build_group_result_from_map, check_filament_printable_after_group};
+pub use nozzle_grouping::{build_sequential_group_result, get_recommended_filament_maps, shared_nozzle_volume_type, Unprintables};
+use nozzle_grouping::{build_group_result_from_map, check_filament_printable_after_group, plan_nozzles_of_each_layer};
 
 use crate::belt_brim::{belt_brim, belt_brim_filament, belt_brim_prologue};
 use crate::clipper_utils::offset_ex;
@@ -20,7 +18,7 @@ use libslic3r::gcode::tool_order_utils::{reorder_filaments_for_minimum_flush_vol
 use libslic3r::geometry::ExPolygon;
 use libslic3r::layer::Layer;
 use libslic3r::libslic3r::{sort_remove_duplicates, EPSILON};
-use libslic3r::multi_nozzle_utils::{LayeredNozzleGroupResult, UnorderedMapInt};
+use libslic3r::multi_nozzle_utils::{LayeredNozzleGroupResult, NozzleStatusRecorder, UnorderedMapInt};
 use libslic3r::parameter_utils::LayerPrintSequence;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use crate::print_config::enums::FilamentMapMode;
@@ -561,6 +559,9 @@ pub struct ToolOrdering {
     m_last_layer_per_extruder: BTreeMap<u32, f64>,
     pub most_used_extruder: usize,
     m_nozzle_group_result: LayeredNozzleGroupResult,
+    /// What the nozzles hold before the plan of the filament selector, and after it.
+    m_initial_nozzle_status: NozzleStatusRecorder,
+    m_nozzle_status: NozzleStatusRecorder,
     /// `PrintObject::object_first_layer_wall_extruders` of each object collected, by its index: the 1-based filaments of the
     /// walls on its first layer.
     object_first_layer_wall_extruders: HashMap<usize, Vec<u32>>,
@@ -577,6 +578,8 @@ impl Default for ToolOrdering {
             m_last_layer_per_extruder: BTreeMap::new(),
             most_used_extruder: 0,
             m_nozzle_group_result: LayeredNozzleGroupResult::default(),
+            m_initial_nozzle_status: NozzleStatusRecorder::default(),
+            m_nozzle_status: NozzleStatusRecorder::default(),
             object_first_layer_wall_extruders: HashMap::new(),
             m_mixed: MixedLayers::default(),
         }
@@ -764,6 +767,16 @@ impl ToolOrdering {
     /// For single-nozzle printers this is one logical nozzle per extruder (nozzle id == extruder id).
     pub fn get_layered_nozzle_group_result(&self) -> &LayeredNozzleGroupResult {
         &self.m_nozzle_group_result
+    }
+
+    /// ToolOrdering.hpp:336-342. A print by object hands what the nozzles hold after one object to the plan of the next.
+    pub fn get_nozzle_status(&self) -> &NozzleStatusRecorder {
+        &self.m_nozzle_status
+    }
+
+    pub fn set_nozzle_status(&mut self, status: &NozzleStatusRecorder) {
+        self.m_initial_nozzle_status = status.clone();
+        self.m_nozzle_status = status.clone();
     }
 
     /// ToolOrdering.cpp:546-558, 613-621
@@ -1525,15 +1538,29 @@ impl ToolOrdering {
 
         // Dynamic (per-layer filament-selector) regroup. is_dynamic_group_reorder() gates on
         // enable_filament_dynamic_map (unset on every current profile).
-        if print.is_dynamic_group_reorder() {
-            return Err("OrcaSlicer's choice of a nozzle for each filament on each layer is not ported yet (ToolOrdering.cpp ToolOrdering::reorder_extruders_for_minimum_flush_volume)".into());
-        }
+        let dynamic_reorder = print.is_dynamic_group_reorder();
+        let mut filament_sequences: Vec<Vec<u32>> = Vec::new();
         // Orca: there is no is_sequential_print() helper, so the not-sequential check is mirrored with
         // the same predicate the static by-object gate below uses.
         let not_sequential = !print.is_by_object() || print.objects().len() == 1;
 
+        let grouping_result = if dynamic_reorder {
+            // Plan per-combo-range nozzle maps + filament orders, then wrap the per-layer maps in a selector result, which
+            // lights the GCode per-layer hotend/nozzle placeholders. filament_sequences is produced here, so
+            // the static reorder below is skipped for this branch.
+            self.m_nozzle_status = self.m_initial_nozzle_status.clone();
+            let (grouping_result, sequences) =
+                plan_nozzles_of_each_layer(print, &layer_filaments, &unprintables, &get_custom_seq, &used_filaments, &mut self.m_nozzle_status)?;
+            filament_sequences = sequences;
+            // A sequential per-object plan must not write its own map: the objects' plans are
+            // stitched print-wide afterwards and written back once from there.
+            if not_sequential {
+                print.update_to_config_by_nozzle_group_result(&grouping_result)?;
+            }
+            grouping_result
+        }
         // only check and map in sequence mode, in by object mode, we check the map in print.cpp
-        let grouping_result = if not_sequential {
+        else if not_sequential {
             let grouping_result = get_recommended_filament_maps(&layer_filaments, print, map_mode, &unprintables, &UnorderedMapInt::new())?;
             let derived_maps = grouping_result.get_extruder_map(false, -1); // 1-based extruder map
 
@@ -1581,7 +1608,7 @@ impl ToolOrdering {
 
         // The grouping result comes from the nozzle-centric engine. For single-nozzle-per-extruder printers
         // (incl. H2D) each filament resolves to nozzle_id == extruder_id, so GCode's static hotend/nozzle
-        // placeholders are unchanged. GCode consumes this via Print::get_layered_nozzle_group_result().
+        // placeholders are unchanged; dynamic mode resolves per-layer. GCode consumes this via Print::get_layered_nozzle_group_result().
         self.m_nozzle_group_result = grouping_result;
         // Orca: the ToolOrdering member is stored unconditionally, but the Print-level store is gated
         // behind the not-sequential check hoisted above.
@@ -1589,18 +1616,20 @@ impl ToolOrdering {
             print.set_nozzle_group_result(std::sync::Arc::new(self.m_nozzle_group_result.clone()));
         }
 
-        let maps_without_group = vec![0; filament_maps.len()];
-
-        let mut filament_sequences: Vec<Vec<u32>> = Vec::new();
-        reorder_filaments_for_minimum_flush_volume(
-            &filament_lists,
-            if print.is_bbl_printer() { &filament_maps } else { &maps_without_group }, // non-bbl printers do not support filament group yet
-            &layer_filaments,
-            &nozzle_flush_mtx,
-            Some(&get_custom_seq),
-            Some(&mut filament_sequences),
-            &HashMap::new(),
-        );
+        // The dynamic branch produced filament_sequences itself (per-layer selector plan); only the static
+        // path needs the extruder-map flush reorder here.
+        if !dynamic_reorder {
+            let maps_without_group = vec![0; filament_maps.len()];
+            reorder_filaments_for_minimum_flush_volume(
+                &filament_lists,
+                if print.is_bbl_printer() { &filament_maps } else { &maps_without_group }, // non-bbl printers do not support filament group yet
+                &layer_filaments,
+                &nozzle_flush_mtx,
+                Some(&get_custom_seq),
+                Some(&mut filament_sequences),
+                &HashMap::new(),
+            );
+        }
 
         for (lt, sequence) in self.m_layer_tools.iter_mut().zip(filament_sequences) {
             lt.extruders = sequence;

@@ -1,8 +1,6 @@
 //! The part of OrcaSlicer's `GCode/ToolOrdering.cpp` that groups the filaments on the nozzles of a Bambu Lab printer with
-//! two extruders: the context of `FilamentGroup`, Orca's preference for the master extruder and the result for each mode.
-//!
-//! Not here: the plan of the filament selector, which chooses a nozzle for each filament on each layer
-//! (`plan_filament_mapping_and_order_by_combo_ranges`).
+//! two extruders: the context of `FilamentGroup`, Orca's preference for the master extruder, the result for each mode, and
+//! the plan of the filament selector, which chooses a nozzle for each filament on each layer.
 
 use super::{collect_sorted_used_filaments, get_flush_volumes_matrix, get_other_layers_print_sequence, NVT_STANDARD, PVM_FAST};
 use crate::print::{object_config, Print};
@@ -11,19 +9,23 @@ use crate::print_config::get_extruder_nozzle_stats;
 use libslic3r::extruder::NozzleVolumeType as SharedNozzleVolumeType;
 use libslic3r::filament_group::{
     calc_filament_group_for_manual_multi_nozzle, calc_filament_group_for_match_multi_nozzle, select_best_group_for_ams, FGMode, FGStrategy, FilamentGroup,
-    FilamentGroupContext,
+    FilamentGroupContext, FilamentPlanRes,
 };
 use libslic3r::filament_group_utils::{
     build_extruder_nozzle_list, build_machine_filaments, calc_max_group_size, collect_unprintable_limits, remove_intersection, Color, FilamentInfo,
     FilamentUsageType,
 };
 use libslic3r::filament_mixer::expand_mixed_filaments;
-use libslic3r::gcode::tool_order_utils::FlushMatrix;
-use libslic3r::multi_nozzle_utils::{build_nozzle_list, CreateFromNozzleCount, LayeredNozzleGroupResult, NozzleGroupInfo, NozzleInfo, UnorderedMapInt};
+use crate::multi_nozzle_utils::normalize_nozzle_map_per_layer;
+use libslic3r::gcode::tool_order_utils::{reorder_filaments_for_multi_nozzle_extruder, FlushMatrix};
+use libslic3r::gcode::tool_ordering::refine_groups_by_nozzle_state;
+use libslic3r::multi_nozzle_utils::{
+    build_nozzle_list, CreateFromLayerMaps, CreateFromNozzleCount, LayeredNozzleGroupResult, NozzleGroupInfo, NozzleInfo, NozzleStatusRecorder, UnorderedMapInt,
+};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_config::enums::ExtruderType;
 use libslic3r_snapmaker::config_access::ConfigAccess;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// The filaments that an extruder or a nozzle cannot print, which the print gives to the grouping.
@@ -479,6 +481,132 @@ pub fn build_group_result_from_map(
     }
     let nozzle_list = build_default_nozzle_list(print_config, print_config.floats("nozzle_diameter").len())?;
     Ok(LayeredNozzleGroupResult::create(filament_map_0based, &nozzle_list, used_filaments).unwrap_or_default())
+}
+
+/// ToolOrdering.cpp:2176-2295. The per-layer regroup engine. Layers are grouped into
+/// contiguous runs sharing the same filament set ("combo ranges"); a NozzleStatusRecorder carries the
+/// physical nozzle occupancy across ranges so the selector rewards keeping an already-loaded filament.
+/// Per range: get_recommended_filament_maps -> refine_groups_by_Nozzle_State (nozzle re-match) ->
+/// reorder_filaments_for_multi_nozzle_extruder (in-range ordering). Emits a per-layer
+/// filament->nozzle match + filament order.
+fn plan_filament_mapping_and_order_by_combo_ranges(
+    print: &Print<'_>,
+    ctx: &FilamentGroupContext,
+    get_custom_seq: &dyn Fn(i32, &mut Vec<i32>) -> bool,
+    unprintables: &Unprintables,
+    tool_status: &mut NozzleStatusRecorder,
+) -> Result<Vec<FilamentPlanRes>, String> {
+    let layer_fils = &ctx.model_info.layer_filaments;
+    let mut results = vec![FilamentPlanRes::default(); layer_fils.len()];
+
+    // `range_filas_map`: the runs of layers with the same filaments, sorted and without repeats, from the bottom up.
+    let mut range_filas_map: Vec<(std::ops::Range<usize>, Vec<u32>)> = Vec::new();
+    for (layer_idx, layer) in layer_fils.iter().enumerate() {
+        let combo: Vec<u32> = BTreeSet::from_iter(layer.iter().copied()).into_iter().collect();
+        match range_filas_map.last_mut() {
+            _ if combo.is_empty() => {}
+            Some((range, last)) if range.end == layer_idx && *last == combo => range.end += 1,
+            _ => range_filas_map.push((layer_idx..layer_idx + 1, combo)),
+        }
+    }
+
+    let mut used_filaments: BTreeSet<u32> = BTreeSet::new();
+    let mut fil_noz_map = vec![-1; ctx.group_info.total_filament_num as usize]; // global filament -> nozzle map
+    let mut fil_first_nozzle_map: HashMap<usize, i32> = HashMap::new(); // filament -> first nozzle it used
+    for (range, combo) in range_filas_map {
+        // 1. layer_filaments for this range.
+        let range_layer_fils = &layer_fils[range.clone()];
+        used_filaments.extend(combo);
+
+        // 2. group the range.
+        let nozzle_filament_map = tool_status.get_nozzle_filament_map().clone();
+        let group_result = get_recommended_filament_maps(range_layer_fils, print, FilamentMapMode::FmmAutoForFlush as i32, unprintables, &nozzle_filament_map)?;
+
+        // 3. re-match logical nozzles to physical nozzles by the current nozzle state.
+        let new_group_result = refine_groups_by_nozzle_state(ctx, &group_result, &nozzle_filament_map);
+
+        let range_seq_function =
+            |layer_idx: i32, out_seq: &mut Vec<i32>| (layer_idx as usize) < range.len() && get_custom_seq(range.start as i32 + layer_idx, out_seq);
+
+        // 4. order the filaments within the range.
+        let mut fils_sequences: Vec<Vec<u32>> = Vec::new();
+        reorder_filaments_for_multi_nozzle_extruder(
+            &range_layer_fils[0],
+            &new_group_result,
+            range_layer_fils,
+            &ctx.model_info.flush_matrix,
+            Some(&range_seq_function),
+            Some(&mut fils_sequences),
+            tool_status,
+        );
+
+        // 5. store the range result + advance the nozzle state.
+        for &fil_id in fils_sequences.last().into_iter().flatten() {
+            if let Some(noz) = new_group_result.get_nozzle_for_filament(fil_id as i32, -1) {
+                fil_noz_map[fil_id as usize] = noz.group_id;
+                fil_first_nozzle_map.entry(fil_id as usize).or_insert(noz.group_id);
+
+                tool_status.set_current_extruder_id(noz.extruder_id);
+                tool_status.set_nozzle_status(noz.group_id, fil_id as i32, noz.extruder_id);
+            }
+        }
+
+        for (result, sequence) in results[range.clone()].iter_mut().zip(fils_sequences) {
+            result.fil_nozzle_match = fil_noz_map.clone();
+            result.fil_order = sequence.into_iter().map(|fil| fil as i32).collect();
+        }
+    }
+
+    // Fill any never-assigned slot with the filament's first nozzle (or nozzle 0).
+    for res in &mut results {
+        for (fil_id, noz_id) in res.fil_nozzle_match.iter_mut().enumerate().filter(|(_, noz_id)| **noz_id == -1) {
+            *noz_id = fil_first_nozzle_map.get(&fil_id).copied().filter(|_| used_filaments.contains(&(fil_id as u32))).unwrap_or(0);
+        }
+    }
+    Ok(results)
+}
+
+/// ToolOrdering.cpp:3102-3124: the nozzles and the order of the filaments on each layer, planned from the state
+/// `nozzle_status` of the nozzles, which it leaves as the last layer does.
+pub fn plan_nozzles_of_each_layer(
+    print: &Print<'_>,
+    layer_filaments: &[Vec<u32>],
+    unprintables: &Unprintables,
+    get_custom_seq: &dyn Fn(i32, &mut Vec<i32>) -> bool,
+    used_filaments: &[u32],
+    nozzle_status: &mut NozzleStatusRecorder,
+) -> Result<(LayeredNozzleGroupResult, Vec<Vec<u32>>), String> {
+    // `group_with_time` is off in every context (see `build_filament_group_context`).
+    let grouping_context =
+        build_filament_group_context(print, layer_filaments, unprintables, FilamentMapMode::FmmAutoForFlush as i32, nozzle_status.get_nozzle_filament_map())?;
+    let dynamic_plan_res = plan_filament_mapping_and_order_by_combo_ranges(print, &grouping_context, get_custom_seq, unprintables, nozzle_status)?;
+
+    let (nozzle_map_per_layer, filament_sequences): (Vec<Vec<i32>>, Vec<Vec<u32>>) =
+        dynamic_plan_res.into_iter().map(|res| (res.fil_nozzle_match, res.fil_order.into_iter().map(|fil| fil as u32).collect())).unzip();
+    let result = <LayeredNozzleGroupResult as CreateFromLayerMaps>::create(
+        &nozzle_map_per_layer,
+        &grouping_context.nozzle_info.nozzle_list,
+        used_filaments,
+        &filament_sequences,
+        false,
+    );
+    Ok((result.unwrap_or_default(), filament_sequences))
+}
+
+/// ToolOrdering.cpp:2297-2313 `ToolOrdering::build_sequential_group_result`: one result for a print by object, of the plans
+/// of its objects one after the other.
+pub fn build_sequential_group_result(
+    print: &Print<'_>,
+    mut nozzle_map_per_layer: Vec<Vec<i32>>,
+    layer_filaments: &[Vec<u32>],
+    used_filaments: &[u32],
+    unprintables: &Unprintables,
+) -> Result<LayeredNozzleGroupResult, String> {
+    normalize_nozzle_map_per_layer(&mut nozzle_map_per_layer, layer_filaments);
+    let context = build_filament_group_context(print, layer_filaments, unprintables, FilamentMapMode::FmmAutoForFlush as i32, &UnorderedMapInt::new())?;
+    let result =
+        <LayeredNozzleGroupResult as CreateFromLayerMaps>::create(&nozzle_map_per_layer, &context.nozzle_info.nozzle_list, used_filaments, layer_filaments, false);
+    Ok(result.unwrap_or_default())
 }
 
 /// ToolOrdering.cpp:102-118

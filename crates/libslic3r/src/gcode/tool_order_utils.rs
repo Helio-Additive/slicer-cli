@@ -3250,7 +3250,7 @@ pub fn reorder_filaments_for_multi_nozzle_extruder(
             }
             // ToolOrderUtils.cpp:1727  for (int j = 0; j < nozzle_count; ++j) {
             for j in 0..nozzle_count {
-                let nozzle_idx: i32 = if pin_tool_order_utils {
+                let nozzle_idx: i32 = if pin_tool_order_utils && crate::engine::engine().nozzles_after_the_last_used_ascend() {
                     // ToolOrderUtils.cpp:1728-1732 (pin 7aff212)
                     // Nozzles are traversed in ascending index order; only the nozzle used last
                     // on the previous layer is moved to the front. Rotating the whole order

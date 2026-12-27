@@ -614,6 +614,11 @@ impl Engine for BambuStudio {
         false
     }
 
+    /// ToolOrderUtils.cpp:1728-1732.
+    fn nozzles_after_the_last_used_ascend(&self) -> bool {
+        true
+    }
+
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         true
     }

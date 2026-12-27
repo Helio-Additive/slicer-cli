@@ -7,7 +7,7 @@ use libslic3r::config::{
     ConfigurationError, FloatOrPercent,
 };
 use libslic3r::print_config::config_def::{print_config_def, DynamicPrintConfig};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 /// PrintConfig.cpp:10105-10153 `std::set<std::string> print_options_with_variant`: of a process.
@@ -254,6 +254,77 @@ pub fn update_values_to_printer_extruders_for_multiple_filaments(
         }
     }
     Ok(())
+}
+
+/// PrintConfig.hpp:895-908 `struct FilamentVariantUse`: a variant that a filament prints through, with the first extruder seen
+/// using it (0-based).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FilamentVariantUse {
+    pub extruder_type: i32,
+    pub nozzle_volume_type: i32,
+    pub extruder_id: i32,
+}
+
+/// PrintConfig.cpp:12023-12139 `void DynamicPrintConfig::update_filament_config_values_for_multiple_extruders(printer_config,
+/// filament_variant_uses, extruder_count, extruder_nozzle_volume_count, key_set, id_name, variant_name, slot_machine_indices)`
+/// with the keys and names its callers give it, which are those of the function above: one value for each variant that a
+/// filament prints through, and one for a filament without any. `printer_config` is the configuration itself, or a copy of it.
+/// Returns `slot_machine_indices`, the place of each value's variant among the printer's.
+pub fn update_filament_config_values_for_multiple_extruders(
+    this: &mut DynamicPrintConfig,
+    filament_variant_uses: &BTreeMap<usize, Vec<FilamentVariantUse>>,
+    extruder_count: i32,
+    extruder_nozzle_volume_count: i32,
+) -> CfgResult<Vec<i32>> {
+    let (id_name, variant_name) = ("filament_self_index", "filament_extruder_variant");
+    let mut slot_machine_indices = Vec::new();
+    let Some(filament_maps) = ints_of(this, "filament_map") else { return Ok(slot_machine_indices) };
+    let (Some(opt_extruder_type), Some(opt_nozzle_volume_type)) = (enums_of(this, "extruder_type"), enums_of(this, "nozzle_volume_type")) else {
+        return Ok(slot_machine_indices);
+    };
+    // Orca: same sizing guard as the single-slot rebuild above.
+    let filament_volume_maps = ints_of(this, "filament_volume_map").filter(|map| map.len() == filament_maps.len() && !map.is_empty());
+    let opt_ids = ints_of(this, id_name);
+
+    let mut slot_param_indices: Vec<usize> = Vec::with_capacity(filament_maps.len() * 2);
+    let mut resolve_slot = |f_index: usize, extruder_type: i32, nozzle_volume_type: i32, extruder_id_1based: i32| {
+        let param_index = get_index_for_extruder(this, f_index as i32 + 1, id_name, extruder_type, nozzle_volume_type, variant_name, 1);
+        slot_param_indices.push(usize::try_from(param_index).unwrap_or_else(|_| {
+            opt_ids.as_ref().and_then(|ids| ids.iter().position(|&id| id == f_index as i32 + 1)).unwrap_or(0)
+        }));
+        // Orca: key each output slot to the machine slot of its own variant (the same
+        // derivation the per-filament slot map uses), so the retract-override nil fallback
+        // stays aligned when a filament occupies more than one slot.
+        let machine_index = get_index_for_extruder(this, extruder_id_1based, "print_extruder_id", extruder_type, nozzle_volume_type, "print_extruder_variant", 1);
+        slot_machine_indices.push(machine_index.max(0));
+    };
+    for (f_index, &extruder) in filament_maps.iter().enumerate() {
+        if let Some(uses) = filament_variant_uses.get(&f_index).filter(|uses| !uses.is_empty()) {
+            for variant in uses {
+                resolve_slot(f_index, variant.extruder_type, variant.nozzle_volume_type, variant.extruder_id + 1);
+            }
+        } else {
+            let extruder_type = get_at(&opt_extruder_type, extruder - 1);
+            let mut nozzle_volume_type = get_at(&opt_nozzle_volume_type, extruder - 1);
+            if extruder_nozzle_volume_count > extruder_count || nozzle_volume_type == NozzleVolumeType::NvtHybrid as i32 {
+                if let Some(filament_volume_maps) = &filament_volume_maps {
+                    nozzle_volume_type = filament_volume_maps[f_index];
+                }
+            }
+            resolve_slot(f_index, extruder_type, nozzle_volume_type, extruder);
+        }
+    }
+
+    // the id list itself last: the slot resolution above still needs the original ids
+    for key in FILAMENT_OPTIONS_WITH_VARIANT.iter().copied().chain([id_name]) {
+        if print_config_def().get(key).is_none() {
+            continue;
+        }
+        if let Some(opt) = this.option_mut(key, false)? {
+            gather(opt, &slot_param_indices);
+        }
+    }
+    Ok(slot_machine_indices)
 }
 
 /// PrintConfig.cpp:11453-11465 `void ensure_filament_variant_columns(DynamicPrintConfig &config, size_t filament_count)`

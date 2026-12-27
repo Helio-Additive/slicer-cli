@@ -60,6 +60,7 @@ pub mod marching_squares;
 pub mod material_type;
 pub mod model;
 pub mod multi_material_segmentation;
+pub mod multi_nozzle_utils;
 pub mod pellet_adaptive_layers;
 pub mod perimeter_generator;
 pub mod perimeter_generator_arachne;
@@ -705,6 +706,11 @@ impl Engine for OrcaSlicer {
     /// ToolOrderUtils.cpp:1409-1418.
     fn layers_without_nozzle_keep_their_filaments(&self) -> bool {
         true
+    }
+
+    /// ToolOrderUtils.cpp:1474-1476.
+    fn nozzles_after_the_last_used_ascend(&self) -> bool {
+        false
     }
 
     fn front_end_disables_unused_prime_tower(&self) -> bool {

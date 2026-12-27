@@ -427,6 +427,14 @@ fi
 # Pellet printers of OrcaSlicer through --engine orca, which is not switched on yet either: the flow ramps, the heating zones,
 # the cooling and the adaptive layers of libslic3r/orcaslicer-pellet.
 expect_exit pellet-printers 0 -- python3 "$ROOT/tests/rust-engine/pellet_printers.py" "$BIN"
+# The nozzle of each filament chosen layer by layer (--enable-filament-dynamic-map=1), on a printer with a rack of nozzles.
+expect_exit nozzles-of-each-layer 0 -- python3 "$ROOT/tests/rust-engine/nozzles_of_each_layer.py" "$BIN"
+
+# The print settings as flags: numbers, percentages, lists, names, yes-or-no settings, and what is refused; slicer_cli's
+# exit status, G-code byte for byte, error lines and events. Recorded for the engine of 7aff212 alone.
+if [ "${PIN_7AFF212_VERSION:-1}" != 0 ]; then
+expect_exit setting-flags 0 -- python3 "$ROOT/tests/rust-engine/setting_flags.py" "$BIN"
+fi
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
