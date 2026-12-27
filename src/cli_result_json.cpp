@@ -194,6 +194,21 @@ static std::vector<std::string> model_side_files(const std::vector<std::string>&
 }
 
 
+/// settings_replaced_values: the plate's replaced settings with the file's value,
+/// as the engine reads it, and the printed one. A plate that failed before its
+/// settings were final has no printed value.
+static json replaced_values(const PlateOutcome& p) {
+    json list = json::array();
+    for (const std::string& key : p.settings_replaced_by_presets) {
+        const auto file = p.replaced_file_values.find(key);
+        const auto used = p.replaced_used_values.find(key);
+        list.push_back({{"key", key},
+                        {"file_value", file != p.replaced_file_values.end() && !file->second.empty() ? json(file->second.front()) : json(nullptr)},
+                        {"used_value", used != p.replaced_used_values.end() ? json(used->second) : json(nullptr)}});
+    }
+    return list;
+}
+
 bool write_result_json(CliRunContext& context, const std::string& outputdir, int code, int plate_id,
                               const std::string& error_string,
                               const std::vector<PlateOutcome>& outcomes,
@@ -352,6 +367,14 @@ bool write_result_json(CliRunContext& context, const std::string& outputdir, int
     for (const PlateOutcome& p : outcomes)
         replaced.insert(p.settings_replaced_by_presets.begin(), p.settings_replaced_by_presets.end());
     j["settings_replaced_by_presets"] = std::vector<std::string>(replaced.begin(), replaced.end());
+    // Plates can print a setting with different values: one entry for each.
+    std::set<std::pair<std::string, json>> replaced_with_values;   // by key, as the list above
+    for (const PlateOutcome& p : outcomes)
+        for (const json& entry : replaced_values(p))
+            replaced_with_values.emplace(entry["key"].get<std::string>(), entry);
+    j["settings_replaced_values"] = json::array();
+    for (const auto& [key, entry] : replaced_with_values)
+        j["settings_replaced_values"].push_back(entry);
     // The exported project's plates that have no picture, and the ones whose
     // picture this run drew (export_sliced_3mf).
     if (context.plates_without_pictures)
@@ -436,6 +459,7 @@ bool write_result_json(CliRunContext& context, const std::string& outputdir, int
         plate["gcode_file"] = p.gcode_path;
         plate["unknown_settings"] = p.unknown_settings;
         plate["settings_replaced_by_presets"] = p.settings_replaced_by_presets;
+        plate["settings_replaced_values"] = replaced_values(p);
         j["sliced_plates"].push_back(plate);
     }
     const boost::filesystem::path path = boost::filesystem::path(outputdir) / "result.json";

@@ -1,4 +1,4 @@
-// Parts of references/SnapmakerOrca/src/slic3r/GUI/3DScene.cpp at e8f1aa0, for
+// Parts of references/SnapmakerOrca/src/slic3r/GUI/3DScene.cpp at 4e2cec3, for
 // the plate pictures: the GLVolumes the official command line loads
 // (GLVolumeCollection::load_object_volume, Snapmaker_Orca.cpp 5547) and draws
 // (GLVolume::simple_render, called by render_thumbnail_internal). Each block

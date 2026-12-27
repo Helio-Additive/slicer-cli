@@ -159,9 +159,15 @@ if(NOT _snapmaker_resources_result STREQUAL "0")
 endif()
 
 get_filename_component(REF_SRC "${ENGINE_ROOT}/src" ABSOLUTE)
+if(ENGINE STREQUAL "orca")
+  include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/pellet_engine.cmake")
+  pellet_engine(PELLET_SRC "${REF_SRC}" "${CMAKE_CURRENT_SOURCE_DIR}/libslic3r/orcaslicer-pellet")
+else()
+  set(PELLET_SRC "${REF_SRC}")
+endif()
 
 # Primary source: exact engine reference files (do not edit these)
-set(LIBSLIC3R_REF_DIR "${REF_SRC}/libslic3r")
+set(LIBSLIC3R_REF_DIR "${PELLET_SRC}/libslic3r")
 
 # Override/patch layer: place files here to shadow the reference 1-for-1
 set(LIBSLIC3R_DIR "${VENDOR}/libslic3r")
@@ -271,7 +277,7 @@ if(ENGINE STREQUAL "bambu" OR ENGINE STREQUAL "snapmaker")
       NO_DEFAULT_PATH)
     if(NOT CGAL_FOUND AND ENGINE STREQUAL "snapmaker")
       message(FATAL_ERROR
-        "Snapmaker Orca v2.4.2 requires the Bambu-patched CGAL 5.4 it pins. "
+        "Snapmaker Orca v2.4.3 requires the Bambu-patched CGAL 5.4 it pins. "
         "Run ENGINE=snapmaker ./install_deps.sh, or set CGAL_DIR to its project-managed package.")
     elseif(NOT CGAL_FOUND)
       message(FATAL_ERROR
@@ -349,7 +355,8 @@ else()
     set(OpenCASCADE_DIR "/opt/slicer-cli/occt-8.0/lib/cmake/opencascade"
         CACHE PATH "Pinned OpenCASCADE 8.0.1 package directory")
   endif()
-  # OpenCASCADE — Homebrew installs as "opencascade"
+  # OpenCASCADE — Homebrew's keg is "opencascade" (macOS: the 7.9.3 that
+  # install_deps.sh pins for Bambu Studio and Snapmaker Orca)
   find_package(OpenCASCADE QUIET)
   if(NOT OpenCASCADE_FOUND)
     find_package(OpenCASCADE QUIET PATHS
@@ -358,7 +365,7 @@ else()
   endif()
 endif()
 if(NOT OpenCASCADE_FOUND)
-  message(FATAL_ERROR "OpenCASCADE (OCCT) not found. Install: brew install opencascade")
+  message(FATAL_ERROR "OpenCASCADE (OCCT) not found. macOS: ENGINE=${ENGINE} ./install_deps.sh. Windows: docs/building.md.")
 endif()
 
 # Qhull — cmake package ships as "Qhull" with targets like Qhull::qhullcpp
@@ -449,7 +456,8 @@ configure_file("${_ver_in}" "${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h" @O
 include_directories(
     "${VENDOR}"                   # override: "libslic3r/..." overrides
     "${LIBIGL_DIR}"               # libigl tree (patched copy for BBS, deps_src for Orca)
-    "${REF_SRC}"                  # reference: "libslic3r/..." fallback + (BBS) sub-lib headers
+    "${PELLET_SRC}"                  # reference: "libslic3r/..." fallback + (BBS) sub-lib headers
+    "${REF_SRC}"
     "${SUBLIB_DIR}"               # sub-lib roots (nanosvg/, etc.) — == REF_SRC for bambu
     "${SUBLIB_DIR}/nanosvg"       # nanosvg bare-include path: #include "nanosvg.h"
     "${CMAKE_CURRENT_BINARY_DIR}" # libslic3r_version.h
@@ -760,6 +768,7 @@ target_compile_definitions(libslic3r_core PUBLIC
 #   4. LIBSLIC3R_REF_DIR  — reference headers: bare "Foo.hpp" fallback
 target_include_directories(libslic3r_core PUBLIC
     "${VENDOR}"
+    "${PELLET_SRC}"
     "${REF_SRC}"
     "${LIBSLIC3R_DIR}"
     "${LIBSLIC3R_REF_DIR}"
@@ -781,6 +790,7 @@ add_library(libslic3r_cgal STATIC ${LIBSLIC3R_CGAL_SOURCES})
 
 target_include_directories(libslic3r_cgal PRIVATE
     "${VENDOR}"
+    "${PELLET_SRC}"
     "${REF_SRC}"
     "${LIBSLIC3R_DIR}"
     "${LIBSLIC3R_REF_DIR}"
@@ -863,6 +873,12 @@ if(ENGINE STREQUAL "orca" AND NOT OpenCASCADE_VERSION VERSION_EQUAL "8.0.1")
   message(FATAL_ERROR
     "OrcaSlicer needs OpenCASCADE 8.0.1 with its patch; found ${OpenCASCADE_VERSION} at ${OpenCASCADE_DIR}. "
     "Linux and macOS: ENGINE=orca ./install_deps.sh. Windows: docs/building.md.")
+endif()
+# Format/STEP.cpp of the other two does not compile against OpenCASCADE 8 (TDF_LabelSequence).
+if(NOT ENGINE STREQUAL "orca" AND NOT OpenCASCADE_VERSION VERSION_LESS "8")
+  message(FATAL_ERROR
+    "ENGINE=${ENGINE} needs OpenCASCADE 7; found ${OpenCASCADE_VERSION} at ${OpenCASCADE_DIR}. "
+    "Linux and macOS: ENGINE=${ENGINE} ./install_deps.sh. Windows: docs/building.md.")
 endif()
 if(OpenCASCADE_VERSION VERSION_LESS "7.8")
   # Old OCCT layout (< 7.8)
@@ -1090,6 +1106,7 @@ target_include_directories(slicer_cli_pictures BEFORE PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_include_directories(slicer_cli_pictures PRIVATE
     "${VENDOR}"
+    "${PELLET_SRC}"
     "${REF_SRC}"
     "${LIBSLIC3R_DIR}"
     "${LIBSLIC3R_REF_DIR}"
@@ -1140,6 +1157,7 @@ if(ENGINE STREQUAL "snapmaker")
 endif()
 target_include_directories(slicer_cli PRIVATE
     "${VENDOR}"
+    "${PELLET_SRC}"
     "${REF_SRC}"
     "${LIBSLIC3R_DIR}"
     "${LIBSLIC3R_REF_DIR}"
@@ -1192,6 +1210,7 @@ add_executable(layout_spike src/layout_spike.cpp src/arrange_harness.cpp)
 target_link_libraries(layout_spike PRIVATE libslic3r_core)
 target_include_directories(layout_spike PRIVATE
     "${VENDOR}"
+    "${PELLET_SRC}"
     "${REF_SRC}"
     "${LIBSLIC3R_DIR}"
     "${LIBSLIC3R_REF_DIR}"

@@ -1,4 +1,4 @@
-// Copied from references/SnapmakerOrca/src/slic3r/GUI/GLModel.cpp at e8f1aa0
+// Copied from references/SnapmakerOrca/src/slic3r/GUI/GLModel.cpp at 4e2cec3
 // for the plate pictures. Edit, marked "slicer-cli:": GLModel::render draws with
 // the shader in use, which the upstream asks the app for (wxGetApp(), whose
 // get_current_shader is its OpenGLManager's, GUI_App.hpp 811); here it asks the

@@ -9,7 +9,7 @@ A command-line slicer: one front end, three slicing engines. It ships three
 programs, `slicer_cli` (Bambu Studio engine, source pin `7aff212`),
 `slicer_cli-orcaslicer` (OrcaSlicer engine, pin `74449c7`) and
 `slicer_cli-snapmaker` (Snapmaker Orca engine, a Snapmaker fork of OrcaSlicer,
-pin `e8f1aa0`), for Linux x86_64,
+pin `4e2cec3`), for Linux x86_64,
 Linux arm64, macOS arm64 and Windows x86_64. Flags that share a name with the desktop apps'
 own command lines behave the same way.
 

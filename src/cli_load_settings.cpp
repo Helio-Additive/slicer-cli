@@ -38,6 +38,7 @@
 
 #include "cli_events.hpp"
 #include "cli_nozzle_diameter.hpp"
+#include "cli_project_load.hpp"
 #include "desktop_presets.hpp"
 #include "cli_user_presets.hpp"
 #ifdef ENGINE_SNAPMAKER
@@ -1736,6 +1737,27 @@ static std::set<std::string> maker_keys_to_keep(const std::string& project_diffe
     return keep;
 }
 
+/// The process settings the project file lists as changed by its maker that the
+/// load over the system presets took off the list, with their values. The load
+/// lists again what differs from today's preset, as the desktop does
+/// (PresetBundle::full_fff_config), so a maker's value that today's preset now
+/// has too is no change any more. The desktop then has nothing to transfer to
+/// another process, and neither has maker_keys_to_keep.
+static DynamicPrintConfig maker_settings_off_the_list(const std::vector<std::string>& file_different,
+                                                      const std::string& project_different,
+                                                      const DynamicPrintConfig& m_print_config) {
+    DynamicPrintConfig values;
+    std::vector<std::string> file, project;
+    if (!file_different.empty())
+        unescape_strings_cstyle(file_different[0], file);
+    unescape_strings_cstyle(project_different, project);
+    for (const std::string& key : file)
+        if (!key.empty() && key != "compatible_printers" && std::find(project.begin(), project.end(), key) == project.end())
+            if (const ConfigOption* value = m_print_config.option(key))
+                values.set_key_value(key, value->clone());
+    return values;
+}
+
 /// different_settings_to_system[0] after the maker's kept keys joined the
 /// list the brought process states.
 static std::string with_maker_keys(const std::string& brought_different, const std::set<std::string>& kept) {
@@ -3021,6 +3043,11 @@ StepResult merge_loaded_settings(const CliOptions& o, const ProjectFacts& facts_
                                           facts.current_extruder_count != merged_extruder_count;
     out.project_extruder_count = is_bbl_3mf ? facts.current_extruder_count : 0;
 
+    const DynamicPrintConfig maker_off_the_list = is_bbl_3mf
+        ? maker_settings_off_the_list(facts.current_different_settings, different_settings[0], m_print_config)
+        : DynamicPrintConfig();
+    const auto maker_variant_index = variant_index_lists(m_print_config);
+
     // The process into the print settings (B 3340-3406; O 2881-2945).
     int current_print_variant_count = facts.current_print_variant_count;
     std::vector<std::string>& print_compatible_printers = m_print_config.option<ConfigOptionStrings>("print_compatible_printers", true)->values;
@@ -3107,6 +3134,15 @@ StepResult merge_loaded_settings(const CliOptions& o, const ProjectFacts& facts_
             filament_count, new_nozzle_volume_type, current_nozzle_volume_type,
             filament_color_changed); step.code)
         return step;
+    // One whose value the merge changed did not stay, and is reported with the others.
+    for (const std::string& key : maker_off_the_list.keys()) {
+        const ConfigOption* maker = maker_off_the_list.option(key);
+        const ConfigOption* now   = m_print_config.option(key);
+        if (now == nullptr || same_setting_value(key, *maker, *now, maker_variant_index, m_print_config))
+            continue;
+        compatibility.maker_settings_not_kept.push_back(key);
+        compatibility.maker_values_not_kept[key] = maker->serialize();
+    }
     report_merged_settings(presets, filaments, merged_extruders, compatibility, out, filament_count,
             filament_color_changed);
     return StepResult();

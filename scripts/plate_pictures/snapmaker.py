@@ -3,7 +3,7 @@ sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(_
 from port import *
 E='references/SnapmakerOrca/src/slic3r/GUI/'
 P='src/plate_pictures/snapmaker/'
-PIN='e8f1aa0'
+PIN='4e2cec3'
 import os
 os.makedirs(P, exist_ok=True)
 

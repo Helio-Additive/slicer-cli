@@ -38,6 +38,8 @@ struct PlateOutcome {
     int         cli_code   = 0;    // CLI_SUCCESS, or the official CLI_* code of the failure
     std::string error_string;      // the official sentence for cli_code, plus specifics
     std::string refusal_note;      // appended to any refusal of this plate (set_outcome_failure)
+    std::string tower_misfit;      // the plate's prime tower cannot fit its bed: its size and the settings that change it
+    bool        tower_exceeds_bed = false; // it is larger than the bed itself, whatever stands beside it
     std::string error_reason;      // why it failed, beyond error_string: result.json error_reason
     std::string gcode_path;
     bool        exported   = false;
@@ -67,6 +69,7 @@ struct PlateOutcome {
     // the project was loaded the way its desktop app loads it.
     std::vector<std::string> settings_replaced_by_presets;
     std::map<std::string, std::vector<std::string>> replaced_file_values;  // each one's value in the file
+    std::map<std::string, std::string> replaced_used_values;  // and the value it printed with
     // The file's lists that index its per-variant values (print_extruder_id,
     // print_extruder_variant and the like), one entry per list value.
     std::map<std::string, std::vector<std::string>> file_variant_index;

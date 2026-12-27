@@ -45,6 +45,17 @@ void project_load_tower_inside_plate(Slic3r::DynamicPrintConfig& config, int pla
 /// official command line's reading.
 void project_load_tower_positions_per_plate(Slic3r::DynamicPrintConfig& config, int plate_count);
 
+/// Whether `used` is the value `stated` states: equal, one same value repeated
+/// a different number of times, or a per-variant list the print narrowed to its
+/// own variants. `stated_variant_index` holds the lists that index the stated
+/// values (variant_index_lists); `printed` holds the used value's own.
+bool same_setting_value(const std::string& key, const Slic3r::ConfigOption& stated, const Slic3r::ConfigOption& used,
+                        const std::map<std::string, std::vector<std::string>>& stated_variant_index,
+                        const Slic3r::DynamicPrintConfig& printed);
+
+/// The lists in `config` that index its per-variant values, by key.
+std::map<std::string, std::vector<std::string>> variant_index_lists(const Slic3r::DynamicPrintConfig& config);
+
 /// The settings whose value in the project file the presets replaced when the
 /// project was loaded the way its desktop app loads it: the desktop drops them
 /// without a word, and a caller that edited the file must be able to read what

@@ -117,20 +117,53 @@ static bool narrowed_file_value_printed(const std::string& key, const Slic3r::Co
         printed_id_option != nullptr ? printed_id_option->vserialize() : std::vector<std::string>();
     const bool match_ids = file_ids != file_index.end() && file_ids->second.size() == file_variants->second.size() &&
                            printed_ids.size() == printed_variant_names.size();
+    bool compared = false;   // no variant in common: the file's value printed nowhere
     for (size_t p = 0; p < printed_variant_names.size(); ++p) {
         size_t j = 0;
         while (j < file_variants->second.size() &&
                (file_variants->second[j] != printed_variant_names[p] || (match_ids && file_ids->second[j] != printed_ids[p])))
             ++j;
-        if (j == file_variants->second.size())
-            return false;
+        if (j == file_variants->second.size()) {
+            // A variant the file does not state at all: the new printer's preset
+            // adds it (the A1 mini's filaments hold a high flow value beside the
+            // standard one), and it replaces no value of the file. A variant the
+            // file states for another extruder is compared with that value.
+            const auto named = std::find(file_variants->second.begin(), file_variants->second.end(), printed_variant_names[p]);
+            if (named == file_variants->second.end())
+                continue;
+            j = size_t(named - file_variants->second.begin());
+        }
+        compared = true;
         for (size_t s = 0; s < stride; ++s)
             if (file_values[j * stride + s] != used_values[p * stride + s])
                 return false;
     }
-    return true;
+    return compared;
 }
 #endif
+
+bool same_setting_value(const std::string& key, const Slic3r::ConfigOption& stated, const Slic3r::ConfigOption& used,
+                        const std::map<std::string, std::vector<std::string>>& stated_variant_index,
+                        const Slic3r::DynamicPrintConfig& printed) {
+    if (stated == used || same_value_repeated(&stated, &used))
+        return true;
+#if !defined(ENGINE_SNAPMAKER)
+    return narrowed_file_value_printed(key, stated, used, stated_variant_index, printed);
+#else
+    // Snapmaker Orca has no per-variant settings.
+    (void)key; (void)stated_variant_index; (void)printed;
+    return false;
+#endif
+}
+
+std::map<std::string, std::vector<std::string>> variant_index_lists(const Slic3r::DynamicPrintConfig& config) {
+    std::map<std::string, std::vector<std::string>> lists;
+    for (const char* key : {"print_extruder_id", "print_extruder_variant", "printer_extruder_id",
+                            "printer_extruder_variant", "filament_self_index", "filament_extruder_variant"})
+        if (const auto* list = dynamic_cast<const Slic3r::ConfigOptionVectorBase*>(config.option(key)))
+            lists[key] = list->vserialize();
+    return lists;
+}
 
 void keep_replaced_printed_differently(std::vector<std::string>& replaced,
                                        const std::map<std::string, std::vector<std::string>>& file_values,
@@ -138,7 +171,6 @@ void keep_replaced_printed_differently(std::vector<std::string>& replaced,
                                        const Slic3r::DynamicPrintConfig& printed,
                                        const std::set<std::string>& command_line) {
     using namespace Slic3r;
-    (void)file_variant_index;   // Snapmaker Orca has no per-variant settings
     // The keys that index each preset type's per-variant lists, not settings
     // of the print: Preset::get_extruder_names_and_keysets (BambuStudio
     // Preset.cpp 957-980 at v02.09.01.70), and filament_self_index, which the
@@ -191,12 +223,8 @@ void keep_replaced_printed_differently(std::vector<std::string>& replaced,
                                           } catch (const std::exception&) {
                                               continue;
                                           }
-                                          if (*stated == *used || same_value_repeated(stated.get(), used))
+                                          if (same_setting_value(key, *stated, *used, file_variant_index, printed))
                                               return true;
-#if !defined(ENGINE_SNAPMAKER)
-                                          if (narrowed_file_value_printed(key, *stated, *used, file_variant_index, printed))
-                                              return true;
-#endif
                                       }
                                       return false;
                                   }),

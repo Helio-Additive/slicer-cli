@@ -45,6 +45,13 @@ preserved under AGPLv3.
                         https://github.com/Snapmaker/OrcaSlicer
                         AGPLv3.
 
+  GingerSlicer        — Fork of OrcaSlicer maintained by Ginger Additive for
+                        pellet printers. The pellet printer features of the
+                        Orca CLI binary (libslic3r/orcaslicer-pellet) are
+                        ported from its commit 0df904f1.
+                        https://github.com/gingeradditive/GingerSlicer
+                        AGPLv3.
+
 `slicer-cli` carries forward this lineage. Modifications made for the
 CLI build (CGAL 6.x compatibility patches, Eigen 3.4 SparseMatrix
 migration in libigl, Boost ≥ 1.85 compatibility shims, headless

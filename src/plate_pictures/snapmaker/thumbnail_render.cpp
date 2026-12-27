@@ -1,4 +1,4 @@
-// Parts of references/SnapmakerOrca/src/slic3r/GUI/GLCanvas3D.cpp at e8f1aa0,
+// Parts of references/SnapmakerOrca/src/slic3r/GUI/GLCanvas3D.cpp at 4e2cec3,
 // for the plate pictures: the static functions the official command line calls
 // (GLCanvas3D::render_thumbnail_framebuffer and _ext, Snapmaker_Orca.cpp
 // 5621-5633, 5673-5685, 5757-5774) and render_thumbnail_internal. They are

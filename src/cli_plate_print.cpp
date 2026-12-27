@@ -480,6 +480,8 @@ static void apply_plate_to_print(const CliOptions& o, RunPlatePlan& plate_plan, 
                                                           outcome.replaced_file_values,
                                                           outcome.file_variant_index,
                                                           print.full_print_config(), command_line);
+            for (const std::string& key : outcome.settings_replaced_by_presets)
+                outcome.replaced_used_values[key] = print.full_print_config().opt_serialize(key);
         }
     }
 }
@@ -911,8 +913,9 @@ static int report_plate_validation_error(PlateOutcome& outcome, Slic3r::DynamicP
         if (message.rfind("Prime tower is", 0) == 0) {
             while (!message.empty() && (message.back() == '\n' || message.back() == ' '))
                 message.pop_back();
-            message += " Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with"
-                       " --enable-prime-tower=0.";
+            message += outcome.tower_misfit.empty()
+                ? " Move the prime tower with --wipe-tower-x and --wipe-tower-y, or turn it off with --enable-prime-tower=0."
+                : " " + outcome.tower_misfit;
         }
 #endif
 #if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
@@ -1156,6 +1159,9 @@ static int process_plate_toolpath(CliRunContext& context, const CliOptions& o, P
     }
 
     std::cout << "\n✓ Slicing complete!\n";
+#ifdef ENGINE_ORCA
+    note_support_coverage_not_checked(print, outcome);
+#endif
 
     // --slice: toolpath conflicts stop the plate before any G-code
     // is written, as the official CLI checks them right after
@@ -1175,6 +1181,8 @@ static int process_plate_toolpath(CliRunContext& context, const CliOptions& o, P
             // The prime tower and an object: the tower stands where the
             // project put it, and on another printer it may be larger. The
             // official sentence says to move it and names no way to.
+            else if (boost::algorithm::icontains(conflict, "tower") && !outcome.tower_misfit.empty())
+                conflict += ". " + outcome.tower_misfit.substr(0, outcome.tower_misfit.size() - 1);
             else if (boost::algorithm::icontains(conflict, "tower"))
                 conflict += std::string(". Here the tower is moved with --wipe-tower-x and --wipe-tower-y (mm from the plate's "
                                         "front left corner)") +

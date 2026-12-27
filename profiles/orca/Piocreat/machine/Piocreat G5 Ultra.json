@@ -1,0 +1,11 @@
+{
+    "type": "machine_model",
+    "name": "Piocreat G5 Ultra",
+    "model_id": "Piocreat_G5_Ultra",
+    "nozzle_diameter": "2.0;3.0",
+    "machine_tech": "FGF",
+    "family": "Piocreat",
+    "bed_model": "",
+    "bed_texture": "",
+    "default_materials": "Generic PETG @Piocreat G5 Ultra"
+}
