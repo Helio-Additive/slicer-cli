@@ -15894,6 +15894,7 @@ pub mod extrude;
 pub mod placeholder_parser_integration;
 pub mod process_layer;
 pub mod process_layers;
+pub mod thrown;
 pub mod timelapse;
 pub mod travel;
 pub mod wipe_tower_integration;

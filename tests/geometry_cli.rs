@@ -183,3 +183,30 @@ fn nozzle_diameter_validation_precedes_model_loading_and_replays_the_old_refusal
     assert!(lines.next().is_some_and(|line| line.starts_with("  Engine resources: ")));
     assert!(lines.next().is_some_and(|line| line.starts_with("--nozzle-diameter is not a flag")));
 }
+
+/// GCode.cpp 2745, reported by cli_plate_print.cpp 1341-1363: three filaments and no matrix of flush volumes.
+#[test]
+fn an_exception_of_the_export_is_reported_as_slicer_cli_reports_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let config = dir.path().join("settings.json");
+    fs::write(
+        &config,
+        r##"{"filament_diameter":["1.75","1.75","1.75"],"filament_colour":["#FF0000","#00FF00","#0000FF"],
+            "filament_type":["PLA","PLA","PLA"],"filament_map":["1","1","1"],"nozzle_diameter":["0.4"],
+            "machine_start_gcode":"T[initial_tool]"}"##,
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_slicer_cli-rust"))
+        .arg("--config")
+        .arg(&config)
+        .arg("-o")
+        .arg(dir.path().join("out.gcode"))
+        .arg(root.join("tests/rust-engine/fixtures/Cube_25.6.stl"))
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let sentence = "G-code export failed (N6Slic3r12SlicingErrorE): Flush volumes matrix do not match to the correct size!";
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains(sentence), "{stderr}");
+}

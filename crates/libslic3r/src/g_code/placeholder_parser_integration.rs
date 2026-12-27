@@ -9,8 +9,7 @@ use crate::config_access::ConfigAccess;
 use crate::multi_nozzle_utils::LayeredNozzleGroupResult;
 use crate::print_config::enums::PrimeVolumeMode;
 
-/// What a function of the class gives; the error is the text of the exception the C++ throws.
-pub type ExportResult<T> = Result<T, String>;
+pub use super::thrown::ExportResult;
 
 /// `config.set_key_value(key, new ConfigOptionX(value))`, by the class of the option.
 pub(super) trait SetOption {
@@ -92,7 +91,8 @@ impl<'a> GCode<'a> {
             (true, false) => "You can find it from 'Printer settings' -> 'Machine G-code'.",
             (false, _) => "You can find it from 'Filament settings' -> 'Advanced'.",
         };
-        Err(msg)
+        // `Slic3r::PlaceholderParserError`, a `RuntimeError` (Exception.hpp).
+        Err(msg.into())
     }
 
     /// GCode.cpp:3793-3800 `size_t GCode::get_extruder_id(unsigned int filament_id) const`, by the class's own

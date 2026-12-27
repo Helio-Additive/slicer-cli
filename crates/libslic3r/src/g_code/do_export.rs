@@ -9,7 +9,9 @@ use super::gcode_class::{
 use super::placeholder_parser_integration::{ExportResult, SetOption};
 use super::process_layer::{instance_at, labeled_id, PrintInstanceAt};
 use super::process_layers::LayersToPrint;
+use super::thrown::Thrown;
 use super::{get_nozzle_diameters_by_nozzle_id, get_nozzle_volume_types_by_nozzle_id, nozzle_id_for_gcode, LEGAL_AND_COMPLIANCE_NOTICE};
+use crate::app_slice::ExportSlicingError;
 use crate::bounding_box::BoundingBoxf;
 use crate::calib::CalibMode;
 use crate::config::{ConfigOption, ConfigOptionPoints, DynamicConfig};
@@ -169,7 +171,7 @@ fn collect_object_layers_to_print<'a>(
                     is_first_band_top(layer) || layer.print_z - layer.effective_print_height() <= object_base_z + EPSILON;
             }
             if !reaches_initial_substrate {
-                return Err(EMPTY_INITIAL_LAYER.to_owned());
+                return Err(Thrown::slicing_error(EMPTY_INITIAL_LAYER));
             }
             initial_extrusion_validated = true;
         }
@@ -220,7 +222,7 @@ fn collect_object_layers_to_print<'a>(
     }
 
     if !initial_extrusion_validated {
-        return Err(EMPTY_INITIAL_LAYER.to_owned());
+        return Err(Thrown::slicing_error(EMPTY_INITIAL_LAYER));
     }
     if !warning_ranges.is_empty() {
         for (from, to) in warning_ranges.iter().take(5) {
@@ -241,14 +243,16 @@ pub(crate) fn collect_layers_to_print<'a>(
 ) -> ExportResult<Vec<(f64, Vec<LayerToPrint<'a>>)>> {
     // (print_z, object_idx, layer)
     let mut ordering: Vec<(f64, usize, LayerToPrint<'a>)> = Vec::new();
-    let mut error = None;
+    let mut errors: Vec<String> = Vec::new();
     let mut warning = String::new();
     for object_idx in 0..print.objects().len() {
         let mut object_warning = String::new();
         match collect_object_layers_to_print(print, object_idx, &mut object_warning) {
             Ok(layers) => ordering.extend(layers.into_iter().map(|l| (l.print_z(), object_idx, l))),
             Err(e) => {
-                error.get_or_insert(e);
+                // src/cli_plate_print.cpp:1196-1209 `slicing_errors_text`: a line for each object, with its name.
+                let name = &print.m_objects[object_idx].model_object(print).name;
+                errors.push(if name.is_empty() { e.message } else { format!("{name}: {}", e.message) });
                 continue;
             }
         }
@@ -259,8 +263,8 @@ pub(crate) fn collect_layers_to_print<'a>(
             warning += &object_warning;
         }
     }
-    if let Some(error) = error {
-        return Err(error);
+    if !errors.is_empty() {
+        return Err(Thrown { kind: ExportSlicingError::SLICING_ERRORS, message: errors.join("\n") });
     }
     if !warning.is_empty() {
         print.m_step_warnings.add(crate::print_base::StepWarning {
@@ -686,7 +690,7 @@ impl<'a> GCode<'a> {
 
         // OrcaSlicer: calib
         if self.calib_mode(print) == CalibMode::PALine {
-            return Err("The pressure advance line calibration is not written by this export yet.".to_owned());
+            return Err("The pressure advance line calibration is not written by this export yet.".into());
         }
         // BBS: open spaghetti detector
         if print.is_BBL_Printer() {
@@ -847,7 +851,7 @@ impl<'a> GCode<'a> {
             }
             print_cfg_temp.set_floats("flush_volumes_matrix", flush_volumes_matrix);
         } else if filament_count != 1 && self.calib_mode(print) == CalibMode::None {
-            return Err("Flush volumes matrix do not match to the correct size!".to_owned());
+            return Err(Thrown::slicing_error("Flush volumes matrix do not match to the correct size!"));
         }
         print_cfg_temp.set_ints("filament_map_2", print.config().ints("filament_map_2").to_vec());
 
@@ -909,7 +913,7 @@ impl<'a> GCode<'a> {
                 }
                 if initial_extruder_id.is_none() {
                     // No object to print was found, cancel the G-code export.
-                    return Err(NOTHING_TO_PRINT.to_owned());
+                    return Err(Thrown::slicing_error(NOTHING_TO_PRINT));
                 }
                 // We don't allow switching of extruders per layer by Model::custom_gcode_per_print_z in sequential mode.
                 // Use the extruder IDs collected from Regions.
@@ -921,7 +925,7 @@ impl<'a> GCode<'a> {
                 max_additional_fan = max_additional_fan.max(tool_ordering.cal_max_additional_fan(config));
                 if tool_ordering.all_extruders().is_empty() {
                     // No object to print was found, cancel the G-code export.
-                    return Err(NOTHING_TO_PRINT.to_owned());
+                    return Err(Thrown::slicing_error(NOTHING_TO_PRINT));
                 }
                 has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
                 initial_extruder_id = tool_ordering.first_extruder();

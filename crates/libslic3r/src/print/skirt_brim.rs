@@ -236,8 +236,8 @@ pub(super) fn make_skirt_and_brim(print: &mut Print, orderings: &[ToolOrdering])
 
     //BBS: get the objects' indices when GCodes are generated
     let first_print_z = {
-        let layers = crate::g_code::do_export::collect_layers_to_print(print, super::faithful::PrintStep::psSkirtBrim as i32).map_err(|message| {
-            crate::Error::Process(crate::app_slice::ExportSlicingError { kind: crate::app_slice::ExportSlicingError::SLICING_ERROR, message })
+        let layers = crate::g_code::do_export::collect_layers_to_print(print, super::faithful::PrintStep::psSkirtBrim as i32).map_err(|thrown| {
+            crate::Error::Process(crate::app_slice::ExportSlicingError { kind: thrown.kind, message: thrown.message })
         })?;
         layers.first().map_or(0., |(print_z, _)| *print_z)
     };

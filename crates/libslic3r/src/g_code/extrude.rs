@@ -2,6 +2,7 @@
 
 use super::gcode_class::{ExtrusionEntityRef, GCode, Region};
 use super::placeholder_parser_integration::ExportResult;
+use super::thrown::Thrown;
 use crate::arc_fitter::EMovePathType;
 use crate::calib::CalibMode;
 use crate::circle::ArcDirection;
@@ -323,7 +324,7 @@ impl<'a> GCode<'a> {
             ExtrusionEntityType::Path(path) => self.extrude_path(path, description, speed),
             ExtrusionEntityType::MultiPath(multipath) => self.extrude_multi_path(multipath, description, speed),
             ExtrusionEntityType::Loop(r#loop) => self.extrude_loop(r#loop.clone(), description, speed),
-            ExtrusionEntityType::Collection(_) => Err("Invalid argument supplied to extrude()".to_owned()),
+            ExtrusionEntityType::Collection(_) => Err(Thrown::invalid_argument("Invalid argument supplied to extrude()".to_owned())),
         }
     }
 
@@ -384,7 +385,7 @@ impl<'a> GCode<'a> {
             self.apply_region_config(region_id);
 
             for ee in &region.perimeters {
-                let ExtrusionEntityRef::Entity(ee) = ee else { return Err("Invalid argument supplied to extrude()".to_owned()) };
+                let ExtrusionEntityRef::Entity(ee) = ee else { return Err(Thrown::invalid_argument("Invalid argument supplied to extrude()".to_owned())) };
                 // BBS: output merged node id
                 let ee_node_id = entity_cooling_node(ee);
                 if ee_node_id != -1 {
@@ -571,7 +572,7 @@ impl<'a> GCode<'a> {
             ExtrusionRole::GapFill => nozzle("gap_infill_speed"),
             ExtrusionRole::SupportMaterial => nozzle("support_speed"),
             ExtrusionRole::SupportMaterialInterface => nozzle("support_interface_speed"),
-            _ => return Err("Invalid speed".to_owned()),
+            _ => return Err(Thrown::invalid_argument("Invalid speed".to_owned())),
         })
     }
 

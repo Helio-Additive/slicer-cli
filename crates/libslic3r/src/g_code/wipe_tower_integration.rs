@@ -2,6 +2,7 @@
 
 use super::gcode_class::{wipe_tower_point_to_object_point, GCode, WipeTowerIntegration};
 use super::placeholder_parser_integration::{ExportResult, SetOption};
+use super::thrown::Thrown;
 use super::{check_add_eol, custom_gcode_changes_tool, generate_path_to_wipe_tower, get_nozzle_diameters_by_nozzle_id};
 use super::{get_nozzle_volume_types_by_nozzle_id, get_outer_wall_volumetric_speed_of_print, get_wipe_avoid_pos_x, never_skip_tag, nozzle_id_for_gcode};
 use super::{rotate2d, split_getlines, stream_read_float, transform_gcode, Vec2f, G_MAX_FLUSH_COUNT, G_MIN_PURGE_VOLUME, G_PURGE_VOLUME_ONE_TIME};
@@ -55,9 +56,9 @@ impl<'w> WipeTowerIntegration<'w> {
         gcodegen.reset_last_acceleration();
         let print = gcodegen.print();
         let print_config = print.config();
-        let group_result = gcodegen.group_result().ok_or("Error: WipeTowerIntegration::append_tcr group_result is null.")?;
+        let group_result = gcodegen.group_result().ok_or_else(|| Thrown::invalid_argument("Error: WipeTowerIntegration::append_tcr group_result is null.".to_owned()))?;
         if new_filament_id != -1 && new_filament_id != tcr.new_tool {
-            return Err("Error: WipeTowerIntegration::append_tcr was asked to do a toolchange it didn't expect.".to_owned());
+            return Err(Thrown::invalid_argument("Error: WipeTowerIntegration::append_tcr was asked to do a toolchange it didn't expect.".to_owned()));
         }
 
         let new_nozzle_info = group_result
@@ -790,7 +791,7 @@ impl<'w> WipeTowerIntegration<'w> {
 
         if gcodegen.writer().need_toolchange(extruder_id as u32) || finish_layer {
             let Some(tcr) = layer.get(self.m_tool_change_idx as usize) else {
-                return Err("Wipe tower generation failed, possibly due to empty first layer.".to_owned());
+                return Err("Wipe tower generation failed, possibly due to empty first layer.".into());
             };
             if !ignore_sparse {
                 self.m_tool_change_idx += 1;

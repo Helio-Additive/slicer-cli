@@ -217,7 +217,9 @@ impl super::Print {
                 }
             }));
         }
-        let exported = gcode.do_export(applied, &self.config, tools).map_err(crate::Error::GCode)?;
+        let exported = gcode.do_export(applied, &self.config, tools).map_err(|thrown| {
+            crate::Error::Export(crate::app_slice::ExportSlicingError { kind: thrown.kind, message: thrown.message })
+        })?;
         std::fs::write(output_path, exported.gcode)?;
 
         let result = exported.result;

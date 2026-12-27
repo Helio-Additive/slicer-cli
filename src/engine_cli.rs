@@ -113,6 +113,9 @@ where
             // src/cli_plate_print.cpp 1614-1621: any other exception of the phase.
             let event = serde_json::json!({"event": "slicing_error", "kind": e.kind, "message": e.message, "phase": "process"});
             println!("\n[[SLICER_EVENT]] {event}");
+            if e.kind == libslic3r::app_slice::ExportSlicingError::SLICING_ERRORS {
+                return (e.message.clone(), 1);
+            }
             return (
                 format!(
                     "Slicing error ({}): {}\n\nThis may indicate missing or incomplete configuration.\n\

@@ -1202,6 +1202,26 @@ fn slice_project_plate(
     slice_loaded_plate(input, settings_file, Loaded::Own(Box::new(project)), call, output, legacy_gcode, job, verbose, failed)
 }
 
+/// What the command line lays over the run's configuration and no class of the engine holds; the settings block states it
+/// all the same. The name of the parent a settings file inherits goes in with the file's own values
+/// (src/cli_named_presets.cpp:119-122, 143-147: `own.set("inherits", parent, true)`, `config.apply(own)`), `--infill` sets
+/// `fill_density` beside `sparse_infill_density` (src/cli_setting_overrides.cpp:35-37) and `--bed-temp` sets
+/// `bed_temperature` (63-69). Gate PROJECT_CLI_DYNAMIC_OPTIONS (`=0`: the settings block leaves the three out).
+pub(super) fn state_cli_dynamic_options(ori: &mut DynamicPrintConfig, file_parent: Option<&str>, overrides: Option<&SliceOverrides<'_>>) {
+    if !crate::faithful_gate("PROJECT_CLI_DYNAMIC_OPTIONS") {
+        return;
+    }
+    if let Some(parent) = file_parent {
+        ori.set_key_value("inherits", Box::new(crate::config::ConfigOptionString::with_value(parent.to_owned())));
+    }
+    if let Some(density) = overrides.and_then(|o| o.fill_density) {
+        ori.set_key_value("fill_density", Box::new(crate::config::ConfigOptionPercent::with_value(f64::from(density))));
+    }
+    if let Some(temperature) = overrides.and_then(|o| o.values.get("bed_temperature")?.parse::<i32>().ok()) {
+        ori.set_key_value("bed_temperature", Box::new(crate::config::ConfigOptionInts::from_values(vec![temperature])));
+    }
+}
+
 /// [`slice_project_plate`] on the project as the run loaded it.
 #[allow(clippy::too_many_arguments)]
 fn slice_loaded_plate(
@@ -1298,8 +1318,10 @@ fn slice_loaded_plate(
     if let Some(check_applied_plate) = crate::engine::engine().check_applied_plate() {
         check_applied_plate(&plate_checks::AppliedPlate { loaded: &settings.loaded, config: &full, model: Some(&plate), plate_id: call.plate_id })?;
     }
-    let mut applied =
-        crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &settings.print_variant_index);
+    // src/cli_plate_print.cpp:1588-1621: what Print::apply throws is reported as the slicing step's.
+    let mut applied = super::process_catching_exception(|| {
+        anyhow::Ok(crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &settings.print_variant_index))
+    })?;
     // src/cli_plate_print.cpp:1454-1459 `set_print_plate_frame`: the plate's own per-plate values need its index.
     if call.plate_id > 0 {
         applied.base.base.set_plate_index(call.plate_id - 1);
@@ -1324,23 +1346,7 @@ fn slice_loaded_plate(
     let ori_full_print_config = settings.ori_full_print_config.clone();
     if let Some(ori) = settings.ori_full_print_config {
         let mut ori = with_bed_temperatures(ori);
-        // What the command line lays over the run's configuration and no class of the engine holds; the settings block
-        // states it all the same. The name of the parent a settings file inherits goes in with the file's own values
-        // (src/cli_named_presets.cpp:119-122, 143-147: `own.set("inherits", parent, true)`, `config.apply(own)`),
-        // `--infill` sets `fill_density` beside `sparse_infill_density` (src/cli_setting_overrides.cpp:35-37) and
-        // `--bed-temp` sets `bed_temperature` (63-69). Gate PROJECT_CLI_DYNAMIC_OPTIONS (`=0`: a project's settings
-        // block leaves the three out, as before).
-        if crate::faithful_gate("PROJECT_CLI_DYNAMIC_OPTIONS") {
-            if let Some(parent) = settings.file_parent.as_deref() {
-                ori.set_key_value("inherits", Box::new(crate::config::ConfigOptionString::with_value(parent.to_owned())));
-            }
-            if let Some(density) = job.overrides.and_then(|o| o.fill_density) {
-                ori.set_key_value("fill_density", Box::new(crate::config::ConfigOptionPercent::with_value(f64::from(density))));
-            }
-            if let Some(temperature) = job.overrides.and_then(|o| o.values.get("bed_temperature")?.parse::<i32>().ok()) {
-                ori.set_key_value("bed_temperature", Box::new(crate::config::ConfigOptionInts::from_values(vec![temperature])));
-            }
-        }
+        state_cli_dynamic_options(&mut ori, settings.file_parent.as_deref(), job.overrides);
         // What Print::apply settled of the configuration before it kept it (PrintApply.cpp:1305-1453).
         let settled = applied.base.base.m_ori_full_print_config.diff(&full)?;
         ori.apply_only(&applied.base.base.m_ori_full_print_config, &settled, true)?;

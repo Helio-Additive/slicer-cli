@@ -444,7 +444,7 @@ fn outer_inner_brim_area(
                 if let Some(support_layer) = object.support_layers().first() {
                     if first_support_layer_is_inner_tree(print, object)? {
                         // BBS
-                        for ex_poly in &support_layer.layer.lslices {
+                        for ex_poly in &support_layer.layer.support_lslices {
                             if !has_outer_brim {
                                 no_brim_area_support.extend(diff_ex(offset(&ex_poly.contour, no_brim_offset).as_slice(), ex_poly.holes.as_slice()));
                             }

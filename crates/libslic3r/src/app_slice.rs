@@ -891,7 +891,7 @@ fn apply_inherited_profile(settings: &mut serde_json::Value, inherited: &Dynamic
             }
             Kind::CoPoints => option.as_any().downcast_ref::<ConfigOptionPoints>().context("Expected points")?.values.iter().map(point).collect::<Vec<_>>().into(),
             Kind::CoPointsGroups => option.as_any().downcast_ref::<ConfigOptionPointsGroups>().context("Expected point groups")?.values.iter()
-                .map(|group| group.iter().map(point).collect::<Vec<_>>()).collect::<Vec<_>>().into(),
+                .map(|group| group.iter().map(point).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().into(),
             Kind::CoString => option.single_value_any().and_then(|value| value.downcast_ref::<String>()).context("Expected a string")?.clone().into(),
             _ => match option.as_vector_base() {
                 Some(v) => v.vserialize()?.into(),
@@ -3220,11 +3220,15 @@ fn slice_stl_print_files(
             config
         };
         let full = with_bed_temperatures(machine_rows.full_print_config(&settings));
-        let mut applied = crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &print_variant_index);
+        // src/cli_plate_print.cpp:1588-1621: what Print::apply throws is reported as the slicing step's.
+        let mut applied = process_catching_exception(|| {
+            anyhow::Ok(crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &print_variant_index))
+        })?;
         print.ori_full_print_config.clone_from(&ori_full_print_config);
         if let Some(ori) = ori_full_print_config {
             use crate::config::ConfigBase;
             let mut ori = with_bed_temperatures(ori);
+            project::state_cli_dynamic_options(&mut ori, print.cli_profile_parent.as_deref(), overrides);
             // What Print::apply settled of the configuration before it kept it (PrintApply.cpp:1305-1453).
             let settled = applied.base.base.m_ori_full_print_config.diff(&full)?;
             ori.apply_only(&applied.base.base.m_ori_full_print_config, &settled, true)?;
@@ -6779,6 +6783,8 @@ impl ExportSlicingError {
     pub const SLICING_ERROR: &'static str = "N6Slic3r12SlicingErrorE";
     /// `Slic3r::InvalidArgument`
     pub const INVALID_ARGUMENT: &'static str = "N6Slic3r15InvalidArgumentE";
+    /// `Slic3r::SlicingErrors`, one line for each object (src/cli_plate_print.cpp:1196-1209).
+    pub const SLICING_ERRORS: &'static str = "SlicingErrors";
 }
 
 impl std::fmt::Display for ExportSlicingError {

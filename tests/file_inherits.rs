@@ -53,7 +53,8 @@ fn external_process_settings_inherit_before_official_overrides() {
             assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
             let gcode = fs::read_to_string(&output).unwrap();
             for (key, value) in [("wall_loops", expected_walls), ("layer_height", expected_height),
-                                 ("top_shell_layers", "7"), ("inherits", "Fine")] {
+                                 ("top_shell_layers", "7"), ("inherits", "Fine"),
+                                 ("extruder_printable_area", "0x0,325x0,325x320,0x320#25x0,350x0,350x320,25x320")] {
                 let line = format!("; {key} = {value}");
                 assert!(gcode.lines().any(|l| l == line), "{model}: {line}");
             }

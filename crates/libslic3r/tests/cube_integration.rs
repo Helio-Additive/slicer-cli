@@ -617,6 +617,8 @@ fn single_filament_startup_matches_native() {
         "filament_colour": ["#FF0000", "#00FF00", "#0000FF"],
         "filament_type": ["PLA", "PLA", "PLA"],
         "filament_map": ["1", "1", "1"],
+        // GCode.cpp 2745 refuses three filaments without a matrix of nine volumes.
+        "flush_volumes_matrix": ["0", "280", "280", "280", "0", "280", "280", "280", "0"],
         "nozzle_diameter": ["0.4"],
         "machine_start_gcode": "; STARTUP [initial_tool] [initial_filament_id] [initial_no_support_tool] [initial_no_support_filament_id] [current_extruder] [initial_extruder_id] [initial_no_support_extruder_id] [initial_nozzle_id] [initial_no_support_nozzle_id]\nT[initial_tool]",
     });

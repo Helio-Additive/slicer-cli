@@ -16,6 +16,8 @@ printer   a printer the engine has no profile for: refused by name (src/cli_prin
 heights   variable layer heights, of one object beyond what the nozzle prints: those are taken back.
 painted   a colour-painted and a fuzzy-skin-painted object with an XY compensation, which the slicing leaves out with a
           warning (PrintObjectSlice.cpp 5322-5369). The fuzzy skin is on the top only, as its walls are random.
+tree-brim a brim beside the lowest layer of a slim tree: the brim keeps out of the support's slices (Brim.cpp 1067-1090),
+          which SupportLayer::lslices holds and support_islands does not.
 wide...   an object wider than the bed: the refusal names the turn that fits it at full size (src/cli_bed_fit.cpp).
 
 Each call must give what slicer_cli-snapmaker gave (data/snapmaker_projects.json): the exit status, every G-code
@@ -181,6 +183,10 @@ def projects():
              "paint": {(0, 4): ' paint_color="8"', (0, 5): ' paint_color="8"'}},
             {"parts": [(left, part, first)], "at": [(170, 130, 0.0)], "settings": {"xy_hole_compensation": "0.1"},
              "paint": {(0, 2): ' paint_fuzzy_skin="4"', (0, 3): ' paint_fuzzy_skin="4"'}}]),
+        "tree-brim": dict(objects=[{"parts": [(box(8, 8, 0, 8), part, first), (box(30, 30, 8, 10), part, first)],
+                                    "at": [(130, 130, 0.0)]}],
+                          changed={"enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_slim",
+                                   "brim_type": "outer_only", "brim_width": "12"}),
         "wide": dict(objects=[{"parts": [(box(300, 20, 0, 1), part, first)], "at": [(135, 135, 0.0)]}]),
         "wide-two": dict(objects=[{"parts": [(box(300, 20, 0, 1), part, first), (box(20, 20, 1, 2), part, second)],
                                    "at": [(135, 135, 0.0)]}]),
@@ -199,6 +205,7 @@ CALLS = {
     "printer": [[], ["--slice", "1", "--outputdir", "out"]],
     "heights": [["--slice", "1", "--outputdir", "out"]],
     "painted": [["--slice", "1", "--outputdir", "out"]],
+    "tree-brim": [[]],
     "wide": [["--slice", "1", "--outputdir", "out"]],
     "wide-two": [["--slice", "1", "--outputdir", "out"]],
     "wide-and-more": [["--slice", "1", "--outputdir", "out"]],

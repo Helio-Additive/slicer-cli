@@ -555,7 +555,7 @@ impl<'a> GCode<'a> {
                     for (index, ee) in entities.iter().enumerate() {
                         // extrusions represents infill or perimeter extrusions of a single island.
                         let ExtrusionEntityType::Collection(extrusions) = ee else {
-                            return Err("A layer region holds an extrusion outside of an island.".to_owned());
+                            return Err("A layer region holds an extrusion outside of an island.".into());
                         };
                         if extrusions.entities.is_empty() {
                             // This shouldn't happen but first_point() would fail.
@@ -1180,7 +1180,7 @@ impl<'a> GCode<'a> {
 
     /// A skirt loop with the flow of this layer's height.
     fn extrude_skirt_loop(&mut self, entity: &ExtrusionEntityType, flow: &Flow) -> ExportResult<String> {
-        let ExtrusionEntityType::Loop(skirt_loop) = entity else { return Err("The skirt holds something else than loops.".to_owned()) };
+        let ExtrusionEntityType::Loop(skirt_loop) = entity else { return Err("The skirt holds something else than loops.".into()) };
         let mut skirt_loop: ExtrusionLoop = skirt_loop.clone();
         let mm3_per_mm = flow.mm3_per_mm().map_err(|err| err.to_string())?;
         for path in &mut skirt_loop.paths {
