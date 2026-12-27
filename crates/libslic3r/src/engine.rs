@@ -931,6 +931,10 @@ pub trait Engine: Send + Sync {
     /// sample of the overhang, not only the outlines of the layer.
     fn lightning_distance_field_box_holds_samples(&self) -> bool;
 
+    /// PrintObject.cpp `PrintObject::prepare_infill()`: whether a bottom surface on a support without a gap is told from a
+    /// bridge (`should_refine_zero_gap_contact`).
+    fn refines_zero_gap_contacts(&self) -> bool;
+
     /// `auto dmr = ...` of `Flow::with_cross_section()` (Flow.cpp): the diameter of the round extrusion that stands for a
     /// flow too small for the height of its layer, from its cross section.
     fn rounded_extrusion_diameter(&self, area: f32) -> f32;
@@ -1951,6 +1955,11 @@ mod bambu_pin {
         fn lightning_distance_field_box_holds_samples(&self) -> bool {
             false
         }
+        fn refines_zero_gap_contacts(&self) -> bool {
+            // PrintObject.cpp:932-957
+            true
+        }
+
         fn rounded_extrusion_diameter(&self, area: f32) -> f32 {
             // Flow.cpp:207
             (area as f64 / std::f64::consts::PI).sqrt() as f32

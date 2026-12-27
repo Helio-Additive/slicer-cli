@@ -20,7 +20,7 @@ use crate::geometry::geometry::{Transform3d, Vec3d};
 use crate::model::{Model, ModelObject};
 use crate::print::{faithful as pf, SlicedObject};
 use crate::print_base::{SlicingLine, SlicingStatus, StepWarning};
-use crate::print_object::PlacedInstance;
+use crate::print_object::{zero_gap_contact::zero_gap_supports, PlacedInstance};
 use crate::triangle_mesh::indexed_triangle_set;
 
 /// `PlateScope` (src/cli_plate_scope.cpp) and `read_loaded_plate_layout` (src/cli_load_project_archive.cpp:782-912):
@@ -364,6 +364,8 @@ pub(super) fn sliced_objects(
             result.map_err(slice_error)?;
         }
 
+        let refines = crate::engine::engine().refines_zero_gap_contacts();
+        let zero_gap_supports = if refines { zero_gap_supports(&object, print)? } else { None };
         let mut layers = std::mem::take(&mut object.m_layers);
         // SLICED_OBJECT_FIRST_LAYER_ID (faithful): Fill.cpp 701, 914 `f->layer_id = this->id() -
         // this->object()->get_layer(0)->id()`: a layer of the live object keeps the id of the object's first layer for
@@ -423,6 +425,7 @@ pub(super) fn sliced_objects(
             live.seam_facets = seam.clone();
             live.seam_painting = painting.clone();
             live.seam_modifiers = seam_modifiers.clone();
+            live.zero_gap_supports = zero_gap_supports.clone();
             live.num_total_filaments = filaments;
             live.engine_plan = sliced.engine_plan.clone();
             live.object_size = Some(object.m_size);

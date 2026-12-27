@@ -2253,6 +2253,11 @@ pub fn connect_infill_expolygon(
 ///
 /// FillBase.cpp:2615
 pub fn multiline_fill(polylines: &mut Vec<Polyline>, params: &FillParams, spacing: f32) {
+    // Gate FILL_MULTILINE_TRUNCATE: `p.x() += scale_(normal.x() * offset)` adds in double and drops the fraction of the
+    // sum (FillBase.cpp:2664-2666). The earlier arm below rounds the offset.
+    if crate::faithful_gate("FILL_MULTILINE_TRUNCATE") {
+        return fill_base::multiline_fill(polylines, params, spacing);
+    }
     // FillBase.cpp:2617
     if params.multiline > 1 {
         // FillBase.cpp:2618

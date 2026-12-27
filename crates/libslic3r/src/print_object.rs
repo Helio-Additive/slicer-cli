@@ -60,6 +60,7 @@ use std::sync::{
 mod bridge_over_infill;
 mod horizontal_shells;
 mod vertical_shells;
+pub(crate) mod zero_gap_contact;
 
 /// `PrintBase::throw_if_canceled()`
 fn throw_if_canceled(this: &PrintObject) -> Result<()> {
@@ -454,6 +455,8 @@ pub struct PrintObject {
     pub seam_painting: Option<SeamPainting>,
     /// The parts of the object that say where the seam goes, in the order of the object's parts.
     pub seam_modifiers: Vec<SeamModifier>,
+    /// What the zero-gap refinement of `prepare_infill()` reads, for an object with such supports.
+    pub(crate) zero_gap_supports: Option<zero_gap_contact::ZeroGapSupports>,
     /// R805 — negative volumes as (volume-local mesh, exact 4x4 slicing transform).
     pub negative_volumes_raw: Vec<(crate::triangle_mesh::TriangleMesh, [f64; 16])>,
 
@@ -569,6 +572,7 @@ impl PrintObject {
             seam_facets: None,
             seam_painting: None,
             seam_modifiers: Vec::new(),
+            zero_gap_supports: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
@@ -632,6 +636,7 @@ impl PrintObject {
             seam_facets: None,
             seam_painting: None,
             seam_modifiers: Vec::new(),
+            zero_gap_supports: None,
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
@@ -2805,6 +2810,9 @@ impl PrintObject {
         let mut slice_surfaces_cpy: Vec<Vec<SurfaceCollection>> = Vec::new();
         pi_phase!("detect_surfaces_type", self.detect_surfaces_type(&mut slice_surfaces_cpy)?);
         crate::stage_dump::pp_typed("a_detect", &self.layers);
+        // PrintObject.cpp:932-957: Zero-gap Normal support: reclassify fill_surfaces that will be carried by the support
+        // interface as stBottom, keep true overhangs as stBottomBridge (GitHub #11540).
+        pi_phase!("zero_gap_contact", zero_gap_contact::refine_zero_gap_contacts(self)?);
 
         /// PrintObject.cpp:649-655
         /// C++: for (auto *layer : m_layers)
@@ -9444,58 +9452,7 @@ pub mod faithful {
         SlicingParams::create_from_config(&print_config, &object_config, object_max_z, &object_extruders, 1, 1, 0., object_shrinkage_compensation)
     }
 
-    /// PrintObject.cpp:655 `const coord_t zero_gap_length_thresh = scale_(2);`
-    pub fn zero_gap_length_thresh() -> i64 {
-        (2.0 / crate::libslic3r::scaling_factor()) as i64
-    }
-
-    /// PrintObject.cpp:657-663 `double zero_gap_threshold_rad(const PrintObjectConfig &config)`: the
-    /// same thresh_angle convention as SupportMaterial::detect_overhangs: +1, clamp 89.
-    pub fn zero_gap_threshold_rad(config: &PrintObjectConfig) -> f64 {
-        let support_threshold_angle = cfg_int(config, "support_threshold_angle") as f64;
-        let mut thresh_angle = if support_threshold_angle > 0. { support_threshold_angle + 1. } else { 0. };
-        thresh_angle = thresh_angle.min(89.);
-        // Geometry::deg2rad: T(PI) * angle / T(180.0)
-        std::f64::consts::PI * thresh_angle / 180.0
-    }
-
-    /// PrintObject.cpp:675-694 `bool should_refine_zero_gap_contact(const PrintObjectConfig &config)`
-    pub fn should_refine_zero_gap_contact(config: &PrintObjectConfig) -> bool {
-        config.opt_bool("enable_support")
-            && cfg_float(config, "support_top_z_distance") == 0.
-            && cfg_int(config, "support_type") == SupportType::StNormalAuto as i32
-            && !config.opt_bool("support_on_build_plate_only")
-            && !config.opt_bool("support_critical_regions_only")
-            // Without interface layers the contact is printed with the sparse base pattern.
-            && cfg_int(config, "support_interface_top_layers") > 0
-            // Keep legacy Bridge classification whenever bridge_no_support is on.
-            && !config.opt_bool("bridge_no_support")
-    }
-
-    /// PrintObject.cpp:696-706 `bool is_significant_contact_piece(const ExPolygon &piece, float erode_r)`
-    pub fn is_significant_contact_piece(piece: &ExPolygon, erode_r: f32) -> bool {
-        if erode_r <= 0.0 {
-            return false;
-        }
-        let eroded =
-            crate::clipper_utils::offset_ex_expolygon_clib(piece, -(erode_r as f64), crate::clipper_utils::OffsetJoinType::Miter, 3.0);
-        if eroded.is_empty() {
-            return false;
-        }
-        let bbox_sz = crate::geometry::get_extents(&eroded).size();
-        bbox_sz.x > zero_gap_length_thresh() || bbox_sz.y > zero_gap_length_thresh()
-    }
-
-    /// PrintObject.cpp:708-716 `ExPolygons filter_significant_contact_pieces(ExPolygons pieces, float erode_r)`
-    pub fn filter_significant_contact_pieces(pieces: Vec<ExPolygon>, erode_r: f32) -> Vec<ExPolygon> {
-        let mut out: Vec<ExPolygon> = Vec::with_capacity(pieces.len());
-        for piece in pieces {
-            if is_significant_contact_piece(&piece, erode_r) {
-                out.push(piece);
-            }
-        }
-        out
-    }
+    pub use super::zero_gap_contact::{filter_significant_contact_pieces, is_significant_contact_piece, zero_gap_threshold_rad};
 
     /// PrintObject.cpp:2254-2258 `struct EffectiveShellParameters`
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -9566,193 +9523,6 @@ pub mod faithful {
 
     fn expolygons_of_polygons(polygons: &[crate::geometry::Polygon]) -> Vec<ExPolygon> {
         polygons.iter().map(|p| ExPolygon::new(p.clone())).collect()
-    }
-
-    /// PrintObject.cpp:665-673 `float scaled_external_perimeter_width(const Layer &layer)`: the real
-    /// external-perimeter flow width rather than config.line_width (which may be 0). Max across regions is
-    /// conservative: a larger guard_r only shrinks the Bottom mask.
-    pub fn scaled_external_perimeter_width(layer: &crate::layer::Layer) -> f32 {
-        let mut fw: f32 = 0.0;
-        for layerm in layer.regions() {
-            let w = layerm.flow(crate::flow::FlowRole::ExternalPerimeter, layer.height).map(|f| f.scaled_width()).unwrap_or(0);
-            fw = fw.max(w as f32);
-        }
-        fw
-    }
-
-    /// PrintObject.cpp:719-723 `struct ZeroGapContactMask`
-    #[derive(Debug, Clone, Default)]
-    pub struct ZeroGapContactMask {
-        pub polygons: Vec<ExPolygon>,
-        /// leftover / inset sliver filter, <= the opening radius
-        pub sliver_r: f32,
-    }
-
-    /// PrintObject.cpp:725-811 `ZeroGapContactMask compute_zero_gap_contact_mask(const PrintObject &object, const
-    /// Layer &layer, const Layer &lower_layer, size_t layer_id, const std::vector<Polygons> &blockers, const
-    /// std::vector<Polygons> &enforcers)`: lightweight zero-gap top-contact candidate, intentionally
-    /// conservative vs classic detect_overhangs.
-    pub fn compute_zero_gap_contact_mask(
-        object: &PrintObject,
-        layer: &crate::layer::Layer,
-        lower_layer: &crate::layer::Layer,
-        layer_id: usize,
-        blockers: &[Vec<crate::geometry::Polygon>],
-        enforcers: &[Vec<crate::geometry::Polygon>],
-    ) -> ZeroGapContactMask {
-        use crate::clipper_utils::{
-            difference_clib, intersection_clib, offset2_ex_clib, offset_expolygons_clib_scaled, offset_polygons_clib_ml, union_ex_clib,
-            union_flat_clib, OffsetJoinType,
-        };
-        let mut result = ZeroGapContactMask::default();
-        let extrusion_width_scaled = scaled_external_perimeter_width(layer);
-        if extrusion_width_scaled <= 0.0 {
-            return result;
-        }
-
-        let config = object.config();
-        let threshold_rad = zero_gap_threshold_rad(config);
-        let angle_offset: f32 = if threshold_rad > 0. {
-            ((lower_layer.height / threshold_rad.tan()) / crate::libslic3r::scaling_factor()) as f32
-        } else {
-            0.5 * extrusion_width_scaled
-        };
-        // Opening radius covering both the threshold angle and the small-overhang lower bound.
-        let guard_r = (2.5f32 * extrusion_width_scaled).max(angle_offset);
-        result.sliver_r = 2.5 * extrusion_width_scaled;
-        if guard_r <= 0.0 {
-            return result;
-        }
-
-        let lower_polygons = crate::geometry::to_polygons(&lower_layer.lslices);
-
-        // Automatic overhangs, approximating detect_overhangs: the opening drops what the
-        // threshold angle and small-overhang removal would have dropped.
-        let mut mask: Vec<ExPolygon> = Vec::new();
-        {
-            let lower_expanded =
-                if angle_offset > 0.0 { offset_polygons_clib_ml(&lower_polygons, angle_offset as f64, OffsetJoinType::Square, 0.) } else { lower_polygons.clone() };
-            let raw = difference_clib(&layer.lslices, &expolygons_of_polygons(&lower_expanded));
-            if !raw.is_empty() {
-                // opening_ex(raw, guard_r) = offset2_ex(raw, -guard_r, guard_r)
-                let guard_mm = guard_r as f64 * crate::libslic3r::scaling_factor();
-                mask = intersection_clib(&offset2_ex_clib(&raw, -guard_mm, guard_mm, OffsetJoinType::Miter), &raw);
-                mask = filter_significant_contact_pieces(mask, guard_r);
-            }
-        }
-
-        // Support enforcers, mirroring detect_contacts: they enforce support as if the slope were
-        // 90 degrees, so neither the threshold angle nor small-overhang removal applies.
-        if layer_id < enforcers.len() && !enforcers[layer_id].is_empty() {
-            let mut enforced = difference_clib(
-                &intersection_clib(&layer.lslices, &expolygons_of_polygons(&enforcers[layer_id])),
-                &expolygons_of_polygons(&offset_polygons_clib_ml(&lower_polygons, (0.05f32 * extrusion_width_scaled) as f64, OffsetJoinType::Square, 0.)),
-            );
-            enforced = filter_significant_contact_pieces(enforced, result.sliver_r);
-            if !enforced.is_empty() {
-                mask = if mask.is_empty() {
-                    enforced
-                } else {
-                    let mut all = crate::geometry::to_polygons(&mask);
-                    all.extend(crate::geometry::to_polygons(&enforced));
-                    union_ex_clib(&all, PFT_NON_ZERO)
-                };
-            }
-        }
-        if mask.is_empty() {
-            return result;
-        }
-
-        // Support blockers (expand slightly, matching SupportMaterial). Classic support lets an
-        // enforcer win over a blocker; subtracting from the whole mask is stricter on purpose.
-        if layer_id < blockers.len() && !blockers[layer_id].is_empty() {
-            // expand(union_(blockers), float(1000. * SCALED_EPSILON)): jtMiter, miter limit 3.
-            let blocker = offset_polygons_clib_ml(
-                &union_flat_clib(&blockers[layer_id]),
-                ((1000. * crate::libslic3r::scaled_epsilon()) as f32) as f64,
-                OffsetJoinType::Miter,
-                3.,
-            );
-            mask = difference_clib(&mask, &expolygons_of_polygons(&blocker));
-            if mask.is_empty() {
-                return result;
-            }
-        }
-
-        // Negative support_expansion shrinks contacts in classic support; mirror that.
-        let xy_expansion = (cfg_float(config, "support_expansion") / crate::libslic3r::scaling_factor()) as f32;
-        if (xy_expansion as f64) < -crate::libslic3r::scaled_epsilon() {
-            mask = offset_expolygons_clib_scaled(&mask, xy_expansion as f64, OffsetJoinType::Miter);
-            if mask.is_empty() {
-                return result;
-            }
-        }
-
-        // Lateral gap between support and object wall is not covered by the opening;
-        // erode so the unsupported rim stays Bridge.
-        let xy_gap = (cfg_float(config, "support_object_xy_distance") / crate::libslic3r::scaling_factor()) as f32;
-        if xy_gap as f64 > crate::libslic3r::scaled_epsilon() {
-            mask = offset_expolygons_clib_scaled(&mask, -(xy_gap as f64), OffsetJoinType::Miter);
-            if mask.is_empty() {
-                return result;
-            }
-        }
-
-        // Re-filter leftover slivers after shrinks. Use sliver_r, not guard_r.
-        result.polygons = filter_significant_contact_pieces(mask, result.sliver_r);
-        result
-    }
-
-    /// PrintObject.cpp:813-858 `void refine_fill_surfaces_for_zero_gap_contact(LayerRegion &layerm, const
-    /// ExPolygons &mask, float sliver_r)`: split each stBottomBridge fill surface into supported (stBottom) /
-    /// unsupported (stBottomBridge).
-    pub fn refine_fill_surfaces_for_zero_gap_contact(layerm: &mut crate::layer::LayerRegion, mask: &[ExPolygon], sliver_r: f32) {
-        use crate::clipper_utils::{difference_clib, intersection_clib};
-        use crate::surface::SurfaceType;
-        if mask.is_empty() || sliver_r <= 0.0 {
-            return;
-        }
-
-        let mut out: Vec<crate::surface::Surface> = Vec::with_capacity(layerm.fill_surfaces.surfaces.len());
-
-        for surface in &layerm.fill_surfaces.surfaces {
-            if surface.surface_type != SurfaceType::BottomBridge {
-                out.push(surface.clone());
-                continue;
-            }
-
-            // fill_surfaces is already inset by perimeters; do not re-apply the full
-            // overhang opening radius here or a valid contact would fail the bbox test.
-            let candidates = intersection_clib(std::slice::from_ref(&surface.expolygon), mask);
-            let mut promoted: Vec<ExPolygon> = Vec::with_capacity(candidates.len());
-            for expoly in candidates {
-                if is_significant_contact_piece(&expoly, sliver_r) {
-                    promoted.push(expoly);
-                }
-            }
-
-            if promoted.is_empty() {
-                out.push(surface.clone());
-                continue;
-            }
-
-            // Remainder must be computed before moving promoted polygons.
-            let remainder = difference_clib(std::slice::from_ref(&surface.expolygon), &promoted);
-            for expoly in promoted {
-                let mut refined = surface.clone();
-                refined.expolygon = expoly;
-                refined.surface_type = SurfaceType::Bottom;
-                out.push(refined);
-            }
-            // Original minus promoted: rim, true overhang, and rejected slivers stay Bridge together.
-            for expoly in remainder {
-                let mut s = surface.clone();
-                s.expolygon = expoly;
-                out.push(s);
-            }
-        }
-
-        layerm.fill_surfaces.surfaces = out;
     }
 
     /// PrintObject.cpp:862-900 `static void type_bridges_over_suppressed_orphans(const LayerPtrs &layers)`:

@@ -1036,6 +1036,11 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    fn refines_zero_gap_contacts(&self) -> bool {
+        // No such step; `detect_surfaces_type()` decides (PrintObject.cpp).
+        false
+    }
+
     fn rounded_extrusion_diameter(&self, area: f32) -> f32 {
         // Flow.cpp:200
         (2. * (area as f64 / std::f64::consts::PI).sqrt()) as f32
