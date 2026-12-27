@@ -302,7 +302,18 @@ int export_sliced_3mf(CliRunContext& context, const CliOptions& o, const boost::
     store.model = &model;
     store.plate_data_list = plates;
     store.project_presets = project_presets;
+#ifdef ENGINE_BAMBU
+    // Two keys this command line adds for itself (set_default_config,
+    // cli_filament_config.cpp). BambuStudio has no such settings (it ignores
+    // both on read, PrintConfig.cpp 8773 at 7aff212), so a project that holds
+    // them is reported as having unknown settings.
+    DynamicPrintConfig saved = config;
+    saved.erase("bed_temperature");
+    saved.erase("bed_temperature_initial_layer");
+    store.config = &saved;
+#else
     store.config = &config;
+#endif
     store.id_bboxes = plate_bboxes;
     store.strategy = SaveStrategy::Silence | SaveStrategy::WithGcode | SaveStrategy::SplitModel |
                      SaveStrategy::UseLoadedId | SaveStrategy::ShareMesh;

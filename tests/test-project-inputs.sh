@@ -484,6 +484,28 @@ mesh_case() {   # NAME BINARY PRINTER
     pass "$e states what the load took out of a mesh, and that a mesh with holes is not closed"
 }
 mesh_case bambu "$B" "$X1C"
+# Two cubes that share one edge: closed, but four triangles meet on that edge.
+# Bambu Studio's engine counts it; the Orca engines do not.
+python3 - <<'PYEOF'
+f = [(0,2,1),(1,2,3),(4,5,6),(5,7,6),(0,1,4),(1,5,4),(2,6,3),(3,6,7),(0,4,2),(2,4,6),(1,3,5),(3,7,5)]
+points, faces = [], []
+for at in (0, 20):
+    own = []
+    for p in [(x + at, y + at, z) for z in (0, 20) for y in (0, 20) for x in (0, 20)]:
+        if p not in points: points.append(p)
+        own.append(points.index(p) + 1)
+    faces += [tuple(own[i] for i in t) for t in f]
+with open("edge.obj", "w") as o:
+    o.write("".join("v %g %g %g\n" % p for p in points) + "".join("f %d %d %d\n" % t for t in faces))
+PYEOF
+run bambu-edge "$B" edge.obj --printer-preset "$X1C" --export-3mf edge.3mf
+check bambu-edge 'rc == 0 and "1 edge(s) shared by more than two triangles" in msg.get("MeshNotManifold", "") and "MeshNotClosed" not in tags' \
+    "bambu: a closed mesh with a non-manifold edge was called open, or not reported"
+pass "bambu says what is wrong with a closed non-manifold mesh"
+# A project this command line saved holds no setting the engine does not know.
+run bambu-saved "$B" bambu-edge/out/edge.3mf
+check bambu-saved 'rc == 0 and r["unknown_settings"] == []' "bambu: a project saved by this command line reports unknown settings"
+pass "bambu knows every setting of a project it saved"
 [ -z "$O" ] || mesh_case orca "$O" "$X1C"
 [ -z "$S" ] || mesh_case snapmaker "$S" "$U1"
 

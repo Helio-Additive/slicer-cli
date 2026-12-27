@@ -117,18 +117,28 @@ static bool narrowed_file_value_printed(const std::string& key, const Slic3r::Co
         printed_id_option != nullptr ? printed_id_option->vserialize() : std::vector<std::string>();
     const bool match_ids = file_ids != file_index.end() && file_ids->second.size() == file_variants->second.size() &&
                            printed_ids.size() == printed_variant_names.size();
+    bool compared = false;   // no variant in common: the file's value printed nowhere
     for (size_t p = 0; p < printed_variant_names.size(); ++p) {
         size_t j = 0;
         while (j < file_variants->second.size() &&
                (file_variants->second[j] != printed_variant_names[p] || (match_ids && file_ids->second[j] != printed_ids[p])))
             ++j;
-        if (j == file_variants->second.size())
-            return false;
+        if (j == file_variants->second.size()) {
+            // A variant the file does not state at all: the new printer's preset
+            // adds it (the A1 mini's filaments hold a high flow value beside the
+            // standard one), and it replaces no value of the file. A variant the
+            // file states for another extruder is compared with that value.
+            const auto named = std::find(file_variants->second.begin(), file_variants->second.end(), printed_variant_names[p]);
+            if (named == file_variants->second.end())
+                continue;
+            j = size_t(named - file_variants->second.begin());
+        }
+        compared = true;
         for (size_t s = 0; s < stride; ++s)
             if (file_values[j * stride + s] != used_values[p * stride + s])
                 return false;
     }
-    return true;
+    return compared;
 }
 #endif
 
