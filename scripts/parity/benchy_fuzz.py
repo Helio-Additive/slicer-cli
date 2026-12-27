@@ -17,8 +17,8 @@ settings that still differs.
 
 --route says how the model and the settings reach the program: `model`, the model file with the settings file;
 `saved`, a project that holds both, sliced with --project-settings-as-saved; `presets`, the same project loaded over
-the presets the program ships, the job's settings listed as the ones the maker changed. Give each route a folder of
-its own.
+the presets the program ships, the job's settings listed as the ones the maker changed; `flags`, the model file with
+the settings file of the printer, the job's settings as flags. Give each route a folder of its own.
 
 Use a C++ program that runs on one worker thread: the engines' own output can depend on the thread count. A
 job whose C++ output is not the same twice is set aside as "cpp-varies". The answers of the C++ are kept in
@@ -164,7 +164,7 @@ class Fuzz:
         self.settings = {s['key']: s for s in json.load(open(f))['settings']}
         for name in self.a.printer:
             f = os.path.join(self.a.out, 'base-' + re.sub(r'[^\w.]+', '_', name) + '.json')
-            if not os.path.exists(f) or self.a.route != 'model' and not os.path.exists(f + '.3mf'): self.make_base(name, f)
+            if not os.path.exists(f) or self.a.route in ('saved', 'presets') and not os.path.exists(f + '.3mf'): self.make_base(name, f)
             self.base[name] = json.load(open(f)); self.project[name] = f + '.3mf'
         for f in self.a.base: self.base[os.path.basename(f)] = json.load(open(f))
         if not self.base: sys.exit('name at least one --printer or --base')
@@ -196,6 +196,16 @@ class Fuzz:
             b[k] = [v] * max(1, len(now) if isinstance(now, list) else 1) if isinstance(now, list) or vector else v
         return b
 
+    def flags(self, base, hand):
+        """--key=value for each setting. A list is given whole or, for every second one, by its first value alone."""
+        given = []
+        for n, (k, v) in enumerate(self.bundle(base, hand).items()):
+            if k not in hand: continue
+            rows = v if isinstance(v, list) else [v]
+            if n % 2: rows = rows[:1]
+            given.append('--' + k.replace('_', '-') + '=' + (';' if self.settings.get(k, {}).get('type') == 'strings' else ',').join(rows))
+        return given
+
     def write_project(self, path, base, hand):
         """The base's project with the job's settings, stated as changed (`different_settings_to_system`: the process, each
         filament, the printer) for the route `presets`."""
@@ -218,6 +228,9 @@ class Fuzz:
         call = ['--config', config, '-o', out, self.a.model]
         if self.a.route == 'model':
             with open(config, 'w') as f: json.dump(self.bundle(base, hand), f, indent=1, sort_keys=True)
+        elif self.a.route == 'flags':
+            with open(config, 'w') as f: json.dump(self.bundle(base, {}), f, indent=1, sort_keys=True)
+            call = self.flags(base, hand) + call
         else:
             project = os.path.join(folder, 'model.3mf'); self.write_project(project, base, hand)
             call = (['--project-settings-as-saved'] if self.a.route == 'saved' else []) + ['-o', out, project]
@@ -388,7 +401,7 @@ def main():
     p.add_argument('--fuzzy-skin', action='store_true', help='vary fuzzy skin too: only for programs that both take a fixed seed (--cpp-env, --rust-env)')
     p.add_argument('--keep', action='store_true', help='keep the G-code of the jobs that fail'); p.add_argument('--only', help='only the jobs of this name')
     p.add_argument('--again', action='store_true', help='the jobs that did not pass, once more'); p.add_argument('--every', action='store_true', help='all the jobs of the folder, once more')
-    p.add_argument('--route', choices=['model', 'saved', 'presets'], default='', help='see above (default: model)'); p.add_argument('--report', action='store_true')
+    p.add_argument('--route', choices=['model', 'saved', 'presets', 'flags'], default='', help='see above (default: model)'); p.add_argument('--report', action='store_true')
     a = p.parse_args(); a.out = os.path.abspath(a.out); a.model = os.path.abspath(a.model); saved = os.path.join(a.out, 'run.json')
     if a.report: return report(a.out, True)
     if os.path.exists(saved):

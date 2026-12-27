@@ -1218,6 +1218,7 @@ slicer_cli-rust [--engine NAME] [--config FILE] [-o FILE] [-v] MODEL
 | `--layer-height MM` | Set the layer height in millimeters |
 | `--wall-loops N`, `--sparse-infill-density PERCENT` | Set the global wall count or sparse infill percentage |
 | `--perimeters N`, `--infill N` | Apply a legacy integer wall or infill override after the official options. A malformed value emits `InvalidOverrideValue` and the slice continues with the previous setting |
+| `--SETTING VALUE` | Set any other print setting of the engine by its name, such as `--brim-width 5` or `--enable-support`, as the other programs do. The settings that choose the filaments' nozzles, `--filament-volume-type` and `--filament-colour` are still refused |
 | `--no-normalize-legacy-gcode` | Preserve legacy placeholders in custom G-code templates. By default the CLI normalizes them and reports any replacements in a `config_normalized` event |
 | `--single-instance` | Accepted for desktop compatibility |
 | `--` | End option parsing to pass a model name starting with a dash |

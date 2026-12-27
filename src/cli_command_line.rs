@@ -46,6 +46,13 @@ pub(crate) fn geometry_options_enabled() -> bool {
     native_tokens() && libslic3r::faithful_gate("CLI_GEOMETRY_OPTIONS")
 }
 
+/// Gate CLI_SETTING_FLAGS (faithful): every print setting of the engine is a flag, as it is of slicer_cli
+/// (cli_command_line.cpp `official_names`), but for those the command line does more with than lay them over the job's
+/// settings ([`needs_a_step_of_its_own`]). `=0` refuses them by name as before.
+pub(crate) fn setting_flags_enabled() -> bool {
+    native_tokens() && geometry_options_enabled() && libslic3r::faithful_gate("CLI_SETTING_FLAGS")
+}
+
 pub(crate) fn nozzle_diameter_enabled() -> bool {
     native_tokens() && libslic3r::faithful_gate("CLI_NOZZLE_DIAMETER")
 }
@@ -98,6 +105,7 @@ pub fn refusal(flag: &str) -> String {
     };
     let extra = if libslic3r::faithful_gate("CLI_LEGACY_GCODE") { ", plus --no-normalize-legacy-gcode" } else { "" };
     let geometry = if geometry_options_enabled() { ", --layer-height, --wall-loops, --sparse-infill-density, --perimeters and --infill" } else { "" };
+    let geometry = if setting_flags_enabled() { format!("{geometry}, the other print settings (such as --brim-width)") } else { geometry.to_owned() };
     let diameter = if nozzle_diameter_enabled() { ", --nozzle-diameter" } else { "" };
     let nozzle = if nozzle_override_enabled() { ", --nozzle" } else { "" };
     let temperatures = if temperature_options_enabled() { ", --temp and --bed-temp" } else { "" };
@@ -114,6 +122,157 @@ pub fn refusal(flag: &str) -> String {
         "{flag} is not a flag of {PROGRAM}: the Rust engine takes only {flags}{geometry}{diameter}{nozzle}{temperatures}{slice}{extra}{timing} so far. \
          Use {program} ({maker}) for {flag}."
     )
+}
+
+/// The settings the command line does more with than lay them over the job's (cli_flag_support.cpp `setting_flag_refusal`,
+/// cli_plate_settings.cpp `apply_filament_map_flag`, cli_nozzle_options.cpp, cli_load_settings.cpp). These steps are not
+/// ported, so the flags are refused by name.
+fn needs_a_step_of_its_own(key: &str) -> bool {
+    matches!(
+        key,
+        "nozzle_volume_type" | "filament_map" | "filament_map_mode" | "filament_volume_map" | "filament_nozzle_map"
+            | "extruder_nozzle_count" | "extruder_nozzle_volume_type" | "extruder_nozzle_diameter" | "extruder_nozzle_slot"
+            | "ams_nozzle_idx" | "filament_volume_type" | "filament_colour"
+    )
+}
+
+/// cli_command_line.cpp 141-162 `official_names`, for the print settings: the setting a flag names in the engine of this run.
+fn setting_of_flag(flag: &str) -> Option<&'static str> {
+    use std::{collections::HashMap, sync::OnceLock};
+    static NAMES: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        let options = &libslic3r::print_config::config_def::print_config_def().options;
+        options.iter().flat_map(|(key, def)| def.cli_args(key).into_iter().map(move |name| (name, key.as_str()))).collect()
+    });
+    names.get(flag).copied()
+}
+
+/// Whether the setting `flag` would name has no flag in the engine of this run (`ConfigOptionDef::nocli`).
+fn kept_off_the_command_line(flag: &str) -> bool {
+    let key = flag.replace('-', "_");
+    let def = libslic3r::print_config::config_def::print_config_def().options.get(&key);
+    !needs_a_step_of_its_own(&key) && !flag.contains('_') && def.is_some_and(|def| def.cli_args(&key).is_empty())
+}
+
+/// cli_command_line.cpp 202-229: why a value did not take, in words a user can act on.
+fn bad_value_sentence(flag: &str, def: &libslic3r::config::ConfigOptionDef, value: &str) -> String {
+    use libslic3r::config::ConfigOptionType::*;
+    let app = crate::engine_choice::current().app;
+    let takes = if !def.enum_values.is_empty() {
+        format!("; use one of: {}", def.enum_values.join(", "))
+    } else {
+        match def.r#type {
+            CoInt => "; it takes a whole number",
+            CoInts => "; it takes a whole numbers, comma separated",
+            CoFloat => "; it takes a number",
+            CoFloats => "; it takes a numbers, comma separated",
+            CoPercent | CoPercents => "; it takes a percentage such as 15%",
+            CoFloatOrPercent | CoFloatsOrPercents => "; it takes a number or a percentage",
+            CoBool | CoBools => "; it takes 1 or 0",
+            CoPoint | CoPoints => "; it takes points as XxY",
+            _ => "",
+        }
+        .to_owned()
+    };
+    format!("Error: --{flag}: '{value}' is not a value {app} takes for this flag{takes}")
+}
+
+/// cli_command_line.cpp 231-273 `store_official` and 706-717: `value` of the flag into `given`, and its text into `texts` for
+/// the job's settings, where every digit of a number counts.
+fn store_setting(
+    given: &mut libslic3r::print_config::config_def::DynamicPrintConfig, texts: &mut std::collections::BTreeMap<String, String>, flag: &str,
+    key: &str, value: &str,
+) -> Result<(), String> {
+    use libslic3r::config::{escape_string_cstyle, ConfigBase, ConfigOptionResolver, ConfigOptionType, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
+    let def = &libslic3r::print_config::config_def::print_config_def().options[key];
+    let refused = || bad_value_sentence(flag, def, value);
+    let existing = given.has(key);
+    // `cfg.option(opt_key, true)`: a value the names of older versions leave out still leaves the default as given.
+    given.option_mut(key, true).ok().flatten().ok_or_else(refused)?;
+    // A flag without a value turns a yes-or-no setting on.
+    let text = match def.r#type {
+        ConfigOptionType::CoBool | ConfigOptionType::CoBools if value.is_empty() => "1".to_owned(),
+        ConfigOptionType::CoString => escape_string_cstyle(value),
+        _ => value.to_owned(),
+    };
+    let is_vector = def.r#type as i32 & ConfigOptionType::CoVectorType as i32 != 0;
+    let stored = if is_vector && def.r#type != ConfigOptionType::CoEnums || matches!(def.r#type, ConfigOptionType::CoBool | ConfigOptionType::CoString) {
+        // The option reads the value itself, without the names of older versions.
+        let option = given.option_mut(key, true).ok().flatten().ok_or_else(refused)?;
+        if let Some(rows) = option.as_vector_base_mut().filter(|_| !existing) {
+            rows.clear();
+        }
+        option.deserialize(&text, is_vector)
+    } else {
+        let mut context = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Disable);
+        given.set_deserialize_nothrow(key, &text, &mut context, existing && is_vector)
+    };
+    if !stored.unwrap_or(false) {
+        return Err(refused());
+    }
+    // A value the engine knows but does not list as a choice is not one for the setting itself.
+    if def.r#type == ConfigOptionType::CoEnum && !def.enum_values.is_empty() {
+        let chosen = given.opt_serialize(key).unwrap_or_default();
+        if !def.has_enum_value(&chosen) {
+            return Err(refused());
+        }
+    }
+    let separator = match def.r#type {
+        ConfigOptionType::CoStrings => ';',
+        ConfigOptionType::CoPointsGroups => '#',
+        _ => ',',
+    };
+    match texts.get_mut(key).filter(|_| is_vector) {
+        Some(rows) => {
+            rows.push(separator);
+            rows.push_str(&text);
+        }
+        // As the option holds it: the names of older versions can have changed the value.
+        None if !is_vector => {
+            texts.insert(key.to_owned(), given.option(key).map_or(text, scalar_text));
+        }
+        None => {
+            texts.insert(key.to_owned(), text);
+        }
+    }
+    Ok(())
+}
+
+/// The text of a single value with every digit of a number: `ConfigOption::serialize` rounds to six.
+fn scalar_text(option: &dyn libslic3r::config::ConfigOption) -> String {
+    use libslic3r::config::{ConfigOptionFloat, ConfigOptionFloatOrPercent, ConfigOptionPercent};
+    let any = option.as_any();
+    if let Some(percent) = any.downcast_ref::<ConfigOptionPercent>() {
+        format!("{}%", percent.value)
+    } else if let Some(number) = any.downcast_ref::<ConfigOptionFloat>() {
+        number.value.to_string()
+    } else if let Some(either) = any.downcast_ref::<ConfigOptionFloatOrPercent>() {
+        format!("{}{}", either.value, if either.percent { "%" } else { "" })
+    } else {
+        option.serialize().unwrap_or_default()
+    }
+}
+
+/// cli_command_line.cpp 776-795: `extra_config.normalize_fdm()`, what the engine makes of the settings given together (a vase
+/// has one wall and no infill).
+fn normalize_settings(
+    given: &libslic3r::print_config::config_def::DynamicPrintConfig, texts: &mut std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    use libslic3r::config::{ConfigBase, ConfigOption, ConfigOptionResolver};
+    let mut normalized = given.clone();
+    // Snapmaker Orca's reads nozzle_diameter whenever wipe_tower_filament is set (its PrintConfig.cpp 7892-7897).
+    if normalized.has("wipe_tower_filament") && !normalized.has("nozzle_diameter") {
+        normalized.erase("wipe_tower_filament");
+    }
+    normalized.normalize_fdm().map_err(|e| format!("Error: {e}"))?;
+    for key in ConfigBase::keys(&normalized) {
+        let Some(option) = normalized.option(&key) else { continue };
+        let same = given.option(&key).is_some_and(|before| before.operator_eq(option).unwrap_or(false));
+        if !same {
+            texts.insert(key.clone(), ConfigOption::serialize(option).map_err(|e| format!("Error: {e}"))?);
+        }
+    }
+    Ok(())
 }
 
 /// Parse the supported single-model calls. cli_command_line.cpp 465–571, 620,
@@ -306,6 +465,31 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                 "no-normalize-legacy-gcode" if libslic3r::faithful_gate("CLI_LEGACY_GCODE") => {
                     normalize_legacy_gcode = false;
                 }
+                // cli_command_line.cpp 677-737: a print setting of the engine.
+                _ if setting_flags_enabled() && setting_of_flag(flag).is_some_and(|key| !needs_a_step_of_its_own(key)) => {
+                    use libslic3r::config::ConfigOptionType::{CoBool, CoBools};
+                    let key = setting_of_flag(flag).expect("the guard found it");
+                    let def = &libslic3r::print_config::config_def::print_config_def().options[key];
+                    let word = if matches!(def.r#type, CoBool | CoBools) { PathBuf::from(inline.unwrap_or_default()) } else { value()? };
+                    let text = word.to_str().expect("arguments are UTF-8 strings");
+                    // cli_flag_support.cpp 226-232.
+                    if key == "post_process" {
+                        return Err((
+                            "Error: --post-process: slicer-cli does not run post-processing scripts, as the official command lines do not; \
+                             run the script on the G-code yourself."
+                                .into(),
+                            1,
+                        ));
+                    }
+                    store_setting(&mut official, &mut geometry.extra_config, flag, key, text).map_err(|why| (why, 1))?;
+                }
+                // cli_command_line.cpp 739-744: a setting the engine keeps off its own command line.
+                _ if setting_flags_enabled() && kept_off_the_command_line(flag) => {
+                    return Err((
+                        format!("Error: {word} is not a flag of this binary and not a setting of its {app} engine; run --help for the flags"),
+                        1,
+                    ));
+                }
                 _ => return Err((refusal(spelling), CLI_INVALID_PARAMS)),
             }
         }
@@ -319,6 +503,9 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
         if !findings.is_empty() {
             let message = findings.iter().map(|(key, why)| format!("{key}: {why}")).collect::<Vec<_>>().join("; ");
             return Err((format!("Error: Params in command line error: {message}"), 1));
+        }
+        if setting_flags_enabled() {
+            normalize_settings(&official, &mut geometry.extra_config).map_err(|why| (why, 1))?;
         }
     }
     // cli_command_line.cpp 792-796

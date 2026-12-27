@@ -671,11 +671,17 @@ pub fn slice_to_gcode(input: &Path, settings_json: &Path, output: &Path) -> Resu
 /// Settings from the root command line, applied after selecting the job profile
 /// (main.cpp 10614-10681). The legacy fill_density key is a separate dynamic
 /// option in the exported config alongside sparse_infill_density.
+///
+/// `values` holds `--temp` under [`TEMP_FLAG`], apart from the engine's own `--nozzle-temperature`: the first sets every
+/// filament's temperature, the second is the list as it was given.
 pub struct SliceOverrides<'a> {
     pub values: &'a std::collections::BTreeMap<String, String>,
     pub fill_density: Option<i32>,
     pub report_rejections: &'a dyn Fn(),
 }
+
+/// `--temp` in [`SliceOverrides::values`].
+pub const TEMP_FLAG: &str = "temp";
 
 // main.cpp 9696–9790. The root CLI resolves a printer variant against the
 // preset catalogue. The engine owns the config at this point in the slice.
@@ -718,8 +724,7 @@ fn apply_command_line_nozzle(config: &mut DynamicPrintConfig, raw: &str) -> bool
 // active plate options keep their own vector lengths.
 fn apply_cli_temperature(config: &mut DynamicPrintConfig, key: &str, value: &str) -> Result<Vec<String>> {
     use crate::config::{ConfigBase, ConfigEnum, ConfigOptionInts, ConfigOptionResolver};
-    use crate::print_config::config_def::{get_bed_temp_1st_layer_key, get_bed_temp_key};
-    use crate::print_config::enums::BedType;
+    use crate::print_config::config_def::bed_temp_key_of_engine;
 
     let temperature: i32 = value.parse()?;
     let fill_rows = |config: &mut DynamicPrintConfig, name: &str| -> Result<bool> {
@@ -733,7 +738,8 @@ fn apply_cli_temperature(config: &mut DynamicPrintConfig, key: &str, value: &str
         }
     };
 
-    if key == "nozzle_temperature" {
+    if key == TEMP_FLAG {
+        let key = "nozzle_temperature";
         if !fill_rows(config, key)? {
             config.set_deserialize_strict(key, value, false)?;
         }
@@ -742,8 +748,8 @@ fn apply_cli_temperature(config: &mut DynamicPrintConfig, key: &str, value: &str
     config.set_key_value(key, Box::new(ConfigOptionInts::from_values(vec![temperature])));
     let mut keys = vec![key.to_owned()];
     if let Some(bed) = config.option("curr_bed_type") {
-        let plate = BedType::from_int(bed.get_int()?);
-        for name in [get_bed_temp_key(plate), get_bed_temp_1st_layer_key(plate)] {
+        let plate = bed.get_int()?;
+        for name in [bed_temp_key_of_engine(plate, false), bed_temp_key_of_engine(plate, true)] {
             if !name.is_empty() && fill_rows(config, &name)? {
                 keys.push(name);
             }
@@ -1113,6 +1119,21 @@ fn settle_extruder_nozzle_stats(config: &mut DynamicPrintConfig, settings: &mut 
     Ok(())
 }
 
+/// A setting given as a flag, in the form of a settings file: one entry for each value of a list.
+fn setting_of_flag(key: &str, text: &str) -> serde_json::Value {
+    use crate::config::ConfigOptionType::{CoIntsGroups, CoPointsGroups, CoStrings, CoVectorType};
+    let kind = crate::print_config::config_def::print_config_def().get(key).map(|def| def.r#type);
+    match kind {
+        Some(CoStrings) => {
+            let mut rows = Vec::new();
+            crate::config::unescape_strings_cstyle(text, &mut rows);
+            rows.into()
+        }
+        Some(kind) if kind as i32 & CoVectorType as i32 != 0 && !matches!(kind, CoPointsGroups | CoIntsGroups) => text.split(',').collect::<Vec<_>>().into(),
+        _ => text.into(),
+    }
+}
+
 fn checked_job_config(settings: &mut serde_json::Value, overrides: Option<&SliceOverrides<'_>>, nozzle: Option<&NozzleOverride<'_>>) -> Result<DynamicPrintConfig> {
     checked_job_config_of_plate(settings, overrides, nozzle, Some((&[], 0)))
 }
@@ -1145,16 +1166,19 @@ fn checked_job_config_of_plate(
             // main.cpp 9687, 10614–10681: the official extra_config supplies
             // the complete vector to the same consumers as a profile array.
             settings[key] = value.split(',').collect::<Vec<_>>().into();
-        } else if !matches!(key.as_str(), "bed_temperature" | "nozzle_temperature") {
-            settings[key] = serde_json::Value::String(value.clone());
+        } else if !matches!(key.as_str(), "bed_temperature" | TEMP_FLAG) {
+            settings[key] = setting_of_flag(key, value);
         }
+    }
+    if !flags.is_empty() {
+        settings[crate::print::GIVEN_AS_FLAGS] = flags.keys().map(String::as_str).collect::<Vec<_>>().into();
     }
     if let Some(density) = overrides.fill_density {
         settings["fill_density"] = format!("{density}%").into();
     }
     let mut config = crate::print::full_print_config_from_settings(settings);
     for (key, value) in overrides.values {
-        if matches!(key.as_str(), "bed_temperature" | "nozzle_temperature") {
+        if matches!(key.as_str(), "bed_temperature" | TEMP_FLAG) {
             use crate::config::ConfigBase;
             for changed in apply_cli_temperature(&mut config, key, value)? {
                 let serialized = config.opt_serialize(&changed)?;
@@ -4777,7 +4801,7 @@ pub fn slice_3mf_to_gcode_for_cli(
             if let Some(overrides) = overrides {
                 use crate::config::ConfigBase;
                 for (key, value) in overrides.values {
-                    if matches!(key.as_str(), "bed_temperature" | "nozzle_temperature") {
+                    if matches!(key.as_str(), "bed_temperature" | TEMP_FLAG) {
                         apply_cli_temperature(&mut base, key, value)?;
                     } else {
                         base.set_deserialize_strict(key, value, false)?;
@@ -8452,7 +8476,7 @@ fn engine_settings_as_the_pin_reads(settings: &mut serde_json::Value) -> (Vec<i3
     // main.cpp:9678: the roster, read before the padding.
     let project_filaments = front_end_project_filament_count(&cfg.base);
     if pad {
-        front_end_pad_vectors_to_extruder_count(&mut cfg.base);
+        front_end_pad_vectors_to_extruder_count(&mut cfg.base, settings);
     }
     if clamp {
         front_end_clamp_master_extruder_id(&mut cfg.base);
@@ -9524,7 +9548,7 @@ mod cli_temperature_tests {
                     }
                 }
             }
-            for (selected, key, value) in [("bed", "bed_temperature", "53"), ("nozzle", "nozzle_temperature", "222")] {
+            for (selected, key, value) in [("bed", "bed_temperature", "53"), ("nozzle", TEMP_FLAG, "222")] {
                 if case.operation == selected || case.operation == "both" {
                     apply_cli_temperature(&mut config, key, value).unwrap();
                 }

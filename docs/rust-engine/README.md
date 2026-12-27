@@ -67,6 +67,20 @@ millimetres on STL and Bambu 3MF jobs. Each repeated flag appends its values.
 For example, `--nozzle-diameter 0.4,0.6` sets two rows in the printer
 configuration. `CLI_NOZZLE_DIAMETER=0` restores the earlier refusal.
 
+Every other print setting of the engine is a flag of its own name, as it is of
+the C++ programs (`src/cli_command_line.cpp` 677-795): `--brim-width 5`,
+`--seam-position=back`, `--enable-support`, a list in one flag or in several.
+Settings given together are normalized as the engine does it, and a list given
+as a flag is not filled up to the printer's extruder count. A value the engine
+does not take, a setting it keeps off its command line and `--post-process` are
+refused with the C++ programs' sentences. Still refused by name are the
+settings the command line does more with: the filaments' nozzles
+(`--filament-map`, `--filament-map-mode`, `--filament-volume-map`,
+`--filament-nozzle-map`, `--ams-nozzle-idx`), the nozzles of an extruder
+(`--nozzle-volume-type`, `--extruder-nozzle-*`), `--filament-volume-type` and
+`--filament-colour`. `CLI_SETTING_FLAGS=0` refuses all of them as before;
+`tests/rust-engine/setting_flags.py` checks a selection against `slicer_cli`.
+
 When a Bambu 3MF is sliced with an external settings bundle, that file can
 override each saved nozzle diameter vector, printer model, variant and
 preset ID independently. `PROJECT_PRINTER_PROFILE=0` replays the earlier

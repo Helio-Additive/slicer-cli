@@ -231,11 +231,11 @@ CALLS = {
 }
 
 
-def observe(command, folder, flags):
+def observe(command, folder, flags, model="model.3mf"):
     """One call and what it left: only what does not depend on the machine or the time."""
     os.makedirs(os.path.join(folder, "out"))
     output = [] if "--outputdir" in flags else ["--output", "out/model.gcode"]
-    run = subprocess.run(command + flags + output + ["model.3mf"], cwd=folder, capture_output=True, text=True,
+    run = subprocess.run(command + flags + output + [model], cwd=folder, capture_output=True, text=True,
                          errors="replace", env=dict(os.environ, UNFINISHED_ENGINE="1", TMPDIR=folder))
     seen = {"exit": run.returncode, "gcode": {}, "errors": [], "events": []}
     for name in sorted(os.listdir(os.path.join(folder, "out"))):

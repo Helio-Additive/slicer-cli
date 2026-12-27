@@ -1362,6 +1362,9 @@ fn slice_loaded_plate(
         if crate::engine::engine().front_end_filament_switcher_off() {
             command_line.extend(["enable_filament_dynamic_map", "has_filament_switcher"].map(str::to_owned));
         }
+        if command_line.contains(super::TEMP_FLAG) {
+            command_line.insert("nozzle_temperature".to_owned());
+        }
         if job.overrides.is_some_and(|o| o.fill_density.is_some()) {
             command_line.insert("sparse_infill_density".to_owned());
         }

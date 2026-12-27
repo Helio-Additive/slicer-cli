@@ -9708,6 +9708,18 @@ pub fn print_object_has_brim_bambu(config: &crate::print_config::config_def::Dyn
 /// drop an option the engine reads from no file, whose value comes from the presets.
 pub const SETTINGS_OF_CONFIG: &str = "settings of a configuration";
 
+/// The job's settings that were given as flags. The command line reads a flag into the option itself (cli_command_line.cpp
+/// `store_official`), without the names and values of older versions (`handle_legacy`) that a settings file is read with. It
+/// fills short lists up with zeros when it loads the settings (src/cli_load_slice_inputs.cpp:1197-1245) and lays the flags
+/// over them once more when it prepares the plate (src/cli_plate_settings.cpp:520-523), so a list given as a flag keeps the
+/// length it was given with.
+pub const GIVEN_AS_FLAGS: &str = "settings given as flags";
+
+/// Whether `key` is one of [`GIVEN_AS_FLAGS`] in the job's settings.
+pub fn is_given_as_flag(settings: &serde_json::Value, key: &str) -> bool {
+    settings.get(GIVEN_AS_FLAGS).and_then(|keys| keys.as_array()).is_some_and(|keys| keys.iter().any(|flag| flag.as_str() == Some(key)))
+}
+
 /// The full configuration made from resolved settings the way
 /// `ConfigBase::load_from_json` reads a settings file (Config.cpp:885-1243): a
 /// string value is deserialized as it is and an array is joined as the engine's
@@ -9738,7 +9750,7 @@ pub fn full_print_config_from_settings(settings: &serde_json::Value) -> crate::p
             },
             _ => continue,
         };
-        if of_config {
+        if of_config || is_given_as_flag(settings, key) {
             let _ = config.set_deserialize_raw(key, &value_str, &mut ctxt, false);
         } else {
             let _ = config.set_deserialize_nothrow(key, &value_str, &mut ctxt, false);

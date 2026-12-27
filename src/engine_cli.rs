@@ -415,7 +415,10 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                 fill_density = Some(value);
             }
             Ok(value) if key == "perimeters" => { values.insert("wall_loops".into(), value.to_string()); }
-            Ok(value) => { values.insert(key.clone(), value.to_string()); }
+            Ok(value) => {
+                let key = if key == "nozzle_temperature" { libslic3r::app_slice::TEMP_FLAG } else { key.as_str() };
+                values.insert(key.to_owned(), value.to_string());
+            }
             Err(_) => rejected.push((key, raw)),
         }
     }
@@ -667,7 +670,10 @@ fn print_usage() {
     } else if crate::cli_command_line::several_model_files_enabled() {
         "      --slice N          Arrange the model files on the plate and slice them together\n"
     } else { "" };
-    print!("{USAGE}{additional}{geometry}{diameter}{nozzle}{thermal}{slice}{legacy}{timing}{USAGE_TAIL}");
+    let settings = if crate::cli_command_line::setting_flags_enabled() {
+        "      --SETTING VALUE    Set any other print setting of the engine by its name, such as\n                         --brim-width 5 or --enable-support\n"
+    } else { "" };
+    print!("{USAGE}{additional}{geometry}{settings}{diameter}{nozzle}{thermal}{slice}{legacy}{timing}{USAGE_TAIL}");
 }
 
 /// cli_startup.cpp 173-192: a refused command line. A sentence that ends in a line break is one the usage follows

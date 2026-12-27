@@ -11303,7 +11303,10 @@ pub fn front_end_is_filament_setting_key(key: &str) -> bool {
 /// CONFIG_BLOCK copy is padded (as `front_end_clamp_master_extruder_id`); the port's
 /// `full_print_config_from_settings` holds every option with its default, as the pin's front-end
 /// config does after `set_default_config`.
-pub fn front_end_pad_vectors_to_extruder_count(config: &mut crate::config::DynamicConfig) {
+///
+/// `settings` are those of the job: the lists given as flags are left as they were given
+/// ([`crate::print::GIVEN_AS_FLAGS`]).
+pub fn front_end_pad_vectors_to_extruder_count(config: &mut crate::config::DynamicConfig, settings: &serde_json::Value) {
     use crate::config::{
         ConfigBase, ConfigOptionBools, ConfigOptionBoolsNullable, ConfigOptionEnumsGeneric,
         ConfigOptionEnumsGenericNullable, ConfigOptionFloats, ConfigOptionFloatsNullable,
@@ -11333,7 +11336,7 @@ pub fn front_end_pad_vectors_to_extruder_count(config: &mut crate::config::Dynam
         "other_layers_print_sequence",
     ];
     for key in ConfigBase::keys(&*config) {
-        if SKIP_PAD.contains(&key.as_str()) {
+        if SKIP_PAD.contains(&key.as_str()) || crate::print::is_given_as_flag(settings, &key) {
             continue;
         }
         if front_end_is_filament_setting_key(&key) {
@@ -11804,7 +11807,7 @@ impl GCode {
             front_end_set_default_temps(&mut print_cfg_temp.base);
             // main.cpp:9902-9935, before the clamp of 9944. Gate GCODE_CONFIG_FRONT_END_PAD_PIN.
             if crate::faithful_gate("GCODE_CONFIG_FRONT_END_PAD_PIN") {
-                front_end_pad_vectors_to_extruder_count(&mut print_cfg_temp.base);
+                front_end_pad_vectors_to_extruder_count(&mut print_cfg_temp.base, settings);
             }
             front_end_clamp_master_extruder_id(&mut print_cfg_temp.base);
             // main.cpp:11128, the last write before Print::apply. Gate GCODE_CONFIG_FRONT_END_ALIGN_PIN.
@@ -12260,14 +12263,20 @@ pub fn full_print_config_from_settings(
         if META.iter().any(|m| m.eq_ignore_ascii_case(it_key)) {
             continue;
         }
+        let given_as_flag = crate::print::is_given_as_flag(settings, it_key);
         match it_value {
+            serde_json::Value::String(s) if given_as_flag => {
+                let _ = cfg.set_deserialize_raw(it_key, s, &mut ctxt, false);
+            }
             serde_json::Value::String(s) => {
                 let _ = cfg.set_deserialize(it_key, s, &mut ctxt, false);
             }
             serde_json::Value::Array(it_arr) => {
                 let mut opt_key = it_key.clone();
                 let mut value_str = String::new();
-                cfg.handle_legacy(&mut opt_key, &mut value_str);
+                if !given_as_flag {
+                    cfg.handle_legacy(&mut opt_key, &mut value_str);
+                }
                 if opt_key.is_empty() {
                     continue;
                 }
@@ -12299,7 +12308,11 @@ pub fn full_print_config_from_settings(
                     }
                 }
                 if parse_str_arr(it_arr, single_sep, array_sep, escape_string_type, &mut value_str) {
-                    let _ = cfg.set_deserialize(&opt_key, &value_str, &mut ctxt, false);
+                    let _ = if given_as_flag {
+                        cfg.set_deserialize_raw(&opt_key, &value_str, &mut ctxt, false).map(|_| ())
+                    } else {
+                        cfg.set_deserialize(&opt_key, &value_str, &mut ctxt, false)
+                    };
                 }
             }
             serde_json::Value::Number(n) => {
