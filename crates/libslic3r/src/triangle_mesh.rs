@@ -294,8 +294,8 @@ pub fn fill_initial_stats(its: &indexed_triangle_set, out: &mut TriangleMeshStat
     // TriangleMesh.cpp:50
     update_bounding_box(its, out);
 
-    if !crate::faithful_gate("TRIANGLE_MESH_STATS_PIN") {
-        // The earlier arm.
+    if !crate::faithful_gate("TRIANGLE_MESH_STATS_PIN") || !crate::engine::engine().mesh_stats_count_non_manifold_edges() {
+        // The earlier arm, which is the body of the engines without `its_quick_diagnostics`.
         let face_neighbors = its_face_neighbors(its);
         out.number_of_parts = its_number_of_patches_neighbors(its, &face_neighbors) as i32;
         out.open_edges = its_num_open_edges_neighbors(&face_neighbors) as i32;

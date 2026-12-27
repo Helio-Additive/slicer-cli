@@ -1,0 +1,38 @@
+{
+  "missing": {
+    "status": 0,
+    "said": [
+      "Error: Cannot open config file: settings.json",
+      "Warning: Failed to load bundle config"
+    ],
+    "lines": 12075,
+    "sha256": "2525d2181599132dc7fa4a6d52c91fd5b8c49fe97e3739a6c15e926d29658f56",
+    "overhang": [
+      "; filament_enable_overhang_speed = 1"
+    ]
+  },
+  "no-json": {
+    "status": 0,
+    "said": [
+      "Error parsing JSON config: [json.exception.parse_error.101] parse error at line 1, column 2: syntax error while parsing object key - invalid literal; last read: '{b'; expected string literal",
+      "Warning: Failed to load bundle config"
+    ],
+    "lines": 12075,
+    "sha256": "2525d2181599132dc7fa4a6d52c91fd5b8c49fe97e3739a6c15e926d29658f56",
+    "overhang": [
+      "; filament_enable_overhang_speed = 1"
+    ]
+  },
+  "empty": {
+    "status": 0,
+    "said": [
+      "Error parsing JSON config: [json.exception.parse_error.101] parse error at line 1, column 1: syntax error while parsing value - unexpected end of input; expected '[', '{', or a literal",
+      "Warning: Failed to load bundle config"
+    ],
+    "lines": 12075,
+    "sha256": "2525d2181599132dc7fa4a6d52c91fd5b8c49fe97e3739a6c15e926d29658f56",
+    "overhang": [
+      "; filament_enable_overhang_speed = 1"
+    ]
+  }
+}

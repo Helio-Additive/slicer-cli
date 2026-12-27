@@ -927,6 +927,26 @@ impl Engine for BambuStudio {
         Vec::new()
     }
 
+    fn tree_support_coverage_is_checked(&self) -> bool {
+        // PrintObject.cpp 6230 `warn_uncovered_overhangs`
+        true
+    }
+
+    fn stl_binary_by_facet_count(&self) -> bool {
+        // admesh/stlinit.cpp 81-93
+        ::libslic3r::pin_7aff212_gate("PIN_7AFF212_STL_BINARY")
+    }
+
+    fn stl_nearby_check_needs_tolerance(&self) -> bool {
+        // admesh/connect.cpp 482-505
+        false
+    }
+
+    fn mesh_stats_count_non_manifold_edges(&self) -> bool {
+        // TriangleMesh.cpp 46-77
+        true
+    }
+
     /// This crate follows pin `7aff212`: every change is in, behind its gate.
     fn pin_7aff212(&self, gate: &'static str) -> bool {
         ::libslic3r::pin_7aff212_gate(gate)

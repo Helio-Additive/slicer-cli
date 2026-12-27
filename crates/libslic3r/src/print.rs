@@ -164,6 +164,9 @@ pub struct Print {
     pub support_need_callback: Option<fn(&crate::support::support_need::SupportNeed)>,
     /// The objects it was told of.
     pub support_needs: Vec<crate::support::support_need::SupportNeed>,
+
+    /// What the front end says after the slice about supports nobody checked, and how many warnings came before it.
+    pub support_coverage_note: Option<(usize, String)>,
     /// The warnings of the print's own steps.
     pub step_warnings: crate::print_base::StepWarnings,
 
@@ -400,6 +403,12 @@ pub(crate) struct SlicedObject {
 }
 
 impl Print {
+    /// The Model behind the live objects: the run's own, or the one of a run of model files. `PrintObject::model_object_id`
+    /// is the place of an object in it.
+    pub(crate) fn model_of_objects(&self) -> Option<&crate::model::Model> {
+        if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) }
+    }
+
     /// R812 — GCode::compute_farthest_point (GCode.cpp 4582-4733) and the inline
     /// timelapse block of generate_timelapse_gcode (4735-4840, skip_pos_pick).
     ///
@@ -823,6 +832,7 @@ impl Print {
             status_callback: None,
             support_need_callback: None,
             support_needs: Vec::new(),
+            support_coverage_note: None,
             step_warnings: Default::default(),
             skirt: ExtrusionEntityCollection::new(),
             skirt_first_layer: ExtrusionEntityCollection::new(),

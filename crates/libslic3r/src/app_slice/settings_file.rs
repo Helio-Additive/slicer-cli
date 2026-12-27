@@ -19,7 +19,9 @@ const PROFILE_METADATA: [&str; 18] = [
 
 /// cli_load_slice_inputs.cpp:259-294 `load_profile` around `load_json_config`: the file's text and its JSON. A file that
 /// cannot be read is reported, and the run goes on with the settings it has.
-pub(super) fn read_json_config(settings_json: &Path) -> Option<Value> {
+///
+/// `report`: whether this reading says so.
+pub(super) fn read_json_config(settings_json: &Path, report: bool) -> Option<Value> {
     let path = settings_json.to_string_lossy();
     let problem = match std::fs::read(settings_json) {
         Err(_) => format!("Error: Cannot open config file: {path}"),
@@ -30,6 +32,9 @@ pub(super) fn read_json_config(settings_json: &Path) -> Option<Value> {
             }
         },
     };
+    if !report {
+        return None;
+    }
     eprintln!("{problem}");
     emit_event(&json!({"event": "config_load_failed", "tag": "ProfileLoadFailed", "kind": "bundle", "path": path,
         "message": "Failed to load bundle config; slicing continues with the previously resolved settings"}));
@@ -161,16 +166,27 @@ pub(super) fn load_json_config_and_unknown(settings_json: &Path, file: Value, re
     (Value::Object(settings), context.unrecogized_keys.iter().cloned().collect())
 }
 
-/// cli_model_load.cpp:615-637 `note_mesh_state`, with the facts of `object_mesh_facts`: what the load did to a mesh and
+/// cli_model_load.cpp:779-865 `note_mesh_state`, with the facts of `object_mesh_facts`: what the load did to a mesh and
 /// what the slice will make of it.
+///
+/// Gate MESH_STATE_FACTS (faithful): the facets the STL import dropped, which the engines no longer count
+/// (cli_model_load.cpp 806-812), and the edges and points that make a closed mesh no solid body, named apart from the
+/// open edges (838-859). `=0`: the reports of the front end before them.
 pub(super) fn note_mesh_state(object: &ModelObject, path: &str, name: &str) {
     let mesh = object.raw_mesh();
     let stats = mesh.stats();
     let fixed = &stats.repaired_errors;
+    let state_facts = crate::faithful_gate("MESH_STATE_FACTS");
+    let mut facets_removed = fixed.facets_removed;
+    if state_facts && facets_removed == 0 && path.to_ascii_lowercase().ends_with(".stl") {
+        if let Some(original) = crate::stl::stl_original_num_facets(Path::new(path)) {
+            facets_removed = original.saturating_sub(mesh.facets_count()) as _;
+        }
+    }
     let repaired: Map<String, Value> = [
         ("degenerate_facets", fixed.degenerate_facets),
         ("edges_fixed", fixed.edges_fixed),
-        ("facets_removed", fixed.facets_removed),
+        ("facets_removed", facets_removed),
         ("facets_reversed", fixed.facets_reversed),
         ("backwards_edges", fixed.backwards_edges),
     ]
@@ -185,9 +201,19 @@ pub(super) fn note_mesh_state(object: &ModelObject, path: &str, name: &str) {
         emit_event(&json!({"event": "model_warning", "tag": "MeshRepaired", "path": path, "repaired": repaired, "number_of_facets": facets, "message": message}));
     }
     let open_edges = stats.open_edges;
-    if !stats.manifold() || open_edges > 0 {
+    if open_edges > 0 || (!state_facts && !stats.manifold()) {
         emit_event(&json!({"event": "model_warning", "tag": "MeshNotClosed", "path": path, "open_edges": open_edges,
             "message": format!("The mesh from {name} is not a closed solid ({open_edges} open edges); the slice may miss or fill in parts of it.")}));
+    }
+    let (edges, vertices) = (stats.non_manifold_edges, stats.non_manifold_vertices);
+    if state_facts && (edges > 0 || vertices > 0) {
+        let what: Vec<String> = [(edges, "edge(s) shared by more than two triangles"), (vertices, "point(s) where surfaces touch")]
+            .into_iter()
+            .filter(|&(count, _)| count > 0)
+            .map(|(count, what)| format!("{count} {what}"))
+            .collect();
+        emit_event(&json!({"event": "model_warning", "tag": "MeshNotManifold", "path": path, "non_manifold_edges": edges, "non_manifold_vertices": vertices,
+            "message": format!("The mesh from {name} is non-manifold: it has {}; the slice may miss or fill in parts of it there.", what.join(" and "))}));
     }
     let parts = stats.number_of_parts;
     if object.volumes.len() == 1 && parts > 1 {

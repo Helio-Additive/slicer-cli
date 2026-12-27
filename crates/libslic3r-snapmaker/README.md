@@ -45,10 +45,7 @@ which only the cause is fixed: ties between equal branches of tree supports (bro
 layers (merged in the order of the threads), three members that are never set (printers of Bambu Lab only), and the
 random numbers of fuzzy skin.
 
-What is left:
-
-- the flags `slicer_cli-snapmaker` takes and `slicer_cli-rust` does not, and the picture in the G-code;
-- a `--config` file that does not exist: refused, where the C++ warns and goes on.
+What is left: the flags `slicer_cli-snapmaker` takes and `slicer_cli-rust` does not, and the picture in the G-code.
 
 The presets and tables of 2.4.2 are in a submodule of its source, so the program reads them from `resources/snapmaker` beside
 it, as `slicer_cli-snapmaker` does. For a program built by cargo, make that folder once:

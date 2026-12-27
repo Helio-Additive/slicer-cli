@@ -99,6 +99,30 @@ pub fn read_stl_file_with_header_length(
     let data =
         std::fs::read(path).map_err(|e| Error::IO(format!("Failed to read STL file: {}", e)))?;
 
+    let (is_binary, header_size) = stl_file_type(&data, custom_header_length)?;
+    if is_binary {
+        read_stl_binary(&data, header_size)
+    } else if crate::faithful_gate("STL_ASCII_ADMESH") {
+        // STL_ASCII_ADMESH (on unless =0): read the ASCII facets as admesh does
+        // (stlinit.cpp:126-148, 261-330) and run the same repair as the binary
+        // reader (TriangleMesh::from_stl(repair=true)); =0 keeps the bit-pattern
+        // vertex dedup without repair.
+        read_stl_ascii_admesh(&data)
+    } else {
+        read_stl_ascii(&data)
+    }
+}
+
+/// admesh `stl.stats.original_num_facets` after `stl_open` (stlinit.cpp:162-163): the facets the file states, before the
+/// import drops any. `None` when the file cannot be read.
+pub fn stl_original_num_facets(path: &Path) -> Option<usize> {
+    let data = std::fs::read(path).ok()?;
+    let (is_binary, header_size) = stl_file_type(&data, DEFAULT_CUSTOM_HEADER_LENGTH as i32).ok()?;
+    Some(if is_binary { (data.len() - header_size) / SIZEOF_STL_FACET } else { stl_ascii_count_facets(&data) })
+}
+
+/// Whether the file is binary, and where its facets begin (admesh `stl_open_count_facets`, stlinit.cpp:65-93).
+fn stl_file_type(data: &[u8], custom_header_length: i32) -> Result<(bool, usize)> {
     // admesh/stlinit.cpp:66 — `int header_size = custom_header_length + NUM_FACET_SIZE;`
     let header_size = custom_header_length.max(0) as usize + NUM_FACET_SIZE;
 
@@ -118,19 +142,15 @@ pub fn read_stl_file_with_header_length(
 
     // admesh/stlinit.cpp:74-80 — default to ASCII; classify as binary if any of
     // the 128 bytes past the header has the high bit set (> 127).
-    let is_binary = window.iter().any(|&b| b > 127);
+    let mut is_binary = window.iter().any(|&b| b > 127);
 
-    if is_binary {
-        read_stl_binary(&data, header_size)
-    } else if crate::faithful_gate("STL_ASCII_ADMESH") {
-        // STL_ASCII_ADMESH (on unless =0): read the ASCII facets as admesh does
-        // (stlinit.cpp:126-148, 261-330) and run the same repair as the binary
-        // reader (TriangleMesh::from_stl(repair=true)); =0 keeps the bit-pattern
-        // vertex dedup without repair.
-        read_stl_ascii_admesh(&data)
-    } else {
-        read_stl_ascii(&data)
+    // stlinit.cpp:81-93 — a binary file can have no byte above 127 there either; its size tells it apart.
+    if !is_binary && crate::engine::engine().stl_binary_by_facet_count() {
+        let count = &data[header_size - NUM_FACET_SIZE..header_size];
+        let count = u32::from_le_bytes([count[0], count[1], count[2], count[3]]);
+        is_binary = count > 0 && data.len() as u64 == header_size as u64 + u64::from(count) * SIZEOF_STL_FACET as u64;
     }
+    Ok((is_binary, header_size))
 }
 
 /// Parse a binary STL from raw bytes.

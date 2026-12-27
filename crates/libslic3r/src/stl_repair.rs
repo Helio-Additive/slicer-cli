@@ -800,6 +800,10 @@ pub fn stl_check_facets_nearby(stl: &mut StlFile, tolerance: f32) {
     if stl.stats.connected_facets_3_edge == stl.stats.number_of_facets as i32 {
         return;
     }
+    // OrcaSlicer, connect.cpp:491-495: load_nearby() divides by the tolerance.
+    if !(tolerance > 0.0) && crate::engine::engine().stl_nearby_check_needs_tolerance() {
+        return;
+    }
     let mut hash_table = HashTableEdges::new(stl.stats.number_of_facets as usize);
     for i in 0..stl.stats.number_of_facets {
         // connect.cpp:493 the facet is copied before its edges are inserted.

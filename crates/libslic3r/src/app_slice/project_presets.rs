@@ -373,10 +373,25 @@ fn narrowed_file_value_printed(
     // The numbers, where both lists hold one per variant.
     let printed_ids = elements(printed.option(id_key)).unwrap_or_default();
     let ids = file_index.get(id_key).filter(|ids| ids.len() == file_variants.len() && printed_ids.len() == printed_variant_names.len());
-    printed_variant_names.iter().enumerate().all(|(p, name)| {
-        let place = (0..file_variants.len()).find(|&j| file_variants[j] == *name && ids.is_none_or(|ids| ids[j] == printed_ids[p]));
-        place.is_some_and(|j| file_values[j * stride..(j + 1) * stride] == used_values[p * stride..(p + 1) * stride])
-    })
+    let adds_variants = crate::faithful_gate("REPLACED_VALUES_OF_NEW_VARIANTS");
+    let mut compared = false; // no variant in common: the file's value printed nowhere
+    for (p, name) in printed_variant_names.iter().enumerate() {
+        let mut place = (0..file_variants.len()).find(|&j| file_variants[j] == *name && ids.is_none_or(|ids| ids[j] == printed_ids[p]));
+        if place.is_none() {
+            if !adds_variants {
+                return false;
+            }
+            // A variant the file does not state at all: the new printer's preset adds it, and it replaces no value of the
+            // file. A variant the file states for another extruder is compared with that value.
+            place = file_variants.iter().position(|variant| variant == name);
+        }
+        let Some(j) = place else { continue };
+        compared = true;
+        if file_values[j * stride..(j + 1) * stride] != used_values[p * stride..(p + 1) * stride] {
+            return false;
+        }
+    }
+    compared
 }
 
 /// src/cli_project_load.cpp:71-134 `keep_replaced_printed_differently`: of the settings the load replaced, those

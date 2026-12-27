@@ -924,6 +924,24 @@ pub trait Engine: Send + Sync {
     /// key of the field and the value it reads as. `config` is the whole configuration.
     fn shared_settings(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)>;
 
+    /// Whether the engine checks that its tree supports reach the overhangs it found (`PrintObject::warn_uncovered_overhangs`,
+    /// PrintObject.cpp 6230 of Bambu Studio). The front end of the others says that nobody does (cli_plate_report.cpp 252-283).
+    fn tree_support_coverage_is_checked(&self) -> bool;
+
+    /// Whether the STL reader takes a file for binary whose size is the header, the facet count and one record per facet,
+    /// though none of the 128 bytes after its header is above 127 (admesh/stlinit.cpp 81-93 `stl_open_count_facets` in Bambu
+    /// Studio, 78-90 in OrcaSlicer). Without it such a file is read as text.
+    fn stl_binary_by_facet_count(&self) -> bool;
+
+    /// Whether `stl_check_facets_nearby` leaves the mesh as it is when its tolerance is no positive number
+    /// (admesh/connect.cpp 491-495 in OrcaSlicer).
+    fn stl_nearby_check_needs_tolerance(&self) -> bool;
+
+    /// Whether the statistics of a mesh are those of `its_quick_diagnostics`, which counts the edges of more than two
+    /// triangles and the points where surfaces touch apart from the open edges (TriangleMesh.cpp 46-77 in Bambu Studio). If
+    /// not, `its_face_neighbors` finds the open edges and nothing counts the others (TriangleMesh.cpp 59-68 in OrcaSlicer).
+    fn mesh_stats_count_non_manifold_edges(&self) -> bool;
+
     /// Whether the engine's `libslic3r` has the change that Bambu Studio made between its pins `56a57d0` (02.09.01.70)
     /// and `7aff212` (02.09.02.65) and that `gate`, one of [`crate::PIN_7AFF212_GATES`], stands for. Bambu Studio
     /// answers with the gate ([`crate::pin_7aff212_gate`]). An engine whose crate follows a source without the change
@@ -1895,6 +1913,18 @@ mod bambu_pin {
         fn shared_settings(&self, config: &crate::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
             let _ = config;
         Vec::new()
+        }
+        fn tree_support_coverage_is_checked(&self) -> bool {
+            true
+        }
+        fn stl_binary_by_facet_count(&self) -> bool {
+            crate::pin_7aff212_gate("PIN_7AFF212_STL_BINARY")
+        }
+        fn stl_nearby_check_needs_tolerance(&self) -> bool {
+            false
+        }
+        fn mesh_stats_count_non_manifold_edges(&self) -> bool {
+            true
         }
         fn pin_7aff212(&self, gate: &'static str) -> bool {
             crate::pin_7aff212_gate(gate)

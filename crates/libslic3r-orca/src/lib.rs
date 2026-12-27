@@ -1031,6 +1031,26 @@ impl Engine for OrcaSlicer {
         libslic3r_snapmaker::shared_settings::shared_settings(config)
     }
 
+    fn tree_support_coverage_is_checked(&self) -> bool {
+        // PrintObject.cpp has no such check
+        false
+    }
+
+    fn stl_binary_by_facet_count(&self) -> bool {
+        // admesh/stlinit.cpp 78-90
+        ::libslic3r::faithful_gate("STL_BINARY_BY_FACET_COUNT")
+    }
+
+    fn stl_nearby_check_needs_tolerance(&self) -> bool {
+        // admesh/connect.cpp 491-495
+        ::libslic3r::faithful_gate("STL_NEARBY_CHECK_NEEDS_TOLERANCE")
+    }
+
+    fn mesh_stats_count_non_manifold_edges(&self) -> bool {
+        // TriangleMesh.cpp 59-68
+        !::libslic3r::faithful_gate("ORCA_MESH_STATS")
+    }
+
     /// This crate follows OrcaSlicer from before those changes of Bambu Studio: none is in.
     fn pin_7aff212(&self, gate: &'static str) -> bool {
         let _ = gate;

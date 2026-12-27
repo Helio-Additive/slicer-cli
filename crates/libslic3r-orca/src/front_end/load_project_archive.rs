@@ -63,7 +63,11 @@ pub fn load_project_settings(load: ProjectLoad<'_>) -> Result<LoadedSettings, Pr
         let rebased = load_desktop_project_presets(input, &config, file_settings);
         take_rebased(&mut loaded, &mut config, rebased, file_settings);
     }
-    let with_replaced = |refusal: ProjectRefusal| ProjectRefusal { replaced: loaded.replaced.clone(), ..refusal };
+    let with_replaced = |refusal: ProjectRefusal| ProjectRefusal {
+        replaced: loaded.replaced.clone(),
+        replaced_file_values: loaded.replaced_file_values.clone(),
+        ..refusal
+    };
 
     let actions = |raw: &RawValues, support_type: &str, is_object_or_part: bool| bambu_value_actions(raw, support_type, is_object_or_part, made_by_bambustudio);
     convert_project_object_values(input, file_settings, &mut config, model, substitutions, &actions).map_err(with_replaced)?;

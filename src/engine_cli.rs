@@ -359,14 +359,6 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     if !request.input.is_file() && extension(&request.input) != "stl" {
         return Err((format!("The model file {} was not found.", request.input.display()), CLI_FILE_NOTFOUND));
     }
-    if let Some(config) = &request.config {
-        if !config.is_file() {
-            return Err((
-                format!("The settings file {} was not found.", config.display()),
-                CLI_FILE_NOTFOUND,
-            ));
-        }
-    }
     geometry_only_3mf_check(request)?;
     if let Some(parent) = request.output.parent() {
         if !parent.as_os_str().is_empty() {

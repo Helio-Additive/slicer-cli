@@ -52,6 +52,37 @@ pub const PIN_E8F1AA0_GATES: &[&str] = &[
     "PIN_E8F1AA0_MM_SEGMENTATION",
 ];
 
+/// The gates of the move from Snapmaker Orca 2.4.2 (pin `e8f1aa0`) to 2.4.3 (pin `4e2cec3`), every one a
+/// [`faithful_gate`](::libslic3r::faithful_gate): with all of them `0` the port writes the G-code of 2.4.2. The rest of what
+/// 2.4.3 changed in `libslic3r` makes the export faster and leaves its output as it was.
+pub const PIN_4E2CEC3_GATES: &[&str] = &[
+    // version.inc 13: Snapmaker_VERSION "2.4.3".
+    "PIN_4E2CEC3_VERSION",
+    // GCode.cpp 1016-1021: without gaps in the tower's walls the nozzle goes back to the tower after a tool change;
+    // 1048-1052: it does so directly where the way around the tower would leave the bed.
+    // GCode/WipeTower2.cpp 3329-3342: a tool change without a block in the tower is not joined by a travel to its neighbour.
+    "PIN_4E2CEC3_WIPE_TOWER",
+    // GCode/CoolingBuffer.cpp 711-714: the time of a G4 with P counts; 1238-1251: a marked line without an F word stays.
+    "PIN_4E2CEC3_COOLING",
+];
+
+/// Whether the change of Snapmaker Orca 2.4.3 that the gate `PIN_4E2CEC3_<area>` stands for is on. Asked once per call
+/// site.
+#[macro_export]
+macro_rules! pin_4e2cec3 {
+    ($area:literal) => {{
+        static G: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *G.get_or_init(|| $crate::pin_4e2cec3_gate(concat!("PIN_4E2CEC3_", $area)))
+    }};
+}
+
+/// The gate `gate`, which must be one of [`PIN_4E2CEC3_GATES`]. 2.4.3 comes after 2.4.2, so its changes are off where
+/// those of 2.4.2 are.
+pub fn pin_4e2cec3_gate(gate: &'static str) -> bool {
+    debug_assert!(PIN_4E2CEC3_GATES.contains(&gate), "{gate} is not in PIN_4E2CEC3_GATES");
+    ::libslic3r::faithful_gate(gate) && ::libslic3r::faithful_gate("PIN_E8F1AA0_CONFIG")
+}
+
 /// Whether the change of Snapmaker Orca 2.4.2 that the gate `PIN_E8F1AA0_<area>` stands for is on. Asked once per call
 /// site.
 #[macro_export]
@@ -1057,6 +1088,26 @@ impl Engine for SnapmakerOrca {
 
     fn shared_settings(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
         shared_settings::shared_settings(config)
+    }
+
+    fn tree_support_coverage_is_checked(&self) -> bool {
+        // PrintObject.cpp has no such check
+        false
+    }
+
+    fn stl_binary_by_facet_count(&self) -> bool {
+        // admesh/stlinit.cpp 74-80: the bytes alone decide.
+        false
+    }
+
+    fn stl_nearby_check_needs_tolerance(&self) -> bool {
+        // admesh/connect.cpp 481-505
+        false
+    }
+
+    fn mesh_stats_count_non_manifold_edges(&self) -> bool {
+        // TriangleMesh.cpp 59-68 of OrcaSlicer, the same here
+        !::libslic3r::faithful_gate("ORCA_MESH_STATS")
     }
 
     /// This crate follows Snapmaker Orca from before those changes of Bambu Studio: none is in.

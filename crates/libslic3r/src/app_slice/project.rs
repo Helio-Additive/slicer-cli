@@ -584,9 +584,11 @@ fn load_project(input: &Path, plate_id: i32, slice_mode: bool, job: &CliJobSetti
         let loaded = load_settings_of_engine(input, &mut project, slice_mode, job, load_project_settings).inspect_err(|error| {
             if let Some(refusal) = error.downcast_ref::<ProjectRefusal>() {
                 failed.settings_replaced_by_presets.clone_from(&refusal.replaced);
+                failed.replaced_values.file.clone_from(&refusal.replaced_file_values);
             }
         })?;
         failed.settings_replaced_by_presets = loaded.replaced.clone();
+        failed.replaced_values.file = loaded.replaced_file_values.clone();
         project.loaded = Some(loaded);
         return Ok(project);
     }
@@ -734,8 +736,7 @@ fn file_values_as_load_json_config_reads(settings: &mut serde_json::Value) {
 /// Gate PROJECT_FILE_LOAD_JSON_CONFIG (faithful): the reading is [`load_json_config`], and a key the engine does not know is
 /// left out. `=0`: only the forms of the values are read as it does, and nothing is reported.
 fn settings_of_file(path: &Path, job: &CliJobSettings<'_>, report: bool) -> Result<SettingsOfFile> {
-    let text = fs::read_to_string(path).with_context(|| format!("Failed to read settings: {path:?}"))?;
-    let mut settings: serde_json::Value = serde_json::from_str(&text).with_context(|| format!("Failed to parse settings JSON: {path:?}"))?;
+    let mut settings = settings_file::read_json_config(path, report).unwrap_or_else(|| serde_json::Value::Object(Default::default()));
     if crate::faithful_gate("PROJECT_FILE_LOAD_JSON_CONFIG") {
         // The nozzle map has a reading of its own below.
         let nozzle_map = settings.as_object_mut().and_then(|map| map.remove("filament_nozzle_map"));
@@ -854,6 +855,7 @@ fn project_settings(
         }
     }
     failed.settings_replaced_by_presets = replaced.clone();
+    failed.replaced_values = super::ReplacedValues { file: replaced_file_values.clone(), ..Default::default() };
     let shipped = if project.loaded.is_none() { project_presets::shipped_presets_config(&file)? } else { None };
     // Another program's project says so before (`threemf_is_foreign_project`). Gate PROJECT_FLAT_CONFIG_EVENT (`=0`: not told).
     if shipped.is_none()
@@ -1372,9 +1374,14 @@ fn slice_loaded_plate(
             project_options,
         );
     }
+    // src/cli_plate_print.cpp:483-484
+    let printed = applied.base.base.full_print_config();
+    let used = settings_replaced.iter().map(|key| (key.clone(), printed.opt_serialize(key).unwrap_or_default())).collect();
+    let replaced_values = super::ReplacedValues { file: settings.replaced_file_values.clone(), used };
     // A plate that fails from here on names the same settings.
     if crate::faithful_gate("REPLACED_SETTINGS_OF_FAILED_PLATE") {
         failed.settings_replaced_by_presets.clone_from(&settings_replaced);
+        failed.replaced_values.clone_from(&replaced_values);
     }
     if applied.m_objects.is_empty() {
         // Nothing to check and to process: the export says it (Print.cpp, `Print::export_gcode`).
@@ -1446,6 +1453,7 @@ fn slice_loaded_plate(
     }
     info!("Running Print::process() pipeline...");
     super::process_catching_exception(|| print.process_applied(&mut applied)).context("Failed to process print")?;
+    super::plate_report::note_support_coverage_not_checked(&mut print, call.plate_id);
     // src/cli_plate_print.cpp:1163-1190: a toolpath conflict stops the plate of the slice mode before any G-code is written.
     let slice_mode_checks = call.slice_mode && crate::faithful_gate("CLI_PROJECT_POST_SLICE_CHECKS");
     if slice_mode_checks {
@@ -1486,5 +1494,6 @@ fn slice_loaded_plate(
     report.objects = plate_objects_of_result;
     report.unknown_settings = unknown_settings;
     report.settings_replaced_by_presets = settings_replaced;
+    report.replaced_values = replaced_values;
     Ok(Some(report))
 }

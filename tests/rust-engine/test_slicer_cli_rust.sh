@@ -217,6 +217,10 @@ expect_exit aux-fan-fallback 0 -- python3 "$ROOT/tests/rust-engine/aux_fan_fallb
 expect_exit no-valid-nozzle 0 -- python3 "$ROOT/tests/rust-engine/no_valid_nozzle.py" "$BIN"
 expect_exit published-nozzle-map 0 -- python3 "$ROOT/tests/rust-engine/published_nozzle_map.py" "$BIN"
 expect_exit default-config-keys 0 -- python3 "$ROOT/tests/rust-engine/default_config_keys.py" "$BIN"
+# A --config file that is missing or no JSON: said, and the model is sliced with the defaults.
+if [ "${PIN_7AFF212_CLI:-1}" != 0 ]; then
+expect_exit unread-config-file 0 -- python3 "$ROOT/tests/rust-engine/unread_config_file.py" "$BIN"
+fi
 expect_exit filament-overrides 0 -- python3 "$ROOT/tests/rust-engine/filament_overrides.py" "$BIN"
 expect_exit plate-nozzle-diameter 0 -- python3 "$ROOT/tests/rust-engine/plate_nozzle_diameter.py" "$BIN"
 expect_exit single-diameter-map 0 -- python3 "$ROOT/tests/rust-engine/single_diameter_map.py" "$BIN"

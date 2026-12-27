@@ -462,10 +462,11 @@ fn full_print_config_defaults_json() -> Result<String> {
 /// technology and the filament options it initialises when they are missing). A float, int or
 /// percent option is created from its definition (`ConfigBase::option<T>(key, true)` checks the
 /// type tag only, so a nullable definition's default is kept) and takes the initial value only when
-/// that default is empty; a bool option is looked up without creating it and, when missing, takes
-/// the initial value (main.cpp 1253-1275).
+/// that default is empty; a bool option is looked up without creating it and takes the initial value
+/// when it is missing or empty (main.cpp 1253-1275): `FullPrintConfig::defaults()` holds it, so that
+/// `filament_enable_overhang_speed` is on (`CLI_SET_DEFAULT_CONFIG_BOOLS`).
 fn set_default_config_keys(config: &DynamicPrintConfig, map: &mut serde_json::Map<String, serde_json::Value>) {
-    use crate::config::ConfigBase;
+    use crate::config::{ConfigBase, ConfigOptionResolver};
     const FILAMENT_KEYS: [(&str, &str); 36] = [
         ("filament_flow_ratio", "1"), ("filament_max_volumetric_speed", "0"), ("filament_ramming_volumetric_speed", "0"),
         ("filament_pre_cooling_temperature", "0"), ("filament_ramming_travel_time", "0"),
@@ -495,7 +496,11 @@ fn set_default_config_keys(config: &DynamicPrintConfig, map: &mut serde_json::Ma
         }
         let Some(option_def) = def.and_then(|d| d.get(key)) else { continue };
         let is_bool = matches!(option_def.r#type, crate::config::ConfigOptionType::CoBools);
-        let defaults = if is_bool {
+        let defaults = if is_bool && crate::faithful_gate("CLI_SET_DEFAULT_CONFIG_BOOLS") {
+            // cli_filament_config.cpp:177-184: the option is in the config already, since set_default_config starts
+            // from FullPrintConfig::defaults() (:295), and a value it has is kept.
+            config.option(key).and_then(|o| o.as_vector_base()).and_then(|v| v.vserialize().ok())
+        } else if is_bool {
             None
         } else {
             option_def.default_value.as_ref().and_then(|o| o.as_vector_base()).and_then(|v| v.vserialize().ok())
@@ -1697,6 +1702,8 @@ pub struct SliceModePlate {
     pub unknown_settings: Vec<String>,
     /// Settings of the project file that the presets replaced (src/cli_load_project_archive.cpp:362).
     pub settings_replaced_by_presets: Vec<String>,
+    /// Each one's value in the file and the value it printed with.
+    pub replaced_values: ReplacedValues,
     /// The slice used a TPU285 nozzle (src/cli_plate_print.cpp:1271-1278, the front end for 7aff212).
     pub uses_tpu285: bool,
 }
@@ -1719,6 +1726,27 @@ pub fn write_result_json(
     write_result_json_of_run(outputdir, code, plate_id, error_string, &FailedPlate::default(), plates, prepare_time_ms, export_time_ms)
 }
 
+/// src/cli_result_json.hpp:71-72 `PlateOutcome::replaced_file_values`, `replaced_used_values`: the values of the settings the
+/// presets replaced.
+#[derive(Debug, Default, Clone)]
+pub struct ReplacedValues {
+    /// The value the file states: as the engine reads it, and its text in the file.
+    pub file: std::collections::BTreeMap<String, Vec<String>>,
+    /// The value the plate printed with. A plate that failed before its settings were final has none.
+    pub used: std::collections::BTreeMap<String, String>,
+}
+
+impl ReplacedValues {
+    /// src/cli_result_json.cpp:197-210 `replaced_values`: the key, the file's value and the printed one.
+    fn of<'a>(&'a self, keys: &'a [String]) -> impl Iterator<Item = (&'a str, Option<&'a str>, Option<&'a str>)> {
+        keys.iter().map(move |key| (key.as_str(), self.file.get(key).and_then(|values| values.first()).map(String::as_str), self.used.get(key).map(String::as_str)))
+    }
+
+    fn json((key, file_value, used_value): (&str, Option<&str>, Option<&str>)) -> serde_json::Value {
+        serde_json::json!({"key": key, "file_value": file_value, "used_value": used_value})
+    }
+}
+
 /// What result.json says of the plate that failed, beyond the sentence.
 #[derive(Debug, Default, Clone)]
 pub struct FailedPlate {
@@ -1726,6 +1754,7 @@ pub struct FailedPlate {
     pub error_reason: String,
     pub unknown_settings: Vec<String>,
     pub settings_replaced_by_presets: Vec<String>,
+    pub replaced_values: ReplacedValues,
     /// `layer_height`, `wall_loops` and `sparse_infill_density` of a plate that was sliced before a check refused it.
     pub summary: Option<(f32, i32, f32)>,
 }
@@ -1777,6 +1806,15 @@ pub fn write_result_json_of_run(
     };
     j.insert("unknown_settings".into(), json!(of_plates(|p| &p.unknown_settings, &failed.unknown_settings)));
     j.insert("settings_replaced_by_presets".into(), json!(of_plates(|p| &p.settings_replaced_by_presets, &failed.settings_replaced_by_presets)));
+    // src/cli_result_json.cpp:370-377: plates can print a setting with different values: one entry for each, by key as the list
+    // above.
+    let says_values = crate::faithful_gate("RESULT_REPLACED_VALUES");
+    if says_values {
+        let of_failed = failed.replaced_values.of(&failed.settings_replaced_by_presets);
+        let values: std::collections::BTreeSet<_> =
+            plates.iter().flat_map(|p| p.replaced_values.of(&p.settings_replaced_by_presets)).chain(of_failed).collect();
+        j.insert("settings_replaced_values".into(), values.into_iter().map(ReplacedValues::json).collect());
+    }
     // src/cli_result_json.cpp:400-409 (the front end for 7aff212; BambuStudio.cpp 8491-8496). The two other notes belong
     // to --downward-check, which this program does not take.
     if plates.iter().any(|p| p.uses_tpu285) && crate::faithful_gate("PIN_7AFF212_CLI") {
@@ -1823,6 +1861,10 @@ pub fn write_result_json_of_run(
         plate.insert("gcode_file".into(), p.gcode_path.clone().into());
         plate.insert("unknown_settings".into(), json!(p.unknown_settings));
         plate.insert("settings_replaced_by_presets".into(), json!(p.settings_replaced_by_presets));
+        if says_values {
+            let values = p.replaced_values.of(&p.settings_replaced_by_presets).map(ReplacedValues::json).collect();
+            plate.insert("settings_replaced_values".into(), values);
+        }
         sliced.push(Value::Object(plate));
     }
     j.insert("sliced_plates".into(), Value::Array(sliced));
@@ -1859,6 +1901,10 @@ fn record_plate_statistics(print: &Print, plate: &mut SliceModePlate) {
         plate.warnings.extend(print.step_warnings.all().iter().filter(|warning| plate_report::is_kept(warning)).map(plate_report::step_warning));
     }
     plate.warning_message = plate.warnings.last().and_then(|warning| warning["message"].as_str()).unwrap_or_default().to_owned();
+    if let Some((before, message)) = &print.support_coverage_note {
+        let note = serde_json::json!({"message": message, "level": "warning", "tag": "SupportCoverageNotChecked"});
+        plate.warnings.insert((*before).min(plate.warnings.len()), note);
+    }
     // src/cli_plate_print.cpp:1271-1278 `sliced_plates_use_tpu285` (BambuStudio.cpp 1568-1584 at 7aff212): the nozzles the
     // slice used, as the filament's own figures hide TPU285 as Hybrid.
     plate.uses_tpu285 = print.get_layered_nozzle_group_result().is_some_and(|group| {
@@ -2774,6 +2820,8 @@ fn slice_stl_print_files(
 ) -> Result<(Print, f64, Vec<serde_json::Value>, Option<crate::print::faithful::Print>)> {
     let input: &Path = inputs.first().context("no model file")?;
     let CliJobSettings { overrides, nozzle, no_check, .. } = job;
+    // `outcome.plate_id`: the plate of `--slice`, 0 without it (cli_slice_run.cpp 214, 494).
+    let plate_id = i32::from(arrange);
     info!("Slicing (in-process): {:?}", input);
 
     // Load mesh — only STL is wired for the library entrypoint.
@@ -2805,7 +2853,7 @@ fn slice_stl_print_files(
     // CLI_JSON_CONFIG_PIN (faithful): the file as cli_json_config.cpp reads it, and the records of the model files and
     // of the settings file in every run, not in the slice mode alone. `=0`: the file's values as they stand.
     let mut settings_value: serde_json::Value = if json_config_pin {
-        match settings_file::read_json_config(settings_json) {
+        match settings_file::read_json_config(settings_json, true) {
             Some(file) => settings_file::load_json_config(settings_json, file, true),
             None => serde_json::Value::Object(Default::default()),
         }
@@ -3148,7 +3196,7 @@ fn slice_stl_print_files(
             loaded: &crate::print::full_print_config_from_settings(arrange_settings.as_ref().unwrap_or(&settings_value)),
             config: &crate::print::full_print_config_from_settings(&settings_value),
             model: live_brim_model.as_ref(),
-            plate_id: 0,
+            plate_id,
         })?;
     }
     // R1052 SEVERAL_FILES_CLEARANCE_HULLS: several model files printed by object also get slicer_cli's
@@ -3273,6 +3321,7 @@ fn slice_stl_print_files(
         info!("Running Print::process() pipeline...");
         let started = std::time::Instant::now();
         process_catching_exception(|| print.process_applied(&mut applied)).context("Failed to process print")?;
+        plate_report::note_support_coverage_not_checked(&mut print, plate_id);
         return Ok((print, started.elapsed().as_secs_f64(), result_objects, Some(applied)));
     }
     // R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT: several model files to `-o` take theirs too.
@@ -3314,6 +3363,7 @@ fn slice_stl_print_files(
     let __t_proc = std::time::Instant::now();
     process_catching_exception(|| print.process(None, false)).with_context(|| "Failed to process print")?;
     let __proc_s = __t_proc.elapsed().as_secs_f64();
+    plate_report::note_support_coverage_not_checked(&mut print, plate_id);
     if crate::probe_enabled("LIVE_PRINT_EXTRUDERS_PROBE") {
         // diagnostic only: what the live Print::extruders() hands the header
         eprintln!("LIVE_PRINT_EXTRUDERS {:?} {:?}", print.extruders(true), print.extruders(false));

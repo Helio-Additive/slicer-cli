@@ -64,13 +64,14 @@ pub struct ProjectRefusal {
     pub code: i32,
     pub said: String,
     pub why: String,
-    /// The settings the presets had replaced by then.
+    /// The settings the presets had replaced by then, and the file's values of them.
     pub replaced: Vec<String>,
+    pub replaced_file_values: BTreeMap<String, Vec<String>>,
 }
 
 impl ProjectRefusal {
     pub fn new(code: i32, why: &str) -> Self {
-        Self { code, said: why.to_owned(), why: why.to_owned(), replaced: Vec::new() }
+        Self { code, said: why.to_owned(), why: why.to_owned(), replaced: Vec::new(), replaced_file_values: BTreeMap::new() }
     }
 
     /// The outcome's string.

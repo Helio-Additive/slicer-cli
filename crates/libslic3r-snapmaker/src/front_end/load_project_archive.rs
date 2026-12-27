@@ -39,7 +39,11 @@ pub fn load_project_settings(load: ProjectLoad<'_>) -> Result<LoadedSettings, Pr
         let rebased = load_desktop_project_presets(input, &config, file_settings, file_version);
         take_rebased(&mut loaded, &mut config, rebased, file_settings);
     }
-    let with_replaced = |refusal: ProjectRefusal| ProjectRefusal { replaced: loaded.replaced.clone(), ..refusal };
+    let with_replaced = |refusal: ProjectRefusal| ProjectRefusal {
+        replaced: loaded.replaced.clone(),
+        replaced_file_values: loaded.replaced_file_values.clone(),
+        ..refusal
+    };
     let actions = |raw: &RawValues, support_type: &str, _: bool| bambu_value_actions(raw, support_type, made_by_bambustudio);
     convert_project_object_values(input, file_settings, &mut config, model, substitutions, &actions).map_err(with_replaced)?;
     normalize_project_support_filaments(&mut config, &[]);
@@ -498,5 +502,5 @@ pub fn check_project_version(
     let detail = format!("{file}; this engine is {engine_version}. Pass --allow-newer-file to slice it anyway; the settings this engine does not know are then ignored.");
     let sentence = format!("{} {detail}", cli_error_sentence(CLI_FILE_VERSION_NOT_SUPPORTED));
     emit_event(&json!({"event": "config_refused", "tag": "FileVersionNewerThanEngine", "file_version": file_version.to_string(), "engine_version": engine_version, "message": sentence}));
-    Err(ProjectRefusal { code: CLI_FILE_VERSION_NOT_SUPPORTED, said: sentence, why: detail, replaced: Vec::new() })
+    Err(ProjectRefusal { said: sentence, ..ProjectRefusal::new(CLI_FILE_VERSION_NOT_SUPPORTED, &detail) })
 }

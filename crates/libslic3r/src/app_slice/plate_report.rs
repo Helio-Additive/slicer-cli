@@ -112,6 +112,45 @@ pub(super) fn critical_warning(print: &crate::print::Print) -> Option<StepWarnin
     (!print.no_check && says_step_warnings()).then(|| print.step_warnings.all().into_iter().find(stops)).flatten()
 }
 
+/// cli_plate_report.cpp:252-283 `note_support_coverage_not_checked`, after `Print::process()`: OrcaSlicer and Snapmaker Orca do
+/// not check whether their tree supports reach the overhangs, and the plate has some.
+///
+/// Gate SUPPORT_COVERAGE_NOT_CHECKED (faithful). `=0`: nothing is said.
+pub(super) fn note_support_coverage_not_checked(print: &mut crate::print::Print, plate_id: i32) {
+    use crate::print_config::SupportType;
+    let engine = crate::engine::engine();
+    // --no-check turns Bambu Studio's check off too.
+    if engine.tree_support_coverage_is_checked() || print.no_check || !crate::faithful_gate("SUPPORT_COVERAGE_NOT_CHECKED") {
+        return;
+    }
+    let model = print.model_of_objects();
+    let mut names: Vec<String> = Vec::new();
+    for object in print.objects() {
+        if !object.config.enable_support
+            || !matches!(object.config.support_type, SupportType::Tree | SupportType::Hybrid)
+            || object.layers().iter().all(|layer| layer.loverhangs.is_empty())
+        {
+            continue;
+        }
+        let name = model.and_then(|model| model.objects.get(object.model_object_id)).map(|object| object.name.as_str()).unwrap_or_default();
+        let name = format!("'{name}'");
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
+        return;
+    }
+    let message = format!(
+        "The {} engine does not check whether tree supports reach every overhang, and this plate has overhangs to support ({}): no warning here does not mean that all of them are supported.",
+        engine.front_end_names().app,
+        names.join(", ")
+    );
+    emit_event(&json!({"event": "warning", "tag": "SupportCoverageNotChecked", "plate_id": plate_id, "message": message}));
+    let before = print.support_needs.len() + print.step_warnings.all().iter().filter(|warning| says_step_warnings() && is_kept(warning)).count();
+    print.support_coverage_note = Some((before, message));
+}
+
 /// Gate SLICING_STEP_WARNINGS (faithful): the warnings of the print's steps are told and kept. `=0`: they are dropped.
 pub(super) fn says_step_warnings() -> bool {
     crate::faithful_gate("SLICING_STEP_WARNINGS")

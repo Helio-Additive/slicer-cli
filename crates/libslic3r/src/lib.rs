@@ -197,6 +197,8 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     "PIN_7AFF212_SUPPORT_RECOMMENDED_PARAMS",
     // FilamentMixer.cpp 631-638: a mixed filament may name the same component twice.
     "PIN_7AFF212_FILAMENT_MIXER",
+    // admesh/stlinit.cpp 81-93: a binary STL without a byte above 127 after its header is known by its size.
+    "PIN_7AFF212_STL_BINARY",
     // The front end of the pin (src/cli_model_load.cpp 131-209, src/cli_startup.cpp 393-417): a project another
     // app saved is geometry for the Bambu Studio engine, and the refusal says which app saved it.
     "PIN_7AFF212_CLI",
