@@ -13,15 +13,19 @@ pub const SLIC3R_APP_FULL_NAME: &str = "Snapmaker Orca";
 pub const GCODEVIEWER_APP_NAME: &str = "Snapmaker_Orca G-code Viewer";
 // libslic3r.h:7  #define GCODEVIEWER_APP_KEY  "Snapmaker_OrcaGcodeViewer"
 pub const GCODEVIEWER_APP_KEY: &str = "Snapmaker_OrcaGcodeViewer";
-// version.inc:13  set(Snapmaker_VERSION "2.4.2"); src/common_func/common_func.hpp
-pub const SNAPMAKER_VERSION: &str = "2.4.2";
-/// The same at the pin before, bac6fd5.
+// version.inc:13  set(Snapmaker_VERSION "2.4.3"); src/common_func/common_func.hpp
+pub const SNAPMAKER_VERSION: &str = "2.4.3";
+/// The same at the pin before, e8f1aa0.
+pub const SNAPMAKER_VERSION_PIN_E8F1AA0: &str = "2.4.2";
+/// The same at the pin before that, bac6fd5.
 pub const SNAPMAKER_VERSION_PIN_BAC6FD5: &str = "2.4.1";
 
 /// The version this program is of.
 pub fn snapmaker_version() -> &'static str {
-    if crate::pin_e8f1aa0!("VERSION") {
+    if crate::pin_4e2cec3!("VERSION") && crate::pin_e8f1aa0!("VERSION") {
         SNAPMAKER_VERSION
+    } else if crate::pin_e8f1aa0!("VERSION") {
+        SNAPMAKER_VERSION_PIN_E8F1AA0
     } else {
         SNAPMAKER_VERSION_PIN_BAC6FD5
     }

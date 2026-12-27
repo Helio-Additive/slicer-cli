@@ -51,8 +51,9 @@ fn the_installed_engine_answers_the_shared_code() {
     libslic3r_snapmaker::install().expect("the first engine installs");
     libslic3r_snapmaker::install().expect("the same engine again is no error");
     // Utils.cpp:1171 and 1176: the same shared functions, this engine's answer.
-    // The version is that of the pin the gate PIN_E8F1AA0_VERSION names.
-    let snapmaker = pin_vectors::pin_value("2.4.2", "2.4.1");
+    // The version is that of the pin the gates PIN_4E2CEC3_VERSION and PIN_E8F1AA0_VERSION name.
+    let newest = libslic3r_snapmaker::pin_4e2cec3_gate("PIN_4E2CEC3_VERSION");
+    let snapmaker = pin_vectors::pin_value(if newest { "2.4.3" } else { "2.4.2" }, "2.4.1");
     assert_eq!(libslic3r::utils::header_slic3r_generated(), format!("Snapmaker Orca {snapmaker}"));
     assert_eq!(libslic3r::utils::header_gcodeviewer_generated(), format!("Snapmaker_Orca G-code Viewer {snapmaker}"));
     assert_eq!(libslic3r::semver::slic3r_version(), version::SLIC3R_VERSION);

@@ -811,9 +811,14 @@ impl CoolingBuffer {
             } else if sline.starts_with("G4 ") {
                 // Parse the wait time.
                 line.ty = TYPE_G4;
-                // The C++ tests the place of the S against 0 where it means "not found", which leaves a wait given
-                // with P only at zero.
-                line.time = sline[3..].find('S').map_or(0.0, |pos| atof(&sline[3 + pos + 1..])) as f32;
+                let word = |name: char| sline[3..].find(name).map(|pos| atof(&sline[3 + pos + 1..]));
+                line.time = match word('S') {
+                    Some(seconds) => seconds as f32,
+                    None if crate::pin_4e2cec3!("COOLING") => word('P').map_or(0.0, |ms| ms * 0.001) as f32,
+                    // 2.4.2 tested the place of the S against 0 where it meant "not found", which left a wait given with
+                    // P only at zero.
+                    None => 0.0,
+                };
                 line.time_max = line.time;
             } else if sline.starts_with(";_FORCE_RESUME_FAN_SPEED") {
                 line.ty = TYPE_FORCE_RESUME_FAN;
@@ -1003,6 +1008,14 @@ impl CoolingBuffer {
                 let is_marked = line.ty & (TYPE_ADJUSTABLE | TYPE_EXTERNAL_PERIMETER | TYPE_WIPE) != 0;
                 // Find the start of a comment, or roll to the end of line.
                 let mut end = bytes[line_start..line_end].iter().position(|c| *c == b';').map_or(line_end, |i| line_start + i);
+                if crate::pin_4e2cec3!("COOLING") && gcode[(line_start + 2).min(end)..end].find(" F").is_none() {
+                    // A marker in custom G-code need not have a feedrate word. Preserve the command and clean only its
+                    // internal markers.
+                    new_gcode += &gcode[line_start..end];
+                    new_gcode += &comment_markers_stripped(&gcode[end..line_end], line.ty);
+                    pos = line_end;
+                    continue;
+                }
                 // Find the 'F' word.
                 let mut fpos = gcode[line_start + 2..].find(" F").map_or(line_end, |i| line_start + 2 + i + 2);
                 // Modify the F word of the current G-code line.
@@ -1067,14 +1080,7 @@ impl CoolingBuffer {
                 if end < line_end {
                     if is_marked {
                         // Process comments, remove ";_EXTRUDE_SET_SPEED", ";_EXTERNAL_PERIMETER", ";_WIPE"
-                        let mut comment = gcode[end..line_end].replace(";_EXTRUDE_SET_SPEED", "");
-                        if line.ty & TYPE_EXTERNAL_PERIMETER != 0 {
-                            comment = comment.replace(";_EXTERNAL_PERIMETER", "");
-                        }
-                        if line.ty & TYPE_WIPE != 0 {
-                            comment = comment.replace(";_WIPE", "");
-                        }
-                        new_gcode += &comment;
+                        new_gcode += &comment_markers_stripped(&gcode[end..line_end], line.ty);
                     } else {
                         // Just attach the rest of the source line.
                         new_gcode += &gcode[end..line_end];
@@ -1114,6 +1120,18 @@ impl CoolingBuffer {
 
         new_gcode
     }
+}
+
+/// CoolingBuffer.cpp:976-1011 `append_comment_markers_stripped`: the comment of a line without the marks of the cooling.
+fn comment_markers_stripped(comment: &str, ty: u32) -> String {
+    let mut comment = comment.replace(";_EXTRUDE_SET_SPEED", "");
+    if ty & TYPE_EXTERNAL_PERIMETER != 0 {
+        comment = comment.replace(";_EXTERNAL_PERIMETER", "");
+    }
+    if ty & TYPE_WIPE != 0 {
+        comment = comment.replace(";_WIPE", "");
+    }
+    comment
 }
 
 /// CoolingBuffer.cpp:832-917. Calculate slow down for all the extruders; the time of the layer after it.

@@ -566,7 +566,7 @@ impl<'a> WipeTowerIntegration<'a> {
         Vec2f::new(self.m_plate_origin.x as f32, self.m_plate_origin.y as f32)
     }
 
-    /// GCode.cpp:766-1005
+    /// GCode.cpp:853-1096
     fn append_tcr2(&self, gcodegen: &mut GCode<'_>, tcr: &ToolChangeResult, new_extruder_id: i32, z: f64) -> ExportResult<String> {
         self.check_new_tool("append_tcr2", tcr, new_extruder_id)?;
         let filament = ConfigFlowDomain::Filament;
@@ -693,6 +693,13 @@ impl<'a> WipeTowerIntegration<'a> {
             toolchange_gcode_str += &gcodegen.set_extruder(new_id, tcr.print_z as f64, false);
         }
 
+        if crate::pin_4e2cec3!("WIPE_TOWER") && !gcodegen.m_config.boolean("wipe_tower_wall_gap") && !tcr.priming && needs_toolchange {
+            let target_obj = gcodegen.wipe_tower_point_to_object_point(tool_change_start_pos + plate_origin_2d);
+            let point = gcodegen.point_to_gcode(target_obj);
+            toolchange_gcode_str += &gcodegen.m_writer.travel_to_xy(point, "Travel to wipe tower");
+            gcodegen.set_last_pos(target_obj);
+        }
+
         // Return detour: route back from the safe position to the wipe tower, avoiding the tower body
         if let Some(tower_bbx) = tower_bbx {
             let start_obj = gcodegen.last_pos();
@@ -709,6 +716,10 @@ impl<'a> WipeTowerIntegration<'a> {
                     let point = gcodegen.point_to_gcode(point);
                     toolchange_gcode_str += &gcodegen.m_writer.travel_to_xy(point, "Return to wipe tower");
                 }
+            } else if crate::pin_4e2cec3!("WIPE_TOWER") {
+                gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
+                let point = gcodegen.point_to_gcode(target_obj);
+                toolchange_gcode_str += &gcodegen.m_writer.travel_to_xy(point, "Return to wipe tower");
             }
             gcodegen.set_last_pos(target_obj);
         }

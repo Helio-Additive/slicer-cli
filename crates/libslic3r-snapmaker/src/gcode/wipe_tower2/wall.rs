@@ -111,11 +111,27 @@ fn contrust_gap_for_skip_points(polygon: &Polygon, skip_points: &[Vec2f], wt_wid
     remove_points_from_polygon(polygon, skip_points, gap_length as f64, is_left)
 }
 
-/// WipeTower2.cpp:3318-3368
+/// WipeTower2.cpp:3323-3387
 fn merge_tcr(first: &ToolChangeResult, second: &ToolChangeResult) -> ToolChangeResult {
     let mut out = first.clone();
     if first.new_tool != second.initial_tool {
         return out;
+    }
+    if crate::pin_4e2cec3!("WIPE_TOWER") {
+        // A missing tower block produces a bookkeeping-only result. Its positions do not describe a move, so do not connect
+        // them to the other result.
+        let is_bookkeeping = |tcr: &ToolChangeResult| tcr.gcode.is_empty() && tcr.extrusions.is_empty() && tcr.nozzle_change_result.gcode.is_empty();
+        if is_bookkeeping(first) {
+            out = second.clone();
+            out.initial_tool = first.initial_tool;
+            out.is_contact = first.is_contact || second.is_contact;
+            return out;
+        }
+        if is_bookkeeping(second) {
+            out.new_tool = second.new_tool;
+            out.is_contact = first.is_contact || second.is_contact;
+            return out;
+        }
     }
     if (first.end_pos - second.start_pos).norm() > EPSILON as f32 {
         let is_approx = |a: f32, b: f32| (a as f64 - b as f64).abs() < EPSILON as f32 as f64;
