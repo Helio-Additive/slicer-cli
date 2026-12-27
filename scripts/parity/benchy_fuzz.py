@@ -54,6 +54,9 @@ VALUES = {
     'sparse_infill_rotate_template': ['0,90', '15,60,105'],
     'extra_solid_infills': ['5,9,18', '10', '10#2'],
 }
+# At zero the C++ reads memory nothing has written (Arachne/WallToolPaths.hpp, `class WallToolPathsParams` without
+# initial values; OrcaSlicer's has them), so its G-code says nothing.
+UNSET_AT_ZERO = {'min_bead_width', 'initial_layer_min_bead_width', 'min_feature_size', 'wall_transition_length', 'wall_transition_filter_deviation'}
 WIDTH = ['0', '0.38', '0.42', '0.45', '0.5', '0.6']
 # What must be on for a setting to matter: (settings it stands for, switches to turn on).
 SCENES = [
@@ -106,12 +109,12 @@ def values_of(s, base):
     return [v for v in dict.fromkeys(out) if v != now]
 
 
-def deck_of(settings, base):
+def deck_of(settings, base, engine):
     deck = []
     for s in settings:
         k = s['key']
         if SKIP.match(k) and k not in KEEP or not (s.get('scope') or k in ALSO) or s.get('refused_as_flag') and k not in base: continue
-        deck += [(k, v) for v in values_of(s, base)]
+        deck += [(k, v) for v in values_of(s, base) if engine == 'orca' or k not in UNSET_AT_ZERO or v.rstrip('%') != '0']
     return deck
 
 
@@ -370,7 +373,7 @@ def main():
     if a.again or a.only:
         jobs = [(o['job'], o['base'], o['hand']) for o in had.values() if (z.bad(o['kind']) if a.again else o['job'] == a.only)]
     else:
-        deck = {b: deck_of(z.settings.values(), z.base[b]) for b in bases}; jobs = []
+        deck = {b: deck_of(z.settings.values(), z.base[b], z.a.engine) for b in bases}; jobs = []
         print(f"{len({k for d in deck.values() for k, _ in d})} settings, {max(len(d) for d in deck.values())} values, {len(bases)} base(s)")
         for n, b in enumerate(bases):
             jobs += [(name, b, hand) for i, (name, hand) in enumerate(deal(deck[b], z.settings, a.seed, a.count, a.start, not a.fuzzy_skin), a.start) if i % len(bases) == n]

@@ -39,7 +39,7 @@ pub fn tree_support_mesh_group_settings(print_object: &pf::PrintObject, print: &
         let region = region.borrow();
         let width = print_region::flow_of(print_config, config, region.config(), FlowRole::ExternalPerimeter, layer_height, false)
             .map_err(libslic3r::flow::FlowError::InvalidArgument)?
-            .width();
+            .width() as f32 as f64; // `float Flow::width()`
         if external_perimeter_width < width {
             external_perimeter_width = width;
         }

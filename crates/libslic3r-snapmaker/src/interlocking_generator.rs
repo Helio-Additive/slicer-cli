@@ -92,10 +92,6 @@ pub fn generate_interlocking_structure_with(print_object: &mut PrintObject, oute
     let interface_depth = config.int("interlocking_depth") as Coord;
     let boundary_avoidance = config.int("interlocking_boundary_avoidance") as Coord;
     let beam_width = (config.float("interlocking_beam_width") / scaling_factor()) as Coord;
-    if beam_layer_count < 1 || beam_width < 1 {
-        // The C++ divides by both.
-        return Err(Error::Config("interlocking_beam needs an interlocking_beam_width and an interlocking_beam_layer_count above 0".into()));
-    }
 
     let interface_dilation = DilationKernel::new([interface_depth; 3], DilationKernelType::Prism);
 
@@ -118,6 +114,10 @@ pub fn generate_interlocking_structure_with(print_object: &mut PrintObject, oute
         for (region_b_index, (extruder_nr_b, width_b)) in walls.iter().enumerate().skip(region_a_index + 1) {
             if extruder_nr_a == extruder_nr_b {
                 continue;
+            }
+            if beam_layer_count < 1 || beam_width < 1 {
+                // The C++ divides by both once two regions print with different filaments.
+                return Err(Error::Config("interlocking_beam needs an interlocking_beam_width and an interlocking_beam_layer_count above 0".into()));
             }
 
             InterlockingGenerator {

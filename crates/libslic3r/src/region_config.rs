@@ -257,6 +257,9 @@ pub struct PrintRegionConfig {
     /// C++ name: infill_instead_top_bottom_surfaces
     pub infill_instead_top_bottom_surfaces: bool,
 
+    /// `interlocking_beam` (PrintConfig.hpp PrintRegionConfig)
+    pub interlocking_beam: bool,
+
     /// `alternate_extra_wall` (PrintConfig.hpp PrintRegionConfig)
     pub alternate_extra_wall: bool,
 
@@ -934,6 +937,13 @@ impl PrintRegionConfig {
                 }
                 true
             }
+            "interlocking_beam" if crate::faithful_gate("HORIZONTAL_SHELLS_PIN") => {
+                if let Some(v) = parse_bool(value) {
+                    self.interlocking_beam = v;
+                }
+                // The object's own field is read by the interlocking generator.
+                false
+            }
             "alternate_extra_wall" if crate::faithful_gate("PERIMETER_OPTIONS_PIN") => {
                 if let Some(v) = parse_bool(value) {
                     self.alternate_extra_wall = v;
@@ -1361,6 +1371,7 @@ impl Default for PrintRegionConfig {
             infill_lock_depth: 1.0,
             // C++ default: PrintConfig.cpp:5570 ConfigOptionBool(false)
             infill_instead_top_bottom_surfaces: false,
+            interlocking_beam: false,
             alternate_extra_wall: false,
             counterbore_hole_bridging: 0,
 

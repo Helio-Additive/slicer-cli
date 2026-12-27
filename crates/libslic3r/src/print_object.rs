@@ -58,6 +58,7 @@ use std::sync::{
 };
 
 mod bridge_over_infill;
+mod horizontal_shells;
 mod vertical_shells;
 
 /// `PrintBase::throw_if_canceled()`
@@ -2781,6 +2782,8 @@ impl PrintObject {
         // PREPARE_INFILL_PIN (faithful): discover_vertical_shells and bridge_over_infill on polygons in scaled units, as
         // PrintObject.cpp 2301-2685 and 3036-3890 have them; =0 gives the earlier bodies.
         let pin_shells = crate::faithful_gate("PREPARE_INFILL_PIN");
+        let pin_horizontal = crate::faithful_gate("HORIZONTAL_SHELLS_PIN");
+        let slices_copy = if pin_horizontal { horizontal_shells::slice_surfaces_copy(self) } else { None };
         let __pi_t = crate::probe_enabled("SLICE_PHASE_TIMING");
         let mut __pi: Vec<(&'static str, f64)> = Vec::new();
         macro_rules! pi_phase {
@@ -2880,7 +2883,9 @@ impl PrintObject {
         /// PrintObject.cpp:689-691
         /// C++: this->discover_horizontal_shells();
         /// C++: m_print->throw_if_canceled();
-        pi_phase!("discover_horizontal_shells", self.discover_horizontal_shells()?);
+        // HORIZONTAL_SHELLS_PIN (faithful): the shells of `ensure_vertical_shell_thickness=disabled`, those under the walls with
+        // interlocking beams and `infill_instead_top_bottom_surfaces` as the C++ has them; =0 gives the earlier bodies.
+        pi_phase!("discover_horizontal_shells", if pin_horizontal { horizontal_shells::discover_horizontal_shells(self)? } else { self.discover_horizontal_shells()? });
         crate::stage_dump::pp_typed("e_hshell", &self.layers);
         // TOPDBG (diagnostics only, env-gated): Top state after discover_horizontal_shells.
         if crate::debug::topdbg::enabled() {
@@ -2903,11 +2908,14 @@ impl PrintObject {
         /// PrintObject.cpp:701-702
         /// C++: if (m_config.interlocking_beam.value)
         /// C++:     discover_shell_for_perimeters();
-        // TODO: Port interlocking_beam check and discover_shell_for_perimeters()
+        if pin_horizontal && horizontal_shells::has_interlocking_beam(self) {
+            let num_regions = self.num_printing_regions();
+            horizontal_shells::discover_shell_for_perimeters(&mut self.layers, num_regions)?;
+        }
 
         /// PrintObject.cpp:703
         /// C++: reset_slice_surfaces(slice_surfaces_cpy);
-        // TODO: Port reset_slice_surfaces()
+        horizontal_shells::reset_slice_surfaces(self, slices_copy);
 
         /// PrintObject.cpp:709-711
         /// C++: this->clip_fill_surfaces();

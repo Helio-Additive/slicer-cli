@@ -432,7 +432,7 @@ impl TreeSupportMeshGroupSettings {
                 cfg_float(config, "layer_height"),
                 false,
             )?
-            .width();
+            .width() as f32 as f64; // `float Flow::width()`
             external_perimeter_width = std_max_f64(external_perimeter_width, width);
             if per_region_xy_distance {
                 this.support_xy_distance_overhang_per_region
