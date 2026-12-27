@@ -2331,7 +2331,7 @@ impl WipeTowerWriter {
         let dy = target.y - self.current_pos.y;
         let len = (dx * dx + dy * dy).sqrt();
         if self.current_feedrate > 0.0 {
-            self.elapsed_time += len / self.current_feedrate * 60.0;
+            self.elapsed_time = (len / self.current_feedrate).mul_add(60.0, self.elapsed_time);
         }
         self.current_pos = target;
         self
@@ -2371,7 +2371,7 @@ impl WipeTowerWriter {
         let dy = target.y - self.current_pos.y;
         let len = (dx * dx + dy * dy).sqrt();
         if self.current_feedrate > 0.0 {
-            self.elapsed_time += len / self.current_feedrate * 60.0;
+            self.elapsed_time = (len / self.current_feedrate).mul_add(60.0, self.elapsed_time);
         }
 
         self.current_pos = target;
@@ -2442,7 +2442,7 @@ impl WipeTowerWriter {
         }
 
         if self.current_feedrate > 0.0 {
-            self.elapsed_time += len / self.current_feedrate * 60.0;
+            self.elapsed_time = (len / self.current_feedrate).mul_add(60.0, self.elapsed_time);
         }
 
         self.used_filament_length += e;
@@ -2539,7 +2539,7 @@ impl WipeTowerWriter {
         self.current_pos = target;
         if self.current_feedrate > 0.0 {
             let denom = if len == 0.0 { e.abs() } else { len };
-            self.elapsed_time += denom / self.current_feedrate * 60.0;
+            self.elapsed_time = (denom / self.current_feedrate).mul_add(60.0, self.elapsed_time);
         }
         line.push('\n');
         self.gcode.push_str(&line);
@@ -2642,7 +2642,7 @@ impl WipeTowerWriter {
         // :866-870
         self.current_pos = Vec2f::new(x, y);
         if self.current_feedrate > 0.0 {
-            self.elapsed_time += len / self.current_feedrate * 60.0;
+            self.elapsed_time = (len / self.current_feedrate).mul_add(60.0, self.elapsed_time);
         }
         self.used_filament_length += e;
         self
@@ -9835,7 +9835,7 @@ impl WipeTower {
 
         writer.set_extrusion_flow(self.extrusion_flow); // Reset the extrusion flow.
 
-        self.depth_traversed += nozzle_change_line_count as f32 * dy;
+        self.depth_traversed = (nozzle_change_line_count as f32).mul_add(dy, self.depth_traversed);
 
         let mut result = NozzleChangeResult::new_cpp();
 

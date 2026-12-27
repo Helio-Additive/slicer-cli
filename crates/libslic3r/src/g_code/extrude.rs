@@ -221,7 +221,7 @@ impl<'a> GCode<'a> {
 
             let mut loop_length = 0.;
             for path in &paths {
-                loop_length += path.length() * scaling_factor();
+                loop_length = path.length().mul_add(scaling_factor(), loop_length); // the C++ compiles the sum fused
             }
             let slope_min_length =
                 if self.m_config.boolean("seam_slope_entire_loop") { loop_length } else { cpp_min(scarf_seam_length, loop_length) };

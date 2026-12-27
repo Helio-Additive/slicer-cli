@@ -284,6 +284,7 @@ class Fuzz:
                 try: said, complained = p.communicate(timeout=self.a.timeout)
                 except subprocess.TimeoutExpired: stop_with_children(p.pid); p.communicate(); raise
             code, text = p.returncode, self.sentence(said + '\n' + complained)
+            complained = '\n'.join(l for l in complained.splitlines() if 'Engine resources:' not in l)  # a path of each program
             if code and not text: text = '\n'.join([l for l in complained.splitlines() if 'panicked' in l or l.startswith('libc++')] or complained.splitlines()[-2:])[:500]
         except subprocess.TimeoutExpired: code, text = 'timeout', ''
         shutil.rmtree(tmp, ignore_errors=True)

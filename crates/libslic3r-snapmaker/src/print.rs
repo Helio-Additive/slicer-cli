@@ -693,7 +693,8 @@ impl<'a> Print<'a> {
                 step.m_skirt.entities.push(ExtrusionEntityType::Loop(eloop));
                 if min_skirt_length > 0.0 {
                     // The skirt length is limited. Sum the total amount of filament length extruded, in mm.
-                    extruded_length[extruder_idx] += outline.length() * scaling_factor() * extruders_e_per_mm[extruder_idx];
+                    extruded_length[extruder_idx] =
+                        (outline.length() * scaling_factor()).mul_add(extruders_e_per_mm[extruder_idx], extruded_length[extruder_idx]);
                     if extruded_length[extruder_idx] < min_skirt_length {
                         // Not extruded enough yet with the current extruder. Add another loop.
                         if i == 1 {
@@ -733,7 +734,8 @@ impl<'a> Print<'a> {
                     let Some((outline, eloop)) = skirt_loop(hull, object_skirt_distance as f32 as f64) else { break };
                     object_skirt.entities.push(ExtrusionEntityType::Loop(eloop));
                     if min_skirt_length > 0.0 {
-                        extruded_length[extruder_idx] += outline.length() * scaling_factor() * extruders_e_per_mm[extruder_idx];
+                        extruded_length[extruder_idx] =
+                        (outline.length() * scaling_factor()).mul_add(extruders_e_per_mm[extruder_idx], extruded_length[extruder_idx]);
                         if extruded_length[extruder_idx] < min_skirt_length {
                             if i == 1 {
                                 i += 1;

@@ -4929,7 +4929,7 @@ impl GCodeProcessor {
             false
         };
         if found {
-            value_s += value_p * 0.001;
+            value_s = (value_p as f64).mul_add(0.001, value_s as f64) as f32; // GCodeProcessor.cpp:5381, the constant is a double
             self.simulate_st_synchronize(value_s, ExtrusionRole::None);
         }
     }

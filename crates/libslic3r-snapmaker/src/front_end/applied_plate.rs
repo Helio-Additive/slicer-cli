@@ -38,13 +38,22 @@ pub fn check_applied_plate(plate: &AppliedPlate<'_>) -> Result<(), PlateRefusal>
 /// the second time it stays. The settings that the second time changed are told.
 fn report_second_apply(plate: &AppliedPlate<'_>) {
     let AppliedPlate { loaded, config, model, plate_id } = *plate;
-    let tower_stayed = config.boolean("enable_prime_tower") && config.int("timelapse_type") != TimelapseType::TlSmooth as i32;
-    if !tower_stayed || used_filaments_before_regions(config, model).len() != 1 {
+    if config.int("timelapse_type") == TimelapseType::TlSmooth as i32 || used_filaments_before_regions(config, model).len() != 1 {
         return;
     }
-    let mut reapplied = vec!["enable_prime_tower"];
-    if loaded.boolean("independent_support_layer_height") {
+    let mut reapplied = Vec::new();
+    let tower_stayed = config.boolean("enable_prime_tower");
+    if tower_stayed {
+        reapplied.push("enable_prime_tower");
+    }
+    // The tower that goes again with the replaced objects has cleared the other setting before.
+    let used = super::used_filaments(config, model);
+    let tower_went_again = !tower_stayed && loaded.boolean("enable_prime_tower") && used.len() > 1 && super::second_apply_replaces_objects(config, &used);
+    if (tower_stayed || tower_went_again) && loaded.boolean("independent_support_layer_height") {
         reapplied.push("independent_support_layer_height");
+    }
+    if reapplied.is_empty() {
+        return;
     }
     let values: Map<String, serde_json::Value> =
         reapplied.iter().map(|&key| (key.to_owned(), config.opt_serialize(key).unwrap_or_default().into())).collect();

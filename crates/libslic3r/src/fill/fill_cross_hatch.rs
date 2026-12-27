@@ -604,3 +604,15 @@ pub fn generate_cross_hatch_with_angle(
 
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// libslic3r.h:81 `#define scale_(val) ((val) / SCALING_FACTOR)`: a length becomes a coordinate, not the other way.
+    #[test]
+    fn scale_makes_coordinates() {
+        assert_eq!(scale_(0.45), 0.45 / crate::libslic3r::scaling_factor());
+        assert!(scale_(0.45) > 1000.);
+    }
+}

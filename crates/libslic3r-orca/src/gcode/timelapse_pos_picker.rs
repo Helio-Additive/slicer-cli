@@ -239,8 +239,8 @@ impl<'a> TimelapsePosPicker<'a> {
         }
 
         let unscaled_curr_pos = point(
-            unscale_(ctx.curr_pos.x as f64) - self.m_plate_offset.x as f64,
-            unscale_(ctx.curr_pos.y as f64) - self.m_plate_offset.y as f64,
+            (ctx.curr_pos.x as f64).mul_add(scaling_factor(), -(self.m_plate_offset.x as f64)),
+            (ctx.curr_pos.y as f64).mul_add(scaling_factor(), -(self.m_plate_offset.y as f64)),
         );
         let free = object_y_ranges.windows(2).find(|pair| unscaled_curr_pos.y >= pair[0].1 as i64 && unscaled_curr_pos.y <= pair[1].0 as i64);
         let Some((lower_y_pos, upper_y_pos)) = free.map(|pair| (pair[0].1, pair[1].0)).filter(|&range| range != (-1, -1)) else {

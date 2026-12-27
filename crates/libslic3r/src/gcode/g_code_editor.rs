@@ -514,7 +514,7 @@ impl PerExtruderAdjustments {
             let line = &self.lines[i];
             // GCodeEditor.hpp:237  if (line.feedrate > min_feedrate) time_stretch += line.time * (line.feedrate / min_feedrate - 1.f);
             if line.feedrate > min_feedrate {
-                time_stretch += line.time * (line.feedrate / min_feedrate - 1.0);
+                time_stretch = line.time.mul_add(line.feedrate / min_feedrate - 1.0, time_stretch); // one product and one sum, fused
             }
         }
         // GCodeEditor.hpp:239  return time_stretch;
@@ -573,7 +573,7 @@ impl PerExtruderAdjustments {
             // GCodeEditor.hpp:276  if (line.adjustable(additional_slowdown_features) && line.feedrate > min_feedrate)
             if line.adjustable_with_features(additional_slowdown_features) && line.feedrate > min_feedrate {
                 // GCodeEditor.hpp:277  time_stretch += line.adjustable_time * (line.feedrate / min_feedrate - 1.f);
-                time_stretch += line.adjustable_time * (line.feedrate / min_feedrate - 1.0);
+                time_stretch = line.adjustable_time.mul_add(line.feedrate / min_feedrate - 1.0, time_stretch); // one product and one sum, fused
             }
         }
         // GCodeEditor.hpp:279  return time_stretch;
@@ -729,12 +729,12 @@ impl PerExtruderAdjustments {
 
                 // GCodeEditor.hpp:371  line.non_adjustable_length += convert_length;
                 line.non_adjustable_length += convert_length;
-                // GCodeEditor.hpp:372  line.non_adjustable_time += line.adjustable_time * convert_ratio;
-                line.non_adjustable_time += line.adjustable_time * convert_ratio;
+                // GCodeEditor.hpp:372  line.non_adjustable_time = line.adjustable_time.mul_add(convert_ratio, line.non_adjustable_time);
+                line.non_adjustable_time = line.adjustable_time.mul_add(convert_ratio, line.non_adjustable_time);
                 // GCodeEditor.hpp:373  line.adjustable_length -= convert_length;
                 line.adjustable_length -= convert_length;
-                // GCodeEditor.hpp:374  line.adjustable_time -= line.adjustable_time * convert_ratio;
-                line.adjustable_time -= line.adjustable_time * convert_ratio;
+                // GCodeEditor.hpp:374  line.adjustable_time = (-line.adjustable_time).mul_add(convert_ratio, line.adjustable_time);
+                line.adjustable_time = (-line.adjustable_time).mul_add(convert_ratio, line.adjustable_time);
                 // GCodeEditor.hpp:375-377  line.adjustable_time_max = (line.adjustable_length > 0.f && slow_down_min_speed > 0.f)
                 //     ? line.adjustable_length / slow_down_min_speed : 0.f;
                 line.adjustable_time_max = if line.adjustable_length > 0.0 && slow_down_min_speed > 0.0 {

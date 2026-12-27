@@ -444,8 +444,8 @@ impl<'p> TimelapsePosPicker<'p> {
         let mut lower_y_pos: i32 = -1;
         let mut upper_y_pos: i32 = -1;
         let unscaled_curr_pos = point_lrint(
-            unscale_(ctx.curr_pos.x as f64) - self.m_plate_offset.x as f64,
-            unscale_(ctx.curr_pos.y as f64) - self.m_plate_offset.y as f64,
+            (ctx.curr_pos.x as f64).mul_add(crate::libslic3r::scaling_factor(), -(self.m_plate_offset.x as f64)),
+            (ctx.curr_pos.y as f64).mul_add(crate::libslic3r::scaling_factor(), -(self.m_plate_offset.y as f64)),
         );
 
         for idx in 1..object_y_ranges.len() {
@@ -1490,8 +1490,8 @@ impl LiveTimelapsePosPicker {
         let mut lower_y_pos: i32 = -1;
         let mut upper_y_pos: i32 = -1;
         let unscaled_curr_pos = point_lrint(
-            unscale_(ctx.curr_pos.x as f64) - self.m_plate_offset.x as f64,
-            unscale_(ctx.curr_pos.y as f64) - self.m_plate_offset.y as f64,
+            (ctx.curr_pos.x as f64).mul_add(crate::libslic3r::scaling_factor(), -(self.m_plate_offset.x as f64)),
+            (ctx.curr_pos.y as f64).mul_add(crate::libslic3r::scaling_factor(), -(self.m_plate_offset.y as f64)),
         );
         for idx in 1..object_y_ranges.len() {
             if unscaled_curr_pos.y >= object_y_ranges[idx - 1].1 as i64 && unscaled_curr_pos.y <= object_y_ranges[idx].0 as i64 {

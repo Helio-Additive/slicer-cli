@@ -124,7 +124,7 @@ pub fn extrusion_loop_sloped(
     // The caller measured the loop before the trim; a scarf that covers the whole loop must still end at 1.
     let mut trimmed_length = 0.0;
     for path in original_paths.iter() {
-        trimmed_length += path.length() * scaling_factor();
+        trimmed_length = path.length().mul_add(scaling_factor(), trimmed_length); // the C++ compiles the sum fused
     }
     slope_min_length = slope_min_length.min(trimmed_length);
 

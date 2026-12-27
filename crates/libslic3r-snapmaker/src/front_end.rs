@@ -83,7 +83,12 @@ pub fn config_before_print_apply(config: &mut DynamicPrintConfig, job: &FrontEnd
         force_u1_bed_type(config, job.plate_id)?;
         normalize_fdm_1(config)?;
         let used_filaments = used_filaments(config, job.model);
+        let objects_replaced = second_apply_replaces_objects(config, &used_filaments);
         normalize_fdm_2(config, job.objects as i32, used_filaments.len() as i32)?;
+        // PrintApply.cpp:1793-1794: the filaments counted once more before new objects have their regions.
+        if objects_replaced {
+            normalize_fdm_2(config, job.objects as i32, used_filaments_before_regions(config, job.model).len() as i32)?;
+        }
         Ok(PrintApplySettings::default())
     })()
     .map_err(|e| e.to_string())
@@ -476,6 +481,12 @@ fn force_u1_bed_type(config: &mut DynamicPrintConfig, plate_id: i32) -> CfgResul
 /// settings of its own.
 fn used_filaments(config: &DynamicPrintConfig, model: Option<&Model>) -> Vec<u32> {
     print_extruders(config, model, true)
+}
+
+/// The first `Print::apply` makes objects of the model's size, as `Print::shrinkage_compensation()` has no extruders to read yet.
+/// Where the filaments shrink, the second one replaces them (PrintApply.cpp:1709-1779), and the new ones have no regions again.
+fn second_apply_replaces_objects(config: &DynamicPrintConfig, used_filaments: &[u32]) -> bool {
+    crate::print::applied::shrinkage_compensation(config, used_filaments) != libslic3r::geometry::geometry::Vec3d::new(1., 1., 1.)
 }
 
 /// The same in the first `Print::apply`, where the objects have no regions yet: a filament that only a feature prints with does

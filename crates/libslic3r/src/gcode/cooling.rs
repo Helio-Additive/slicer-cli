@@ -602,9 +602,9 @@ impl PostProcAdjustments {
                 let convert = line.adjustable_length.min(remaining);
                 let ratio = convert / line.adjustable_length;
                 line.non_adjustable_length += convert;
-                line.non_adjustable_time += line.adjustable_time * ratio;
+                line.non_adjustable_time = line.adjustable_time.mul_add(ratio, line.non_adjustable_time);
                 line.adjustable_length -= convert;
-                line.adjustable_time -= line.adjustable_time * ratio;
+                line.adjustable_time = (-line.adjustable_time).mul_add(ratio, line.adjustable_time);
                 line.adjustable_time_max = if line.adjustable_length > 0.0 && sdms > 0.0 {
                     line.adjustable_length / sdms
                 } else {

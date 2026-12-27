@@ -422,7 +422,7 @@ impl<'a> GCode<'a> {
             for (&id, volume) in &self.m_processor.result().print_statistics.flush_per_filament {
                 // flushed weight will not be keeped on the hot bed, exclude it
                 if let Some(extruder) = extruders.iter().find(|extruder| extruder.id() as usize == id) {
-                    mass_on_bed_total -= volume * extruder.filament_density() * 0.001;
+                    mass_on_bed_total = (-(volume * extruder.filament_density())).mul_add(0.001, mass_on_bed_total);
                 }
             }
             if mass_on_bed_total > machine_max_printed_mass {
