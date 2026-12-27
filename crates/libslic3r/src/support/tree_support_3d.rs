@@ -71,7 +71,7 @@ fn vol_avoidance(t: AvoidanceType) -> VolAvoidanceType {
 fn tiny_area_threshold() -> CoordF {
     // scaled<double>(0.001): FloatingOnly overload (Point.hpp:527) = v / SCALING_FACTOR
     // with no rounding, kept as double.
-    let s = 0.001 * crate::units_per_mm(); // == 100.0
+    let s = 0.001 / crate::libslic3r::scaling_factor(); // == 100.0
     s * s
 }
 
@@ -392,7 +392,7 @@ fn polyline_sample_next_point_at_distance(
     // TreeSupport3D.cpp:492-494
     let dist2 = dist * dist;
     let dist2i = dist2 as i64;
-    let eps = 0.01 * crate::units_per_mm(); // scaled<double>(0.01) == 1000.0 (no rounding)
+    let eps = 0.01 / crate::libslic3r::scaling_factor(); // scaled<double>(0.01) == 1000.0 (no rounding)
 
     // TreeSupport3D.cpp:496
     for i in (start_idx + 1)..polyline.len() {
@@ -477,7 +477,7 @@ pub fn ensure_maximum_distance_polyline(
         // TreeSupport3D.cpp:552
         let mut line: Vec<Point> = Vec::new();
         // TreeSupport3D.cpp:553
-        let mut current_distance = distance.max(0.1 * crate::units_per_mm()); // scaled<double>(0.1)
+        let mut current_distance = distance.max(0.1 / crate::libslic3r::scaling_factor()); // scaled<double>(0.1)
         // TreeSupport3D.cpp:554
         if len < 2.0 * distance && min_points <= 1 {
             // Insert the opposite point of the first one.
@@ -525,7 +525,7 @@ pub fn ensure_maximum_distance_polyline(
             }
 
             // TreeSupport3D.cpp:586
-            while line.len() < min_points && current_distance >= 0.1 * crate::units_per_mm() {
+            while line.len() < min_points && current_distance >= 0.1 / crate::libslic3r::scaling_factor() {
                 // TreeSupport3D.cpp:588
                 line.clear();
                 // TreeSupport3D.cpp:589
@@ -580,7 +580,7 @@ pub fn ensure_maximum_distance_polyline(
                         }
                         // TreeSupport3D.cpp:624
                         next_distance = (current_distance - min_distance_to_existing_point)
-                            .max(0.1 * crate::units_per_mm()); // scaled<double>(0.1)
+                            .max(0.1 / crate::libslic3r::scaling_factor()); // scaled<double>(0.1)
                         // TreeSupport3D.cpp:625-626
                         current_point = next_point.0;
                         current_index = next_point.1;
@@ -703,7 +703,7 @@ fn move_inside(polygons: &[Polygon], from: &mut Point, distance: i64, max_dist2:
                             let p1p2 = ((p1 - p0).x as f64, (p1 - p0).y as f64);
                             let lab = (abd.0 * abd.0 + abd.1 * abd.1).sqrt();
                             let lp1p2 = (p1p2.0 * p1p2.0 + p1p2.1 * p1p2.1).sqrt();
-                            let s10 = 10.0 * crate::units_per_mm(); // scaled<double>(10.0) == 1_000_000.0
+                            let s10 = 10.0 / crate::libslic3r::scaling_factor(); // scaled<double>(10.0) == 1_000_000.0
                             let sum = (abd.0 * (s10 / lab) + p1p2.0 * (s10 / lp1p2),
                                        abd.1 * (s10 / lab) + p1p2.1 * (s10 / lp1p2));
                             let inward_dir = (-sum.1, sum.0); // perp(v)
@@ -863,7 +863,7 @@ fn increase_single_area(
         if settings.no_error && settings.allow_move {
             // TreeSupport3D.cpp:1491
             // scaled<float>(0.025) == 2500.0f, exactly representable; promoted to double.
-            *increased = polygons_simplify(increased, 0.025 * crate::units_per_mm());
+            *increased = polygons_simplify(increased, 0.025 / crate::libslic3r::scaling_factor());
         }
     } else {
         // TreeSupport3D.cpp:1494 — keep parent area as no move == offset(0)
@@ -1673,7 +1673,7 @@ fn increase_areas_one_layer(
                 // not ClipperLib jtMiter(1.2). scaled<float>(0.005) == 500.0.
                 let lines_offset = offset_polylines_polygons(
                     &layer_elements[parent_idx].influence_area,
-                    0.005 * crate::units_per_mm(),
+                    0.005 / crate::libslic3r::scaling_factor(),
                 );
                 // TreeSupport3D.cpp:1833 — union_(parent.influence_area, lines_offset)
                 // Plain union_, NOT safe_union (no safety offset in the C++).
@@ -2011,7 +2011,7 @@ fn merge_influence_areas_two_elements(
     // TreeSupport3D.cpp:2049 — area(offset(intersect, scaled<float>(-0.025), jtMiter, 1.2))
     // FIDELITY-NOTE(F1): geo-clipper offset has no miter-limit parameter; C++ uses 1.2.
     // scaled<float>(-0.025) == -2500.0.
-    if area(&offset_polygons_miter(&intersect, -0.025 * crate::units_per_mm())) <= tiny_area_threshold() {
+    if area(&offset_polygons_miter(&intersect, -0.025 / crate::libslic3r::scaling_factor())) <= tiny_area_threshold() {
         return false;
     }
 
@@ -10624,11 +10624,11 @@ impl crate::support::support_common::SupportFill for EngineSupportFiller {
 }
 
 /// `Fill::new_from_type()` (FillBase.cpp:33-67) for the support pipeline over the engine's fillers. The patterns
-/// of the FillRectilinear family are the crate's (`EngineSupportFiller`), Concentric is `EngineSupportFillConcentric`;
-/// the crate has no filler of the other classes behind `SupportFill` yet (FillHoneycomb, FillLightning::Filler,
-/// ...: their Rust types carry their own copies of the base members), so those patterns go to `other`, which the
-/// caller hands in. A
-/// pattern neither knows is the pin's `throw Slic3r::InvalidArgument("unknown type")` (FillBase.cpp:66).
+/// of the FillRectilinear family are the crate's (`EngineSupportFiller`), Concentric is `EngineSupportFillConcentric`,
+/// Honeycomb `EngineSupportFillHoneycomb`, Lightning `EngineSupportFillLightning`; the crate has no filler of the
+/// other classes behind `SupportFill` (their Rust types carry their own copies of the base members), so those
+/// patterns go to `other`, which the caller hands in. A pattern neither knows is the pin's
+/// `throw Slic3r::InvalidArgument("unknown type")` (FillBase.cpp:66).
 pub struct EngineSupportFillFactory {
     pub other: Option<Box<dyn SupportFillFactory>>,
 }
@@ -10715,6 +10715,26 @@ impl crate::support::support_common::SupportFill for EngineSupportFillHoneycomb 
     }
 }
 
+/// FillLightning.hpp `class Filler : public Slic3r::Fill` behind `SupportFill`, for a tree support whose base pattern
+/// is lightning (SupportParameters.hpp:235). Neither generate_support_toolpaths() nor TreeSupport3D.cpp sets its
+/// `generator`: `_fill_surface_single` returns at once (FillLightning.cpp `if (!generator) return;`), so the filler
+/// makes no lines. The lightning lines of an organic support are `organic_lightning_infill`'s.
+pub struct EngineSupportFillLightning {
+    pub base: crate::fill::fill_base::Fill,
+}
+
+impl crate::support::support_common::SupportFill for EngineSupportFillLightning {
+    fn fill(&self) -> &crate::fill::fill_base::Fill {
+        &self.base
+    }
+    fn fill_mut(&mut self) -> &mut crate::fill::fill_base::Fill {
+        &mut self.base
+    }
+    fn fill_surface(&mut self, _surface: &crate::surface::Surface, _params: &crate::fill::FillParams) -> Result<Polylines, InfillFailedException> {
+        Ok(Polylines::new())
+    }
+}
+
 impl SupportFillFactory for EngineSupportFillFactory {
     fn new_from_type(&self, pattern: crate::print_config::InfillPattern) -> Box<dyn crate::support::support_common::SupportFill> {
         if let Some(filler) = EngineSupportFiller::new_from_type(pattern) {
@@ -10730,6 +10750,10 @@ impl SupportFillFactory for EngineSupportFillFactory {
                 base: crate::fill::fill_base::Fill::new(),
                 filler: crate::fill::fill_honeycomb::FillHoneycomb::new(0.0),
             });
+        }
+        // FillBase.cpp:56  case ipLightning: return new FillLightning::Filler();
+        if pattern == crate::print_config::InfillPattern::Lightning {
+            return Box::new(EngineSupportFillLightning { base: crate::fill::fill_base::Fill::new() });
         }
         match &self.other {
             Some(other) => other.new_from_type(pattern),

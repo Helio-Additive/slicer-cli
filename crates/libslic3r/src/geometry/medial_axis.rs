@@ -185,8 +185,8 @@ pub fn compute_medial_axis_thick(expoly: &ExPolygon, config: &MedialAxisConfig) 
     }
 
     // Convert width bounds to scaled coordinates (matching C++)
-    let min_width = config.min_width * crate::units_per_mm();
-    let max_width = config.max_width * crate::units_per_mm();
+    let min_width = config.min_width / crate::libslic3r::scaling_factor();
+    let max_width = config.max_width / crate::libslic3r::scaling_factor();
 
     // --- Step 1: Extract line segments from the ExPolygon ---
     // BambuStudio: m_lines = expolygon.lines();
@@ -412,7 +412,7 @@ pub fn compute_medial_axis_thick(expoly: &ExPolygon, config: &MedialAxisConfig) 
         let mut tp = ThickPolyline::new();
         for (i, pt) in points.iter().enumerate() {
             // Convert width from scaled to mm for the ThickPolyline output
-            tp.push(*pt, widths[i] / crate::units_per_mm());
+            tp.push(*pt, widths[i] * crate::libslic3r::scaling_factor());
         }
         tp.endpoints = if is_loop {
             [false, false]
@@ -681,7 +681,7 @@ fn postprocess_medial_axis(
 
     // max_w is in mm (our ThickPolyline stores mm widths)
     // max_width is in scaled coordinates; convert max_w to scaled for length comparison
-    let max_w_scaled = max_w * crate::units_per_mm();
+    let max_w_scaled = max_w / crate::libslic3r::scaling_factor();
 
     // Extend endpoints to boundary and remove too-short polylines
     // BambuStudio lines 291–333
@@ -1018,7 +1018,7 @@ fn line_line_intersection(l1: Line, l2: Line) -> Option<Point> {
 fn nearest_boundary_distance_lines(point: Point, lines: &[Line]) -> CoordF {
     lines
         .iter()
-        .map(|l| line_distance_to_point(l, point) / crate::units_per_mm())
+        .map(|l| line_distance_to_point(l, point) * crate::libslic3r::scaling_factor())
         .fold(CoordF::INFINITY, f64::min)
 }
 

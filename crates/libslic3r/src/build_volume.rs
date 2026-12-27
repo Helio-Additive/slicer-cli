@@ -37,7 +37,7 @@ use crate::{scale, unscale};
 /// Here we follow the crate scaling convention: `scaled(v) = v * SCALING_FACTOR`.
 #[inline]
 fn scaled_f64(v: f64) -> f64 {
-    v * crate::units_per_mm()
+    v / crate::libslic3r::scaling_factor()
 }
 
 /// `unscaled<double>(v)`: unscale a double-precision coordinate.
@@ -53,7 +53,7 @@ fn unscaled_f64(v: f64) -> f64 {
     if *G.get_or_init(|| crate::faithful_gate("BUILD_VOLUME_UNSCALE_MUL")) {
         v * crate::libslic3r::scaling_factor()
     } else {
-        v / crate::units_per_mm()
+        v * crate::libslic3r::scaling_factor()
     }
 }
 
@@ -1726,7 +1726,7 @@ fn expand(polygon: &Polygon, delta: f32) -> Vec<Polygon> {
     // (geo-clipper) at GEO_CLIPPER_SCALE and is not byte-identical.
     let ex = clipper_utils::offset_polygons(
         std::slice::from_ref(polygon),
-        delta as f64 / crate::units_per_mm(),
+        delta as f64 * crate::libslic3r::scaling_factor(),
         OffsetJoinType::Miter,
     );
     to_polygons(&ex)

@@ -178,7 +178,9 @@ class Fuzz:
     # ---- one slice
     @staticmethod
     def sentence(text):
-        return '\n'.join(l for l in text.splitlines() if l.startswith('Error') or ' error: ' in l)[:2000]
+        # the engine's log also begins lines with "Error": those of the organic supports are no refusal
+        return '\n'.join(l for l in text.splitlines()
+                         if (l.startswith('Error') or ' error: ' in l or ' failed (' in l) and 'Potentially lost branch' not in l)[:2000]
 
     def bundle(self, base, hand):
         b = dict(self.base[base])

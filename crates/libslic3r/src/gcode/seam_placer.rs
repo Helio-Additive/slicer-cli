@@ -2965,7 +2965,7 @@ impl PerimeterDistancer {
         }
         // The query is run in scaled space: scale the query point and compute
         // the squared distance against the scaled lines.
-        let scaled_p = PointF::new(p.x * crate::units_per_mm(), p.y * crate::units_per_mm());
+        let scaled_p = PointF::new(p.x / crate::libslic3r::scaling_factor(), p.y / crate::libslic3r::scaling_factor());
         // SeamPlacer.cpp:908-910
         let mut hit_idx_out: usize = 0;
         let mut hit_point_out = PointF::new(0.0, 0.0);
@@ -2983,7 +2983,7 @@ impl PerimeterDistancer {
         }
 
         // SeamPlacer.cpp:913 — `distance = sqrt(distance);` then unscale to mm.
-        distance = distance.sqrt() / crate::units_per_mm();
+        distance = distance.sqrt() * crate::libslic3r::scaling_factor();
         // SeamPlacer.cpp:914-917
         let line = &self.lines[hit_idx_out];
         let v1 = Vec2d::new(line.b.x - line.a.x, line.b.y - line.a.y);

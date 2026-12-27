@@ -51,7 +51,7 @@ fn lerp(a: &Point, b: &Point, t: CoordF) -> Point {
 #[inline]
 fn point_is_on_line_threshold_sqr() -> i64 {
     {
-    let s: i64 = (crate::libslic3r::EPSILON * crate::units_per_mm()) as i64; // == 10
+    let s: i64 = (crate::libslic3r::EPSILON / crate::libslic3r::scaling_factor()) as i64; // == 10
     s * s
 }
 }

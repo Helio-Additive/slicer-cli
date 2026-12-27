@@ -143,7 +143,8 @@ pub fn process_wipe_tower(live: &mut libslic3r::print::Print) -> libslic3r::Resu
     if belt_purge {
         align_belt_purge_layers(live);
     }
-    let (mut step, made) = make_step(live).map_err(libslic3r::Error::Slicing)?;
+    // What ToolOrdering.cpp (:112, :1713, :1949) throws is a Slic3r::RuntimeError.
+    let (mut step, made) = make_step(live).map_err(|thrown| libslic3r::Error::ProcessRuntime(libslic3r::exception::RuntimeError::new(thrown)))?;
     if belt_purge {
         plan_belt_purge(live, &mut step).map_err(libslic3r::Error::Slicing)?;
     }

@@ -669,7 +669,7 @@ impl ExPolygonWithOffset {
         } else {
             (aoffset1, aoffset2)
         };
-        let aoffset1_mm = aoffset1 / crate::units_per_mm();
+        let aoffset1_mm = aoffset1 * crate::libslic3r::scaling_factor();
         let polygons_outer = if aoffset1 == 0.0 {
             expolygon_to_polygons(&src)
         } else if rof {
@@ -695,7 +695,7 @@ impl ExPolygonWithOffset {
         // shrink() offsets by a negative amount; aoffset1 - aoffset2 > 0 here (aoffset2 more
         // negative than aoffset1), so we offset polygons_outer inward by (aoffset1 - aoffset2).
         let mut polygons_inner = if aoffset2 < 0.0 {
-            let shrink_amount = (aoffset1 - aoffset2) / crate::units_per_mm();
+            let shrink_amount = (aoffset1 - aoffset2) * crate::libslic3r::scaling_factor();
             if rof {
                 crate::clipper_utils::offset_polygons_clib(
                     &polygons_outer,
@@ -2498,7 +2498,7 @@ pub fn fill_surface_by_lines_zag(
     let line_spacing = if tf || rof {
         ((spacing / crate::libslic3r::scaling_factor()) / params.density) as Coord
     } else {
-        (spacing * crate::units_per_mm() / params.density) as Coord
+        (spacing / crate::libslic3r::scaling_factor() / params.density) as Coord
     };
     let (aoffset1, aoffset2): (CoordF, CoordF) = if rof {
         let c = 0.5 - (0.45f32 as f64);
@@ -3168,7 +3168,7 @@ pub fn generate_grid_raw_lines(
     // strict pairing make_fill_lines relies on). Passing a negative aoffset2 (as
     // fill_surface_by_lines does) would add INNER intersections that break it.
     let base_offset = scale(config.overlap - 0.5 * spacing);
-    let line_spacing = (spacing * crate::units_per_mm() / pass_density) as Coord;
+    let line_spacing = (spacing / crate::libslic3r::scaling_factor() / pass_density) as Coord;
 
     // Build the offset base ONCE at angle 0 (C++ poly_with_offset_base), then for
     // each sweep ROTATE that base (copy-rotate ctor) and slice. The raw line
@@ -5257,7 +5257,7 @@ pub fn fill_surface_by_lines_monotonic(
     let line_spacing = if tf || rof {
         ((spacing / crate::libslic3r::scaling_factor()) / params.density) as Coord
     } else {
-        (spacing * crate::units_per_mm() / params.density) as Coord
+        (spacing / crate::libslic3r::scaling_factor() / params.density) as Coord
     };
     let (aoffset1, aoffset2): (CoordF, CoordF) = if rof {
         let c = 0.5 - (0.45f32 as f64);
@@ -5618,7 +5618,7 @@ fn fill_rect_unscale_double(v: Coord) -> f64 {
     if fill_rect_unscale_mul() {
         v as f64 * crate::libslic3r::scaling_factor()
     } else {
-        v as f64 / crate::units_per_mm()
+        v as f64 * crate::libslic3r::scaling_factor()
     }
 }
 
@@ -5689,10 +5689,37 @@ fn align_to_grid_coord(coord: Coord, spacing: Coord) -> Coord {
     // for both positive and negative numbers. Here we want to round down for negative
     // numbers as well.
     if coord < 0 {
-        ((coord - spacing + 1) / spacing) * spacing
+        (coord_t_wrap(coord - spacing + 1) / spacing) * spacing
     } else {
         (coord / spacing) * spacing
     }
+}
+/// The value a sum or product of `coord_t`s has in the C++: Bambu Studio's `coord_t` is `int32_t` (libslic3r.h:41) and
+/// wraps, the other engines' is `int64_t` (`Engine::coord_t_is_int32`). A solid surface of density 0 % is filled with
+/// lines INT32_MAX apart (FillRectilinear.cpp:3770-3771): there the number of lines wraps to 0 for the one, and is the
+/// one line through the reference point for the others.
+#[inline]
+fn coord_t_wrap(value: Coord) -> Coord {
+    if crate::engine::engine().coord_t_is_int32() {
+        value as i32 as Coord
+    } else {
+        value
+    }
+}
+/// `coord_t(double)`; a value out of range (a spacing divided by a density of 0) takes the nearest `coord_t`.
+#[inline]
+fn coord_t_from(value: f64) -> Coord {
+    if crate::engine::engine().coord_t_is_int32() {
+        value as i32 as Coord
+    } else {
+        value as Coord
+    }
+}
+/// `size_t n_vlines = (bounding_box.max(0) - bounding_box.min(0) + line_spacing - 1) / line_spacing;`
+/// (FillRectilinear.cpp:2880, :3008, :3804)
+#[inline]
+fn number_of_vertical_lines(bounding_box: &BoundingBox, line_spacing: Coord) -> usize {
+    (coord_t_wrap(bounding_box.max.x - bounding_box.min.x + line_spacing - 1) / line_spacing) as usize
 }
 pub fn align_to_grid_base(coord: Point, spacing: Point, base: Point) -> Point {
     Point::new(
@@ -5816,7 +5843,7 @@ pub fn make_fill_lines(
 
     // Intersect a set of euqally spaced vertical lines wiht expolygon.
     // n_vlines = ceil(bbox_width / line_spacing)
-    let n_vlines = ((bounding_box.max.x - bounding_box.min.x + line_spacing - 1) / line_spacing) as usize;
+    let n_vlines = number_of_vertical_lines(&bounding_box, line_spacing);
     // const double cos_a = cos(angle); const double sin_a = sin(angle); — one call
     let (sin_a, cos_a) = crate::clipper::sin_cos(angle);
     for vline in &slice_region_by_vertical_lines(poly_with_offset, n_vlines, bounding_box.min.x, line_spacing) {
@@ -5983,7 +6010,7 @@ impl FillRectilinear {
 
         let density = (params.density as f32) as f64;
         // coord_t line_spacing = coord_t(scale_(this->spacing) / params.density);
-        let mut line_spacing = ((self.base.spacing / crate::libslic3r::scaling_factor()) / density) as Coord;
+        let mut line_spacing = coord_t_from((self.base.spacing / crate::libslic3r::scaling_factor()) / density);
 
         // On the polygons of poly_with_offset, the infill lines will be connected.
         //     float(scale_(this->overlap - (0.5 - INFILL_OVERLAP_OVER_SPACING) * this->spacing)),
@@ -6022,7 +6049,7 @@ impl FillRectilinear {
 
         // Intersect a set of euqally spaced vertical lines wiht expolygon.
         // n_vlines = ceil(bbox_width / line_spacing)
-        let mut n_vlines = ((bounding_box.max.x - bounding_box.min.x + line_spacing - 1) / line_spacing) as usize;
+        let mut n_vlines = number_of_vertical_lines(&bounding_box, line_spacing);
         let mut x0 = bounding_box.min.x;
         if params.full_infill() {
             x0 += (line_spacing + scaled_epsilon_coord()) / 2;
@@ -6119,7 +6146,7 @@ impl FillRectilinear {
 
         let mut fill_lines: Vec<Polyline> = Vec::new();
         let line_width = (self.base.spacing / crate::libslic3r::scaling_factor()) as Coord;
-        let line_spacing = ((self.base.spacing / crate::libslic3r::scaling_factor()) * params.multiline as f64 / params.density) as Coord;
+        let line_spacing = coord_t_from((self.base.spacing / crate::libslic3r::scaling_factor()) * params.multiline as f64 / params.density);
         let rotate_vector = self._infill_direction(surface);
         for sweep in sweep_params {
             // Rotate polygons so that we can work with vertical lines here
@@ -6418,7 +6445,7 @@ impl FillSupportBase {
         let poly_with_offset = ExPolygonWithOffset::new_pin(&surface.expolygon, -rotate_vector.0, aoffset1, 0);
         if poly_with_offset.n_contours > 0 {
             let mut fill_lines: Vec<Polyline> = Vec::new();
-            let line_spacing = ((spacing / crate::libslic3r::scaling_factor()) / ((params.density as f32) as f64)) as Coord;
+            let line_spacing = coord_t_from((spacing / crate::libslic3r::scaling_factor()) / ((params.density as f32) as f64));
             // Create infill lines, keep them vertical.
             make_fill_lines(&poly_with_offset, point_rotated(rotate_vector.1, (-rotate_vector.0) as f64), 0., 0, line_spacing, 0, &mut fill_lines);
             // Both the poly_with_offset and polylines_out are rotated, so the infill lines are strictly vertical.
@@ -6583,7 +6610,7 @@ impl FillMonotonicLineWGapFill {
         }
 
         // Intersect a set of euqally spaced vertical lines wiht expolygon.
-        let n_vlines = ((bounding_box.max.x - bounding_box.min.x + line_spacing - 1) / line_spacing) as usize;
+        let n_vlines = number_of_vertical_lines(&bounding_box, line_spacing);
         let mut x0 = bounding_box.min.x;
         if params.full_infill() {
             x0 += (line_spacing + scaled_epsilon_coord()) / 2;

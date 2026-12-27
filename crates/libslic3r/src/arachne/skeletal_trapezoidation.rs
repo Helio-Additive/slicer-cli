@@ -2907,8 +2907,8 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         "[UQMDEPTH] raw dtb max={} mean={:.0} (crate scale 1e5/mm => {:.3}mm / {:.3}mm)\n  bucket = 0.2mm each, 0..9\n  mix ={}\n  rate={}",
                         DTB_MAX.load(Relaxed),
                         DTB_SUM.load(Relaxed) as f64 / SURV.load(Relaxed).max(1) as f64,
-                        DTB_MAX.load(Relaxed) as f64 / crate::units_per_mm(),
-                        DTB_SUM.load(Relaxed) as f64 / SURV.load(Relaxed).max(1) as f64 / crate::units_per_mm(),
+                        DTB_MAX.load(Relaxed) as f64 * crate::libslic3r::scaling_factor(),
+                        DTB_SUM.load(Relaxed) as f64 / SURV.load(Relaxed).max(1) as f64 * crate::libslic3r::scaling_factor(),
                         mix.iter().map(|v| format!(" {:.4}", v)).collect::<String>(),
                         rate.iter().map(|v| format!(" {:.4}", v)).collect::<String>(),
                     );
@@ -4783,8 +4783,8 @@ pub(crate) fn beadprobe(thickness: i64, bead_count: i64, widths: &[i64]) {
             eprintln!(
                 "[BEADPROBE] compute calls={n} | thickness distinct={} range={:.3}..{:.3}mm | \
                  bead_widths[0] distinct={} range={:.3}..{:.3}mm | multi-bead beadings with all-equal widths={}",
-                td.len(), tmin as f64 / crate::units_per_mm(), tmax as f64 / crate::units_per_mm(),
-                wd.len(), wmin as f64 / crate::units_per_mm(), wmax as f64 / crate::units_per_mm(),
+                td.len(), tmin as f64 * crate::libslic3r::scaling_factor(), tmax as f64 * crate::libslic3r::scaling_factor(),
+                wd.len(), wmin as f64 * crate::libslic3r::scaling_factor(), wmax as f64 * crate::libslic3r::scaling_factor(),
                 FLATW.load(Relaxed),
             );
         }
@@ -4986,7 +4986,7 @@ pub(crate) fn junctionprobe(w: i64, total_thickness: i64, idx: usize) {
             eprintln!(
                 "[JUNCPROBE] junctions={n} idx0={} | distinct_width={} distinct_thick={} distinct_pairs={} | w_range={:.3}..{:.3}mm t_range={:.3}..{:.3}mm | edges={} juncs/edge={:.4} distinct_w0={} w0_per_idx0={:.6}",
                 IDX0.load(Relaxed), d.len(), dt.len(), dp.len(),
-                mn as f64 / crate::units_per_mm(), mx as f64 / crate::units_per_mm(), tmn as f64 / crate::units_per_mm(), tmx as f64 / crate::units_per_mm(),
+                mn as f64 * crate::libslic3r::scaling_factor(), mx as f64 * crate::libslic3r::scaling_factor(), tmn as f64 * crate::libslic3r::scaling_factor(), tmx as f64 * crate::libslic3r::scaling_factor(),
                 EP_EDGES.load(Relaxed),
                 n as f64 / EP_EDGES.load(Relaxed).max(1) as f64,
                 d0len,
@@ -5058,7 +5058,7 @@ pub(crate) fn propprobe(ratio_of_top: f64, transition_dist: i64, total_dist: i64
             100.0 * COPY.load(Relaxed) as f64 / n as f64,
             CLAMPED.load(Relaxed),
             TDLT.load(Relaxed),
-            transition_dist as f64 / crate::units_per_mm(),
+            transition_dist as f64 * crate::libslic3r::scaling_factor(),
         );
     }
 }
@@ -5320,7 +5320,7 @@ fn iscprobe(branch: usize, central: bool, oefl: Coord, cap: f64) {
             TAKEN[2].load(Relaxed),
             TAKEN[3].load(Relaxed),
             YES[3].load(Relaxed),
-            oefl as f64 / crate::units_per_mm(),
+            oefl as f64 * crate::libslic3r::scaling_factor(),
             cap,
         );
     }

@@ -3071,13 +3071,13 @@ fn slice_stl_print_files(
         }
         _ => None,
     };
-    // MODEL_FILES_GCODE_CLASS (opt-in): the model files as one plate of a Model, which goes the way a project's plate
+    // MODEL_FILES_GCODE_CLASS: the model files as one plate of a Model, which goes the way a project's plate
     // goes: `Print::apply` on the Model, the slice of its print objects, and after `Print::process` the class `GCode`
     // (project.rs `slice_loaded_plate`). Off: the live objects made of the placed meshes and the export of
     // `Print::export_gcode`. A belt printer slices the turned Model, which the live objects are not made for.
     let on_belt = || crate::engine::engine().belt(&crate::print::full_print_config_from_settings(&settings_value)).is_some();
     let class_plate = match &desktop_place {
-        Some(place) if crate::engine::engine().slices_project_from_model() && (crate::opt_in_gate("MODEL_FILES_GCODE_CLASS") || on_belt()) => {
+        Some(place) if crate::engine::engine().slices_project_from_model() && (crate::faithful_gate("MODEL_FILES_GCODE_CLASS") || on_belt()) => {
             let mut all = vec![(place, file_name_of(input))];
             all.extend(more_places.iter().map(|(p, n)| (p, n.clone())));
             Some(live_model_from_desktop_placements(&all, true))

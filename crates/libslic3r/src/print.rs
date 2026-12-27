@@ -7020,8 +7020,11 @@ impl Print {
                     model_object: o.model_object_id,
                     first_layer: layer,
                     origin: origin_of(o),
-                    // The support layer printed with the first layer (the same print_z).
-                    first_support_layer: o.support_layers.first().filter(|sl| (sl.print_z - layer.print_z).abs() < crate::libslic3r::EPSILON),
+                    // `object->support_layers().front()` (Brim.cpp): the lowest one, which can stand on the object, far above the
+                    // first layer. Faithful gate BRIM_LOWEST_SUPPORT_LAYER; 0: only one printed with the first layer.
+                    first_support_layer: o.support_layers.first().filter(|sl| {
+                        crate::faithful_gate("BRIM_LOWEST_SUPPORT_LAYER") || (sl.print_z - layer.print_z).abs() < crate::libslic3r::EPSILON
+                    }),
                 })
             })
             .collect();

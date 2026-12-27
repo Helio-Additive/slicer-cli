@@ -1390,7 +1390,7 @@ pub fn group_fills(
                             } else {
                                 offset_expolygon(
                                     &surface_fills[i].expolygons[j],
-                                    scaled_epsilon() / crate::units_per_mm(),
+                                    scaled_epsilon() * crate::libslic3r::scaling_factor(),
                                     OffsetJoinType::Miter,
                                 )
                             },
@@ -2143,7 +2143,7 @@ pub fn connect_infill(
         use std::sync::atomic::Ordering::Relaxed;
         CONN_IN.fetch_add(infill_ordered.len(), Relaxed);
         let l: f64 = infill_ordered.iter().map(|p| p.length()).sum();
-        CONN_LEN_IN.fetch_add((l / crate::units_per_mm() * 1000.0) as usize, Relaxed);
+        CONN_LEN_IN.fetch_add((l * crate::libslic3r::scaling_factor() * 1000.0) as usize, Relaxed);
     }
 
     // Simplified connection: try to merge consecutive polylines whose
@@ -2205,7 +2205,7 @@ pub fn connect_infill(
         use std::sync::atomic::Ordering::Relaxed;
         CONN_OUT.fetch_add(polylines_out.len() - out_start, Relaxed);
         let l: f64 = polylines_out[out_start..].iter().map(|p| p.length()).sum();
-        CONN_LEN_OUT.fetch_add((l / crate::units_per_mm() * 1000.0) as usize, Relaxed);
+        CONN_LEN_OUT.fetch_add((l * crate::libslic3r::scaling_factor() * 1000.0) as usize, Relaxed);
     }
 }
 

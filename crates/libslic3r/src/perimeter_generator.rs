@@ -907,7 +907,7 @@ impl PerimeterGenerator {
         // NOT yet ported (inner-wall geometry stays at status quo) — follow-up round.
         let nsc = |w_mm: f64| -> f64 {
             if crate::faithful_gate("F1_UNION") {
-                crate::unscale(((w_mm as f32) as f64 * crate::units_per_mm()).trunc() as Coord)
+                crate::unscale(((w_mm as f32) as f64 / crate::libslic3r::scaling_factor()).trunc() as Coord)
             } else {
                 w_mm
             }
@@ -981,7 +981,7 @@ impl PerimeterGenerator {
                     // C++: offsets = offset2_ex(last, -float(ext_perimeter_width / 2. + ext_min_spacing / 2. - 1), +float(ext_min_spacing / 2. - 1));
                     // NOTE: the `- 1` here is 1 *scaled* coord unit (= 1/SCALING_FACTOR mm),
                     // NOT ClipperSafetyOffset (which is 10). 1 unit = 0.00001 mm.
-                    let one_scaled_mm: f64 = 1.0 / crate::units_per_mm();
+                    let one_scaled_mm: f64 = 1.0 * crate::libslic3r::scaling_factor();
                     // ClipperSafetyOffset = 10 scaled units = 0.0001mm (used at line 975).
                     const CLIPPER_SAFETY_OFFSET: f64 = 0.0001;
                     // R278 (F1_UNION): native-exact scaled-int deltas through the
@@ -996,8 +996,8 @@ impl PerimeterGenerator {
                     offsets = if f1 {
                         crate::clipper_utils::offset2_ex_clib(
                             &last,
-                            -(w_e_c / 2.0 + ext_min_c / 2.0 - 1.0) / crate::units_per_mm(),
-                            (ext_min_c / 2.0 - 1.0) / crate::units_per_mm(),
+                            -(w_e_c / 2.0 + ext_min_c / 2.0 - 1.0) * crate::libslic3r::scaling_factor(),
+                            (ext_min_c / 2.0 - 1.0) * crate::libslic3r::scaling_factor(),
                             self.config.join_type,
                         )
                     } else {
@@ -1019,7 +1019,7 @@ impl PerimeterGenerator {
                     if f1 {
                         // Native delta: float(W_e/2.) + ClipperSafetyOffset(10.f) — f32
                         // arithmetic; min_width coord_t = trunc((nozzle_f32/3)f64/1e-5).
-                        let grow_d = (((w_e_c / 2.0) as f32 + 10.0f32) as f64) / crate::units_per_mm();
+                        let grow_d = (((w_e_c / 2.0) as f32 + 10.0f32) as f64) * crate::libslic3r::scaling_factor();
                         let offset_outward = crate::clipper_utils::grow_clib(
                             &offsets,
                             grow_d,
@@ -1029,7 +1029,7 @@ impl PerimeterGenerator {
                             crate::clipper_utils::difference_clib(&last, &offset_outward);
                         let nozzle = self.config.ext_perimeter_flow.nozzle_diameter();
                         let min_w_c = ((nozzle as f32 / 3.0) as f64 / crate::libslic3r::scaling_factor()).trunc();
-                        let open_d = (min_w_c / 2.0) / crate::units_per_mm();
+                        let open_d = (min_w_c / 2.0) * crate::libslic3r::scaling_factor();
                         expp = crate::clipper_utils::offset2_ex_clib(
                             &diff_region,
                             -open_d,
@@ -1095,8 +1095,8 @@ impl PerimeterGenerator {
                                 (s_e_c * (1.0 - SMALLER_EXT_INSET_OVERLAP_TOLERANCE)).trunc();
                             crate::clipper_utils::offset2_ex_clib(
                                 &expolys,
-                                -(w_e_c / 2.0 + ext_min_sm_c / 2.0) / crate::units_per_mm(),
-                                (ext_min_sm_c / 2.0) / crate::units_per_mm(),
+                                -(w_e_c / 2.0 + ext_min_sm_c / 2.0) * crate::libslic3r::scaling_factor(),
+                                (ext_min_sm_c / 2.0) * crate::libslic3r::scaling_factor(),
                                 self.config.join_type,
                             )
                         } else {
@@ -1112,8 +1112,8 @@ impl PerimeterGenerator {
                         /// C++: if (offset_result.empty() && expolygon.area() < (double)(ext_perimeter_width + ext_min_spacing_smaller) * scale_(narrow_loop_length_threshold)) {
                         let area_threshold = (ext_perimeter_width + ext_min_spacing_smaller)
                             * NARROW_LOOP_LENGTH_THRESHOLD
-                            * crate::units_per_mm()
-                            * crate::units_per_mm();
+                            / crate::libslic3r::scaling_factor()
+                            / crate::libslic3r::scaling_factor();
 
                         if offset_result.is_empty() && expolygon.area().abs() < area_threshold {
                             /// PerimeterGenerator.cpp:989
@@ -1180,7 +1180,7 @@ impl PerimeterGenerator {
                 // PerimeterGenerator.cpp:1026-1028
                 // C++: offsets = offset2_ex(last, -float(distance + min_spacing / 2. - 1.), float(min_spacing / 2. - 1.));
                 // The `- 1.` is 1 *scaled* coord unit (= 1/SCALING_FACTOR mm), not ClipperSafetyOffset.
-                let one_scaled_mm: f64 = 1.0 / crate::units_per_mm();
+                let one_scaled_mm: f64 = 1.0 * crate::libslic3r::scaling_factor();
                 // PARITY (perim-offset): this is the SUCCESSIVE inner-wall offset2 — the
                 // operation whose geo-clipper miter densification compounds over iterations
                 // (~1.20x inner-wall vertex density, 0.396 vs native 0.329). Route it through
@@ -1201,8 +1201,8 @@ impl PerimeterGenerator {
                     let distance_c = if i == 1 { ext_sp2_c } else { per_sp_c };
                     let min_spacing_c = (per_sp_c * (1.0 - INSET_OVERLAP_TOLERANCE)).trunc();
                     let half_min = min_spacing_c / 2.0;
-                    let d1_mm = -(distance_c + half_min - 1.0) / crate::units_per_mm();
-                    let d2_mm = (half_min - 1.0) / crate::units_per_mm();
+                    let d1_mm = -(distance_c + half_min - 1.0) * crate::libslic3r::scaling_factor();
+                    let d2_mm = (half_min - 1.0) * crate::libslic3r::scaling_factor();
                     crate::clipper_utils::offset2_ex_clib(&last, d1_mm, d2_mm, self.config.join_type)
                 } else {
                     offset2_clib(
@@ -1240,12 +1240,12 @@ impl PerimeterGenerator {
                         let dist_c = (distance / crate::libslic3r::scaling_factor()).trunc();
                         let gap_outer = crate::clipper_utils::shrink_clib(
                             &last,
-                            (0.5 * dist_c) / crate::units_per_mm(),
+                            (0.5 * dist_c) * crate::libslic3r::scaling_factor(),
                             self.config.join_type,
                         );
                         let gap_inner = crate::clipper_utils::grow_clib(
                             &offsets,
-                            (0.5 * dist_c + 10.0) / crate::units_per_mm(),
+                            (0.5 * dist_c + 10.0) * crate::libslic3r::scaling_factor(),
                             self.config.join_type,
                         );
                         crate::clipper_utils::difference_clib(&gap_outer, &gap_inner)
@@ -2172,8 +2172,8 @@ impl PerimeterGenerator {
                 if crate::faithful_gate("FILLBOUND_QUANT") {
                     crate::clipper_utils::offset2_ex_clib(
                         &not_filled_exp,
-                        -(inset_c + min_pis_c / 2.0) / crate::units_per_mm(),
-                        (min_pis_c / 2.0) / crate::units_per_mm(),
+                        -(inset_c + min_pis_c / 2.0) * crate::libslic3r::scaling_factor(),
+                        (min_pis_c / 2.0) * crate::libslic3r::scaling_factor(),
                         self.config.join_type,
                     )
                 } else {
@@ -2316,8 +2316,8 @@ impl PerimeterGenerator {
                     if crate::faithful_gate("FILLBOUND_QUANT") {
                         crate::clipper_utils::offset2_ex_clib(
                             &not_filled_exp,
-                            -(inset_c + min_pis_c / 2.0) / crate::units_per_mm(),
-                            ((min_pis_c / 2.0).trunc() - overlap_c) / crate::units_per_mm(),
+                            -(inset_c + min_pis_c / 2.0) * crate::libslic3r::scaling_factor(),
+                            ((min_pis_c / 2.0).trunc() - overlap_c) * crate::libslic3r::scaling_factor(),
                             self.config.join_type,
                         )
                     } else {
@@ -2641,7 +2641,7 @@ fn thick_polyline_to_extrusion_paths(
                     let w_mm = sum / length;
                     let new_width = if crate::faithful_gate("UNSCALE_FLOAT") {
                 // `unscale<float>(w)` of the scaled width (VariableWidth.cpp:136, :203).
-                crate::variable_width::spacing_to_width_scaled(w_mm * crate::units_per_mm(), flow.height())
+                crate::variable_width::spacing_to_width_scaled(w_mm / crate::libslic3r::scaling_factor(), flow.height())
             } else {
                 crate::variable_width::spacing_to_width(w_mm, flow.height())
             };
@@ -2740,7 +2740,7 @@ fn thick_polyline_to_extrusion_paths(
             let w_mm = sum / length;
             let new_width = if crate::faithful_gate("UNSCALE_FLOAT") {
                 // `unscale<float>(w)` of the scaled width (VariableWidth.cpp:136, :203).
-                crate::variable_width::spacing_to_width_scaled(w_mm * crate::units_per_mm(), flow.height())
+                crate::variable_width::spacing_to_width_scaled(w_mm / crate::libslic3r::scaling_factor(), flow.height())
             } else {
                 crate::variable_width::spacing_to_width(w_mm, flow.height())
             };
@@ -3083,7 +3083,7 @@ fn traverse_loops_legacy(
                     // get_mapped_degree divided by ~0 and graded every middle-band
                     // perimeter as MAX_OVERHANG_DEGREE (10 mm/s) — flooding the outer
                     // wall with overhang speed and ~3x-ing the print-time estimate.
-                    let scale_d = |v: f64| v * crate::units_per_mm();
+                    let scale_d = |v: f64| v / crate::libslic3r::scaling_factor();
                     let lower_bound = 0.0_f64;
                     let upper_bound = scale_d(end_offset) - scale_d(off_front);
 
@@ -3737,7 +3737,7 @@ impl PerimeterGenerator {
             // Both faithful halves already exist; this routes through them so the
             // retention can be measured against C++'s 0.8230.
             let simplify_faithful = |ex: &crate::geometry::ExPolygon| -> Vec<crate::geometry::Polygon> {
-                let tol_scaled = surface_simplify_resolution * crate::units_per_mm();
+                let tol_scaled = surface_simplify_resolution / crate::libslic3r::scaling_factor();
                 let rings = ex.simplify_p_dp_rings_faithful(tol_scaled);
                 crate::clipper_utils::simplify_polygons_clib(&rings, 1)
             };
@@ -3790,14 +3790,14 @@ impl PerimeterGenerator {
                 } else {
                     crate::clipper_utils::offset_polygons(
                         &simplified_polys,
-                        inset / crate::units_per_mm(),
+                        inset * crate::libslic3r::scaling_factor(),
                         self.config.join_type,
                     )
                 }
             } else {
                 offset_expolygons(
                     &simplified,
-                    inset / crate::units_per_mm(),
+                    inset * crate::libslic3r::scaling_factor(),
                     self.config.join_type,
                 )
             };
@@ -4585,10 +4585,10 @@ impl PerimeterGenerator {
             let (infill_pieces, no_overlap_pieces) = Self::add_infill_contour_for_arachne_legacy(
                 surface_infill,
                 loop_number,
-                ext_perimeter_spacing as f64 / crate::units_per_mm(),
-                perimeter_spacing as f64 / crate::units_per_mm(),
+                ext_perimeter_spacing as f64 * crate::libslic3r::scaling_factor(),
+                perimeter_spacing as f64 * crate::libslic3r::scaling_factor(),
                 min_perimeter_infill_spacing,
-                spacing as f64 / crate::units_per_mm(),
+                spacing as f64 * crate::libslic3r::scaling_factor(),
                 false,
                 self.config.infill_wall_overlap,
                 self.config.surface_simplify_resolution,
@@ -4721,7 +4721,7 @@ impl PerimeterGenerator {
         // simplify_p = DP rings + SimplifyPolygons, then union_ex, then
         // offset2_ex(-min_pis/2, insert+min_pis/2) with default jtMiter.
         if crate::faithful_gate("TOPFILL_FAITHFUL") {
-            let tol_scaled = surface_simplify_resolution * crate::units_per_mm();
+            let tol_scaled = surface_simplify_resolution / crate::libslic3r::scaling_factor();
             let mut inner_pp: Vec<Polygon> = Vec::new();
             for ex in &infill_contour {
                 // R814 TAIL_SIMPLIFY_POLYGONS: simplify_p ends in simplify_polygons.

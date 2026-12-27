@@ -587,7 +587,7 @@ pub fn variable_width(
 /// stays C++-faithful and the divergence must be fixed at the producer.
 #[inline]
 fn unscale_f(scaled_val: f64) -> f64 {
-    scaled_val / crate::units_per_mm()
+    scaled_val * crate::libslic3r::scaling_factor()
 }
 
 /// R231: native computes the spacing→width conversion in f32
@@ -638,7 +638,7 @@ pub fn spacing_to_width_scaled(w_scaled: f64, height: f64) -> f64 {
 /// here the crate's scaling convention multiplies by SCALING_FACTOR.
 #[inline]
 fn scaled_f(mm: f64) -> f64 {
-    mm * crate::units_per_mm()
+    mm / crate::libslic3r::scaling_factor()
 }
 
 /// Normalize a 2D float vector (Eigen `.normalized()`).

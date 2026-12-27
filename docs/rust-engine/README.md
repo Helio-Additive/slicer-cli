@@ -1365,11 +1365,10 @@ object per build item, and the arrangement's settings read as doubles
   mode's outputs are `slicer_cli`'s (R1034), the ids and progress lines too
   (R1035). With a project, `--slice` takes the plate the project saved
   ("The command line" above); a model file other than an STL is still open
-  there. Behind the opt-in gate `MODEL_FILES_GCODE_CLASS`, model files go the
-  way a project's plate goes (`Print::apply` on one `Model`, then the class
-  `GCode`). The kept jobs of model files give the same bytes with it; it
-  stays opt-in until the command line's tests have run on it and the earlier
-  export can go.
+  there. Model files go the way a project's plate goes (`Print::apply` on one
+  `Model`, then the class `GCode`); `MODEL_FILES_GCODE_CLASS=0` brings back
+  the first exporter, which gives the same bytes on the kept jobs but not on
+  every job of the fuzzer.
 - Supports: the supports go in the tool loop (R1035) for one object whose
   support filaments are set or "don't care", also with a soluble or support
   filament among them (R1036, R1037), without a prime tower (R1038), for

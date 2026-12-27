@@ -277,7 +277,7 @@ impl ThickPolyline {
 
     /// Calculate the total length in mm (unscaled).
     pub fn length_mm(&self) -> CoordF {
-        self.length() / crate::units_per_mm()
+        self.length() * crate::libslic3r::scaling_factor()
     }
 
     /// Check if this polyline is closed (first point == last point).

@@ -56,14 +56,14 @@ pub use crate::region_expansion::{
 // static const double max_deviation = scale_(0.5);
 #[inline]
 pub fn max_deviation() -> f64 {
-    0.5 * crate::units_per_mm()
+    0.5 / crate::libslic3r::scaling_factor()
 }
 
 // LayerRegion.cpp:17
 // static const double max_variance  = 5 * scale_(0.01) * scale_(0.01);
 #[inline]
 pub fn max_variance() -> f64 {
-    5.0 * (0.01 * crate::units_per_mm()) * (0.01 * crate::units_per_mm())
+    5.0 * (0.01 / crate::libslic3r::scaling_factor()) * (0.01 / crate::libslic3r::scaling_factor())
 }
 
 /// Sparse-infill simplify resolution used by the arc-fitting branch of the
@@ -77,7 +77,7 @@ pub fn max_variance() -> f64 {
 /// is `0.04 * crate::SCALING_FACTOR = 4000`.
 #[inline]
 fn scaled_sparse_infill_resolution() -> f64 {
-    0.04 * crate::units_per_mm()
+    0.04 / crate::libslic3r::scaling_factor()
 }
 
 /// Print.hpp:369-405 `struct AutoContourHolesCompensationParams`: the per-filament coefficients of the
@@ -463,7 +463,7 @@ impl LayerRegion {
         (
             print_config.spiral_vase,
             print_config,
-            print_config.resolution * crate::units_per_mm(),
+            print_config.resolution / crate::libslic3r::scaling_factor(),
         )
     }
 }

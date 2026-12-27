@@ -397,7 +397,7 @@ pub fn is_narrow_infill_area(expolygon: &ExPolygon) -> bool {
     if crate::opt_in_gate("NARROW_BBOX_EARLYOUT") {
         let bb = expolygon.contour.bounding_box();
         let min_side = std::cmp::min(bb.max.x - bb.min.x, bb.max.y - bb.min.y);
-        if (min_side as f64) < 2.0 * NARROW_INFILL_AREA_THRESHOLD * crate::units_per_mm() {
+        if (min_side as f64) < 2.0 * NARROW_INFILL_AREA_THRESHOLD / crate::libslic3r::scaling_factor() {
             return true;
         }
     }
@@ -1151,7 +1151,7 @@ fn group_fills_lower(
                     &surfaces_polygons,
                     crate::unscale(distance_between_surfaces / 2),
                     crate::unscale(distance_between_surfaces / 2)
-                        + 10.0 / crate::units_per_mm(),
+                        + 10.0 * crate::libslic3r::scaling_factor(),
                 ),
             );
             // FIXME why the voids are added to collapsed here? First it is expensive, second the result may lead to some unwanted regions being

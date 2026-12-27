@@ -1725,7 +1725,7 @@ pub fn colorize_contours(
         for color_lines in &colorized_contours {
             for cl in color_lines {
                 let d = cl.line.a - cl.line.b;
-                let len = ((d.x as f64).hypot(d.y as f64)) / crate::units_per_mm();
+                let len = ((d.x as f64).hypot(d.y as f64)) * crate::libslic3r::scaling_factor();
                 let c = (cl.color.max(0) as usize).min(COLOR_LEN_BUCKETS - 1);
                 COLORIZED_LEN[c].fetch_add((len * 1000.0) as usize, Relaxed);
             }
@@ -3222,7 +3222,7 @@ fn cut_segmented_layers(
                             ex_polygons,
                             &crate::clipper_utils::offset_expolygons_clib(
                                 &input_expolygons[layer_idx],
-                                -(region_cut_width as f64) / crate::units_per_mm(),
+                                -(region_cut_width as f64) * crate::libslic3r::scaling_factor(),
                                 OffsetJoinType::Miter,
                             ),
                         )
@@ -3231,7 +3231,7 @@ fn cut_segmented_layers(
                             ex_polygons,
                             &offset_expolygons(
                                 &input_expolygons[layer_idx],
-                                -(region_cut_width as f64) / crate::units_per_mm(),
+                                -(region_cut_width as f64) * crate::libslic3r::scaling_factor(),
                                 OffsetJoinType::Miter,
                             ),
                         )
@@ -4595,14 +4595,14 @@ pub fn merge_segmented_layers(
                                 ),
                                 1,
                             ),
-                            scaled_epsilon() / crate::units_per_mm(),
-                            -(scaled_epsilon() / crate::units_per_mm()),
+                            scaled_epsilon() * crate::libslic3r::scaling_factor(),
+                            -(scaled_epsilon() * crate::libslic3r::scaling_factor()),
                             OffsetJoinType::Miter,
                         )
                     } else {
                         closing(
                             &union_ex(&segmented_regions_merged[layer_idx][extruder_id - 1]),
-                            scaled_epsilon() / crate::units_per_mm(),
+                            scaled_epsilon() * crate::libslic3r::scaling_factor(),
                             OffsetJoinType::Miter,
                         )
                     };
@@ -4759,7 +4759,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
     // C++ `for region: for surface: append(offset_ex(surface.expolygon, 10*SCALED_EPSILON))`.
     // `offset_ex` deltas are in mm here (the crate's `offset_expolygons` takes mm), so the
     // scaled `10 * SCALED_EPSILON` is converted via `/ SCALING_FACTOR`.
-    let grow_mm = (10.0 * scaled_epsilon()) / crate::units_per_mm();
+    let grow_mm = (10.0 * scaled_epsilon()) * crate::libslic3r::scaling_factor();
     // remove_small_and_small_holes(..., Slic3r::sqr(scale_(0.1f))). MultiMaterialSegmentation.cpp:2126.
     let min_area = pin_min_area_0_1f();
     let mut input_expolygons: Vec<ExPolygons> = Vec::with_capacity(num_layers);
@@ -4807,7 +4807,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
         let simplified = if crate::faithful_gate("MMSEG_SIMPLIFY_DP") {
             // simplify_p_dp_rings routes through geometry::douglas_peucker, which
             // takes MM and scales internally (units trap: check the helper).
-            let tol_mm = (5.0 * scaled_epsilon()) / crate::units_per_mm();
+            let tol_mm = (5.0 * scaled_epsilon()) * crate::libslic3r::scaling_factor();
             let mut out = ExPolygons::new();
             for e in &shrunk {
                 // ExPolygon::simplify_p (DP rings) + simplify_polygons + union_ex,
@@ -4818,7 +4818,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
             }
             out
         } else {
-            crate::clipper_utils::simplify(&shrunk, (5.0 * scaled_epsilon()) / crate::units_per_mm())
+            crate::clipper_utils::simplify(&shrunk, (5.0 * scaled_epsilon()) * crate::libslic3r::scaling_factor())
         };
         // remove_duplicates(…, scaled(0.01), PI/6)
         let mmsin_dbg = std::env::var("MMSIN_LID").ok().and_then(|w| w.parse::<usize>().ok()) == Some(layer_idx);
@@ -4927,7 +4927,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
                 -grow_mm,
                 OffsetJoinType::Miter,
             );
-            let tol_mm = (5.0 * scaled_epsilon()) / crate::units_per_mm();
+            let tol_mm = (5.0 * scaled_epsilon()) * crate::libslic3r::scaling_factor();
             let mut simplified = ExPolygons::new();
             for e in &shrunk {
                 let rings = e.simplify_p_dp_rings(tol_mm);
@@ -5282,7 +5282,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
                         v.iter()
                             .map(|p| {
                                 let d = p.projected_line.a - p.projected_line.b;
-                                (d.x as f64).hypot(d.y as f64) / crate::units_per_mm()
+                                (d.x as f64).hypot(d.y as f64) * crate::libslic3r::scaling_factor()
                             })
                             .sum()
                     };
@@ -5292,7 +5292,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
                     for c in contours.iter() {
                         for s in c.segments() {
                             let d = s.a - s.b;
-                            cl += (d.x as f64).hypot(d.y as f64) / crate::units_per_mm();
+                            cl += (d.x as f64).hypot(d.y as f64) * crate::libslic3r::scaling_factor();
                         }
                     }
                     CONTOUR_LEN_TOTAL.fetch_add((cl * 1000.0) as usize, Relaxed);
@@ -5338,7 +5338,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
                         .flat_map(|v| v.iter())
                         .map(|p| {
                             let d = p.projected_line.a - p.projected_line.b;
-                            (d.x as f64).hypot(d.y as f64) / crate::units_per_mm()
+                            (d.x as f64).hypot(d.y as f64) * crate::libslic3r::scaling_factor()
                         })
                         .sum();
                     PAINTED_LEN_POST.fetch_add((s * 1000.0) as usize, Relaxed);

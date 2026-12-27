@@ -326,7 +326,7 @@ pub fn offset_polygons_round(
         polygons,
         mm_to_scaled_f32(delta),
         OffsetJoinType::Round,
-        arc_tolerance_mm * crate::units_per_mm(),
+        arc_tolerance_mm / crate::libslic3r::scaling_factor(),
     )
 }
 
@@ -344,7 +344,7 @@ pub fn offset_expolygons_round(
         expolygons,
         mm_to_scaled_f32(delta),
         OffsetJoinType::Round,
-        arc_tolerance_mm * crate::units_per_mm(),
+        arc_tolerance_mm / crate::libslic3r::scaling_factor(),
     )
 }
 
@@ -385,7 +385,7 @@ pub fn scale_faithful(mm: CoordF) -> Coord {
 /// `offset(paths, const float delta)` applies (ClipperUtils.hpp:341). Used for the
 /// block offsets (bridge_offset = 1.5·max(scale_(eps),scale_(pw)); min_width_top).
 pub fn offset_delta_mm_from_scaled_f32(scaled_delta: CoordF) -> CoordF {
-    ((scaled_delta as f32) as f64) / crate::units_per_mm()
+    ((scaled_delta as f32) as f64) * crate::libslic3r::scaling_factor()
 }
 
 // ============================================================================
@@ -1884,7 +1884,7 @@ fn clib_offset_expolygon_paths(
         }
     }
 
-    let delta_scaled = delta_mm * crate::units_per_mm();
+    let delta_scaled = delta_mm / crate::libslic3r::scaling_factor();
     clib_offset_expolygon_paths_scaled(expoly, delta_scaled, join_type, contour_xy, contour_n, holes_xy, hole_lens)
 }
 
@@ -1989,7 +1989,7 @@ fn offset_expolygons_clib_impl(
     join_type: OffsetJoinType,
 ) -> ExPolygons {
     if cpp::clipper2().is_some() {
-        let delta = if delta_is_scaled { delta } else { delta * crate::units_per_mm() };
+        let delta = if delta_is_scaled { delta } else { delta / crate::libslic3r::scaling_factor() };
         return cpp::OffsetEx::offset_ex(expolygons, delta as f32, clib_join_type(clib_join_code(join_type)), CLIB_MITER_LIMIT);
     }
     if expolygons.is_empty() {
@@ -3614,7 +3614,7 @@ fn intersection_segment_with_expolygons(
                     if tv > 1e-12 && tv < 1.0 - 1e-12 {
                         // a genuine crossing parameter
                         crate::fill::SRC_CROSS_N.fetch_add(1, Relaxed);
-                        let d_um = dist_here(&pv) / crate::units_per_mm() * 1000.0;
+                        let d_um = dist_here(&pv) * crate::libslic3r::scaling_factor() * 1000.0;
                         crate::fill::SRC_CROSS_SUM.fetch_add((d_um * 1000.0) as usize, Relaxed);
                         if d_um > 1.0 { crate::fill::SRC_CROSS_BAD.fetch_add(1, Relaxed); }
                     }
@@ -3839,7 +3839,7 @@ pub fn polygons_ops_clib() -> bool {
 
 /// A millimetre delta as the scaled `float` a C++ offset call receives.
 pub fn mm_to_scaled_f32(delta_mm: CoordF) -> CoordF {
-    ((delta_mm * crate::units_per_mm()) as f32) as f64
+    ((delta_mm / crate::libslic3r::scaling_factor()) as f32) as f64
 }
 
 /// Raw polygons as hole-less expolygons, for the helpers that take their

@@ -503,10 +503,10 @@ impl ExPolygon {
             let mut tp = super::thick_polyline::ThickPolyline::with_capacity(points.len());
             for (i, &(x, y)) in points.iter().enumerate() {
                 let w = if i == 0 { width[0] } else { width[2 * i - 1] };
-                tp.push(Point::new(x, y), w / crate::units_per_mm());
+                tp.push(Point::new(x, y), w * crate::libslic3r::scaling_factor());
             }
             tp.endpoints = [endpoints.0, endpoints.1];
-            tp.edge_widths = width.iter().map(|w| w / crate::units_per_mm()).collect();
+            tp.edge_widths = width.iter().map(|w| w * crate::libslic3r::scaling_factor()).collect();
             polylines.push(tp);
         };
         // ExPolygon.cpp:263-371 in Rust, over the Rust port of boost's Voronoi builder.
@@ -733,8 +733,8 @@ impl ExPolygon {
         // width for vertex 0, then each segment's end width).
         if crate::faithful_gate("MEDIALAXIS_NATIVE") {
             self.medial_axis_scaled(
-                min_width * crate::units_per_mm(),
-                max_width * crate::units_per_mm(),
+                min_width / crate::libslic3r::scaling_factor(),
+                max_width / crate::libslic3r::scaling_factor(),
                 polylines,
             );
             return;

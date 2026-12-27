@@ -1541,8 +1541,8 @@ impl LayerRegion {
                 let w_sc = (perimeter_width / crate::libslic3r::scaling_factor()).trunc();
                 let s_sc = (perimeter_spacing / crate::libslic3r::scaling_factor()).trunc();
                 (
-                    0.2 * w_sc * (1.0 - 0.4) / crate::units_per_mm(),
-                    2.0 * s_sc / crate::units_per_mm(),
+                    0.2 * w_sc * (1.0 - 0.4) * crate::libslic3r::scaling_factor(),
+                    2.0 * s_sc * crate::libslic3r::scaling_factor(),
                 )
             } else {
                 (min, max)
@@ -4078,7 +4078,7 @@ impl Layer {
                     let unioned = crate::clipper_utils::union_ex(lower_internal_areas);
                     crate::clipper_utils::shrink(
                         &unioned,
-                        crate::libslic3r::scaled_epsilon() / crate::units_per_mm(),
+                        crate::libslic3r::scaled_epsilon() * crate::libslic3r::scaling_factor(),
                         crate::clipper_utils::OffsetJoinType::Miter,
                     )
                 } else {
@@ -4384,7 +4384,7 @@ impl Layer {
                 let delta = if crate::faithful_gate("FILL_SCALE_DIV_PIN") {
                     (((-0.5f64).mul_add(gyroid_spacing, 0.0) / crate::libslic3r::scaling_factor()) as f32) as f64
                 } else {
-                    -0.5 * gyroid_spacing * crate::units_per_mm()
+                    -0.5 * gyroid_spacing / crate::libslic3r::scaling_factor()
                 };
                 // Fill.cpp:835-847 calls fill_surface_extrusion once per original surface.
                 // FillBase.cpp:99-110, 127-170 gathers its offset islands into one collection.
@@ -4986,7 +4986,7 @@ impl Layer {
                                             std::sync::atomic::Ordering::Relaxed,
                                         );
                                     }
-                                    let d_um = dist_to_edges(&p) / crate::units_per_mm() * 1000.0;
+                                    let d_um = dist_to_edges(&p) * crate::libslic3r::scaling_factor() * 1000.0;
                                     crate::fill::GEP_N.fetch_add(1, Relaxed);
                                     crate::fill::GEP_SUM_UM.fetch_add(d_um as usize, Relaxed);
                                     // R470: split the distance by CLASS. A clip CROSSING
@@ -5009,11 +5009,11 @@ impl Layer {
                                             let (d, ea, eb) = nearest_edge(&p);
                                             eprintln!(
                                                 "GEP_BAD pt=({},{}) dist={:.2}um nearest_edge=({},{})->({},{}) on_ring_vertex={} edge_len={:.1}um",
-                                                p.x, p.y, d / crate::units_per_mm() * 1000.0,
+                                                p.x, p.y, d * crate::libslic3r::scaling_factor() * 1000.0,
                                                 ea.0, ea.1, eb.0, eb.1,
                                                 ring_pts.contains(&(p.x, p.y)),
                                                 (((eb.0-ea.0) as f64).hypot((eb.1-ea.1) as f64))
-                                                    / crate::units_per_mm() * 1000.0,
+                                                    * crate::libslic3r::scaling_factor() * 1000.0,
                                             );
                                         }
                                     }
@@ -5186,7 +5186,7 @@ impl Layer {
                 if fsdbg {
                     use std::sync::atomic::Ordering::Relaxed;
                     let l: f64 =
-                        polylines.iter().map(|p| p.length()).sum::<f64>() / crate::units_per_mm();
+                        polylines.iter().map(|p| p.length()).sum::<f64>() * crate::libslic3r::scaling_factor();
                     crate::fill::SPARSE_OK_N.fetch_add(1, Relaxed);
                     crate::fill::SPARSE_OK_AREA.fetch_add((dbg_area * 1000.0) as usize, Relaxed);
                     crate::fill::SPARSE_OK_LEN.fetch_add((l * 1000.0) as usize, Relaxed);
@@ -5577,8 +5577,8 @@ impl Layer {
                     let (bmin, bmax) = if crate::faithful_gate("F1_UNION") {
                         let s_sc = (new_flow.spacing() / crate::libslic3r::scaling_factor()).trunc();
                         (
-                            0.2 * s_sc * (1.0 - 0.4) / crate::units_per_mm(),
-                            2.0 * s_sc / crate::units_per_mm(),
+                            0.2 * s_sc * (1.0 - 0.4) * crate::libslic3r::scaling_factor(),
+                            2.0 * s_sc * crate::libslic3r::scaling_factor(),
                         )
                     } else {
                         (min, max)
@@ -5763,8 +5763,8 @@ impl Layer {
                 (offset2(-opening, opening), offset2(-(half_max as f32), wide_outer))
             } else {
                 let offset2 = |shrink, grow| offset2_clib(&gapfill_areas, shrink, grow, OffsetJoinType::Miter);
-                let min_mm = half_min / crate::units_per_mm();
-                let max_mm = half_max / crate::units_per_mm();
+                let min_mm = half_min * crate::libslic3r::scaling_factor();
+                let max_mm = half_max * crate::libslic3r::scaling_factor();
                 (offset2(min_mm, min_mm), offset2(max_mm, max_mm + 0.0001))
             };
             let mut gaps_ex = difference_clib(&opened_min, &wide_part);
@@ -6250,7 +6250,7 @@ impl Layer {
                     let delta = if anchor_gyroid_pin {
                         (((-0.5f64).mul_add(spacing, 0.0) / crate::libslic3r::scaling_factor()) as f32) as f64
                     } else {
-                        -0.5 * spacing * crate::units_per_mm()
+                        -0.5 * spacing / crate::libslic3r::scaling_factor()
                     };
                     let islands = crate::clipper_utils::offset_expolygons_clib_scaled(
                         std::slice::from_ref(&expoly),

@@ -1128,7 +1128,7 @@ fn offset_polygons(polygons: &Polygons, delta: Coord) -> Polygons {
     let ex = clipper_utils::union_polygons_ex(polygons);
     let off = clipper_utils::offset_expolygons(
         &ex,
-        delta as CoordF / crate::units_per_mm(),
+        delta as CoordF * crate::libslic3r::scaling_factor(),
         clipper_utils::OffsetJoinType::Miter,
     );
     expolygons_to_polygons(&off)

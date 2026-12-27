@@ -64,7 +64,7 @@ fn scale_f(v: f64) -> f64 {
     if fill_base_pin() {
         v / crate::libslic3r::scaling_factor()
     } else {
-        v * crate::units_per_mm()
+        v / crate::libslic3r::scaling_factor()
     }
 }
 
@@ -1693,7 +1693,7 @@ pub fn connect_infill(
         use std::sync::atomic::Ordering::Relaxed;
         FB_IN.fetch_add(infill_ordered.len(), Relaxed);
         let l: f64 = infill_ordered.iter().map(|p| p.length()).sum();
-        FB_LEN_IN.fetch_add((l / crate::units_per_mm() * 1000.0) as usize, Relaxed);
+        FB_LEN_IN.fetch_add((l * crate::libslic3r::scaling_factor() * 1000.0) as usize, Relaxed);
         let unconn = graph
             .map_infill_end_point_to_boundary
             .iter()
@@ -1794,7 +1794,7 @@ pub fn connect_infill(
                             let d = infill_ordered[polyline_idx1].length() - l_before;
                             FB_ARC_JOIN_N.fetch_add(1, Relaxed);
                             FB_ARC_JOIN_LEN
-                                .fetch_add((d / crate::units_per_mm() * 1000.0).max(0.0) as usize, Relaxed);
+                                .fetch_add((d * crate::libslic3r::scaling_factor() * 1000.0).max(0.0) as usize, Relaxed);
                         }
                     }
                     // Mark the second polygon as merged with the first one.
@@ -1842,7 +1842,7 @@ pub fn connect_infill(
                             - l_before;
                         FB_ARC_STUB_N.fetch_add(1, Relaxed);
                         FB_ARC_STUB_LEN
-                            .fetch_add((d / crate::units_per_mm() * 1000.0).max(0.0) as usize, Relaxed);
+                            .fetch_add((d * crate::libslic3r::scaling_factor() * 1000.0).max(0.0) as usize, Relaxed);
                     }
                 }
             }
@@ -1931,7 +1931,7 @@ pub fn connect_infill(
                         let d = infill_ordered[polyline_idx].length() - l_before;
                         FB_TAIL_JOIN_N.fetch_add(1, Relaxed);
                         FB_TAIL_JOIN_LEN
-                            .fetch_add((d / crate::units_per_mm() * 1000.0).max(0.0) as usize, Relaxed);
+                            .fetch_add((d * crate::libslic3r::scaling_factor() * 1000.0).max(0.0) as usize, Relaxed);
                     }
                 }
                 if polyline_idx < polyline_idx2 {
@@ -1978,7 +1978,7 @@ pub fn connect_infill(
                         let d = infill_ordered[polyline_idx].length() - l_before;
                         FB_TAIL_STUB_N.fetch_add(1, Relaxed);
                         FB_TAIL_STUB_LEN
-                            .fetch_add((d / crate::units_per_mm() * 1000.0).max(0.0) as usize, Relaxed);
+                            .fetch_add((d * crate::libslic3r::scaling_factor() * 1000.0).max(0.0) as usize, Relaxed);
                     }
                 }
             }
@@ -1996,7 +1996,7 @@ pub fn connect_infill(
         use std::sync::atomic::Ordering::Relaxed;
         FB_OUT.fetch_add(polylines_out.len() - fb_out_start, Relaxed);
         let l: f64 = polylines_out[fb_out_start..].iter().map(|p| p.length()).sum();
-        FB_LEN_OUT.fetch_add((l / crate::units_per_mm() * 1000.0) as usize, Relaxed);
+        FB_LEN_OUT.fetch_add((l * crate::libslic3r::scaling_factor() * 1000.0) as usize, Relaxed);
     }
 }
 

@@ -3278,7 +3278,7 @@ pub mod live {
         pub model_object: usize,
         pub first_layer: &'a Layer,
         pub origin: Point,
-        /// The live support layer printed with the first layer (its `lslices` are the support
+        /// The lowest live support layer (its `lslices` are the support
         /// islands, `support_fills` the extrusions), when there is one.
         pub first_support_layer: Option<&'a Layer>,
         /// The 1-based filament of the object in `objPrintVec`. `None`: the one of the object's first region.

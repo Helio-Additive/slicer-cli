@@ -226,7 +226,7 @@ impl Default for EmbossShape {
             // FIDELITY-NOTE(F2): crate-wide SCALING_FACTOR uses the inverted (integer-per-mm)
             // convention vs C++ libslic3r.h:58 SCALING_FACTOR=0.00001 (mm-per-integer);
             // reproduce the C++ value locally as 1.0 / SCALING_FACTOR.
-            scale: 1.0 / crate::units_per_mm(),
+            scale: 1.0 * crate::libslic3r::scaling_factor(),
             projection: EmbossProjection::default(),
             fix_3mf_tr: None,
             svg_file: None,

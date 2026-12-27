@@ -44,7 +44,7 @@ use super::{connect_infill_expolygon, multiline_fill, FillParams};
 // Callers truncate toward zero only when assigning into a `coord_t`/`Coord`.
 #[inline]
 fn scale_(val: CoordF) -> CoordF {
-    val * crate::units_per_mm()
+    val / crate::libslic3r::scaling_factor()
 }
 
 /// Fill3DHoneycomb.hpp:12-29  class Fill3DHoneycomb : public Fill

@@ -3576,7 +3576,7 @@ impl PrintObject {
                 let region0 = &layers_ref[lidx].regions()[0];
                 let f = region0.flow(FlowRole::SolidInfill, layer_height)?;
                 if clib {
-                    f.scaled_spacing() as f64 / crate::units_per_mm()
+                    f.scaled_spacing() as f64 * crate::libslic3r::scaling_factor()
                 } else {
                     f.spacing()
                 }
@@ -4448,7 +4448,7 @@ impl PrintObject {
                 let _ = front_region_idx;
                 let spacing_scaled = bridging_flow.scaled_spacing();
                 let spacing_mm = if clib {
-                    spacing_scaled as f64 / crate::units_per_mm()
+                    spacing_scaled as f64 * crate::libslic3r::scaling_factor()
                 } else {
                     bridging_flow.spacing()
                 };
@@ -4601,7 +4601,7 @@ impl PrintObject {
                     };
                     let flow_scaled_spacing = flow.scaled_spacing();
                     let flow_spacing_mm = if clib {
-                        flow_scaled_spacing as f64 / crate::units_per_mm()
+                        flow_scaled_spacing as f64 * crate::libslic3r::scaling_factor()
                     } else {
                         flow.spacing()
                     };
@@ -4829,7 +4829,7 @@ impl PrintObject {
                     // flow(frSolidInfill).scaled_spacing(), the truncated coord_t.
                     let f = self.layers[l].regions()[r].flow(FlowRole::SolidInfill, h)?;
                     row.push(if clib {
-                        f.scaled_spacing() as f64 / crate::units_per_mm()
+                        f.scaled_spacing() as f64 * crate::libslic3r::scaling_factor()
                     } else {
                         f.spacing()
                     });
@@ -5149,7 +5149,7 @@ impl PrintObject {
                         // TRUNCATION comes first (41999 → 4199.8999f), then f32
                         // division; width()/10 skips the trunc (4199.9999) — a
                         // 0.1-unit delta error on every detect opening_ex.
-                        ((((w / crate::libslic3r::scaling_factor()).trunc() as f32) / 10.0f32) as f64) / crate::units_per_mm()
+                        ((((w / crate::libslic3r::scaling_factor()).trunc() as f32) / 10.0f32) as f64) * crate::libslic3r::scaling_factor()
                     } else {
                         w / 10.0
                     }
@@ -5348,7 +5348,7 @@ impl PrintObject {
                                 ln,
                                 lix,
                                 liy,
-                                offset * crate::units_per_mm()
+                                offset / crate::libslic3r::scaling_factor()
                             );
                             for sf in bottom.iter() {
                                 let ix: i64 =
@@ -7248,7 +7248,7 @@ lines={} grown_polys={} grown_verts={}",
                     let exp = if all_regions_f32 {
                         // :2355 float(scaled_spacing()) * top_bottom_expansion_coeff
                         ((scaled_int(lr.flow(FlowRole::SolidInfill, lh)?.spacing()) * 0.05f32) as f64)
-                            / crate::units_per_mm()
+                            * crate::libslic3r::scaling_factor()
                     } else {
                         lr.flow(FlowRole::SolidInfill, lh)?.spacing() * TOP_BOTTOM_EXPANSION_COEFF
                     };
@@ -7318,8 +7318,8 @@ lines={} grown_polys={} grown_verts={}",
                         let d2 = -perimeter_offset_f - 0.3f32 * perimeter_min_spacing_f;
                         holes.extend(crate::clipper_utils::offset2_ex_clib(
                             &layer.lslices,
-                            d1 as f64 / crate::units_per_mm(),
-                            d2 as f64 / crate::units_per_mm(),
+                            d1 as f64 * crate::libslic3r::scaling_factor(),
+                            d2 as f64 * crate::libslic3r::scaling_factor(),
                             OffsetJoinType::Miter,
                         ));
                     }
@@ -7405,7 +7405,7 @@ lines={} grown_polys={} grown_verts={}",
                 // :1945 expand-by-ext = f32(S_ext)).
                 if faithful() && crate::faithful_gate("VSHELL_REG_QUANT") {
                     let e_int = (ext_flow.spacing() / crate::libslic3r::scaling_factor()).trunc();
-                    ext_spacing_mm.push((e_int as f32 as f64) / crate::units_per_mm());
+                    ext_spacing_mm.push((e_int as f32 as f64) * crate::libslic3r::scaling_factor());
                 } else {
                     ext_spacing_mm.push(ext_flow.spacing());
                 }
@@ -7416,7 +7416,7 @@ lines={} grown_polys={} grown_verts={}",
                 }
                 // PrintObject.cpp:1850 — top_bottom_expansion = scaled_spacing * 0.05 (mm here).
                 let exp = if faithful() && crate::faithful_gate("VSHELL_REG_QUANT") {
-                    (((sp / crate::libslic3r::scaling_factor()).trunc() as f32 * 0.05f32) as f64) / crate::units_per_mm()
+                    (((sp / crate::libslic3r::scaling_factor()).trunc() as f32 * 0.05f32) as f64) * crate::libslic3r::scaling_factor()
                 } else {
                     sp * TOP_BOTTOM_EXPANSION_COEFF
                 };
@@ -7481,7 +7481,7 @@ lines={} grown_polys={} grown_verts={}",
                 // radius/threshold exprs below.
                 let min_pis_sc: f32 = ((solid_spacing_mm[idx] / crate::libslic3r::scaling_factor()).trunc() as f32) * 1.05f32;
                 let min_pis = if faithful() && crate::faithful_gate("VSHELL_REG_QUANT") {
-                    (min_pis_sc as f64) / crate::units_per_mm()
+                    (min_pis_sc as f64) * crate::libslic3r::scaling_factor()
                 } else {
                     solid_spacing_mm[idx] * 1.05 // min_perimeter_infill_spacing (mm)
                 };
@@ -7686,9 +7686,9 @@ lines={} grown_polys={} grown_verts={}",
                     && crate::faithful_gate("VSHELL_REG_QUANT")
                 {
                     (
-                        ((0.5f32 * 0.65f32 * min_pis_sc) as f64) / crate::units_per_mm(),
-                        ((0.5f32 * 1.2f32 * min_pis_sc) as f64) / crate::units_per_mm(),
-                        ((0.2f32 * min_pis_sc) as f64) / crate::units_per_mm(),
+                        ((0.5f32 * 0.65f32 * min_pis_sc) as f64) * crate::libslic3r::scaling_factor(),
+                        ((0.5f32 * 1.2f32 * min_pis_sc) as f64) * crate::libslic3r::scaling_factor(),
+                        ((0.2f32 * min_pis_sc) as f64) * crate::libslic3r::scaling_factor(),
                     )
                 } else {
                     (0.5 * 0.65 * min_pis, 0.5 * 1.2 * min_pis, 0.2 * min_pis)
@@ -7735,7 +7735,7 @@ lines={} grown_polys={} grown_verts={}",
                     );
                     crate::clipper_utils::offset_expolygons_clib_scaled(
                         &opened,
-                        -(narrow_sparse_r - tiny_overlap_r) * crate::units_per_mm(),
+                        -(narrow_sparse_r - tiny_overlap_r) / crate::libslic3r::scaling_factor(),
                         OffsetJoinType::Square,
                     )
                 } else {

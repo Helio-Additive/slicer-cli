@@ -407,7 +407,7 @@ expect_exit project-edge-cases 0 -- python3 "$ROOT/tests/rust-engine/project_edg
 # A model file on a printer with two nozzles: each type of nozzle, and result.json's nozzle of each filament.
 expect_exit nozzle-types-of-model-file 0 -- python3 "$ROOT/tests/rust-engine/nozzle_types_of_model_file.py" "$BIN"
 
-# A model file through the port of the GCode class (MODEL_FILES_GCODE_CLASS=1) and through the first exporter:
+# A model file through the port of the GCode class and through the first exporter (MODEL_FILES_GCODE_CLASS=0):
 # supports with reduce_crossing_wall (a support layer has no slices, AvoidCrossingPerimeters.cpp 1111-1130), a raft
 # (the fill's layer number leaves the raft out, Fill.cpp 701, 914) and a turned prime tower (the wipe path appended
 # as a range, GCode.cpp 478-481, Polyline.hpp 89-96); slicer_cli's G-code byte for byte on both routes.

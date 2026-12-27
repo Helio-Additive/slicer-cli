@@ -604,7 +604,7 @@ impl ExtrusionPath {
         if crate::faithful_gate("EXTRUSION_ENTITY_PIN") {
             self.mm3_per_mm * (self.length() * crate::libslic3r::scaling_factor())
         } else {
-            self.mm3_per_mm * (self.length() / crate::units_per_mm())
+            self.mm3_per_mm * (self.length() * crate::libslic3r::scaling_factor())
         }
     }
 

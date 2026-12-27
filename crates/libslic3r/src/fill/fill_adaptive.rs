@@ -1924,7 +1924,7 @@ fn sub_sqnorm(a: Point, b: Point) -> f64 {
 // for these float thresholds we need the un-rounded scaled double, matching C++.
 #[inline]
 fn scaled_(v: f64) -> f64 {
-    v * crate::units_per_mm()
+    v / crate::libslic3r::scaling_factor()
 }
 
 // FillAdaptive.cpp:1431

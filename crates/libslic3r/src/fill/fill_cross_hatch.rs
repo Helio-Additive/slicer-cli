@@ -29,7 +29,7 @@ const EPSILON: f64 = 1e-4;
 /// `coord_t`.
 #[inline]
 fn scale_(val: f64) -> f64 {
-    val / crate::units_per_mm()
+    val * crate::libslic3r::scaling_factor()
 }
 
 /// `Point(double x, double y)` — Point.hpp:179

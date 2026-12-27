@@ -1,8 +1,8 @@
 """Record or check model files exported by the port of the GCode class, against slicer_cli.
 
-A model file with a settings file goes through `Print::process` and the first exporter of the port. With
-MODEL_FILES_GCODE_CLASS=1 the same call builds the plate as the command line does for a project and exports it with
-the port of the GCode class (GCode.cpp `GCode::do_export`, `GCode::process_layer`), which is what a project takes.
+For a model file with a settings file the plate is built as the command line does for a project and exported with the
+port of the GCode class (GCode.cpp `GCode::do_export`, `GCode::process_layer`), which is what a project takes. With
+MODEL_FILES_GCODE_CLASS=0 the same call goes through `Print::process` and the first exporter of the port.
 Both routes have to give slicer_cli's bytes.
 
 Cases, on the single-diameter tee with calib_base's X1C settings:
@@ -46,7 +46,7 @@ CASES = {
     "tower-17-skirt": {"brim_type": "no_brim", "filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"],
                        "sparse_infill_filament": "2", "skirt_loops": "2", "wipe_tower_rotation_angle": "17"},
 }
-ROUTES = {"first exporter": {}, "GCode class": {"MODEL_FILES_GCODE_CLASS": "1"}}
+ROUTES = {"first exporter": {"MODEL_FILES_GCODE_CLASS": "0"}, "GCode class": {}}
 
 
 def slice_job(binary, directory, changes, route):

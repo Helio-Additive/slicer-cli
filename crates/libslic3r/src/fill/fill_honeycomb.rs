@@ -189,7 +189,7 @@ impl FillHoneycomb {
             let min_spacing: Coord = if crate::faithful_gate("FILL_SCALE_DIV_PIN") {
                 ((self.spacing / crate::libslic3r::scaling_factor()) as Coord) * params.multiline as Coord
             } else {
-                ((self.spacing * crate::units_per_mm()) as Coord) * params.multiline as Coord
+                ((self.spacing / crate::libslic3r::scaling_factor()) as Coord) * params.multiline as Coord
             };
             // FillHoneycomb.cpp:23 — m.distance = coord_t(min_spacing / params.density);
             // params.density is a `float` in C++ (FillBase.hpp:54), so `min_spacing / params.density`

@@ -77,7 +77,8 @@ pub fn process_skirt_brim(live: &mut libslic3r::print::Print) -> libslic3r::Resu
         print.process_skirt_brim()?;
         Ok(print.m_skirt_brim)
     };
-    let step = step().map_err(libslic3r::Error::Slicing)?;
+    // What ToolOrdering.cpp (:112, :1713, :1949) throws in the tool ordering that the skirt reads is a Slic3r::RuntimeError.
+    let step = step().map_err(|thrown| libslic3r::Error::ProcessRuntime(libslic3r::exception::RuntimeError::new(thrown)))?;
     live.engine_skirt_brim = Some(Arc::new(step));
     Ok(())
 }

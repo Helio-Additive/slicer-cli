@@ -17,7 +17,7 @@ use crate::scaled;
 /// as a floating-point value (the double-typed counterpart of [`crate::scaled`]).
 #[inline]
 fn scaled_f(mm: f64) -> f64 {
-    mm * crate::units_per_mm()
+    mm / crate::libslic3r::scaling_factor()
 }
 
 /// Represents a polyline (not just a line) that is to be extruded with variable line width.
