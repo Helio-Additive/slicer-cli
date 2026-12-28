@@ -48,6 +48,8 @@ pub fn is_support_necessary(this: &mut PrintObject, print: &Print) -> Result<Opt
         let support_params = SupportParameters::new(this, print).map_err(crate::Error::Flow)?;
         let bed = crate::support::tree_support_3d::get_bed_shape_with_excluded_area(print.full_print_config(), false);
         let mut tree_support = TreeSupport::new(this, print, &slicing_params, support_params, &bed);
+        // detect_overhangs() reads the painted facets of the object itself (TreeSupport.cpp:1132-1133).
+        tree_support.custom_facets_projector = Some(Box::new(crate::print_object::faithful::PaintedSupports));
         // need to set support type to fully utilize the power of feature detection
         tree_support.support_type = crate::print_config::enums::SupportType::StTreeAuto as i32;
         tree_support.detect_overhangs(true)?;

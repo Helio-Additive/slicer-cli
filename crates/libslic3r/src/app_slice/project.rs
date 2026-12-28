@@ -899,7 +899,10 @@ fn project_settings(
     // such as the optional fan's settings and the changed settings it lists for them. Gate PROJECT_AS_READER_LOADED (`=0`:
     // the values of the file alone).
     if project.loaded.is_none() && crate::faithful_gate("PROJECT_AS_READER_LOADED") {
-        let made = file.diff(&project.config)?;
+        // The engine's defaults the project's settings were read over are not the file's.
+        let defaults = DynamicPrintConfig::full_print_config();
+        let mut made = file.diff(&project.config)?;
+        made.retain(|key| stated.get(key).is_some() || project.config.option(key).map(|o| o.serialize()) != defaults.option(key).map(|o| o.serialize()));
         if crate::probe_enabled("PROJECT_AS_READER_LOADED_KEYS") {
             eprintln!("read as loaded: {made:?}");
         }

@@ -620,28 +620,35 @@ fn apply_load_from_json_fan_fallbacks(settings: &mut serde_json::Value) {
 }
 
 fn load_bbs_model_and_config(path: &Path) -> Result<ImportedProject> {
-    load_bbs_plate_and_config(path, 0)
+    read_bbs_project(path, crate::format::bbs_3mf::LoadStrategy::LoadModel | crate::format::bbs_3mf::LoadStrategy::LoadConfig)
 }
 
 /// The project with the objects of plate `plate_id` only (bbs_3mf.cpp 2479-2499, 2809-2821), every plate's when
-/// it is 0. The plates' own data is read for all of them.
+/// it is 0. The plates' own data is read for all of them. The project's settings go over the engine's defaults, as
+/// src/cli_load_slice_inputs.cpp:1325 (`set_default_config`) has them before the archive is read: what
+/// `load_from_json` makes of a setting the file does not have, such as the optional fan's (Config.cpp 1091-1125 at
+/// 7aff212), it makes only where there is no value yet.
 fn load_bbs_plate_and_config(path: &Path, plate_id: i32) -> Result<ImportedProject> {
+    use crate::config::ConfigBase;
     use crate::format::bbs_3mf::LoadStrategy;
-    read_bbs_project_plate(path, LoadStrategy::LoadModel | LoadStrategy::LoadConfig, plate_id)
+    let mut config = DynamicPrintConfig::new();
+    if crate::faithful_gate("PROJECT_OVER_DEFAULTS") {
+        config.apply(&DynamicPrintConfig::full_print_config(), true)?;
+    }
+    read_bbs_project_plate(path, LoadStrategy::LoadModel | LoadStrategy::LoadConfig, plate_id, config)
 }
 
 fn read_bbs_project(path: &Path, strategy: crate::format::bbs_3mf::LoadStrategy) -> Result<ImportedProject> {
-    read_bbs_project_plate(path, strategy, 0)
+    read_bbs_project_plate(path, strategy, 0, DynamicPrintConfig::new())
 }
 
-fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStrategy, plate_id: i32) -> Result<ImportedProject> {
+fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStrategy, plate_id: i32, mut config: DynamicPrintConfig) -> Result<ImportedProject> {
     use crate::config::{ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
     use crate::format::bbs_3mf::load_bbs_3mf;
 
     let backup = tempfile::tempdir().context("Creating the 3MF model backup directory")?;
     let mut model = crate::model::Model::new();
     model.set_backup_path(backup.path().to_str().context("3MF backup path is not UTF-8")?);
-    let mut config = DynamicPrintConfig::new();
     let mut substitutions = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Enable);
     let mut plates = Vec::new();
     let mut presets = Vec::new();
