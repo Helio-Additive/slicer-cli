@@ -937,7 +937,7 @@ mod tests {
     #[test]
     fn a_flag_it_does_not_take_is_refused_by_name() {
         crate::engine_choice::install_default();
-        for (flag, value) in [("--load-settings", "a.json"), ("--export-3mf", "a.3mf"), ("--printer-preset", "x")] {
+        for (flag, value) in [("--load-settings", "a.json"), ("--export-settings", "a.json"), ("--printer-preset", "x")] {
             let (sentence, code) = parse(&args(&[flag, value, "m.3mf"])).unwrap_err();
             assert_eq!(code, CLI_INVALID_PARAMS);
             assert!(sentence.starts_with(flag), "{sentence}");
@@ -965,8 +965,8 @@ mod tests {
     fn refused_before_anything_loads() {
         crate::engine_choice::install_default();
         // The model file does not exist; the flag is still what is reported.
-        let (sentence, _) = parse(&args(&["no-such.stl", "--export-stl"])).unwrap_err();
-        assert!(sentence.starts_with("--export-stl"), "{sentence}");
+        let (sentence, _) = parse(&args(&["no-such.stl", "--export-settings", "a.json"])).unwrap_err();
+        assert!(sentence.starts_with("--export-settings"), "{sentence}");
     }
 
     #[test]
