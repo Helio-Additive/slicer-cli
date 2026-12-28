@@ -348,7 +348,11 @@ impl<'a> Print<'a> {
     /// The print before the step `psWipeTower`.
     fn view(live: &'a libslic3r::print::Print, model: &'a Model) -> Result<Self, String> {
         let settings = live.raw_settings.as_ref().ok_or("the print has no settings")?;
-        let m_full_print_config = libslic3r::print::full_print_config_from_settings(settings);
+        let mut m_full_print_config = libslic3r::print::full_print_config_from_settings(settings);
+        // PrintApply.cpp:1360-1362: the names of the presets are there even when the settings have none.
+        for key in ["print_settings_id", "filament_settings_id", "printer_settings_id"] {
+            m_full_print_config.option_mut(key, true).map_err(|e| e.to_string())?;
+        }
         let mut m_config = live.config().engine_options.get().clone();
         let mut m_filament_overrides = DynamicPrintConfig::default();
         // PrintApply.cpp:1474: the full configuration before the filaments' values were reduced to those of their extruders.

@@ -905,7 +905,11 @@ fn apply_inherited_profile(settings: &mut serde_json::Value, inherited: &Dynamic
                 let rows = option.vector_values_any().and_then(|v| v.downcast_ref::<Vec<FloatOrPercent>>()).context("Expected float or percentage rows")?;
                 rows.iter().map(|v| number(v.value, v.percent)).collect::<Vec<_>>().into()
             }
-            Kind::CoPoint => point(&option.as_any().downcast_ref::<ConfigOptionPoint>().context("Expected a point")?.value).into(),
+            Kind::CoPoint => {
+                // Config.hpp `ConfigOptionPoint::deserialize`: a single point is "x,y"; the "x" stands in lists only.
+                let p = &option.as_any().downcast_ref::<ConfigOptionPoint>().context("Expected a point")?.value;
+                format!("{},{}", p.x, p.y).into()
+            }
             Kind::CoPoint3 => {
                 let p = &option.as_any().downcast_ref::<ConfigOptionPoint3>().context("Expected a 3D point")?.value;
                 format!("{},{},{}", p.x, p.y, p.z).into()
@@ -1164,6 +1168,16 @@ fn checked_job_config_of_plate(
     if nozzle.is_some() {
         // main.cpp 1125 initializes this ID even for an unnamed printer.
         if settings.get("printer_settings_id").is_none() { settings["printer_settings_id"] = "".into(); }
+    }
+    // src/cli_load_slice_inputs.cpp:524-533 (Bambu Studio and OrcaSlicer, whose options these are): the filament switcher
+    // and the smart filament assignment are off unless a flag states them, whatever the settings say.
+    if crate::faithful_gate("CLI_FILAMENT_SWITCHER_OFF") {
+        for key in ["enable_filament_dynamic_map", "has_filament_switcher"] {
+            let given = overrides.is_some_and(|o| o.values.contains_key(key));
+            if !given && crate::print_config::config_def::print_config_def().get(key).is_some() {
+                settings[key] = "0".into();
+            }
+        }
     }
     let file = crate::print::full_print_config_from_settings(settings);
     if overrides.is_none() && nozzle.is_none() {
@@ -2903,8 +2917,9 @@ fn slice_stl_print_files(
 ) -> Result<(Print, f64, Vec<serde_json::Value>, Option<crate::print::faithful::Print>)> {
     let input: &Path = inputs.first().context("no model file")?;
     let CliJobSettings { overrides, nozzle, no_check, .. } = job;
-    // `outcome.plate_id`: the plate of `--slice`, 0 without it (cli_slice_run.cpp 214, 494).
-    let plate_id = i32::from(arrange);
+    // cli_slice_run.cpp:223, 278 and 494: model files are loaded for the whole run, so that the plate of their steps is 0,
+    // with `--slice` too.
+    let plate_id = 0;
     info!("Slicing (in-process): {:?}", input);
 
     // Load mesh — only STL is wired for the library entrypoint.
@@ -3003,7 +3018,6 @@ fn slice_stl_print_files(
             plate_filament_map::publish_maps(&config, &mut settings_value)?;
         }
     }
-    legacy_gcode.apply(&mut settings_value);
     apply_belt_tilt(&mut settings_value, &config);
     // src/cli_load_slice_inputs.cpp:1449-1462 reads the setting before the tower of one filament is switched off.
     let tower_stated = crate::config::ConfigOptionResolver::option(&config, "enable_prime_tower").and_then(|o| o.get_bool().ok()).unwrap_or(false);
@@ -3034,6 +3048,8 @@ fn slice_stl_print_files(
     if !overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")) {
         crate::object_id::with_ids_given_back(|| put_tower_of_model_files_inside_plate(&mut settings_value, &mesh, inputs, tower_stated))?;
     }
+    // src/cli_plate_print.cpp:1468: the plate's own step, after the run's settings are loaded.
+    legacy_gcode.apply(&mut settings_value);
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
     // R1040 CLI_ARRANGE_FRONT_END_CONFIG (faithful): main.cpp arranges the model files (arrange_on_bed, 11341) with
     // the front end's config before align_per_filament_config_vectors (11596) and Print::apply widen the
