@@ -608,6 +608,16 @@ pub struct PerimeterGenerator {
     m_ext_mm3_per_mm_smaller_width: std::cell::Cell<f64>,
 }
 
+/// A flow's section for a member of the generator (PerimeterGenerator.cpp:862-903, 1492-1503): `Flow::mm3_per_mm()` throws for
+/// a flow without a positive section, a bridge of `bridge_flow` 0. Gate ZERO_WIDTH_THROWS (`=0`: the member stays -1).
+fn member_mm3_per_mm(flow: &Flow) -> f64 {
+    if crate::faithful_gate("ZERO_WIDTH_THROWS") {
+        flow.mm3_per_mm_or_throw()
+    } else {
+        flow.mm3_per_mm().unwrap_or(-1.)
+    }
+}
+
 impl PerimeterGenerator {
     pub fn new(config: PerimeterConfig) -> Self {
         Self {
@@ -668,18 +678,17 @@ impl PerimeterGenerator {
     }
 
     /// The members process_classic (PerimeterGenerator.cpp:862, 867, 878, 903) and process_arachne
-    /// (:1492, 1497, 1503; it leaves the smaller width at -1) assign from the flows. `Flow::mm3_per_mm()`
-    /// throws for a flow without a positive section at the pin; such a member stays -1 here.
+    /// (:1492, 1497, 1503; it leaves the smaller width at -1) assign from the flows.
     fn set_mm3_per_mm_members(&self, classic: bool) {
         // other perimeters
-        self.m_mm3_per_mm.set(self.config.perimeter_flow.mm3_per_mm().unwrap_or(-1.));
+        self.m_mm3_per_mm.set(member_mm3_per_mm(&self.config.perimeter_flow));
         // external perimeters
-        self.m_ext_mm3_per_mm.set(self.config.ext_perimeter_flow.mm3_per_mm().unwrap_or(-1.));
+        self.m_ext_mm3_per_mm.set(member_mm3_per_mm(&self.config.ext_perimeter_flow));
         // overhang perimeters
-        self.m_mm3_per_mm_overhang.set(self.config.overhang_flow.as_ref().and_then(|f| f.mm3_per_mm().ok()).unwrap_or(-1.));
+        self.m_mm3_per_mm_overhang.set(self.config.overhang_flow.as_ref().map_or(-1., member_mm3_per_mm));
         if classic {
             // BBS: this flow is for smaller external perimeter for small area
-            self.m_ext_mm3_per_mm_smaller_width.set(self.config.smaller_ext_perimeter_flow.mm3_per_mm().unwrap_or(-1.));
+            self.m_ext_mm3_per_mm_smaller_width.set(member_mm3_per_mm(&self.config.smaller_ext_perimeter_flow));
         }
     }
 
@@ -6736,12 +6745,12 @@ impl PerimeterGenerator {
         result.pin = true;
 
         // other perimeters
-        self.m_mm3_per_mm.set(cfg.perimeter_flow.mm3_per_mm().unwrap_or(-1.));
+        self.m_mm3_per_mm.set(member_mm3_per_mm(&cfg.perimeter_flow));
         let perimeter_width: Coord = cfg.perimeter_flow.scaled_width();
         let perimeter_spacing: Coord = cfg.perimeter_flow.scaled_spacing();
 
         // external perimeters
-        self.m_ext_mm3_per_mm.set(cfg.ext_perimeter_flow.mm3_per_mm().unwrap_or(-1.));
+        self.m_ext_mm3_per_mm.set(member_mm3_per_mm(&cfg.ext_perimeter_flow));
         let ext_perimeter_width: Coord = cfg.ext_perimeter_flow.scaled_width();
         let ext_perimeter_spacing: Coord = cfg.ext_perimeter_flow.scaled_spacing();
         // Orca: ignore precise_outer_wall if wall_sequence is not InnerOuter
@@ -6752,7 +6761,7 @@ impl PerimeterGenerator {
         };
 
         // overhang perimeters
-        self.m_mm3_per_mm_overhang.set(cfg.overhang_flow.as_ref().and_then(|f| f.mm3_per_mm().ok()).unwrap_or(-1.));
+        self.m_mm3_per_mm_overhang.set(cfg.overhang_flow.as_ref().map_or(-1., member_mm3_per_mm));
 
         // solid infill
         let solid_infill_flow = cfg.solid_infill_flow.as_ref().unwrap_or(&cfg.perimeter_flow);
@@ -6769,7 +6778,7 @@ impl PerimeterGenerator {
         // ext_perimeter_spacing))`: the product is fused into the subtraction, the width is a float.
         let smaller_width = scaling_factor_pin() * (-(0.5 * SMALLER_EXT_INSET_OVERLAP_TOLERANCE)).mul_add(ext_perimeter_spacing as f64, ext_perimeter_width as f64);
         let smaller_ext_perimeter_flow = cfg.ext_perimeter_flow.with_width((smaller_width as f32) as f64).unwrap_or_else(|_| cfg.ext_perimeter_flow.clone());
-        self.m_ext_mm3_per_mm_smaller_width.set(smaller_ext_perimeter_flow.mm3_per_mm().unwrap_or(-1.));
+        self.m_ext_mm3_per_mm_smaller_width.set(member_mm3_per_mm(&smaller_ext_perimeter_flow));
 
         // prepare grown lower layer slices for overhang detection
         let nozzle_diameter = cfg.perimeter_flow.nozzle_diameter() as f32;
@@ -7786,18 +7795,18 @@ impl PerimeterGenerator {
         result.pin = true;
 
         // other perimeters
-        self.m_mm3_per_mm.set(cfg.perimeter_flow.mm3_per_mm().unwrap_or(-1.));
+        self.m_mm3_per_mm.set(member_mm3_per_mm(&cfg.perimeter_flow));
         // `coord_t perimeter_width = this->perimeter_flow.scaled_width();` is not read.
         let perimeter_spacing: Coord = cfg.perimeter_flow.scaled_spacing();
 
         // external perimeters
-        self.m_ext_mm3_per_mm.set(cfg.ext_perimeter_flow.mm3_per_mm().unwrap_or(-1.));
+        self.m_ext_mm3_per_mm.set(member_mm3_per_mm(&cfg.ext_perimeter_flow));
         let ext_perimeter_width: Coord = cfg.ext_perimeter_flow.scaled_width();
         let ext_perimeter_spacing: Coord = cfg.ext_perimeter_flow.scaled_spacing();
         let ext_perimeter_spacing2: Coord = pg_scaled_float(0.5f32 * (cfg.ext_perimeter_flow.spacing() as f32 + cfg.perimeter_flow.spacing() as f32));
 
         // overhang perimeters
-        self.m_mm3_per_mm_overhang.set(cfg.overhang_flow.as_ref().and_then(|f| f.mm3_per_mm().ok()).unwrap_or(-1.));
+        self.m_mm3_per_mm_overhang.set(cfg.overhang_flow.as_ref().map_or(-1., member_mm3_per_mm));
 
         // solid infill
         let solid_infill_flow = cfg.solid_infill_flow.as_ref().unwrap_or(&cfg.perimeter_flow);
