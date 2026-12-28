@@ -27,66 +27,29 @@
 //! * C++ holds `PrintObject& print_object` as a member and mutates it from
 //!   `const` methods (the reference target is not const-qualified). Rust
 //!   stores `&mut PrintObject` and the mutating methods take `&mut self`.
-//! * The Rust clipper layer (`crate::clipper_utils`) takes offsets in mm
-//!   (`CoordF`), so the scaled `coord_t` distances of the C++ are `unscale`d
-//!   at the call sites. The integer arithmetic that produces those distances
-//!   is kept in `Coord` (i64) exactly as in C++.
-//! * C++ `Polygons` used in `handleThinAreas` (`near_interlock_per_layer`)
-//!   are represented as `ExPolygons` because the crate's boolean ops operate
-//!   on `ExPolygon`s; the stored cell squares are hole-free so the semantics
-//!   are identical.
 //! * `tbb::parallel_for` in `generate_embedding_wall` is executed as a
 //!   sequential loop (each layer's work is independent, so the result is
 //!   identical).
-//!
-//! FIDELITY-NOTE(F1): every boolean/offset call here (`union`, `union_ex`,
-//! `difference`, `intersection`, `xor`, `offset_expolygons`, `opening_ex`,
-//! `closing`) routes through `crate::clipper_utils`, which uses the `geo`
-//! crate (geo-clipper, fixed scale 1000) instead of C++ `ClipperLib` at
-//! `coord_t` integer precision. The control flow, constants, and operand
-//! order mirror the C++ exactly; only the underlying clipping engine differs.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use super::voxel_utils::{DilationKernel, DilationKernelType, GridPoint3, VoxelUtils};
-use crate::clipper_utils::{
-    closing, difference, intersection, offset_expolygons, opening_ex, union, union_ex, xor,
-    OffsetJoinType,
-};
+use crate::clipper_calls::{closing, closing_ex, diff_ex, intersection_ex, offset, offset_ex, opening_ex, union_, union_ex, xor_ex};
 use crate::flow::FlowRole;
 use crate::geometry::{
-    deg2rad, expolygons_append, expolygons_rotate, ExPolygon, ExPolygons, Point, Polygon,
+    deg2rad, expolygons_append, expolygons_rotate, ExPolygon, ExPolygons, Point, Polygon, Polygons,
 };
 use crate::libslic3r::EPSILON;
 use crate::print_object::PrintObject;
 use crate::surface::{to_expolygons, SurfaceType};
-use crate::{scaled, unscale, Coord, CoordF};
+use crate::{scaled, Coord, CoordF};
 
-/// Hash for GridPoint3.
+/// The cells of a `std::unordered_set<GridPoint3>`, in the order of their coordinates.
 ///
-/// InterlockingGenerator.cpp:10-23
-/// C++: template<> struct std::hash<Slic3r::GridPoint3>
-///
-/// In C++ this specialization is required so that `std::unordered_set<GridPoint3>`
-/// compiles; it only influences the (unspecified) iteration order of the set.
-/// The Rust `HashSet<GridPoint3>` uses its default hasher, which is the
-/// equivalent "unordered" behaviour. The function is kept for reference.
-#[allow(dead_code)]
-fn grid_point_hash(pp: &GridPoint3) -> usize {
-    // InterlockingGenerator.cpp:15
-    let prime: i32 = 31;
-    // InterlockingGenerator.cpp:16
-    let mut result: i32 = 89;
-    // InterlockingGenerator.cpp:17
-    result = result.wrapping_mul(prime).wrapping_add(pp[0] as i32);
-    // InterlockingGenerator.cpp:18
-    result = result.wrapping_mul(prime).wrapping_add(pp[1] as i32);
-    // InterlockingGenerator.cpp:19
-    result = result.wrapping_mul(prime).wrapping_add(pp[2] as i32);
-    // InterlockingGenerator.cpp:20
-    result as usize
-}
+/// FIDELITY-NOTE: the C++ goes through them in the order of the hash table of its standard library, which is another one on
+/// every system. The areas of the cells are united before anything is done with them.
+type Cells = BTreeSet<GridPoint3>;
 
 /// Mimic C++ `std::unordered_set::merge(source)`: elements of `source` that
 /// are NOT yet present in `target` are moved into `target`; elements already
@@ -94,15 +57,15 @@ fn grid_point_hash(pp: &GridPoint3) -> usize {
 /// union and `source` holds the intersection — this is the
 /// "perform union and intersection simultaneously" trick of
 /// InterlockingGenerator.cpp:200 / 227.
-fn unordered_set_merge(target: &mut HashSet<GridPoint3>, source: &mut HashSet<GridPoint3>) {
-    let mut kept: HashSet<GridPoint3> = HashSet::new();
-    for p in source.drain() {
-        // `insert` returns false when the value was already present.
-        if !target.insert(p) {
-            kept.insert(p);
-        }
-    }
-    *source = kept;
+fn unordered_set_merge(target: &mut Cells, source: &mut Cells) {
+    let common = target.intersection(source).copied().collect();
+    target.append(source);
+    *source = common;
+}
+
+/// ClipperUtils.cpp `union_ex(const ExPolygons &poly1, const ExPolygons &poly2)`
+fn union_ex_2(poly1: &ExPolygons, poly2: &ExPolygons) -> ExPolygons {
+    union_ex(&[poly1.as_slice(), poly2.as_slice()].concat()[..])
 }
 
 /// Class for generating an interlocking structure between two adjacent models
@@ -142,8 +105,22 @@ impl<'a> InterlockingGenerator<'a> {
     /// Distance between models to be considered next to each other so that an
     /// interlocking structure will be generated there.
     ///
-    /// InterlockingGenerator.hpp:152 `static const coord_t ignored_gap_ = 100u;`
-    const IGNORED_GAP: Coord = 100;
+    /// InterlockingGenerator.hpp:152 `static constexpr coord_t ignored_gap_ = scaled<coord_t>(0.1);`, 100 units before pin
+    /// `7aff212`.
+    fn ignored_gap() -> f32 {
+        if crate::pin_7aff212!("INTERLOCKING") { scaled(0.1) as f32 } else { 100. }
+    }
+
+    /// `to_expolygons(print_object.get_layer(layer_nr)->get_region(region)->slices.surfaces)`
+    fn slices(&self, layer_nr: usize, region: usize) -> ExPolygons {
+        to_expolygons(&self.print_object.layers[layer_nr].get_region(region).expect("layer region out of range").slices.surfaces)
+    }
+
+    /// `print_object.get_layer(layer_nr)->get_region(region)->slices.set(slices, stInternal)`
+    fn set_slices(&mut self, layer_nr: usize, region: usize, slices: &ExPolygons) {
+        let layerm = self.print_object.layers[layer_nr].get_region_mut(region).expect("layer region out of range");
+        layerm.slices.set(slices, SurfaceType::Internal);
+    }
 
     /// Generate an interlocking structure between each two adjacent meshes.
     ///
@@ -265,7 +242,15 @@ impl<'a> InterlockingGenerator<'a> {
         let config = &print_object.config;
         // Check if interlocking is enabled, and avoid errors like division by zero due to invalid configuration.
         // InterlockingGenerator.cpp:74-76
-        if !config.interlocking_beam
+        // Before pin `7aff212` this was a setting of the object.
+        let of_regions = crate::pin_7aff212!("INTERLOCKING");
+        let interlocking_beam_of = |region_index: usize| {
+            print_object.printing_region(region_index).expect("printing region out of range").config().interlocking_beam
+        };
+        let interlocking_beam: Vec<bool> = (0..print_object.num_printing_regions())
+            .map(|region_index| if of_regions { interlocking_beam_of(region_index) } else { config.interlocking_beam })
+            .collect();
+        if !interlocking_beam.contains(&true)
             || config.interlocking_beam_layer_count < 1
             || config.interlocking_depth < 1
             || config.interlocking_beam_width < EPSILON
@@ -313,6 +298,9 @@ impl<'a> InterlockingGenerator<'a> {
 
         // InterlockingGenerator.cpp:96-98
         for region_a_index in 0..print_object.num_printing_regions() {
+            if !interlocking_beam[region_a_index] {
+                continue;
+            }
             let extruder_nr_a = print_object
                 .printing_region(region_a_index)
                 .expect("printing region out of range")
@@ -321,6 +309,10 @@ impl<'a> InterlockingGenerator<'a> {
 
             // InterlockingGenerator.cpp:100-105
             for region_b_index in (region_a_index + 1)..print_object.num_printing_regions() {
+                // Beams are only generated between two regions which both enable interlocking.
+                if !interlocking_beam[region_b_index] {
+                    continue;
+                }
                 let extruder_nr_b = print_object
                     .printing_region(region_b_index)
                     .expect("printing region out of range")
@@ -424,27 +416,21 @@ impl<'a> InterlockingGenerator<'a> {
             self.printing_region_flow_scaled_width(self.region_a_index)?,
             self.printing_region_flow_scaled_width(self.region_b_index)?,
         );
+        let line = min_line as f32;
 
         // InterlockingGenerator.cpp:120
-        let total_shrunk = offset_expolygons(
-            &union(
-                &offset_expolygons(a, unscale(min_line), OffsetJoinType::Miter),
-                &offset_expolygons(b, unscale(min_line), OffsetJoinType::Miter),
-            ),
-            unscale(2 * -min_line),
-            OffsetJoinType::Miter,
-        );
+        let total_shrunk = offset_ex(&union_ex_2(&offset_ex(&a[..], line), &offset_ex(&b[..], line))[..], (2 * -min_line) as f32);
 
         // InterlockingGenerator.cpp:122-123
-        let mut from_border_a = difference(a, &total_shrunk);
-        let mut from_border_b = difference(b, &total_shrunk);
+        let mut from_border_a = diff_ex(&a[..], &total_shrunk[..]);
+        let mut from_border_b = diff_ex(&b[..], &total_shrunk[..]);
 
         // InterlockingGenerator.cpp:125-131
         for _i in 0..((detect / min_line) + 2) {
-            let temp_a = offset_expolygons(&from_border_a, unscale(min_line), OffsetJoinType::Miter);
-            let temp_b = offset_expolygons(&from_border_b, unscale(min_line), OffsetJoinType::Miter);
-            from_border_a = difference(&temp_a, &temp_b);
-            from_border_b = difference(&temp_b, &temp_a);
+            let temp_a = offset_ex(&from_border_a[..], line);
+            let temp_b = offset_ex(&from_border_b[..], line);
+            from_border_a = diff_ex(&temp_a[..], &temp_b[..]);
+            from_border_b = diff_ex(&temp_b[..], &temp_a[..]);
         }
 
         // InterlockingGenerator.cpp:133
@@ -458,7 +444,7 @@ impl<'a> InterlockingGenerator<'a> {
     ///
     /// InterlockingGenerator.cpp:136
     /// C++: void InterlockingGenerator::handleThinAreas(const std::unordered_set<GridPoint3>& has_all_meshes) const
-    fn handle_thin_areas(&mut self, has_all_meshes: &HashSet<GridPoint3>) -> crate::Result<()> {
+    fn handle_thin_areas(&mut self, has_all_meshes: &Cells) -> crate::Result<()> {
         // InterlockingGenerator.cpp:138-140
         let number_of_beams_detect: Coord = self.boundary_avoidance;
         let number_of_beams_expand: Coord = self.boundary_avoidance - 1;
@@ -481,8 +467,7 @@ impl<'a> InterlockingGenerator<'a> {
 
         // Make an inclusionary polygon, to only actually handle thin areas near actual microstructures (so not in skin for example).
         // InterlockingGenerator.cpp:150-151
-        let mut near_interlock_per_layer: Vec<ExPolygons> =
-            vec![ExPolygons::new(); self.print_object.layers.len()];
+        let mut near_interlock_per_layer = vec![Polygons::new(); self.print_object.layers.len()];
         // InterlockingGenerator.cpp:152-158
         for cell in has_all_meshes {
             let bottom_corner = self.vu.to_lower_corner(*cell);
@@ -490,47 +475,28 @@ impl<'a> InterlockingGenerator<'a> {
             while layer_nr < bottom_corner[2] + self.cell_size[2]
                 && layer_nr < near_interlock_per_layer.len() as Coord
             {
-                // C++ pushes the cell's Polygon into a Polygons vector; the
-                // squares are hole-free so wrapping in ExPolygon is identical.
-                near_interlock_per_layer[layer_nr as usize]
-                    .push(ExPolygon::new(self.vu.to_polygon(*cell)));
+                near_interlock_per_layer[layer_nr as usize].push(self.vu.to_polygon(*cell));
                 layer_nr += 1;
             }
         }
         // InterlockingGenerator.cpp:159-162
+        // The rotation was `rotation` before pin `7aff212`.
+        let rotation = if crate::pin_7aff212!("INTERLOCKING") { -self.rotation } else { self.rotation } as CoordF;
+        let (cos_angle, sin_angle) = (rotation.cos(), rotation.sin());
+        let rounding_errors = ROUNDING_ERRORS as f32;
         for near_interlock in &mut near_interlock_per_layer {
-            // C++: near_interlock = offset(union_(closing(near_interlock, rounding_errors)), detect);
-            *near_interlock = offset_expolygons(
-                &union_ex(&closing(
-                    near_interlock,
-                    unscale(ROUNDING_ERRORS),
-                    OffsetJoinType::Miter,
-                )),
-                unscale(detect),
-                OffsetJoinType::Miter,
-            );
-            // C++: polygons_rotate(near_interlock, rotation);
-            expolygons_rotate(near_interlock, self.rotation as CoordF);
+            *near_interlock = offset(&union_(&closing(&near_interlock[..], rounding_errors)[..])[..], detect as f32);
+            for polygon in near_interlock {
+                crate::multi_point::rotate(&mut polygon.points, cos_angle, sin_angle);
+            }
         }
 
         // Only alter layers when they are present in both meshes, zip should take care if that.
         // InterlockingGenerator.cpp:165
-        for layer_nr in 0..self.print_object.layers.len() {
+        for (layer_nr, near_interlock) in near_interlock_per_layer.iter().enumerate() {
             // InterlockingGenerator.cpp:166-168
-            let polys_a = to_expolygons(
-                &self.print_object.layers[layer_nr]
-                    .get_region(self.region_a_index)
-                    .expect("layer region out of range")
-                    .slices
-                    .surfaces,
-            );
-            let polys_b = to_expolygons(
-                &self.print_object.layers[layer_nr]
-                    .get_region(self.region_b_index)
-                    .expect("layer region out of range")
-                    .slices
-                    .surfaces,
-            );
+            let polys_a = self.slices(layer_nr, self.region_a_index);
+            let polys_b = self.slices(layer_nr, self.region_b_index);
 
             // InterlockingGenerator.cpp:170
             let (from_border_a, from_border_b) =
@@ -538,72 +504,27 @@ impl<'a> InterlockingGenerator<'a> {
 
             // Get the areas of each mesh that are _not_ thin (large), by performing a morphological open.
             // InterlockingGenerator.cpp:173-174
-            let large_a = opening_ex(&polys_a, unscale(detect));
-            let large_b = opening_ex(&polys_b, unscale(detect));
+            let large_a = opening_ex(&polys_a[..], detect as f32);
+            let large_b = opening_ex(&polys_b[..], detect as f32);
 
             // Derive the area that the thin areas need to expand into (so the added areas to the thin strips) from the information we already have.
-            // InterlockingGenerator.cpp:177-181
-            let thin_expansion_a = offset_expolygons(
-                &intersection(
-                    &intersection(
-                        &intersection(
-                            &large_b,
-                            &offset_expolygons(
-                                &difference(&polys_a, &large_a),
-                                unscale(expand),
-                                OffsetJoinType::Miter,
-                            ),
-                        ),
-                        &near_interlock_per_layer[layer_nr],
-                    ),
-                    &from_border_a,
-                ),
-                unscale(ROUNDING_ERRORS),
-                OffsetJoinType::Miter,
-            );
-            // InterlockingGenerator.cpp:182-186
-            let thin_expansion_b = offset_expolygons(
-                &intersection(
-                    &intersection(
-                        &intersection(
-                            &large_a,
-                            &offset_expolygons(
-                                &difference(&polys_b, &large_b),
-                                unscale(expand),
-                                OffsetJoinType::Miter,
-                            ),
-                        ),
-                        &near_interlock_per_layer[layer_nr],
-                    ),
-                    &from_border_b,
-                ),
-                unscale(ROUNDING_ERRORS),
-                OffsetJoinType::Miter,
-            );
+            // InterlockingGenerator.cpp:177-186
+            let thin_expansion = |large_other: &ExPolygons, polys: &ExPolygons, large: &ExPolygons, from_border: &ExPolygons| {
+                let thin = offset_ex(&diff_ex(&polys[..], &large[..])[..], expand as f32);
+                let near = intersection_ex(&intersection_ex(&large_other[..], &thin[..])[..], &near_interlock[..]);
+                offset_ex(&intersection_ex(&near[..], &from_border[..])[..], rounding_errors)
+            };
+            let thin_expansion_a = thin_expansion(&large_b, &polys_a, &large_a, &from_border_a);
+            let thin_expansion_b = thin_expansion(&large_a, &polys_b, &large_b, &from_border_b);
 
             // Expanded thin areas of the opposing polygon should 'eat into' the larger areas of the polygon,
             // and conversely, add the expansions to their own thin areas.
             // InterlockingGenerator.cpp:190-191
-            let new_a = closing(
-                &difference(&union(&polys_a, &thin_expansion_a), &thin_expansion_b),
-                unscale(close_gaps),
-                OffsetJoinType::Miter,
-            );
-            let new_b = closing(
-                &difference(&union(&polys_b, &thin_expansion_b), &thin_expansion_a),
-                unscale(close_gaps),
-                OffsetJoinType::Miter,
-            );
-            self.print_object.layers[layer_nr]
-                .get_region_mut(self.region_a_index)
-                .expect("layer region out of range")
-                .slices
-                .set(&new_a, SurfaceType::Internal);
-            self.print_object.layers[layer_nr]
-                .get_region_mut(self.region_b_index)
-                .expect("layer region out of range")
-                .slices
-                .set(&new_b, SurfaceType::Internal);
+            let expanded = |polys: &ExPolygons, own: &ExPolygons, other: &ExPolygons| {
+                closing_ex(&diff_ex(&union_ex_2(polys, own)[..], &other[..])[..], close_gaps as f32)
+            };
+            self.set_slices(layer_nr, self.region_a_index, &expanded(&polys_a, &thin_expansion_a, &thin_expansion_b));
+            self.set_slices(layer_nr, self.region_b_index, &expanded(&polys_b, &thin_expansion_b, &thin_expansion_a));
         }
         Ok(())
     }
@@ -631,37 +552,14 @@ impl<'a> InterlockingGenerator<'a> {
         }
 
         // InterlockingGenerator.cpp:206-208
-        let mut layer_regions = ExPolygons::new();
-        expolygons_append(
-            &mut layer_regions,
-            &to_expolygons(
-                &self.print_object.layers[layer_idx]
-                    .get_region(self.region_a_index)
-                    .expect("layer region out of range")
-                    .slices
-                    .surfaces,
-            ),
-        );
-        expolygons_append(
-            &mut layer_regions,
-            &to_expolygons(
-                &self.print_object.layers[layer_idx]
-                    .get_region(self.region_b_index)
-                    .expect("layer region out of range")
-                    .slices
-                    .surfaces,
-            ),
-        );
+        let mut layer_regions = self.slices(layer_idx, self.region_a_index);
+        expolygons_append(&mut layer_regions, &self.slices(layer_idx, self.region_b_index));
         // InterlockingGenerator.cpp:209
         // Morphological close to merge meshes into single volume
-        layer_regions = closing(
-            &layer_regions,
-            unscale(Self::IGNORED_GAP),
-            OffsetJoinType::Miter,
-        );
+        layer_regions = closing_ex(&layer_regions[..], Self::ignored_gap());
 
         // InterlockingGenerator.cpp:211-212
-        let mut air_cells: HashSet<GridPoint3> = HashSet::new();
+        let mut air_cells: Cells = Cells::new();
         let layer_id = self.print_object.layers[layer_idx].id();
         self.add_layer_boundary_cells(
             &layer_regions,
@@ -708,12 +606,17 @@ impl<'a> InterlockingGenerator<'a> {
         // InterlockingGenerator.cpp:235-244
         if self.air_filtering {
             // InterlockingGenerator.cpp:236-237
-            let mut air_cells: HashSet<GridPoint3> = HashSet::new();
+            let mut air_cells: Cells = Cells::new();
             self.add_boundary_cells(&layer_regions, &self.air_dilation.clone(), &mut air_cells)?;
 
             // InterlockingGenerator.cpp:239-241
             for p in &air_cells {
                 has_all_meshes.remove(p);
+            }
+
+            // InterlockingGenerator.cpp:250-251, since pin `7aff212`
+            if crate::pin_7aff212!("INTERLOCKING") && has_all_meshes.is_empty() {
+                return Ok(());
             }
 
             // InterlockingGenerator.cpp:243
@@ -735,9 +638,9 @@ impl<'a> InterlockingGenerator<'a> {
         &self,
         kernel: &DilationKernel,
         layer_idx: usize,
-    ) -> crate::Result<Vec<HashSet<GridPoint3>>> {
+    ) -> crate::Result<Vec<Cells>> {
         // InterlockingGenerator.cpp:249
-        let mut voxels_per_mesh: Vec<HashSet<GridPoint3>> = vec![HashSet::new(), HashSet::new()];
+        let mut voxels_per_mesh: Vec<Cells> = vec![Cells::new(), Cells::new()];
 
         // mark all cells which contain some boundary
         // InterlockingGenerator.cpp:252-257
@@ -747,15 +650,8 @@ impl<'a> InterlockingGenerator<'a> {
             } else {
                 self.region_b_index
             };
-            let layer = &self.print_object.layers[layer_idx];
-            let rotated_polygons_per_layer = to_expolygons(
-                &layer
-                    .get_region(region)
-                    .expect("layer region out of range")
-                    .slices
-                    .surfaces,
-            );
-            let layer_id = layer.id();
+            let rotated_polygons_per_layer = self.slices(layer_idx, region);
+            let layer_id = self.print_object.layers[layer_idx].id();
             self.add_layer_boundary_cells(
                 &rotated_polygons_per_layer,
                 layer_id as i32,
@@ -773,9 +669,9 @@ impl<'a> InterlockingGenerator<'a> {
     ///
     /// InterlockingGenerator.cpp:262
     /// C++: std::vector<std::unordered_set<GridPoint3>> InterlockingGenerator::getShellVoxels(const DilationKernel& kernel) const
-    fn get_shell_voxels(&self, kernel: &DilationKernel) -> crate::Result<Vec<HashSet<GridPoint3>>> {
+    fn get_shell_voxels(&self, kernel: &DilationKernel) -> crate::Result<Vec<Cells>> {
         // InterlockingGenerator.cpp:264
-        let mut voxels_per_mesh: Vec<HashSet<GridPoint3>> = vec![HashSet::new(), HashSet::new()];
+        let mut voxels_per_mesh: Vec<Cells> = vec![Cells::new(), Cells::new()];
 
         // mark all cells which contain some boundary
         // InterlockingGenerator.cpp:267-269
@@ -790,14 +686,7 @@ impl<'a> InterlockingGenerator<'a> {
             let mut rotated_polygons_per_layer: Vec<ExPolygons> =
                 vec![ExPolygons::new(); self.print_object.layers.len()];
             for layer_nr in 0..self.print_object.layers.len() {
-                let layer = &self.print_object.layers[layer_nr];
-                rotated_polygons_per_layer[layer_nr] = to_expolygons(
-                    &layer
-                        .get_region(region)
-                        .expect("layer region out of range")
-                        .slices
-                        .surfaces,
-                );
+                rotated_polygons_per_layer[layer_nr] = self.slices(layer_nr, region);
                 expolygons_rotate(
                     &mut rotated_polygons_per_layer[layer_nr],
                     self.rotation as CoordF,
@@ -826,7 +715,7 @@ impl<'a> InterlockingGenerator<'a> {
         layers: &ExPolygons,
         layer_cnt: i32,
         kernel: &DilationKernel,
-        cells: &mut HashSet<GridPoint3>,
+        cells: &mut Cells,
     ) -> crate::Result<()> {
         // InterlockingGenerator.cpp:290-296
         let cells_cell = RefCell::new(cells);
@@ -865,7 +754,7 @@ impl<'a> InterlockingGenerator<'a> {
         &self,
         layers: &[ExPolygons],
         kernel: &DilationKernel,
-        cells: &mut HashSet<GridPoint3>,
+        cells: &mut Cells,
     ) -> crate::Result<()> {
         // InterlockingGenerator.cpp:313-319
         let cells_cell = RefCell::new(cells);
@@ -886,11 +775,11 @@ impl<'a> InterlockingGenerator<'a> {
             let mut skin = layers[layer_nr].clone();
             // InterlockingGenerator.cpp:325-327
             if layer_nr > 0 {
-                skin = xor(&skin, &layers[layer_nr - 1]);
+                skin = xor_ex(&skin[..], &layers[layer_nr - 1][..]);
             }
             // InterlockingGenerator.cpp:328
             // remove superfluous small areas, which would anyway be included because of walkPolygons
-            skin = opening_ex(&skin, unscale(self.cell_size[0]) / 2.0);
+            skin = opening_ex(&skin[..], self.cell_size[0] as f32 / 2.);
             // InterlockingGenerator.cpp:329
             self.vu
                 .walk_dilated_areas_multi(&skin, z, kernel, &voxel_emplacer)?;
@@ -916,23 +805,11 @@ impl<'a> InterlockingGenerator<'a> {
         for layer_nr in 0..(max_layer_count - 1) {
             for region_idx in [self.region_a_index, self.region_b_index] {
                 // InterlockingGenerator.cpp:342-343
-                let layer = &self.print_object.layers[layer_nr];
-                let polys = to_expolygons(
-                    &layer
-                        .get_region(region_idx)
-                        .expect("layer region out of range")
-                        .slices
-                        .surfaces,
-                );
-                expolygons_append(&mut layer_regions[layer_nr], &polys);
+                expolygons_append(&mut layer_regions[layer_nr], &self.slices(layer_nr, region_idx));
             }
             // InterlockingGenerator.cpp:345
             // Morphological close to merge meshes into single volume
-            layer_regions[layer_nr] = closing(
-                &layer_regions[layer_nr],
-                unscale(Self::IGNORED_GAP),
-                OffsetJoinType::Miter,
-            );
+            layer_regions[layer_nr] = closing_ex(&layer_regions[layer_nr][..], Self::ignored_gap());
             // InterlockingGenerator.cpp:346
             expolygons_rotate(&mut layer_regions[layer_nr], self.rotation as CoordF);
         }
@@ -1026,7 +903,7 @@ impl<'a> InterlockingGenerator<'a> {
     /// `_idx` is unused in the C++ body as well.)
     fn apply_embedding_to_outlines(
         &mut self,
-        cells: &HashSet<GridPoint3>,
+        cells: &Cells,
         layer_regions: &ExPolygons,
         layer_idx: usize,
         _idx: i32,
@@ -1055,7 +932,7 @@ impl<'a> InterlockingGenerator<'a> {
         // InterlockingGenerator.cpp:420 (unused in the C++ body as well)
         let _layer_outlines = layer_regions.clone();
         // InterlockingGenerator.cpp:421
-        let areas_here = intersection(&structure, layer_regions);
+        let areas_here = intersection_ex(&structure[..], &layer_regions[..]);
         // InterlockingGenerator.cpp:422-432
         for region_idx in 0..2usize {
             let region = if region_idx == 0 {
@@ -1076,26 +953,16 @@ impl<'a> InterlockingGenerator<'a> {
                 .config()
                 .perimeters;
             // InterlockingGenerator.cpp:425
-            let polys = to_expolygons(
-                &self.print_object.layers[layer_idx]
-                    .get_region(region)
-                    .expect("layer region out of range")
-                    .slices
-                    .surfaces,
-            );
+            let polys = self.slices(layer_idx, region);
             // InterlockingGenerator.cpp:426-431
             let new_slices = if wall_loops > 0 {
                 // reduce layer areas inward with beams from other mesh /
                 // extend layer areas outward with newly added beams
-                union(&polys, &areas_here)
+                union_ex_2(&polys, &areas_here)
             } else {
-                difference(&polys, &areas_here)
+                diff_ex(&polys[..], &areas_here[..])
             };
-            self.print_object.layers[layer_idx]
-                .get_region_mut(region)
-                .expect("layer region out of range")
-                .slices
-                .set(&new_slices, SurfaceType::Internal);
+            self.set_slices(layer_idx, region, &new_slices);
         }
     }
 
@@ -1106,7 +973,7 @@ impl<'a> InterlockingGenerator<'a> {
     ///          const std::vector<ExPolygons>& layer_regions) const
     fn apply_microstructure_to_outlines(
         &mut self,
-        cells: &HashSet<GridPoint3>,
+        cells: &Cells,
         layer_regions: &[ExPolygons],
     ) {
         // InterlockingGenerator.cpp:438
@@ -1164,7 +1031,7 @@ impl<'a> InterlockingGenerator<'a> {
             for layer_nr in 0..structure_per_layer[mesh_idx].len() {
                 let layer_structure = &mut structure_per_layer[mesh_idx][layer_nr];
                 // InterlockingGenerator.cpp:473
-                *layer_structure = union_ex(layer_structure);
+                *layer_structure = union_ex(&layer_structure[..]);
                 // InterlockingGenerator.cpp:474
                 expolygons_rotate(layer_structure, unapply_rotation as CoordF);
             }
@@ -1183,30 +1050,20 @@ impl<'a> InterlockingGenerator<'a> {
                 expolygons_rotate(&mut layer_outlines, unapply_rotation as CoordF);
 
                 // InterlockingGenerator.cpp:484-485
-                let areas_here = intersection(
-                    &structure_per_layer[region_idx][layer_nr / self.beam_layer_count as usize],
-                    &layer_outlines,
+                let areas_here = intersection_ex(
+                    &structure_per_layer[region_idx][layer_nr / self.beam_layer_count as usize][..],
+                    &layer_outlines[..],
                 );
                 let areas_other = &structure_per_layer[1 - region_idx]
                     [layer_nr / self.beam_layer_count as usize];
 
                 // InterlockingGenerator.cpp:487-489
-                let polys = to_expolygons(
-                    &self.print_object.layers[layer_nr]
-                        .get_region(region)
-                        .expect("layer region out of range")
-                        .slices
-                        .surfaces,
-                );
+                let polys = self.slices(layer_nr, region);
                 // InterlockingGenerator.cpp:490-492
                 // reduce layer areas inward with beams from other mesh /
                 // extend layer areas outward with newly added beams
-                let new_slices = union(&difference(&polys, areas_other), &areas_here);
-                self.print_object.layers[layer_nr]
-                    .get_region_mut(region)
-                    .expect("layer region out of range")
-                    .slices
-                    .set(&new_slices, SurfaceType::Internal);
+                let new_slices = union_ex_2(&diff_ex(&polys[..], &areas_other[..]), &areas_here);
+                self.set_slices(layer_nr, region, &new_slices);
             }
         }
     }
@@ -1245,7 +1102,6 @@ mod tests {
         assert_eq!(gen.region_a_index, 0);
         assert_eq!(gen.region_b_index, 1);
         assert_eq!(gen.beam_width, 200);
-        assert_eq!(InterlockingGenerator::IGNORED_GAP, 100);
     }
 
     #[test]
@@ -1283,12 +1139,12 @@ mod tests {
 
     #[test]
     fn test_unordered_set_merge_union_and_intersection() {
-        let mut a: HashSet<GridPoint3> = HashSet::new();
+        let mut a: Cells = Cells::new();
         a.insert([0, 0, 0]);
         a.insert([1, 0, 0]);
         a.insert([0, 1, 0]);
 
-        let mut b: HashSet<GridPoint3> = HashSet::new();
+        let mut b: Cells = Cells::new();
         b.insert([1, 0, 0]);
         b.insert([0, 1, 0]);
         b.insert([1, 1, 0]);
@@ -1305,7 +1161,7 @@ mod tests {
     fn test_add_boundary_cells_empty() {
         let mut po = make_print_object();
         let gen = make_generator(&mut po);
-        let mut cells: HashSet<GridPoint3> = HashSet::new();
+        let mut cells: Cells = Cells::new();
         let layers: Vec<ExPolygons> = vec![vec![]];
         let kernel = DilationKernel::new([2, 2, 2], DilationKernelType::Prism);
         gen.add_boundary_cells(&layers, &kernel, &mut cells).unwrap();

@@ -399,9 +399,6 @@ impl SliceVolumesCores for ProjectSliceCores {
     }
 
     fn generate_embedding_wall(&mut self, _print: &pf::Print, print_object: &mut pf::PrintObject) {
-        self.with_live_object(print_object, |live| {
-            crate::interlocking::interlocking_generator::InterlockingGenerator::generate_embedding_wall(live);
-            Ok(())
-        });
+        self.with_live_object(print_object, crate::interlocking::interlocking_generator::InterlockingGenerator::generate_embedding_wall);
     }
 }

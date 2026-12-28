@@ -10,9 +10,13 @@
 //! - Interlocking/VoxelUtils.hpp
 //! - Interlocking/VoxelUtils.cpp
 
-use crate::fill::fill_rectilinear::{fill_surface_by_lines, FillRectilinearParams};
-use crate::geometry::{deg2rad, ExPolygon, Point, Polygon, Polyline};
+use crate::ex_polygon::get_extents;
+use crate::fill::fill_base::new_from_type::Filler;
+use crate::fill::FillParams;
+use crate::geometry::{ExPolygon, Point, Polygon, Polyline};
 use crate::libslic3r::unscale;
+use crate::print_config::InfillPattern;
+use crate::surface::{Surface, SurfaceType};
 use crate::Coord;
 
 /// VoxelUtils.hpp:15 `using GridPoint3 = Vec3crd;`
@@ -582,62 +586,15 @@ fn spread_dots_area(polygons: &ExPolygon, grid_size: Point) -> crate::Result<Vec
 /// VoxelUtils.cpp:145-155 of Bambu Studio: the lines `spreadDotsArea()` puts its dots on. `spacing` is
 /// `unscaled(grid_size.x())`.
 pub fn spread_dots_lines_bambu(polygons: &ExPolygon, spacing: f64) -> Vec<Polyline> {
-    // VoxelUtils.cpp:145-148
-    //     std::unique_ptr<Fill> filler(Fill::new_from_type(ipAlignedRectilinear));
-    //     filler->angle        = Geometry::deg2rad(90.f);
-    //     filler->spacing      = unscaled(grid_size.x());
-    //     filler->bounding_box = get_extents(polygons);
-    //
-    // The crate has no virtual `Fill` factory. `FillAlignedRectilinear` is a
-    // `FillRectilinear` whose `_layer_angle()` returns 0 (FillRectilinear.hpp);
-    // with the default `Fill::layer_id == size_t(-1)` and the default
-    // `Surface::bridge_angle < 0`, `Fill::_infill_direction()`
-    // (FillBase.cpp:199-241) yields exactly `filler->angle + float(M_PI/2.)`
-    // and the bounding-box reference point, which is only consulted in the
-    // non-full-infill branch of `fill_surface_by_lines`
-    // (FillRectilinear.cpp:2861-2877) and is therefore unused here because
-    // `params.density == 1` selects the full-infill branch.
-    //
-    // Replicate the C++ f32 angle arithmetic exactly:
-    // Geometry.hpp:295 `deg2rad(90.f)` = float(PI) * 90.f / 180.f,
-    // FillBase.cpp:239 `out_angle += float(M_PI/2.)`.
-    let filler_angle: f32 = std::f32::consts::PI * 90.0_f32 / 180.0_f32;
-    debug_assert_eq!(filler_angle as f64, deg2rad(90.0) as f32 as f64);
-    let rotate_angle = (filler_angle + std::f64::consts::FRAC_PI_2 as f32) as f64;
+    let mut filler = Filler::new_from_type(InfillPattern::AlignedRectilinear);
+    filler.base.angle = std::f32::consts::PI * 90. / 180.;
+    filler.base.spacing = spacing;
+    filler.base.bounding_box = get_extents(std::slice::from_ref(polygons));
 
-    // VoxelUtils.cpp:150-152
-    //     FillParams params;
-    //     params.density = 1.f;
-    //     params.anchor_length_max = 0;
-    // `anchor_length_max = 0` makes `FillParams::dont_connect()` true
-    // (FillBase.hpp:55 `anchor_length_max < 0.05f`), and `density == 1` makes
-    // `FillParams::full_infill()` true.
-    let params = FillRectilinearParams {
-        density: 1.0,
-        monotonic: false,
-        dont_connect: true,
-        link_max_length: 0,
-        full_infill: true,
-        dont_adjust: false,
-        consistent_pattern: false,
-    };
+    let params = FillParams { density: 1., anchor_length_max: 0., ..Default::default() };
 
-    // VoxelUtils.cpp:154-155
-    //     Surface surface(stInternal, polygons);
-    //     auto    polylines = filler->fill_surface(&surface, params);
-    // `FillRectilinear::fill_surface` (FillRectilinear.cpp:3074-3088) forwards
-    // a full-infill request to `fill_surface_by_lines(surface, params, 0.f,
-    // 0.f, polylines_out)`; the Surface wrapper only carries the expolygon
-    // here (stInternal is not solid, bridge_angle/thickness_layers defaults).
-    //
-    // FIDELITY-NOTE(F1): the C++ asserts each produced polyline is a vertical
-    // 2-point segment (constant x). That invariant is a property of the
-    // crate's `fill_surface_by_lines` rectilinear traversal, which uses the
-    // geo-clipper based clipper_utils primitives rather than ClipperLib at
-    // coord_t integer precision; the dot positions can therefore drift versus
-    // C++ on degenerate/near-boundary geometry. The logic in THIS file
-    // mirrors the C++ exactly (same angle, spacing, density==1 full-infill).
-    fill_surface_by_lines(polygons, spacing, rotate_angle, 0.0, &params)
+    let surface = Surface::new(SurfaceType::Internal, polygons.clone());
+    filler.fill_surface(&surface, &params)
 }
 
 #[cfg(test)]
