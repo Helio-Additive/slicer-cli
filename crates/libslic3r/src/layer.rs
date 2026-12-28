@@ -1063,11 +1063,16 @@ impl LayerRegion {
                 let new_perimeters = std::mem::replace(&mut self.perimeters, perimeters);
                 let new_islands = std::mem::replace(&mut self.perimeter_islands, islands);
                 let mut new_nodes = std::mem::replace(&mut self.loop_nodes_out, loop_nodes);
+                // COOLING_NODE_OF_ISLAND (on unless =0): the new nodes follow the ones already there, so their numbers and the
+                // ranges of the islands start behind those.
+                let node_base = if crate::faithful_gate("COOLING_NODE_OF_ISLAND") { self.loop_nodes_out.len() } else { 0 };
                 for n in new_nodes.iter_mut() {
                     n.loop_id += base;
+                    n.node_id += node_base;
                 }
                 self.perimeters.entities.extend(new_perimeters.entities);
-                for (range, coll) in new_islands {
+                for (range, mut coll) in new_islands {
+                    coll.loop_node_range = (coll.loop_node_range.0 + node_base, coll.loop_node_range.1 + node_base);
                     self.perimeter_islands.push((range.start + base..range.end + base, coll));
                 }
                 self.loop_nodes_out.extend(new_nodes);
@@ -3630,7 +3635,10 @@ impl Layer {
                 };
                 region.entity_cooling_nodes = vec![-1; n_entities];
                 let mut k = range_start;
-                for (range, _) in &region.perimeter_islands {
+                // COOLING_NODE_OF_ISLAND (on unless =0): the range the island carries, `extrusions->loop_node_range`
+                // (Layer.cpp:601-602). =0: the nodes whose loop lies in the island.
+                let of_island = crate::faithful_gate("COOLING_NODE_OF_ISLAND");
+                for (range, coll) in &region.perimeter_islands {
                     let island_start = k;
                     while k < range_end
                         && self.loop_nodes[k].loop_id >= range.start
@@ -3638,8 +3646,7 @@ impl Layer {
                     {
                         k += 1;
                     }
-                    let end = k;
-                    let mut start = island_start;
+                    let (mut start, end) = if of_island { coll.loop_node_range } else { (island_start, k) };
                     // Layer.cpp:555-556
                     if start >= end {
                         continue;
