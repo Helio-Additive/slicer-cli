@@ -85,6 +85,17 @@ impl Quaterniond {
         Quaterniond { x, y, z, w }
     }
 
+    /// `a * b` of Eigen 3.3.7 (Geometry/Quaternion.h 431-442: the generic `quat_product`, 3.3 has a packet one for SSE
+    /// only), each coefficient one contracted expression.
+    pub fn mul_3_3(&self, b: &Quaterniond) -> Quaterniond {
+        let a = self;
+        let w = (-a.z).mul_add(b.z, (-a.y).mul_add(b.y, a.w.mul_add(b.w, -(a.x * b.x))));
+        let x = (-a.z).mul_add(b.y, a.y.mul_add(b.z, a.w.mul_add(b.x, a.x * b.w)));
+        let y = (-a.x).mul_add(b.z, a.z.mul_add(b.x, a.w.mul_add(b.y, a.y * b.w)));
+        let z = (-a.y).mul_add(b.x, a.x.mul_add(b.y, a.w.mul_add(b.z, a.z * b.w)));
+        Quaterniond { x, y, z, w }
+    }
+
     /// `toRotationMatrix()` (Quaternion.h).
     pub fn to_rotation_matrix(&self) -> M3 {
         let tx = 2.0 * self.x;
@@ -261,4 +272,12 @@ pub fn zyx_quaternion(rotation: &V3) -> Quaterniond {
     let qy = Quaterniond::from_angle_axis(rotation[1], &[0.0, 1.0, 0.0]);
     let qx = Quaterniond::from_angle_axis(rotation[0], &[1.0, 0.0, 0.0]);
     qz.mul(&qy).mul(&qx)
+}
+
+/// [`zyx_quaternion`] with the products of Eigen 3.3.7 ([`Quaterniond::mul_3_3`]).
+pub fn zyx_quaternion_3_3(rotation: &V3) -> Quaterniond {
+    let qz = Quaterniond::from_angle_axis(rotation[2], &[0.0, 0.0, 1.0]);
+    let qy = Quaterniond::from_angle_axis(rotation[1], &[0.0, 1.0, 0.0]);
+    let qx = Quaterniond::from_angle_axis(rotation[0], &[1.0, 0.0, 0.0]);
+    qz.mul_3_3(&qy).mul_3_3(&qx)
 }

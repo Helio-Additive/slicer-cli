@@ -2620,6 +2620,14 @@ pub mod eigen {
         crate::engine::eigen_3_3() && *GATE.get_or_init(|| crate::faithful_gate("EIGEN_3_3_DOT"))
     }
 
+    /// EIGEN_3_3_TRANSFORMS (faithful): the product of quaternions, `eulerAngles` and `computeRotationScaling` of the
+    /// engine built with Eigen 3.3. `=0`: those of Eigen 5 for every engine, which gave a turned object other last bits.
+    #[inline]
+    fn eigen_3_3_transforms() -> bool {
+        static GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        crate::engine::eigen_3_3() && *GATE.get_or_init(|| crate::faithful_gate("EIGEN_3_3_TRANSFORMS"))
+    }
+
     /// `Vec3d::dot`: Eigen 5 fuses the third product into the sum of the first two (eigen-min core/dot.rs), Eigen 3.3
     /// adds it, `(x + y) + z`.
     #[inline]
@@ -2682,6 +2690,9 @@ pub mod eigen {
 
     /// `MatrixBase::eulerAngles(a0, a1, a2)` of a 3x3 matrix (eigen-min geometry/euler_angles.rs).
     pub fn euler_angles(m: &Matrix3d, a0: usize, a1: usize, a2: usize) -> Vec3d {
+        if eigen_3_3_transforms() {
+            return from_v3(em_euler::euler_angles_3_3(&to_arr3(m), a0, a1, a2));
+        }
         from_v3(em_euler::euler_angles(&to_arr3(m), a0, a1, a2))
     }
 
@@ -2725,6 +2736,9 @@ pub mod eigen {
 
         /// `a * b`.
         pub fn mul(&self, b: &Quaterniond) -> Quaterniond {
+            if eigen_3_3_transforms() {
+                return Self::of(self.em().mul_3_3(&b.em()));
+            }
             Self::of(self.em().mul(&b.em()))
         }
 
@@ -2800,6 +2814,9 @@ pub mod eigen {
 
     /// The rotation of `Transform::rotate(AngleAxisd(z, UnitZ) * AngleAxisd(y, UnitY) * AngleAxisd(x, UnitX))`.
     pub fn zyx_quaternion(rotation: &Vec3d) -> Quaterniond {
+        if eigen_3_3_transforms() {
+            return Quaterniond::of(em_quat::zyx_quaternion_3_3(&v3(rotation)));
+        }
         Quaterniond::of(em_quat::zyx_quaternion(&v3(rotation)))
     }
 
@@ -2811,7 +2828,11 @@ pub mod eigen {
 
     /// `Transform::computeRotationScaling(&rotation, &scaling)` of the linear part (eigen-min geometry/transform.rs).
     pub fn compute_rotation_scaling(lin: &Matrix3d) -> (Matrix3d, Matrix3d) {
-        let (r, s) = em_tr::compute_rotation_scaling(&to_arr3(lin));
+        let (r, s) = if eigen_3_3_transforms() {
+            em_tr::compute_rotation_scaling_3_3(&to_arr3(lin))
+        } else {
+            em_tr::compute_rotation_scaling(&to_arr3(lin))
+        };
         (from_arr3(&r), from_arr3(&s))
     }
 
