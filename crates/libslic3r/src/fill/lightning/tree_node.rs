@@ -22,13 +22,11 @@ use crate::geometry::geometry::{segment_segment_intersection, Vec2d};
 use crate::geometry::{BoundingBox, Point, Polygon, Polyline};
 use crate::Coord;
 
-// TreeNode.hpp:21 — constexpr auto locator_cell_size = scaled<coord_t>(4.);
-// `scaled<coord_t>(4.)` == scale(4.0) == round(4.0 * SCALING_FACTOR) == 400_000.
-// (SCALING_FACTOR == 100_000; see lib.rs.) The lightning generator builds the
-// outline locator at this resolution.
+/// TreeNode.hpp:21 `constexpr auto locator_cell_size = scaled<coord_t>(4.)`: the grid of the outlines and of the tree nodes.
+/// Bambu Studio's `4. / 0.00001` is just below 400000 and cut to 399999, so a node on the edge of a cell is in the next one.
 #[inline]
 pub fn locator_cell_size() -> Coord {
-    4 * (crate::units_per_mm() as Coord)
+    crate::scaled(4.0)
 }
 
 // TreeNode.hpp:23 class Node;
@@ -1163,5 +1161,14 @@ fn weak_ptr_eq(weak: &Weak<RefCell<Node>>, node: &NodeSPtr) -> bool {
     match weak.upgrade() {
         Some(p) => Rc::ptr_eq(&p, node),
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// `scaled<coord_t>(4.)` of Bambu Studio is `coord_t(4. / 0.00001)`, one unit less than 4 mm.
+    #[test]
+    fn the_cell_of_the_locator_is_cut_not_rounded() {
+        assert_eq!(super::locator_cell_size(), 399_999);
     }
 }
