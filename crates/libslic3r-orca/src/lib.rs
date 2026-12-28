@@ -14,6 +14,7 @@ pub mod belt_slice_strategy;
 pub mod belt_transform;
 pub mod arrange;
 pub mod brim;
+pub mod calib;
 pub mod clipper_utils;
 pub mod clipper_z_utils;
 pub mod config;
@@ -52,6 +53,7 @@ pub mod imex_helpers;
 pub mod imex_zones;
 pub mod infill_pattern;
 pub mod interlocking_generator;
+pub mod lay_on_face;
 pub mod layer;
 pub mod layer_region;
 pub mod libslic3r;
@@ -1149,6 +1151,17 @@ impl Engine for OrcaSlicer {
         Some(front_end::plate_arrange::arrange_tower(model, config, plate_index, sliced_filaments, plate_box, exclude_boxes))
     }
 
+    fn front_end_project_towers(
+        &self, job: &::libslic3r::app_slice::cli_plate_plan::ProjectTowers<'_>, config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+    ) -> Option<Vec<(usize, ::libslic3r::app_slice::cli_plate_plan::PlacedTower)>> {
+        Some(front_end::plate_arrange::project_towers(job, config))
+    }
+
+    fn front_end_keeps_empty_plates_between(&self) -> bool {
+        // PartPlate.cpp 6018-6037
+        true
+    }
+
     fn conflict_check_copies(&self) -> ::libslic3r::engine::ConflictCheckCopies {
         // ConflictChecker.cpp 235-290
         ::libslic3r::engine::ConflictCheckCopies::All
@@ -1157,6 +1170,11 @@ impl Engine for OrcaSlicer {
     fn conflict_check_skips_own_layer_heights(&self) -> bool {
         // Print.cpp 4029: the condition is commented out
         false
+    }
+
+    fn shared_objects_have_same_layer_heights(&self) -> bool {
+        // Print.cpp 3384-3435
+        true
     }
 
     fn tree_support_coverage_is_checked(&self) -> bool {

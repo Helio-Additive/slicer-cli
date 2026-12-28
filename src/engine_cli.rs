@@ -370,6 +370,20 @@ fn refuse_run(request: &SliceRequest, code: i32, sentence: &str) -> (String, i32
     (String::new(), code)
 }
 
+/// src/cli_startup.cpp 236-253 `check_calibration_options`
+fn check_calibration_options(request: &SliceRequest) -> Result<(), (String, i32)> {
+    let params = crate::calib_args::build_calib_params(&request.part_c.calib).map_err(|why| refuse_run(request, CLI_INVALID_PARAMS, &why))?;
+    if params.mode == libslic3r::calib::CalibMode::PAPattern {
+        let why = if crate::engine_choice::current().name == "bambu" {
+            "--calib-mode pressure_advance_pattern is not supported by slicer_cli-rust yet; use slicer_cli"
+        } else {
+            "pressure_advance_pattern is not yet supported on the OrcaSlicer engine; use a tower or pressure_advance_line calib mode instead."
+        };
+        return Err(refuse_run(request, CLI_INVALID_PARAMS, why));
+    }
+    Ok(())
+}
+
 /// src/cli_startup.cpp 457-467: the flags of the steps before the slice that a run cannot give together.
 fn step_flags_check(request: &SliceRequest) -> Result<(), (String, i32)> {
     let options = &request.part_c;
@@ -385,10 +399,30 @@ fn step_flags_check(request: &SliceRequest) -> Result<(), (String, i32)> {
     Ok(())
 }
 
+/// src/cli_startup.cpp 329-344: a project 3MF with model files after it slices every plate.
+fn project_with_models_slices_every_plate(request: &SliceRequest) -> Option<SliceRequest> {
+    use libslic3r::app_slice::{classify_3mf, emit_event, ThreeMfKind};
+    let slice_plate = request.slice_plate.filter(|plate| *plate > 0)?;
+    if request.more_inputs.is_empty() || classify_3mf(&request.input) != ThreeMfKind::Project {
+        return None;
+    }
+    emit_event(&serde_json::json!({"event": "config_normalized", "tag": "ProjectWithModelsSlicesEveryPlate", "requested_plate": slice_plate,
+        "message": format!("Model files after a project 3MF: every plate is sliced, as the official command line does once a file that is not a \
+                            Bambu-made 3MF is loaded; --slice {slice_plate} is taken as --slice 0")}));
+    Some(SliceRequest { slice_plate: Some(0), ..request.clone() })
+}
+
 fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     use libslic3r::app_slice::{classify_3mf, ThreeMfKind};
     let steps_enabled = crate::cli_command_line::model_step_flags_enabled();
+    let every_plate;
+    let mut request = request;
     if steps_enabled {
+        check_calibration_options(request)?;
+        if let Some(changed) = project_with_models_slices_every_plate(request) {
+            every_plate = changed;
+            request = &every_plate;
+        }
         geometry_only_3mf_check(request)?;
         step_flags_check(request)?;
     }
@@ -410,7 +444,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     let plate_steps = crate::cli_slice_plate::PlateSteps::new(&request.part_c, &inputs, request.allow_rotations);
     // Without a flag of theirs, STL files and projects take the way they had before the steps were ported.
     let only_stl = inputs.iter().all(|input| extension(input) == "stl");
-    let with_steps = steps_enabled && (request.part_c.is_given() || geometry_input && !only_stl);
+    let with_steps = steps_enabled && (request.part_c.is_given() || geometry_input && !only_stl || plate_steps.model_files_after_project);
     if let Some(parent) = request.output.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| {
@@ -649,6 +683,11 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                         let stopped = stopped_plate(failure.error);
                         let mut of_plate = failure.failed;
                         of_plate.error_reason = with_reason(stopped.error_reason);
+                        if failure.plate_id == 0 {
+                            // src/cli_slice_run.cpp:186-193: the plates were not known yet, and none is listed.
+                            let _ = libslic3r::app_slice::write_result_json(&outdir, stopped.code, slice_plate, &stopped.error_string, &[], failure.prepare_time_ms, 0);
+                            return Err((stopped.sentence, stopped.code));
+                        }
                         let _ = libslic3r::app_slice::write_result_json_of_run(
                             &outdir, stopped.code, failure.plate_id, &stopped.error_string, &of_plate, &failure.sliced, failure.prepare_time_ms, 0,
                         );

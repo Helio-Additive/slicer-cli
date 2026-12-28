@@ -2846,6 +2846,8 @@ pub struct ModelInstance {
     pub arrange_order: i32,
     /// Model.hpp:1472
     pub loaded_id: usize,
+    /// Model.hpp:1480 (7aff212): the id of the build item of the project the instance comes from.
+    pub uuid: String,
     /// Model.hpp:1573 `ModelObject* object`: the parent object, held as its ID (FIDELITY-NOTE
     /// (back pointers) at the top of this file).
     object: Option<ObjectID>,
@@ -2873,6 +2875,7 @@ impl ModelInstance {
             use_loaded_id_for_label: false,
             arrange_order: 0,
             loaded_id: 0,
+            uuid: String::new(),
             object: None,
         }
     }
@@ -2885,6 +2888,7 @@ impl ModelInstance {
         i.m_assemble_transformation.set(other.m_assemble_transformation.get());
         i.m_offset_to_assembly = other.m_offset_to_assembly;
         i.printable = other.printable;
+        i.uuid.clone_from(&other.uuid);
         i.position = other.position;
         i.rotation_z = other.rotation_z;
         i.scale = other.scale;

@@ -1031,6 +1031,17 @@ impl Engine for BambuStudio {
         None
     }
 
+    fn front_end_project_towers(
+        &self, _job: &::libslic3r::app_slice::cli_plate_plan::ProjectTowers<'_>, _config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+    ) -> Option<Vec<(usize, ::libslic3r::app_slice::cli_plate_plan::PlacedTower)>> {
+        None
+    }
+
+    fn front_end_keeps_empty_plates_between(&self) -> bool {
+        // PartPlate.cpp 6837-6858
+        false
+    }
+
     fn conflict_check_copies(&self) -> ::libslic3r::engine::ConflictCheckCopies {
         // ConflictChecker.cpp 223-252: `objs.size() <= 1 && !wtdptr` leaves the check out, then every instance gets its buckets
         ::libslic3r::engine::ConflictCheckCopies::AllOfSeveralObjects
@@ -1039,6 +1050,11 @@ impl Engine for BambuStudio {
     fn conflict_check_skips_own_layer_heights(&self) -> bool {
         // Print.cpp 2802: the condition is commented out
         false
+    }
+
+    fn shared_objects_have_same_layer_heights(&self) -> bool {
+        // Print.cpp 2220-2262
+        true
     }
 
     fn tree_support_coverage_is_checked(&self) -> bool {

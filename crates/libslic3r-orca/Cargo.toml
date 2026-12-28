@@ -13,6 +13,7 @@ libslic3r-snapmaker = { path = "../libslic3r-snapmaker" }
 clipper2 = { path = "../clipper2" }
 libnoise-min = { path = "../libnoise-min" }
 eigen-min = { path = "../eigen-min" }
+libcxx-sort = { path = "../libcxx-sort" }
 
 [dev-dependencies]
 libslic3r-bambu = { path = "../libslic3r-bambu" }

@@ -117,8 +117,8 @@ pub(super) fn emit_slice_warnings(print: &Print) {
             _ => "unknown",
         };
         let mut sentence = crate::engine::engine().slice_warning_sentence(&warning.msg, &settings, &used_extruders);
-        // The engine raises it for every plate that does not suit the mode; this program has no flag that asks for the mode.
-        if warning.msg == NOT_SUPPORT_TRADITIONAL_TIMELAPSE {
+        // The engine raises it for every plate that does not suit the mode, asked for or not (`--enable-timelapse`).
+        if warning.msg == NOT_SUPPORT_TRADITIONAL_TIMELAPSE && !print.timelapse_requested {
             level = "tip";
             sentence = format!("This plate does not suit traditional timelapse, should it be switched on when the print is sent. {sentence}");
         }

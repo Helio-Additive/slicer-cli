@@ -24,6 +24,7 @@ use libslic3r::config::{
 use libslic3r::flow::Flow;
 use libslic3r::extrusion_entity::{is_perimeter, ExtrusionRole};
 use libslic3r::g_code_reader::GCodeReader;
+use libslic3r::calib::CalibMode;
 use libslic3r::g_code_writer::ostream_double;
 use libslic3r::geometry::{BoundingBox, ExPolygon, Point, Polygon, Polyline, Vec2d, Vec3d};
 use libslic3r::layer::Layer;
@@ -1272,7 +1273,7 @@ impl<'a> GCode<'a> {
         }
     }
 
-    /// GCode.cpp:11565-11617. The labels of the pressure advance calibration belong to a mode this program does not take.
+    /// GCode.cpp:11565-11617. The labels of the pressure advance pattern belong to a mode this program does not take.
     /// this function iterator PrintObject and assign a seqential id to each object.
     /// this id is used to generate unique object id for each object.
     pub(super) fn set_object_info(&self) -> String {
@@ -1283,6 +1284,10 @@ impl<'a> GCode<'a> {
             return String::new();
         }
         let mut gcode = String::new();
+        if self.calib_mode() == CalibMode::PALine {
+            // PA_Line has only one object, no EXCLUDE_OBJECT_DEFINE needed
+            return gcode;
+        }
         for inst in print.instances() {
             let center = inst.get_bounding_box().center();
             let center = print.translate_to_print_space(Vec2d::new(center.x, center.y));

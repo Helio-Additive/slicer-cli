@@ -852,8 +852,7 @@ impl<'a> GCode<'a> {
 
     /// GCode.cpp:7910-8690. `sloped` is the path itself when it is an `ExtrusionPathSloped`.
     ///
-    /// FIDELITY-NOTE: `m_config.apply(m_calib_config)` is left out, the calibration prints are refused; so is the
-    /// acceleration rule of the pointillism paths, which the shared layers do not have.
+    /// FIDELITY-NOTE: the acceleration rule of the pointillism paths is left out, which the shared layers do not have.
     pub(super) fn _extrude(&mut self, path: &ExtrusionPath, sloped: Option<&ExtrusionPathSloped>, description: &str, mut speed: f64) -> ExportResult<String> {
         let mut gcode = String::new();
         let role = path.role;
@@ -889,6 +888,9 @@ impl<'a> GCode<'a> {
 
         // compensate retraction
         gcode += &self.unretract(0.0);
+        if !self.m_calib_config.empty() {
+            self.m_config.apply(&self.m_calib_config, false).map_err(|e| e.to_string())?;
+        }
 
         // Orca: optimize for Klipper, set acceleration and jerk in one command
         let (acceleration_i, jerk) = self.acceleration_and_jerk(role);
@@ -1003,7 +1005,8 @@ impl<'a> GCode<'a> {
         // skip re-issuing the PA change tag.
         // TODO: Explore forcing evaluation of PA if a role change is happening mid extrusion.
         let adaptive_pa = self.adaptive_pressure_advance();
-        let evaluate_adaptive_pa = adaptive_pa && (!self.m_multi_flow_segment_path_pa_set || role_change);
+        let is_pa_calib = crate::calib::is_pa_calib(self.calib_mode());
+        let evaluate_adaptive_pa = !is_pa_calib && adaptive_pa && (!self.m_multi_flow_segment_path_pa_set || role_change);
         // Orca: End of dynamic PA trigger flag segment
 
         // Orca: process custom gcode for extrusion role change

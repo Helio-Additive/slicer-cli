@@ -172,6 +172,11 @@ impl Extruder {
         mm3_per_mm * self.m_e_per_mm3
     }
 
+    /// The configuration of the writer was written to.
+    pub(crate) fn set_config(&mut self, config: Arc<DynamicPrintConfig>) {
+        self.m_config = config;
+    }
+
     /// Extruder.hpp:40
     pub fn e_per_mm3(&self) -> f64 {
         self.m_e_per_mm3

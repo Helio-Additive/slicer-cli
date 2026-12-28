@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
+use crate::calib::CalibParams;
+use super::cli_plate_plan::{ProjectPlan, ProjectPlates};
 use super::{cli_arrange_model_files, cli_emit_arranged_event, cli_error_sentence, BedArrangement, CliArrangedTower};
 use crate::model::{Model, ModelInstanceEPrintVolumeState::ModelInstancePvsFullyOutside};
 use crate::print_config::config_def::DynamicPrintConfig;
@@ -92,15 +94,49 @@ pub trait RunSteps {
     /// src/cli_model_load.cpp:348-545 `load_geometry_files`
     fn load_geometry_files(&self, inputs: &[PathBuf]) -> Result<Model>;
 
-    /// src/cli_slice_plate.cpp:783-799: from the transforms to `--ensure-on-bed`, once in a run.
-    fn prepare(&self, model: &mut Model, config: &mut DynamicPrintConfig, plate: &RunPlate) -> Result<()>;
+    /// The run's input is a project with model files after it.
+    fn has_model_files_after_project(&self) -> bool {
+        false
+    }
+
+    /// src/cli_load_slice_inputs.cpp:197-215: those files' objects, after the project's in its model.
+    fn load_model_files_after_project(&self, _model: &mut Model) -> Result<()> {
+        Ok(())
+    }
+
+    /// src/cli_slice_plate.cpp:783-799: from the transforms to `--ensure-on-bed`, once in a run. `project` holds the plates of a
+    /// project file. The plates of the run come back where the steps made them anew.
+    fn prepare(&self, model: &mut Model, config: &mut DynamicPrintConfig, plate: &RunPlate, project: Option<&ProjectPlates<'_>>) -> Result<Option<ProjectPlan>>;
 
     /// src/cli_slice_plate.cpp:74-86 `plate_object_steps`: `--skip-objects`, for every plate.
     /// The loaded ids of the instances it leaves out.
     fn plate_object_steps(&self, model: &mut Model, plate: i32) -> Result<Vec<i32>>;
 
+    /// `CliRunContext::objects_arranged`: the run has placed the plate's objects itself.
+    fn objects_arranged(&self) -> bool;
+
+    /// The parameters of a calibration (src/calib_args.cpp `build_calib_params`), `None` for a print without one.
+    fn calibration(&self) -> Option<CalibParams> {
+        None
+    }
+
     /// What the steps found that explains a failure later in the run (`PlateOutcome::error_reason`).
     fn failure_reason(&self) -> String;
+}
+
+/// src/cli_plate_print.cpp:541-554 `apply_print_calibration`: after `Print::apply`, before the checks and the slicing.
+pub(super) fn apply_print_calibration(steps: Option<&dyn RunSteps>, applied: &mut crate::print::faithful::Print, print: &mut crate::print::Print) {
+    let Some(params) = steps.and_then(RunSteps::calibration) else { return };
+    let number = |v: f64| crate::g_code_writer::format_g(v, 6);
+    println!(
+        "Calibration mode: {} [start={} end={} step={}]",
+        params.mode.command_line_name(),
+        number(params.start),
+        number(params.end),
+        number(params.step)
+    );
+    print.calib_params = Some(params.clone());
+    applied.set_calib_params(params);
 }
 
 /// The arrangement of the front end's plate, as the steps ask for it.
@@ -136,18 +172,44 @@ pub fn rotate_flag_eligible(whole: &Model, rotation_given: bool) -> bool {
     super::cli_bed_fit::rotate_flag_eligible(whole, rotation_given)
 }
 
-/// Runs the steps with the run's settings, and writes the places the arrangement gave the prime towers back to them.
-/// `None` when the towers stayed where they were.
-pub(super) fn prepare(steps: &dyn RunSteps, model: &mut Model, settings: &mut serde_json::Value, plate: &RunPlate) -> Result<Option<CliArrangedTower>> {
-    let mut config = crate::print::full_print_config_from_settings(settings);
-    let before = CliArrangedTower::of(&config);
-    steps.prepare(model, &mut config, plate)?;
-    let after = CliArrangedTower::of(&config);
-    if after == before {
-        return Ok(None);
+/// What the steps made of the run's settings and plates.
+#[derive(Default)]
+pub(super) struct PreparedRun {
+    /// The places the arrangement gave the prime towers, `None` when they stayed where they were.
+    pub tower: Option<CliArrangedTower>,
+    /// `enable_prime_tower` as a positions file states it.
+    enable_prime_tower: Option<bool>,
+    pub plan: Option<ProjectPlan>,
+}
+
+impl PreparedRun {
+    /// The settings the steps changed, into the run's (src/cli_slice_plate.cpp:292-299, 566-582).
+    pub(super) fn write_settings(&self, settings: &mut serde_json::Value) {
+        if let Some(tower) = &self.tower {
+            write_tower(settings, tower);
+        }
+        if let Some(enabled) = self.enable_prime_tower {
+            settings["enable_prime_tower"] = u8::from(enabled).to_string().into();
+        }
     }
-    write_tower(settings, &after);
-    Ok(Some(after))
+}
+
+/// Runs the steps with the run's settings, and writes what they changed back to them.
+pub(super) fn prepare(
+    steps: &dyn RunSteps, model: &mut Model, settings: &mut serde_json::Value, plate: &RunPlate, project: Option<&ProjectPlates<'_>>,
+) -> Result<PreparedRun> {
+    let mut config = crate::print::full_print_config_from_settings(settings);
+    let prime_tower = |config: &DynamicPrintConfig| config.option("enable_prime_tower").and_then(|option| option.get_bool().ok());
+    let before = (CliArrangedTower::of(&config), prime_tower(&config));
+    let plan = steps.prepare(model, &mut config, plate, project)?;
+    let after = (CliArrangedTower::of(&config), prime_tower(&config));
+    let prepared = PreparedRun {
+        enable_prime_tower: after.1.filter(|_| after.1 != before.1),
+        tower: (after.0 != before.0).then_some(after.0),
+        plan,
+    };
+    prepared.write_settings(settings);
+    Ok(prepared)
 }
 
 /// The places of the prime towers into the run's settings.

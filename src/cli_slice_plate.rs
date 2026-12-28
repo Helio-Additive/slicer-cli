@@ -5,11 +5,12 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use anyhow::Result;
+use libslic3r::app_slice::cli_plate_plan::{emit_project_plan_event, plan_project_plates, ProjectPlan, ProjectPlates};
 use libslic3r::app_slice::run_steps::{self, ArrangeSwitches, RunPlate, RunStepRefusal, RunSteps, RunSwitches};
 use libslic3r::app_slice::{emit_event, ModelLoadRefusal};
 use libslic3r::model::Model;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
-use libslic3r::utils::{CLI_DATA_FILE_ERROR, CLI_FILE_NOTFOUND, CLI_NO_SUITABLE_OBJECTS_AFTER_SKIP, CLI_UNSUPPORTED_OPERATION};
+use libslic3r::utils::{CLI_DATA_FILE_ERROR, CLI_FILE_NOTFOUND, CLI_NO_SUITABLE_OBJECTS_AFTER_SKIP};
 use serde_json::json;
 
 use crate::cli_command_line::PartCOptions;
@@ -21,15 +22,20 @@ pub(crate) struct PlateSteps<'a> {
     /// Every input file, the project first.
     pub inputs: &'a [PathBuf],
     pub allow_rotations: bool,
+    /// The first input is a project and model files follow it.
+    pub model_files_after_project: bool,
     /// `PlateOutcome::error_reason`: the sentences the steps found.
     failure_reason: RefCell<Vec<String>>,
     /// `PlateOutcome::duplicate_count`
     duplicate_count: Cell<i32>,
+    objects_arranged: Cell<bool>,
 }
 
 impl<'a> PlateSteps<'a> {
     pub fn new(options: &'a PartCOptions, inputs: &'a [PathBuf], allow_rotations: bool) -> Self {
-        Self { options, inputs, allow_rotations, failure_reason: Default::default(), duplicate_count: Cell::new(0) }
+        let model_files_after_project =
+            inputs.len() > 1 && libslic3r::app_slice::classify_3mf(&inputs[0]) == libslic3r::app_slice::ThreeMfKind::Project;
+        Self { options, inputs, allow_rotations, model_files_after_project, failure_reason: Default::default(), duplicate_count: Cell::new(0), objects_arranged: Cell::new(false) }
     }
 
     /// cli_slice_plate.cpp 98-139 `transform_loaded_objects`
@@ -76,8 +82,35 @@ impl<'a> PlateSteps<'a> {
         }
     }
 
+    /// cli_slice_plate.cpp 233-333 `build_plate_arrangement_plan`: `--slice 0 --arrange 1` on a project of several plates arranges
+    /// every plate's objects together across the plates (the global arrange, BambuStudio.cpp 5628-5728, 5886-6006; OrcaSlicer.cpp
+    /// 4887-4990, 5142-5262), adding or dropping plates. `--import-positions` gives the places instead of the arrange, and each
+    /// instance is then on the plate its place is on.
+    fn build_plate_arrangement_plan(
+        &self, model: &mut Model, config: &mut DynamicPrintConfig, plate: &RunPlate, project: Option<&ProjectPlates<'_>>,
+    ) -> Result<Option<ProjectPlan>> {
+        let imported = crate::cli_import_positions::import_positions(self.options, project, model, config)?;
+        if imported.is_some() {
+            self.objects_arranged.set(true);
+        }
+        let Some(project) = project else { return Ok(None) };
+        let trailing = plate.slice_mode && self.has_model_files_after_project();
+        let global_arrange =
+            plate.slice_mode && plate.slice_plate == 0 && self.options.arrange_forced() && project.is_bbl_3mf && !trailing && plate.plate_count > 1;
+        if !trailing && !global_arrange && imported.is_none() {
+            return Ok(None);
+        }
+        // Those of `--load-filament-ids`, which is refused by name.
+        let given_filaments = BTreeSet::new();
+        let file_plates = imported.unwrap_or(plate.plate_count as usize);
+        let need_arrange = imported.is_none() && (global_arrange || self.options.arrange != 0);
+        let plan = plan_project_plates(project, model, config, file_plates, &given_filaments, need_arrange, &self.switches(), self.allow_rotations)?;
+        emit_project_plan_event(&plan, model, trailing);
+        Ok(Some(plan))
+    }
+
     /// cli_slice_plate.cpp 340-470 `arrange_plate_instances` and 471-598 `finish_run_arrangement`
-    fn arrange_plate_instances(&self, model: &mut Model, config: &mut DynamicPrintConfig, plate: &RunPlate) -> Result<()> {
+    fn arrange_plate_instances(&self, model: &mut Model, config: &mut DynamicPrintConfig, plate: &RunPlate, planned: bool) -> Result<()> {
         if !plate.slice_mode {
             return Ok(());
         }
@@ -106,14 +139,19 @@ impl<'a> PlateSteps<'a> {
                 })
             })?;
             self.duplicate_count.set(kept);
-        } else if self.options.arrange_forced() || auto_arrange_model_files {
+        } else if (self.options.arrange_forced() || auto_arrange_model_files) && !planned {
             run_steps::on_plate(model, plate.origin, |model| run_steps::arrange_on_bed(model, config, &run))?;
+            self.objects_arranged.set(true);
         }
         Ok(())
     }
 }
 
 impl RunSteps for PlateSteps<'_> {
+    fn calibration(&self) -> Option<libslic3r::calib::CalibParams> {
+        crate::calib_args::build_calib_params(&self.options.calib).ok().filter(|params| params.mode != libslic3r::calib::CalibMode::None)
+    }
+
     /// cli_startup.cpp 213-233 `read_arrange_switches`
     fn switches(&self) -> RunSwitches {
         let options = self.options;
@@ -147,22 +185,31 @@ impl RunSteps for PlateSteps<'_> {
         Ok(model)
     }
 
-    fn prepare(&self, model: &mut Model, config: &mut DynamicPrintConfig, plate: &RunPlate) -> Result<()> {
+    fn has_model_files_after_project(&self) -> bool {
+        self.model_files_after_project
+    }
+
+    /// cli_load_slice_inputs.cpp 197-215
+    fn load_model_files_after_project(&self, model: &mut Model) -> Result<()> {
+        let rest = &self.inputs[1..];
+        crate::cli_model_load::load_geometry_files(self.options, rest, 1, model, &mut self.failure_reason.borrow_mut()).map_err(|refusal| {
+            ModelLoadRefusal { path: rest[0].to_string_lossy().into_owned(), detail: Some(refusal.message), code: refusal.code }.into()
+        })
+    }
+
+    fn prepare(&self, model: &mut Model, config: &mut DynamicPrintConfig, plate: &RunPlate, project: Option<&ProjectPlates<'_>>) -> Result<Option<ProjectPlan>> {
+        // cli_load_slice_inputs.cpp 472-480
+        if self.options.given_flag("load_custom_gcodes") {
+            let plate_to_slice = if plate.slice_mode { plate.slice_plate } else { plate.plate_id };
+            crate::cli_load_custom_gcodes::apply_custom_gcodes(&self.options.load_custom_gcodes, plate_to_slice, model)?;
+        }
         self.transform_loaded_objects(model, plate)?;
         self.simplify_and_check_models(model)?;
         self.place_geometry_inputs(model, config, plate);
-        if plate.slice_mode && plate.slice_plate == 0 && self.options.arrange_forced() && !plate.geometry_input && plate.plate_count > 1 {
-            // PARTIAL: `plan_project_plates` (cli_plate_plan.cpp) is not ported.
-            let program = crate::engine_choice::current().cpp_program;
-            return Err(RunStepRefusal::new(
-                CLI_UNSUPPORTED_OPERATION,
-                format!("slicer_cli-rust does not arrange the objects of several plates together yet; use {program} for --arrange 1 with --slice 0, or --slice N"),
-            )
-            .into());
-        }
-        self.arrange_plate_instances(model, config, plate)?;
+        let plan = self.build_plate_arrangement_plan(model, config, plate, project)?;
+        self.arrange_plate_instances(model, config, plate, plan.is_some())?;
         crate::cli_run_steps::ensure_on_bed_if_asked(self.options, model);
-        Ok(())
+        Ok(plan)
     }
 
     /// cli_slice_plate.cpp 74-86 `plate_object_steps`
@@ -170,6 +217,10 @@ impl RunSteps for PlateSteps<'_> {
         crate::cli_run_steps::apply_skip_objects(self.options, model).ok_or_else(|| {
             RunStepRefusal::new(CLI_NO_SUITABLE_OBJECTS_AFTER_SKIP, format!("Every object on plate {plate} is in --skip-objects.")).into()
         })
+    }
+
+    fn objects_arranged(&self) -> bool {
+        self.objects_arranged.get()
     }
 
     fn failure_reason(&self) -> String {

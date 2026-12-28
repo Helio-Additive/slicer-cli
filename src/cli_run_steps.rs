@@ -21,8 +21,7 @@ pub(crate) struct Transformed {
 
 /// cli_run_steps.cpp 130-368 `apply_transforms`.
 ///
-/// OrcaSlicer's `--repair` and `--ground-*` are refused by the parser: `MeshRepair.cpp` and `LayOnFace.cpp` have no port. The
-/// process settings the orientation gives each object in Bambu Studio are those of `--load-settings`, which no run has here.
+/// OrcaSlicer's `--repair` is refused by the parser: `MeshRepair.cpp` has no port. The process settings the orientation gives each object in Bambu Studio are those of `--load-settings`, which no run has here.
 pub(crate) fn apply_transforms(options: &PartCOptions, model: &mut Model, plate_to_slice: i32, plate_count: i32) -> Result<Transformed, RunStepRefusal> {
     let invalid = |message: String| Err(RunStepRefusal::new(CLI_INVALID_PARAMS, message));
     let mut result = Transformed::default();
@@ -98,6 +97,7 @@ pub(crate) fn apply_transforms(options: &PartCOptions, model: &mut Model, plate_
                     object.scale(&Vec3d::new(ratio, ratio, ratio));
                 }
             }
+            "ground_largest_face" | "ground_face_normal" | "ground_face_point" => lay_on_faces(options, key, model)?,
             _ => {
                 return Err(RunStepRefusal::new(
                     CLI_UNSUPPORTED_OPERATION,
@@ -128,6 +128,77 @@ pub(crate) fn apply_transforms(options: &PartCOptions, model: &mut Model, plate_
             "message": format!("--orient: '{name}' was turned to its best printing orientation")}));
     }
     Ok(result)
+}
+
+/// `sscanf(value, "%lf,%lf,%lf%n")` over the whole text: three numbers with a comma between them.
+fn three_numbers(value: &str) -> Option<Vec3d> {
+    let mut parts = value.split(',').map(|part| part.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']).parse::<f64>().ok());
+    let v = Vec3d::new(parts.next()??, parts.next()??, parts.next()??);
+    (parts.next().is_none() && v.iter().all(|c| c.is_finite())).then_some(v)
+}
+
+/// cli_run_steps.cpp 258-339 (OrcaSlicer.cpp 5105-5160): each instance laid on one of its lay-on-face planes.
+fn lay_on_faces(options: &PartCOptions, key: &str, model: &mut Model) -> Result<(), RunStepRefusal> {
+    use libslic3r::geometry::geometry::eigen::{linear, AngleAxisd};
+    use libslic3r::geometry::geometry::Transform3d;
+    use libslic3r_orca::lay_on_face::{
+        find_largest_plane, find_plane_at_point, find_plane_by_normal, lay_on_face, lay_on_face_planes, lay_on_face_rotation,
+    };
+    let flag = format!("--{}", key.replace('_', "-"));
+    let mut at = Vec3d::zeros();
+    if key == "ground_largest_face" {
+        if !options.ground_largest_face {
+            return Ok(());
+        }
+    } else {
+        let value = if key == "ground_face_normal" { &options.ground_face_normal } else { &options.ground_face_point };
+        at = three_numbers(value)
+            .filter(|v| key != "ground_face_normal" || (v.x * v.x + v.y * v.y + v.z * v.z).sqrt() >= libslic3r::libslic3r::EPSILON)
+            .ok_or_else(|| RunStepRefusal::new(CLI_INVALID_PARAMS, format!("{flag} expects three comma-separated numbers, got \"{value}\"")))?;
+    }
+    let (mut laid, mut missed) = (0, 0);
+    for object in &mut model.objects {
+        // A model file gets its instance from the desktop placement after the transforms, so an object without one is turned
+        // itself, by the rotation an identity instance would get.
+        let no_instance = object.instances.is_empty();
+        let name = object.name.clone();
+        for i in 0..object.instances.len().max(1) {
+            let inst_matrix = if no_instance { Transform3d::identity() } else { object.instances[i].get_transformation().get_matrix_no_offset() };
+            let planes = lay_on_face_planes(object, &inst_matrix);
+            if planes.is_empty() {
+                // A small or smooth part (a sphere) has no face to rest on; the tool offers none either.
+                emit_event(&json!({"event": "config_normalized", "tag": "NoFaceToLayOn", "object": name,
+                    "message": format!("{flag}: '{name}' has no face large enough to lay on; it is left as it is")}));
+                continue;
+            }
+            let picked = match key {
+                "ground_largest_face" => find_largest_plane(&planes),
+                "ground_face_normal" => find_plane_by_normal(&planes, &at),
+                _ => find_plane_at_point(&planes, &inst_matrix, &at, 0.01),
+            };
+            let Some(plane) = picked.map(|idx| &planes[idx]) else {
+                // Only a point can miss: with several objects it usually belongs to one of them.
+                emit_event(&json!({"event": "config_normalized", "tag": "NoFaceAtPoint", "object": name,
+                    "message": format!("{flag}: no face of '{name}' contains the point; it is left as it is")}));
+                missed += 1;
+                continue;
+            };
+            if no_instance {
+                let turn = AngleAxisd::from_rotation_matrix(&linear(&lay_on_face_rotation(&plane.normal, &inst_matrix)));
+                object.rotate(turn.angle, &turn.axis);
+            } else {
+                lay_on_face(object, i, &plane.normal);
+            }
+            emit_event(&json!({"event": "model_loaded", "tag": "ObjectLaidOnFace", "object": name,
+                "instance": i, "face_area_mm2": f64::from(plane.area),
+                "message": format!("{flag}: '{name}' is laid on a face of {} mm2", (plane.area + 0.5_f32) as i32)}));
+            laid += 1;
+        }
+    }
+    if laid == 0 && missed > 0 {
+        return Err(RunStepRefusal::new(CLI_INVALID_PARAMS, format!("{flag}: no face of any object contains the point")));
+    }
+    Ok(())
 }
 
 /// cli_run_steps.cpp 157-174: every part of every object as one object.

@@ -49,7 +49,7 @@ pub struct FailureOutcome {
 
 impl FailureOutcome {
     /// `set_outcome_failure(outcome, code, detail)`
-    fn new(code: i32, detail: &str) -> Self {
+    pub(super) fn new(code: i32, detail: &str) -> Self {
         let mut error_string = cli_error_sentence(code).to_owned();
         if !detail.is_empty() {
             error_string += &format!(" {detail}");
@@ -75,6 +75,9 @@ pub fn failure_outcome(error: &anyhow::Error) -> Option<FailureOutcome> {
         }
         if let Some(refusal) = error.downcast_ref::<super::run_steps::RunStepRefusal>() {
             return Some(FailureOutcome { said: true, ..FailureOutcome::new(refusal.code, &refusal.message) });
+        }
+        if let Some(refusal) = error.downcast_ref::<super::ModelLoadRefusal>() {
+            return Some(FailureOutcome { said: true, ..FailureOutcome::new(refusal.code, refusal.detail.as_deref().unwrap_or_default()) });
         }
         if let Some(refusal) = error.downcast_ref::<super::ArrangeRefusal>() {
             return Some(FailureOutcome { said: true, ..FailureOutcome::new(refusal.code(), &refusal.detail) });

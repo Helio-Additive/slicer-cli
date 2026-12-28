@@ -47,20 +47,29 @@ impl Vec3d {
     }
     #[inline]
     fn cross(&self, o: &Vec3d) -> Vec3d {
+        // OrthoMethods.h: each coordinate is one C++ expression, which clang fuses.
         Vec3d::new(
-            self.y * o.z - self.z * o.y,
-            self.z * o.x - self.x * o.z,
-            self.x * o.y - self.y * o.x,
+            self.y.mul_add(o.z, -(self.z * o.y)),
+            self.z.mul_add(o.x, -(self.x * o.z)),
+            self.x.mul_add(o.y, -(self.y * o.x)),
         )
     }
     #[inline]
     fn dot(&self, o: &Vec3d) -> f64 {
-        self.x * o.x + self.y * o.y + self.z * o.z
+        if crate::engine::eigen_3_3() {
+            self.x * o.x + self.y * o.y + self.z * o.z
+        } else {
+            eigen_min::core::dot::dot3(&[self.x, self.y, self.z], &[o.x, o.y, o.z])
+        }
     }
     #[inline]
     fn normalize(&mut self) {
-        // Eigen `normalize()` divides by the L2 norm.
-        let n = (self.x * self.x + self.y * self.y + self.z * self.z).sqrt();
+        // Eigen `normalize()` divides by the L2 norm of a vector that is not zero.
+        let z = self.x * self.x + self.y * self.y + self.z * self.z;
+        if !(z > 0.0) {
+            return;
+        }
+        let n = z.sqrt();
         self.x /= n;
         self.y /= n;
         self.z /= n;
@@ -113,19 +122,32 @@ impl Vec3f {
     }
     #[inline]
     fn dot(&self, o: &Vec3f) -> f32 {
-        self.x * o.x + self.y * o.y + self.z * o.z
+        if crate::engine::eigen_3_3() {
+            // Redux.h of 3.3.7: no packets, the sum split in the middle.
+            self.x * o.x + (self.y * o.y + self.z * o.z)
+        } else {
+            eigen_min::core::dot::dot3f(&[self.x, self.y, self.z], &[o.x, o.y, o.z])
+        }
     }
     #[inline]
     fn cross(&self, o: &Vec3f) -> Vec3f {
         Vec3f::new(
-            self.y * o.z - self.z * o.y,
-            self.z * o.x - self.x * o.z,
-            self.x * o.y - self.y * o.x,
+            self.y.mul_add(o.z, -(self.z * o.y)),
+            self.z.mul_add(o.x, -(self.x * o.z)),
+            self.x.mul_add(o.y, -(self.y * o.x)),
         )
     }
     #[inline]
     fn normalize(&mut self) {
-        let n = (self.x * self.x + self.y * self.y + self.z * self.z).sqrt();
+        let z = if crate::engine::eigen_3_3() {
+            self.x * self.x + (self.y * self.y + self.z * self.z)
+        } else {
+            (self.x * self.x + self.y * self.y) + self.z * self.z
+        };
+        if !(z > 0.0) {
+            return;
+        }
+        let n = z.sqrt();
         self.x /= n;
         self.y /= n;
         self.z /= n;
@@ -224,10 +246,12 @@ mod quadric_edge_collapse {
         ) -> f64 {
             let m = &self.m;
             // QuadricEdgeCollapse.cpp:39-41
-            let det = m[a11] * m[a22] * m[a33] + m[a13] * m[a21] * m[a32] + m[a12] * m[a23] * m[a31]
-                - m[a13] * m[a22] * m[a31]
-                - m[a11] * m[a23] * m[a32]
-                - m[a12] * m[a21] * m[a33];
+            // One C++ expression, whose sums clang fuses from the left.
+            let det = (m[a11] * m[a22]).mul_add(m[a33], m[a13] * m[a21] * m[a32]);
+            let det = (m[a12] * m[a23]).mul_add(m[a31], det);
+            let det = (-(m[a13] * m[a22])).mul_add(m[a31], det);
+            let det = (-(m[a11] * m[a23])).mul_add(m[a32], det);
+            let det = (-(m[a12] * m[a21])).mul_add(m[a33], det);
             // QuadricEdgeCollapse.cpp:43
             det
         }
@@ -550,16 +574,15 @@ mod quadric_edge_collapse {
         let y = vertex.y();
         let z = vertex.z();
         // QuadricEdgeCollapse.cpp:427-429
-        q.at(0) * x * x
-            + 2.0 * q.at(1) * x * y
-            + 2.0 * q.at(2) * x * z
-            + 2.0 * q.at(3) * x
-            + q.at(4) * y * y
-            + 2.0 * q.at(5) * y * z
-            + 2.0 * q.at(6) * y
-            + q.at(7) * z * z
-            + 2.0 * q.at(8) * z
-            + q.at(9)
+        // One C++ expression, whose sums clang fuses from the left.
+        let e = (q.at(0) * x).mul_add(x, 2.0 * q.at(1) * x * y);
+        let e = (2.0 * q.at(2) * x).mul_add(z, e);
+        let e = (2.0 * q.at(3)).mul_add(x, e);
+        let e = (q.at(4) * y).mul_add(y, e);
+        let e = (2.0 * q.at(5) * y).mul_add(z, e);
+        let e = (2.0 * q.at(6)).mul_add(y, e);
+        let e = (q.at(7) * z).mul_add(z, e);
+        (2.0 * q.at(8)).mul_add(z, e) + q.at(9)
     }
 
     // QuadricEdgeCollapse.cpp:432-438
@@ -1272,14 +1295,10 @@ mod quadric_edge_collapse {
             // const CopyEdgeInfo &c_info = infos[i - 1];  QuadricEdgeCollapse.cpp:815
             let c_info = infos[i - 1];
             // for (uint32_t ei = c_info.start + c_info.count - 1; ei >= c_info.start; --ei)  QuadricEdgeCollapse.cpp:816
-            let mut ei = c_info.start + c_info.count - 1;
-            loop {
+            // A vertex left without triangles has a count of 0: nothing to copy.
+            for ei in (c_info.start..c_info.start + c_info.count).rev() {
                 // e_infos[ei + c_info.move] = e_infos[ei]; // copy  QuadricEdgeCollapse.cpp:817
                 e_infos[(ei + c_info.move_) as usize] = e_infos[ei as usize];
-                if ei == c_info.start {
-                    break;
-                }
-                ei -= 1;
             }
         }
 

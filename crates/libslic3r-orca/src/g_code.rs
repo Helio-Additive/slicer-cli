@@ -251,9 +251,9 @@ pub struct GCode<'a> {
     m_last_processor_extrusion_role: ExtrusionRole,
     /// How many times will change_layer() be called?
     /// change_layer() will update the progress bar.
-    m_layer_count: u32,
+    pub(crate) m_layer_count: u32,
     /// Progress bar indicator. Increments from -1 up to layer_count.
-    m_layer_index: i32,
+    pub(crate) m_layer_index: i32,
     /// Current layer processed. In sequential printing mode, only a single copy will be printed.
     /// In non-sequential mode, all its copies will be printed.
     pub(crate) m_layer: Option<&'a Layer>,

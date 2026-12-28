@@ -12,7 +12,7 @@ pub enum Request {
     Slice(SliceRequest),
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SliceRequest {
     pub input: PathBuf,
     /// R1032 (gate CLI_SEVERAL_MODEL_FILES): the further model files of a `--slice` call.
@@ -40,7 +40,7 @@ pub struct SliceRequest {
 
 /// cli_command_line.cpp 496-563 keeps official settings and raw legacy
 /// overrides separately. main.cpp 10676-10681 applies the latter last.
-#[derive(Default, Debug, Eq, PartialEq)]
+#[derive(Default, Debug, Clone, Eq, PartialEq)]
 pub struct GeometryOptions {
     pub extra_config: std::collections::BTreeMap<String, String>,
     pub overrides: std::collections::BTreeMap<String, String>,
@@ -465,6 +465,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                         no_check = Some(given);
                     } else {
                         allow_rotations = given;
+                        part_c.allow_rotations_given = true;
                     }
                 }
                 "project-settings-as-saved" => project_settings_as_saved = true,
@@ -540,12 +541,8 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     if help {
         return Ok(Request::Help);
     }
-    // A project with model files after it takes `plan_project_plates`, which is not ported; every other list of files is loaded.
-    let files_are_loaded = model_step_flags_enabled()
-        && inputs.first().is_some_and(|first| {
-            !first.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"))
-                || libslic3r::app_slice::classify_3mf(first) == libslic3r::app_slice::ThreeMfKind::GeometryOnly
-        });
+    // Every list of files is loaded; model files after a project are laid out with it (cli_plate_plan.cpp `trailing_models_port`).
+    let files_are_loaded = model_step_flags_enabled();
     if inputs.len() > 1
         && !files_are_loaded
         && slice_plate.is_none()
@@ -633,10 +630,22 @@ pub struct PartCOptions {
     /// `--plate`: 0 for every plate.
     pub plate_id: i32,
     pub simplify: SimplifyOptions,
+    pub ground_largest_face: bool,
+    /// The text of `--ground-face-normal`, read when the step runs.
+    pub ground_face_normal: String,
+    pub ground_face_point: String,
+    /// `ModeArgs::calib`
+    pub calib: crate::calib_args::CalibOptions,
+    /// `--load-custom-gcodes`
+    pub load_custom_gcodes: String,
+    /// `--import-positions`
+    pub import_positions: String,
+    /// `--allow-rotations` was given.
+    pub allow_rotations_given: bool,
 }
 
 /// The flags of the engine's own definitions, by flag: the key, and whether it is a transform.
-const MODEL_FLAGS: [(&str, &str, bool); 16] = [
+const MODEL_FLAGS: [(&str, &str, bool); 21] = [
     ("arrange", "arrange", true),
     ("repetitions", "repetitions", true),
     ("ensure-on-bed", "ensure_on_bed", true),
@@ -652,12 +661,27 @@ const MODEL_FLAGS: [(&str, &str, bool); 16] = [
     ("enable-timelapse", "enable_timelapse", false),
     ("allow-multicolor-oneplate", "allow_multicolor_oneplate", false),
     ("avoid-extrusion-cali-region", "avoid_extrusion_cali_region", false),
-    // Only of OrcaSlicer.
+    ("load-custom-gcodes", "load_custom_gcodes", false),
+    // Only of Bambu Studio (BAMBU_ONLY_FLAGS).
+    ("import-positions", "import_positions", false),
+    // Only of OrcaSlicer (ORCA_ONLY_FLAGS).
     ("align-to-y-axis", "align_to_y_axis", false),
+    ("ground-largest-face", "ground_largest_face", true),
+    ("ground-face-normal", "ground_face_normal", true),
+    ("ground-face-point", "ground_face_point", true),
 ];
 
+/// cli_flag_support.cpp 27-31 `bambu_only_keys`, those of these steps.
+const BAMBU_ONLY_FLAGS: [&str; 1] = ["import-positions"];
+
+/// cli_flag_support.cpp 34-40 `orca_only_keys`, those of these steps.
+const ORCA_ONLY_FLAGS: [&str; 5] = ["align-to-y-axis", "ground-largest-face", "ground-face-normal", "ground-face-point", "repair"];
+
 /// slicer-cli's own flags (cli_command_line.cpp `legacy_flags`).
-const OWN_MODEL_FLAGS: [&str; 6] = ["plate", "simplify", "simplify-ratio", "simplify-triangles", "simplify-objects", "simplify-keep-paint"];
+const OWN_MODEL_FLAGS: [&str; 12] = [
+    "plate", "simplify", "simplify-ratio", "simplify-triangles", "simplify-objects", "simplify-keep-paint", "calib-mode", "calib-start",
+    "calib-end", "calib-step", "calib-extruder-id", "calib-no-numbers",
+];
 
 /// cli_command_line.cpp 170-181 `parse_int_text`: `std::stol` over the whole word.
 fn parse_int_text(text: &str) -> Option<i32> {
@@ -671,7 +695,7 @@ impl PartCOptions {
 
     /// Whether a flag of these steps was given.
     pub fn is_given(&self) -> bool {
-        !self.given.is_empty() || self.plate_id != 0 || self.simplify != SimplifyOptions::default()
+        !self.given.is_empty() || self.plate_id != 0 || self.simplify != SimplifyOptions::default() || !self.calib.mode.is_empty()
     }
 
     /// `CliOptions::arrange_forced`
@@ -685,7 +709,7 @@ impl PartCOptions {
     }
 
     pub(crate) fn takes(flag: &str) -> bool {
-        MODEL_FLAGS.iter().any(|(name, ..)| *name == flag) || OWN_MODEL_FLAGS.contains(&flag)
+        MODEL_FLAGS.iter().any(|(name, ..)| *name == flag) || OWN_MODEL_FLAGS.contains(&flag) || Self::foreign_flag_refusal(flag).is_some()
     }
 
     pub(crate) fn takes_value(flag: &str) -> bool {
@@ -693,14 +717,21 @@ impl PartCOptions {
             && !matches!(
                 flag,
                 "ensure-on-bed" | "assemble" | "convert-unit" | "enable-timelapse" | "allow-multicolor-oneplate" | "avoid-extrusion-cali-region"
-                    | "align-to-y-axis" | "simplify-keep-paint"
+                    | "align-to-y-axis" | "simplify-keep-paint" | "ground-largest-face" | "repair" | "calib-no-numbers"
             )
     }
 
     /// cli_flag_support.cpp 135-161 `foreign_flag_refusal`: a flag only another engine's command line has.
     fn foreign_flag_refusal(flag: &str) -> Option<String> {
         let engine = crate::engine_choice::current();
-        (flag == "align-to-y-axis" && engine.name != "orca").then(|| {
+        if BAMBU_ONLY_FLAGS.contains(&flag) && engine.name != "bambu" {
+            let of = if engine.name == "orca" { "the OrcaSlicer engine" } else { "the Snapmaker Orca engine" };
+            return Some(format!(
+                "Error: --{flag} works only in slicer_cli (the Bambu Studio engine); {} runs {of}, which has no such flag.",
+                engine.cpp_program
+            ));
+        }
+        (ORCA_ONLY_FLAGS.contains(&flag) && engine.name != "orca").then(|| {
             let of = if engine.name == "bambu" { "the Bambu Studio engine" } else { "the Snapmaker Orca engine" };
             format!(
                 "Error: --{flag} works only in slicer_cli-orcaslicer (the OrcaSlicer engine); {} runs {of}, which has no such flag.",
@@ -750,6 +781,10 @@ impl PartCOptions {
                     _ => &mut self.scale,
                 } = option.value;
             }
+            "ground_face_normal" => self.ground_face_normal = value.to_owned(),
+            "ground_face_point" => self.ground_face_point = value.to_owned(),
+            "load_custom_gcodes" => self.load_custom_gcodes = value.to_owned(),
+            "import_positions" => self.import_positions = value.to_owned(),
             "skip_objects" | "clone_objects" => {
                 let ids = if key == "skip_objects" { &mut self.skip_objects } else { &mut self.clone_objects };
                 let mut option = ConfigOptionInts::from_values(std::mem::take(ids));
@@ -771,6 +806,7 @@ impl PartCOptions {
                     "allow_multicolor_oneplate" => self.allow_multicolor_oneplate = on,
                     "avoid_extrusion_cali_region" => self.avoid_extrusion_cali_region = on,
                     "align_to_y_axis" => self.align_to_y_axis = on,
+                    "ground_largest_face" => self.ground_largest_face = on,
                     // --assemble and --convert-unit run when they are given, whatever their value.
                     _ => {}
                 }
@@ -816,6 +852,20 @@ impl PartCOptions {
                     format!("Error: --simplify-objects expects object ids separated by commas, like 3,5,10, got '{value}'")
                 })?);
             }
+            "calib-mode" => self.calib.mode = value.to_owned(),
+            "calib-start" | "calib-end" | "calib-step" => {
+                let number: f64 = value.trim_start().parse().map_err(|_| format!("Error: --{flag} expects a number, got '{value}'\n"))?;
+                *match flag {
+                    "calib-start" => &mut self.calib.start,
+                    "calib-end" => &mut self.calib.end,
+                    _ => &mut self.calib.step,
+                } = Some(number);
+            }
+            "calib-extruder-id" => {
+                self.calib.extruder_id =
+                    parse_int_text(value).ok_or_else(|| format!("Error: --calib-extruder-id expects an integer, got '{value}'\n"))?;
+            }
+            "calib-no-numbers" => self.calib.print_numbers = false,
             _ => self.simplify.keep_paint = true,
         }
         Ok(())

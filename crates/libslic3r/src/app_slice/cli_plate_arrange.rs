@@ -110,7 +110,7 @@ pub fn bambu_prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_i
         extruder_count,
         filaments,
         boolean("enable_wrapping_detection").unwrap_or(false),
-        &box_of_bed_and_objects(config, model),
+        Some(&box_of_bed_and_objects(config, model)),
         &[],
         true,
         &[],

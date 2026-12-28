@@ -1035,6 +1035,16 @@ pub trait Engine: Send + Sync {
         sliced_filaments: usize, plate_box: &crate::bounding_box::BoundingBoxf3, exclude_boxes: &[crate::bounding_box::BoundingBoxf],
     ) -> Option<crate::app_slice::ArrangeTower>;
 
+    /// The prime towers of an arrangement over every plate of a project (cli_plate_plan.cpp `arrange_project_polygons`), by bed; their
+    /// places go into `config`. `None`: the shared front end works them out as Bambu Studio's.
+    fn front_end_project_towers(
+        &self, job: &crate::app_slice::cli_plate_plan::ProjectTowers<'_>, config: &mut crate::print_config::config_def::DynamicPrintConfig,
+    ) -> Option<Vec<(usize, crate::app_slice::cli_plate_plan::PlacedTower)>>;
+
+    /// Whether an empty plate before the last one with a printable object stays after such an arrangement
+    /// (`PartPlateList::rebuild_plates_after_arrangement`, PartPlate.cpp).
+    fn front_end_keeps_empty_plates_between(&self) -> bool;
+
     /// Which copies of the objects the check for toolpaths that cross compares
     /// (`ConflictChecker::find_inter_of_lines_in_diff_objs`, ConflictChecker.cpp).
     fn conflict_check_copies(&self) -> ConflictCheckCopies;
@@ -1042,6 +1052,10 @@ pub trait Engine: Send + Sync {
     /// Whether that check is left out when an object of the plate has layer heights of its own (Print.cpp 2735-2743 of
     /// Snapmaker Orca).
     fn conflict_check_skips_own_layer_heights(&self) -> bool;
+
+    /// Whether two objects share their layers only when they also have the same place of the layers and the same layer heights
+    /// of their own (`is_print_object_the_same` in Print.cpp).
+    fn shared_objects_have_same_layer_heights(&self) -> bool;
 
     /// Whether the STL reader takes a file for binary whose size is the header, the facet count and one record per facet,
     /// though none of the 128 bytes after its header is above 127 (admesh/stlinit.cpp 81-93 `stl_open_count_facets` in Bambu
@@ -2131,11 +2145,22 @@ mod bambu_pin {
         ) -> Option<crate::app_slice::ArrangeTower> {
             None
         }
+        fn front_end_project_towers(
+            &self, _job: &crate::app_slice::cli_plate_plan::ProjectTowers<'_>, _config: &mut crate::print_config::config_def::DynamicPrintConfig,
+        ) -> Option<Vec<(usize, crate::app_slice::cli_plate_plan::PlacedTower)>> {
+            None
+        }
+        fn front_end_keeps_empty_plates_between(&self) -> bool {
+            false
+        }
         fn conflict_check_copies(&self) -> ConflictCheckCopies {
             ConflictCheckCopies::AllOfSeveralObjects
         }
         fn conflict_check_skips_own_layer_heights(&self) -> bool {
             false
+        }
+        fn shared_objects_have_same_layer_heights(&self) -> bool {
+            true
         }
         fn stl_binary_by_facet_count(&self) -> bool {
             crate::pin_7aff212_gate("PIN_7AFF212_STL_BINARY")

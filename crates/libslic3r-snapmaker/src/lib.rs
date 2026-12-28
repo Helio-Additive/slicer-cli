@@ -106,6 +106,7 @@ pub mod aabb_tree_lines;
 pub mod arrange;
 pub mod brim;
 pub mod c_str;
+pub mod calib;
 pub mod clipper_utils;
 pub mod config;
 pub use ::libslic3r::config_access;
@@ -1200,6 +1201,17 @@ impl Engine for SnapmakerOrca {
         Some(front_end::arrange_tower(model, config, sliced_filaments, plate_box, exclude_boxes))
     }
 
+    fn front_end_project_towers(
+        &self, job: &::libslic3r::app_slice::cli_plate_plan::ProjectTowers<'_>, config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+    ) -> Option<Vec<(usize, ::libslic3r::app_slice::cli_plate_plan::PlacedTower)>> {
+        Some(front_end::project_towers(job, config))
+    }
+
+    fn front_end_keeps_empty_plates_between(&self) -> bool {
+        // PartPlate.cpp 6018-6037 of OrcaSlicer, the same here
+        true
+    }
+
     fn conflict_check_copies(&self) -> ::libslic3r::engine::ConflictCheckCopies {
         // ConflictChecker.cpp `find_inter_of_lines_in_diff_objs`: `obj->instances().front().shift`
         ::libslic3r::engine::ConflictCheckCopies::First
@@ -1208,6 +1220,11 @@ impl Engine for SnapmakerOrca {
     fn conflict_check_skips_own_layer_heights(&self) -> bool {
         // Print.cpp 2735-2743
         true
+    }
+
+    fn shared_objects_have_same_layer_heights(&self) -> bool {
+        // Print.cpp 2417-2458: neither is compared
+        false
     }
 
     fn tree_support_coverage_is_checked(&self) -> bool {
