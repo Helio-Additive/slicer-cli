@@ -3224,7 +3224,7 @@ fn slice_stl_print_files(
     // src/cli_load_slice_inputs.cpp:1448-1451
     let arrange_forced = job.run_steps.is_some_and(|steps| steps.switches().arrange_forced);
     if !arrange_forced && !overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")) {
-        crate::object_id::with_ids_given_back(|| put_tower_of_model_files_inside_plate(&mut settings_value, &mesh, inputs, tower_stated, run_model.is_some()))?;
+        crate::object_id::with_ids_given_back(|| put_tower_of_model_files_inside_plate(&mut settings_value, &mesh, inputs, tower_stated, run_model.as_ref()))?;
         if let Some(of_run) = &mut settings_of_run {
             for key in ["wipe_tower_x", "wipe_tower_y"] {
                 if let Some(place) = settings_value.get(key) {
@@ -10453,12 +10453,19 @@ fn cli_put_tower_inside_plate(config: &mut DynamicPrintConfig, model: &crate::mo
 /// one or two filaments; with the filaments the model uses the tower can be wider and must be inside the plate all the
 /// same. Gate CLI_MODEL_FILES_TOWER_INSIDE_PLATE.
 fn put_tower_of_model_files_inside_plate(
-    settings: &mut serde_json::Value, mesh: &TriangleMesh, inputs: &[std::path::PathBuf], tower_on: bool, run_loaded: bool,
+    settings: &mut serde_json::Value, mesh: &TriangleMesh, inputs: &[std::path::PathBuf], tower_on: bool, run_loaded: Option<&crate::model::Model>,
 ) -> Result<()> {
     if !crate::engine::engine().front_end_puts_towers_inside_plate() || !crate::faithful_gate("CLI_MODEL_FILES_TOWER_INSIDE_PLATE") {
         return Ok(());
     }
-    let mut model = if run_loaded {
+    // The objects of a `.3mf` that holds only geometry come with their instances: the scope holds them. TOWER_SIZE_OF_GEOMETRY_3MF
+    // (faithful); `=0`: sized without them, as for the other files.
+    let geometry_3mf = run_loaded
+        .filter(|_| inputs.iter().any(|input| input.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"))))
+        .filter(|_| crate::faithful_gate("TOWER_SIZE_OF_GEOMETRY_3MF"));
+    let mut model = if let Some(model) = geometry_3mf {
+        model.clone()
+    } else if run_loaded.is_some() {
         // The scope holds no object (below).
         crate::model::Model::new()
     } else if inputs.len() == 1 {
@@ -10484,7 +10491,7 @@ fn put_tower_of_model_files_inside_plate(
     // CLI_MODEL_FILES_TOWER_EMPTY_SCOPE=0 sizes the tower for the model's objects and says nothing of the move, as
     // before.
     let empty_scope = crate::faithful_gate("CLI_MODEL_FILES_TOWER_EMPTY_SCOPE");
-    if empty_scope {
+    if empty_scope && geometry_3mf.is_none() {
         model.objects.clear();
     }
     cli_put_tower_inside_plate(&mut config, &model, 0, 1);

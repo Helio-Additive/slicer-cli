@@ -4807,7 +4807,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
     // MMS.cpp:2217): with negative volumes the side chain segments FILLED
     // geometry (holes filled back so painted lines can match all contour
     // edges) and the result is clipped back to the holed input (cpp:2369-83).
-    // Empty/None = no negative volumes.
+    // None = no negative volumes.
     negative_slices: Option<&[ExPolygons]>,
 ) -> Vec<Vec<ExPolygons>> {
     // MultiMaterialSegmentation.cpp:2098-2105
@@ -4976,7 +4976,11 @@ pub fn multi_material_segmentation_by_painting_tier1(
     // regions are clipped back to the holed `input_expolygons` afterwards
     // (cpp:2369-83). Gate MMSEG_NEGFILL.
     let has_negative_volumes = crate::faithful_gate("MMSEG_NEGFILL")
-        && negative_slices.map_or(false, |ns| ns.iter().any(|s| !s.is_empty()));
+        && negative_slices.map_or(false, |ns| {
+            // A negative volume that cuts no layer still has the regions clipped by the input below, which starts their
+            // rings elsewhere. MMSEG_NEGATIVE_WITHOUT_SLICES (on unless =0): =0 leaves them as they are.
+            crate::faithful_gate("MMSEG_NEGATIVE_WITHOUT_SLICES") || ns.iter().any(|s| !s.is_empty())
+        });
     let input_expolygons_filled: Vec<ExPolygons> = if has_negative_volumes {
         let ns = negative_slices.unwrap();
         let mut filled: Vec<ExPolygons> = Vec::with_capacity(num_layers);
