@@ -13,13 +13,17 @@ Second job (`tower-tee`): the single-diameter tee with a prime tower placed on i
 wall meets the tee (Print.cpp 2814-2818, 5855-5888; ConflictChecker.cpp 229-241, 274-281: "WipeTower" first), and
 slicer_cli writes the G-code, exits 0 and reports the `toolpath_conflict` event (main.cpp 324-338; R1047
 CLI_TOOLPATH_CONFLICT_EVENT). With WIPE_TOWER_CONFLICT_BUCKET=0 the engine finds nothing there.
-The expected values were recorded from a slicer_cli build limited to one worker.
+Third job (`copies-*`): a project whose cube has a copy 10 mm beside it, inside it. Bambu Studio's check compares the first
+copy of every print object and finds nothing; OrcaSlicer's compares all copies (its ConflictChecker.cpp 235-290) and
+finds them. With CONFLICT_CHECK_COPIES=0 it is the other way round.
+The expected values were recorded from the slicer_cli and slicer_cli-orcaslicer builds limited to one worker.
 
 Usage: python3 gcode_path_conflicts.py <slicer_cli-rust>
 """
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -71,13 +75,46 @@ CASES = {
         },
         "open": [],
     },
+    "copies-bambu": {
+        "args": ["--engine", "bambu"],
+        "expected": {"engine": "result None", "status": 0, "stderr": None, "event": None, "plate_written": True},
+        "open": [],
+    },
+    "copies-orca": {
+        "args": ["--engine", "orca"],
+        "expected": {
+            "engine": 'Some(("Cube", "Cube", 0.0))',
+            "status": 0,
+            "stderr": None,
+            "event": {"event": "toolpath_conflict", "height": 0.0, "involves_wipe_tower": False, "layer": -1,
+                      "message": "Toolpaths of 'Cube' and 'Cube' conflict at height 0.000000",
+                      "object_a": "Cube", "object_b": "Cube", "tag": "ToolpathConflict"},
+            "plate_written": True,
+        },
+        "open": [],
+    },
 }
+
+
+def write_copies(path):
+    """calib_base.3mf with a second instance of its cube, 10 mm beside the first one."""
+    with ZipFile(ROOT / "tests/fixtures/calib_base.3mf") as project, ZipFile(path, "w") as out:
+        for name in project.namelist():
+            data = project.read(name).decode("latin-1")
+            if name == "3D/3dmodel.model":
+                item = re.search(r" *<item .*?/>\n", data).group(0)
+                data = data.replace(item, item + item.replace("127.999992", "137.999992", 1))
+            elif name == "Metadata/model_settings.config":
+                instance = re.search(r" *<model_instance>.*?</model_instance>\n", data, re.S).group(0)
+                copy = instance.replace('"instance_id" value="0"', '"instance_id" value="1"').replace("3521", "3522")
+                data = data.replace(instance, instance + copy)
+            out.writestr(name, data.encode("latin-1"))
 
 
 def run_case(binary, name, case):
     with ZipFile(ROOT / "tests/fixtures/calib_base.3mf") as project:
         settings = json.loads(project.read("Metadata/project_settings.config"))
-    settings.update(case["settings"])
+    settings.update(case.get("settings", {}))
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "settings.json").write_text(json.dumps(settings))
@@ -87,12 +124,17 @@ def run_case(binary, name, case):
             args = ["--config", "settings.json", "--slice", "1"] + case.get("args", []) + ["a.stl", "b.stl"]
             output = tmp / "plate_1.gcode"
             kind = "plate_error"
+        elif name.startswith("copies"):
+            write_copies(tmp / "copies.3mf")
+            args = case["args"] + ["--project-settings-as-saved", "-o", "out.gcode", "copies.3mf"]
+            output = tmp / "out.gcode"
+            kind = "toolpath_conflict"
         else:
             shutil.copyfile(TEE, tmp / "tee.stl")
             args = ["--config", "settings.json", "-o", "out.gcode", "tee.stl"]
             output = tmp / "out.gcode"
             kind = "toolpath_conflict"
-        env = dict(os.environ, CONFLICT_PROBE="1")
+        env = dict(os.environ, CONFLICT_PROBE="1", UNFINISHED_ENGINE="1")
         run = subprocess.run([str(binary)] + args, cwd=tmp, capture_output=True, text=True, env=env)
         probe = [l for l in run.stderr.splitlines() if l.startswith("CONFLICT_PROBE")]
         events = []
