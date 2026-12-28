@@ -3,7 +3,7 @@
 //! finalAlign) against vectors the pin's arrange wrote (tests/data/arrange_many/gen.cpp): 30 rectangular beds, every
 //! item's translation, rotation, bed index and item id. Past 16 items the AutoArranger's spatial indexes split into
 //! several nodes (faithful gate ARRANGE_RSTAR_TREE: the R*-tree of boost_rtree_rstar.rs).
-use libslic3r::arrange::{arrange, ArrangeParams, ArrangePolygon};
+use libslic3r::arrange::{arrange_bambu, ArrangeParams, ArrangePolygon};
 use libslic3r::geometry::{ExPolygon, Point, Polygon};
 use libslic3r::Coord;
 use std::io::Read;
@@ -77,7 +77,7 @@ fn arrange_many_matches_the_pin() {
         let mut selected: Vec<ArrangePolygon> = (0..m).map(|_| r.ap()).collect();
         let k = r.i() as usize;
         let unselected: Vec<ArrangePolygon> = (0..k).map(|_| r.ap()).collect();
-        assert!(arrange(&mut selected, &unselected, &bed, &params), "a rectangular or circular bed");
+        assert!(arrange_bambu(&mut selected, &unselected, &bed, &params), "a rectangular or circular bed");
         let mut got: Vec<String> = Vec::new();
         for ap in &selected {
             got.push(ap.translation.x.to_string());

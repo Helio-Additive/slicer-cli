@@ -4,7 +4,7 @@
 //! convex and concave items, 0 to 2 unselected (fixed) items, min_obj_distance, inflation, bed shrink,
 //! allow_rotations, align_to_y_axis and sequential printing: every arrangeable's translation, rotation, plate
 //! and order, bit for bit.
-use libslic3r::arrange::{arrange, ArrangeParams, ArrangePolygon};
+use libslic3r::arrange::{arrange_bambu, ArrangeParams, ArrangePolygon};
 use libslic3r::geometry::{ExPolygon, Point, Polygon};
 use libslic3r::Coord;
 use std::io::Read;
@@ -78,7 +78,7 @@ fn arrange_end_to_end_matches_the_pin() {
         let mut selected: Vec<ArrangePolygon> = (0..m).map(|_| r.ap()).collect();
         let k = r.i() as usize;
         let unselected: Vec<ArrangePolygon> = (0..k).map(|_| r.ap()).collect();
-        assert!(arrange(&mut selected, &unselected, &bed, &params), "a rectangular or circular bed");
+        assert!(arrange_bambu(&mut selected, &unselected, &bed, &params), "a rectangular or circular bed");
         let mut got: Vec<String> = Vec::new();
         for ap in &selected {
             got.push(ap.translation.x.to_string());

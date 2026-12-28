@@ -3,7 +3,7 @@
 //! against the pin (tests/data/arrange_polygon_bed/gen.cpp), every item's translation, rotation, bed index and item
 //! id. The pin's boost::geometry::within throws in the object function on some hulls and libnest2d's `_trypack`
 //! keeps a value-initialized optimizer result (faithful gate ARRANGE_POLYGON_BED_PIN).
-use libslic3r::arrange::{arrange, ArrangeParams, ArrangePolygon};
+use libslic3r::arrange::{arrange_bambu, ArrangeParams, ArrangePolygon};
 use libslic3r::geometry::{ExPolygon, Point, Polygon};
 use libslic3r::Coord;
 use std::io::Read;
@@ -77,7 +77,7 @@ fn arrange_polygon_bed_matches_the_pin() {
         let mut selected: Vec<ArrangePolygon> = (0..m).map(|_| r.ap()).collect();
         let k = r.i() as usize;
         let unselected: Vec<ArrangePolygon> = (0..k).map(|_| r.ap()).collect();
-        assert!(arrange(&mut selected, &unselected, &bed, &params), "an irregular bed (ARRANGE_POLYGON_BED_PIN)");
+        assert!(arrange_bambu(&mut selected, &unselected, &bed, &params), "an irregular bed (ARRANGE_POLYGON_BED_PIN)");
         let mut got: Vec<String> = Vec::new();
         for ap in &selected {
             got.push(ap.translation.x.to_string());

@@ -2105,8 +2105,8 @@ mod bambu_pin {
         ) -> Option<crate::app_slice::ArrangeTower> {
             None
         }
-        fn conflict_check_copies(&self) -> ConflictCheckCopies {
-            ConflictCheckCopies::AllOfSeveralObjects
+        fn conflict_check_copies(&self) -> crate::engine::ConflictCheckCopies {
+            crate::engine::ConflictCheckCopies::AllOfSeveralObjects
         }
         fn conflict_check_skips_own_layer_heights(&self) -> bool {
             false
