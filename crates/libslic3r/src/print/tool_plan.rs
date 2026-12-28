@@ -488,7 +488,10 @@ pub(super) fn plan(print: &mut faithful::Print, live: &mut [PrintObject], first_
     let (mut ordering, outputs) = ToolOrdering::from_print(&applied, config, u32::MAX, false);
     SortAndBuildData::<&dyn ToolOrderingPrintObjects>::sort_and_build_data(&mut ordering, &applied, u32::MAX, false).map_err(process_error)?;
     if ordering.is_empty() || ordering.last_extruder().is_none() {
-        return Err(crate::Error::Slicing("The print is empty. The model is not printable with current print settings.".to_owned()));
+        return Err(crate::Error::Process(crate::app_slice::ExportSlicingError {
+            kind: crate::app_slice::ExportSlicingError::SLICING_ERROR,
+            message: "The print is empty. The model is not printable with current print settings.".to_owned(),
+        }));
     }
     write_object_outputs(print, outputs);
     Ok(ToolPlan::ByLayer(ordering))

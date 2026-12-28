@@ -1476,6 +1476,18 @@ impl GCodeProcessor {
         self.m_preheat_steps = 1;
     }
 
+    /// GCodeProcessor.cpp:7345-7353
+    pub fn init_filament_maps_and_nozzle_type_when_import_only_gcode(&mut self) {
+        let extruders = libslic3r::triangle_selector::EnforcerBlockerType::extruder_max().0 as usize;
+        if self.m_filament_maps.is_empty() {
+            self.m_filament_maps = vec![1; extruders];
+        }
+        if self.m_result.nozzle_type.is_empty() {
+            // NozzleType::ntUndefine
+            self.m_result.nozzle_type = vec![0; extruders];
+        }
+    }
+
     /// GCodeProcessor.cpp:3918-3995: reads a G-code file with the settings it carries, as the stand-alone viewer does.
     pub fn process_file(&mut self, filename: &str) -> std::io::Result<()> {
         // pre-processing

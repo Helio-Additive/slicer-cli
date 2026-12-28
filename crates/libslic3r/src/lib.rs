@@ -254,6 +254,7 @@ pub mod by_object_print_data;
 pub mod calib;
 pub mod channel;
 pub mod circle;
+pub mod cli_config_def;
 pub mod clipper;
 #[path = "clipper_build_xy.rs"]
 mod clipperlib_build;

@@ -18,6 +18,8 @@ pub struct EngineChoice {
     pub app: &'static str,
     /// The C++ program built from the same source pin.
     pub cpp_program: &'static str,
+    /// The source pin of the port, as `ENGINE_COMMIT` of the C++ build (CMakeLists.txt 1228).
+    pub revision: &'static str,
     /// Whether the port follows this engine's slicing yet. A run with one that does not is refused.
     pub slices: bool,
 }
@@ -29,6 +31,7 @@ pub static ENGINES: [EngineChoice; 3] = [
         engine: &libslic3r_bambu::ENGINE,
         app: "BambuStudio",
         cpp_program: "slicer_cli",
+        revision: "7aff212",
         slices: true,
     },
     EngineChoice {
@@ -36,6 +39,7 @@ pub static ENGINES: [EngineChoice; 3] = [
         engine: &libslic3r_orca::ENGINE,
         app: "OrcaSlicer",
         cpp_program: "slicer_cli-orcaslicer",
+        revision: "74449c7",
         slices: false,
     },
     EngineChoice {
@@ -43,11 +47,27 @@ pub static ENGINES: [EngineChoice; 3] = [
         engine: &libslic3r_snapmaker::ENGINE,
         app: "Snapmaker Orca",
         cpp_program: "slicer_cli-snapmaker",
+        revision: "4e2cec3",
         slices: false,
     },
 ];
 
 impl EngineChoice {
+    /// `ENGINE_BAMBU` of the C++ front end.
+    pub fn is_bambu(&self) -> bool {
+        self.name == "bambu"
+    }
+
+    /// `ENGINE_ORCA` without `ENGINE_SNAPMAKER`: OrcaSlicer itself.
+    pub fn is_orca(&self) -> bool {
+        self.name == "orca"
+    }
+
+    /// `ENGINE_SNAPMAKER`.
+    pub fn is_snapmaker(&self) -> bool {
+        self.name == "snapmaker"
+    }
+
     /// The engine of that name.
     pub fn named(name: &str) -> Result<&'static Self, String> {
         ENGINES.iter().find(|e| e.name == name).ok_or_else(|| {
@@ -83,39 +103,33 @@ pub fn current() -> &'static EngineChoice {
 }
 
 /// The value of `--engine` on the command line, the default when it is not given. Read before the
-/// command line is parsed, which needs the engine's option table; `parse` takes the flag again and
-/// passes over it. The last one given counts, as for every other flag.
+/// command line is parsed, which needs the engine's option table; the parser takes the flag again and
+/// passes over it. The last one given counts, as for every other flag. A word is another flag's value
+/// after one that has a value in every engine; the print settings are not known here, so
+/// `--SETTING --engine NAME` names an engine.
 pub fn chosen(args: &[String]) -> Result<&'static EngineChoice, (String, i32)> {
+    use crate::cli_command_line::{split_option, takes_value_in_every_engine};
     let mut engine = &ENGINES[0];
+    if let Some(of_run_file) = crate::run_config::engine_of_run_file(args).map_err(|refusal| (format!("Error: {}", refusal.message), 1))? {
+        engine = of_run_file;
+    }
+    if !args.iter().any(|word| split_option(word).is_some_and(|(flag, _)| flag == "engine")) {
+        return Ok(engine);
+    }
     let mut words = args.iter().map(String::as_str);
     while let Some(word) = words.next() {
         if word == "--" {
             break;
         }
-        let Some(option) = word.strip_prefix("--").or_else(|| word.strip_prefix('-')) else { continue };
-        let (flag, inline) = option.split_once('=').map_or((option, None), |(flag, value)| (flag, Some(value)));
+        let Some((flag, inline)) = split_option(word) else { continue };
         if flag == "engine" {
             let value = inline.or_else(|| words.next()).ok_or_else(|| ("Error: --engine needs a value".to_owned(), 1))?;
             engine = EngineChoice::named(value).map_err(|sentence| (format!("Error: --engine: {sentence}"), CLI_INVALID_PARAMS))?;
-        } else if inline.is_none() && takes_value(flag) {
+        } else if inline.is_none() && takes_value_in_every_engine(flag) {
             words.next();
         }
     }
     Ok(engine)
-}
-
-/// The flags `cli_command_line::parse` takes with a value: the word after one is not read as
-/// `--engine`. Any other flag is refused by `parse` whatever this scan makes of it.
-fn takes_value(flag: &str) -> bool {
-    matches!(
-        flag,
-        "config" | "o" | "output" | "input" | "outputdir" | "slice" | "layer-height" | "wall-loops"
-            | "sparse-infill-density" | "nozzle-diameter" | "infill" | "perimeters" | "nozzle" | "temp"
-            | "bed-temp" | "gcode-timing"
-            // part B
-            | "printer-preset" | "process-preset" | "filament-preset" | "printer" | "machine" | "process" | "filament"
-            | "load-settings" | "load-filaments" | "uptodate-settings" | "uptodate-filaments" | "user-presets" | "replace-filament"
-    )
 }
 
 /// For unit tests of what `run` does after it has installed the engine: the default one.

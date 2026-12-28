@@ -5,7 +5,7 @@
 //! `PresetBundle::full_config()`: the defaults, then the process, printer and filament presets. Here it is the same, with
 //! each engine's own bundle.
 
-use crate::cli_command_line::PartBOptions;
+use crate::cli_options::PartBOptions;
 use crate::cli_json_config::{json_file_has_key, load_json_config};
 use crate::cli_user_presets::{import_user_presets, user_preset_canonical_names, user_presets_given, UserPresetReport};
 use crate::desktop_presets::Inherited;
@@ -539,7 +539,7 @@ fn printer_of_another_binary(name: &str) -> Option<String> {
         "orca" => (libslic3r_bambu::ENGINE.engine_profiles_dir(exe_dir)?, "BambuStudio", "slicer_cli"),
         _ => (crate::cli_printer_catalog::orca_profiles_dir(exe_dir)?, "OrcaSlicer", "slicer_cli-orcaslicer"),
     };
-    let model = crate::cli_printer_catalog::preset_printer_model(&dir, name);
+    let model = crate::cli_printer_catalog::preset_printer_model(Some(&dir), name);
     (!model.is_empty()).then(|| format!(" This printer is in {binary} ({app}); use that binary."))
 }
 

@@ -346,12 +346,14 @@ fn slice_with_steps_of_engine(
     print_config: &PrintConfig,
 ) -> Result<()> {
     object.slice_to_regions(print).map_err(slice_error)?;
-    crate::print_object_slice::warn_of_unused_xy_compensation(print, object);
+    crate::print_object_slice::warn_of_xy_compensation_with_colours(print, object);
     live.set_print_config(Arc::new(print_config.clone()));
     live.set_shared_regions(Arc::new(crate::print_object::PrintObjectRegions::with_regions(regions)));
     super::project_slice::set_painted_facets(print, object, live);
     live.layers = std::mem::take(&mut object.m_layers);
-    live.finish_model_slices()?;
+    let finished = live.finish_model_slices();
+    crate::print_object_slice::warn_of_xy_compensation_with_fuzzy_paint(print, object, live.fuzzy_painting_applies);
+    finished?;
     object.m_layers = std::mem::take(&mut live.layers);
     crate::print_object_slice::groupingVolumesForBrim(print, object, live.first_layer_replaced_by);
     object.place_layers_on_belt(print);
@@ -676,6 +678,7 @@ fn load_project(input: &Path, call: PlateCall, job: &CliJobSettings<'_>, failed:
     let converted = if crate::faithful_gate("PERCENT_LINE_WIDTHS") { super::cli_percent_widths::converted_project(input)? } else { None };
     let input = converted.as_ref().map_or(input, |converted| converted.path.as_path());
     let mut project = load_bbs_plate_and_config(input, plate_id)?;
+    super::cli_run_steps::pipe_before_plates(false);
     failed.unknown_settings = project.substitutions.unrecogized_keys.clone();
     if let Some(load_project_settings) = crate::engine::engine().load_project_settings() {
         let loaded = load_settings_of_engine(input, &mut project, slice_mode, job, load_project_settings).inspect_err(|error| {
@@ -689,6 +692,9 @@ fn load_project(input: &Path, call: PlateCall, job: &CliJobSettings<'_>, failed:
         project.loaded = Some(loaded);
     } else if crate::faithful_gate("PROJECT_UNKNOWN_SETTINGS_EVENT") {
         engine_events::emit_config_substitutions(&project.substitutions, "3mf:project_settings.config");
+    }
+    if super::other_app_project(input).is_empty() {
+        super::cli_run_steps::normative_check(&project.config, slice_mode)?;
     }
     let model = &mut project.model;
     project.replaced_places = job.replace_filaments.iter().map(|&(from, to)| replace_filament::replace_filament_on_model(model, from, to)).collect();
@@ -1361,6 +1367,7 @@ pub fn slice_mode_project_for_cli(
                 sliced.push(plate);
             }
             Err(error) => {
+                sliced.extend(failed.over_time.take().map(|plate| *plate));
                 let prepare_time_ms = prepare_time(&sliced);
                 return Err(SliceModeFailure { plate_id, error, sliced, prepare_time_ms, failed });
             }
@@ -1476,6 +1483,7 @@ fn slice_loaded_plate(
     job: CliJobSettings<'_>, verbose: bool, failed: &mut FailedPlate,
 ) -> Result<Option<SliceModePlate>> {
     let plate_index = call.index();
+    let plate_started = std::time::Instant::now();
     plate_report::told_of_plate().clear();
     // The flags as putting the settings files together left them.
     let merged = project.as_loaded.as_ref().and_then(|loaded| merged_flags(job.overrides, &loaded.flags_changed));
@@ -1535,6 +1543,8 @@ fn slice_loaded_plate(
         }
         tower_misfit = cli_plate_arrange::check_objects_inside_bed(&mut plate, &config, &arrangement)?;
     }
+    super::cli_run_steps::pipe_before_plates(true);
+    super::cli_run_steps::check_triangle_limit(&plate, call.plate_id.max(1))?;
     // src/cli_plate_print.cpp:322-334, with `--slice` and without it.
     if let Some(moved) = settings.fitted_tower.as_ref().and_then(|tower| tower.moved.as_ref()) {
         super::engine_events::emit_event(moved);
@@ -1573,6 +1583,7 @@ fn slice_loaded_plate(
         config
     };
     let full = with_bed_temperatures(settings.machine_rows.full_print_config(&settings.value));
+    super::cli_run_steps::check_strict(job.no_check)?;
     if let Some(check_applied_plate) = crate::engine::engine().check_applied_plate() {
         check_applied_plate(&plate_checks::AppliedPlate { loaded: &settings.loaded, config: &full, model: Some(&plate), plate_id: call.plate_id, allow_mix_temp: job.allows.mix_temp })?;
     }
@@ -1672,9 +1683,18 @@ fn slice_loaded_plate(
     print.set_model(plate.clone());
     print.set_extruders_model(plate);
     print.tower_misfit = tower_misfit;
+    if !call.pre_check {
+        super::cli_run_steps::pipe_plate(call.plate_id, call.progress.map_or(1, |plate| plate.count));
+    }
     match call.progress.filter(|_| !call.pre_check) {
         // src/cli_plate_print.cpp:577-608 `install_plate_progress`
-        Some(plate) => print.set_status_callback(move |percent, message| cli_emit_progress(plate, None, percent as i32, message)),
+        Some(plate) => print.set_status_callback(move |percent, message| {
+            super::cli_run_steps::pipe(super::cli_run_steps::PipeSay::Step(percent as i32, message));
+            cli_emit_progress(plate, None, percent as i32, message);
+        }),
+        None if !call.pre_check && (super::cli_run_steps::switches().progress || super::cli_run_steps::is_piped()) => {
+            print.set_status_callback(super::cli_say_progress_of_output);
+        }
         None => print.set_status_callback(|percent, message| info!("Progress: {percent}% - {message}")),
     }
     // cli_plate_print.cpp 573-590: the warning of an object that needs supports, with where.
@@ -1732,10 +1752,28 @@ fn slice_loaded_plate(
     cli_emit_filament_map_limited(&print);
     info!("Output written to: {output:?}");
     if !call.slice_mode {
+        super::check_strict_output(&print)?;
         return Ok(None);
     }
     let mut report = SliceModePlate::default();
     record_plate_statistics(&print, &mut report);
+    if crate::engine::engine().plate_report_names_nozzles() {
+        let filament_maps = print.export_filament_maps().unwrap_or_else(|| applied.get_filament_maps());
+        record_plate_nozzle_maps(&full, filament_maps, applied.get_filament_nozzle_maps(), &mut report);
+    }
+    report.triangle_count = plate_objects_of_result.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
+    report.objects.clone_from(&plate_objects_of_result);
+    report.unknown_settings = unknown_settings;
+    report.settings_replaced_by_presets = settings_replaced;
+    report.replaced_values = replaced_values;
+    let sliced_time_ms = plate_started.elapsed().as_millis() as i64;
+    if let Some(refusal) = super::cli_run_steps::slicing_time_refusal(&mut report, call.plate_id, sliced_time_ms) {
+        report.plate_id = call.plate_id;
+        report.gcode_path = output.to_string_lossy().into_owned();
+        failed.sliced(&report);
+        failed.over_time = Some(Box::new(report));
+        return Err(anyhow::Error::new(refusal));
+    }
     if slice_mode_checks {
         // src/cli_plate_print.cpp:1311: the checks after the export end the plate; its G-code stays written.
         if let Some(refusal) = post_slice_checks(&print, &plate_objects_of_result, &mut report, call.plate_id) {
@@ -1745,15 +1783,7 @@ fn slice_loaded_plate(
     }
     if let Some(plate) = call.progress {
         cli_emit_progress(plate, None, 100, "Slicing finished");
+        super::cli_run_steps::pipe(super::cli_run_steps::PipeSay::Step(100, "Slicing finished"));
     }
-    if crate::engine::engine().plate_report_names_nozzles() {
-        let filament_maps = print.export_filament_maps().unwrap_or_else(|| applied.get_filament_maps());
-        record_plate_nozzle_maps(&full, filament_maps, applied.get_filament_nozzle_maps(), &mut report);
-    }
-    report.triangle_count = plate_objects_of_result.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
-    report.objects = plate_objects_of_result;
-    report.unknown_settings = unknown_settings;
-    report.settings_replaced_by_presets = settings_replaced;
-    report.replaced_values = replaced_values;
     Ok(Some(report))
 }

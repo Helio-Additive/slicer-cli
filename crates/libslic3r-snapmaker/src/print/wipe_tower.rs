@@ -11,6 +11,8 @@ use crate::gcode::wipe_tower2::WipeTower2;
 use crate::libslic3r::scale_;
 use crate::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
 use crate::print_object_slice::local_z_plan::LocalZPlan;
+use libslic3r::app_slice::ExportSlicingError;
+use libslic3r::Error;
 use libslic3r::bounding_box::BoundingBoxf;
 use libslic3r::config::ConfigEnum;
 use libslic3r::geometry::{deg2rad, Point, Polyline, Vec2d};
@@ -93,7 +95,7 @@ struct MadeTower {
 
 /// Print.cpp:2630-2645, the step `psWipeTower` of `Print::process()`
 pub fn process_wipe_tower(live: &mut libslic3r::print::Print) -> libslic3r::Result<()> {
-    let (step, made) = make_step(live).map_err(libslic3r::Error::Slicing)?;
+    let (step, made) = make_step(live)?;
 
     if let Some(object) = live.objects_mut().first_mut() {
         // Print.cpp:3265-3281: the place in m_objects.first()->support_layers to insert the new support layers.
@@ -118,9 +120,14 @@ pub fn process_wipe_tower(live: &mut libslic3r::print::Print) -> libslic3r::Resu
     Ok(())
 }
 
-fn make_step(live: &libslic3r::print::Print) -> Result<(WipeTowerStep, MadeTower), String> {
-    let model = live.extruders_model().ok_or("the print has no model")?;
-    let print = Print::view(live, model)?;
+/// An exception of the export's code in a step of `Print::process()`.
+fn thrown_by_step(thrown: crate::g_code::Thrown) -> Error {
+    Error::Process(ExportSlicingError { kind: thrown.kind, message: thrown.message })
+}
+
+fn make_step(live: &libslic3r::print::Print) -> libslic3r::Result<(WipeTowerStep, MadeTower)> {
+    let model = live.extruders_model().ok_or_else(|| Error::Slicing("the print has no model".to_owned()))?;
+    let print = Print::view(live, model).map_err(Error::Slicing)?;
     let mut step = WipeTowerStep::default();
     let mut made = MadeTower::default();
     if print.has_wipe_tower() {
@@ -130,7 +137,10 @@ fn make_step(live: &libslic3r::print::Print) -> Result<(WipeTowerStep, MadeTower
         // filament switches.
         step.tool_ordering = ToolOrdering::new(&print, NO_EXTRUDER, false);
         if step.tool_ordering.empty() || step.tool_ordering.last_extruder() == NO_EXTRUDER {
-            return Err("The print is empty. The model is not printable with current print settings.".to_string());
+            return Err(Error::Process(ExportSlicingError {
+                kind: ExportSlicingError::SLICING_ERROR,
+                message: "The print is empty. The model is not printable with current print settings.".to_string(),
+            }));
         }
     }
     made.brim_filaments = Some(brim_filaments(&print, &step.tool_ordering));
@@ -239,12 +249,14 @@ fn mark_tower_layers(tool_ordering: &mut ToolOrdering) -> Vec<TowerLayer> {
 
 impl Print<'_> {
     /// Print.cpp:3216-3520
-    fn _make_wipe_tower(&self, step: &mut WipeTowerStep) -> Result<MadeTower, String> {
+    fn _make_wipe_tower(&self, step: &mut WipeTowerStep) -> libslic3r::Result<MadeTower> {
         let config = self.config();
         // The C++ reads the settings of a filament that does not exist.
         let (wall_filament, filaments) = (config.int("wipe_tower_filament"), config.floats("filament_diameter").len());
         if wall_filament > filaments as i32 {
-            return Err(format!("wipe_tower_filament is {wall_filament} and the print has {filaments} filaments: choose one of them, or 0 for any"));
+            return Err(Error::Slicing(format!(
+                "wipe_tower_filament is {wall_filament} and the print has {filaments} filaments: choose one of them, or 0 for any"
+            )));
         }
 
         // Get wiping matrix to get number of extruders and convert vector<double> to vector<float>:
@@ -271,7 +283,7 @@ impl Print<'_> {
 
         // Let the ToolOrdering class know there will be initial priming extrusions at the start of the print.
         let mut tool_ordering = ToolOrdering::new(self, NO_EXTRUDER, use_wipe_tower2);
-        tool_ordering.refuse_support_without_filament()?;
+        tool_ordering.refuse_support_without_filament().map_err(Error::Slicing)?;
 
         let mut made = MadeTower::default();
         if tool_ordering.has_wipe_tower() {
@@ -301,7 +313,7 @@ impl Print<'_> {
         tool_ordering: &mut ToolOrdering,
         wipe_volumes: Vec<Vec<f32>>,
         number_of_extruders: usize,
-    ) -> Result<(), String> {
+    ) -> libslic3r::Result<()> {
         let config = self.config();
         let prime_volume = config.float("prime_volume") as f32;
         let wipe_tower_height = tool_ordering.m_layer_tools.last().map_or(0., |back| back.print_z as f32);
@@ -400,13 +412,15 @@ impl Print<'_> {
         wipe_volumes: Vec<Vec<f32>>,
         number_of_extruders: usize,
         made: &mut MadeTower,
-    ) -> Result<(), String> {
+    ) -> libslic3r::Result<()> {
         let config = self.config();
         let purge_in_prime_tower = config.boolean("purge_in_prime_tower") && config.boolean("single_extruder_multi_material");
 
-        // The layers are needed for their Local-Z passes only.
-        let has_local_z_passes = self.objects().iter().any(|object| LocalZPlan::of(object).is_some());
-        let layers_to_print = if has_local_z_passes { GCode::collect_all_layers_to_print(self).map_err(|e| e.message)? } else { Vec::new() };
+        // The layers are needed for their Local-Z passes only, but collecting them tells of the empty ones (Print.cpp 3375).
+        // Gate WIPE_TOWER_COLLECTS_LAYERS (faithful). `=0`: they are collected for the passes only.
+        let has_local_z_passes =
+            libslic3r::faithful_gate("WIPE_TOWER_COLLECTS_LAYERS") || self.objects().iter().any(|object| LocalZPlan::of(object).is_some());
+        let layers_to_print = if has_local_z_passes { GCode::collect_all_layers_to_print(self).map_err(thrown_by_step)? } else { Vec::new() };
         let mut layers_to_print_idx = 0;
 
         // Initialize the wipe tower.
@@ -431,7 +445,7 @@ impl Print<'_> {
 
         // Lets go through the wipe tower layers and determine pairs of extruder changes for each
         // to pass to wipe_tower (so that it can use it for planning the layout of the tower)
-        let last_primed = *tool_ordering.all_extruders().last().ok_or("the prime tower has no filament")?;
+        let last_primed = *tool_ordering.all_extruders().last().ok_or_else(|| Error::Slicing("the prime tower has no filament".to_owned()))?;
         let mut current_extruder_id = last_primed;
         for i in 0..tool_ordering.m_layer_tools.len() {
             let no_tower_above = tool_ordering.m_layer_tools.get(i + 1).is_none_or(|above| above.wipe_tower_partitions == 0);
@@ -489,7 +503,7 @@ impl Print<'_> {
         wipe_tower.set_filament_categories(config.ints("filament_adhesiveness_category").to_vec());
 
         // Generate the wipe tower layers.
-        (data.tool_changes, data.local_z_tool_changes) = wipe_tower.generate_new()?;
+        (data.tool_changes, data.local_z_tool_changes) = wipe_tower.generate_new().map_err(Error::Slicing)?;
         data.depth = wipe_tower.get_depth();
         data.z_and_depth_pairs = wipe_tower.get_z_and_depth_pairs();
         data.local_z_reserve_boxes = wipe_tower.get_local_z_reserve_boxes();

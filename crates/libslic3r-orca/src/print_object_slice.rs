@@ -5,6 +5,7 @@ use crate::elephant_foot_compensation::elephant_foot_compensation;
 use crate::interlocking_generator::generate_interlocking_structure;
 use crate::multi_material_segmentation::{fuzzy_skin_segmentation_by_painting, multi_material_segmentation_by_painting};
 use crate::print_object::transform_hole_to_polyholes;
+use libslic3r::app_slice::ExportSlicingError;
 use libslic3r::ex_polygon::{get_extents, to_polygons};
 use libslic3r::geometry::{BoundingBox, ExPolygons, Polygons};
 use libslic3r::layer::Layer;
@@ -27,9 +28,10 @@ pub fn finish_slices(this: &mut PrintObject, painted: bool) -> Result<()> {
     transform_hole_to_polyholes(this);
 
     if this.layers().is_empty() {
-        return Err(Error::Slicing(
-            "No layers were detected. You might want to repair the model or check its size or thickness and retry.\n".into(),
-        ));
+        return Err(Error::Process(ExportSlicingError {
+            kind: ExportSlicingError::SLICING_ERROR,
+            message: "No layers were detected. You might want to repair the model or check its size or thickness and retry.\n".into(),
+        }));
     }
     Ok(())
 }

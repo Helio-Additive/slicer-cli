@@ -28,8 +28,8 @@ pub fn load_project_settings(load: ProjectLoad<'_>) -> Result<LoadedSettings, Pr
     warn_newer_project_schema(&config);
     // 153-167: another program's file is a project too where it names its printer.
     let is_project = own_application || !text(&config, "printer_settings_id").is_empty();
-    if is_project && slice_mode {
-        normative_check(&config)?;
+    if is_project {
+        ::libslic3r::app_slice::cli_run_steps::normative_check(&config, slice_mode)?;
     }
     // 1220-1240: the maker decides only a warning of `bambu_value_actions`; the load over the presets covers every project.
     let made_by_bambustudio = is_project && !snapmaker_engine_made(metadata);
@@ -65,16 +65,6 @@ fn warn_newer_project_schema(config: &DynamicPrintConfig) {
         emit_event(&json!({"event": "warning", "tag": "NewerProjectSchema", "file_schema": schema, "supported_schema": SUPPORTED,
             "message": format!("The current version of Snapmaker Orca cannot fully load this 3MF file: its project schema {schema} is newer than the {SUPPORTED} this engine reads, so settings it does not know are left out.")}));
     }
-}
-
-/// cli_run_steps.cpp:496-513 `normative_check`, on by default in the slice mode.
-pub fn normative_check(config: &DynamicPrintConfig) -> Result<(), ProjectRefusal> {
-    if config.option("post_process").and_then(|opt| opt.as_vector_base()).is_none_or(|scripts| scripts.size() == 0) {
-        return Ok(());
-    }
-    let message = "The file names post-processing scripts, which the command line does not run; clear post_process in the file (post_process = []), or turn the check off with --normative-check=0";
-    emit_event(&json!({"event": "config_refused", "tag": "NormativeCheckFailed", "message": message}));
-    Err(ProjectRefusal::new(CLI_POSTPROCESS_NOT_SUPPORTED, message))
 }
 
 /// cli_snapmaker.cpp:1188-1193 `snapmaker_engine_made`
