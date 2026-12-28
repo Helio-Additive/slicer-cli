@@ -2009,6 +2009,9 @@ fn record_plate_statistics(print: &Print, plate: &mut SliceModePlate) {
             plate.sparse_infill_density = v as f32;
         }
     }
+    if let Some(summary) = print.settings_summary {
+        (plate.layer_height, plate.wall_loops, plate.sparse_infill_density) = summary;
+    }
 }
 
 /// R1034: the slice mode of model files (main.cpp 13040-13420 with one plate): `<outputdir>/plate_1.gcode` (an
@@ -3080,6 +3083,7 @@ fn slice_stl_print_files(
     }
     // src/cli_slice_plate.cpp:783-821: the run's steps, and the plate's objects against the bed.
     let mut run_tower = None;
+    let mut settings_summary = None;
     if let (Some(steps), Some(model)) = (job.run_steps, run_model.as_mut()) {
         let plate = run_steps::RunPlate {
             geometry_input: true,
@@ -3093,6 +3097,9 @@ fn slice_stl_print_files(
         run_tower = run_steps::prepare(steps, model, &mut settings_value, &plate, None)?.tower;
         run_steps::finish_model_files(steps, model, &settings_value, &plate, job.allow_rotations)?;
         legacy_gcode.apply(&mut settings_value);
+        if run_steps::calibration_makes_geometry(job.run_steps) {
+            settings_summary = Some(run_steps::apply_calibration_geometry(steps, model, &mut settings_value, (0., 0.))?);
+        }
     }
     // `--plate N` of model files is a place in the lists that have one entry per plate.
     let plate_index = if arrange || job.run_steps.is_none() { 0 } else { usize::try_from(job.plate_id - 1).unwrap_or(0) };
@@ -3378,6 +3385,7 @@ fn slice_stl_print_files(
     // main.cpp:1456 — print.apply(model, config). Applies the resolved config +
     // default region config; objects are added separately below.
     print.apply(print_config, region_config);
+    print.settings_summary = settings_summary;
     print.set_raw_settings(raw_settings_json);
     print.config_block_settings = config_block_settings_json;
     if let Some(shrinkage) = &shrinkage {

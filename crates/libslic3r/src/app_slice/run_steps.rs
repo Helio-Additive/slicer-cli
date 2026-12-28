@@ -2,7 +2,7 @@
 //! transforms, the simplification, the placement, the arrangement). The front end has the flags and does the steps
 //! ([`RunSteps`]); here are the places in the run they are called from, and what they share with the rest of the run.
 
-use crate::config::ConfigOptionResolver;
+use crate::config::{ConfigBase, ConfigOptionResolver};
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -138,6 +138,12 @@ pub trait RunSteps {
         None
     }
 
+    /// `apply_pa_pattern` (src/calib_args.cpp:129-261): the pressure advance pattern in place of the model, with its settings.
+    /// `false` for a run without one.
+    fn calibration_geometry(&self, _model: &mut Model, _config: &mut DynamicPrintConfig) -> Result<bool> {
+        Ok(false)
+    }
+
     /// What the steps found that explains a failure later in the run (`PlateOutcome::error_reason`).
     fn failure_reason(&self) -> String;
 }
@@ -155,6 +161,40 @@ pub(super) fn apply_print_calibration(steps: Option<&dyn RunSteps>, applied: &mu
     );
     print.calib_params = Some(params.clone());
     applied.set_calib_params(params);
+}
+
+/// Whether the run prints a pattern of its own in place of the model (src/calib_args.cpp:39-42 `calib_mode_generates_geometry`).
+pub(super) fn calibration_makes_geometry(steps: Option<&dyn RunSteps>) -> bool {
+    steps.and_then(RunSteps::calibration).is_some_and(|params| params.mode == crate::calib::CalibMode::PAPattern)
+}
+
+/// src/cli_plate_print.cpp:1476-1493, in `prepare_calibration_geometry`: before `Print::apply`, which reads the model, its custom
+/// G-code and the settings. The pattern is laid out on the bed, and the plate then taken out of the project's scene as any other: past
+/// the first one, the handle is moved off the bed by the plate's `origin`, as in the C++. Returns the summary that result.json has of
+/// the settings, which the pattern does not change.
+pub(super) fn apply_calibration_geometry(
+    steps: &dyn RunSteps, model: &mut Model, settings: &mut serde_json::Value, origin: (f64, f64),
+) -> Result<(f32, i32, f32)> {
+    let before = crate::print::full_print_config_from_settings(settings);
+    let mut config = before.clone();
+    // The model of the `Print`, which the C++ makes first.
+    crate::object_id::take_ids(1);
+    if steps.calibration_geometry(model, &mut config)? {
+        let mut changed = DynamicPrintConfig::new();
+        changed.apply_only(&config, &before.diff(&config)?, true)?;
+        if let (Some(settings), serde_json::Value::Object(changed)) = (settings.as_object_mut(), super::project_presets::settings_of_config(&changed)) {
+            settings.extend(changed);
+        }
+        for instance in model.objects.iter_mut().flat_map(|object| &mut object.instances) {
+            let mut offset = instance.get_offset();
+            offset.x -= origin.0;
+            offset.y -= origin.1;
+            instance.set_offset(&offset);
+        }
+    }
+    let number = |key: &str| before.option(key).and_then(|option| option.get_float().ok()).unwrap_or(0.) as f32;
+    let walls = before.option("wall_loops").and_then(|option| option.get_int().ok()).unwrap_or(0);
+    Ok((number("layer_height"), walls, number("sparse_infill_density")))
 }
 
 /// The arrangement of the front end's plate, as the steps ask for it.

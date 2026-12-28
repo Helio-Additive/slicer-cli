@@ -1,7 +1,12 @@
-//! `src/calib_args.cpp`: the calibration parameters of the `--calib-*` flags.
-//!
-//! `apply_pa_pattern` (calib_args.cpp 135-261) is not here yet: `pressure_advance_pattern` is refused.
-use libslic3r::calib::{CalibMode, CalibParams};
+//! `src/calib_args.cpp`: the calibration parameters of the `--calib-*` flags, and the pressure advance pattern.
+
+use libslic3r::calib::{CalibMode, CalibParams, CalibPressureAdvance, CalibPressureAdvancePattern, ExtruderType, SuggestedConfigCalibPAPattern};
+use libslic3r::config::{ConfigBase, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionInt, ConfigOptionResolver};
+use libslic3r::config_access::ConfigAccess;
+use libslic3r::geometry::geometry::Vec3d;
+use libslic3r::model::Model;
+use libslic3r::print_config::config_def::DynamicPrintConfig;
+use libslic3r::triangle_mesh::make_cube;
 
 /// calib_args.hpp 15-26 `CalibOptions`
 #[derive(Debug, Clone, PartialEq)]
@@ -84,4 +89,64 @@ pub fn build_calib_params(options: &CalibOptions) -> Result<CalibParams, String>
         return refused("retraction_tower --calib-start must be less than --calib-end (the tower ascends from the start length)");
     }
     Ok(params)
+}
+
+/// calib_args.cpp 129-261 `apply_pa_pattern`, a port of BambuStudio's CalibUtils::calib_pa_pattern: the handle of the pattern in place
+/// of the model, the settings of the pattern, and its G-code as custom G-code of the layers.
+pub(crate) fn apply_pa_pattern(params: &CalibParams, config: &mut DynamicPrintConfig, model: &mut Model, is_bbl_machine: bool) -> anyhow::Result<()> {
+    let extruder_id = params.extruder_id;
+    let nozzles = if config.option("nozzle_diameter").is_some() { config.floats("nozzle_diameter") } else { &[] };
+    let nozzle = f64::from(nozzles.get(extruder_id).or(nozzles.first()).map_or(0.4, |v| *v as f32));
+
+    let suggested = SuggestedConfigCalibPAPattern::default();
+    for (key, value) in suggested.float_pairs(nozzle) {
+        config.set_key_value(&key, Box::new(ConfigOptionFloat::with_value(value)));
+    }
+    for (key, values) in &suggested.floats_pairs {
+        config.set_key_value(key, Box::new(ConfigOptionFloats::from_values(values.clone())));
+    }
+    // The widths before the speed, which reads the width the pattern prints with.
+    for (key, percent) in &suggested.nozzle_ratio_pairs {
+        config.set_key_value(key, Box::new(ConfigOptionFloat::with_value(nozzle * percent / 100.)));
+    }
+    let (line_width, layer_height) = (config.get_abs_value("line_width")?, config.get_abs_value("layer_height")?);
+    let wall_speed = CalibPressureAdvance::find_optimal_pa_speed(config, line_width, layer_height, extruder_id, extruder_id)?;
+    let mut speeds = config.floats("outer_wall_speed").to_vec();
+    let index = if extruder_id < speeds.len() { extruder_id } else { 0 };
+    if let Some(speed) = speeds.get_mut(index) {
+        *speed = f64::from(wall_speed);
+    }
+    config.set_key_value("outer_wall_speed", Box::new(ConfigOptionFloats::from_values(speeds)));
+    for (key, value) in &suggested.int_pairs {
+        config.set_key_value(key, Box::new(ConfigOptionInt::with_value(*value)));
+    }
+    config.set_deserialize_strict(&suggested.brim_pair().0, "no_brim", false)?;
+
+    // The pattern is the whole print: the handle takes the place of the loaded model, and its size comes from the pattern.
+    model.clear_objects();
+    let object = model.add_object_with_mesh("pa_pattern_handle", "", make_cube(1., 1., 1.));
+    object.config.set_key_value("extruder", Box::new(ConfigOptionInt::with_value(extruder_id as i32 + 1)));
+    object.add_instance();
+
+    let plate_origin = Vec3d::new(0., 0., 0.);
+    let mut pattern = CalibPressureAdvancePattern::new(params.clone(), config, is_bbl_machine, model, &plate_origin)?;
+    // A Bowden extruder of a Bambu Lab printer takes `M901 P` for `M900 K`.
+    let is_bowden = |config: &DynamicPrintConfig| config.ints("extruder_type").get(extruder_id) == Some(&(ExtruderType::Bowden as i32));
+    if is_bbl_machine && config.option("extruder_type").is_some() && is_bowden(config) {
+        pattern.base.set_bbl_bowden_mode();
+    }
+    let handle = &mut model.objects[0].instances[0];
+    handle.set_scaling_factor(&Vec3d::new(pattern.handle_xy_size(), pattern.handle_xy_size(), pattern.max_layer_z()));
+
+    // The pattern in the middle of the bed, from the bed's first corner on, and the handle below it.
+    let bed = if config.option("printable_area").is_some() { config.points("printable_area") } else { &[] };
+    if bed.len() >= 4 {
+        let middle = |low: f64, high: f64, size: f64| low + (high - low) / 2. - size / 2.;
+        let x = middle(bed[0].x, bed[2].x, pattern.print_size_x());
+        let y = middle(bed[0].y, bed[2].y, pattern.print_size_y());
+        pattern.set_start_offset((x, y, 0.));
+        handle.set_offset(&Vec3d::new(x, y - pattern.handle_spacing() - pattern.handle_xy_size(), 0.));
+    }
+    pattern.generate_custom_gcodes(config, is_bbl_machine, model, &plate_origin)?;
+    Ok(())
 }

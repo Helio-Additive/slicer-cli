@@ -911,6 +911,9 @@ struct ProjectSettings {
     loaded: DynamicPrintConfig,
     /// The keys whose custom G-code named a placeholder of another version, and how often.
     aliased: Option<(Vec<String>, usize)>,
+    /// The pattern of a calibration that prints one in place of the plate.
+    calibration_model: Option<Model>,
+    settings_summary: Option<(f32, i32, f32)>,
 }
 
 /// A settings file given with `--config`, as `load_json_config` reads it over the settings of the project
@@ -1292,6 +1295,14 @@ fn project_settings(
         LegacyGcode::NormalizeAndReport(_) => LegacyGcode::NormalizeAndReport(&keep).apply(&mut value),
         other => other.apply(&mut value),
     };
+    // src/cli_plate_print.cpp:1481-1493: the plate goes on as the pattern; its own objects are still to be checked against the bed.
+    let mut settings_summary = None;
+    let mut calibration_model = None;
+    if let Some(steps) = job.run_steps.filter(|_| run_steps::calibration_makes_geometry(job.run_steps)) {
+        let model = calibration_model.insert(crate::object_id::with_ids_given_back(|| plate.clone()));
+        settings_summary = Some(run_steps::apply_calibration_geometry(steps, model, &mut value, project.plate_origin(call.plate_id))?);
+    }
+    let plate = calibration_model.as_ref().unwrap_or(plate);
     let normalized = normalized_model_config(crate::print::full_print_config_from_settings(&value))?;
     apply_model_scarf_flag(&mut value, &normalized, plate);
     publish_single_nozzle_map(&mut value);
@@ -1322,7 +1333,7 @@ fn project_settings(
             filament_volume_type_given: given("filament_volume_type"),
         },
     )?;
-    Ok(Some(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, machine_rows, flat, replaced, replaced_file_values, file_variant_index, file_parent, loaded, fitted_tower, aliased: aliased.into_inner() }))
+    Ok(Some(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, machine_rows, flat, replaced, replaced_file_values, file_variant_index, file_parent, loaded, fitted_tower, aliased: aliased.into_inner(), calibration_model, settings_summary }))
 }
 
 /// src/cli_plate_print.cpp:312-315: the plate's own print sequence, unless it is that of the project.
@@ -1767,6 +1778,13 @@ fn slice_loaded_plate(
         }
         plate.objects.retain(|object| object.instances.iter().any(|instance| instance.print_volume_state != ModelInstancePvsFullyOutside));
     }
+    if let Some(pattern) = settings.calibration_model {
+        plate = pattern;
+        if call.slice_mode {
+            let scene_boxes: Vec<_> = plate.objects.iter().map(|object| (object.id().id, cli_plate_arrange::object_world_bbox(object))).collect();
+            plate_objects_of_result = plate_objects(&plate, &scene_boxes, (0., 0.));
+        }
+    }
     fill_range_layer_heights(&mut plate, &crate::print::full_print_config_from_settings(&settings.value));
 
     let (mut print_config, object_config, region_config) = load_bambustudio_settings(&settings.value)?;
@@ -1872,6 +1890,7 @@ fn slice_loaded_plate(
     print.set_model(plate.clone());
     print.set_extruders_model(plate);
     print.tower_misfit = tower_misfit;
+    print.settings_summary = settings.settings_summary;
     match call.progress.filter(|_| !call.pre_check) {
         // src/cli_plate_print.cpp:577-608 `install_plate_progress`
         Some(plate) => print.set_status_callback(move |percent, message| cli_emit_progress(plate, None, percent as i32, message)),

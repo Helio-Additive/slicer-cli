@@ -179,6 +179,15 @@ impl RunSteps for PlateSteps<'_> {
         crate::calib_args::build_calib_params(&self.options.calib).ok().filter(|params| params.mode != libslic3r::calib::CalibMode::None)
     }
 
+    /// cli_plate_print.cpp 1472-1484
+    fn calibration_geometry(&self, model: &mut Model, config: &mut DynamicPrintConfig) -> Result<bool> {
+        let Some(params) = self.calibration().filter(|params| params.mode == libslic3r::calib::CalibMode::PAPattern) else { return Ok(false) };
+        let printer = config.option("printer_model").and_then(|option| option.serialize().ok()).unwrap_or_default();
+        println!("Generating pressure-advance pattern geometry...");
+        crate::calib_args::apply_pa_pattern(&params, config, model, printer.starts_with("Bambu Lab"))?;
+        Ok(true)
+    }
+
     /// cli_startup.cpp 213-233 `read_arrange_switches`
     fn switches(&self) -> RunSwitches {
         let options = self.options;

@@ -171,6 +171,8 @@ pub struct Print {
     pub step_warnings: crate::print_base::StepWarnings,
     /// Why the plate's prime tower does not fit its bed (cli_result_json.hpp `PlateOutcome::tower_misfit`).
     pub tower_misfit: crate::app_slice::PrimeTowerMisfit,
+    /// Layer height, wall loops and infill density for result.json, when a calibration pattern has changed the settings since.
+    pub settings_summary: Option<(f32, i32, f32)>,
 
     /// Skirt extrusions (first layer outline)
     /// Print.hpp:897
@@ -845,6 +847,7 @@ impl Print {
             support_coverage_note: None,
             step_warnings: Default::default(),
             tower_misfit: Default::default(),
+            settings_summary: None,
             skirt: ExtrusionEntityCollection::new(),
             skirt_first_layer: ExtrusionEntityCollection::new(),
             brim: ExtrusionEntityCollection::new(),

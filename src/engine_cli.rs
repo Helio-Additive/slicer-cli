@@ -370,12 +370,8 @@ fn refuse_run(request: &SliceRequest, code: i32, sentence: &str) -> (String, i32
 /// src/cli_startup.cpp 236-253 `check_calibration_options`
 fn check_calibration_options(request: &SliceRequest) -> Result<(), (String, i32)> {
     let params = crate::calib_args::build_calib_params(&request.part_c.calib).map_err(|why| refuse_run(request, CLI_INVALID_PARAMS, &why))?;
-    if params.mode == libslic3r::calib::CalibMode::PAPattern {
-        let why = if crate::engine_choice::current().name == "bambu" {
-            "--calib-mode pressure_advance_pattern is not supported by slicer_cli-rust yet; use slicer_cli"
-        } else {
-            "pressure_advance_pattern is not yet supported on the OrcaSlicer engine; use a tower or pressure_advance_line calib mode instead."
-        };
+    if params.mode == libslic3r::calib::CalibMode::PAPattern && crate::engine_choice::current().name != "bambu" {
+        let why = "pressure_advance_pattern is not yet supported on the OrcaSlicer engine; use a tower or pressure_advance_line calib mode instead.";
         return Err(refuse_run(request, CLI_INVALID_PARAMS, why));
     }
     Ok(())
