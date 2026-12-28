@@ -177,6 +177,13 @@ What a run does with its models and plates before it slices works as in the C++ 
 
 `tests/rust-engine/model_steps.py` compares them with recorded answers of the three C++ programs.
 
+What a run writes beside its G-code works as in the C++ program of each engine, also after such steps
+(`src/cli_slice_export.rs`, `src/cli_plate_pictures.rs`): `--export-3mf` with the plate pictures, `--min-save` and
+`--skip-modified-gcodes`, `--export-stl`, `--export-stls`, `--export-slicedata` and `--load-slicedata`, and
+`--export-statistics`. `--export-settings` is still refused, and no `engine_log` event is told: it needs the log lines of
+every engine function in the port. `tests/rust-engine/run_outputs.py` compares the files with recorded answers of the three
+C++ programs.
+
 The files follow today's `slicer_cli` in what its front end adds to the
 engine's G-code: the header states the filament volume in cm³
 (`src/cli_plate_report.cpp` 237-279, `CLI_FILAMENT_VOLUME_CM3=0`), and the
