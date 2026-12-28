@@ -487,18 +487,27 @@ fn eigen_min_fill_adaptive_pin() -> bool {
 }
 
 /// FillAdaptive.cpp:407-410 `transform_to_world()`: `AngleAxisd(r2, Z) * AngleAxisd(r1, Y) * AngleAxisd(r0, X)`,
-/// i.e. the quaternion product `(qz * qy) * qx` (eigen-min `zyx_quaternion`).
+/// i.e. the quaternion product `(qz * qy) * qx`.
 pub fn transform_to_world_eigen() -> eigen_min::geometry::quaternion::Quaterniond {
-    eigen_min::geometry::quaternion::zyx_quaternion(&[OCTREE_ROT[0], OCTREE_ROT[1], OCTREE_ROT[2]])
+    let about = octree_quaternion;
+    em_quaternion(about(OCTREE_ROT[2], [0.0, 0.0, 1.0]).mul(&about(OCTREE_ROT[1], [0.0, 1.0, 0.0])).mul(&about(OCTREE_ROT[0], [1.0, 0.0, 0.0])))
 }
 
 /// FillAdaptive.cpp:412-415 `transform_to_octree()`: `AngleAxisd(-r0, X) * AngleAxisd(-r1, Y) * AngleAxisd(-r2, Z)`,
 /// i.e. `(qx * qy) * qz`.
 pub fn transform_to_octree_eigen() -> eigen_min::geometry::quaternion::Quaterniond {
-    use eigen_min::geometry::quaternion::Quaterniond as Q;
-    Q::from_angle_axis(-OCTREE_ROT[0], &[1.0, 0.0, 0.0])
-        .mul(&Q::from_angle_axis(-OCTREE_ROT[1], &[0.0, 1.0, 0.0]))
-        .mul(&Q::from_angle_axis(-OCTREE_ROT[2], &[0.0, 0.0, 1.0]))
+    let about = octree_quaternion;
+    em_quaternion(about(-OCTREE_ROT[0], [1.0, 0.0, 0.0]).mul(&about(-OCTREE_ROT[1], [0.0, 1.0, 0.0])).mul(&about(-OCTREE_ROT[2], [0.0, 0.0, 1.0])))
+}
+
+/// `Quaterniond(AngleAxisd(angle, axis))`, whose product (geometry.rs `eigen::Quaterniond::mul`) is the one of the Eigen the
+/// engine is built with.
+fn octree_quaternion(angle: f64, axis: [f64; 3]) -> crate::geometry::geometry::eigen::Quaterniond {
+    crate::geometry::geometry::eigen::Quaterniond::from_angle_axis(angle, &crate::geometry::geometry::Vec3d::new(axis[0], axis[1], axis[2]))
+}
+
+fn em_quaternion(q: crate::geometry::geometry::eigen::Quaterniond) -> eigen_min::geometry::quaternion::Quaterniond {
+    eigen_min::geometry::quaternion::Quaterniond { x: q.x, y: q.y, z: q.z, w: q.w }
 }
 
 /// Quaternion.h `_transformVector(v)`: `uv = vec.cross(v); uv += uv; return v + w * uv + vec.cross(uv);` (the
