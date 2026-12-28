@@ -451,6 +451,9 @@ fi
 # Run files (--config run.json): the same runs as the command line that says the same, and what is refused.
 # The transforms, the arrangement, the assemble list, the calibrations and the layout commands, as the C++ programs do them.
 expect_exit model-steps 0 -- python3 "$ROOT/tests/rust-engine/model_steps.py" "$BIN"
+
+# Small models with the settings that once gave other G-code than the C++ programs.
+expect_exit model-settings 0 -- python3 "$ROOT/tests/rust-engine/model_settings.py" "$BIN"
 expect_exit run-config 0 -- python3 "$ROOT/tests/rust-engine/run_config.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"

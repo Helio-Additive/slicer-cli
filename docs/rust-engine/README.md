@@ -513,6 +513,14 @@ Every difference that was found and fixed is kept as a regression test with the 
 python3 tests/rust-engine/benchy_settings.py target/release/slicer_cli-rust --model tests/rust-engine/fixtures/3DBenchy.stl
 ```
 
+The same script runs over other models (`--model`) and any shipped printer, process and filaments. What such runs found is in
+`tests/rust-engine/model_settings.py`, with the models in its data file; `--export <file> --hand '{"enable_support": "1"}'`
+adds a case there (`--hand '{}'` the preset alone), with the answer of the C++ program.
+
+```sh
+python3 tests/rust-engine/model_settings.py target/release/slicer_cli-rust
+```
+
 ## Scores
 
 In-order matched lines (`seq_parity.py`) against this repository's `slicer_cli`
