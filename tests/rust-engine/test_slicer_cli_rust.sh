@@ -445,6 +445,7 @@ fi
 
 # What the program lists, how it helps and what it refuses, for each engine, against its C++ program.
 if [ "${PIN_7AFF212_VERSION:-1}" != 0 ]; then
+expect_exit run-limits 0 -- python3 "$ROOT/tests/rust-engine/run_limits.py" "$BIN"
 expect_exit command-line 0 -- python3 "$ROOT/tests/rust-engine/command_line.py" "$BIN"
 fi
 # Run files (--config run.json): the same runs as the command line that says the same, and what is refused.
