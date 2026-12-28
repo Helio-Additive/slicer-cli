@@ -4,9 +4,6 @@
 //! `resolve_mixed_filaments` and `enforce_mixed_component_order` are Bambu Studio's functions word for word but for the layers
 //! an adaptive layer height swallows, which Bambu Studio alone has. The shared port does both; its lists of such layers stay
 //! empty here.
-//!
-//! FIDELITY-NOTE: partial. `m_used_mixed_filaments`, the mixed slots that print, is left out: only the sliced project file lists
-//! them, and that file is not written for this engine yet.
 
 use super::{LayerTools, ToolOrdering};
 use crate::print::{region_config, Print};
@@ -121,9 +118,20 @@ impl ToolOrdering {
     /// slot of the layers by the physical filaments it prints with.
     pub(super) fn resolve_mixed_filaments(&mut self, print: &Print<'_>) {
         let config = print.config();
-        if !has_any_mixed_filament(config.booleans("filament_is_mixed")) {
+        let is_mixed = config.booleans("filament_is_mixed");
+        // Capture mixed slots that actually appear on layers before they are expanded to
+        // physical components. Assigned-but-unused mixed slots never enter layer_tools.
+        self.m_used_mixed_filaments.clear();
+        if !has_any_mixed_filament(is_mixed) {
             return;
         }
+        let used: BTreeSet<u32> = self
+            .m_layer_tools
+            .iter()
+            .flat_map(|lt| lt.extruders.iter().copied())
+            .filter(|&ext| is_mixed.get(ext as usize).is_some_and(|&mixed| mixed != 0))
+            .collect();
+        self.m_used_mixed_filaments = used.into_iter().collect();
         let mut ordering = shared::ToolOrdering::new(ToolOrderingConfig::default());
         *ordering.layer_tools_mut() = shared_layers(&self.m_layer_tools);
         ordering.mixed_object_layers.clone_from(&self.m_mixed.objects);

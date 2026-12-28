@@ -22,12 +22,15 @@ libslic3r = { path = "crates/libslic3r" }
 libslic3r-bambu = { path = "crates/libslic3r-bambu" }
 libslic3r-orca = { path = "crates/libslic3r-orca" }
 libslic3r-snapmaker = { path = "crates/libslic3r-snapmaker" }
+eigen-min = { path = "crates/eigen-min" }
+gl-offscreen = { path = "crates/gl-offscreen" }
 anyhow = "1.0"
 base64 = "0.22.1"
 env_logger = "0.10"
 libcxx-sort = { path = "crates/libcxx-sort" }
 ordered-float = "4.2"
 regex = "1.12"
+same-file = "1.0.6"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.140"
 sha2 = "0.10"
@@ -54,6 +57,7 @@ members = [
     "crates/eigen-transform",
     "crates/eigen-min",
     "crates/eigen-transform-sys",
+    "crates/gl-offscreen",
     "crates/nanosvg",
     "crates/boost-polygon-voronoi",
     "crates/boost-voronoi-sys",

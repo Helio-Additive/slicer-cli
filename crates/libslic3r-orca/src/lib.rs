@@ -7,6 +7,7 @@
 //! Bambu Studio does everywhere else, so `slicer_cli-rust --engine orca` refuses to slice.
 
 pub mod adaptive_infill_field;
+pub mod bbs_3mf;
 pub mod belt_brim;
 pub mod belt_g_code;
 pub mod belt_purge;
@@ -692,16 +693,39 @@ impl Engine for OrcaSlicer {
     /// (4184-4188) is not read yet.
     fn project_reader(&self) -> &'static ::libslic3r::engine::ProjectReader {
         const READER: ::libslic3r::engine::ProjectReader = ::libslic3r::engine::ProjectReader {
+            cover_thumbnail_schemas: &["http://schemas.bambulab.com/"],
             applications: &["BambuStudio-", "OrcaSlicer-"],
             // bbs_3mf.cpp:199 `ORCASLICER_TAG`
             version_metadata: Some("OrcaSlicer"),
             settings_of_every_file: true,
             other_layers_end_below_int_max: false,
             centers_text_parts: true,
+            text_configurations: true,
+            auto_drop: true,
+            cad_recipe: true,
             own_plate_setting: Some(front_end::load_project_archive::own_plate_setting),
             ..::libslic3r::engine::ProjectReader::BAMBU_STUDIO
         };
         &READER
+    }
+
+    /// Print.cpp:6735-7266
+    fn cached_data_format(&self) -> &'static ::libslic3r::print::cached_data::CachedDataFormat {
+        &::libslic3r::print::cached_data::CachedDataFormat {
+            names_regions: false,
+            empties_folder: true,
+            states_degrees_and_patches: false,
+            states_support_type: true,
+            lines_in_space: true,
+            roles: ::libslic3r::print::cached_data::CachedDataFormat::ORCA_ROLES,
+            surface_types: ::libslic3r::print::cached_data::CachedDataFormat::ORCA_SURFACE_TYPES,
+            loop_roles: ::libslic3r::print::cached_data::CachedDataFormat::ORCA_LOOP_ROLES,
+            indent: "\t",
+        }
+    }
+
+    fn project_writer(&self) -> &'static ::libslic3r::engine::ProjectWriter {
+        &bbs_3mf::PROJECT_WRITER
     }
 
     fn load_project_settings(&self) -> Option<::libslic3r::engine::LoadProjectSettings> {
@@ -1271,6 +1295,11 @@ impl Engine for OrcaSlicer {
     fn stl_nearby_check_needs_tolerance(&self) -> bool {
         // admesh/connect.cpp 491-495
         ::libslic3r::faithful_gate("STL_NEARBY_CHECK_NEEDS_TOLERANCE")
+    }
+
+    fn split_keeps_other_volumes(&self) -> bool {
+        // `ModelObject::split` of Model.cpp
+        false
     }
 
     fn mesh_stats_count_non_manifold_edges(&self) -> bool {

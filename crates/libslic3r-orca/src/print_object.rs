@@ -21,7 +21,7 @@ pub fn estimate_curled_extrusions(print: &mut libslic3r::print::Print) -> libsli
         |key: &str| (0..print.num_print_regions()).any(|i| region_config(print.get_print_region(i)).booleans(key).iter().any(|&enabled| enabled != 0));
     // Only the slowdown for curled perimeters reads the curled lines, and they stay empty unless some region has overhang speed on.
     let estimates = any_region_enables("enable_overhang_speed") && any_region_enables("slowdown_for_curled_perimeters");
-    for object in print.objects_mut() {
+    for object in print.objects_mut().iter_mut().filter(|object| !object.loaded_slicing) {
         if estimates {
             libslic3r_snapmaker::support::support_spots_generator::estimate_malformations(object.layers_mut())?;
         } else {

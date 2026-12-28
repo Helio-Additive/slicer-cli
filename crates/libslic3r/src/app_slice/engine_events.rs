@@ -17,6 +17,11 @@ pub(super) fn hold_events() {
     *held_events() = Some(Vec::new());
 }
 
+/// Hold the records from here on, behind those of `held`.
+pub(super) fn hold_events_behind(held: Vec<String>) {
+    *held_events() = Some(held);
+}
+
 /// The records held since [`hold_events`]; the next ones are said again.
 pub(super) fn take_held_events() -> Vec<String> {
     held_events().take().unwrap_or_default()

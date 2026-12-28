@@ -594,6 +594,14 @@ impl Engine for BambuStudio {
         &::libslic3r::engine::ProjectReader::BAMBU_STUDIO
     }
 
+    fn cached_data_format(&self) -> &'static ::libslic3r::print::cached_data::CachedDataFormat {
+        &::libslic3r::print::cached_data::CachedDataFormat::BAMBU_STUDIO
+    }
+
+    fn project_writer(&self) -> &'static ::libslic3r::engine::ProjectWriter {
+        &::libslic3r::engine::ProjectWriter::BAMBU_STUDIO
+    }
+
     fn load_project_settings(&self) -> Option<::libslic3r::engine::LoadProjectSettings> {
         None
     }
@@ -1117,6 +1125,11 @@ impl Engine for BambuStudio {
 
     fn stl_nearby_check_needs_tolerance(&self) -> bool {
         // admesh/connect.cpp 482-505
+        false
+    }
+
+    fn split_keeps_other_volumes(&self) -> bool {
+        // Model.cpp 2720-2837
         false
     }
 

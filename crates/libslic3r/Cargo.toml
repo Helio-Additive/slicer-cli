@@ -82,6 +82,8 @@ quick-xml = "0.31"
 # C++ uses native libpng (<png.h>) which is not wasm-safe; flate2 + miniz_oxide
 # is pure-Rust and wasm-safe, already present transitively via `zip`.
 flate2 = "1.0"
+# The PNG writer of miniz.c, whose bytes stand in the G-code as text.
+miniz_oxide = "0.8.9"
 
 # Windows-specific dependencies
 [target.'cfg(windows)'.dependencies]

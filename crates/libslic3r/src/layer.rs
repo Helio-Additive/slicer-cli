@@ -2417,6 +2417,9 @@ pub struct Layer {
     /// `PrintObject::add_tree_support_layer()`, so not one of an organic tree.
     pub support_inner_tree: bool,
 
+    /// `SupportLayer::interface_id()` of a support layer.
+    pub support_interface_id: usize,
+
     /// `Layer::lslices` of a support layer, which only the layers of `TreeSupport::draw_circles()` have (those below the
     /// brim and the skirt): the live support layer keeps `SupportLayer::support_islands` in `lslices`.
     pub support_lslices: crate::geometry::ExPolygons,
@@ -2482,6 +2485,7 @@ impl Layer {
             regions: Vec::new(),
             support_fills: None,
             support_inner_tree: false,
+            support_interface_id: 0,
             support_lslices: Vec::new(),
             object_config: None,
             object_bounding_box: None,

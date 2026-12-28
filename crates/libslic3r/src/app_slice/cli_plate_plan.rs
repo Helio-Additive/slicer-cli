@@ -27,6 +27,10 @@ pub struct ProjectPlan {
     /// Instances on no plate (left off every plate, or not printable).
     pub off_plates: usize,
     pub arranged: bool,
+    /// The plates' objects and towers stand where `--import-positions` put them.
+    pub imported: bool,
+    /// `wipe_tower_x` and `wipe_tower_y` once the plan was made, before a plate's own arrangement.
+    pub towers: (Vec<f64>, Vec<f64>),
 }
 
 impl ProjectPlan {
@@ -417,9 +421,12 @@ pub fn plan_project_plates(
             }
         }
         let plate_model = |k: usize| {
-            let mut plate = crate::object_id::with_ids_given_back(Model::new);
+            // Copies with ids of their own, which the objects of the run count on from.
+            let mut plate = Model::new();
             let on_it: BTreeSet<usize> = all.iter().zip(&plates_of).filter(|(_, plate)| **plate == Some(k)).map(|(of, _)| of.0).collect();
-            plate.objects.extend(on_it.into_iter().map(|oi| model.objects[oi].clone()));
+            for oi in on_it {
+                plate.add_object_clone(&model.objects[oi]);
+            }
             plate
         };
         let job = ProjectTowers {

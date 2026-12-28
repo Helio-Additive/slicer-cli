@@ -168,8 +168,7 @@ impl GCodeProcessor {
         );
     }
 
-    /// GCodeProcessor.cpp:5303-5844. The masses of the objects (`add_object_mass`) are left out: a print that needs them is
-    /// refused.
+    /// GCodeProcessor.cpp:5303-5844
     pub(super) fn process_g1_axes(
         &mut self,
         axes: [Option<f64>; 4],
@@ -228,6 +227,14 @@ impl GCodeProcessor {
         }
 
         self.process_seams(move_type);
+
+        if move_type == EMoveType::Extrude {
+            let volume = (self.area_filament_cross_section() as f64 * delta_pos[E]) as f32;
+            self.add_object_mass(volume);
+        } else if move_type == EMoveType::Travel {
+            // GCodeProcessor.cpp:7745-7748
+            self.m_result.total_travel_distance += squared_xyz_length(&delta_pos).sqrt() as f32;
+        }
 
         // store move
         self.store_move_vertex(move_type);

@@ -31,6 +31,8 @@ pub type LoadProjectSettings =
 /// What the readers of a 3MF project (Format/bbs_3mf.cpp `_BBS_3MF_Importer`) do differently.
 #[derive(Clone, Copy, Debug)]
 pub struct ProjectReader {
+    /// What the relationship types of a file's middle and small cover picture start with.
+    pub cover_thumbnail_schemas: &'static [&'static str],
     /// The prefixes of the metadata `Application` whose files are the engine's own kind of project, each before a version.
     pub applications: &'static [&'static str],
     /// The metadata that states the version of the engine's app, which counts before the one of `Application`.
@@ -49,6 +51,14 @@ pub struct ProjectReader {
     pub fuzzy_skin_attributes: &'static [&'static str],
     /// The mesh of a text part is centered as every other part's is.
     pub centers_text_parts: bool,
+    /// The parts state the text and the shape they were embossed from as PrusaSlicer's projects do (`slic3rpe:text`).
+    pub text_configurations: bool,
+    /// The objects state whether they drop to the bed.
+    pub auto_drop: bool,
+    /// The recipe of CAD parts is kept.
+    pub cad_recipe: bool,
+    /// The parts state the group "Assemble" merged them in.
+    pub merged_groups: bool,
     /// The settings of a plate that only this engine's projects state: the option for the name and the text of a metadata.
     pub own_plate_setting: Option<PlateSetting>,
 }
@@ -59,6 +69,7 @@ pub type PlateSetting = fn(&str, &str) -> Option<(&'static str, Box<dyn crate::c
 impl ProjectReader {
     /// Bambu Studio's.
     pub const BAMBU_STUDIO: Self = Self {
+        cover_thumbnail_schemas: &["http://schemas.bambulab.com/"],
         applications: &["BambuStudio-"],
         version_metadata: None,
         settings_of_every_file: false,
@@ -68,9 +79,130 @@ impl ProjectReader {
         layer_heights_format_version: false,
         fuzzy_skin_attributes: &["paint_fuzzy_skin"],
         centers_text_parts: false,
+        text_configurations: false,
+        auto_drop: false,
+        cad_recipe: false,
+        merged_groups: false,
         own_plate_setting: None,
     };
 }
+
+/// What the writers of a 3MF project (Format/bbs_3mf.cpp `_BBS_3MF_Exporter`) and the command line's export do differently.
+#[derive(Clone, Copy, Debug)]
+pub struct ProjectWriter {
+    /// src/desktop_presets.cpp:806-850 `record_changed_settings` over the engine's own presets.
+    pub record_changed_settings: RecordChangedSettings,
+    /// `_add_content_types_file_to_archive`: the lines after the one of png.
+    pub other_content_types: &'static str,
+    /// `_rels/.rels` names a plate's picture only where the archive has it.
+    pub refers_to_written_pictures_only: bool,
+    /// A picture without light marks the plate's main picture as written (as upstream has it).
+    pub no_light_picture_counts_as_main: bool,
+    /// The relationship types of the middle and the small cover picture.
+    pub cover_thumbnail_types: [&'static str; 2],
+    /// The relationship type of a plate's G-code.
+    pub gcode_type: &'static str,
+    /// The namespace of the app's own in the model files, with the blank before it.
+    pub own_namespace: &'static str,
+    /// The metadata leaves out the designer's id, the dates, the profile's own texts and the MakerLab the file came from.
+    pub private_metadata: bool,
+    /// The prefixes of the metadata of the loaded file that are not written again.
+    pub drops_metadata_of: &'static [&'static str],
+    /// The metadata `Application`.
+    pub application: fn() -> String,
+    /// A metadata written right after `Application`: its key and value.
+    pub version_after_application: Option<(&'static str, &'static str)>,
+    /// The metadata that states the version of the format.
+    pub version_key: &'static str,
+    /// The model file of an object, from its name and its backup id.
+    pub object_file_name: fn(&str, i32) -> String,
+    /// What only Bambu Studio's projects state of the objects: the faces and identity of the parts, the type of the parts that are
+    /// no model parts, the text parts and the assembly view, the cut of every object with the size of its connectors, the part of a
+    /// brim ear, the nozzle statistics split by nozzle; the painted fuzzy skin comes before the seam.
+    pub bambu_object_data: bool,
+    /// The objects state whether they drop to the bed.
+    pub states_auto_drop: bool,
+    /// The settings of a part are escaped for XML.
+    pub escapes_part_settings: bool,
+    /// The paths of source files are not converted to this platform's.
+    pub source_paths_as_stated: bool,
+    /// The start of the element of an embossed shape.
+    pub emboss_shape_element: &'static str,
+    /// The layer height profiles are listed by the ids of the objects in the file.
+    pub layer_heights_by_object_id: bool,
+    /// The settings of a project state its print host (Config.cpp `ConfigBase::save_to_json`).
+    pub states_print_host: bool,
+    /// What a level of the settings files is indented by.
+    pub settings_indent: &'static str,
+    /// Metadata/plate_N.json states the time of the first layer.
+    pub plate_states_first_layer_time: bool,
+    /// The version in the project's settings.
+    pub settings_version: fn() -> &'static str,
+    /// The presets saved inside the project get the name they had in the loaded file.
+    pub names_embedded_presets_as_the_file: bool,
+    /// The place of an instance in the assembly view can be stored.
+    pub may_store_assembly: fn(&crate::geometry::geometry::Transform3d, &crate::geometry::geometry::Vec3d) -> bool,
+    /// The lines of a plate's own settings after `spiral_mode`: its filament map.
+    pub filament_map_lines: FilamentMapLines,
+    /// `_add_slice_info_config_file_to_archive` where the whole file differs.
+    pub slice_info: Option<SliceInfo>,
+    /// `Metadata/filament_sequence.json` is written.
+    pub writes_filament_sequence: bool,
+}
+
+/// The lines for the settings of a plate, with the project's.
+pub type FilamentMapLines =
+    fn(&mut String, &crate::print_config::config_def::DynamicPrintConfig, Option<&crate::print_config::config_def::DynamicPrintConfig>);
+
+/// The text of `Metadata/slice_info.config`.
+pub type SliceInfo = fn(&crate::format::bbs_3mf::SliceInfoParams<'_>) -> Result<String, crate::format::bbs_3mf::Bbs3mfException>;
+
+/// The settings of the project to write to a path, the presets saved inside it, and the settings that may be listed where only
+/// some may.
+pub type RecordChangedSettings = fn(
+    &str,
+    &mut crate::print_config::config_def::DynamicPrintConfig,
+    &[crate::preset::Preset],
+    Option<&std::collections::BTreeSet<String>>,
+) -> Result<(), String>;
+
+impl ProjectWriter {
+    /// Bambu Studio's.
+    pub const BAMBU_STUDIO: Self = Self {
+        record_changed_settings: crate::app_slice::record_changed_settings,
+        other_content_types: "",
+        refers_to_written_pictures_only: false,
+        no_light_picture_counts_as_main: false,
+        cover_thumbnail_types: [
+            "http://schemas.bambulab.com/package/2021/cover-thumbnail-middle",
+            "http://schemas.bambulab.com/package/2021/cover-thumbnail-small",
+        ],
+        gcode_type: "http://schemas.bambulab.com/package/2021/gcode",
+        own_namespace: " xmlns:BambuStudio=\"http://schemas.bambulab.com/package/2021\"",
+        private_metadata: false,
+        drops_metadata_of: &[],
+        application: || format!("{}-{}", crate::utils::slic3r_app_key(), engine().app_version()),
+        version_after_application: None,
+        version_key: crate::format::bbs_3mf::BBS_3MF_VERSION,
+        object_file_name: |_, backup_id| format!("3D/Objects/object_{backup_id}.model"),
+        bambu_object_data: true,
+        states_auto_drop: false,
+        escapes_part_settings: false,
+        source_paths_as_stated: false,
+        emboss_shape_element: "      <BambuStudioShape",
+        layer_heights_by_object_id: false,
+        states_print_host: false,
+        settings_indent: "    ",
+        plate_states_first_layer_time: true,
+        settings_version: || engine().app_version(),
+        names_embedded_presets_as_the_file: true,
+        may_store_assembly: |_, _| true,
+        filament_map_lines: crate::format::bbs_3mf::filament_map_lines,
+        slice_info: None,
+        writes_filament_sequence: true,
+    };
+}
+
 
 /// What the slicing asks of a belt printer (OrcaSlicer's BeltTransform.cpp and BeltSliceStrategy.cpp).
 pub trait Belt: Sync {
@@ -713,6 +845,12 @@ pub trait Engine: Send + Sync {
         build_volume: &crate::build_volume::BuildVolume,
     ) -> crate::build_volume::ObjectState;
 
+    /// What `Print::export_cached_data` stores of a slicing in the engine's own way.
+    fn cached_data_format(&self) -> &'static crate::print::cached_data::CachedDataFormat;
+
+    /// What the engine's writer of a 3MF project (Format/bbs_3mf.cpp) writes in its own way.
+    fn project_writer(&self) -> &'static ProjectWriter;
+
     /// Whether the front end corrects the filament volumes in the header of the G-code to cm3 (cli_plate_report.cpp
     /// `correct_filament_volume_line`).
     fn front_end_states_filament_volume_in_cm3(&self) -> bool;
@@ -1163,6 +1301,10 @@ pub trait Engine: Send + Sync {
     /// triangles and the points where surfaces touch apart from the open edges (TriangleMesh.cpp 46-77 in Bambu Studio). If
     /// not, `its_face_neighbors` finds the open edges and nothing counts the others (TriangleMesh.cpp 59-68 in OrcaSlicer).
     fn mesh_stats_count_non_manifold_edges(&self) -> bool;
+
+    /// Whether `ModelObject::split` gives the modifiers, the negative volumes and the support volumes of the object to the new
+    /// objects, and counts its parts alone (Snapmaker Orca's Model.cpp 2160-2382). The others leave them out.
+    fn split_keeps_other_volumes(&self) -> bool;
 
     /// Whether the engine's `libslic3r` has the change that Bambu Studio made between its pins `56a57d0` (02.09.01.70)
     /// and `7aff212` (02.09.02.65) and that `gate`, one of [`crate::PIN_7AFF212_GATES`], stands for. Bambu Studio
@@ -1867,6 +2009,12 @@ mod bambu_pin {
         fn project_reader(&self) -> &'static super::ProjectReader {
             &super::ProjectReader::BAMBU_STUDIO
         }
+        fn cached_data_format(&self) -> &'static crate::print::cached_data::CachedDataFormat {
+            &crate::print::cached_data::CachedDataFormat::BAMBU_STUDIO
+        }
+        fn project_writer(&self) -> &'static super::ProjectWriter {
+            &super::ProjectWriter::BAMBU_STUDIO
+        }
         fn load_project_settings(&self) -> Option<super::LoadProjectSettings> {
             None
         }
@@ -2299,6 +2447,9 @@ mod bambu_pin {
         }
         fn mesh_stats_count_non_manifold_edges(&self) -> bool {
             true
+        }
+        fn split_keeps_other_volumes(&self) -> bool {
+            false
         }
         fn pin_7aff212(&self, gate: &'static str) -> bool {
             crate::pin_7aff212_gate(gate)

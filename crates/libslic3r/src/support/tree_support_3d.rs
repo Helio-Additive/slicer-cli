@@ -10781,6 +10781,7 @@ pub fn live_support_layers_from_faithful(support_layers: &[pf::SupportLayer]) ->
             layer.lslices = crate::engine::engine().support_layer_live_islands(sl);
             layer.support_fills = Some(sl.support_fills.clone());
             layer.support_inner_tree = sl.layer.support_inner_tree;
+            layer.support_interface_id = sl.interface_id();
             layer.support_lslices = sl.layer.lslices.clone();
             layer
         })
@@ -10924,7 +10925,8 @@ fn assemble_print_of_size(
     }
     let num_extruders = print.m_config.option("filament_diameter").and_then(|o| o.as_vector_base()).map(|v| v.size()).unwrap_or(0);
     let num_total_filaments = crate::engine::engine().num_total_filaments(num_extruders, &new_full_config);
-    print.m_model = model.clone();
+    // `Model::assign_copy` (Model.cpp) makes no object.
+    print.m_model = crate::object_id::with_ids_given_back(|| model.clone());
     // PrintApply.cpp 1727-1730 (7aff212): the Print's model keeps the custom G-codes as they take effect, so that
     // everything reading print.model() skips the ToolChange items that do not.
     if crate::pin_7aff212!("PRINT_APPLY") {

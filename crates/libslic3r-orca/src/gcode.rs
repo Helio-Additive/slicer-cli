@@ -10,6 +10,7 @@ pub mod exclusion_volume_travel_avoidance;
 pub mod extrusion_processor;
 pub mod fan_mover;
 pub mod g_code_processor;
+pub mod g_code_statistics;
 pub mod machine_frame_transform;
 pub mod machine_kinematics;
 pub mod ordering_strategies;

@@ -171,9 +171,18 @@ impl Quaterniond {
     /// takes the axis from a 2x3 JacobiSVD with a column-pivoting QR preconditioner
     /// ([`jacobi_svd_2x3_v_col2`]).
     pub fn set_from_two_vectors(a: &V3, b: &V3) -> Self {
+        Self::set_from_two_vectors_with(a, b, dot3)
+    }
+
+    /// `setFromTwoVectors(a, b)` of Eigen 3.3.7: the same steps over its dot product, which fuses nothing.
+    pub fn set_from_two_vectors_3_3(a: &V3, b: &V3) -> Self {
+        Self::set_from_two_vectors_with(a, b, |p, q| (p[0] * q[0] + p[1] * q[1]) + p[2] * q[2])
+    }
+
+    fn set_from_two_vectors_with(a: &V3, b: &V3, dot: impl Fn(&V3, &V3) -> f64) -> Self {
         let v0 = normalized3(a);
         let v1 = normalized3(b);
-        let mut c = dot3(&v1, &v0);
+        let mut c = dot(&v1, &v0);
         // if dot == -1, vectors are nearly opposites
         if c < -1.0 + 1e-12 {
             c = maxi(c, -1.0);

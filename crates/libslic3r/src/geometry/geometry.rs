@@ -2734,7 +2734,8 @@ pub mod eigen {
             Self::of(em_quat::Quaterniond::from_rotation_matrix(&to_arr3(mat)))
         }
 
-        /// `a * b`.
+        /// `a * b`. EIGEN_3_3_TRANSFORMS (faithful): the generic product of the engine built with Eigen 3.3; `=0`:
+        /// the packet product of Eigen 5 for every engine.
         pub fn mul(&self, b: &Quaterniond) -> Quaterniond {
             if eigen_3_3_transforms() {
                 return Self::of(self.em().mul_3_3(&b.em()));
@@ -2766,6 +2767,9 @@ pub mod eigen {
 
         /// `setFromTwoVectors(a, b)`.
         pub fn set_from_two_vectors(a: &Vec3d, b: &Vec3d) -> Self {
+            if eigen_3_3_dot() {
+                return Self::of(em_quat::Quaterniond::set_from_two_vectors_3_3(&v3(a), &v3(b)));
+            }
             Self::of(em_quat::Quaterniond::set_from_two_vectors(&v3(a), &v3(b)))
         }
     }
@@ -2827,6 +2831,7 @@ pub mod eigen {
     }
 
     /// `Transform::computeRotationScaling(&rotation, &scaling)` of the linear part (eigen-min geometry/transform.rs).
+    /// EIGEN_3_3_TRANSFORMS (faithful): that of the engine built with Eigen 3.3; `=0`: that of Eigen 5 for every engine.
     pub fn compute_rotation_scaling(lin: &Matrix3d) -> (Matrix3d, Matrix3d) {
         let (r, s) = if eigen_3_3_transforms() {
             em_tr::compute_rotation_scaling_3_3(&to_arr3(lin))

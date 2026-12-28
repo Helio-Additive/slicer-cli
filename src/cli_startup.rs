@@ -239,7 +239,10 @@ pub(crate) fn check_assemble_input(o: &mut CliOptions) -> Result<(), i32> {
 /// the code. Gate CLI_GEOMETRY_ONLY_3MF_REFUSAL (`=0`: the file is sliced on the engine's defaults, as before).
 fn geometry_only_3mf_check(o: &CliOptions) -> Result<(), i32> {
     let input = Path::new(&o.input_file);
+    // A run of model actions alone needs no settings: the official programs run those on the loaded model.
+    let actions_only = !o.slice_mode && o.actions.iter().any(|action| matches!(action.as_str(), "export_stl" | "export_stls"));
     if !o.bundle_config.is_empty()
+        || actions_only
         || !libslic3r::faithful_gate("CLI_GEOMETRY_ONLY_3MF_REFUSAL")
         || classify_3mf(input) != ThreeMfKind::GeometryOnly
     {
@@ -284,6 +287,10 @@ fn geometry_only_3mf_check(o: &CliOptions) -> Result<(), i32> {
 /// Lines 346-468 `prepare_input_presets`: what a run names no printer for, and the flags it cannot give together.
 pub(crate) fn prepare_input_presets(o: &CliOptions) -> Result<(), i32> {
     geometry_only_3mf_check(o)?;
+    if !o.export_3mf.is_empty() && !o.slice_mode {
+        eprintln!("Error: --export-3mf needs --slice");
+        return Err(1);
+    }
     if let Some(why) = crate::cli_simplify::simplify_flags_refusal(&o.simplify) {
         return Err(refuse_run(o, CLI_INVALID_PARAMS, why));
     }

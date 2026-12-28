@@ -104,6 +104,7 @@ pub fn pin_e8f1aa0_gate(gate: &'static str) -> bool {
 
 pub mod aabb_tree_lines;
 pub mod arrange;
+pub mod bbs_3mf;
 pub mod brim;
 pub mod c_str;
 pub mod calib;
@@ -743,6 +744,7 @@ impl Engine for SnapmakerOrca {
     /// Format/bbs_3mf.cpp 3827-3837, 1813-1824, 1897-1903, 4243-4305, 2763-2775, 3706, 4849.
     fn project_reader(&self) -> &'static ::libslic3r::engine::ProjectReader {
         const READER: ::libslic3r::engine::ProjectReader = ::libslic3r::engine::ProjectReader {
+            cover_thumbnail_schemas: &["http://schemas.bambulab.com/", "http://schemas.snapmaker.com/"],
             applications: &["BambuStudio-", "Snapmaker_Orca-"],
             version_metadata: None,
             settings_of_every_file: true,
@@ -752,9 +754,32 @@ impl Engine for SnapmakerOrca {
             layer_heights_format_version: true,
             fuzzy_skin_attributes: &["paint_fuzzy_skin", "paint_fuzzy"],
             centers_text_parts: true,
+            text_configurations: true,
+            auto_drop: false,
+            cad_recipe: false,
+            merged_groups: true,
             own_plate_setting: None,
         };
         &READER
+    }
+
+    /// Print.cpp:4452-4970
+    fn cached_data_format(&self) -> &'static ::libslic3r::print::cached_data::CachedDataFormat {
+        &::libslic3r::print::cached_data::CachedDataFormat {
+            names_regions: false,
+            empties_folder: true,
+            states_degrees_and_patches: false,
+            states_support_type: true,
+            lines_in_space: false,
+            roles: ::libslic3r::print::cached_data::CachedDataFormat::ORCA_ROLES,
+            surface_types: ::libslic3r::print::cached_data::CachedDataFormat::ORCA_SURFACE_TYPES,
+            loop_roles: ::libslic3r::print::cached_data::CachedDataFormat::ORCA_LOOP_ROLES,
+            indent: "    ",
+        }
+    }
+
+    fn project_writer(&self) -> &'static ::libslic3r::engine::ProjectWriter {
+        &bbs_3mf::PROJECT_WRITER
     }
 
     /// Off (`SNAPMAKER_PROJECT_LOAD=0`), a project is loaded as Bambu Studio's are.
@@ -1313,6 +1338,11 @@ impl Engine for SnapmakerOrca {
     fn stl_nearby_check_needs_tolerance(&self) -> bool {
         // admesh/connect.cpp 481-505
         false
+    }
+
+    fn split_keeps_other_volumes(&self) -> bool {
+        // Model.cpp 2160-2382
+        ::libslic3r::faithful_gate("SNAPMAKER_SPLIT_KEEPS_OTHER_VOLUMES")
     }
 
     fn mesh_stats_count_non_manifold_edges(&self) -> bool {

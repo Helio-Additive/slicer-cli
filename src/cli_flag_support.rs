@@ -12,17 +12,14 @@ use crate::engine_cli::PROGRAM;
 /// the parser fills `CliOptions` with it, `--help` and `--list-flags` say that it is supported.
 pub const NOT_CARRIED_OUT: &[&str] = &[
     // The run: cli_startup.cpp, cli_pipe.cpp, cli_file_info.cpp, cli_engine_info.cpp, cli_list_*.cpp
-    "estimate-mode", "export-settings", "info", "min-save",
+    "estimate-mode", "export-settings", "info",
     // Settings files, presets and projects
     "allow-mix-temp", "allow-newer-file", "allow-substitution", "check-preset", "downward-check", "downward-settings", "filament",
     "filament-preset", "list-presets", "load-defaultfila", "load-filament-ids", "load-filaments",
     "load-settings", "machine", "old-to-new-filament-map", "printer", "printer-preset", "process", "process-preset",
-    "skip-modified-gcodes", "switch-process", "uptodate", "uptodate-filaments", "uptodate-settings", "user-presets",
+    "switch-process", "uptodate", "uptodate-filaments", "uptodate-settings", "user-presets",
     // What is done to the model, the plates and their arrangement
     "repair", "replace-filament",
-    // What a run writes
-    "export-3mf", "export-slicedata", "export-statistics", "export-stl", "export-stls", "load-slicedata", "makerlab-name",
-    "makerlab-version", "metadata-name", "metadata-value", "no-plate-pictures", "skip-useless-pick",
     // Print settings with a step of their own (cli_plate_settings.cpp, cli_nozzle_options.cpp, cli_load_settings.cpp)
     "ams-nozzle-idx", "extruder-nozzle-count", "extruder-nozzle-diameter", "extruder-nozzle-slot", "extruder-nozzle-volume-type",
     "filament-colour", "filament-map", "filament-map-mode", "filament-nozzle-map", "filament-volume-map", "filament-volume-type",

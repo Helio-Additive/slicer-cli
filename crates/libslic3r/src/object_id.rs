@@ -62,6 +62,21 @@ impl ObjectID {
 // while preserving the monotonically-increasing `++ s_last_id` semantics.
 static S_LAST_ID: AtomicUsize = AtomicUsize::new(0);
 
+/// The last id given out.
+pub fn last_id() -> usize {
+    S_LAST_ID.load(Ordering::SeqCst)
+}
+
+/// Takes the next `count` ids for objects of the C++ that have no counterpart here.
+pub fn take_ids(count: usize) {
+    S_LAST_ID.fetch_add(count, Ordering::SeqCst);
+}
+
+/// Gives back every id after `last`, a [`last_id`] of before: the next object has the one after it.
+pub fn give_ids_back_to(last: usize) {
+    S_LAST_ID.store(last, Ordering::SeqCst);
+}
+
 /// Runs `f`, which makes objects that do not outlive it, and gives their ids back. For a step that reads the run's own
 /// model in C++ and builds one of its own here. Not while another thread makes objects.
 pub fn with_ids_given_back<R>(f: impl FnOnce() -> R) -> R {
@@ -69,11 +84,6 @@ pub fn with_ids_given_back<R>(f: impl FnOnce() -> R) -> R {
     let result = f();
     S_LAST_ID.store(last, Ordering::Relaxed);
     result
-}
-
-/// Takes `count` ids for the members of an engine's class that the port has no field for.
-pub fn take_ids(count: usize) {
-    S_LAST_ID.fetch_add(count, Ordering::SeqCst);
 }
 
 // ObjectID.hpp:86 : static inline ObjectID generate_new_id() { return ObjectID(++ s_last_id); }

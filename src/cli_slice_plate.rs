@@ -8,7 +8,7 @@ use anyhow::Result;
 use libslic3r::app_slice::cli_plate_plan::{emit_project_plan_event, plan_project_plates, ProjectPlan, ProjectPlates};
 use libslic3r::app_slice::run_steps::{self, ArrangeSwitches, RunPlate, RunStepRefusal, RunSteps, RunSwitches};
 use libslic3r::app_slice::{emit_event, ModelLoadRefusal};
-use libslic3r::config::ConfigOptionResolver;
+use libslic3r::config::{ConfigOptionFloats, ConfigOptionResolver};
 use libslic3r::model::Model;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::utils::{CLI_DATA_FILE_ERROR, CLI_FILE_NOTFOUND, CLI_INVALID_PARAMS, CLI_NO_SUITABLE_OBJECTS_AFTER_SKIP};
@@ -25,6 +25,10 @@ pub(crate) struct PlateSteps<'a> {
     pub allow_rotations: bool,
     /// The first input is a project and model files follow it.
     pub model_files_after_project: bool,
+    /// `model_actions_only` (cli_run_steps.cpp 430-432): the run has actions on the model and no `--slice`.
+    pub actions_only: bool,
+    /// `--load-slicedata` and `--export-slicedata` were given.
+    pub slice_data: (bool, bool),
     /// The plates of `--load-assemble-list` (`CliRunContext::g_assemble`).
     pub assemble: Option<crate::cli_assemble::AssembleList>,
     /// `PlateOutcome::error_reason`: the sentences the steps found.
@@ -38,7 +42,16 @@ impl<'a> PlateSteps<'a> {
     pub fn new(options: &'a PartCOptions, inputs: &'a [PathBuf], allow_rotations: bool) -> Self {
         let model_files_after_project =
             inputs.len() > 1 && libslic3r::app_slice::classify_3mf(&inputs[0]) == libslic3r::app_slice::ThreeMfKind::Project;
-        Self { options, inputs, allow_rotations, model_files_after_project, assemble: None, failure_reason: Default::default(), duplicate_count: Cell::new(0), objects_arranged: Cell::new(false) }
+        Self { options, inputs, allow_rotations, model_files_after_project, actions_only: false, slice_data: (false, false), assemble: None, failure_reason: Default::default(), duplicate_count: Cell::new(0), objects_arranged: Cell::new(false) }
+    }
+
+    /// The plate of `--slice N` or `--plate N`, 0 for every plate.
+    fn plate_to_slice(&self, plate: &RunPlate) -> i32 {
+        if plate.slice_mode {
+            plate.slice_plate
+        } else {
+            self.options.plate_id
+        }
     }
 
     /// cli_slice_plate.cpp 98-139 `transform_loaded_objects`
@@ -46,7 +59,7 @@ impl<'a> PlateSteps<'a> {
         if self.options.transforms.is_empty() {
             return Ok(());
         }
-        let plate_to_slice = if plate.slice_mode { plate.slice_plate } else { plate.plate_id };
+        let plate_to_slice = self.plate_to_slice(plate);
         let done = crate::cli_run_steps::apply_transforms(self.options, model, plate_to_slice, plate.plate_count)?;
         self.duplicate_count.set(done.duplicate_count);
         if !done.note.is_empty() {
@@ -66,7 +79,12 @@ impl<'a> PlateSteps<'a> {
         }
         crate::cli_simplify::simplify_meshes(&self.options.simplify, model, &known)?;
         crate::cli_simplify::warn_large_meshes(model);
-        Ok(())
+        // cli_slice_plate.cpp 197-203
+        let (load, export) = self.slice_data;
+        match crate::cli_run_steps::check_slicedata_flags(load, export, self.duplicate_count.get()) {
+            Some(sentence) => Err(RunStepRefusal::new(CLI_INVALID_PARAMS, sentence)),
+            None => Ok(()),
+        }
     }
 
     /// cli_slice_plate.cpp 188-215 `place_geometry_inputs`
@@ -98,9 +116,10 @@ impl<'a> PlateSteps<'a> {
             self.objects_arranged.set(true);
         }
         let Some(project) = project else { return Ok(None) };
-        let trailing = plate.slice_mode && self.has_model_files_after_project();
+        let trailing = (plate.slice_mode || self.actions_only) && self.has_model_files_after_project();
+        let every_plate = if plate.slice_mode { plate.slice_plate == 0 } else { self.actions_only };
         let global_arrange =
-            plate.slice_mode && plate.slice_plate == 0 && self.options.arrange_forced() && project.is_bbl_3mf && !trailing && plate.plate_count > 1;
+            every_plate && self.options.arrange_forced() && project.is_bbl_3mf && !trailing && plate.plate_count > 1;
         if !trailing && !global_arrange && imported.is_none() {
             return Ok(None);
         }
@@ -108,7 +127,9 @@ impl<'a> PlateSteps<'a> {
         let given_filaments = BTreeSet::new();
         let file_plates = imported.unwrap_or(plate.plate_count as usize);
         let need_arrange = imported.is_none() && (global_arrange || self.options.arrange != 0);
-        let plan = plan_project_plates(project, model, config, file_plates, &given_filaments, need_arrange, &self.switches(), self.allow_rotations)?;
+        let mut plan = plan_project_plates(project, model, config, file_plates, &given_filaments, need_arrange, &self.switches(), self.allow_rotations)?;
+        plan.imported = imported.is_some();
+        plan.towers = ["wipe_tower_x", "wipe_tower_y"].map(|key| config.option(key).and_then(|option| option.as_any().downcast_ref::<ConfigOptionFloats>()).map(|option| option.values.clone()).unwrap_or_default()).into();
         emit_project_plan_event(&plan, model, trailing);
         Ok(Some(plan))
     }
@@ -133,7 +154,7 @@ impl<'a> PlateSteps<'a> {
     fn arrange_plate_instances(
         &self, model: &mut Model, config: &mut DynamicPrintConfig, plate: &RunPlate, project: Option<&ProjectPlates<'_>>, planned: bool,
     ) -> Result<()> {
-        if !plate.slice_mode {
+        if !plate.slice_mode && !self.actions_only {
             return Ok(());
         }
         let model_file_instances = if plate.geometry_input {
@@ -172,6 +193,13 @@ impl<'a> PlateSteps<'a> {
             self.objects_arranged.set(true);
         }
         Ok(())
+    }
+}
+
+impl PlateSteps<'_> {
+    /// calib_args.cpp 39-42 `calib_mode_generates_geometry`
+    fn makes_geometry(&self) -> bool {
+        self.calibration().is_some_and(|params| params.mode == libslic3r::calib::CalibMode::PAPattern)
     }
 }
 
@@ -252,7 +280,7 @@ impl RunSteps for PlateSteps<'_> {
     fn prepare(&self, model: &mut Model, config: &mut DynamicPrintConfig, plate: &RunPlate, project: Option<&ProjectPlates<'_>>) -> Result<Option<ProjectPlan>> {
         // cli_load_slice_inputs.cpp 472-480
         if self.options.given_flag("load_custom_gcodes") {
-            let plate_to_slice = if plate.slice_mode { plate.slice_plate } else { plate.plate_id };
+            let plate_to_slice = self.plate_to_slice(plate);
             crate::cli_load_custom_gcodes::apply_custom_gcodes(&self.options.load_custom_gcodes, plate_to_slice, model)?;
         }
         // cli_slice_plate.cpp 138-147 and 346-424: the plates of an assemble list, which have an arrange of their own.
@@ -269,6 +297,10 @@ impl RunSteps for PlateSteps<'_> {
         self.transform_loaded_objects(model, plate)?;
         self.simplify_and_check_models(model)?;
         self.place_geometry_inputs(model, config, plate);
+        // cli_slice_plate.cpp 273, 301, 465 and 659: a print that makes its own model is not arranged.
+        if self.makes_geometry() {
+            return Ok(None);
+        }
         let plan = self.build_plate_arrangement_plan(model, config, plate, project)?;
         self.arrange_plate_instances(model, config, plate, project, plan.is_some())?;
         crate::cli_run_steps::ensure_on_bed_if_asked(self.options, model);

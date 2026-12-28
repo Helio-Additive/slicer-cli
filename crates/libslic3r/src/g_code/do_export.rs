@@ -362,6 +362,27 @@ impl<'a> GCode<'a> {
         }
     }
 
+    /// GCode.cpp:2321-2363 `export_thumbnails_to_file`: the pictures as PNG files in base64.
+    fn export_thumbnails_to_file(&mut self) {
+        const MAX_ROW_LENGTH: usize = 78;
+        const MZ_DEFAULT_LEVEL: u32 = 6;
+        for data in std::mem::take(&mut self.m_thumbnails).iter().filter(|data| data.is_valid()) {
+            let (width, height) = (data.width as usize, data.height as usize);
+            let png = crate::miniz_extension::tdefl_write_image_to_png_file_in_memory_ex(&data.pixels, width, height, MZ_DEFAULT_LEVEL, true);
+            let Some(encoded) = png.map(|png| crate::g_code::gcode_class::base64_encode(&png)) else { continue };
+            self.file_write("; THUMBNAIL_BLOCK_START\n");
+            self.file_write(&format!("; thumbnail begin {width}x{height} {}\n", encoded.len()));
+            let mut rest = &encoded[..];
+            while !rest.is_empty() {
+                let (row, after) = rest.split_at(rest.len().min(MAX_ROW_LENGTH));
+                self.file_write(&format!("; {row}\n"));
+                rest = after;
+            }
+            self.file_write("; thumbnail end\n");
+            self.file_write("; THUMBNAIL_BLOCK_END\n\n");
+        }
+    }
+
     /// The line of a reserved tag.
     fn file_write_tag(&mut self, tag: ETags, value: &str) {
         self.file_write(&format!(";{}{value}\n", reserved_tag(tag)));
@@ -370,8 +391,8 @@ impl<'a> GCode<'a> {
     /// GCode.cpp:1986-2189 `void GCode::do_export(Print *print, const char *path, GCodeProcessorResult *result,
     /// ThumbnailsGeneratorCallback thumbnail_cb)`, followed by the `export_layer_filaments` of `Print::export_gcode`.
     ///
-    /// `settings` are the print's settings in the form the processor and the vase filter read. A printer that is not a
-    /// Bambu Lab one gets no thumbnails here: the caller writes them.
+    /// `settings` are the print's settings in the form the processor and the vase filter read. `m_thumbnails` holds what the
+    /// callback draws.
     pub fn do_export(
         &mut self, print: &'a mut Print, settings: &crate::print_config::PrintConfig, tools: PlannedTools,
     ) -> ExportResult<Exported> {
@@ -608,6 +629,9 @@ impl<'a> GCode<'a> {
 
         self.write_header_block(print);
         self.write_config_block(print)?;
+        if !print.is_BBL_Printer() {
+            self.export_thumbnails_to_file();
+        }
 
         let initial_layer_print_height = print.config().float("initial_layer_print_height");
         self.file_write("; EXECUTABLE_BLOCK_START\n");

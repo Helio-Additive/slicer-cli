@@ -59,6 +59,7 @@
 //! 3. Verify line count closer to 132,672 C++ reference
 //! 4. Fix any remaining E-value accumulation issues
 
+pub mod cached_data;
 mod export_applied;
 mod skirt_brim;
 mod tool_plan;
@@ -249,6 +250,14 @@ pub struct Print {
     export_slice_warnings: std::sync::Mutex<Option<Vec<crate::gcode::g_code_processor::SliceWarning>>>,
     /// `timelapse_warning_code` of the last export, set by the engines whose export says it.
     export_timelapse_warning_code: std::sync::Mutex<Option<i32>>,
+    /// The front end's exports read the plate after its G-code is written: the export keeps [`Self::exported_plate`], with the
+    /// statistics of `--export-statistics` where they are asked for too.
+    pub keeps_exported_plate: Option<crate::app_slice::run_exports::KeepPlate>,
+    exported_plate: std::sync::Mutex<Option<crate::app_slice::run_exports::ExportedPlate>>,
+    /// What the `thumbnail_cb` of `export_gcode` draws, for the G-code of a printer that is not a Bambu Lab one.
+    pub gcode_thumbnails: Vec<crate::gcode::thumbnail_data::ThumbnailData>,
+    /// The extrusions the export has turned around: the slicing data written after it has them so.
+    pub reversed_by_export: std::sync::Mutex<crate::shortest_path::ReversedEntities>,
 
     /// R1025 (gate FIRST_LAYER_HULL_ABSOLUTE): the brim's islands_area (Print.cpp 2756-2760), in print
     /// coordinates, scaled; part of the first-layer hull.
@@ -328,6 +337,8 @@ pub struct Print {
     applied_objects: Vec<usize>,
     /// The earlier one each of those print objects takes the layers of (`PrintObject::get_shared_object`).
     shared_objects: Vec<Option<usize>>,
+    /// `need_slicing_objects` of `Print::process()` (Print.cpp:2271-2290), by those print objects.
+    objects_sliced: Vec<bool>,
     /// What the slicing of those print objects told, for [`Print::process`] to tell.
     slicing_lines: Vec<Vec<crate::print_base::SlicingLine>>,
     /// Those objects' tool orderings (`m_tool_ordering` and `m_wipe_tower_data.tool_ordering`, or one per object of
@@ -712,6 +723,33 @@ impl Print {
         }
     }
 
+    pub fn set_exported_plate(&self, plate: crate::app_slice::run_exports::ExportedPlate) {
+        if let Ok(mut slot) = self.exported_plate.lock() {
+            *slot = Some(plate);
+        }
+    }
+
+    /// Gives the first-layer boxes of an engine whose export runs on the live objects the ids of the print objects, and the
+    /// plate `is_support_used` (Print.hpp), which `Print::apply` settles.
+    pub fn name_exported_objects(&self, applied: &faithful::Print) {
+        let Ok(mut slot) = self.exported_plate.lock() else { return };
+        let Some(plate) = slot.as_mut() else { return };
+        let mut seen = std::collections::BTreeSet::new();
+        plate.first_layer_boxes.retain_mut(|of| {
+            let at = self.applied_objects.get(of.id).copied().unwrap_or(of.id);
+            if let Some(object) = applied.m_objects.get(at) {
+                of.id = object.id().id;
+            }
+            seen.insert(at)
+        });
+        plate.is_support_used = applied.is_support_used();
+    }
+
+    /// What the last export left for the front end's exports.
+    pub fn take_exported_plate(&self) -> Option<crate::app_slice::run_exports::ExportedPlate> {
+        self.exported_plate.lock().ok().and_then(|mut plate| plate.take())
+    }
+
     fn set_export_plate_times(&self, plate_times: crate::app_slice::plate_report::PlateTimes) {
         if let Ok(mut slot) = self.export_plate_times.lock() {
             *slot = plate_times;
@@ -875,6 +913,10 @@ impl Print {
             export_limit_filament_maps: std::sync::Mutex::new(None),
             export_slice_warnings: std::sync::Mutex::new(None),
             export_timelapse_warning_code: std::sync::Mutex::new(None),
+            reversed_by_export: Default::default(),
+            keeps_exported_plate: None,
+            gcode_thumbnails: Vec::new(),
+            exported_plate: std::sync::Mutex::new(None),
             live_brim_islands_area: Vec::new(),
             live_skirt_convex_hull: Vec::new(),
             live_ooze_standby_points: None,
@@ -897,6 +939,7 @@ impl Print {
             by_object_layer_tools: Vec::new(),
             applied_objects: Vec::new(),
             shared_objects: Vec::new(),
+            objects_sliced: Vec::new(),
             slicing_lines: Vec::new(),
             planned_tools: Vec::new(),
             planned_tower: None,
@@ -5741,10 +5784,16 @@ impl Print {
 
     /// [`Print::process`] for the objects of [`Print::set_sliced_objects`]: `applied` is the `Print` that
     /// `Print::apply` made, which the tool ordering asks for what the Model holds.
-    pub(crate) fn process_applied(&mut self, applied: &mut faithful::Print) -> Result<()> {
+    ///
+    /// `use_cache`: some of the objects may have their slicing from files ([`cached_data::load_cached_data`]).
+    pub(crate) fn process_applied(&mut self, applied: &mut faithful::Print, use_cache: bool) -> Result<()> {
         applied.m_step_warnings = self.step_warnings.clone();
+        let loaded: Vec<bool> = (0..applied.m_objects.len())
+            .map(|at| self.objects.iter().zip(&self.applied_objects).any(|(live, &object)| object == at && live.loaded_slicing))
+            .collect();
         self.shared_objects = if crate::faithful_gate("PROGRESS_OF_SHARED_OBJECTS") { applied.shared_objects() } else { Vec::new() };
-        self.process_steps(None, false, Some(applied))
+        self.objects_sliced = applied.need_slicing_objects(&loaded);
+        self.process_steps(None, use_cache, Some(applied))
     }
 
     /// The object whose extrusions the C++ has in the object at `at` of [`Print::objects`] too: the first one of the same print
@@ -5772,8 +5821,9 @@ impl Print {
     fn status_of_print_objects(&self) -> (Option<Arc<dyn Fn(usize, &str) + Send + Sync>>, Arc<std::sync::atomic::AtomicBool>, Vec<bool>) {
         let telling = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let every = !crate::faithful_gate("PROGRESS_OF_PRINT_OBJECTS");
+        let sliced_ones = crate::faithful_gate("PROGRESS_OF_SHARED_OBJECTS");
         let first = |at: usize| match self.applied_objects.get(at) {
-            Some(object) => !self.applied_objects[..at].contains(object) && !self.shared_objects.get(*object).is_some_and(Option::is_some),
+            Some(object) => !self.applied_objects[..at].contains(object) && (!sliced_ones || self.objects_sliced.get(*object).copied().unwrap_or(true)),
             None => true,
         };
         let tells = (0..self.objects.len()).map(|at| every || first(at)).collect();
@@ -5786,6 +5836,317 @@ impl Print {
             }) as Arc<dyn Fn(usize, &str) + Send + Sync>
         });
         (status, telling, tells)
+    }
+
+    /// The steps of the print objects from the slices to the overhangs for the lift: of all of them, or of the instances of the print
+    /// object `only`. An object whose slicing came from a file has none.
+    fn run_object_steps(&mut self, only: Option<usize>, phase_timing: bool, phase_times: &mut Vec<(&'static str, f64)>) -> Result<()> {
+        macro_rules! phase {
+            ($name:expr, $body:block) => {{
+                let __t = std::time::Instant::now();
+                let __r = $body;
+                if phase_timing {
+                    phase_times.push(($name, __t.elapsed().as_secs_f64()));
+                }
+                __r
+            }};
+        }
+        let of_print_object = |at: usize| only.is_none() || self.applied_objects.get(at).copied() == only;
+        let runs: Vec<bool> = self.objects.iter().enumerate().map(|(at, object)| of_print_object(at) && !object.loaded_slicing).collect();
+
+        // R1030 LIVE_RAFT_SLICE (faithful): an object on a raft is sliced on the pin's slicing parameters
+        // (PrintObject.cpp:3847-3859 compute_slicing_parameters, Slicing.cpp SlicingParameters::create_from_config:
+        // the first object layer is a regular one, the object starts at object_print_z_min) and laid as
+        // PrintObjectSlice.cpp:1099-1109 lays it (layer_height_profile_from_ranges, generate_object_layers),
+        // then numbered and placed above the raft (print_object.rs slice, new_layers). Only for a Model of one
+        // object without its own layer heights, the case the live slice handles; `=0`: the object is sliced
+        // from the bed as before.
+        if crate::faithful_gate("LIVE_RAFT_SLICE")
+            && ((self.objects.len() == 1 && self.objects[0].config.raft_layers > 0)
+                || (self.objects.len() > 1 && crate::faithful_gate("SEVERAL_OBJECTS_RAFT")))
+        {
+            self.prepare_live_raft_slice();
+        }
+
+        // Print.cpp:1920-1931
+        // R1035: the status callback, for the objects' status lines (PrintObject's m_print->set_status).
+        let (status, telling, tells) = self.status_of_print_objects();
+        let status_of_object = |percent: usize, message: &str| {
+            if let Some(status) = status.as_ref() {
+                status(percent, message);
+            }
+        };
+        // R1035: the slicing's and the walls' status lines (PrintObjectSlice.cpp 1098, 277 with one slicing
+        // job: min(5 + 5 * 1 / 1, 10), 2143, 1128, 1130; PrintObject.cpp 482).
+        let tell_slicing = |at: usize| match self.applied_objects.get(at).and_then(|&applied| self.slicing_lines.get(applied)) {
+            Some(lines) if tells[at] => tell_slicing_lines(lines, &status_of_object, &self.step_warnings),
+            Some(_) => {}
+            None => {
+                for &percent in crate::engine::engine().slicing_status_percents() {
+                    status_of_object(percent, "Slicing mesh");
+                }
+            }
+        };
+        // Print.cpp:3506-3525 of OrcaSlicer: a loop over the objects slices them, the next one makes their walls.
+        let slices_first = crate::engine::engine().print_slices_objects_first();
+        if slices_first {
+            for at in (0..tells.len()).filter(|&at| runs[at]) {
+                telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
+                tell_slicing(at);
+            }
+        }
+        // An instance, and a print object that is the same as an earlier one, has the layers of that one in the C++
+        // (Print.cpp 2528-2530 `copy_layers_from_shared_object`): what is drawn at random, as fuzzy skin, is the same
+        // in both and is drawn once. SHARED_OBJECT_LAYERS (on unless =0): =0 makes the walls and the infill of each.
+        let shares: Vec<Option<usize>> = (0..self.objects.len())
+            .map(|at| self.shares_extrusions_with(at).filter(|&base| base < at && runs[base] && crate::faithful_gate("SHARED_OBJECT_LAYERS")))
+            .collect();
+        for at in (0..self.objects.len()).filter(|&at| runs[at]) {
+            let (earlier, rest) = self.objects.split_at_mut(at);
+            let obj = &mut rest[0];
+            telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
+            // if (need_slicing_objects.count(obj) != 0) {
+            //     obj->set_auto_circle_compenstaion_params(auto_contour_holes_compensation_params);
+            //     obj->make_perimeters();
+            // } else {
+            //     if (obj->set_started(posSlice))
+            //         obj->set_done(posSlice);
+            //     if (obj->set_started(posPerimeters))
+            //         obj->set_done(posPerimeters);
+            // }
+            // TODO: Port make_perimeters with caching logic
+            if !slices_first {
+                tell_slicing(at);
+            }
+            status_of_object(15, "Generating walls");
+            phase!("perimeters(+slice)", {
+                if !shares[at].is_some_and(|base| obj.copy_layers_from_shared_object(&earlier[base])) {
+                    obj.make_perimeters()?;
+                }
+                crate::stage_dump::pp_perimeters(obj.layers());
+            crate::stage_dump::pp_perimeter_detail(obj.layers());
+            });
+        }
+
+        // Print.cpp:2529-2537 of OrcaSlicer and Snapmaker Orca
+        if only.is_none() {
+            crate::engine::engine().print_estimate_curled_extrusions(self)?;
+        }
+
+        // Print.cpp:1933-1937
+        // if (slice_time) {
+        //     end_time = (long long)Slic3r::Utils::get_current_milliseconds_time_utc();
+        //     (*slice_time)[TIME_MAKE_PERIMETERS] = (*slice_time)[TIME_MAKE_PERIMETERS] + end_time - start_time;
+        //     start_time = (long long)Slic3r::Utils::get_current_milliseconds_time_utc();
+        // }
+        // TODO: Port timing
+
+        // Print.cpp:1939-1949
+        for at in (0..self.objects.len()).filter(|&at| runs[at]) {
+            let (earlier, rest) = self.objects.split_at_mut(at);
+            let obj = &mut rest[0];
+            telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
+            // if (need_slicing_objects.count(obj) != 0) {
+            //     obj->infill();
+            // } else {
+            //     if (obj->set_started(posPrepareInfill))
+            //         obj->set_done(posPrepareInfill);
+            //     if (obj->set_started(posInfill))
+            //         obj->set_done(posInfill);
+            // }
+            // TODO: Port infill with caching logic
+            // R1035: PrintObject.cpp 909 (prepare_infill) and 1163 (infill).
+            if let Some(status) = status.as_ref() {
+                status(25, "Generating infill regions");
+                status(35, "Generating infill toolpath");
+            }
+            phase!("infill", {
+                if !shares[at].is_some_and(|base| obj.copy_layers_from_shared_object(&earlier[base])) {
+                    obj.infill()?;
+                }
+                crate::stage_dump::pp_infill(obj.layers());
+            });
+        }
+
+        // Print.cpp:1951-1954
+        // if (slice_time) {
+        //     end_time = (long long)Slic3r::Utils::get_current_milliseconds_time_utc();
+        //     (*slice_time)[TIME_INFILL] = (*slice_time)[TIME_INFILL] + end_time - start_time;
+        // }
+        // TODO: Port timing
+
+        // Print.cpp:1956-1964
+        phase!("ironing", {
+            for (_, obj) in self.objects.iter_mut().enumerate().filter(|(at, _)| runs[*at]) {
+                obj.ironing()?;
+            }
+            // Print.cpp:3579-3590 of OrcaSlicer
+            if only.is_none() {
+                crate::engine::engine().print_contour_z(self)?;
+            }
+        });
+
+        // Print.cpp:1966-1969
+        // if (slice_time) {
+        //     start_time = (long long)Slic3r::Utils::get_current_milliseconds_time_utc();
+        // }
+        // TODO: Port timing
+
+        // Print.cpp:1971-1984
+        // tbb::parallel_for(tbb::blocked_range<int>(0, int(m_objects.size())),
+        //     [this, need_slicing_objects](const tbb::blocked_range<int>& range) {
+        //         for (int i = range.begin(); i < range.end(); i++) {
+        //             PrintObject* obj = m_objects[i];
+        //             if (need_slicing_objects.count(obj) != 0) {
+        //                 obj->generate_support_material();
+        //             } else {
+        //                 if (obj->set_started(posSupportMaterial))
+        //                     obj->set_done(posSupportMaterial);
+        //             }
+        //         }
+        //     }
+        // );
+        // TODO: Port parallel support generation with rayon
+        // Print.cpp:1971-1984: C++ calls generate_support_material()
+        // unconditionally for every need-slicing object; the function
+        // itself decides (via has_support()/has_raft()) whether to do any
+        // work, so call it unconditionally here too (covers the raft case).
+        phase!("support", {
+            // Gate TREE_SUPPORT_ORGANIC_PIN (opt_in_gate, R932): the tree support types through the pin's
+            // support step (PrintObject.cpp:5926-5930) on a faithful Print made from this Print's Model and
+            // full config (support::tree_support_3d::assemble_faithful_print); see
+            // PrintObject::generate_support_material_tree_pin. Off: nothing here runs.
+            // Not reached yet by the slicer: the live Print's `model` stays empty (`Print::new`, cleared in
+            // `apply`; app_slice.rs adds PrintObjects made from the mesh), so the faithful Print has no
+            // object and every object falls back to generate_support_material. What is missing: a Model of
+            // the live objects (the volumes with their types, enforcers and blockers, and the instance
+            // transformation app_slice.rs places them with), handed to this Print.
+            // R1024: faithful (on unless `TREE_SUPPORT_ORGANIC_PIN=0`). With it a job with a tree support
+            // type prints the pin's supports on the STL path, where the loader hands over the Model; the
+            // fixtures enable no support and keep their bytes in both arms.
+            let mut tree_pin: Option<crate::print::faithful::Print> = None;
+            if crate::faithful_gate("TREE_SUPPORT_ORGANIC_PIN")
+                && self.objects.iter().any(|o| {
+                    o.config.support_type == crate::print_config::SupportType::Tree && (o.has_support() || o.config.raft_layers > 0)
+                })
+            {
+                if let Some(cfg) = self.full_print_config_from_raw_settings().cloned() {
+                    let mut print = crate::support::tree_support_3d::assemble_faithful_print_with_variants(&self.model, &cfg, &self.print_variant_index);
+                    // TREE_SUPPORT_STATUS (faithful): the status lines of the tree supports are the print's
+                    // (TreeSupport.cpp `m_object->print()->set_status`). `=0`: they are not told.
+                    if let Some(status) = status.clone().filter(|_| crate::faithful_gate("TREE_SUPPORT_STATUS")) {
+                        print.base.base.set_status_callback(Arc::new(move |line: &crate::print_base::SlicingStatus| {
+                            if let Ok(percent) = usize::try_from(line.percent) {
+                                status(percent, &line.text);
+                            }
+                        }));
+                    }
+                    tree_pin = Some(print);
+                }
+            }
+            let tree_pin_probe = crate::probe_enabled("TREE_SUPPORT_ORGANIC_PIN_PROBE");
+            if tree_pin_probe {
+                eprintln!(
+                    "TREE_SUPPORT_ORGANIC_PIN probe: faithful print {} (model objects {}, faithful objects {})",
+                    tree_pin.is_some(),
+                    self.model.objects.len(),
+                    tree_pin.as_ref().map_or(0, |p| p.m_objects.len())
+                );
+            }
+            // R1025 NORMAL_SUPPORT_PIN (faithful): the support types that are not trees through the pin's
+            // step too (PrintObject.cpp:5931-5934, PrintObjectSupportMaterial::generate), on a faithful
+            // Print of their own. Its Model is this Print's when the loader handed one over for the
+            // support step, else the one it hands over for the brim: the same objects, volumes and
+            // instances without the volumes' convex hulls, which no support generator reads. `=0`: the
+            // crate's old SupportGenerator, which prints nothing.
+            let mut normal_pin: Option<crate::print::faithful::Print> = None;
+            if crate::faithful_gate("NORMAL_SUPPORT_PIN")
+                && self.objects.iter().any(|o| {
+                    o.config.support_type == crate::print_config::SupportType::Normal && (o.has_support() || o.config.raft_layers > 0)
+                })
+            {
+                if let Some(cfg) = self.full_print_config_from_raw_settings().cloned() {
+                    let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
+                    if let Some(model) = model {
+                        normal_pin = Some(crate::support::tree_support_3d::assemble_faithful_print_with_variants(model, &cfg, &self.print_variant_index));
+                    }
+                }
+            }
+            // R1047: PrintObject.cpp 1335 `!has_support() && !m_print->get_no_check_flag()` (PrintBase.hpp 526);
+            // `no_check` is set only by the command line's `--no-check` (CLI_NO_CHECK_FLAG).
+            let no_check = self.no_check;
+            let support_need = self.support_need_callback.zip(crate::engine::engine().support_need_check()).filter(|_| !no_check);
+            let mut support_need_print: Option<crate::print::faithful::Print> = None;
+            if support_need.is_some() && self.objects.iter().any(|o| !o.has_support()) {
+                if let Some(cfg) = self.full_print_config_from_raw_settings().cloned() {
+                    let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
+                    support_need_print = model.map(|model| crate::support::tree_support_3d::assemble_faithful_print(model, &cfg));
+                }
+            }
+            for (at, obj) in self.objects.iter_mut().enumerate().filter(|(at, _)| runs[*at]) {
+                telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
+                // R1035: PrintObject.cpp 1335-1360, generate_support_material's status lines.
+                if let Some(status) = status.as_ref() {
+                    if !obj.has_support() && !no_check {
+                        status(50, "Checking support necessity");
+                    }
+                }
+                // PrintObject.cpp `SupportNecessaryType sntype = this->is_support_necessary();`
+                if let (false, Some((tell, check)), Some(print)) =
+                    (obj.has_support() || !tells[at], support_need, support_need_print.as_mut())
+                {
+                    let place = obj.place_in(print);
+                    if let Some(place) = place {
+                        obj.lend_belt(&mut print.m_objects[place]);
+                    }
+                    if let Some(need) = crate::support::support_need::live_support_need(check, print, place, obj.layers())? {
+                        tell(&need);
+                        self.support_needs.push(need);
+                    }
+                }
+                if let Some(status) = status.as_ref() {
+                    if (obj.has_support() && obj.layers().len() > 1) || (obj.config.raft_layers > 0 && !obj.layers().is_empty()) {
+                        status(50, "Generating support");
+                    }
+                }
+                if let Some(fp) = normal_pin.as_mut() {
+                    if obj.generate_support_material_normal_pin(fp)? {
+                        continue;
+                    }
+                }
+                if let Some(fp) = tree_pin.as_mut() {
+                    fp.m_step_warnings = if tells[at] { self.step_warnings.clone() } else { Default::default() };
+                    fp.base.base.set_no_check_flag(no_check);
+                    if obj.generate_support_material_tree_pin(fp)? {
+                        if tree_pin_probe {
+                            let with_fills = obj.support_layers.iter().filter(|l| l.support_fills.as_ref().map_or(false, |f| !f.entities.is_empty())).count();
+                            eprintln!("TREE_SUPPORT_ORGANIC_PIN probe: object {} support layers {}, with toolpaths {}", obj.model_object_id, obj.support_layers.len(), with_fills);
+                        }
+                        continue;
+                    }
+                }
+                obj.generate_support_material()?;
+            }
+        });
+
+        // Print.cpp:1986-1989
+        // if (slice_time) {
+        //     end_time = (long long)Slic3r::Utils::get_current_milliseconds_time_utc();
+        //     (*slice_time)[TIME_GENERATE_SUPPORT] = (*slice_time)[TIME_GENERATE_SUPPORT] + end_time - start_time;
+        // }
+        // TODO: Port timing
+
+        // Print.cpp:1991-1999. Every object needs slicing in this pipeline,
+        // so the cached branch (set_started/set_done only) has no analogue. R631.
+        for (at, obj) in self.objects.iter_mut().enumerate().filter(|(at, _)| runs[*at]) {
+            telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
+            // R1035: PrintObject.cpp 1295.
+            if let Some(status) = status.as_ref() {
+                status(71, "Detect overhangs for auto-lift");
+            }
+            obj.detect_overhangs_for_lift();
+        }
+        Ok(())
     }
 
     fn process_steps(
@@ -5928,340 +6289,17 @@ impl Print {
             }};
         }
 
-        // Print.cpp:1911
         if !use_cache {
-            // Print.cpp:1913-1917
-            // if (slice_time) {
-            //     start_time = (long long)Slic3r::Utils::get_current_milliseconds_time_utc();
-            // }
-            // TODO: Port timing
-
-            // R1030 LIVE_RAFT_SLICE (faithful): an object on a raft is sliced on the pin's slicing parameters
-            // (PrintObject.cpp:3847-3859 compute_slicing_parameters, Slicing.cpp SlicingParameters::create_from_config:
-            // the first object layer is a regular one, the object starts at object_print_z_min) and laid as
-            // PrintObjectSlice.cpp:1099-1109 lays it (layer_height_profile_from_ranges, generate_object_layers),
-            // then numbered and placed above the raft (print_object.rs slice, new_layers). Only for a Model of one
-            // object without its own layer heights, the case the live slice handles; `=0`: the object is sliced
-            // from the bed as before.
-            if crate::faithful_gate("LIVE_RAFT_SLICE")
-                && ((self.objects.len() == 1 && self.objects[0].config.raft_layers > 0)
-                    || (self.objects.len() > 1 && crate::faithful_gate("SEVERAL_OBJECTS_RAFT")))
-            {
-                self.prepare_live_raft_slice();
-            }
-
-            // Print.cpp:1920-1931
-            // R1035: the status callback, for the objects' status lines (PrintObject's m_print->set_status).
-            let (status, telling, tells) = self.status_of_print_objects();
-            let status_of_object = |percent: usize, message: &str| {
-                if let Some(status) = status.as_ref() {
-                    status(percent, message);
-                }
-            };
-            // R1035: the slicing's and the walls' status lines (PrintObjectSlice.cpp 1098, 277 with one slicing
-            // job: min(5 + 5 * 1 / 1, 10), 2143, 1128, 1130; PrintObject.cpp 482).
-            let tell_slicing = |at: usize| match self.applied_objects.get(at).and_then(|&applied| self.slicing_lines.get(applied)) {
-                Some(lines) if tells[at] => tell_slicing_lines(lines, &status_of_object, &self.step_warnings),
-                Some(_) => {}
-                None => {
-                    for &percent in crate::engine::engine().slicing_status_percents() {
-                        status_of_object(percent, "Slicing mesh");
-                    }
-                }
-            };
-            // Print.cpp:3506-3525 of OrcaSlicer: a loop over the objects slices them, the next one makes their walls.
-            let slices_first = crate::engine::engine().print_slices_objects_first();
-            if slices_first {
-                for at in 0..tells.len() {
-                    telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
-                    tell_slicing(at);
-                }
-            }
-            // An instance, and a print object that is the same as an earlier one, has the layers of that one in the C++
-            // (Print.cpp 2528-2530 `copy_layers_from_shared_object`): what is drawn at random, as fuzzy skin, is the same
-            // in both and is drawn once. SHARED_OBJECT_LAYERS (on unless =0): =0 makes the walls and the infill of each.
-            let shares: Vec<Option<usize>> = (0..self.objects.len())
-                .map(|at| self.shares_extrusions_with(at).filter(|&base| base < at && crate::faithful_gate("SHARED_OBJECT_LAYERS")))
-                .collect();
-            for at in 0..self.objects.len() {
-                let (earlier, rest) = self.objects.split_at_mut(at);
-                let obj = &mut rest[0];
-                telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
-                // if (need_slicing_objects.count(obj) != 0) {
-                //     obj->set_auto_circle_compenstaion_params(auto_contour_holes_compensation_params);
-                //     obj->make_perimeters();
-                // } else {
-                //     if (obj->set_started(posSlice))
-                //         obj->set_done(posSlice);
-                //     if (obj->set_started(posPerimeters))
-                //         obj->set_done(posPerimeters);
-                // }
-                // TODO: Port make_perimeters with caching logic
-                if !slices_first {
-                    tell_slicing(at);
-                }
-                status_of_object(15, "Generating walls");
-                phase!("perimeters(+slice)", {
-                    if !shares[at].is_some_and(|base| obj.copy_layers_from_shared_object(&earlier[base])) {
-                        obj.make_perimeters()?;
-                    }
-                    crate::stage_dump::pp_perimeters(obj.layers());
-                crate::stage_dump::pp_perimeter_detail(obj.layers());
-                });
-            }
-
-            // Print.cpp:2529-2537 of OrcaSlicer and Snapmaker Orca
-            crate::engine::engine().print_estimate_curled_extrusions(self)?;
-
-            // Print.cpp:1933-1937
-            // if (slice_time) {
-            //     end_time = (long long)Slic3r::Utils::get_current_milliseconds_time_utc();
-            //     (*slice_time)[TIME_MAKE_PERIMETERS] = (*slice_time)[TIME_MAKE_PERIMETERS] + end_time - start_time;
-            //     start_time = (long long)Slic3r::Utils::get_current_milliseconds_time_utc();
-            // }
-            // TODO: Port timing
-
-            // Print.cpp:1939-1949
-            for at in 0..self.objects.len() {
-                let (earlier, rest) = self.objects.split_at_mut(at);
-                let obj = &mut rest[0];
-                telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
-                // if (need_slicing_objects.count(obj) != 0) {
-                //     obj->infill();
-                // } else {
-                //     if (obj->set_started(posPrepareInfill))
-                //         obj->set_done(posPrepareInfill);
-                //     if (obj->set_started(posInfill))
-                //         obj->set_done(posInfill);
-                // }
-                // TODO: Port infill with caching logic
-                // R1035: PrintObject.cpp 909 (prepare_infill) and 1163 (infill).
-                if let Some(status) = status.as_ref() {
-                    status(25, "Generating infill regions");
-                    status(35, "Generating infill toolpath");
-                }
-                phase!("infill", {
-                    if !shares[at].is_some_and(|base| obj.copy_layers_from_shared_object(&earlier[base])) {
-                        obj.infill()?;
-                    }
-                    crate::stage_dump::pp_infill(obj.layers());
-                });
-            }
-
-            // Print.cpp:1951-1954
-            // if (slice_time) {
-            //     end_time = (long long)Slic3r::Utils::get_current_milliseconds_time_utc();
-            //     (*slice_time)[TIME_INFILL] = (*slice_time)[TIME_INFILL] + end_time - start_time;
-            // }
-            // TODO: Port timing
-
-            // Print.cpp:1956-1964
-            phase!("ironing", {
-                for obj in &mut self.objects {
-                    obj.ironing()?;
-                }
-                // Print.cpp:3579-3590 of OrcaSlicer
-                crate::engine::engine().print_contour_z(self)?;
-            });
-
-            // Print.cpp:1966-1969
-            // if (slice_time) {
-            //     start_time = (long long)Slic3r::Utils::get_current_milliseconds_time_utc();
-            // }
-            // TODO: Port timing
-
-            // Print.cpp:1971-1984
-            // tbb::parallel_for(tbb::blocked_range<int>(0, int(m_objects.size())),
-            //     [this, need_slicing_objects](const tbb::blocked_range<int>& range) {
-            //         for (int i = range.begin(); i < range.end(); i++) {
-            //             PrintObject* obj = m_objects[i];
-            //             if (need_slicing_objects.count(obj) != 0) {
-            //                 obj->generate_support_material();
-            //             } else {
-            //                 if (obj->set_started(posSupportMaterial))
-            //                     obj->set_done(posSupportMaterial);
-            //             }
-            //         }
-            //     }
-            // );
-            // TODO: Port parallel support generation with rayon
-            // Print.cpp:1971-1984: C++ calls generate_support_material()
-            // unconditionally for every need-slicing object; the function
-            // itself decides (via has_support()/has_raft()) whether to do any
-            // work, so call it unconditionally here too (covers the raft case).
-            phase!("support", {
-                // Gate TREE_SUPPORT_ORGANIC_PIN (opt_in_gate, R932): the tree support types through the pin's
-                // support step (PrintObject.cpp:5926-5930) on a faithful Print made from this Print's Model and
-                // full config (support::tree_support_3d::assemble_faithful_print); see
-                // PrintObject::generate_support_material_tree_pin. Off: nothing here runs.
-                // Not reached yet by the slicer: the live Print's `model` stays empty (`Print::new`, cleared in
-                // `apply`; app_slice.rs adds PrintObjects made from the mesh), so the faithful Print has no
-                // object and every object falls back to generate_support_material. What is missing: a Model of
-                // the live objects (the volumes with their types, enforcers and blockers, and the instance
-                // transformation app_slice.rs places them with), handed to this Print.
-                // R1024: faithful (on unless `TREE_SUPPORT_ORGANIC_PIN=0`). With it a job with a tree support
-                // type prints the pin's supports on the STL path, where the loader hands over the Model; the
-                // fixtures enable no support and keep their bytes in both arms.
-                let mut tree_pin: Option<crate::print::faithful::Print> = None;
-                if crate::faithful_gate("TREE_SUPPORT_ORGANIC_PIN")
-                    && self.objects.iter().any(|o| {
-                        o.config.support_type == crate::print_config::SupportType::Tree && (o.has_support() || o.config.raft_layers > 0)
-                    })
-                {
-                    if let Some(cfg) = self.full_print_config_from_raw_settings().cloned() {
-                        let mut print = crate::support::tree_support_3d::assemble_faithful_print_with_variants(&self.model, &cfg, &self.print_variant_index);
-                        // TREE_SUPPORT_STATUS (faithful): the status lines of the tree supports are the print's
-                        // (TreeSupport.cpp `m_object->print()->set_status`). `=0`: they are not told.
-                        if let Some(status) = status.clone().filter(|_| crate::faithful_gate("TREE_SUPPORT_STATUS")) {
-                            print.base.base.set_status_callback(Arc::new(move |line: &crate::print_base::SlicingStatus| {
-                                if let Ok(percent) = usize::try_from(line.percent) {
-                                    status(percent, &line.text);
-                                }
-                            }));
-                        }
-                        tree_pin = Some(print);
-                    }
-                }
-                let tree_pin_probe = crate::probe_enabled("TREE_SUPPORT_ORGANIC_PIN_PROBE");
-                if tree_pin_probe {
-                    eprintln!(
-                        "TREE_SUPPORT_ORGANIC_PIN probe: faithful print {} (model objects {}, faithful objects {})",
-                        tree_pin.is_some(),
-                        self.model.objects.len(),
-                        tree_pin.as_ref().map_or(0, |p| p.m_objects.len())
-                    );
-                }
-                // R1025 NORMAL_SUPPORT_PIN (faithful): the support types that are not trees through the pin's
-                // step too (PrintObject.cpp:5931-5934, PrintObjectSupportMaterial::generate), on a faithful
-                // Print of their own. Its Model is this Print's when the loader handed one over for the
-                // support step, else the one it hands over for the brim: the same objects, volumes and
-                // instances without the volumes' convex hulls, which no support generator reads. `=0`: the
-                // crate's old SupportGenerator, which prints nothing.
-                let mut normal_pin: Option<crate::print::faithful::Print> = None;
-                if crate::faithful_gate("NORMAL_SUPPORT_PIN")
-                    && self.objects.iter().any(|o| {
-                        o.config.support_type == crate::print_config::SupportType::Normal && (o.has_support() || o.config.raft_layers > 0)
-                    })
-                {
-                    if let Some(cfg) = self.full_print_config_from_raw_settings().cloned() {
-                        let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
-                        if let Some(model) = model {
-                            normal_pin = Some(crate::support::tree_support_3d::assemble_faithful_print_with_variants(model, &cfg, &self.print_variant_index));
-                        }
-                    }
-                }
-                // R1047: PrintObject.cpp 1335 `!has_support() && !m_print->get_no_check_flag()` (PrintBase.hpp 526);
-                // `no_check` is set only by the command line's `--no-check` (CLI_NO_CHECK_FLAG).
-                let no_check = self.no_check;
-                let support_need = self.support_need_callback.zip(crate::engine::engine().support_need_check()).filter(|_| !no_check);
-                let mut support_need_print: Option<crate::print::faithful::Print> = None;
-                if support_need.is_some() && self.objects.iter().any(|o| !o.has_support()) {
-                    if let Some(cfg) = self.full_print_config_from_raw_settings().cloned() {
-                        let model = if self.model.objects.is_empty() { self.live_brim_model.as_ref() } else { Some(&self.model) };
-                        support_need_print = model.map(|model| crate::support::tree_support_3d::assemble_faithful_print(model, &cfg));
-                    }
-                }
-                for (at, obj) in self.objects.iter_mut().enumerate() {
-                    telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
-                    // R1035: PrintObject.cpp 1335-1360, generate_support_material's status lines.
-                    if let Some(status) = status.as_ref() {
-                        if !obj.has_support() && !no_check {
-                            status(50, "Checking support necessity");
-                        }
-                    }
-                    // PrintObject.cpp `SupportNecessaryType sntype = this->is_support_necessary();`
-                    if let (false, Some((tell, check)), Some(print)) =
-                        (obj.has_support() || !tells[at], support_need, support_need_print.as_mut())
-                    {
-                        let place = obj.place_in(print);
-                        if let Some(place) = place {
-                            obj.lend_belt(&mut print.m_objects[place]);
-                        }
-                        if let Some(need) = crate::support::support_need::live_support_need(check, print, place, obj.layers())? {
-                            tell(&need);
-                            self.support_needs.push(need);
-                        }
-                    }
-                    if let Some(status) = status.as_ref() {
-                        if (obj.has_support() && obj.layers().len() > 1) || (obj.config.raft_layers > 0 && !obj.layers().is_empty()) {
-                            status(50, "Generating support");
-                        }
-                    }
-                    if let Some(fp) = normal_pin.as_mut() {
-                        if obj.generate_support_material_normal_pin(fp)? {
-                            continue;
-                        }
-                    }
-                    if let Some(fp) = tree_pin.as_mut() {
-                        fp.m_step_warnings = if tells[at] { self.step_warnings.clone() } else { Default::default() };
-                        fp.base.base.set_no_check_flag(no_check);
-                        if obj.generate_support_material_tree_pin(fp)? {
-                            if tree_pin_probe {
-                                let with_fills = obj.support_layers.iter().filter(|l| l.support_fills.as_ref().map_or(false, |f| !f.entities.is_empty())).count();
-                                eprintln!("TREE_SUPPORT_ORGANIC_PIN probe: object {} support layers {}, with toolpaths {}", obj.model_object_id, obj.support_layers.len(), with_fills);
-                            }
-                            continue;
-                        }
-                    }
-                    obj.generate_support_material()?;
-                }
-            });
-
-            // Print.cpp:1986-1989
-            // if (slice_time) {
-            //     end_time = (long long)Slic3r::Utils::get_current_milliseconds_time_utc();
-            //     (*slice_time)[TIME_GENERATE_SUPPORT] = (*slice_time)[TIME_GENERATE_SUPPORT] + end_time - start_time;
-            // }
-            // TODO: Port timing
-
-            // Print.cpp:1991-1999. Every object needs slicing in this pipeline,
-            // so the cached branch (set_started/set_done only) has no analogue. R631.
-            for (at, obj) in self.objects.iter_mut().enumerate() {
-                telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
-                // R1035: PrintObject.cpp 1295.
-                if let Some(status) = status.as_ref() {
-                    status(71, "Detect overhangs for auto-lift");
-                }
-                obj.detect_overhangs_for_lift();
-            }
+            // Print.cpp:2329-2454
+            self.run_object_steps(None, phase_timing, &mut phase_times)?;
         } else {
-            // Print.cpp:2001-2025
-            for obj in &mut self.objects {
-                // if (m_reslicing_objects.count(obj) == 0) {
-                //     if (obj->set_started(posSlice))
-                //         obj->set_done(posSlice);
-                //     if (obj->set_started(posPerimeters))
-                //         obj->set_done(posPerimeters);
-                //     if (obj->set_started(posPrepareInfill))
-                //         obj->set_done(posPrepareInfill);
-                //     if (obj->set_started(posInfill))
-                //         obj->set_done(posInfill);
-                //     if (obj->set_started(posIroning))
-                //         obj->set_done(posIroning);
-                //     if (obj->set_started(posSupportMaterial))
-                //         obj->set_done(posSupportMaterial);
-                //     if (obj->set_started(posDetectOverhangsForLift))
-                //         obj->set_done(posDetectOverhangsForLift);
-                // } else {
-                //     obj->set_auto_circle_compenstaion_params(auto_contour_holes_compensation_params);
-                //     obj->make_perimeters();
-                //     obj->infill();
-                //     obj->ironing();
-                //     obj->generate_support_material();
-                //     obj->detect_overhangs_for_lift();
-                // }
-                // TODO: Port cached path with step marking
-                obj.make_perimeters()?;
-                crate::stage_dump::pp_perimeters(obj.layers());
-                crate::stage_dump::pp_perimeter_detail(obj.layers());
-                obj.infill()?;
-                crate::stage_dump::pp_infill(obj.layers());
-                obj.ironing()?;
-                // Print.cpp:2018: unconditional; the callee gates internally.
-                obj.generate_support_material()?;
-                // Print.cpp:2019
-                obj.detect_overhangs_for_lift();
+            // Print.cpp:2455-2505: the objects without a slicing from a file go through their steps one after the other. One
+            // that is the same as an earlier one takes its layers in the C++ and is sliced to the same ones here.
+            let of_file = |object: usize| self.objects.iter().zip(&self.applied_objects).any(|(live, &of)| of == object && live.loaded_slicing);
+            for object in (0..self.objects_sliced.len()).filter(|&object| self.objects_sliced[object] || !of_file(object)).collect::<Vec<_>>() {
+                self.run_object_steps(Some(object), phase_timing, &mut phase_times)?;
             }
+            crate::engine::engine().print_estimate_curled_extrusions(self)?;
         }
 
         // Print.cpp:2027-2033
@@ -6334,7 +6372,7 @@ impl Print {
         // medial-axis / fill vertex density (gap-fill G1 count ~3.5x native).
         let (status, telling, tells) = self.status_of_print_objects();
         phase!("simplify", {
-            for (at, obj) in self.objects.iter_mut().enumerate() {
+            for (at, obj) in self.objects.iter_mut().enumerate().filter(|(_, obj)| !obj.loaded_slicing) {
                 telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
                 // R1035: PrintObject.cpp 1377, 1395, 1413 (walls, infill, support paths).
                 if let Some(status) = status.as_ref() {
@@ -13098,7 +13136,7 @@ pub mod faithful {
 
     /// `boost::hash_combine(seed, v)` for a `size_t` v (boost/container_hash/hash.hpp,
     /// `hash_detail::hash_mix` for 64 bits), as config.rs has it.
-    fn boost_hash_combine(seed: &mut u64, v: u64) {
+    pub(crate) fn boost_hash_combine(seed: &mut u64, v: u64) {
         let mut x = seed.wrapping_add(0x9e3779b9).wrapping_add(v);
         const M: u64 = 0xe9846af9b1a615d;
         x ^= x >> 32;
@@ -13114,9 +13152,9 @@ pub mod faithful {
     pub fn static_config_hash(config: &DynamicPrintConfig, class_name: &str) -> u64 {
         let mut seed: u64 = 0;
         for (_, key) in crate::print_config::config_def::static_print_config_members(class_name) {
-            if let Some(opt) = config.option(key) {
-                boost_hash_combine(&mut seed, opt.hash());
-            }
+            // A member no option is defined for keeps the value of its constructor, 0 (`ironing_direction` and
+            // `wall_infill_order` of OrcaSlicer).
+            boost_hash_combine(&mut seed, config.option(key).map_or(0, |opt| opt.hash()));
         }
         seed
     }
@@ -14816,7 +14854,7 @@ pub mod faithful {
     impl Print {
         /// Print.cpp 2214-2266, `is_print_object_the_same` of `Print::process` (3381-3437 in OrcaSlicer, 2417-2458 in
         /// Snapmaker Orca, which looks at neither the place of the layers nor the heights an object has of its own).
-        fn is_print_object_the_same(&self, object1: &PrintObject, object2: &PrintObject) -> bool {
+        pub(crate) fn is_print_object_the_same(&self, object1: &PrintObject, object2: &PrintObject) -> bool {
             let compares_layers = crate::engine::engine().shared_objects_have_same_layer_heights();
             if object1.trafo() != object2.trafo() || (compares_layers && object1.center_offset() != object2.center_offset()) {
                 return false;
@@ -14866,6 +14904,25 @@ pub mod faithful {
                         need_slicing_objects.push(at);
                     }
                     shared
+                })
+                .collect()
+        }
+
+        /// Print.cpp 2271-2290, `need_slicing_objects` of `Print::process`: which print objects are sliced. Not one whose
+        /// layers came from a file, nor one that is the same as an earlier one that is sliced. On a belt printer the second
+        /// kind is sliced too (Print.cpp 3442-3444 of OrcaSlicer).
+        pub(crate) fn need_slicing_objects(&self, loaded: &[bool]) -> Vec<bool> {
+            let shares = crate::engine::engine().belt(self.config()).is_none();
+            let mut need_slicing_objects: Vec<&PrintObject> = Vec::new();
+            self.m_objects
+                .iter()
+                .zip(loaded)
+                .map(|(object, &loaded)| {
+                    let sliced = !loaded && !(shares && need_slicing_objects.iter().any(|slicing| self.is_print_object_the_same(object, slicing)));
+                    if sliced {
+                        need_slicing_objects.push(object);
+                    }
+                    sliced
                 })
                 .collect()
         }
@@ -19103,15 +19160,8 @@ pub mod print_json {
     }
 
     /// `ExtrusionRole` from its `uint8_t` value (ExtrusionEntity.hpp:45-68).
-    fn extrusion_role_from(v: i64) -> ExtrusionRole {
-        use ExtrusionRole::*;
-        const ROLES: [ExtrusionRole; 22] = [
-            None, Perimeter, ExternalPerimeter, OverhangPerimeter, InternalInfill, SolidInfill,
-            FloatingVerticalShell, TopSolidInfill, BottomSurface, Ironing, BridgeInfill, GapFill, Skirt, Brim,
-            SupportMaterial, SupportMaterialInterface, SupportTransition, SupportIroning, WipeTower, Custom,
-            Flush, Mixed,
-        ];
-        ROLES.get(v as u8 as usize).copied().unwrap_or(None)
+    fn format() -> &'static super::cached_data::CachedDataFormat {
+        crate::engine::engine().cached_data_format()
     }
 
     /// `EMovePathType` from its `unsigned char` value (ArcFitter.hpp:9-15).
@@ -19279,7 +19329,7 @@ pub mod print_json {
         fn to_json(&self, j: &mut Value) {
             let o = obj(j);
             o.insert(JSON_EXPOLYGON.to_string(), to_value(&self.expolygon));
-            o.insert(JSON_SURF_TYPE.to_string(), Value::from(self.surface_type as i64));
+            o.insert(JSON_SURF_TYPE.to_string(), Value::from(format().surface_type_number(self.surface_type)));
             o.insert(JSON_SURF_THICKNESS.to_string(), jf(self.thickness));
             o.insert(JSON_SURF_THICKNESS_LAYER.to_string(), Value::from(self.thickness_layers as u16 as u64));
             o.insert(JSON_SURF_BRIDGE_ANGLE.to_string(), jf(self.bridge_angle.unwrap_or(-1.0)));
@@ -19293,7 +19343,7 @@ pub mod print_json {
     impl FromJson for Surface {
         fn from_json(j: &Value, out: &mut Self) {
             out.expolygon = expolygon_from(at(j, JSON_EXPOLYGON));
-            out.surface_type = SurfaceType::from_u8(get_i64(at(j, JSON_SURF_TYPE)) as u8);
+            out.surface_type = format().surface_type(get_i64(at(j, JSON_SURF_TYPE)));
             out.thickness = get_f64(at(j, JSON_SURF_THICKNESS));
             out.thickness_layers = get_i64(at(j, JSON_SURF_THICKNESS_LAYER)) as u16 as usize;
             let bridge_angle = get_f64(at(j, JSON_SURF_BRIDGE_ANGLE));
@@ -19404,18 +19454,28 @@ pub mod print_json {
         polyline
     }
 
+    /// A `Polyline3` of OrcaSlicer (Polyline.hpp:297): it has no `to_json` of its own, so the library writes it as the range of its
+    /// points, each the range of its coordinates.
+    fn points_in_space(path: &ExtrusionPath) -> Value {
+        let z = |at: usize| path.polyline.height(at);
+        Value::Array(path.polyline.points.iter().enumerate().map(|(at, p)| Value::from(vec![p.x, p.y, z(at)])).collect())
+    }
+
     // Print.cpp:4679-4688 `to_json(json&, const ExtrusionPath&)`: `width` / `height` are floats at the
     // pin (ExtrusionEntity.hpp:221-223), stored in the json as the double of the float.
     impl ToJson for ExtrusionPath {
         fn to_json(&self, j: &mut Value) {
             let o = obj(j);
-            o.insert(JSON_EXTRUSION_POLYLINE.to_string(), to_value(&self.polyline));
-            o.insert(JSON_EXTRUSION_OVERHANG_DEGREE.to_string(), jf(self.overhang_degree));
-            o.insert(JSON_EXTRUSION_CURVE_DEGREE.to_string(), Value::from(self.curve_degree));
+            let line = if format().lines_in_space { points_in_space(self) } else { to_value(&self.polyline) };
+            o.insert(JSON_EXTRUSION_POLYLINE.to_string(), line);
+            if crate::engine::engine().cached_data_format().states_degrees_and_patches {
+                o.insert(JSON_EXTRUSION_OVERHANG_DEGREE.to_string(), jf(self.overhang_degree));
+                o.insert(JSON_EXTRUSION_CURVE_DEGREE.to_string(), Value::from(self.curve_degree));
+            }
             o.insert(JSON_EXTRUSION_MM3_PER_MM.to_string(), jf(self.mm3_per_mm));
             o.insert(JSON_EXTRUSION_WIDTH.to_string(), jf(self.width as f32 as f64));
             o.insert(JSON_EXTRUSION_HEIGHT.to_string(), jf(self.height as f32 as f64));
-            o.insert(JSON_EXTRUSION_ROLE.to_string(), Value::from(self.role as u8 as i64));
+            o.insert(JSON_EXTRUSION_ROLE.to_string(), Value::from(format().role_number(self.role)));
             o.insert(JSON_EXTRUSION_NO_EXTRUSION.to_string(), Value::from(self.is_force_no_extrusion()));
         }
     }
@@ -19424,12 +19484,14 @@ pub mod print_json {
     impl FromJson for ExtrusionPath {
         fn from_json(j: &Value, out: &mut Self) {
             out.polyline = polyline_from(at(j, JSON_EXTRUSION_POLYLINE));
-            out.overhang_degree = get_f64(at(j, JSON_EXTRUSION_OVERHANG_DEGREE));
-            out.curve_degree = get_i64(at(j, JSON_EXTRUSION_CURVE_DEGREE)) as i32;
+            if crate::engine::engine().cached_data_format().states_degrees_and_patches {
+                out.overhang_degree = get_f64(at(j, JSON_EXTRUSION_OVERHANG_DEGREE));
+                out.curve_degree = get_i64(at(j, JSON_EXTRUSION_CURVE_DEGREE)) as i32;
+            }
             out.mm3_per_mm = get_f64(at(j, JSON_EXTRUSION_MM3_PER_MM));
             out.width = get_f64(at(j, JSON_EXTRUSION_WIDTH)) as f32 as f64;
             out.height = get_f64(at(j, JSON_EXTRUSION_HEIGHT)) as f32 as f64;
-            out.set_extrusion_role(extrusion_role_from(get_i64(at(j, JSON_EXTRUSION_ROLE))));
+            out.set_extrusion_role(format().role(get_i64(at(j, JSON_EXTRUSION_ROLE))));
             out.set_force_no_extrusion(get_bool(at(j, JSON_EXTRUSION_NO_EXTRUSION)));
         }
     }
@@ -19463,7 +19525,7 @@ pub mod print_json {
                 }
             }
             ExtrusionEntityType::Loop(lp) => {
-                obj(entity_json).insert(JSON_EXTRUSION_LOOP_ROLE.to_string(), Value::from(lp.loop_role().0 as i64));
+                obj(entity_json).insert(JSON_EXTRUSION_LOOP_ROLE.to_string(), Value::from(format().loop_role_number(lp.loop_role())));
                 for extrusion_path in &lp.paths {
                     push(entity_paths_json, to_value(extrusion_path));
                 }
@@ -19518,7 +19580,7 @@ pub mod print_json {
         patch_json
     }
 
-    fn collection_to_json(collection: &ExtrusionEntityCollection) -> Value {
+    pub(crate) fn collection_to_json(collection: &ExtrusionEntityCollection) -> Value {
         let mut collection_json = Value::Null;
         let mut entities_json = Value::Array(Vec::new());
         obj(&mut collection_json).insert(JSON_EXTRUSION_NO_SORT.to_string(), Value::from(collection.no_sort));
@@ -19574,9 +19636,11 @@ pub mod print_json {
             push_pair(j, JSON_LAYER_REGION_PERIMETERS, collection_to_json(&layer_region.perimeters));
             //fills
             push_pair(j, JSON_LAYER_REGION_FILLS, collection_to_json(&layer_region.fills));
-            let patches_json: Vec<Value> =
-                layer_region.adaptive_merge_patches.iter().map(adaptive_merge_patch_to_json).collect();
-            push_pair(j, JSON_LAYER_REGION_ADAPTIVE_MERGE_PATCHES, Value::Array(patches_json));
+            if crate::engine::engine().cached_data_format().states_degrees_and_patches {
+                let patches_json: Vec<Value> =
+                    layer_region.adaptive_merge_patches.iter().map(adaptive_merge_patch_to_json).collect();
+                push_pair(j, JSON_LAYER_REGION_ADAPTIVE_MERGE_PATCHES, Value::Array(patches_json));
+            }
         }
     }
 
@@ -19644,7 +19708,7 @@ pub mod print_json {
             entity_collection.entities.push(ExtrusionEntityType::MultiPath(multipath));
         } else if path_type == JSON_EXTRUSION_TYPE_LOOP {
             let mut lp = ExtrusionLoop::new(Vec::new(), ExtrusionLoopRole::DEFAULT);
-            lp.set_loop_role(ExtrusionLoopRole(get_i64(at(entity_json, JSON_EXTRUSION_LOOP_ROLE)) as u8));
+            lp.set_loop_role(format().loop_role(get_i64(at(entity_json, JSON_EXTRUSION_LOOP_ROLE))));
             let paths = at(entity_json, JSON_EXTRUSION_PATHS);
             for path_index in 0..(size(paths) as i32) {
                 lp.paths.push(extrusion_path_from(at_i(paths, path_index as usize)));

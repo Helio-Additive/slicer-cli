@@ -282,7 +282,9 @@ impl PlateBBoxData {
         // ThumbnailData.hpp:96
         j["bed_type"] = json!(self.bed_type);
         // ThumbnailData.hpp:97
-        j["first_layer_time"] = json!(self.first_layer_time);
+        if crate::engine::engine().project_writer().plate_states_first_layer_time {
+            j["first_layer_time"] = json!(self.first_layer_time);
+        }
         // ThumbnailData.hpp:98-102
         for bbox in &self.bbox_objs {
             let mut j_bbox = Value::Null;
