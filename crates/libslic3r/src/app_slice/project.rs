@@ -258,7 +258,8 @@ fn not_read(scope: &str, key: &str) {
 
 /// The live form of a region's config: the print's, with the keys in which the region differs from the print's
 /// default region config (PrintObject.cpp:3742-3818 resolves a region over it).
-fn live_region_config(native: &DynamicPrintConfig, defaults: &DynamicPrintConfig, base: &PrintRegionConfig) -> Result<PrintRegionConfig> {
+fn live_region_config(native: &DynamicPrintConfig, print: &pf::Print, base: &PrintRegionConfig) -> Result<PrintRegionConfig> {
+    let defaults = &print.m_default_region_config;
     let mut live = base.clone();
     for key in native.diff(defaults)? {
         let option = native.option(&key).context("a key of the region config")?;
@@ -274,6 +275,15 @@ fn live_region_config(native: &DynamicPrintConfig, defaults: &DynamicPrintConfig
         }
     }
     live.engine_options = crate::engine_options::EngineOptions::new("PrintRegionConfig", native);
+    // Gate REGION_OWN_SETTINGS (`=0`: the settings of a region the typed object config holds are the object's, as before).
+    if crate::faithful_gate("REGION_OWN_SETTINGS") {
+        let known = ["override_process_overhang_speed", "filament_enable_overhang_speed", "filament_volume_map", "extruder_type", "printer_extruder_variant"];
+        let reads = native.has("enable_overhang_speed") && known.iter().all(|key| print.config().has(key));
+        live.applied = Some(crate::region_config::AppliedRegion {
+            config: Arc::new(native.clone()),
+            enables_overhang_speed: reads.then(|| crate::perimeter_generator::is_enable_overhang_speed(print, native)),
+        });
+    }
     Ok(live)
 }
 
@@ -336,7 +346,7 @@ pub(super) fn sliced_objects(
         let regions: Vec<PrintRegionConfig> = object
             .all_regions()
             .iter()
-            .map(|region| live_region_config(region.borrow().config(), &print.m_default_region_config, region_config))
+            .map(|region| live_region_config(region.borrow().config(), print, region_config))
             .collect::<Result<_>>()?;
         let config = live_object_config(object.config(), &print.m_default_object_config, object_config)?;
         let gradient_volume_ids: Vec<_> = object.all_regions().iter().map(|region| region.borrow().gradient_volume_id()).collect();
@@ -366,6 +376,7 @@ pub(super) fn sliced_objects(
 
         let refines = crate::engine::engine().refines_zero_gap_contacts();
         let zero_gap_supports = if refines { zero_gap_supports(&object, print)? } else { None };
+        let conformal_modifier_islands = Arc::new(conformal_modifier_islands(&object, print));
         let mut layers = std::mem::take(&mut object.m_layers);
         // SLICED_OBJECT_FIRST_LAYER_ID (faithful): Fill.cpp 701, 914 `f->layer_id = this->id() -
         // this->object()->get_layer(0)->id()`: a layer of the live object keeps the id of the object's first layer for
@@ -426,6 +437,7 @@ pub(super) fn sliced_objects(
             live.seam_painting = painting.clone();
             live.seam_modifiers = seam_modifiers.clone();
             live.zero_gap_supports = zero_gap_supports.clone();
+            live.conformal_modifier_islands = conformal_modifier_islands.clone();
             live.num_total_filaments = filaments;
             live.engine_plan = sliced.engine_plan.clone();
             live.object_size = Some(object.m_size);
@@ -496,6 +508,26 @@ impl ToldSlicing {
     pub(super) fn take(&self) -> Vec<Vec<SlicingLine>> {
         std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
     }
+}
+
+/// PrintObject.cpp 1188-1201 (7aff212): the islands of the conformal modifiers of each printing region, by layer. The C++
+/// reads them in `infill()`, where the live object no longer has the parts of the model. Gate CONFORMAL_MODIFIERS (`=0`:
+/// none, as before).
+fn conformal_modifier_islands(object: &pf::PrintObject, print: &pf::Print) -> Vec<Vec<Vec<crate::geometry::ExPolygon>>> {
+    let conformal = |region_id: usize| object.printing_region(region_id).borrow().config().opt_bool("conformal_infill");
+    let regions = object.num_printing_regions();
+    let Some(first) = object.layers().first() else { return Vec::new() };
+    if !(0..regions).any(conformal) || !crate::faithful_gate("CONFORMAL_MODIFIERS") {
+        return Vec::new();
+    }
+    let lid0 = first.id();
+    let nlid = object.layers().iter().map(|layer| layer.id() - lid0 + 1).max().unwrap_or(0);
+    (0..regions)
+        .map(|region_id| match conformal(region_id) {
+            true => crate::print_object::faithful::conformal_modifier_islands(object, print, region_id, nlid, lid0),
+            false => Vec::new(),
+        })
+        .collect()
 }
 
 /// The project's own settings as the file states them.
@@ -830,6 +862,22 @@ fn project_settings(
         Some(loaded) => loaded.config.clone(),
         None => crate::print::full_print_config_from_settings(&value),
     };
+    let stated = value.clone();
+    // Config.cpp 1091-1231 (7aff212): what `load_from_json` makes of a project's settings beyond the values the file states,
+    // such as the optional fan's settings and the changed settings it lists for them. Gate PROJECT_AS_READER_LOADED (`=0`:
+    // the values of the file alone).
+    if project.loaded.is_none() && crate::faithful_gate("PROJECT_AS_READER_LOADED") {
+        let made = file.diff(&project.config)?;
+        if crate::probe_enabled("PROJECT_AS_READER_LOADED_KEYS") {
+            eprintln!("read as loaded: {made:?}");
+        }
+        let mut read = DynamicPrintConfig::new();
+        read.apply_only(&project.config, &made, true)?;
+        file.apply_only(&project.config, &made, true)?;
+        if let (Some(value), serde_json::Value::Object(read)) = (value.as_object_mut(), project_presets::settings_of_config(&read)) {
+            value.extend(read);
+        }
+    }
     if project.loaded.is_none() && crate::faithful_gate("PIN_7AFF212_CLI") {
         check_project_filaments(&file, &value, call)?;
     }
@@ -843,14 +891,14 @@ fn project_settings(
         value = project_presets::settings_of_config(&file);
         value[crate::print::SETTINGS_OF_CONFIG] = true.into();
     } else if !job.project_settings_as_saved {
-        let loaded = project_presets::load_desktop_project_presets(input, &file, &value, &project.presets, project.file_version.clone())?;
+        let loaded = project_presets::load_desktop_project_presets(input, &file, &stated, &project.presets, project.file_version.clone())?;
         if !call.later_plate {
             emit_slicer_event(&project_presets::desktop_load_event(&loaded, &file)?);
         }
         if let project_presets::DesktopLoad::Rebased(mut rebased) = loaded {
             replaced = project_presets::settings_replaced_by_presets(&file, &rebased)?;
-            replaced_file_values = project_presets::replaced_file_values(&replaced, &file, &value);
-            file_variant_index = project_presets::file_variant_index(&file, &value);
+            replaced_file_values = project_presets::replaced_file_values(&replaced, &file, &stated);
+            file_variant_index = project_presets::file_variant_index(&file, &stated);
             project_presets::keep_file_nozzle_map(&mut rebased, &file);
             file = *rebased;
             rebased_on_presets = true;

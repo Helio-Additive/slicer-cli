@@ -10,6 +10,22 @@ use crate::CoordF;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+/// The region as the print of `Print::apply()` has it. The typed configs of this crate keep some of the settings of a
+/// region (PrintConfig.hpp `PrintRegionConfig`) with the object's, where a part, a modifier or a height range has no value of
+/// its own; they are read here.
+#[derive(Clone)]
+pub struct AppliedRegion {
+    pub config: std::sync::Arc<crate::print_config::config_def::DynamicPrintConfig>,
+    /// PerimeterGenerator.cpp:268-276 `is_enable_overhang_speed()`, for an engine whose print has the settings it reads.
+    pub enables_overhang_speed: Option<bool>,
+}
+
+impl fmt::Debug for AppliedRegion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppliedRegion").field("enables_overhang_speed", &self.enables_overhang_speed).finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 /// Configuration for a specific print region
 /// PrintConfig.hpp:939-1050
@@ -17,6 +33,10 @@ pub struct PrintRegionConfig {
     /// The installed engine's whole `PrintRegionConfig`, for an engine whose options are not the fields below.
     #[serde(skip)]
     pub engine_options: crate::engine_options::EngineOptions,
+
+    /// The region of `Print::apply()` this config was made from.
+    #[serde(skip)]
+    pub applied: Option<AppliedRegion>,
 
     // === Perimeters ===
     /// Number of perimeters/shells
@@ -1312,6 +1332,7 @@ impl Default for PrintRegionConfig {
         // PrintConfig.hpp:939-1050
         Self {
             engine_options: Default::default(),
+            applied: None,
             // Perimeters
             perimeters: 3,
             outer_wall_line_width: 0.4,

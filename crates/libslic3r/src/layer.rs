@@ -943,15 +943,9 @@ impl LayerRegion {
         /// C++:             surface.surface_type = stInternalSolid;
         /// C++: }
         // Field mapping: sparse_infill_density -> fill_density on the wired
-        // region Arc. NOTE: this crate keeps minimum_sparse_infill_area on
-        // PrintObjectConfig (print_config.rs) rather than PrintRegionConfig,
-        // so it is read through the object-config Arc — same resolved value.
+        // region Arc.
         if !spiral_mode && self.region().config().fill_density > 0.0 {
-            let minimum_sparse_infill_area = self
-                .object_config
-                .as_deref()
-                .expect("config hierarchy not wired — call wire_layer_hierarchy")
-                .minimum_sparse_infill_area;
+            let minimum_sparse_infill_area = self.region_minimum_sparse_infill_area();
             let scale_factor = crate::units_per_mm() as f64;
             // LayerRegion.cpp:943 — double min_area = scale_(scale_(minimum_sparse_infill_area.value));
             // scale_(v) is v / SCALING_FACTOR, a division by 0.00001
@@ -970,6 +964,30 @@ impl LayerRegion {
                 }
             }
         }
+    }
+
+    /// A setting of the region that the typed configs of this crate hold for the object ([`crate::region_config::AppliedRegion`]).
+    fn region_option(&self, key: &str) -> Option<&dyn crate::config::ConfigOption> {
+        crate::config::ConfigOptionResolver::option(&*self.region.as_deref()?.config().applied.as_ref()?.config, key)
+    }
+
+    fn region_float(&self, key: &str) -> Option<f64> {
+        self.region_option(key)?.get_float().ok()
+    }
+
+    fn region_bool(&self, key: &str) -> Option<bool> {
+        self.region_option(key)?.get_bool().ok()
+    }
+
+    /// The fraction of the region's `infill_wall_overlap`.
+    fn region_infill_wall_overlap(&self, object_config: &crate::print_config::PrintObjectConfig) -> f64 {
+        self.region_float("infill_wall_overlap").map_or(object_config.infill_wall_overlap, |percent| percent / 100.)
+    }
+
+    fn region_minimum_sparse_infill_area(&self) -> f64 {
+        self.region_float("minimum_sparse_infill_area").unwrap_or_else(|| {
+            self.object_config.as_deref().expect("config hierarchy not wired — call wire_layer_hierarchy").minimum_sparse_infill_area
+        })
     }
 
     /// Generate perimeters for this region
@@ -1297,7 +1315,7 @@ impl LayerRegion {
             // PerimeterGenerator.cpp:1167 — config->sparse_infill_line_width.value.
             sparse_infill_line_width: config.sparse_infill_line_width,
             // PerimeterGenerator.cpp:1392 — config->infill_wall_overlap (percent -> fraction).
-            infill_wall_overlap: object_config.infill_wall_overlap,
+            infill_wall_overlap: self.region_infill_wall_overlap(&object_config),
             layer_id: layer_id,
             // PrintConfig.cpp:942 — gates outer-wall LoopNode collection
             // (PG.cpp:1074); BBL profiles set 1, native default false.
@@ -1318,7 +1336,7 @@ impl LayerRegion {
             // What `PerimeterGenerator::process_classic` of the pin reads beside the above (R921).
             // R1060 PRECISE_OUTER_WALL_LIVE (faithful): `config->precise_outer_wall`
             // (PerimeterGenerator.cpp:872, 1525), which the object config of this crate holds. `=0`: its default.
-            precise_outer_wall: object_config.precise_outer_wall && crate::faithful_gate("PRECISE_OUTER_WALL_LIVE"),
+            precise_outer_wall: self.region_bool("precise_outer_wall").unwrap_or(object_config.precise_outer_wall) && crate::faithful_gate("PRECISE_OUTER_WALL_LIVE"),
             // PerimeterGenerator.cpp:935, 1556 `config->alternate_extra_wall`
             alternate_extra_wall: config.alternate_extra_wall,
             // PerimeterGenerator.cpp:938, 1131 `object_config->top_one_wall_type`
@@ -1339,9 +1357,9 @@ impl LayerRegion {
             solid_infill_flow: wall_flow(FlowRole::SolidInfill).ok(),
             // PerimeterGenerator.cpp:1411 `config->infill_wall_overlap`: the region config of this crate
             // holds the fraction.
-            infill_wall_overlap_percent: object_config.infill_wall_overlap * 100.,
-            // PerimeterGenerator.cpp:268-276 `is_enable_overhang_speed`: one extruder, no filament override.
-            enable_overhang_speed: object_config.enable_overhang_speed,
+            infill_wall_overlap_percent: self.region_float("infill_wall_overlap").unwrap_or(object_config.infill_wall_overlap * 100.),
+            // PerimeterGenerator.cpp:268-276 `is_enable_overhang_speed`
+            enable_overhang_speed: config.applied.as_ref().and_then(|applied| applied.enables_overhang_speed).unwrap_or(object_config.enable_overhang_speed),
             // What `PerimeterGenerator::process_arachne` and `process_no_bridge` of the pin read beside the
             // above (R922). PerimeterGenerator.cpp:652 `config->outer_wall_line_width`
             outer_wall_line_width: config.outer_wall_line_width,
@@ -1981,12 +1999,7 @@ impl LayerRegion {
             .expect("config hierarchy not wired — call wire_layer_hierarchy")
             .spiral_vase;
         config.sparse_infill_density = self.region().config().fill_density;
-        // minimum_sparse_infill_area lives on PrintObjectConfig in this crate.
-        config.minimum_sparse_infill_area = self
-            .object_config
-            .as_deref()
-            .expect("config hierarchy not wired — call wire_layer_hierarchy")
-            .minimum_sparse_infill_area;
+        config.minimum_sparse_infill_area = self.region_minimum_sparse_infill_area();
 
         // LAYER_REGION_EXTERNAL_PIN (faithful gate, R924): the pin's solid and
         // sparse templates carry `layer_thickness` (LayerRegion.cpp:891-898),

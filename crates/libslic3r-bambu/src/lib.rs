@@ -61,6 +61,11 @@ impl Engine for BambuStudio {
         false
     }
 
+    fn medial_axis_closes_invalid_input(&self) -> bool {
+        // MedialAxis.cpp:449-452: no second try.
+        false
+    }
+
     fn voronoi_copy_to_local_sets_modified(&self) -> bool {
         // Voronoi.cpp:356-357: at the end of the repair by rotation.
         false

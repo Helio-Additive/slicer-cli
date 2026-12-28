@@ -457,6 +457,10 @@ python3 scripts/parity/benchy_fuzz.py --out target/fuzz-orca --report   # what d
 The C++ program must run on one worker thread, and random fuzzy skin is left out unless both programs take a fixed seed
 (`--fuzzy-skin`).
 
+`--route` says how the job reaches the programs: the model with a settings file (the default), the settings as flags
+(`flags`), a project sliced as saved (`saved`) or loaded over the shipped presets (`presets`), and `parts`, a project whose
+object has modifier parts, height ranges, paint, copies and settings of its own (`scripts/parity/benchy_parts.py`).
+
 `--missing 4` deals the values that no job with identical G-code holds yet, in small hands, so that a refusal hides none.
 Every difference that was found and fixed is kept as a regression test with the C++ program's answer
 (`--export <file> --failures-of <folder>` writes them):

@@ -1092,6 +1092,8 @@ fn point_from_doubles(x: f64, y: f64) -> Point {
 pub struct MedialAxis {
     /// MedialAxis.hpp:17 `Lines m_lines`, `expolygon.lines()`.
     m_lines: Vec<Line>,
+    /// The input, which an engine closes when no diagram of it is valid (`m_expolygon`, OrcaSlicer's MedialAxis.hpp).
+    m_expolygon: ExPolygon,
     /// MedialAxis.hpp:19-20, for filtering of the skeleton edges.
     m_min_width: f64,
     m_max_width: f64,
@@ -1106,11 +1108,16 @@ impl MedialAxis {
     /// `m_lines` is `ExPolygon::lines()` (ExPolygon.cpp:433-441): the contour's lines, then
     /// each hole's, a polygon of fewer than three points giving none (Polygon.hpp:199-209).
     pub fn new(min_width: f64, max_width: f64, expolygon: &ExPolygon) -> Self {
-        let mut m_lines = crate::geometry::polygon::to_lines(&expolygon.contour);
-        for h in &expolygon.holes {
-            m_lines.extend(crate::geometry::polygon::to_lines(h));
-        }
-        MedialAxis { m_lines, m_min_width: min_width, m_max_width: max_width, m_vd: VD::new(), m_edge_data: Vec::new() }
+        let m_lines = Self::lines_of(std::slice::from_ref(expolygon));
+        MedialAxis { m_lines, m_expolygon: expolygon.clone(), m_min_width: min_width, m_max_width: max_width, m_vd: VD::new(), m_edge_data: Vec::new() }
+    }
+
+    fn lines_of(expolygons: &[ExPolygon]) -> Vec<Line> {
+        expolygons
+            .iter()
+            .flat_map(|ex| std::iter::once(&ex.contour).chain(&ex.holes))
+            .flat_map(crate::geometry::polygon::to_lines)
+            .collect()
     }
 
     /// MedialAxis.hpp:32-35 `edge_data(edge)`: the index of the `EdgeData` of the pair and
@@ -1134,6 +1141,24 @@ impl MedialAxis {
         if crate::faithful_gate("MEDIAL_AXIS_VD_REPAIR") {
             let mut vd = crate::geometry::voronoi_diagram::boost_polygon::VoronoiDiagram::new();
             vd.construct_voronoi(&self.m_lines, true);
+            // MedialAxis.cpp:465-476 of OrcaSlicer, 453-464 of Snapmaker Orca: for several ExPolygons in SPE-1729, an invalid
+            // Voronoi diagram was produced that wasn't fixable by rotating input data. Those ExPolygons contain very thin
+            // lines and holes formed by very close (1-5nm) vertices that are on the edge of our resolution. Those thin lines
+            // and holes are both unprintable and cause the Voronoi diagram to be invalid. So we filter out such thin lines
+            // and holes and try to compute the Voronoi diagram again.
+            // Gate MEDIAL_AXIS_CLOSES_INVALID_INPUT (`=0`: the invalid diagram is used, as before).
+            if !vd.is_valid()
+                && crate::engine::engine().medial_axis_closes_invalid_input()
+                && crate::faithful_gate("MEDIAL_AXIS_CLOSES_INVALID_INPUT")
+            {
+                let closed = crate::clipper_calls::closing_ex(std::slice::from_ref(&self.m_expolygon), (2. * crate::libslic3r::scaled_epsilon()) as f32);
+                self.m_lines = Self::lines_of(&closed);
+                // Without a `clear()`: the check of the new diagram begins with what the last rotation left (`m_is_modified`).
+                vd.construct_voronoi(&self.m_lines, true);
+                if !vd.is_valid() {
+                    log::error!("MedialAxis - Invalid Voronoi diagram even after morphological closing.");
+                }
+            }
             self.m_vd = vd.diagram().clone();
         } else {
             let segments: Vec<[i32; 4]> =
@@ -1378,11 +1403,9 @@ impl MedialAxis {
             Self::norm(self.retrieve_endpoint(cell_l), line.b) * 2.
         };
 
-        // SCALED_EPSILON = scale_(EPSILON) = 1e-4 / 1e-5 (libslic3r.h), 10 as the shim has it.
-        #[inline]
-        fn scaled_epsilon() -> f64 {
-            10.0
-        }
+        // SCALED_EPSILON = scale_(EPSILON): 1e-4 mm in the units of the engine. Gate MEDIAL_AXIS_SCALED_EPSILON (`=0`: Bambu
+        // Studio's 10 units for every engine, as before).
+        let scaled_epsilon = if crate::faithful_gate("MEDIAL_AXIS_SCALED_EPSILON") { crate::libslic3r::scaled_epsilon() } else { 10.0 };
         const PI: f64 = std::f64::consts::PI;
 
         if l_contains_segment && r_contains_segment {
@@ -1405,11 +1428,11 @@ impl MedialAxis {
                 // Line.hpp:163 `(b - a).cast<double>().norm()` at the pin: not fused.
                 let line_length =
                     if medial_axis_eigen_pin() { (dx * dx + dy * dy).sqrt() } else { dx.mul_add(dx, dy * dy).sqrt() };
-                if w0 < scaled_epsilon() || w1 < scaled_epsilon() || line_length >= self.m_min_width {
+                if w0 < scaled_epsilon || w1 < scaled_epsilon || line_length >= self.m_min_width {
                     return false;
                 }
             }
-        } else if w0 < scaled_epsilon() || w1 < scaled_epsilon() {
+        } else if w0 < scaled_epsilon || w1 < scaled_epsilon {
             return false;
         }
 

@@ -27,13 +27,15 @@ setting goes to all the filaments, to the first or to the last alone.
 --route says how the model and the settings reach the program: `model`, the model file with the settings file;
 `saved`, a project that holds both, sliced with --project-settings-as-saved; `presets`, the same project loaded over
 the presets the program ships, the job's settings listed as the ones the maker changed; `flags`, the model file with
-the settings file of the printer, the job's settings as flags. Give each route a folder of its own.
+the settings file of the printer, the job's settings as flags; `parts`, a project sliced as saved whose object has
+modifier parts, height ranges, paint, copies and settings of its own (benchy_parts.py). Give each route a folder of its own.
 
 Use a C++ program that runs on one worker thread: the engines' own output can depend on the thread count. A
 job whose C++ output is not the same twice is set aside as "cpp-varies". The answers of the C++ are kept in
 the folder (a hash per job), so a second run with a new Rust build slices only with Rust.
 """
 import argparse, concurrent.futures, gzip, hashlib, json, os, random, re, shutil, signal, subprocess, sys, threading, time, zipfile
+import benchy_parts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BENCHY = os.path.join(ROOT, 'tests/rust-engine/fixtures/3DBenchy.stl')
@@ -204,7 +206,7 @@ class Fuzz:
         self.settings = {s['key']: s for s in json.load(open(f))['settings']}
         for name in self.a.printer:
             f = os.path.join(self.a.out, 'base-' + re.sub(r'[^\w.]+', '_', name) + '.json')
-            if not os.path.exists(f) or self.a.route in ('saved', 'presets') and not os.path.exists(f + '.3mf'): self.make_base(name, f)
+            if not os.path.exists(f) or self.a.route in ('saved', 'presets', 'parts') and not os.path.exists(f + '.3mf'): self.make_base(name, f)
             self.base[name] = json.load(open(f)); self.project[name] = f + '.3mf'
         for f in self.a.base: self.base[os.path.basename(f)] = json.load(open(f))
         if not self.base: sys.exit('name at least one --printer or --base')
@@ -236,6 +238,7 @@ class Fuzz:
     def bundle(self, base, hand):
         b = dict(self.base[base])
         for k, v in hand.items():
+            if k[0] == '+' or ':' in k: continue  # of the route `parts`
             now, vector = b.get(k), self.settings.get(k, {}).get('vector')
             if not (isinstance(now, list) or vector): b[k] = v; continue
             count, filaments = max(1, len(now) if isinstance(now, list) else 1), filaments_of(b)
@@ -259,6 +262,14 @@ class Fuzz:
     def write_project(self, path, base, hand):
         """The base's project with the job's settings, stated as changed (`different_settings_to_system`: the process, each
         filament, the printer) for the route `presets`."""
+        if self.a.route == 'parts':
+            with self.lock:
+                if isinstance(self.project[base], str): self.project[base] = benchy_parts.Project(self.project[base])
+            project = self.project[base]; own = json.loads(dict(project.files)['Metadata/project_settings.config']); own.update(self.bundle(base, hand))
+            def text_of(k, v): return ','.join([v] * len(own[k])) if isinstance(own.get(k), list) else v
+            with zipfile.ZipFile(path + '.new', 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as out:
+                for name, data in project.with_things(hand, json.dumps(own, indent=1).encode(), text_of): out.writestr(name, data)
+            os.replace(path + '.new', path); return
         with zipfile.ZipFile(self.project[base]) as z, zipfile.ZipFile(path + '.new', 'w', zipfile.ZIP_DEFLATED) as out:
             for item in z.infolist():
                 data = z.read(item)
@@ -283,12 +294,12 @@ class Fuzz:
             call = self.flags(base, hand) + call
         else:
             project = os.path.join(folder, 'model.3mf'); self.write_project(project, base, hand)
-            call = (['--project-settings-as-saved'] if self.a.route == 'saved' else []) + ['-o', out, project]
+            call = (['--project-settings-as-saved'] if self.a.route in ('saved', 'parts') else []) + ['-o', out, project]
         cmd = [self.a.cpp] if who == 'cpp' else [self.a.rust, '--engine', self.a.engine]
         tmp = os.path.join(folder, 'tmp-' + who); os.makedirs(tmp, exist_ok=True)
         env = dict(self.env[who], TMPDIR=tmp)
         # fuzzy skin draws its numbers layer by layer: one worker draws them in the order of the C++ program's one worker
-        if who == 'rust' and self.bundle(base, hand).get('fuzzy_skin', 'none') not in ('none', 'disabled_fuzzy'): env['RAYON_NUM_THREADS'] = '1'
+        if who == 'rust' and (self.bundle(base, hand).get('fuzzy_skin', 'none') not in ('none', 'disabled_fuzzy') or any('fuzzy' in k for k in hand if k[0] == '+' or ':' in k)): env['RAYON_NUM_THREADS'] = '1'
         t = time.time()
         try:
             with subprocess.Popen(cmd + call, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors='replace',
@@ -308,7 +319,7 @@ class Fuzz:
         return ans
 
     def cpp(self, base, hand, folder):
-        name = hashlib.sha256((json.dumps(self.bundle(base, hand), sort_keys=True) + ('' if self.a.route == 'model' else self.a.route + ' '.join(sorted(hand)))).encode()).hexdigest()[:24]
+        name = hashlib.sha256((json.dumps(self.bundle(base, hand), sort_keys=True) + ('' if self.a.route == 'model' else self.a.route + (json.dumps(hand, sort_keys=True) if self.a.route == 'parts' else ' '.join(sorted(hand))))).encode()).hexdigest()[:24]
         f = os.path.join(self.a.out, 'cpp', name + '.json')
         if os.path.exists(f): return json.load(open(f))
         ans = self.slice('cpp', base, hand, folder)
@@ -473,10 +484,10 @@ def main():
     p.add_argument('--reduce-runs', type=int, default=60, help='at most this many slices to reduce one failure; 0: do not reduce')
     p.add_argument('--cpp-env', action='append', default=[], metavar='NAME=VALUE'); p.add_argument('--rust-env', action='append', default=[], metavar='NAME=VALUE')
     p.add_argument('--fuzzy-skin', action='store_true', help='vary fuzzy skin too: only for programs that both take a fixed seed (--cpp-env, --rust-env)')
-    p.add_argument('--missing', type=int, default=0, metavar='SIZE', help='instead of random hands: every value no job with identical G-code of the folder holds yet, once, in hands of SIZE')
+    p.add_argument('--missing', type=int, default=0, metavar='SIZE', help='instead of random hands (route `parts`: once on the object and once on a modifier): every value no job with identical G-code of the folder holds yet, once, in hands of SIZE')
     p.add_argument('--keep', action='store_true', help='keep the G-code of the jobs that fail'); p.add_argument('--only', help='only the jobs of this name')
     p.add_argument('--again', action='store_true', help='the jobs that did not pass, once more'); p.add_argument('--every', action='store_true', help='all the jobs of the folder, once more')
-    p.add_argument('--route', choices=['model', 'saved', 'presets', 'flags'], default='', help='see above (default: model)'); p.add_argument('--report', action='store_true')
+    p.add_argument('--route', choices=['model', 'saved', 'presets', 'flags', 'parts'], default='', help='see above (default: model)'); p.add_argument('--report', action='store_true')
     p.add_argument('--export', metavar='FILE', help='see above'); p.add_argument('--failures-of', action='append', default=[], metavar='FOLDER')
     a = p.parse_args(); a.out = os.path.abspath(a.out); a.model = os.path.abspath(a.model); saved = os.path.join(a.out, 'run.json')
     if a.report: return report(a.out, True)
@@ -496,6 +507,9 @@ def main():
                 if a.every and o['job'][-1].isdigit() or a.again and z.bad(o['kind']) or o['job'] == a.only]
     else:
         deck = {b: deck_of(z.settings.values(), z.base[b], z.a.engine) for b in bases}; jobs = []
+        if a.route == 'parts':
+            own = benchy_parts.own_settings(a.engine, ROOT) or {k for k, s in z.settings.items() if s.get('scope') == 'process'}
+            deck = {b: [c for c in deck[b] if c[0] in own] for b in bases}
         print(f"{len({k for d in deck.values() for k, _ in d})} settings, {max(len(d) for d in deck.values())} values, {len(bases)} base(s)")
         if a.missing:
             seen = {c for o in had.values() if o['kind'] == 'same' for c in o['hand'].items()}; left = {}
@@ -508,6 +522,9 @@ def main():
             for b in bases: jobs += [(f'm{a.missing}-{bases.index(b)}-{name}', b, hand) for name, hand in deal(part[b], z.settings, a.seed, 0, 0, not a.fuzzy_skin, a.missing)]
         for n, b in enumerate([] if a.missing else bases):
             jobs += [(name, b, hand) for i, (name, hand) in enumerate(deal(deck[b], z.settings, a.seed, a.count, a.start, not a.fuzzy_skin), a.start) if i % len(bases) == n]
+        if a.route == 'parts':
+            regions = benchy_parts.own_settings(a.engine, ROOT, ('PrintRegionConfig',)) or own
+            jobs = list(benchy_parts.sweep(jobs, regions)) if a.missing else [(name, b, benchy_parts.spread(name, hand, own, filaments_of(z.base[b]))) for name, b, hand in jobs]
         jobs = [j for j in jobs if (j[0], j[1]) not in had]
         z.known = [o for o in had.values() if o.get('why')]
     good = z.bases_that_pass(); jobs = [j for j in jobs if j[1] in good]

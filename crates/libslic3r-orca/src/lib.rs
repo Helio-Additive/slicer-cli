@@ -136,6 +136,11 @@ impl Engine for OrcaSlicer {
         true
     }
 
+    fn medial_axis_closes_invalid_input(&self) -> bool {
+        // MedialAxis.cpp:465-476
+        true
+    }
+
     fn voronoi_copy_to_local_sets_modified(&self) -> bool {
         // Voronoi.cpp:157-158
         true

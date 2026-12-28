@@ -218,6 +218,11 @@ impl Engine for SnapmakerOrca {
         true
     }
 
+    fn medial_axis_closes_invalid_input(&self) -> bool {
+        // MedialAxis.cpp:453-464
+        true
+    }
+
     fn voronoi_copy_to_local_sets_modified(&self) -> bool {
         // Voronoi.cpp:157-158
         true

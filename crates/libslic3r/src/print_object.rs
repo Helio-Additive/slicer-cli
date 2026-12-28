@@ -457,6 +457,8 @@ pub struct PrintObject {
     pub seam_modifiers: Vec<SeamModifier>,
     /// What the zero-gap refinement of `prepare_infill()` reads, for an object with such supports.
     pub(crate) zero_gap_supports: Option<zero_gap_contact::ZeroGapSupports>,
+    /// [`faithful::conformal_modifier_islands`] of each printing region, for an object with a conformal modifier.
+    pub(crate) conformal_modifier_islands: Arc<Vec<Vec<Vec<crate::geometry::ExPolygon>>>>,
     /// R805 — negative volumes as (volume-local mesh, exact 4x4 slicing transform).
     pub negative_volumes_raw: Vec<(crate::triangle_mesh::TriangleMesh, [f64; 16])>,
 
@@ -573,6 +575,7 @@ impl PrintObject {
             seam_painting: None,
             seam_modifiers: Vec::new(),
             zero_gap_supports: None,
+            conformal_modifier_islands: Default::default(),
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
@@ -637,6 +640,7 @@ impl PrintObject {
             seam_painting: None,
             seam_modifiers: Vec::new(),
             zero_gap_supports: None,
+            conformal_modifier_islands: Default::default(),
             negative_volumes_raw: Vec::new(),
             num_total_filaments: 1,
             lightning_infill_outlines: None,
@@ -5725,16 +5729,11 @@ impl PrintObject {
                     if rcfg.sparse_infill_line_width > 0.0 {
                         line_w = rcfg.sparse_infill_line_width;
                     }
-                    // FIDELITY-NOTE: blocked on conformal_modifier_islands
-                    // (PrintObject.cpp:1083-1154), which needs
-                    // PrintObject::firstLayerObjSlice() and the volume regions of
-                    // PrintObjectRegions::layer_ranges. It returns islands only for
-                    // conformal MODIFIER volumes (`is_modifier()` with a parent), so
-                    // for a region that is not a modifier its rows are all empty,
-                    // `n_cast` is 0 and the fill surfaces below are what is pinned,
-                    // as here. A conformal modifier is pinned from its fill surfaces
-                    // instead of from its uncarved islands.
-                    let mut islands_by_layer: Vec<Vec<crate::geometry::ExPolygon>> = vec![Vec::new(); nlid];
+                    // The islands of the conformal modifiers, read off the applied print object before its layers
+                    // came here; no row for an object without one.
+                    let mut islands_by_layer: Vec<Vec<crate::geometry::ExPolygon>> =
+                        self.conformal_modifier_islands.get(region_id).cloned().unwrap_or_default();
+                    islands_by_layer.resize(nlid, Vec::new());
                     let mut n_cast = 0usize;
                     for row in &islands_by_layer {
                         if !row.is_empty() {

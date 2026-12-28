@@ -131,6 +131,9 @@ pub trait Engine: Send + Sync {
     /// point and for a diagram that is not planar, and has the input rotated where it finds one.
     fn voronoi_issues_of_parabolic_edges_and_planarity(&self) -> bool;
 
+    /// Whether `MedialAxis::build()` (Geometry/MedialAxis.cpp) closes an input without a valid Voronoi diagram and tries once more.
+    fn medial_axis_closes_invalid_input(&self) -> bool;
+
     /// Whether `VoronoiDiagram::copy_to_local()` (Geometry/Voronoi.cpp) sets `m_is_modified`, so that the check of a diagram
     /// of rotated input looks at that diagram from the first angle on, and not only from the second.
     fn voronoi_copy_to_local_sets_modified(&self) -> bool;
@@ -1269,6 +1272,9 @@ mod bambu_pin {
             true // libslic3r.h:40
         }
         fn voronoi_issues_of_parabolic_edges_and_planarity(&self) -> bool {
+            false
+        }
+        fn medial_axis_closes_invalid_input(&self) -> bool {
             false
         }
         fn voronoi_copy_to_local_sets_modified(&self) -> bool {
