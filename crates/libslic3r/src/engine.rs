@@ -1017,6 +1017,47 @@ pub trait Engine: Send + Sync {
         unselected: &mut crate::arrange::ArrangePolygons, params: &mut crate::arrange::ArrangeParams,
     ) -> crate::geometry::Points;
 
+    /// `get_arrange_polys(model, instances)` (ModelArrange.cpp), with the places of the instances in the model.
+    fn get_arrange_polys(&self, model: &crate::model::Model, instances: &mut Vec<(usize, usize)>) -> crate::arrange::ArrangePolygons {
+        crate::model_arrange::get_arrange_polys(model, instances)
+    }
+
+    /// `update_arrange_params(params, config, selected)` (Arrange.cpp)
+    fn arrange_update_params(
+        &self, params: &mut crate::arrange::ArrangeParams, config: &crate::print_config::config_def::DynamicPrintConfig,
+        selected: &crate::arrange::ArrangePolygons,
+    ) {
+        crate::arrange::update_arrange_params(params, config, selected);
+    }
+
+    /// `update_selected_items_inflation(selected, config, params)` (Arrange.cpp)
+    fn arrange_update_selected_items(
+        &self, selected: &mut crate::arrange::ArrangePolygons, config: &crate::print_config::config_def::DynamicPrintConfig,
+        params: &mut crate::arrange::ArrangeParams,
+    ) {
+        crate::arrange::update_selected_items_inflation(selected, config, params);
+    }
+
+    /// `update_unselected_items_inflation(unselected, config, params)` (Arrange.cpp)
+    fn arrange_update_unselected_items(
+        &self, unselected: &mut crate::arrange::ArrangePolygons, config: &crate::print_config::config_def::DynamicPrintConfig,
+        params: &crate::arrange::ArrangeParams,
+    ) {
+        crate::arrange::update_unselected_items_inflation(unselected, config, params);
+    }
+
+    /// `get_shrink_bedpts(config, params)` (Arrange.cpp)
+    fn arrange_shrunk_bed(
+        &self, config: &crate::print_config::config_def::DynamicPrintConfig, params: &crate::arrange::ArrangeParams,
+    ) -> crate::geometry::Points {
+        crate::arrange::get_shrink_bedpts(config, params)
+    }
+
+    /// Whether `ArrangeParams::progressind`, unless it is set, writes each packed item to stdout (Arrange.hpp).
+    fn arrange_tells_packed_items(&self) -> bool {
+        false
+    }
+
     /// How far the bed shrinks before anything else is said: `ArrangeParams::bed_shrink_x`, `bed_shrink_y`, and
     /// `BED_SHRINK_SEQ_PRINT` for a print by object (Arrange.hpp).
     fn arrange_bed_shrink(&self, is_seq_print: bool) -> f32;

@@ -6728,7 +6728,7 @@ pub fn nlohmann_json_parse(data: &[u8]) -> Result<serde_json::Value, (bool, Stri
 /// `nlohmann::json::parse(std::string)` of nlohmann::json 3.10.4 (strict: nothing may follow the
 /// value), with the lexer's correctly rounded `strtod` for floats: `Err(what)` where it throws.
 /// Desensitize.cpp's json_log and the assembly JSON readers call it.
-pub(crate) fn nlohmann_json_parse_strict(data: &[u8]) -> Result<serde_json::Value, String> {
+pub fn nlohmann_json_parse_strict(data: &[u8]) -> Result<serde_json::Value, String> {
     match nlohmann_json::parse_strict(data) {
         Ok(v) => Ok(v),
         Err(nlohmann_json::Error::Parse(what)) | Err(nlohmann_json::Error::Other(what)) => Err(what),

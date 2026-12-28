@@ -1175,6 +1175,30 @@ impl Engine for SnapmakerOrca {
         arrange::update_params_and_items(config, &arrange::get_bed_shape(config), selected, unselected, params)
     }
 
+    fn get_arrange_polys(&self, model: &::libslic3r::model::Model, instances: &mut Vec<(usize, usize)>) -> ::libslic3r::arrange::ArrangePolygons {
+        arrange::get_arrange_polys(model, instances, print::volume_extruders, false)
+    }
+
+    fn arrange_update_params(&self, params: &mut ::libslic3r::arrange::ArrangeParams, config: &::libslic3r::print_config::config_def::DynamicPrintConfig, _selected: &::libslic3r::arrange::ArrangePolygons) {
+        arrange::update_arrange_params(params, arrange::get_real_skirt_dist(config));
+    }
+
+    fn arrange_update_selected_items(&self, selected: &mut ::libslic3r::arrange::ArrangePolygons, config: &::libslic3r::print_config::config_def::DynamicPrintConfig, params: &mut ::libslic3r::arrange::ArrangeParams) {
+        arrange::update_selected_items_inflation(selected, &arrange::get_bed_shape(config), params);
+    }
+
+    fn arrange_update_unselected_items(&self, unselected: &mut ::libslic3r::arrange::ArrangePolygons, _config: &::libslic3r::print_config::config_def::DynamicPrintConfig, params: &::libslic3r::arrange::ArrangeParams) {
+        arrange::update_unselected_items_inflation(unselected, params, params.cleareance_radius, (params.bed_shrink_x, params.bed_shrink_y));
+    }
+
+    fn arrange_shrunk_bed(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig, params: &::libslic3r::arrange::ArrangeParams) -> ::libslic3r::geometry::Points {
+        arrange::get_shrink_bedpts(&arrange::get_bed_shape(config), params)
+    }
+
+    fn arrange_tells_packed_items(&self) -> bool {
+        true
+    }
+
     fn arrange_bed_shrink(&self, is_seq_print: bool) -> f32 {
         arrange::bed_shrink(is_seq_print)
     }

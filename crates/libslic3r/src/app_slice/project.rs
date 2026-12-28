@@ -733,6 +733,16 @@ impl PlateCall {
 /// (src/cli_load_project_archive.cpp:858-888): a plate loaded alone has every instance of the model; with every plate loaded, each
 /// has its members.
 fn plate_of_call(project: &ImportedProject, model: &Model, call: PlateCall) -> Model {
+    let mut plate = threemf_model_for_print(&scene_of_call(project, model, call));
+    for instance in plate.objects.iter_mut().flat_map(|object| object.instances.iter_mut()) {
+        // src/cli_load_slice_inputs.cpp `finish_loaded_geometry`
+        instance.use_loaded_id_for_label = true;
+    }
+    plate
+}
+
+/// The plate of a call with the objects on it that do not print.
+fn scene_of_call(project: &ImportedProject, model: &Model, call: PlateCall) -> Model {
     let layout = PlateLayout::of(project);
     let plate_index = call.index();
     let mut scoped = if let Some(members) = project.plan().and_then(|plan| plan.members.get(plate_index)) {
@@ -752,12 +762,22 @@ fn plate_of_call(project: &ImportedProject, model: &Model, call: PlateCall) -> M
     };
     // src/cli_plate_print.cpp:197: the plate whose custom G-code per layer the print reads (Print.cpp 517-518).
     scoped.curr_plate_index = plate_index as i32;
-    let mut plate = threemf_model_for_print(&scoped);
-    for instance in plate.objects.iter_mut().flat_map(|object| object.instances.iter_mut()) {
-        // src/cli_load_slice_inputs.cpp `finish_loaded_geometry`
-        instance.use_loaded_id_for_label = true;
+    scoped
+}
+
+/// The objects on the plate of which nothing prints, each with its place among the plate's objects: the checks of the plate and
+/// result.json take every object of the model (src/cli_plate_arrange.cpp:118-160, src/cli_plate_report.cpp:184-207).
+fn objects_left_out(project: &ImportedProject, model: &Model, call: PlateCall) -> Vec<(usize, ModelObject)> {
+    let prints = |object: &ModelObject| object.instances.iter().any(|instance| instance.printable);
+    if !crate::faithful_gate("PROJECT_UNPRINTABLE_OBJECTS_REPORTED") || !model.objects.iter().any(prints) || model.objects.iter().all(prints) {
+        return Vec::new();
     }
-    plate
+    let scene = crate::object_id::with_ids_given_back(|| scene_of_call(project, model, call));
+    // A plate without a printable object keeps them all.
+    if !scene.objects.iter().any(prints) {
+        return Vec::new();
+    }
+    scene.objects.into_iter().enumerate().filter(|(_, object)| !prints(object)).collect()
 }
 
 /// The project as the run loads it: the objects of plate `plate_id` alone, every plate's when it is 0, and what
@@ -1256,7 +1276,7 @@ fn project_settings(
         }
         prepared.steps.write_settings(&mut value);
         // src/cli_slice_plate.cpp:793-808: the plate the steps ran for goes on with their settings, and another has its own made again.
-        if disables_unused_tower && call.loaded_plate() == 0 {
+        if disables_unused_tower && call.whole_file {
             disable_prime_tower_without_multi_material(&mut value);
         }
         *plate = plate_of_call(project, &prepared.model, call);
@@ -1680,6 +1700,7 @@ fn slice_loaded_plate(
     } else {
         Vec::new()
     };
+    let left_out = if call.slice_mode { objects_left_out(&project, run_model, call) } else { Vec::new() };
     // src/cli_slice_plate.cpp:594-600: the arrangement's inputs, for the turn advice's replay.
     let switches = job.run_steps.map(|steps| steps.switches()).unwrap_or_default();
     let run_plate = run_steps::RunPlate {
@@ -1703,6 +1724,7 @@ fn slice_loaded_plate(
     let project_options = project.loaded.as_ref().map(|loaded| loaded.project_options);
     drop(project);
     let mut plate_objects_of_result = Vec::new();
+    let mut has_left_out = false;
     let mut tower_misfit = super::PrimeTowerMisfit::default();
     if let Some(steps) = job.run_steps {
         steps.plate_object_steps(&mut plate, call.plate_id.max(1))?;
@@ -1717,6 +1739,10 @@ fn slice_loaded_plate(
                 config.set_key_value(key, Box::new(crate::config::ConfigOptionFloats::from_values(places.clone())));
             }
         }
+        has_left_out = !left_out.is_empty();
+        for (place, object) in left_out {
+            plate.objects.insert(place, object);
+        }
         tower_misfit = cli_plate_arrange::check_objects_inside_bed(&mut plate, &config, &arrangement)?;
     }
     if let (LegacyGcode::NormalizeAndReport(report), Some((keys, count))) = (legacy_gcode, &settings.aliased) {
@@ -1728,6 +1754,9 @@ fn slice_loaded_plate(
     }
     if call.slice_mode {
         plate_objects_of_result = plate_objects(&plate, &scene_boxes, origin);
+        if has_left_out {
+            plate.objects.retain(|object| object.instances.iter().any(|instance| instance.printable));
+        }
         use crate::model::ModelInstanceEPrintVolumeState::ModelInstancePvsFullyOutside;
         // An object's first instance gives its hull and its center their frame, on the plate or not. Gate
         // PROJECT_OUTSIDE_INSTANCES_KEPT (`=0`: the instances outside leave the model, as before).

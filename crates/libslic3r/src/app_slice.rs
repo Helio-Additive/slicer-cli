@@ -181,7 +181,7 @@ pub mod plate_checks;
 pub mod plate_report;
 pub mod run_steps;
 pub mod validation_refusal;
-mod settings_file;
+pub mod settings_file;
 pub use engine_events::emit_event;
 pub use plate_filament_map::ManualMapRefusal;
 
@@ -1335,7 +1335,7 @@ pub fn cli_error_sentence(code: i32) -> &'static str {
 /// vendored nlohmann, `dtoa_impl::grisu2` and `format_buffer`), how slicer_cli's result.json prints a number:
 /// Grisu2's digits (not always the shortest, e.g. 183.10916137695313 where the shortest is ...312), fixed
 /// notation for exponents in [-4, 15), else `d.ddde+NN`, and ".0" after an integral value.
-mod nlohmann_to_chars {
+pub mod nlohmann_to_chars {
     #[derive(Clone, Copy)]
     struct DiyFp {
         f: u64,
@@ -9750,7 +9750,7 @@ fn cli_instance_arrange_poly(
 /// main.cpp 3685-3699 `arrange_exclude_boxes` and 3709-3745 `arrange_add_exclude_areas` for `beds` beds: the
 /// wrapping region when wrapping detection is on, then one fixed virtual item per four points of
 /// `bed_exclude_area`, inflated by `inflation`.
-fn cli_arrange_add_exclude_areas(out: &mut crate::arrange::ArrangePolygons, config: &DynamicPrintConfig, inflation: crate::Coord, beds: i32) {
+pub fn cli_arrange_add_exclude_areas(out: &mut crate::arrange::ArrangePolygons, config: &DynamicPrintConfig, inflation: crate::Coord, beds: i32) {
     use crate::config::ConfigOptionResolver;
     let points_of = |key: &str| -> Vec<(f64, f64)> {
         let Some(opt) = config.option(key) else { return Vec::new() };

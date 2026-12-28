@@ -46,6 +46,19 @@ pub(crate) fn is_loadable_model_file(path: &Path) -> bool {
     kinds().any(|extension| has_extension(path, extension))
 }
 
+/// cli_model_load.cpp 305-313 `load_layout_model`
+pub(crate) fn load_layout_model(path: &str) -> Result<Model, String> {
+    let file = Path::new(path);
+    if !is_loadable_model_file(file) {
+        return Err(format!("Unsupported layout model {path}. Use one of these formats: {}.", loadable_model_extensions()));
+    }
+    if let Some(library) = needs_library(file) {
+        return Err(format!("slicer_cli-rust does not read this format yet: the C++ programs read it with {library}."));
+    }
+    let strategy = libslic3r::format::bbs_3mf::LoadStrategy::AddDefaultInstances;
+    Model::read_from_file(path, None, None, strategy, None, None, None, None, None, None, None, 0, None).map_err(|e| e.to_string())
+}
+
 /// cli_model_load.cpp 315-326 `loadable_model_extensions`
 pub(crate) fn loadable_model_extensions() -> String {
     kinds().collect::<Vec<_>>().join(", ")

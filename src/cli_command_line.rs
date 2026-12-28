@@ -561,7 +561,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     {
         return Err((refusal("--slice"), CLI_INVALID_PARAMS));
     }
-    if inputs.is_empty() && part_c.load_assemble_list.is_empty() {
+    if inputs.is_empty() && part_c.load_assemble_list.is_empty() && !part_c.is_layout() {
         return Err((
             format!("No model file was given. Run {PROGRAM} --help for the call."),
             CLI_INVALID_PARAMS,
@@ -647,6 +647,10 @@ pub struct PartCOptions {
     pub import_positions: String,
     /// `--allow-rotations` was given.
     pub allow_rotations_given: bool,
+    /// `ModeArgs::layout_json_file`: `--layout`
+    pub layout_json_file: String,
+    /// `ModeArgs::layout_plan_mode`: `--layout-plan`
+    pub layout_plan_mode: bool,
 }
 
 /// The flags of the engine's own definitions, by flag: the key, and whether it is a transform.
@@ -684,9 +688,9 @@ const BAMBU_ONLY_FLAGS: [&str; 1] = ["import-positions"];
 const ORCA_ONLY_FLAGS: [&str; 5] = ["align-to-y-axis", "ground-largest-face", "ground-face-normal", "ground-face-point", "repair"];
 
 /// slicer-cli's own flags (cli_command_line.cpp `legacy_flags`).
-const OWN_MODEL_FLAGS: [&str; 12] = [
+const OWN_MODEL_FLAGS: [&str; 14] = [
     "plate", "simplify", "simplify-ratio", "simplify-triangles", "simplify-objects", "simplify-keep-paint", "calib-mode", "calib-start",
-    "calib-end", "calib-step", "calib-extruder-id", "calib-no-numbers",
+    "calib-end", "calib-step", "calib-extruder-id", "calib-no-numbers", "layout", "layout-plan",
 ];
 
 /// cli_command_line.cpp 170-181 `parse_int_text`: `std::stol` over the whole word.
@@ -702,6 +706,11 @@ impl PartCOptions {
     /// Whether a flag of these steps was given.
     pub fn is_given(&self) -> bool {
         !self.given.is_empty() || self.plate_id != 0 || self.simplify != SimplifyOptions::default() || !self.calib.mode.is_empty()
+    }
+
+    /// Whether the call arranges a layout request and slices nothing (cli_startup.cpp 470-505).
+    pub fn is_layout(&self) -> bool {
+        self.layout_plan_mode || !self.layout_json_file.is_empty()
     }
 
     /// `CliOptions::arrange_forced`
@@ -723,7 +732,7 @@ impl PartCOptions {
             && !matches!(
                 flag,
                 "ensure-on-bed" | "assemble" | "convert-unit" | "enable-timelapse" | "allow-multicolor-oneplate" | "avoid-extrusion-cali-region"
-                    | "align-to-y-axis" | "simplify-keep-paint" | "ground-largest-face" | "repair" | "calib-no-numbers"
+                    | "align-to-y-axis" | "simplify-keep-paint" | "ground-largest-face" | "repair" | "calib-no-numbers" | "layout-plan"
             )
     }
 
@@ -873,6 +882,8 @@ impl PartCOptions {
                     parse_int_text(value).ok_or_else(|| format!("Error: --calib-extruder-id expects an integer, got '{value}'\n"))?;
             }
             "calib-no-numbers" => self.calib.print_numbers = false,
+            "layout" => self.layout_json_file = value.to_owned(),
+            "layout-plan" => self.layout_plan_mode = true,
             _ => self.simplify.keep_paint = true,
         }
         Ok(())
@@ -892,8 +903,7 @@ pub(crate) fn gcode_timing_requested(args: &[String]) -> bool {
 /// "Engine resources" line off stderr. FIDELITY-NOTE: main.cpp reads it from a dry
 /// `parse_command_line`, which stops at the first refused word; this scan reads the words as
 /// [`gcode_timing_requested`] does, past any word the parse would refuse. slicer_cli-rust refuses
-/// `--layout-plan` by name either way, so only the presence of that one stderr line can differ,
-/// on a command line that is refused before it.
+/// that command line either way, so only the presence of that one stderr line can differ.
 pub(crate) fn layout_plan_requested(args: &[String]) -> bool {
     option_requested(args, "layout-plan")
 }

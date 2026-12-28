@@ -11,7 +11,7 @@
 //! (libslic3r `Utils.hpp`, `CLI_*`), as the process exit status; a job
 //! `Print::validate()` refuses exits 1, as `slicer_cli` does (main.cpp:11635-11636).
 
-mod printer;
+pub(crate) mod printer;
 
 pub use crate::cli_command_line::{parse, refusal, Request, SliceRequest};
 use std::path::Path;
@@ -868,6 +868,56 @@ fn refuse_command_line(args: &[String], sentence: &str, code: i32) -> u8 {
     exit_status(CLI_INVALID_PARAMS)
 }
 
+/// cli_startup.cpp 104-138: `layout capabilities --json`, beside the `--engine` that only this program has.
+fn layout_capabilities(args: &[String]) -> Option<u8> {
+    if !crate::cli_command_line::model_step_flags_enabled() {
+        return None;
+    }
+    let mut words: Vec<&str> = Vec::new();
+    let mut rest = args.iter().map(String::as_str);
+    while let Some(word) = rest.next() {
+        match word {
+            "--engine" | "-engine" => _ = rest.next(),
+            _ if word.starts_with("--engine=") || word.starts_with("-engine=") => {}
+            _ => words.push(word),
+        }
+    }
+    if !words.starts_with(&["layout", "capabilities"]) {
+        return None;
+    }
+    if words[2..] != ["--json"] {
+        eprintln!("Usage: {PROGRAM} layout capabilities --json");
+        // With --slice among the other words the refusal still leaves result.json.
+        let Some((plate, dir)) = crate::cli_command_line::refusal_output_options(args) else { return Some(1) };
+        use libslic3r::app_slice::{cli_error_sentence, write_result_json};
+        let _ = std::fs::create_dir_all(&dir);
+        let error = format!(
+            "{} layout capabilities takes --json and nothing else; run the slice without it.",
+            cli_error_sentence(CLI_INVALID_PARAMS)
+        );
+        let _ = write_result_json(&dir, CLI_INVALID_PARAMS, plate, &error, &[], 0, 0);
+        return Some(exit_status(CLI_INVALID_PARAMS));
+    }
+    crate::layout_plan::install_cancellation_handler();
+    Some(crate::layout_plan::run_capabilities())
+}
+
+/// cli_startup.cpp 470-505 `run_layout_commands`: the exit code of a layout command, `None` for a call of another kind.
+fn run_layout_commands(request: &SliceRequest) -> Option<u8> {
+    let (plan, file) = (request.part_c.layout_plan_mode, &request.part_c.layout_json_file);
+    let slices = request.slice_plate.is_some();
+    let why = match (plan, !file.is_empty()) {
+        (true, true) if slices => "--layout-plan and --layout are mutually exclusive; give one of them",
+        (true, true) => "--layout-plan and --layout are mutually exclusive",
+        (true, false) if slices => "--layout-plan arranges the input's objects and slices nothing; give it without --slice.",
+        (false, true) if slices => "--layout arranges the model files and slices nothing; give it without --slice.",
+        (true, false) => return Some(crate::cli_layout_command::run_layout_plan_command(&request.input.to_string_lossy())),
+        (false, true) => return Some(crate::cli_layout_command::run_layout_command(file)),
+        (false, false) => return None,
+    };
+    Some(exit_status(refuse_run(request, CLI_INVALID_PARAMS, why).1))
+}
+
 /// Run the program; the return value is the process exit status.
 pub fn run(args: &[String]) -> u8 {
     // The engine first: the parse reads its option table.
@@ -890,6 +940,9 @@ pub fn run(args: &[String]) -> u8 {
         }
         return crate::cli_gcode_timing::run(args);
     }
+    if let Some(code) = layout_capabilities(args) {
+        return code;
+    }
     // main.cpp 13579-13590 and 2951-2961 `configure_engine_resources`: before the command line is
     // read, the resources root this engine reads at slice time goes to stderr, or `<not found>`;
     // `--layout-plan` keeps it off (that mode's streams are JSON documents).
@@ -910,6 +963,9 @@ pub fn run(args: &[String]) -> u8 {
     if let Err((sentence, code)) = engine.unfinished() {
         eprintln!("{sentence}");
         return exit_status(code);
+    }
+    if let Some(code) = run_layout_commands(&request) {
+        return code;
     }
     if request.verbose {
         let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))

@@ -20,10 +20,15 @@ pub const RULES: ArrangeRules = ArrangeRules {
     // Arrange.cpp:509-515: only a bed exclusion volume may leave a part alone, and no printer states one.
     placer: PlacerRules { should_check_collision: |_, _| true, pile_stays_on_bin: true },
     similar_areas_by_filament: true,
+    keeps_fixed_item: |item, bin| {
+        let (item, bin) = (item.bounding_box(), bin.bounding_box());
+        let apart = |max: Point, min: Point| max.x < min.x || max.y < min.y;
+        !apart(item.max_corner(), bin.min_corner()) && !apart(bin.max_corner(), item.min_corner())
+    },
 };
 
 /// PrintConfig.cpp:14438-14470 `get_real_skirt_dist`
-fn get_real_skirt_dist(config: &DynamicPrintConfig) -> f32 {
+pub fn get_real_skirt_dist(config: &DynamicPrintConfig) -> f32 {
     if !has_skirt(config) {
         return 0.0;
     }
@@ -31,9 +36,11 @@ fn get_real_skirt_dist(config: &DynamicPrintConfig) -> f32 {
     if config.option("draft_shield").is_some() && config.int("draft_shield") != 0 && loops == 0 {
         loops = 1;
     }
-    let nozzle = config.floats("nozzle_diameter").iter().copied().reduce(f64::max).unwrap_or(0.4_f32 as f64) as f32;
+    let nozzles = if config.option("nozzle_diameter").is_some() { config.floats("nozzle_diameter") } else { &[] };
+    let nozzle = nozzles.iter().copied().reduce(f64::max).unwrap_or(0.4_f32 as f64) as f32;
     // A line width can be a percent of the nozzle diameter.
-    let line_width = |key: &str| config.float_or_percent(key).get_abs_value(nozzle as f64) as f32;
+    let line_width =
+        |key: &str| if config.option(key).is_some() { config.float_or_percent(key).get_abs_value(nozzle as f64) as f32 } else { 0.0 };
     let mut width = line_width("initial_layer_line_width");
     if width <= 0.0 {
         width = line_width("line_width");
@@ -92,7 +99,7 @@ fn is_box_bed(bed: &Points) -> bool {
 }
 
 /// Arrange.cpp:214-315 `update_selected_items_inflation`
-fn update_selected_items_inflation(selected: &mut ArrangePolygons, bed_shape: &Points, params: &mut ArrangeParams) {
+pub fn update_selected_items_inflation(selected: &mut ArrangePolygons, bed_shape: &Points, params: &mut ArrangeParams) {
     // do not inflate brim_width. Objects are allowed to have overlapped brim.
     let bedbb = BoundingBox::from_points(bed_shape);
     let (bed_x, bed_y) = (bedbb.max.x - bedbb.min.x, bedbb.max.y - bedbb.min.y);
@@ -193,6 +200,13 @@ fn unscale_float(v: Coord) -> f32 {
     v as f32 * scaling_factor() as f32
 }
 
+/// Arrange.cpp:317-344 `update_unselected_items_inflation`: bed_shrink_x includes the bed's growth by min_obj_distance / 2; it is
+/// added back so the gap is the bed margin.
+pub fn update_unselected_items(unselected: &mut ArrangePolygons, params: &ArrangeParams) {
+    let shift = (params.bed_shrink_x.min(0.0), params.bed_shrink_y.min(0.0));
+    update_unselected_items_inflation(unselected, params, unscale_float(params.min_obj_distance), shift);
+}
+
 /// The steps of the command line before it arranges a plate (cli_plate_arrange.cpp:931-936), for the shape of the bed. Returns the
 /// bed to arrange on.
 pub fn update_params_and_items(
@@ -200,10 +214,7 @@ pub fn update_params_and_items(
 ) -> Points {
     update_arrange_params(params, get_real_skirt_dist(config));
     update_selected_items_inflation(selected, bed, params);
-    // Arrange.cpp:317-344: bed_shrink_x includes the bed's growth by min_obj_distance / 2; it is added back so the gap is the bed
-    // margin.
-    let shift = (params.bed_shrink_x.min(0.0), params.bed_shrink_y.min(0.0));
-    update_unselected_items_inflation(unselected, params, unscale_float(params.min_obj_distance), shift);
+    update_unselected_items(unselected, params);
     update_selected_items_axis_align(selected, params);
     get_shrink_bedpts(bed, params)
 }

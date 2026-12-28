@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 
 /// cli_json_config.cpp:73-82, the keys of a profile that its loop over the file leaves to `ConfigBase::load_from_json`.
-const PROFILE_METADATA: [&str; 18] = [
+pub const PROFILE_METADATA: [&str; 18] = [
     "type", "name", "inherits", "from", "setting_id", "instantiation", "description", "compatible_printers",
     "compatible_prints", "include", "upward_compatible_machine", "printer_variant", "default_filament_profile",
     "default_print_profile", "filament_id", "version", "url", "is_custom_defined",
@@ -43,7 +43,7 @@ pub(super) fn read_json_config(settings_json: &Path, report: bool) -> Option<Val
 }
 
 /// cli_json_config.cpp:116-163: the text a value of the file is deserialized from. Empty: the key is left as it is.
-fn value_text(key: &str, value: &Value) -> String {
+pub fn value_text(key: &str, value: &Value) -> String {
     let number = |n: &serde_json::Number| format!("{:.6}", n.as_f64().unwrap_or(0.0));
     match value {
         Value::Array(items) => {
