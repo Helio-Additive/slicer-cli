@@ -8,6 +8,7 @@ use anyhow::Result;
 use libslic3r::app_slice::cli_plate_plan::{emit_project_plan_event, plan_project_plates, ProjectPlan, ProjectPlates};
 use libslic3r::app_slice::run_steps::{self, ArrangeSwitches, RunPlate, RunStepRefusal, RunSteps, RunSwitches};
 use libslic3r::app_slice::{emit_event, ModelLoadRefusal};
+use libslic3r::config::ConfigOptionResolver;
 use libslic3r::model::Model;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::utils::{CLI_DATA_FILE_ERROR, CLI_FILE_NOTFOUND, CLI_INVALID_PARAMS, CLI_NO_SUITABLE_OBJECTS_AFTER_SKIP};
@@ -111,8 +112,26 @@ impl<'a> PlateSteps<'a> {
         Ok(Some(plan))
     }
 
+    /// cli_slice_plate.cpp 492-535: whether the plate, printed by object, is arranged again since the extruder clearances are not the
+    /// project's (BambuStudio.cpp 5275-5288: only on a change of printer; OrcaSlicer.cpp 5352-5363: any change of the clearances).
+    /// slicer_cli changes the printer with --load-settings alone, which is refused by name.
+    fn clearances_ask_for_arrange(&self, config: &DynamicPrintConfig, plate: &RunPlate, project: Option<&ProjectPlates<'_>>) -> bool {
+        let Some(project) = project.filter(|project| project.is_bbl_3mf) else { return false };
+        if crate::engine_choice::current().name == "bambu" || self.has_model_files_after_project() || plate.slice_plate <= 0 {
+            return false;
+        }
+        let clearance = |config: &DynamicPrintConfig, key: &str| config.option(key).and_then(|option| option.get_float().ok()).unwrap_or(0.) as f32;
+        let changed = ["extruder_clearance_height_to_rod", "extruder_clearance_height_to_lid", "extruder_clearance_radius"].iter().any(|key| {
+            let old = clearance(project.file_config, key);
+            old != 0. && old != clearance(config, key)
+        });
+        changed && run_steps::prints_by_object(config)
+    }
+
     /// cli_slice_plate.cpp 340-470 `arrange_plate_instances` and 471-598 `finish_run_arrangement`
-    fn arrange_plate_instances(&self, model: &mut Model, config: &mut DynamicPrintConfig, plate: &RunPlate, planned: bool) -> Result<()> {
+    fn arrange_plate_instances(
+        &self, model: &mut Model, config: &mut DynamicPrintConfig, plate: &RunPlate, project: Option<&ProjectPlates<'_>>, planned: bool,
+    ) -> Result<()> {
         if !plate.slice_mode {
             return Ok(());
         }
@@ -122,6 +141,12 @@ impl<'a> PlateSteps<'a> {
             0
         };
         let auto_arrange_model_files = self.options.arrange_auto() && model_file_instances > 1;
+        let need_arrange = self.options.arrange_forced() || auto_arrange_model_files || self.duplicate_count.get() > 0;
+        let clearance_arrange = !need_arrange && self.clearances_ask_for_arrange(config, plate, project);
+        if clearance_arrange {
+            emit_event(&json!({"event": "arranged", "tag": "ClearanceArrange",
+                "message": "The printer's extruder clearances differ from the project's: the by-object plate is arranged again"}));
+        }
         // A spiral vase is copied only when printing by object.
         if self.duplicate_count.get() > 0 && run_steps::is_spiral(config) && !run_steps::prints_by_object(config) {
             emit_event(&json!({"event": "arranged", "tag": "RepetitionsSkippedSpiral",
@@ -141,7 +166,7 @@ impl<'a> PlateSteps<'a> {
                 })
             })?;
             self.duplicate_count.set(kept);
-        } else if (self.options.arrange_forced() || auto_arrange_model_files) && !planned {
+        } else if (self.options.arrange_forced() || auto_arrange_model_files || clearance_arrange) && !planned {
             run_steps::on_plate(model, plate.origin, |model| run_steps::arrange_on_bed(model, config, &run))?;
             self.objects_arranged.set(true);
         }
@@ -235,7 +260,7 @@ impl RunSteps for PlateSteps<'_> {
         self.simplify_and_check_models(model)?;
         self.place_geometry_inputs(model, config, plate);
         let plan = self.build_plate_arrangement_plan(model, config, plate, project)?;
-        self.arrange_plate_instances(model, config, plate, plan.is_some())?;
+        self.arrange_plate_instances(model, config, plate, project, plan.is_some())?;
         crate::cli_run_steps::ensure_on_bed_if_asked(self.options, model);
         Ok(plan)
     }

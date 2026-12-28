@@ -41,6 +41,8 @@ pub struct ProjectPlates<'a> {
     pub(super) plates: &'a [PlateData],
     /// The program that wrote the file is Bambu Studio or OrcaSlicer.
     pub is_bbl_3mf: bool,
+    /// The settings as the file states them (`ProjectFacts` reads the old printer's from them).
+    pub file_config: &'a DynamicPrintConfig,
     /// The plates are those of `--load-assemble-list`.
     pub assembled: Option<AssembledRun<'a>>,
 }

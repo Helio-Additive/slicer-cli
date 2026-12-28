@@ -1266,7 +1266,7 @@ fn project_settings(
                     tower_stated: flag_given("wipe_tower_x") && flag_given("wipe_tower_y"),
                     flag_given: &flag_given,
                 });
-                let plates = cli_plate_plan::ProjectPlates { layout: PlateLayout::of(project), plates: &project.plates, is_bbl_3mf: project.is_bbl_3mf, assembled };
+                let plates = cli_plate_plan::ProjectPlates { layout: PlateLayout::of(project), plates: &project.plates, is_bbl_3mf: project.is_bbl_3mf, file_config: &project.config, assembled };
                 let steps = run_steps::prepare(steps, &mut model, &mut value, &run_steps::RunPlate { slice_plate: job.slice_plate, ..call.run_plate(project) }, Some(&plates))?;
                 project.prepared.get_or_init(|| PreparedProject { model, steps })
             }
@@ -1683,11 +1683,11 @@ fn slice_loaded_plate(
     } else {
         plate_of_call(&project, &project.model, call)
     };
-    let nothing_on_plate = call.slice_mode && call.whole_file && plate.objects.is_empty() && crate::faithful_gate("CLI_PROJECT_PLATES_PRE_CHECK");
     let Some(settings) = project_settings(input, settings_file, &project, &mut plate, call, &embedded, legacy_gcode, &job, verbose, failed)? else {
         return Ok(None);
     };
-    if nothing_on_plate {
+    // The steps of the run may have put other objects on the plate than the project has there.
+    if call.slice_mode && call.whole_file && plate.objects.is_empty() && crate::faithful_gate("CLI_PROJECT_PLATES_PRE_CHECK") {
         // src/cli_slice_plate.cpp:584-590 `check_slice_plate_objects`: a plate with none of the run's instances.
         eprintln!("No objects found in model");
         return Err(anyhow::Error::new(PostSliceRefusal::new(crate::utils::CLI_NO_SUITABLE_OBJECTS, String::new())));

@@ -519,7 +519,10 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     plate_steps.assemble = assemble_list;
     // Without a flag of theirs, STL files and projects take the way they had before the steps were ported.
     let only_stl = inputs.iter().all(|input| extension(input) == "stl");
-    let with_steps = steps_enabled && (request.part_c.is_given() || geometry_input && !only_stl || plate_steps.model_files_after_project);
+    // OrcaSlicer and Snapmaker Orca may arrange one plate of a project again (src/cli_slice_plate.cpp:492-535).
+    let clearances_count = !geometry_input && !assemble && request.slice_plate.is_some_and(|plate| plate > 0) && crate::engine_choice::current().name != "bambu";
+    let with_steps =
+        steps_enabled && (request.part_c.is_given() || geometry_input && !only_stl || plate_steps.model_files_after_project || clearances_count);
     if let Some(parent) = request.output.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| {
