@@ -1,5 +1,6 @@
 //! `src/calib_args.cpp`: the calibration parameters of the `--calib-*` flags, and the pressure advance pattern.
 
+use crate::cli_options::CalibOptions;
 use libslic3r::calib::{CalibMode, CalibParams, CalibPressureAdvance, CalibPressureAdvancePattern, ExtruderType, SuggestedConfigCalibPAPattern};
 use libslic3r::config::{ConfigBase, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionInt, ConfigOptionResolver};
 use libslic3r::config_access::ConfigAccess;
@@ -7,25 +8,6 @@ use libslic3r::geometry::geometry::Vec3d;
 use libslic3r::model::Model;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::triangle_mesh::make_cube;
-
-/// calib_args.hpp 15-26 `CalibOptions`
-#[derive(Debug, Clone, PartialEq)]
-pub struct CalibOptions {
-    /// The text of `--calib-mode`, empty without a calibration.
-    pub mode: String,
-    pub start: Option<f64>,
-    pub end: Option<f64>,
-    pub step: Option<f64>,
-    pub extruder_id: i32,
-    /// `--calib-no-numbers` turns them off.
-    pub print_numbers: bool,
-}
-
-impl Default for CalibOptions {
-    fn default() -> Self {
-        Self { mode: String::new(), start: None, end: None, step: None, extruder_id: 0, print_numbers: true }
-    }
-}
 
 /// calib_args.cpp 16-25 `parse_calib_mode`
 fn parse_calib_mode(mode: &str) -> Result<CalibMode, String> {
@@ -59,9 +41,9 @@ pub fn build_calib_params(options: &CalibOptions) -> Result<CalibParams, String>
         return Ok(params);
     }
     let sweep = default_sweep(mode);
-    params.start = options.start.unwrap_or(sweep.0);
-    params.end = options.end.unwrap_or(sweep.1);
-    params.step = options.step.unwrap_or(sweep.2);
+    params.start = if options.has_start { options.start } else { sweep.0 };
+    params.end = if options.has_end { options.end } else { sweep.1 };
+    params.step = if options.has_step { options.step } else { sweep.2 };
     params.extruder_id = options.extruder_id.max(0) as usize;
     params.print_numbers = options.print_numbers;
 

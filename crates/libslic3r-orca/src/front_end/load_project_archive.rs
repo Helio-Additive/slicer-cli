@@ -15,7 +15,7 @@ use libslic3r::engine::engine;
 use libslic3r::locales_utils::string_to_double_decimal_point;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r_snapmaker::front_end::load_project_archive::{
-    check_printer, check_project_version, convert_project_object_values, keep_rebased, normalize_project_support_filaments, normative_check,
+    check_printer, check_project_version, convert_project_object_values, keep_rebased, normalize_project_support_filaments,
     project_preset_names, snapmaker_engine_made, take_rebased, widen_filament_settings, BambuValueAction, RawValues,
 };
 use libslic3r_snapmaker::preset::text;
@@ -51,8 +51,8 @@ pub fn load_project_settings(load: ProjectLoad<'_>) -> Result<LoadedSettings, Pr
     let ProjectLoad { input, file_settings, mut config, model, substitutions, file_version, metadata, own_application, as_saved, slice_mode, printer_not_in_engine } = load;
     // 153-167: another program's file is a project too where it names its printer.
     let is_project = own_application || !text(&config, "printer_settings_id").is_empty();
-    if is_project && slice_mode {
-        normative_check(&config)?;
+    if is_project {
+        ::libslic3r::app_slice::cli_run_steps::normative_check(&config, slice_mode)?;
     }
     refuse_mixed_filament_without_slot(&config)?;
     // 1241-1262: the maker decides only a warning of `bambu_value_actions`.

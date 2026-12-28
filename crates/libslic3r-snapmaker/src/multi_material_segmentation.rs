@@ -16,7 +16,7 @@ use libslic3r::layer::Layer;
 use libslic3r::libslic3r::{scaled_epsilon, scaling_factor, PointRound, EPSILON};
 use libslic3r::multi_material_segmentation::{
     build_graph, colorize_contours, expolygons_to_edge_grid_contours, extract_colored_segments, has_layer_only_one_color, is_equal,
-    is_less, post_process_painted_lines, remove_multiple_edges_in_vertices, PaintedLine, PaintedLineVisitor,
+    is_less, painted_line_box_overlaps, post_process_painted_lines, remove_multiple_edges_in_vertices, PaintedLine, PaintedLineVisitor,
 };
 use libslic3r::model::SINKING_Z_THRESHOLD;
 use libslic3r::mutable_polygon::remove_duplicates_expolygons;
@@ -292,7 +292,8 @@ pub fn project_painted_triangles(
                 edge_grid_bbox.expand((10. * (EPSILON / scaling_factor())) as i64);
                 if !edge_grid_bbox.contains_point(&line_to_test.a) || !edge_grid_bbox.contains_point(&line_to_test.b) {
                     // If the painted line (line_to_test) is entirely outside EdgeGrid's BoundingBox, skip this painted line.
-                    if !edge_grid_bbox.intersects(&BoundingBox::from_points(&[line_to_test.a, line_to_test.b]))
+                    let line_bbox = BoundingBox::from_points(&[line_to_test.a, line_to_test.b]);
+                    if !painted_line_box_overlaps(&edge_grid_bbox, &line_bbox)
                         || !line_to_test.clip_with_bbox(&edge_grid_bbox)
                     {
                         continue;

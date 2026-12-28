@@ -17,33 +17,13 @@ use crate::cli_command_line::PartCOptions;
 /// `MAX_CLONEABLE_SIZE` (BambuStudio.cpp 105; OrcaSlicer.cpp 185)
 const MAX_CLONEABLE_SIZE: i32 = 512;
 
-/// cli_model_load.cpp 51-59 `kinds`: the extensions, and which engines' loaders read them.
-fn kinds() -> impl Iterator<Item = &'static str> {
-    let bambu = crate::engine_choice::current().name == "bambu";
-    [
-        ("stl", true, true),
-        ("obj", true, true),
-        ("amf", true, true),
-        ("3mf", true, true),
-        ("step", true, true),
-        ("stp", true, true),
-        ("glb", false, true),
-        ("gltf", false, true),
-        ("fbx", false, true),
-        ("svg", true, false),
-    ]
-    .into_iter()
-    .filter(move |(_, orca, in_bambu)| if bambu { *in_bambu } else { *orca })
-    .map(|(extension, ..)| extension)
-}
-
 fn has_extension(path: &Path, extension: &str) -> bool {
     path.to_string_lossy().to_ascii_lowercase().ends_with(&format!(".{extension}"))
 }
 
 /// cli_model_load.cpp 291-303 `is_loadable_model_file`
 pub(crate) fn is_loadable_model_file(path: &Path) -> bool {
-    kinds().any(|extension| has_extension(path, extension))
+    crate::cli_file_info::model_file_kind(&path.to_string_lossy()).is_some()
 }
 
 /// cli_model_load.cpp 305-313 `load_layout_model`
@@ -61,7 +41,7 @@ pub(crate) fn load_layout_model(path: &str) -> Result<Model, String> {
 
 /// cli_model_load.cpp 315-326 `loadable_model_extensions`
 pub(crate) fn loadable_model_extensions() -> String {
-    kinds().collect::<Vec<_>>().join(", ")
+    crate::cli_file_info::loadable_model_kinds().join(", ")
 }
 
 /// A format the C++ programs read through a library that has no port: the library.

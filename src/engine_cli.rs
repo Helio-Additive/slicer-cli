@@ -1,11 +1,9 @@
 //! `slicer_cli-rust`: file in, G-code out, through the Rust engine.
 //!
-//! The flags it takes are the ones of `slicer_cli`'s default call that the
-//! Rust engine can honour today (`cli_command_line.cpp`, `legacy_flags()`):
-//! `--config`, `-o`/`--output`, `-v`/`--verbose`, `--input`, `--single-instance` and
-//! `--no-normalize-legacy-gcode`. The separate `--gcode-timing` mode reads a pair of existing files. Every other flag
-//! is refused by name, before anything loads, with a sentence that names the
-//! program to use instead (the convention of `cli_flag_support.cpp`).
+//! The command line is read as the C++ program of the chosen engine reads it
+//! (`cli_command_line.rs`): every flag, with its sentences. A flag that nothing
+//! carries out yet (`cli_flag_support::NOT_CARRIED_OUT`) is refused by name,
+//! before anything loads, with a sentence that names the program to use instead.
 //!
 //! Return codes are the official ones `slicer_cli` returns
 //! (libslic3r `Utils.hpp`, `CLI_*`), as the process exit status; a job
@@ -13,7 +11,10 @@
 
 pub(crate) mod printer;
 
-pub use crate::cli_command_line::{parse, refusal, Request, SliceRequest};
+pub use crate::cli_command_line::SliceRequest;
+pub use crate::cli_flag_support::refusal;
+use crate::cli_command_line::parse_command_line;
+use crate::cli_options::{CliOptions, ModeArgs};
 use std::path::Path;
 
 /// `CLI_SUCCESS` (Utils.hpp).
@@ -36,29 +37,6 @@ pub fn exit_status(code: i32) -> u8 {
 }
 
 pub(crate) const PROGRAM: &str = "slicer_cli-rust";
-
-const USAGE: &str = "\
-slicer_cli-rust: the Rust slicing engine, an in-progress port of the Bambu Studio engine.
-Its G-code does not match slicer_cli's yet; use slicer_cli for prints.
-
-Usage: slicer_cli-rust [--config FILE] [-o FILE] [-v] MODEL
-
-  MODEL                 An STL, or a Bambu Studio 3MF with its settings inside
-      --input FILE      Same as MODEL
-      --config FILE     Settings bundle (JSON). Required for an STL; for a 3MF it
-                        overrides the settings in the file
-  -o, --output FILE     Output G-code file (default: output.gcode)
-      --engine NAME     Which engine to slice as: bambu (default), orca or snapmaker.
-                        orca and snapmaker are refused until the port slices as they do
-  -v, --verbose         Verbose engine log
-";
-
-const USAGE_TAIL: &str = "  -h, --help            This text
-
-Every other flag of slicer_cli is refused by name. slicer_cli (Bambu Studio engine),
-slicer_cli-orcaslicer (OrcaSlicer engine) and slicer_cli-snapmaker (Snapmaker Orca
-engine) take the full command line.
-";
 
 fn extension(path: &Path) -> String {
     path.extension()
@@ -306,120 +284,6 @@ fn slice_mode_plate_count(request: &SliceRequest) -> i32 {
     }
 }
 
-/// src/cli_startup.cpp 379-393 with `refuse_run` (53-62): a 3MF with geometry only names no printer, and this
-/// program takes its settings from the file or from `--config` (`bundle_config`), so without the settings file the
-/// run is refused before anything loads: the sentence on stderr and exit 1, or in the slice mode result.json and
-/// the code. Gate CLI_GEOMETRY_ONLY_3MF_REFUSAL (`=0`: the file is sliced on the engine's defaults, as before).
-fn geometry_only_3mf_check(request: &SliceRequest) -> Result<(), (String, i32)> {
-    use libslic3r::app_slice::{classify_3mf, ThreeMfKind};
-    if request.config.is_some()
-        || !libslic3r::faithful_gate("CLI_GEOMETRY_ONLY_3MF_REFUSAL")
-        || classify_3mf(&request.input) != ThreeMfKind::GeometryOnly
-    {
-        return Ok(());
-    }
-    let mut sentence = format!(
-        "{} holds geometry only, with no printer or print settings. Name the printer with --printer-preset (and \
-         optionally --process-preset and --filament-preset), or give settings files with --load-settings.",
-        request.input.display()
-    );
-    // src/cli_startup.cpp 393-417 (the front end of the pin 7aff212): another app's project. This engine reads its
-    // geometry only, and the binary that reads its settings is named when there is one.
-    let app = if libslic3r::faithful_gate("PIN_7AFF212_CLI") { libslic3r::app_slice::other_app_project(&request.input) } else { String::new() };
-    if !app.is_empty() {
-        sentence = format!(
-            "{} is a project saved by {app}. This engine reads only its geometry, as Bambu Studio does: name the printer \
-             to slice it for with --printer-preset",
-            request.input.display()
-        );
-        let printer_model = libslic3r::app_slice::read_zip_member(&request.input, "Metadata/project_settings.config")
-            .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
-            .and_then(|settings| settings.as_object()?.get("printer_model")?.as_str().map(str::to_owned))
-            .unwrap_or_default();
-        let fit = match std::env::current_exe().ok().and_then(|exe| exe.canonicalize().ok()).and_then(|exe| exe.parent().map(Path::to_path_buf)) {
-            Some(exe_dir) if !printer_model.is_empty() => crate::cli_printer_catalog::engine_fit_for(&exe_dir, &printer_model),
-            _ => crate::cli_printer_catalog::EngineFit::default(),
-        };
-        // The saving app's own engine first, then the other one that has the project's printer.
-        let snapmaker_made = app.starts_with("Snapmaker_Orca-");
-        if snapmaker_made && fit.third_has {
-            sentence += &format!(", or slice it as saved with {}", fit.third_binary);
-        } else if fit.other_has {
-            sentence += &format!(", or slice it as saved with {}", fit.other_binary);
-        } else if fit.third_has {
-            sentence += &format!(", or slice it as saved with {}", fit.third_binary);
-        }
-        sentence += ".";
-    }
-    Err(refuse_run(request, CLI_INVALID_PARAMS, &sentence))
-}
-
-/// src/cli_startup.cpp 53-62 `refuse_run`: the sentence on stderr and exit 1, or in the slice mode result.json and the code.
-fn refuse_run(request: &SliceRequest, code: i32, sentence: &str) -> (String, i32) {
-    use libslic3r::app_slice::{cli_error_sentence, write_result_json};
-    eprintln!("Error: {sentence}");
-    let Some(slice_plate) = request.slice_plate else {
-        return (String::new(), 1);
-    };
-    let outdir = slice_mode_outdir(request);
-    let _ = std::fs::create_dir_all(&outdir);
-    let _ = write_result_json(&outdir, code, slice_plate, &format!("{} {sentence}", cli_error_sentence(code)), &[], 0, 0);
-    (String::new(), code)
-}
-
-/// src/cli_startup.cpp 236-253 `check_calibration_options`
-fn check_calibration_options(request: &SliceRequest) -> Result<(), (String, i32)> {
-    let params = crate::calib_args::build_calib_params(&request.part_c.calib).map_err(|why| refuse_run(request, CLI_INVALID_PARAMS, &why))?;
-    if params.mode == libslic3r::calib::CalibMode::PAPattern && crate::engine_choice::current().name != "bambu" {
-        let why = "pressure_advance_pattern is not yet supported on the OrcaSlicer engine; use a tower or pressure_advance_line calib mode instead.";
-        return Err(refuse_run(request, CLI_INVALID_PARAMS, why));
-    }
-    Ok(())
-}
-
-/// src/cli_startup.cpp 457-467: the flags of the steps before the slice that a run cannot give together.
-fn step_flags_check(request: &SliceRequest) -> Result<(), (String, i32)> {
-    let options = &request.part_c;
-    if let Some(why) = crate::cli_simplify::simplify_flags_refusal(&options.simplify) {
-        return Err(refuse_run(request, CLI_INVALID_PARAMS, why));
-    }
-    if options.arrange_forced() && request.slice_plate.is_none() {
-        return Err(("Error: --arrange needs --slice (the official CLI arranges inside its plate loop)".to_owned(), 1));
-    }
-    if request.slice_plate.is_some() && options.plate_id > 0 {
-        return Err(refuse_run(request, CLI_INVALID_PARAMS, "--plate and --slice are mutually exclusive; use --slice N for plate N"));
-    }
-    Ok(())
-}
-
-/// src/cli_startup.cpp 300-328 `check_assemble_input`: `--load-assemble-list` builds the plates itself, and slices every one.
-fn check_assemble_input(request: &SliceRequest) -> Result<Option<SliceRequest>, (String, i32)> {
-    let options = &request.part_c;
-    if options.load_assemble_list.is_empty() {
-        return Ok(None);
-    }
-    let bambu = crate::engine_choice::current().name == "bambu";
-    if !request.input.as_os_str().is_empty() || !bambu && !options.transforms.is_empty() {
-        let why = if bambu {
-            "--load-assemble-list builds the plates from its list; give no model files with it."
-        } else {
-            "--load-assemble-list builds the plates from its list; give no model files and no transforms with it."
-        };
-        return Err(refuse_run(request, CLI_INVALID_PARAMS, why));
-    }
-    let Some(slice_plate) = request.slice_plate else {
-        return Err(refuse_run(request, CLI_INVALID_PARAMS, "--load-assemble-list needs --slice: it slices the list's plates into --outputdir."));
-    };
-    if slice_plate <= 0 {
-        return Ok(None);
-    }
-    libslic3r::app_slice::emit_event(&serde_json::json!({"event": "config_normalized", "tag": "AssembleListSlicesEveryPlate",
-        "requested_plate": slice_plate,
-        "message": format!("--load-assemble-list slices every plate of the list, as the official command line does for any input that is not a \
-                            Bambu-made 3MF; --slice {slice_plate} is taken as --slice 0")}));
-    Ok(Some(SliceRequest { slice_plate: Some(0), ..request.clone() }))
-}
-
 /// src/cli_slice_run.cpp 28-53, in `load_slice_mode_inputs`: the list and every part it names, built before the first plate. A
 /// refusal names no plate.
 fn load_assemble_list(request: &SliceRequest) -> Result<crate::cli_assemble::AssembleList, (String, i32)> {
@@ -431,19 +295,6 @@ fn load_assemble_list(request: &SliceRequest) -> Result<crate::cli_assemble::Ass
         libslic3r::app_slice::emit_event(&serde_json::json!({"event": "input_error", "tag": "AssembleListRefused", "path": file, "message": refusal.message}));
         (String::new(), refusal.code)
     })
-}
-
-/// src/cli_startup.cpp 329-344: a project 3MF with model files after it slices every plate.
-fn project_with_models_slices_every_plate(request: &SliceRequest) -> Option<SliceRequest> {
-    use libslic3r::app_slice::{classify_3mf, emit_event, ThreeMfKind};
-    let slice_plate = request.slice_plate.filter(|plate| *plate > 0)?;
-    if request.more_inputs.is_empty() || classify_3mf(&request.input) != ThreeMfKind::Project {
-        return None;
-    }
-    emit_event(&serde_json::json!({"event": "config_normalized", "tag": "ProjectWithModelsSlicesEveryPlate", "requested_plate": slice_plate,
-        "message": format!("Model files after a project 3MF: every plate is sliced, as the official command line does once a file that is not a \
-                            Bambu-made 3MF is loaded; --slice {slice_plate} is taken as --slice 0")}));
-    Some(SliceRequest { slice_plate: Some(0), ..request.clone() })
 }
 
 /// How a run of the slice mode over plates ended: a failed plate goes into result.json.
@@ -472,43 +323,60 @@ fn slice_mode_result(
     Err((stopped.sentence, stopped.code))
 }
 
-fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
+/// cli_load_slice_inputs.cpp 96-130 and cli_load_project_archive.cpp 168-176: a model file the engine's program does not load,
+/// or a 3MF that is no archive.
+fn unloadable_input(request: &SliceRequest) -> Result<(), (String, i32)> {
+    use crate::cli_file_info::{loadable_model_kinds, model_file_kind};
+    use libslic3r::app_slice::{classify_3mf, cli_error_sentence, emit_event, write_result_json, ThreeMfKind};
+    use libslic3r::utils::CLI_DATA_FILE_ERROR;
+    let kinds = loadable_model_kinds().join(", ");
+    let kind = |file: &Path| model_file_kind(&file.to_string_lossy());
+    let first = request.input.display().to_string();
+    let (event, sentence, detail) = if kind(&request.input).is_none() {
+        (None, format!("Unsupported file format. This engine loads: {kinds}"), String::new())
+    } else if classify_3mf(&request.input) == ThreeMfKind::Unreadable {
+        let message = "Failed to load 3MF file";
+        (Some(("ThreeMfLoadFailed", message.to_owned())), message.to_owned(), String::new())
+    } else if let Some(other) = request.more_inputs.iter().find(|file| kind(file).is_none()) {
+        let why = format!("{} is not a model file this engine reads (it reads {kinds})", other.display());
+        (Some(("ModelLoadFailed", why.clone())), format!("Error: {why}"), why)
+    } else {
+        return Ok(());
+    };
+    if request.slice_plate.is_some() {
+        emit_event(&serde_json::json!({"event": "progress", "message": "Prepare slicing", "percent": 3, "plate_count": 1, "plate_id": 0, "plate_index": 1,
+            "plate_percent": 0, "tag": "SliceProgress"}));
+    }
+    if let Some((tag, message)) = event {
+        emit_event(&serde_json::json!({"event": "load_error", "tag": tag, "path": first, "message": message}));
+    }
+    let Some(plate) = request.slice_plate else { return Err((sentence, 1)) };
+    let error = format!("{} {detail}", cli_error_sentence(CLI_DATA_FILE_ERROR));
+    let _ = write_result_json(&slice_mode_outdir(request), CLI_DATA_FILE_ERROR, plate.max(1), error.trim_end(), &[], 0, 0);
+    Err((format!("{sentence}\nError: {}", error.trim_end()), CLI_DATA_FILE_ERROR))
+}
+
+/// The slice; `plates` is how many plates it has, for the progress pipe.
+fn slice(request: &SliceRequest, plates: &mut i32) -> Result<(), (String, i32)> {
     use libslic3r::app_slice::{classify_3mf, ThreeMfKind};
     let steps_enabled = crate::cli_command_line::model_step_flags_enabled();
-    let every_plate;
-    let mut request = request;
-    if steps_enabled {
-        check_calibration_options(request)?;
-        if let Some(changed) = check_assemble_input(request)? {
-            every_plate = changed;
-            request = &every_plate;
-        } else if let Some(changed) = project_with_models_slices_every_plate(request) {
-            every_plate = changed;
-            request = &every_plate;
-        }
-        geometry_only_3mf_check(request)?;
-        step_flags_check(request)?;
-    }
     let assemble = steps_enabled && !request.part_c.load_assemble_list.is_empty();
     let mut assemble_list = None;
     if assemble {
         let outdir = slice_mode_outdir(request);
         std::fs::create_dir_all(&outdir)
             .map_err(|e| (format!("Error: cannot create --outputdir {}: {e}", outdir.display()), CLI_ENVIRONMENT_ERROR))?;
-        assemble_list = Some(load_assemble_list(request)?);
+        let list = load_assemble_list(request)?;
+        *plates = list.run_plates().len() as i32;
+        assemble_list = Some(list);
     } else if request.slice_plate.is_some() {
         slice_mode_checks(request)?;
     }
-    // The loader says it of a model file that is not there (cli_load_slice_inputs.cpp 99-105).
-    let is_3mf = extension(&request.input) == "3mf";
-    if !assemble && !request.input.is_file() && if steps_enabled { is_3mf } else { extension(&request.input) != "stl" } {
-        return Err((format!("The model file {} was not found.", request.input.display()), CLI_FILE_NOTFOUND));
-    }
-    if !steps_enabled {
-        geometry_only_3mf_check(request)?;
+    if !assemble {
+        unloadable_input(request)?;
     }
     // src/cli_slice_plate.cpp:661-683 `classify_plate_inputs`: a 3MF of geometry alone is a model file.
-    let geometry_input = !is_3mf || steps_enabled && classify_3mf(&request.input) == ThreeMfKind::GeometryOnly;
+    let geometry_input = extension(&request.input) != "3mf" || steps_enabled && classify_3mf(&request.input) == ThreeMfKind::GeometryOnly;
     let mut inputs = if assemble { Vec::new() } else { vec![request.input.clone()] };
     inputs.extend(request.more_inputs.iter().cloned());
     let mut plate_steps = crate::cli_slice_plate::PlateSteps::new(&request.part_c, &inputs, request.allow_rotations);
@@ -650,16 +518,6 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             slice_mode_result(result, &outdir, 0, &with_reason)
         }
         _ if geometry_input && (extension(&request.input) == "stl" || steps_enabled) => {
-            if steps_enabled && !crate::cli_model_load::is_loadable_model_file(&request.input) {
-                // src/cli_load_slice_inputs.cpp:126-131
-                let sentence = format!("Unsupported file format. This engine loads: {}", crate::cli_model_load::loadable_model_extensions());
-                if request.slice_plate.is_none() {
-                    return Err((sentence, 1));
-                }
-                let error_string = libslic3r::app_slice::cli_error_sentence(CLI_DATA_FILE_ERROR);
-                let _ = libslic3r::app_slice::write_result_json(&slice_mode_outdir(request), CLI_DATA_FILE_ERROR, 1, error_string, &[], 0, 0);
-                return Err((format!("{sentence}\nError: {error_string}"), CLI_DATA_FILE_ERROR));
-            }
             // An STL that is not there: slicer_cli has its settings by the time its loader refuses the file
             // (cli_load_slice_inputs.cpp 99-105), so the file comes before the settings this program asks for.
             if request.config.is_none() && !request.input.is_file() && extension(&request.input) == "stl" {
@@ -697,13 +555,15 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                         if e.chain().any(|e| {
                             matches!(e.downcast_ref(), Some(libslic3r::Error::Process(_)))
                                 || e.is::<libslic3r::app_slice::PostSliceRefusal>()
+                                || e.is::<libslic3r::app_slice::plate_checks::PlateRefusal>()
                                 || e.is::<libslic3r::app_slice::run_steps::RunStepRefusal>()
                                 || e.is::<libslic3r::app_slice::ValidationRefusal>()
                         }) =>
                     {
                         let stopped = stopped_plate(e);
                         of_plate.error_reason = with_reason(stopped.error_reason);
-                        let _ = libslic3r::app_slice::write_result_json_of_run(&outdir, stopped.code, 1, &stopped.error_string, &of_plate, &[], 0, 0);
+                        let listed: Vec<_> = of_plate.over_time.take().map(|plate| *plate).into_iter().collect();
+                        let _ = libslic3r::app_slice::write_result_json_of_run(&outdir, stopped.code, 1, &stopped.error_string, &of_plate, &listed, 0, 0);
                         Err((stopped.sentence, stopped.code))
                     }
                     Err(e) => {
@@ -785,7 +645,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
 /// libslic3r at that root (`Slic3r::set_resources_dir`); the port reads it where a slice needs it
 /// (model_arrange.rs `filament_temp_type_lists`), and `engine_profiles_dir`'s fifth candidate, one
 /// fixed absolute path, is not looked at (model_arrange.rs `engine_resources_root`).
-fn engine_resources_line() -> String {
+pub(crate) fn engine_resources_line() -> String {
     let root = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.canonicalize().ok())
@@ -810,111 +670,75 @@ fn engine_resources_line() -> String {
     }
 }
 
-fn print_usage() {
-    let additional = if crate::cli_command_line::native_tokens() {
-        "      --single-instance Accepted for desktop compatibility\n      --                Treat following words as model paths\n"
-    } else {
-        ""
-    };
-    let legacy = if libslic3r::faithful_gate("CLI_LEGACY_GCODE") {
-        "      --no-normalize-legacy-gcode  Keep legacy placeholders in custom G-code templates\n"
-    } else {
-        ""
-    };
-    let timing = if libslic3r::faithful_gate("CLI_GCODE_TIMING") {
-        "      --gcode-timing ORIGINAL OPTIMIZED  Report both G-code print times as JSON\n"
-    } else {
-        ""
-    };
-    let geometry = if crate::cli_command_line::geometry_options_enabled() {
-        "      --layer-height MM  Set the layer height\n      --wall-loops N, --perimeters N  Set the wall count\n      --sparse-infill-density PERCENT, --infill N  Set sparse infill density\n"
-    } else { "" };
-    let diameter = if crate::cli_command_line::nozzle_diameter_enabled() {
-        "      --nozzle-diameter MM[,MM...]  Set the per-extruder nozzle diameters\n"
-    } else { "" };
-    let nozzle = if crate::cli_command_line::nozzle_override_enabled() {
-        "      --nozzle MM        Check the printer variant and set the nozzle diameter\n"
-    } else { "" };
-    let thermal = if crate::cli_command_line::temperature_options_enabled() {
-        "      --temp C           Set the nozzle temperature after the first layer\n      --bed-temp C       Set the selected plate temperature for both phases\n"
-    } else { "" };
-    let slice = if crate::cli_command_line::project_plates_enabled() {
-        "      --slice N          Arrange the model files on the plate and slice them together, or slice\n                         plate N of a project (0: every plate), to --outputdir DIR\n"
-    } else if crate::cli_command_line::several_model_files_enabled() {
-        "      --slice N          Arrange the model files on the plate and slice them together\n"
-    } else { "" };
-    let settings = if crate::cli_command_line::setting_flags_enabled() {
-        "      --SETTING VALUE    Set any other print setting of the engine by its name, such as\n                         --brim-width 5 or --enable-support\n"
-    } else { "" };
-    print!("{USAGE}{additional}{geometry}{settings}{diameter}{nozzle}{thermal}{slice}{legacy}{timing}{USAGE_TAIL}");
+/// What a command line asks for.
+#[derive(Debug, PartialEq)]
+pub enum Request {
+    /// The flags.
+    Help,
+    /// A slice.
+    Slice(SliceRequest),
 }
 
-/// cli_startup.cpp 173-192: a refused command line. A sentence that ends in a line break is one the usage follows
-/// (`ParseRefusal::with_usage`). With `--slice` the refusal leaves result.json and exits with CLI_INVALID_PARAMS.
-fn refuse_command_line(args: &[String], sentence: &str, code: i32) -> u8 {
-    eprintln!("{sentence}");
-    if sentence.ends_with('\n') {
-        print_usage();
+/// The command line, or the refusal it ends with: the sentence as stderr has it and the code.
+pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
+    let (mut o, mut m) = (CliOptions::default(), ModeArgs::default());
+    parse_command_line(PROGRAM, args, &mut o, &mut m).map_err(|refusal| (format!("Error: {}", refusal.message), 1))?;
+    if m.help && !o.slice_mode {
+        return Ok(Request::Help);
     }
-    let Some((plate, dir)) = crate::cli_command_line::refusal_output_options(args) else {
-        return exit_status(code);
-    };
-    use libslic3r::app_slice::{cli_error_sentence, write_result_json};
-    let _ = std::fs::create_dir_all(&dir);
-    let message = sentence.trim_end();
-    let error = format!("{} {}", cli_error_sentence(CLI_INVALID_PARAMS), message.strip_prefix("Error: ").unwrap_or(message));
-    let _ = write_result_json(&dir, CLI_INVALID_PARAMS, plate, &error, &[], 0, 0);
-    exit_status(CLI_INVALID_PARAMS)
+    match unported_refusal(&o) {
+        Some(sentence) => Err((sentence, CLI_INVALID_PARAMS)),
+        None => Ok(Request::Slice(SliceRequest::of(&o, &m))),
+    }
 }
 
-/// cli_startup.cpp 104-138: `layout capabilities --json`, beside the `--engine` that only this program has.
-fn layout_capabilities(args: &[String]) -> Option<u8> {
-    if !crate::cli_command_line::model_step_flags_enabled() {
-        return None;
-    }
-    let mut words: Vec<&str> = Vec::new();
-    let mut rest = args.iter().map(String::as_str);
-    while let Some(word) = rest.next() {
-        match word {
-            "--engine" | "-engine" => _ = rest.next(),
-            _ if word.starts_with("--engine=") || word.starts_with("-engine=") => {}
-            _ => words.push(word),
+/// Every field the words of a command line fill, as text by its name, or the sentence of the refusal: for the tests that compare
+/// a run file with the command line that says the same.
+pub fn options_state(args: &[String]) -> Result<std::collections::BTreeMap<String, String>, String> {
+    use libslic3r::config::{ConfigBase, ConfigOptionResolver};
+    let (mut o, mut m) = (CliOptions::default(), ModeArgs::default());
+    parse_command_line(PROGRAM, args, &mut o, &mut m).map_err(|refusal| refusal.message)?;
+    let mut state = std::collections::BTreeMap::new();
+    for (name, config) in [("cli", &*o.cli), ("extra_config", &*o.extra_config)] {
+        for key in ConfigBase::keys(config) {
+            let value = config.option(&key).and_then(|option| option.serialize().ok());
+            state.insert(format!("{name}.{key}"), format!("{value:?}"));
         }
     }
-    if !words.starts_with(&["layout", "capabilities"]) {
-        return None;
-    }
-    if words[2..] != ["--json"] {
-        eprintln!("Usage: {PROGRAM} layout capabilities --json");
-        // With --slice among the other words the refusal still leaves result.json.
-        let Some((plate, dir)) = crate::cli_command_line::refusal_output_options(args) else { return Some(1) };
-        use libslic3r::app_slice::{cli_error_sentence, write_result_json};
-        let _ = std::fs::create_dir_all(&dir);
-        let error = format!(
-            "{} layout capabilities takes --json and nothing else; run the slice without it.",
-            cli_error_sentence(CLI_INVALID_PARAMS)
-        );
-        let _ = write_result_json(&dir, CLI_INVALID_PARAMS, plate, &error, &[], 0, 0);
-        return Some(exit_status(CLI_INVALID_PARAMS));
-    }
-    crate::layout_plan::install_cancellation_handler();
-    Some(crate::layout_plan::run_capabilities())
+    let texts = [&o.input_file, &o.output_file, &o.machine_config, &o.filament_config, &o.process_config, &o.bundle_config, &o.outputdir, &o.printer_preset, &o.process_preset, &o.export_3mf];
+    state.insert("texts".into(), format!("{texts:?}"));
+    let switches = [o.verbose, o.normalize_legacy_gcode, o.project_settings_as_saved, o.no_plate_pictures, o.slice_mode, o.slice_given, o.progress, o.allow_newer_file, o.allow_mix_temp, o.allow_substitution, o.preset_switch];
+    state.insert("switches".into(), format!("{switches:?}"));
+    state.insert("numbers".into(), format!("{:?}", [o.plate_id, o.slice_plate, o.arrange]));
+    let lists = (&o.input_files, &o.overrides, &o.actions, &o.transforms, &o.given, &o.filament_presets, &o.user_presets, &o.replace_filaments);
+    state.insert("lists".into(), format!("{lists:?}"));
+    state.insert("others".into(), format!("{:?} {m:?}", o.simplify));
+    Ok(state)
 }
 
-/// cli_startup.cpp 470-505 `run_layout_commands`: the exit code of a layout command, `None` for a call of another kind.
-fn run_layout_commands(request: &SliceRequest) -> Option<u8> {
-    let (plan, file) = (request.part_c.layout_plan_mode, &request.part_c.layout_json_file);
-    let slices = request.slice_plate.is_some();
-    let why = match (plan, !file.is_empty()) {
-        (true, true) if slices => "--layout-plan and --layout are mutually exclusive; give one of them",
-        (true, true) => "--layout-plan and --layout are mutually exclusive",
-        (true, false) if slices => "--layout-plan arranges the input's objects and slices nothing; give it without --slice.",
-        (false, true) if slices => "--layout arranges the model files and slices nothing; give it without --slice.",
-        (true, false) => return Some(crate::cli_layout_command::run_layout_plan_command(&request.input.to_string_lossy())),
-        (false, true) => return Some(crate::cli_layout_command::run_layout_command(file)),
-        (false, false) => return None,
-    };
-    Some(exit_status(refuse_run(request, CLI_INVALID_PARAMS, why).1))
+/// What the Rust program does not carry out of a command line the C++ program takes: the first flag nothing carries out,
+/// then the model files it does not read so far.
+fn unported_refusal(o: &CliOptions) -> Option<String> {
+    let refused = |name: &String| Some(o.with_places(crate::cli_flag_support::not_carried_out(name)?, &[&name.replace('-', "_")]));
+    if let Some(refusal) = o.flags.iter().find_map(refused) {
+        return Some(refusal);
+    }
+    // A file the C++ program does not load either has its own refusal ([`unloadable_input`]).
+    if o.input_files.iter().any(|file| crate::cli_file_info::model_file_kind(file).is_none()) {
+        return None;
+    }
+    if crate::cli_command_line::model_step_flags_enabled() {
+        return None;
+    }
+    let of_kind = |kind: &str| o.input_files.iter().filter(|file| extension(Path::new(file)) == kind).count();
+    let files = o.input_files.len();
+    let only_stl = of_kind("stl") == files;
+    if o.slice_mode {
+        let project = files == 1 && of_kind("3mf") == 1 && libslic3r::faithful_gate("CLI_PROJECT_PLATES");
+        return (!only_stl && !project).then(|| refusal("--slice"));
+    }
+    (files > 1 && !(only_stl && libslic3r::faithful_gate("CLI_SEVERAL_MODEL_FILES_OUTPUT")))
+        .then(|| format!("{PROGRAM} slices one model file per call; more than one was given."))
 }
 
 /// Run the program; the return value is the process exit status.
@@ -931,53 +755,62 @@ pub fn run(args: &[String]) -> u8 {
         eprintln!("{refused}");
         return 1;
     }
-    // main.cpp 13486-13498. The timing mode returns before logging and slicing.
-    if libslic3r::faithful_gate("CLI_GCODE_TIMING") && crate::cli_command_line::gcode_timing_requested(args) {
-        if let Err((sentence, code)) = engine.unfinished() {
-            eprintln!("{sentence}");
-            return exit_status(code);
-        }
-        return crate::cli_gcode_timing::run(args);
-    }
-    if let Some(code) = layout_capabilities(args) {
-        return code;
-    }
-    // main.cpp 13579-13590 and 2951-2961 `configure_engine_resources`: before the command line is
-    // read, the resources root this engine reads at slice time goes to stderr, or `<not found>`;
-    // `--layout-plan` keeps it off (that mode's streams are JSON documents).
-    if libslic3r::faithful_gate("CLI_ENGINE_RESOURCES_LINE") && !crate::cli_command_line::layout_plan_requested(args) {
-        eprintln!("  Engine resources: {}", engine_resources_line());
-    }
-    let request = match parse(args) {
-        Ok(request) => request,
-        Err((sentence, code)) => return refuse_command_line(args, &sentence, code),
-    };
-    let request = match request {
-        Request::Help => {
-            print_usage();
-            return exit_status(CLI_SUCCESS);
-        }
-        Request::Slice(request) => request,
-    };
-    if let Err((sentence, code)) = engine.unfinished() {
+    exit_status(run_with_engine(args, engine).unwrap_or_else(|code| code))
+}
+
+/// main.cpp, from the parse to the slice: each step ends the run with a code (`Err`) or lets it go on.
+fn run_with_engine(args: &[String], engine: &crate::engine_choice::EngineChoice) -> Result<i32, i32> {
+    use crate::cli_startup as startup;
+    let unfinished = || engine.unfinished().map_err(|(sentence, code)| {
         eprintln!("{sentence}");
-        return exit_status(code);
+        code
+    });
+    if crate::cli_command_line::gcode_timing_requested(args) {
+        if !libslic3r::faithful_gate("CLI_GCODE_TIMING") {
+            eprintln!("  Engine resources: {}\n{}", engine_resources_line(), refusal("--gcode-timing"));
+            return Err(CLI_INVALID_PARAMS);
+        }
+        return Ok(crate::cli_gcode_timing::run(args).into());
     }
-    if let Some(code) = run_layout_commands(&request) {
-        return code;
+    startup::layout_capabilities(args)?;
+    let (mut o, m) = startup::parse_startup_options(args)?;
+    startup::configure_command_logging(&o);
+    let calib_self_geometry = startup::check_calibration_options(&o, &m)?;
+    startup::run_information_commands(&o, &m)?;
+    // Not in C++: what this program does not carry out yet.
+    if let Some(sentence) = unported_refusal(&o) {
+        return Err(startup::refuse_unported(&o, &sentence));
     }
-    if request.verbose {
-        let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
-            .try_init();
+    startup::check_assemble_input(&mut o)?;
+    if m.layout_plan_mode || !m.layout_json_file.is_empty() {
+        unfinished()?;
+        return Err(startup::run_layout_commands(&o, &m));
     }
-    match slice(&request) {
-        Ok(()) => exit_status(CLI_SUCCESS),
+    startup::prepare_input_presets(&o)?;
+    startup::check_slice_input(&o, calib_self_geometry)?;
+    startup::set_plate_loop_switches(&o);
+    startup::announce();
+    if o.given_flag("pipe") && !o.cli.opt_string("pipe").is_empty() {
+        crate::cli_pipe::start_of_run(o.cli.opt_string("pipe"));
+    }
+    unfinished()?;
+    let request = SliceRequest::of(&o, &m);
+    let mut plates = if o.slice_mode && o.slice_plate == 0 { slice_mode_plate_count(&request) } else { 1 };
+    let sliced = slice(&request, &mut plates);
+    crate::cli_pipe::end_of_run(sliced.is_ok(), plates);
+    match sliced {
+        Ok(()) => {
+            if !o.slice_mode {
+                libslic3r::app_slice::emit_all_done();
+            }
+            Ok(CLI_SUCCESS)
+        }
         Err((sentence, code)) => {
             // An empty sentence: the refusal has written its own lines (the slice mode's).
             if !sentence.is_empty() {
                 eprintln!("{sentence}");
             }
-            exit_status(code)
+            Ok(code)
         }
     }
 }
@@ -1055,8 +888,8 @@ mod tests {
     #[test]
     fn a_flag_it_does_not_take_is_refused_by_name() {
         crate::engine_choice::install_default();
-        for flag in ["--load-settings", "--load-assemble-list", "--calib-mode"] {
-            let (sentence, code) = parse(&args(&[flag, "1", "m.3mf"])).unwrap_err();
+        for (flag, value) in [("--load-settings", "a.json"), ("--export-3mf", "a.3mf"), ("--repair", "")] {
+            let (sentence, code) = parse(&args(&[flag, value, "m.3mf"])).unwrap_err();
             assert_eq!(code, CLI_INVALID_PARAMS);
             assert!(sentence.starts_with(flag), "{sentence}");
             assert!(sentence.contains("Use slicer_cli "), "{sentence}");

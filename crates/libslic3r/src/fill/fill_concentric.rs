@@ -51,6 +51,25 @@ use super::{adjust_solid_spacing, FillParams};
 // FillConcentric.cpp:10
 // namespace Slic3r {
 
+/// FillConcentric.cpp:84-94, FillConcentricInternal.cpp:28-38 and FillFloatingConcentric.cpp:891-902: how Arachne lays the lines of
+/// a concentric fill. The thresholds follow the nozzle that prints the fill; before the pin 7aff212 (gate PIN_7AFF212_FILL) they
+/// followed the smallest nozzle, and two of the fills had the `transition_length` of a 0.4 mm one.
+pub(crate) fn wall_tool_paths_params(flow: &crate::flow::Flow, print_config: &crate::print_config::PrintConfig, transition_length: f64) -> WallToolPathsParams {
+    let follows_flow = crate::pin_7aff212!("FILL");
+    // Flow keeps its nozzle in single precision.
+    let of_flow = flow.nozzle_diameter() as f32 as f64;
+    let nozzle_diameter = if follows_flow && of_flow > crate::libslic3r::EPSILON { of_flow } else { print_config.nozzle_diameter };
+    WallToolPathsParams {
+        min_bead_width: (0.85 * nozzle_diameter) as f32,
+        min_feature_size: (0.25 * nozzle_diameter) as f32,
+        wall_transition_length: if follows_flow { nozzle_diameter } else { transition_length } as f32,
+        wall_transition_angle: 10.0,
+        wall_transition_filter_deviation: (0.25 * nozzle_diameter) as f32,
+        wall_distribution_count: 1,
+        ..WallToolPathsParams::default()
+    }
+}
+
 /// FillConcentric.hpp:8-35  class FillConcentric : public Fill
 ///
 /// Carries the `Fill` base members this fill reads/writes plus the
@@ -389,24 +408,9 @@ impl<'a> FillConcentric<'a> {
                 crate::clipper_utils::cpp::DEFAULT_MITER_LIMIT,
             );
 
-            // FillConcentric.cpp:84  double min_nozzle_diameter = *std::min_element(nozzle_diameter.values...);
-            // The Rust PrintConfig holds a single nozzle diameter, so the min over the
-            // (one-element) `values` is that value itself.
-            let min_nozzle_diameter: f64 = print_config.nozzle_diameter;
-            // FillConcentric.cpp:85  Arachne::WallToolPathsParams input_params;
-            let mut input_params = WallToolPathsParams::default();
-            // FillConcentric.cpp:86  input_params.min_bead_width = 0.85 * min_nozzle_diameter;
-            input_params.min_bead_width = (0.85 * min_nozzle_diameter) as f32;
-            // FillConcentric.cpp:87  input_params.min_feature_size = 0.25 * min_nozzle_diameter;
-            input_params.min_feature_size = (0.25 * min_nozzle_diameter) as f32;
-            // FillConcentric.cpp:88  input_params.wall_transition_length = 1.0 * min_nozzle_diameter;
-            input_params.wall_transition_length = (1.0 * min_nozzle_diameter) as f32;
-            // FillConcentric.cpp:89  input_params.wall_transition_angle = 10;
-            input_params.wall_transition_angle = 10.0;
-            // FillConcentric.cpp:90  input_params.wall_transition_filter_deviation = 0.25 * min_nozzle_diameter;
-            input_params.wall_transition_filter_deviation = (0.25 * min_nozzle_diameter) as f32;
-            // FillConcentric.cpp:91  input_params.wall_distribution_count = 1;
-            input_params.wall_distribution_count = 1;
+            // FillConcentric.cpp:84-94
+            let input_params = wall_tool_paths_params(&params.flow, print_config, print_config.nozzle_diameter);
+
 
             // FillConcentric.cpp:93  Arachne::WallToolPaths wallToolPaths(polygons, min_spacing, min_spacing, loops_count, 0, params.layer_height, input_params);
             let mut wall_tool_paths = WallToolPaths::new(

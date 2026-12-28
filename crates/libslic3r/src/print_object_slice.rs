@@ -657,16 +657,19 @@ fn active_step_add_warning(print: &Print, object: &mut PrintObject, warning_leve
     }
 }
 
+/// `has_xy_compensation` of `PrintObject::slice_volumes()`.
+fn has_xy_compensation(object: &PrintObject) -> bool {
+    cfg_float(&object.m_config, "xy_hole_compensation") != 0. || cfg_float(&object.m_config, "xy_contour_compensation") != 0.
+}
+
 /// The warnings of `PrintObject::slice_volumes()` in OrcaSlicer (PrintObjectSlice.cpp:1418-1443) and Snapmaker Orca (5322-5369):
-/// a painted object is sliced without its XY compensation.
-pub(crate) fn warn_of_unused_xy_compensation(print: &Print, object: &mut PrintObject) {
-    if cfg_float(&object.m_config, "xy_hole_compensation") == 0. && cfg_float(&object.m_config, "xy_contour_compensation") == 0. {
+/// an object with painted colours is sliced without its XY compensation.
+pub(crate) fn warn_of_xy_compensation_with_colours(print: &Print, object: &mut PrintObject) {
+    if !has_xy_compensation(object) {
         return;
     }
     let model_object = object.model_object(print);
     let mm_painted = cfg_floats(print.config(), "filament_diameter").len() > 1 && model_object.volumes.iter().any(|v| !v.mmu_segmentation_facets.is_empty());
-    let fuzzy_painted = model_object.is_fuzzy_skin_painted();
-    let name = model_object.name.clone();
     if mm_painted {
         active_step_add_warning(
             print,
@@ -675,7 +678,17 @@ pub(crate) fn warn_of_unused_xy_compensation(print: &Print, object: &mut PrintOb
             "An object's XY size compensation will not be used because it is also color-painted.\nXY Size compensation cannot be combined with color-painting.",
         );
     }
-    if fuzzy_painted {
+}
+
+/// The same for painted fuzzy skin. `applies`: `fuzzy_painting_applies` of that function.
+pub(crate) fn warn_of_xy_compensation_with_fuzzy_paint(print: &Print, object: &mut PrintObject, applies: bool) {
+    let applies = applies || !crate::faithful_gate("FUZZY_PAINT_WARNING_WHERE_IT_APPLIES");
+    if !has_xy_compensation(object) || !crate::engine::engine().warns_of_xy_compensation_with_fuzzy_paint(applies) {
+        return;
+    }
+    let model_object = object.model_object(print);
+    let name = model_object.name.clone();
+    if model_object.is_fuzzy_skin_painted() {
         let message = format!(
             "An object has enabled XY Size compensation which will not be used because it is also fuzzy skin painted.\nXY Size compensation cannot be combined with fuzzy skin painting.\nObject name: {name}"
         );

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use libslic3r::app_slice::cli_plate_plan::{ProjectPlates, MAX_PLATE_COUNT};
 use libslic3r::app_slice::{emit_event, run_steps::RunStepRefusal};
 use libslic3r::config::{nlohmann_json_parse, ConfigOptionBool, ConfigOptionFloats, ConfigOptionResolver, ConfigOptionString};
-use libslic3r::geometry::{geometry::Vec3d, Vec2d};
+use libslic3r::geometry::{geometry::Vec3d};
 use libslic3r::model::Model;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::utils::{CLI_DATA_FILE_ERROR, CLI_FILE_NOTFOUND, CLI_INVALID_PARAMS};

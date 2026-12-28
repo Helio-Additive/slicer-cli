@@ -166,6 +166,7 @@ pub mod cli_plate_plan;
 pub use cli_plate_arrange::{bambu_prime_tower_box, box_of_bed_and_objects, PrimeTowerBox, PrimeTowerMisfit};
 mod cli_plate_scope;
 mod cli_project_archive;
+pub mod cli_run_steps;
 mod plate_filament_map;
 mod project;
 pub mod project_load;
@@ -173,7 +174,7 @@ mod project_presets;
 pub use project_presets::preset_resolution_failed_event;
 mod project_slice;
 pub use cli_model_load::{classify_3mf, other_app_project, ThreeMfKind};
-pub use cli_project_archive::{count_3mf_plates, read_zip_member};
+pub use cli_project_archive::{count_3mf_plates, read_zip_member, zip_member_unpacks};
 pub use project::{slice_mode_assemble_list_for_cli, slice_mode_project_for_cli, SliceModeFailure};
 pub use project_load::ProjectRefusal;
 pub mod engine_events;
@@ -656,7 +657,7 @@ fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStr
     use crate::config::{ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
     use crate::format::bbs_3mf::load_bbs_3mf;
 
-    let backup = tempfile::tempdir().context("Creating the 3MF model backup directory")?;
+    let backup = tempfile::Builder::new().prefix("slicer_cli_load-").tempdir().context("Creating the 3MF model backup directory")?;
     let mut model = crate::model::Model::new();
     model.set_backup_path(backup.path().to_str().context("3MF backup path is not UTF-8")?);
     let mut substitutions = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Enable);
@@ -1331,6 +1332,8 @@ pub fn cli_error_sentence(code: i32) -> &'static str {
     }
 }
 
+pub use nlohmann_to_chars::{dump as json_dump, dump_indented as json_dump_indented};
+
 /// R1034: nlohmann json's `detail::to_chars` for a double (nlohmann/detail/conversions/to_chars.hpp of the pin's
 /// vendored nlohmann, `dtoa_impl::grisu2` and `format_buffer`), how slicer_cli's result.json prints a number:
 /// Grisu2's digits (not always the shortest, e.g. 183.10916137695313 where the shortest is ...312), fixed
@@ -1653,6 +1656,18 @@ pub mod nlohmann_to_chars {
         }
     }
 
+    /// nlohmann's `dump(indent, ' ', false, error_handler_t::replace)`.
+    pub fn dump_indented(value: &serde_json::Value, indent: usize) -> String {
+        let spaces = " ".repeat(indent);
+        let mut text = Vec::new();
+        let formatter = NlohmannFormatter { inner: serde_json::ser::PrettyFormatter::with_indent(spaces.as_bytes()) };
+        let mut ser = serde_json::Serializer::with_formatter(&mut text, formatter);
+        match serde::Serialize::serialize(value, &mut ser) {
+            Ok(()) => String::from_utf8_lossy(&text).into_owned(),
+            Err(_) => value.to_string(),
+        }
+    }
+
     /// A formatter of serde_json (with the pretty one of four spaces, nlohmann's `dump(4)` layout) with nlohmann's numbers: a
     /// double through `to_chars`, a non-finite one as `null` (nlohmann's serializer, dump_float).
     pub struct NlohmannFormatter<F> {
@@ -1810,6 +1825,8 @@ pub struct FailedPlate {
     pub replaced_values: ReplacedValues,
     /// `layer_height`, `wall_loops` and `sparse_infill_density` of a plate that was sliced before a check refused it.
     pub summary: Option<(f32, i32, f32)>,
+    /// The plate that took longer than `--mstpp` allows: result.json lists it (src/cli_plate_print.cpp:1305-1312).
+    pub over_time: Option<Box<SliceModePlate>>,
 }
 
 impl FailedPlate {
@@ -1837,7 +1854,7 @@ pub fn write_result_json_of_run(
     j.insert("export_time".into(), export_time_ms.into());
     j.insert("engine".into(), crate::engine::engine().front_end_names().engine.into());
     if crate::engine::engine().front_end_lists_classed_warnings() {
-        // src/cli_result_json.cpp:278-306. `--strict` is refused.
+        // src/cli_result_json.cpp:278-306.
         // The plate that failed is the last one run. Gate RESULT_WARNINGS_OF_FAILED_PLATE (`=0`: its warnings are left out).
         let of_failed = if code != 0 && crate::faithful_gate("RESULT_WARNINGS_OF_FAILED_PLATE") { plate_report::told_of_plate().clone() } else { Vec::new() };
         let of_plates = plates.iter().flat_map(|p| p.warnings.iter().map(|warning| (p.plate_id, warning)));
@@ -1846,7 +1863,7 @@ pub fn write_result_json_of_run(
             json!({"class": "slicing_warning_non_critical", "plate_id": plate_id, "text": warning["message"].as_str().unwrap_or_default()})
         });
         let classes: Vec<Value> = engine_events::recorded_config_substitutions().iter().cloned().chain(of_plates).collect();
-        j.insert("strict_mode".into(), false.into());
+        j.insert("strict_mode".into(), cli_run_steps::switches().strict.into());
         j.insert("warnings".into(), classes.into());
     }
     // The first plate's (src/cli_result_json.cpp:308-311).
@@ -2053,6 +2070,15 @@ pub fn slice_mode_files_for_cli(
     cli_emit_filament_map_limited(&print);
     let mut plate = SliceModePlate::default();
     record_plate_statistics(&print, &mut plate);
+    if let Some(refusal) = cli_run_steps::slicing_time_refusal(&mut plate, 1, slice_started.elapsed().as_millis() as i64) {
+        plate.plate_id = 1;
+        plate.gcode_path = gcode_path.to_string_lossy().into_owned();
+        plate.triangle_count = objects.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
+        plate.objects = objects;
+        failed.sliced(&plate);
+        failed.over_time = Some(Box::new(plate));
+        return Err(anyhow::Error::new(refusal));
+    }
     // R1047 CLI_POST_SLICE_CHECKS (faithful): main.cpp 12232, the checks after the export end the plate (the G-code
     // stays written; the plate is not reported as sliced).
     if crate::faithful_gate("CLI_POST_SLICE_CHECKS") {
@@ -2063,6 +2089,7 @@ pub fn slice_mode_files_for_cli(
     }
     // main.cpp 12238-12239: the plate is done.
     cli_emit_progress(ProgressPlate::ONE, None, 100, "Slicing finished");
+    cli_run_steps::pipe(cli_run_steps::PipeSay::Step(100, "Slicing finished"));
     let sliced_time_ms = slice_started.elapsed().as_millis() as i64;
     plate.plate_id = 1;
     plate.sliced_time_ms = sliced_time_ms;
@@ -2126,6 +2153,7 @@ fn slice_files_to_gcode_for_cli(
     .with_context(|| format!("Failed to export G-code to {:?}", output))?;
     crate::g_code::correct_filament_volume_line(output)?;
     cli_emit_filament_map_limited(&print);
+    check_strict_output(&print)?;
     if __timing {
         let __exp_s = __t_exp.elapsed().as_secs_f64();
         eprintln!(
@@ -2487,6 +2515,28 @@ fn cli_emit_progress(plate: ProgressPlate, total: Option<i32>, plate_percent: i3
         "tag": "SliceProgress"}));
 }
 
+/// src/cli_plate_print.cpp:577-608: a status of a call without `--slice`, to the pipe and as an event with `--progress`.
+fn cli_say_progress_of_output(percent: usize, message: &str) {
+    cli_run_steps::pipe(cli_run_steps::PipeSay::Step(percent as i32, message));
+    if cli_run_steps::switches().progress {
+        cli_emit_progress(ProgressPlate::NONE, None, percent as i32, message);
+    }
+}
+
+/// src/cli_slice_run.cpp:500-503: the last record of a call without `--slice`, once its G-code is written.
+pub fn emit_all_done() {
+    if cli_run_steps::switches().progress {
+        cli_emit_progress(ProgressPlate::NONE, Some(100), 100, "All done, Success");
+    }
+}
+
+/// src/cli_plate_print.cpp:1340-1351: `--strict` on the call without `--slice`, once its G-code is written.
+pub(super) fn check_strict_output(print: &Print) -> Result<()> {
+    cli_run_steps::strict_refusal(print.no_check).map_or(Ok(()), |refusal| {
+        Err(anyhow::Error::new(plate_checks::PlateRefusal { code: refusal.code, ..plate_checks::PlateRefusal::error(refusal.error_string()) }))
+    })
+}
+
 /// main.cpp 3227-3235 `mm_text`: one decimal, a trailing ".0" dropped.
 fn cli_mm_text(v: f64) -> String {
     let t = format!("{:.1}", v);
@@ -2779,6 +2829,7 @@ fn cli_model_files_arranged_offsets(
         let run = BedArrangement { rotate_flag_ok: cli_bed_fit::rotate_flag_eligible(&model, false), ..Default::default() };
         cli_plate_arrange::check_objects_inside_bed(&mut model, &config, &run)?;
     }
+    cli_run_steps::check_triangle_limit(&model, 1)?;
     let offsets = model
         .objects
         .iter()
@@ -3008,6 +3059,7 @@ fn slice_stl_print_files(
     // With the run's steps the Model is the run's one, and the steps place its objects.
     let mut run_model = job.run_steps.map(|steps| steps.load_geometry_files(inputs)).transpose()?;
     let loaded_model = if json_config_pin && run_model.is_none() { Some(cli_model_files_model(inputs)?) } else { None };
+    cli_run_steps::pipe_before_plates(false);
 
     info!("Loading STL...");
     let mut mesh = TriangleMesh::new();
@@ -3096,6 +3148,8 @@ fn slice_stl_print_files(
         };
         run_tower = run_steps::prepare(steps, model, &mut settings_value, &plate, None)?.tower;
         run_steps::finish_model_files(steps, model, &settings_value, &plate, job.allow_rotations)?;
+        cli_run_steps::pipe_before_plates(true);
+        cli_run_steps::check_triangle_limit(model, plate.plate_id.max(1))?;
         legacy_gcode.apply(&mut settings_value);
         if run_steps::calibration_makes_geometry(job.run_steps) {
             settings_summary = Some(run_steps::apply_calibration_geometry(steps, model, &mut settings_value, (0., 0.))?);
@@ -3163,11 +3217,17 @@ fn slice_stl_print_files(
         if arrange {
             result_objects = model_files_result_objects(model, counts_ids_of_model_files());
         }
+        cli_run_steps::check_strict(no_check)?;
         None
     } else if crate::faithful_gate("STL_DESKTOP_PLACE") {
+        if let Some(model) = loaded_model.as_ref().filter(|_| !arrange) {
+            cli_run_steps::check_triangle_limit(model, 1)?;
+            cli_run_steps::check_strict(no_check)?;
+        }
         if arrange {
             let (offsets, objects, labels, tower) =
                 cli_model_files_arranged_offsets(inputs, arrange_settings.as_ref().unwrap_or(&settings_value), settings_json, loaded_model, job.allow_rotations)?;
+            cli_run_steps::check_strict(no_check)?;
             tower.apply(&mut print_config, &mut raw_settings_json, &mut config_block_settings_json);
             result_objects = objects;
             label_ids = labels;
@@ -3409,12 +3469,16 @@ fn slice_stl_print_files(
     }
     // FRAME_PAIR export origin (= the slice center applied above).
     print.gcode_origin = frame_origin;
+    cli_run_steps::pipe_plate(1, 1);
     if arrange && crate::faithful_gate("STATUS_LINES_PIN") {
         // R1035 (gate STATUS_LINES_PIN): the slice mode reports the engine's status lines (main.cpp 11842-11865: `emit_progress(outcome,
         // status.percent, status.text)` for a percent >= 0; the one plate of model files).
         print.set_status_callback(|percent, message| {
+            cli_run_steps::pipe(cli_run_steps::PipeSay::Step(percent as i32, message));
             cli_emit_progress(ProgressPlate::ONE, None, percent as i32, message);
         });
+    } else if !arrange && (cli_run_steps::switches().progress || cli_run_steps::is_piped()) {
+        print.set_status_callback(cli_say_progress_of_output);
     } else {
         print.set_status_callback(|percent, message| {
             info!("Progress: {}% - {}", percent, message);
@@ -6977,6 +7041,9 @@ fn post_slice_label_names(objects: &[serde_json::Value], labels: &std::collectio
 /// (12177-12187): the critical slicing warnings, the G-code check's bits (5385-5410) and the unprintable first-layer
 /// filaments (5411-5419).
 fn post_slice_checks(print: &Print, objects: &[serde_json::Value], plate: &mut SliceModePlate, plate_id: i32) -> Option<PostSliceRefusal> {
+    if let Some(refusal) = cli_run_steps::strict_refusal(print.no_check) {
+        return Some(refusal);
+    }
     if let Some(warning) = plate_report::critical_warning(print) {
         return Some(PostSliceRefusal::new(crate::utils::CLI_SLICING_ERROR, cli_failure_reason::engine_reason(&warning.message)));
     }

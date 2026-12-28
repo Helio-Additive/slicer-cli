@@ -21,12 +21,12 @@ pub(crate) struct Transformed {
 
 /// cli_run_steps.cpp 130-368 `apply_transforms`.
 ///
-/// OrcaSlicer's `--repair` is refused by the parser: `MeshRepair.cpp` has no port. The process settings the orientation gives each object in Bambu Studio are those of `--load-settings`, which no run has here.
+/// OrcaSlicer's `--repair` is refused by name (`cli_flag_support::NOT_CARRIED_OUT`): `MeshRepair.cpp` has no port. The process settings the orientation gives each object in Bambu Studio are those of `--load-settings`, which no run has here.
 pub(crate) fn apply_transforms(options: &PartCOptions, model: &mut Model, plate_to_slice: i32, plate_count: i32) -> Result<Transformed, RunStepRefusal> {
     let invalid = |message: String| Err(RunStepRefusal::new(CLI_INVALID_PARAMS, message));
     let mut result = Transformed::default();
     let mut orients_requirement: BTreeMap<usize, bool> = BTreeMap::new();
-    for &key in &options.transforms {
+    for key in options.transforms.iter().map(String::as_str) {
         match key {
             "assemble" => {
                 if !options.clone_objects.is_empty() {

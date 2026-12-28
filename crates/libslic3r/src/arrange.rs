@@ -3421,6 +3421,10 @@ pub mod nfpplacer {
         for h in &b.holes {
             rings.push(&h.points);
         }
+        // a vertex of B strictly inside A puts part of A outside B
+        if rings.iter().flat_map(|r| r.iter()).any(|q| ring_location(ap, q) == Some(true)) {
+            return false;
+        }
         let twice = |ring: &Polygon| Polygon::from_points(ring.points.iter().map(|q| Point::new(2 * q.x, 2 * q.y)).collect());
         let doubled = ExPolygon { contour: twice(&b.contour), holes: b.holes.iter().map(twice).collect() };
         let na = ap.len();
@@ -3430,17 +3434,15 @@ pub mod nfpplacer {
                 let nr = r.len();
                 for j in 0..nr {
                     let (q1, q2) = (r[j], r[(j + 1) % nr]);
+                    // edges whose boxes are apart do not cross
+                    if p1.x.max(p2.x) < q1.x.min(q2.x) || q1.x.max(q2.x) < p1.x.min(p2.x) || p1.y.max(p2.y) < q1.y.min(q2.y) || q1.y.max(q2.y) < p1.y.min(p2.y) {
+                        continue;
+                    }
                     let d1 = orient_i128(&p1, &p2, &q1).signum();
                     let d2 = orient_i128(&p1, &p2, &q2).signum();
                     let d3 = orient_i128(&q1, &q2, &p1).signum();
                     let d4 = orient_i128(&q1, &q2, &p2).signum();
                     if d1 * d2 < 0 && d3 * d4 < 0 {
-                        return false;
-                    }
-                }
-                // a vertex of B strictly inside A puts part of A outside B
-                for q in r.iter() {
-                    if ring_location(ap, q) == Some(true) {
                         return false;
                     }
                 }

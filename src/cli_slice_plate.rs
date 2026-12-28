@@ -59,7 +59,8 @@ impl<'a> PlateSteps<'a> {
     fn simplify_and_check_models(&self, model: &mut Model) -> Result<(), RunStepRefusal> {
         let known = known_object_ids(self.inputs, model);
         // --skip-objects keeps the official meaning, an unknown id is ignored, so the caller is told once.
-        if let Some(why) = unknown_object_ids_refusal("--skip-objects", &self.options.skip_objects, &known) {
+        let why = unknown_object_ids_refusal("--skip-objects", &self.options.skip_objects, &known);
+        if !why.is_empty() {
             emit_event(&json!({"event": "warning", "tag": "SkipObjectsUnknownIds",
                 "message": format!("{why}. The id is ignored and the slice goes on, as the official command line does")}));
         }

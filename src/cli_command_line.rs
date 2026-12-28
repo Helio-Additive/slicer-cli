@@ -1,174 +1,192 @@
-//! The Bambu options used by the Rust front end, from cli_command_line.cpp.
-use crate::engine_cli::{CLI_INVALID_PARAMS, PROGRAM};
+//! Reading the command line (cli_command_line.cpp, cli_command_line.hpp).
+//!
+//! Two families of flags, read in one pass: the official command lines' (their own options and every print setting, spelled
+//! as the key with dashes) through the engine's option table, and slicer-cli's own from the table [`own_flag_defs`]. The
+//! sentences are the ones of the C++ program of the engine that runs. A flag that is read and that nothing carries out yet
+//! is refused later, by `cli_flag_support::not_carried_out`.
+
+use crate::cli_simplify::simplify_keep_paint_refusal;
+use crate::cli_flag_support::{
+    all_binaries_label, dash, extra_config_refusal, foreign_flag_refusal, not_carried_out, official_flag_refusal, other_engine_only_flags, works_in,
+};
+use crate::cli_options::{CalibOptions, CliOptions, ModeArgs, Simplify};
+use crate::engine_choice;
+use crate::engine_cli::CLI_INVALID_PARAMS;
+use libslic3r::cli_config_def::{cli_config_defs, DynamicPrintAndCliConfig};
+use libslic3r::config::{ConfigBase, ConfigOption, ConfigOptionDef, ConfigOptionInts, ConfigOptionResolver, ConfigOptionType};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
-pub(crate) fn native_tokens() -> bool {
-    libslic3r::faithful_gate("CLI_OPTION_TOKENS")
+/// A command line that cannot run (cli_command_line.hpp 41-47): the official result code and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseRefusal {
+    /// `CLI_INVALID_PARAMS`
+    pub code: i32,
+    /// The sentence, without the `Error: ` in front of it.
+    pub message: String,
+    /// The usage follows the sentence.
+    pub with_usage: bool,
 }
 
-#[derive(Debug, PartialEq)]
-pub enum Request {
-    Help,
-    Slice(SliceRequest),
+/// One of slicer-cli's own flags (lines 73-78 `LegacyFlag`).
+pub(crate) struct OwnFlagDef {
+    pub name: &'static str,
+    /// What `--help` calls its value; empty for a flag without one.
+    value: &'static str,
+    pub help: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct SliceRequest {
-    pub input: PathBuf,
-    /// R1032 (gate CLI_SEVERAL_MODEL_FILES): the further model files of a `--slice` call.
-    pub more_inputs: Vec<PathBuf>,
-    /// R1032 (gate CLI_SEVERAL_MODEL_FILES): `--slice N` (cli_options.hpp; main.cpp 11181 arranges
-    /// model files only with it).
-    pub slice_plate: Option<i32>,
-    /// R1034: `--outputdir DIR`, where the slice mode writes `plate_<N>.gcode` and `result.json` (main.cpp 12836:
-    /// the current directory when not given).
-    pub outputdir: Option<PathBuf>,
-    pub config: Option<PathBuf>,
-    pub output: PathBuf,
-    pub verbose: bool,
-    pub normalize_legacy_gcode: bool,
-    pub geometry: GeometryOptions,
-    /// R1047 CLI_NO_CHECK_FLAG: `--no-check` when given.
-    pub no_check: Option<bool>,
-    /// `--allow-rotations`: the arrangement may turn the objects.
-    pub allow_rotations: bool,
-    /// `--project-settings-as-saved` (cli_command_line.cpp 120).
-    pub project_settings_as_saved: bool,
-    /// What the run does with its models and plates before it slices.
-    pub part_c: PartCOptions,
+impl OwnFlagDef {
+    pub fn takes_value(&self) -> bool {
+        !self.value.is_empty()
+    }
 }
 
-/// cli_command_line.cpp 496-563 keeps official settings and raw legacy
-/// overrides separately. main.cpp 10676-10681 applies the latter last.
-#[derive(Default, Debug, Clone, Eq, PartialEq)]
-pub struct GeometryOptions {
-    pub extra_config: std::collections::BTreeMap<String, String>,
-    pub overrides: std::collections::BTreeMap<String, String>,
+/// Lines 80-142 `legacy_flags()`. An official flag of the same name is asked first.
+const OWN_FLAGS: &[OwnFlagDef] = &[
+    OwnFlagDef { name: "v", value: "", help: "Verbose engine log (same as --verbose)" },
+    OwnFlagDef { name: "verbose", value: "", help: "Verbose engine log" },
+    OwnFlagDef { name: "o", value: "FILE", help: "Output G-code file for the default call (default: output.gcode)" },
+    OwnFlagDef { name: "output", value: "FILE", help: "Same as -o" },
+    OwnFlagDef { name: "machine", value: "FILE", help: "Printer settings file (JSON)" },
+    OwnFlagDef { name: "filament", value: "FILE", help: "Filament settings file (JSON)" },
+    OwnFlagDef { name: "process", value: "FILE", help: "Process settings file (JSON)" },
+    OwnFlagDef { name: "config", value: "FILE", help: "Settings bundle (JSON)" },
+    OwnFlagDef { name: "layer-height", value: "MM", help: "Layer height (also the official setting flag of the same name)" },
+    OwnFlagDef { name: "infill", value: "PERCENT", help: "Sparse infill density 0-100 (sets sparse_infill_density)" },
+    OwnFlagDef { name: "perimeters", value: "N", help: "Wall count (sets wall_loops)" },
+    OwnFlagDef { name: "nozzle", value: "MM", help: "Nozzle diameter (sets nozzle_diameter)" },
+    OwnFlagDef { name: "temp", value: "C", help: "Nozzle temperature (sets nozzle_temperature)" },
+    OwnFlagDef { name: "bed-temp", value: "C", help: "Bed temperature (sets bed_temperature)" },
+    OwnFlagDef { name: "plate", value: "N", help: "Default call: slice only plate N of a 3MF (1-based)" },
+    OwnFlagDef { name: "input", value: "FILE", help: "Input file (layout modes; or the model file)" },
+    OwnFlagDef { name: "no-normalize-legacy-gcode", value: "", help: "Do not alias unbound legacy placeholders in custom G-code" },
+    OwnFlagDef { name: "calib-mode", value: "MODE", help: "Calibration test: temp_tower, retraction_tower, pressure_advance_line, pressure_advance_pattern, pressure_advance_tower" },
+    OwnFlagDef { name: "calib-start", value: "N", help: "Calibration sweep start" },
+    OwnFlagDef { name: "calib-end", value: "N", help: "Calibration sweep end" },
+    OwnFlagDef { name: "calib-step", value: "N", help: "Calibration sweep step (> 0)" },
+    OwnFlagDef { name: "calib-extruder-id", value: "N", help: "Calibration extruder (default 0)" },
+    OwnFlagDef { name: "calib-no-numbers", value: "", help: "No numeric labels (pressure_advance_line)" },
+    OwnFlagDef { name: "layout", value: "FILE", help: "Headless arrange from an older JSON form" },
+    OwnFlagDef { name: "layout-plan", value: "", help: "Headless arrange, versioned JSON contract (stdin or --input)" },
+    OwnFlagDef { name: "progress", value: "", help: "Progress events; on with --slice" },
+    OwnFlagDef { name: "printer-preset", value: "NAME", help: "Printer preset by name (system, or one --user-presets gives), every parent applied" },
+    OwnFlagDef { name: "process-preset", value: "NAME", help: "Process preset by name (system or user; default: the printer's)" },
+    OwnFlagDef { name: "filament-preset", value: "NAME", help: "Filament preset by name (system or user); repeat for more filaments" },
+    OwnFlagDef { name: "user-presets", value: "PATH", help: "User presets: a preset file, a desktop export archive or a folder of them; repeat for more. Picked by name with the *-preset flags" },
+    OwnFlagDef { name: "list-presets", value: "", help: "This engine's system presets, and the --user-presets ones, as JSON" },
+    OwnFlagDef { name: "list-settings", value: "", help: "This engine's settings as JSON" },
+    OwnFlagDef { name: "list-flags", value: "", help: "This program's flags as JSON: what each does, what value it takes, which binaries take it" },
+    OwnFlagDef { name: "printer", value: "NAME", help: "With --list-presets: only this printer's presets" },
+    OwnFlagDef { name: "allow-substitution", value: "", help: "With --slice: slice a 3MF whose values this engine substitutes" },
+    OwnFlagDef { name: "engine-info", value: "FILE", help: "What the file is and which engine binary fits it, as JSON" },
+    OwnFlagDef { name: "single-instance", value: "", help: "Accepted and ignored (the official app's one-window switch; commented out of its CLI)" },
+    OwnFlagDef { name: "simplify", value: "LEVEL", help: "Reduce every part's triangles like the desktop Simplify tool: extra-high, high, medium, low or extra-low detail" },
+    OwnFlagDef { name: "simplify-ratio", value: "PERCENT", help: "Simplify: remove this share of each part's triangles (0-100, exclusive), the tool's decimate ratio" },
+    OwnFlagDef { name: "simplify-triangles", value: "N", help: "Simplify: reduce each part to about N triangles" },
+    OwnFlagDef { name: "simplify-objects", value: "IDS", help: "Simplify only these objects, by the ids --engine-info lists (what --skip-objects takes); default: every object" },
+    OwnFlagDef { name: "simplify-keep-paint", value: "", help: "Simplify: carry painted colours, supports and seams onto the reduced mesh (slicer_cli, slicer_cli-orcaslicer)" },
+    OwnFlagDef { name: "project-settings-as-saved", value: "", help: "Slice a project with the values saved in the file, as the official command line does; default: values the maker did not change come from this engine's presets, as the desktop app loads it" },
+    OwnFlagDef { name: "replace-filament", value: "FROM:TO", help: "Print the parts and paint of filament FROM with filament TO on every plate, as Bambu Studio's replace-filament does (numbers from 1); several as 5:2,6:3 or by repeating the flag" },
+    OwnFlagDef { name: "no-plate-pictures", value: "", help: "Draw no plate pictures: an exported project keeps only the pictures it came with that still show their plates, and the G-code has no thumbnail block (the official command lines always draw them)" },
+];
+
+/// Snapmaker Orca's engine has no `allow_mix_temp` setting, so the program for it has a switch of its own.
+const ALLOW_MIX_TEMP: OwnFlagDef =
+    OwnFlagDef { name: "allow-mix-temp", value: "", help: "Slice a plate whose filaments mix high and low temperature materials" };
+
+pub(crate) fn own_flag_defs() -> impl Iterator<Item = &'static OwnFlagDef> {
+    OWN_FLAGS.iter().chain(engine_choice::current().is_snapmaker().then_some(&ALLOW_MIX_TEMP))
 }
 
-pub(crate) fn geometry_options_enabled() -> bool {
-    native_tokens() && libslic3r::faithful_gate("CLI_GEOMETRY_OPTIONS")
+pub(crate) fn find_own_flag(name: &str) -> Option<&'static OwnFlagDef> {
+    own_flag_defs().find(|flag| flag.name == name)
 }
 
-/// Gate CLI_SETTING_FLAGS (faithful): every print setting of the engine is a flag, as it is of slicer_cli
-/// (cli_command_line.cpp `official_names`), but for those the command line does more with than lay them over the job's
-/// settings ([`needs_a_step_of_its_own`]). `=0` refuses them by name as before.
-pub(crate) fn setting_flags_enabled() -> bool {
-    native_tokens() && geometry_options_enabled() && libslic3r::faithful_gate("CLI_SETTING_FLAGS")
-}
-
-pub(crate) fn nozzle_diameter_enabled() -> bool {
-    native_tokens() && libslic3r::faithful_gate("CLI_NOZZLE_DIAMETER")
-}
-
-pub(crate) fn nozzle_override_enabled() -> bool {
-    native_tokens() && libslic3r::faithful_gate("CLI_NOZZLE_OVERRIDE")
-}
-
-/// R1033/R1034 (gate CLI_SEVERAL_MODEL_FILES, faithful from R1034): `--slice N` and `--outputdir DIR` with one or
-/// several model files: slicer_cli's G-code byte for byte in `<outputdir>/plate_1.gcode`, its result.json
-/// (main.cpp 3301-3497, 5097-5190), the refusal of a plate past the one plate (13178-13195). `=0` refuses them.
-pub(crate) fn several_model_files_enabled() -> bool {
-    native_tokens() && libslic3r::faithful_gate("CLI_SEVERAL_MODEL_FILES")
-}
-
-/// Gate CLI_PROJECT_PLATES (faithful): `--slice N` and `--outputdir DIR` with one project 3MF, its plate N (0: every
-/// plate) to `<outputdir>/plate_<N>.gcode` with result.json (src/cli_slice_run.cpp `run_slice_mode`). `=0` refuses
-/// `--slice` with a 3MF as before.
-pub(crate) fn project_plates_enabled() -> bool {
-    several_model_files_enabled() && libslic3r::faithful_gate("CLI_PROJECT_PLATES")
-}
-
-/// R1050 (gate CLI_SEVERAL_MODEL_FILES_OUTPUT, faithful): several STL model files without `--slice`, sliced together
-/// to `-o` and placed as the desktop places them on load, not arranged (main.cpp 11028-11036, 11180). `=0` refuses
-/// them as before.
-pub(crate) fn several_model_files_output_enabled() -> bool {
-    native_tokens() && libslic3r::faithful_gate("CLI_SEVERAL_MODEL_FILES_OUTPUT")
-}
-
-pub(crate) fn temperature_options_enabled() -> bool {
-    native_tokens() && libslic3r::faithful_gate("CLI_TEMPERATURE_OPTIONS")
-}
-
-/// R1047 CLI_NO_CHECK_FLAG: `--no-check` taken (main.cpp 11888-11894).
-pub(crate) fn no_check_flag_enabled() -> bool {
-    native_tokens() && libslic3r::faithful_gate("CLI_NO_CHECK_FLAG")
-}
-
-pub fn refusal(flag: &str) -> String {
-    let engine = crate::engine_choice::current();
-    let program = engine.cpp_program;
-    let maker = match engine.name {
-        "bambu" => "the Bambu Studio engine".to_owned(),
-        _ => format!("the {} engine", engine.app),
-    };
-    let flags = if native_tokens() {
-        "--config, -o/--output, -v/--verbose, --input, --engine and --single-instance"
-    } else {
-        "--config, -o/--output, -v/--verbose, --input and --engine"
-    };
-    let extra = if libslic3r::faithful_gate("CLI_LEGACY_GCODE") { ", plus --no-normalize-legacy-gcode" } else { "" };
-    let geometry = if geometry_options_enabled() { ", --layer-height, --wall-loops, --sparse-infill-density, --perimeters and --infill" } else { "" };
-    let geometry = if setting_flags_enabled() { format!("{geometry}, the other print settings (such as --brim-width)") } else { geometry.to_owned() };
-    let diameter = if nozzle_diameter_enabled() { ", --nozzle-diameter" } else { "" };
-    let nozzle = if nozzle_override_enabled() { ", --nozzle" } else { "" };
-    let temperatures = if temperature_options_enabled() { ", --temp and --bed-temp" } else { "" };
-    let timing = if libslic3r::faithful_gate("CLI_GCODE_TIMING") { ", and --gcode-timing" } else { "" };
-    let slice = if project_plates_enabled() {
-        ", --slice N (model files, the plates of a project)"
-    } else if several_model_files_enabled() {
-        ", --slice N (model files)"
-    } else {
-        ""
-    };
-    let slice = if no_check_flag_enabled() { format!("{slice}, --no-check, --allow-rotations, --project-settings-as-saved") } else { slice.to_owned() };
-    let slice = if model_step_flags_enabled() {
-        format!("{slice}, the steps on the models (--scale, --rotate, --orient, --arrange, --repetitions, --simplify and their kind)")
-    } else {
-        slice
-    };
-    format!(
-        "{flag} is not a flag of {PROGRAM}: the Rust engine takes only {flags}{geometry}{diameter}{nozzle}{temperatures}{slice}{extra}{timing} so far. \
-         Use {program} ({maker}) for {flag}."
-    )
-}
-
-/// The settings the command line does more with than lay them over the job's (cli_flag_support.cpp `setting_flag_refusal`,
-/// cli_plate_settings.cpp `apply_filament_map_flag`, cli_nozzle_options.cpp, cli_load_settings.cpp). These steps are not
-/// ported, so the flags are refused by name.
-fn needs_a_step_of_its_own(key: &str) -> bool {
-    matches!(
-        key,
-        "nozzle_volume_type" | "filament_map" | "filament_map_mode" | "filament_volume_map" | "filament_nozzle_map"
-            | "extruder_nozzle_count" | "extruder_nozzle_volume_type" | "extruder_nozzle_diameter" | "extruder_nozzle_slot"
-            | "ams_nozzle_idx" | "filament_volume_type" | "filament_colour"
-    )
-    // Its own arm of the parser takes it, unless its gate is off.
-    || key == "nozzle_diameter"
-}
-
-/// cli_command_line.cpp 141-162 `official_names`, for the print settings: the setting a flag names in the engine of this run.
-fn setting_of_flag(flag: &str) -> Option<&'static str> {
-    use std::{collections::HashMap, sync::OnceLock};
-    static NAMES: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
-    let names = NAMES.get_or_init(|| {
-        let options = &libslic3r::print_config::config_def::print_config_def().options;
-        options.iter().flat_map(|(key, def)| def.cli_args(key).into_iter().map(move |name| (name, key.as_str()))).collect()
+/// Lines 151-172 `official_names()`: the key each name of the command line stands for.
+fn official_names() -> &'static BTreeMap<String, String> {
+    static NAMES: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
+        let mut names = BTreeMap::new();
+        for (key, def) in &DynamicPrintAndCliConfig::def().options {
+            for name in def.cli_args(key) {
+                names.insert(name, key.clone());
+            }
+        }
+        if engine_choice::current().is_snapmaker() {
+            // The desktop's nozzle selector and its filament grouping dialog write these two; the engine keeps them off its
+            // own command line.
+            names.insert("nozzle-volume-type".into(), "nozzle_volume_type".into());
+            names.insert("filament-volume-type".into(), "filament_volume_type".into());
+        }
+        names
     });
-    names.get(flag).copied()
+    &NAMES
 }
 
-/// Whether the setting `flag` would name has no flag in the engine of this run (`ConfigOptionDef::nocli`).
-fn kept_off_the_command_line(flag: &str) -> bool {
-    let key = flag.replace('-', "_");
-    let def = libslic3r::print_config::config_def::print_config_def().options.get(&key);
-    !needs_a_step_of_its_own(&key) && !flag.contains('_') && def.is_some_and(|def| def.cli_args(&key).is_empty())
+/// The key and the definition of an official flag.
+pub(crate) fn official(name: &str) -> Option<(&'static str, &'static ConfigOptionDef)> {
+    let key = official_names().get(name)?;
+    Some((key, &DynamicPrintAndCliConfig::def().options[key]))
 }
 
-/// cli_command_line.cpp 202-229: why a value did not take, in words a user can act on.
-fn bad_value_sentence(flag: &str, def: &libslic3r::config::ConfigOptionDef, value: &str) -> String {
-    use libslic3r::config::ConfigOptionType::*;
-    let app = crate::engine_choice::current().app;
+fn is_yes_or_no(def: &ConfigOptionDef) -> bool {
+    matches!(def.r#type, ConfigOptionType::CoBool | ConfigOptionType::CoBools)
+}
+
+/// `--engine NAME`, a flag the C++ programs do not have: `engine_choice::chosen` read it before this parse.
+const ENGINE_FLAG: &str = "engine";
+/// `--config-schema`, the other one: the schema of the run files (`run_config.rs`).
+const CONFIG_SCHEMA_FLAG: &str = "config-schema";
+
+/// Whether the word after the flag is its value, when none is given with `=`.
+pub(crate) fn takes_value(name: &str) -> bool {
+    match official(name) {
+        Some((_, def)) => !is_yes_or_no(def),
+        None => name == ENGINE_FLAG || find_own_flag(name).is_some_and(OwnFlagDef::takes_value),
+    }
+}
+
+/// Whether one of slicer-cli's own flags or one of an engine's command line options has a value, for a scan that is made
+/// before an engine is chosen. A print setting answers no.
+pub(crate) fn takes_value_in_every_engine(name: &str) -> bool {
+    if let Some(flag) = OWN_FLAGS.iter().find(|flag| flag.name == name) {
+        return flag.takes_value();
+    }
+    let mut kinds = Vec::new();
+    for engine in &engine_choice::ENGINES {
+        let defs = engine.engine.cli_config_defs();
+        let of_name = [&defs.actions, &defs.transforms, &defs.misc].into_iter().flat_map(|def| &def.options).find(|(key, def)| def.cli_args(key).iter().any(|n| n == name));
+        kinds.extend(of_name.map(|(_, def)| !is_yes_or_no(def)));
+    }
+    !kinds.is_empty() && kinds.iter().all(|takes| *takes)
+}
+
+/// The name of an option word without its dashes, and the value after `=`. `None` for a word that is no option.
+pub(crate) fn split_option(word: &str) -> Option<(&str, Option<&str>)> {
+    let option = word.strip_prefix("--").or_else(|| word.strip_prefix('-').filter(|rest| !rest.is_empty()))?;
+    Some(option.split_once('=').map_or((option, None), |(name, value)| (name, Some(value))))
+}
+
+/// Lines 181-192: `std::stol` over the whole text, within `int`.
+fn parse_int_text(text: &str) -> Option<i32> {
+    text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']).parse().ok()
+}
+
+/// Lines 194-205: `std::stod` over the whole text.
+fn parse_double_text(text: &str) -> Option<f64> {
+    let read = libslic3r::config::strtod_c(text.as_bytes());
+    (read.consumed > 0 && read.consumed == text.len() && !read.erange).then_some(read.value)
+}
+
+/// The items `std::getline(list, item, ',')` reads: nothing after a last comma.
+fn comma_items(text: &str) -> impl Iterator<Item = &str> {
+    text.strip_suffix(',').unwrap_or(text).split(',')
+}
+
+/// Lines 217-240: why a value did not take, in words a user can act on.
+pub(crate) fn bad_value_sentence(flag: &str, def: &ConfigOptionDef, value: &str) -> String {
+    use ConfigOptionType::*;
     let takes = if !def.enum_values.is_empty() {
         format!("; use one of: {}", def.enum_values.join(", "))
     } else {
@@ -185,436 +203,720 @@ fn bad_value_sentence(flag: &str, def: &libslic3r::config::ConfigOptionDef, valu
         }
         .to_owned()
     };
-    format!("Error: --{flag}: '{value}' is not a value {app} takes for this flag{takes}")
+    format!("--{flag}: '{value}' is not a value {} takes for this flag{takes}", engine_choice::current().app)
 }
 
-/// cli_command_line.cpp 231-273 `store_official` and 706-717: `value` of the flag into `given`, and its text into `texts` for
-/// the job's settings, where every digit of a number counts.
-fn store_setting(
-    given: &mut libslic3r::print_config::config_def::DynamicPrintConfig, texts: &mut std::collections::BTreeMap<String, String>, flag: &str,
-    key: &str, value: &str,
-) -> Result<(), String> {
-    use libslic3r::config::{escape_string_cstyle, ConfigBase, ConfigOptionResolver, ConfigOptionType, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
-    let def = &libslic3r::print_config::config_def::print_config_def().options[key];
-    let refused = || bad_value_sentence(flag, def, value);
-    let existing = given.has(key);
-    // `cfg.option(opt_key, true)`: a value the names of older versions leave out still leaves the default as given.
-    given.option_mut(key, true).ok().flatten().ok_or_else(refused)?;
-    // A flag without a value turns a yes-or-no setting on.
-    let text = match def.r#type {
-        ConfigOptionType::CoBool | ConfigOptionType::CoBools if value.is_empty() => "1".to_owned(),
-        ConfigOptionType::CoString => escape_string_cstyle(value),
-        _ => value.to_owned(),
-    };
-    let is_vector = def.r#type as i32 & ConfigOptionType::CoVectorType as i32 != 0;
-    let stored = if is_vector && def.r#type != ConfigOptionType::CoEnums || matches!(def.r#type, ConfigOptionType::CoBool | ConfigOptionType::CoString) {
-        // The option reads the value itself, without the names of older versions.
-        let option = given.option_mut(key, true).ok().flatten().ok_or_else(refused)?;
+/// Lines 245-289 `store_official`: false for a value the option does not read.
+fn store_official(cfg: &mut DynamicPrintAndCliConfig, key: &str, value: &str, order: &mut Vec<String>) -> libslic3r::config::CfgResult<bool> {
+    use libslic3r::config::{ConfigOptionBool, ConfigOptionBools, ConfigOptionString, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
+    let existing = cfg.has(key);
+    if !existing {
+        order.push(key.to_owned());
+    }
+    let Some(option) = cfg.option_mut(key, true)? else { return Ok(false) };
+    let kind = option.r#type();
+    let mut append = false;
+    if option.is_vector() {
         if let Some(rows) = option.as_vector_base_mut().filter(|_| !existing) {
             rows.clear();
         }
-        option.deserialize(&text, is_vector)
-    } else {
-        let mut context = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Disable);
-        given.set_deserialize_nothrow(key, &text, &mut context, existing && is_vector)
-    };
-    if !stored.unwrap_or(false) {
-        return Err(refused());
+        if kind == ConfigOptionType::CoBools && value.is_empty() {
+            if let Some(bools) = option.as_any_mut().downcast_mut::<ConfigOptionBools>() {
+                bools.values.push(1);
+                return Ok(true);
+            }
+            return option.deserialize("1", true);
+        }
+        // A list of names needs the key's map, which set_deserialize_nothrow carries.
+        if kind != ConfigOptionType::CoEnums {
+            return option.deserialize(value, true);
+        }
+        append = existing;
+    } else if kind == ConfigOptionType::CoBool {
+        if value.is_empty() {
+            option.as_any_mut().downcast_mut::<ConfigOptionBool>().expect("a yes-or-no option").value = true;
+            return Ok(true);
+        }
+        return option.deserialize(value, false);
+    } else if kind == ConfigOptionType::CoString {
+        option.as_any_mut().downcast_mut::<ConfigOptionString>().expect("a text option").value = value.to_owned();
+        return Ok(true);
     }
-    // A value the engine knows but does not list as a choice is not one for the setting itself.
-    if def.r#type == ConfigOptionType::CoEnum && !def.enum_values.is_empty() {
-        let chosen = given.opt_serialize(key).unwrap_or_default();
-        if !def.has_enum_value(&chosen) {
-            return Err(refused());
+    let mut context = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Disable);
+    cfg.set_deserialize_nothrow(key, value, &mut context, append)
+}
+
+pub(crate) fn refuse(message: String) -> ParseRefusal {
+    ParseRefusal { code: CLI_INVALID_PARAMS, message, with_usage: false }
+}
+
+/// Lines 300-306: the number refusals slicer-cli's own flags, `--slice` and `--arrange` give.
+fn refuse_number(flag: &str, value: &str, whole: bool) -> ParseRefusal {
+    let what = if whole { "an integer" } else { "a number" };
+    ParseRefusal { with_usage: true, ..refuse(format!("{flag} expects {what}, got '{value}'")) }
+}
+
+/// Lines 310-327 `file_options()`: the official flags whose value names files the run reads, and whether it is a list.
+pub fn file_options() -> impl Iterator<Item = (&'static str, bool)> {
+    const OPTIONS: &[(&str, bool)] = &[
+        ("load_settings", true),
+        ("load_filaments", true),
+        ("uptodate_settings", true),
+        ("uptodate_filaments", true),
+        ("downward_settings", true),
+        ("load_assemble_list", false),
+        ("load_custom_gcodes", false),
+        ("import_positions", false),
+    ];
+    OPTIONS.iter().copied().filter(|(key, _)| *key != "import_positions" || engine_choice::current().is_bambu())
+}
+
+/// The files a command line names (cli_command_line.hpp 68-71).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CommandLineFiles {
+    /// Model files: positional words, `--input`.
+    pub models: Vec<String>,
+    /// The values of the flags that read a file.
+    pub named: Vec<String>,
+}
+
+/// Lines 354-421 `command_line_files`: the files a command line that was refused before it was read in full names. A value
+/// counts only when the flag in front of it reads a file. `user_preset_files` gives a folder's preset files.
+pub fn command_line_files(words: &[String], user_preset_files: &dyn Fn(&str) -> Vec<String>) -> CommandLineFiles {
+    let mut out = CommandLineFiles::default();
+    let mut parse_options = true;
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        let Some((name, inline)) = split_option(word).filter(|_| parse_options) else {
+            out.models.push(word.clone());
+            continue;
+        };
+        if word == "--" {
+            parse_options = false;
+            continue;
+        }
+        if !takes_value(name) {
+            continue;
+        }
+        let Some(value) = inline.or_else(|| words.next().map(String::as_str)).filter(|value| !value.is_empty()) else { continue };
+        if let Some((key, _)) = official(name) {
+            match file_options().find(|(option, _)| *option == key) {
+                // A list of files is split the way the option itself reads it, so each file is named.
+                Some((_, true)) => {
+                    let mut files = Vec::new();
+                    libslic3r::config::unescape_strings_cstyle(value, &mut files);
+                    out.named.extend(files.into_iter().filter(|file| !file.is_empty()));
+                }
+                Some((_, false)) => out.named.push(value.to_owned()),
+                None => {}
+            }
+            continue;
+        }
+        match name {
+            "input" => out.models.push(value.to_owned()),
+            "user-presets" => out.named.extend(user_preset_files(value)),
+            "machine" | "filament" | "process" | "config" | "layout" | "engine-info" => out.named.push(value.to_owned()),
+            _ => {}
         }
     }
-    let separator = match def.r#type {
-        ConfigOptionType::CoStrings => ';',
-        ConfigOptionType::CoPointsGroups => '#',
-        _ => ',',
-    };
-    match texts.get_mut(key).filter(|_| is_vector) {
-        Some(rows) => {
-            rows.push(separator);
-            rows.push_str(&text);
+    out
+}
+
+/// Lines 423-456: whether `--gcode-timing` is an option of the command line, and not another one's value or a word after
+/// `--`.
+pub(crate) fn gcode_timing_requested(args: &[String]) -> bool {
+    // The table of the options is not read for a command line without the word.
+    if !args.iter().any(|word| split_option(word).is_some_and(|(name, _)| name == "gcode-timing")) {
+        return false;
+    }
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        if word == "--" {
+            return false;
         }
-        // As the option holds it: the names of older versions can have changed the value.
-        None if !is_vector => {
-            texts.insert(key.to_owned(), given.option(key).map_or(text, scalar_text));
+        let Some((name, inline)) = split_option(word) else { continue };
+        if name == "gcode-timing" {
+            return true;
         }
-        None => {
-            texts.insert(key.to_owned(), text);
+        if inline.is_none() && takes_value(name) {
+            words.next();
         }
+    }
+    false
+}
+
+/// Lines 458-497: the two values a refusal needs, `--slice` (to write result.json) and `--outputdir` (where), read before
+/// any refusal.
+fn read_refusal_output_options(args: &[String], o: &mut CliOptions) {
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        if word == "--" {
+            break;
+        }
+        let Some((name, inline)) = split_option(word) else { continue };
+        let next = if inline.is_none() && takes_value(name) { words.next().map(String::as_str) } else { None };
+        let value = inline.or(next).unwrap_or_default();
+        match official(name).map(|(key, _)| key) {
+            Some("slice") => {
+                o.slice_given = true;
+                if let Some(plate) = parse_int_text(value) {
+                    o.slice_mode = true;
+                    o.slice_plate = plate;
+                }
+            }
+            Some("outputdir") => o.outputdir = value.to_owned(),
+            _ => {}
+        }
+    }
+}
+
+/// Lines 499-671 `apply_legacy_flag`: one of slicer-cli's own flags. `inline` is the value after `=`.
+pub(crate) fn apply_own_flag(
+    o: &mut CliOptions, m: &mut ModeArgs, positional: &mut Vec<String>, name: &str, value: &str, inline: Option<&str>,
+) -> Result<(), ParseRefusal> {
+    let text = value.to_owned();
+    match name {
+        "v" | "verbose" => o.verbose = true,
+        "o" | "output" => o.output_file = text,
+        "machine" => o.machine_config = text,
+        "filament" => o.filament_config = text,
+        "process" => o.process_config = text,
+        "config" => o.bundle_config = text,
+        "layer-height" => drop(o.overrides.insert("layer_height".into(), text)),
+        "infill" => drop(o.overrides.insert("fill_density".into(), text)),
+        "perimeters" => drop(o.overrides.insert("perimeters".into(), text)),
+        "nozzle" => drop(o.overrides.insert("nozzle_diameter".into(), text)),
+        "temp" => drop(o.overrides.insert("nozzle_temperature".into(), text)),
+        "bed-temp" => drop(o.overrides.insert("bed_temperature".into(), text)),
+        "plate" => {
+            o.plate_id = parse_int_text(value).filter(|plate| *plate >= 0).ok_or_else(|| {
+                refuse(format!("--plate: '{value}' is not a plate number; give 0 for every plate, or a plate number"))
+            })?;
+        }
+        "input" => positional.insert(0, text),
+        "no-normalize-legacy-gcode" => o.normalize_legacy_gcode = false,
+        "allow-mix-temp" => {
+            o.allow_mix_temp = match inline {
+                None | Some("1") => true,
+                Some("0") => false,
+                Some(other) => return Err(refuse(format!("--allow-mix-temp takes =0 or =1, not '{other}'"))),
+            };
+        }
+        "calib-mode" => m.calib.mode = text,
+        "calib-start" | "calib-end" | "calib-step" => {
+            let number = parse_double_text(value).ok_or_else(|| refuse_number(&dash(name), value, false))?;
+            let (field, has) = match name {
+                "calib-start" => (&mut m.calib.start, &mut m.calib.has_start),
+                "calib-end" => (&mut m.calib.end, &mut m.calib.has_end),
+                _ => (&mut m.calib.step, &mut m.calib.has_step),
+            };
+            *field = number;
+            *has = true;
+        }
+        "calib-extruder-id" => m.calib.extruder_id = parse_int_text(value).ok_or_else(|| refuse_number("--calib-extruder-id", value, true))?,
+        "calib-no-numbers" => m.calib.print_numbers = false,
+        "layout" => m.layout_json_file = text,
+        "layout-plan" => m.layout_plan_mode = true,
+        "progress" => o.progress = true,
+        "printer-preset" => o.printer_preset = text,
+        "process-preset" => o.process_preset = text,
+        "filament-preset" => o.filament_presets.push(text),
+        "user-presets" => o.user_presets.push(text),
+        "list-presets" => m.list_presets = true,
+        "list-settings" => m.list_settings = true,
+        "list-flags" => m.list_flags = true,
+        "printer" => m.list_printer = text,
+        "allow-substitution" => o.allow_substitution = true,
+        "engine-info" => m.engine_info_file = text,
+        "single-instance" => {}
+        "simplify" => {
+            if !["extra-high", "high", "medium", "low", "extra-low"].contains(&value) {
+                return Err(refuse(format!("--simplify expects one of extra-high, high, medium, low, extra-low, got '{value}'")));
+            }
+            o.simplify.level = text;
+        }
+        "simplify-ratio" => {
+            let ratio = parse_double_text(value).ok_or_else(|| refuse_number("--simplify-ratio", value, false))?;
+            // 0 keeps every triangle and 100 keeps none: neither is a reduction, and nan and inf are no percents.
+            if !ratio.is_finite() || ratio <= 0. || ratio >= 100. {
+                return Err(refuse(format!("--simplify-ratio expects a percent above 0 and below 100, got '{value}'")));
+            }
+            o.simplify.ratio = ratio;
+        }
+        "simplify-triangles" => {
+            let count = parse_int_text(value).ok_or_else(|| refuse_number("--simplify-triangles", value, true))?;
+            if count < 1 {
+                return Err(refuse(format!("--simplify-triangles expects a count of at least 1, got '{value}'")));
+            }
+            o.simplify.triangles = count.into();
+        }
+        "simplify-objects" => {
+            let ids: Option<Vec<i32>> = comma_items(value).map(parse_int_text).collect();
+            o.simplify.objects = ids.ok_or_else(|| refuse(format!("--simplify-objects expects object ids separated by commas, like 3,5,10, got '{value}'")))?;
+            o.simplify.objects_given = true;
+        }
+        "simplify-keep-paint" => o.simplify.keep_paint = true,
+        "project-settings-as-saved" => o.project_settings_as_saved = true,
+        "no-plate-pictures" => o.no_plate_pictures = true,
+        "replace-filament" => {
+            let pair = |item: &str| {
+                let (from, to) = item.split_once(':')?;
+                let (from, to) = (parse_int_text(from)?, parse_int_text(to)?);
+                (from >= 1 && to >= 1 && from != to).then_some((from, to))
+            };
+            let pairs: Option<Vec<(i32, i32)>> = comma_items(value).map(pair).collect();
+            o.replace_filaments.extend(pairs.ok_or_else(|| {
+                refuse(format!(
+                    "--replace-filament expects two different filament numbers from 1 as FROM:TO, like 5:2 (several: 5:2,6:3), got '{value}'"
+                ))
+            })?);
+        }
+        other => unreachable!("{other} is in the table of slicer-cli's own flags and nothing reads it"),
     }
     Ok(())
 }
 
-/// The text of a single value with every digit of a number: `ConfigOption::serialize` rounds to six.
-fn scalar_text(option: &dyn libslic3r::config::ConfigOption) -> String {
-    use libslic3r::config::{ConfigOptionFloat, ConfigOptionFloatOrPercent, ConfigOptionPercent};
+/// Lines 700-752: an official flag with its value, from the command line or from a run file.
+pub(crate) fn take_official(o: &mut CliOptions, order: &mut Vec<String>, name: &str, value: &str) -> Result<(), ParseRefusal> {
+    let (key, def) = official(name).expect("the caller asked for the name");
+    let why = official_flag_refusal(key);
+    if !why.is_empty() {
+        return Err(refuse(why));
+    }
+    if matches!(key, "slice" | "arrange") && parse_int_text(value).is_none() {
+        return Err(refuse_number(&format!("--{name}"), value, true));
+    }
+    // An enum value the engine's map knows and does not list as a choice is no value for the setting itself; the
+    // filament map mode "Auto For Quality" is one that the engine's list leaves out.
+    let listed = |o: &CliOptions| {
+        def.r#type != ConfigOptionType::CoEnum || def.enum_values.is_empty() || {
+            let stored = o.cli.option(key).and_then(|option| option.serialize().ok()).unwrap_or_default();
+            key == "filament_map_mode" && stored == "Auto For Quality" || def.has_enum_value(&stored)
+        }
+    };
+    if !store_official(&mut o.cli, key, value, order).unwrap_or(false) || !listed(o) {
+        return Err(refuse(bad_value_sentence(name, def, value)));
+    }
+    Ok(())
+}
+
+/// Lines 673-781: the walk over the words.
+fn parse_option_tokens(
+    args: &[String], o: &mut CliOptions, m: &mut ModeArgs, order: &mut Vec<String>, positional: &mut Vec<String>,
+) -> Result<(), ParseRefusal> {
+    let mut parse_options = true;
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let Some((name, inline)) = split_option(word).filter(|_| parse_options) else {
+            positional.push(word.clone());
+            continue;
+        };
+        // The process serial number macOS gives an app (Config.cpp 1676-1681).
+        if cfg!(target_vendor = "apple") && word.starts_with("-psn_") {
+            continue;
+        }
+        if word == "--" {
+            parse_options = false;
+            continue;
+        }
+        let value = if inline.is_none() && takes_value(name) {
+            words.next().ok_or_else(|| refuse(format!("--{name} needs a value")))?
+        } else {
+            inline.unwrap_or_default()
+        };
+        if official(name).is_some() {
+            // 1. An official flag of this engine.
+            take_official(o, order, name, value)?;
+        } else if name == ENGINE_FLAG {
+            continue;
+        } else if name == CONFIG_SCHEMA_FLAG {
+            m.config_schema = true;
+            continue;
+        } else if find_own_flag(name).is_some() {
+            // 2. slicer-cli's own flag. A run file is no settings bundle: its flags are in `o` already.
+            if name == "config" && o.run_file.as_deref() == Some(value) {
+                continue;
+            }
+            apply_own_flag(o, m, positional, name, value, inline)?;
+        } else {
+            // 3. Known names that are no flags of this engine's program: say which.
+            let why = foreign_flag_refusal(name);
+            return Err(refuse(if why.is_empty() {
+                format!("{word} is not a flag of this binary and not a setting of its {} engine; run --help for the flags", engine_choice::current().app)
+            } else {
+                why
+            }));
+        }
+        o.flags.push(name.to_owned());
+    }
+    Ok(())
+}
+
+/// Lines 783-889 `finish_parsed_options`.
+fn finish_parsed_options(o: &mut CliOptions, m: &mut ModeArgs, order: &[String], positional: Vec<String>) -> Result<(), ParseRefusal> {
+    // CLI::setup: actions and transforms in the order of the command line.
+    for key in order {
+        o.given.insert(key.clone());
+        if cli_config_defs().actions.has(key) {
+            o.actions.push(key.clone());
+        } else if cli_config_defs().transforms.has(key) {
+            o.transforms.push(key.clone());
+        }
+    }
+    let thrown = |e: libslic3r::config::ConfigurationError| refuse(e.to_string());
+    // CLI::setup validates the given values as a full print config ...
+    let validity = o.cli.validate(true).map_err(thrown)?;
+    if !validity.is_empty() {
+        let findings: Vec<String> = validity.iter().map(|(key, why)| format!("{key}: {why}")).collect();
+        let keys: Vec<&str> = validity.keys().map(String::as_str).collect();
+        return Err(refuse(o.with_places(format!("Params in command line error: {}", findings.join("; ")), &keys)));
+    }
+    // ... then every option of the command line is there, at its default.
+    o.cli.create_cli_defaults().map_err(thrown)?;
+
+    // m_extra_config: every print setting given.
+    o.extra_config.apply(&*o.cli, true).map_err(thrown)?;
+    // Snapmaker Orca's normalize_fdm reads nozzle_diameter whenever wipe_tower_filament is set (its PrintConfig.cpp
+    // 7892-7897), so the one without the other is held out of the call.
+    let held = (engine_choice::current().is_snapmaker() && o.extra_config.has("wipe_tower_filament") && !o.extra_config.has("nozzle_diameter"))
+        .then(|| o.extra_config.option("wipe_tower_filament").map(ConfigOption::clone))
+        .flatten();
+    if held.is_some() {
+        o.extra_config.erase("wipe_tower_filament");
+    }
+    o.extra_config.normalize_fdm().map_err(thrown)?;
+    if let Some(held) = held {
+        o.extra_config.set_key_value("wipe_tower_filament", held);
+    }
+    let why = extra_config_refusal(&o.extra_config);
+    if !why.is_empty() {
+        let keys = ConfigBase::keys(&o.extra_config);
+        let refused: Vec<&str> = keys.iter().map(String::as_str).filter(|key| !crate::cli_flag_support::setting_flag_refusal(key).is_empty()).take(1).collect();
+        return Err(refuse(o.with_places(why, &refused)));
+    }
+
+    // The official flags slicer-cli keeps in its own fields.
+    o.input_file = positional.first().cloned().unwrap_or_default();
+    o.input_files = positional;
+    o.slice_mode = o.given_flag("slice");
+    if o.slice_mode {
+        o.slice_plate = o.cli.opt_int("slice");
+        if o.slice_plate < 0 {
+            let sentence = o.with_places("--slice expects 0 (every plate) or a plate number".into(), &["slice"]);
+            return Err(ParseRefusal { with_usage: true, ..refuse(sentence) });
+        }
+    }
+    // Only what was given: some definitions carry a default value that means nothing until the flag is used.
+    let text = |key: &str| if o.given_flag(key) { o.cli.opt_string(key).clone() } else { String::new() };
+    (o.outputdir, o.export_3mf) = (text("outputdir"), text("export_3mf"));
+    o.allow_newer_file = o.flag("allow_newer_file", false);
+    // Snapmaker's command line also takes the flag from the environment: any value but none or "0".
+    if engine_choice::current().is_snapmaker() && std::env::var_os("SNAPMAKER_ORCA_ALLOW_NEWER_FILE").is_some_and(|value| !value.is_empty() && value != "0") {
+        eprintln!("Forcing CLI newer-file compatibility from SNAPMAKER_ORCA_ALLOW_NEWER_FILE");
+        o.allow_newer_file = true;
+    }
+    if o.given_flag("arrange") {
+        o.arrange = o.cli.opt_int("arrange");
+    }
+    m.help |= o.given_flag("help");
+    if o.given_flag("debug") && o.cli.opt_int("debug") >= 4 {
+        o.verbose = true;
+    }
+    // metadata_name and metadata_value pair up.
+    if o.cli.strings("metadata_name").len() != o.cli.strings("metadata_value").len() {
+        return Err(refuse(o.with_places("--metadata-name and --metadata-value must come in pairs".into(), &["metadata_name", "metadata_value"])));
+    }
+    Ok(())
+}
+
+/// Lines 891-906 `parse_command_line`: `args` are the words after the program's name `argv0`. A refusal leaves
+/// `slice_mode`, `slice_given` and `outputdir` filled, for result.json.
+pub fn parse_command_line(argv0: &str, args: &[String], o: &mut CliOptions, m: &mut ModeArgs) -> Result<(), ParseRefusal> {
+    o.argv0 = argv0.to_owned();
+    let (mut order, mut positional) = (Vec::new(), Vec::new());
+    read_refusal_output_options(args, o);
+    // Not in C++: the flags of a run file (`--config run.json`) that the command line does not give itself.
+    let inputs = crate::run_config::take_run_file(args, o, m, &mut order)?;
+    parse_option_tokens(args, o, m, &mut order, &mut positional)?;
+    if positional.is_empty() {
+        positional = inputs;
+    }
+    finish_parsed_options(o, m, &order, positional)
+}
+
+/// One flag line of `--help`: the flag in a 34-wide column, or on a line of its own when it is wider (lines 910-921).
+fn help_row(out: &mut String, lhs: &str, text: &str) {
+    let text = text.replace('\n', " ");
+    let text = text.trim_end_matches(' ');
+    if lhs.len() < 34 {
+        out.push_str(&format!("  {lhs}{}{text}\n", " ".repeat(34 - lhs.len())));
+    } else {
+        out.push_str(&format!("  {lhs}\n{}{text}\n", " ".repeat(36)));
+    }
+}
+
+/// Lines 924-1053 `print_help`: the C++ program's text of this engine, a flag nothing carries out yet marked as one that is
+/// refused, and after it what only this program has.
+pub fn help(prog: &str) -> String {
+    let engine = engine_choice::current();
+    let other = if engine.is_orca() { "BambuStudio" } else { "OrcaSlicer" };
+    let refused = |name: &str| if not_carried_out(name).is_some() { "  [not supported: refuses with the reason]" } else { "" };
+    let mut out = format!(
+        "Usage: {prog} [OPTIONS] [model files: .3mf .stl .obj .amf .step .stp{} ...]\n\
+         \nEngine of this binary: {}. The other slicer-cli binary runs {other}.\n\
+         \nThe default call:\n  {prog} model.3mf --plate 1 -o plate1.gcode\n\
+         The official call:\n  {prog} model.3mf --slice 1 --outputdir out\n\
+         \nFlags that share a name with Bambu Studio's or OrcaSlicer's own command line behave the same way.\n\
+         \"Works in\" names the binaries that take the flag: slicer_cli runs the Bambu Studio engine,\n\
+         slicer_cli-orcaslicer the OrcaSlicer engine.\n",
+        if engine.is_bambu() { " .glb .gltf .fbx" } else { " .svg" },
+        engine.app,
+    );
+    if engine.is_snapmaker() {
+        out += "This binary, slicer_cli-snapmaker, runs the Snapmaker Orca engine.\n";
+    }
+
+    out += "\n=== Files, presets and modes ===\n";
+    help_row(
+        &mut out,
+        "--gcode-timing ORIGINAL OPTIMIZED",
+        "Import existing G-code files and report native normal-mode estimates as JSON; never slice or rewrite.",
+    );
+    if !engine.is_bambu() {
+        help_row(&mut out, "--printer-vendor-bbl true|false", "Required with --gcode-timing: the original printer preset's BBL-vendor context.");
+    }
+    for flag in own_flag_defs().filter(|flag| !is_official_flag_name(flag.name)) {
+        let value = if flag.takes_value() { format!(" {}", flag.value) } else { String::new() };
+        let text = format!("{}  [works in: {}]{}", flag.help, all_binaries_label(), refused(flag.name));
+        help_row(&mut out, &format!("{}{value}", dash(flag.name)), &text);
+    }
+
+    out += "\n=== Slicing, transforms and exports ===\n";
+    let defs = cli_config_defs();
+    for def in [&defs.misc, &defs.transforms, &defs.actions] {
+        for (key, def) in &def.options {
+            let names = def.cli_args(key);
+            let Some(first) = names.first() else { continue };
+            let mut lhs = names.iter().map(|name| dash(name)).collect::<Vec<_>>().join("|");
+            if !def.cli_params.is_empty() {
+                lhs = format!("{lhs} {}", def.cli_params);
+            }
+            let mark = if !official_flag_refusal(key).is_empty() {
+                "  [not supported: refuses with the reason]"
+            } else if !refused(first).is_empty() {
+                refused(first)
+            } else if key == "datadir" {
+                "  [accepted; no effect: slicer-cli keeps no settings between runs]"
+            } else {
+                ""
+            };
+            help_row(&mut out, &lhs, &format!("{}  [works in: {}]{mark}", def.tooltip, works_in(key)));
+        }
+    }
+    for name in other_engine_only_flags() {
+        help_row(&mut out, &format!("--{name}"), "[works in: slicer_cli only (Bambu Studio engine)]");
+    }
+    let shared: Vec<String> = own_flag_defs().filter(|flag| is_official_flag_name(flag.name)).map(|flag| format!("--{}", flag.name)).collect();
+    if !shared.is_empty() {
+        out += &format!("  Also: {} (a setting flag, see below).\n", shared.join(", "));
+    }
+
+    out += "\n=== Every print setting ===\n\
+            \x20 Any setting of this binary's engine is a flag: --<setting-key with dashes> VALUE,\n\
+            \x20 for example --curr-bed-type \"Textured PEI Plate\" or --sparse-infill-density 15%.\n\
+            \x20 These win over the file's and the presets' values, for every plate.\n";
+    if let Some(bed) = DynamicPrintAndCliConfig::def().get("curr_bed_type") {
+        out += &format!("  --curr-bed-type values: {}\n", bed.enum_values.join(", "));
+    }
+    if engine.is_snapmaker() {
+        out += "  --nozzle-volume-type standard|high_flow[,...]: the flow type of each extruder's nozzle, as the\n\
+                \x20 desktop's nozzle selector sets it. --filament-volume-type standard|high_flow[,...]: with standard\n\
+                \x20 and high-flow nozzles mixed, the nozzle type each filament prints with (the desktop's filament\n\
+                \x20 grouping dialog). A filament that cannot print with a high-flow nozzle is refused.\n";
+    } else {
+        out += "  --filament-map 1[,2...]: printers with a left and a right extruder (H2D, H2C, X2D): the one\n\
+                \x20 each filament prints with, one value per filament (1 = left, 2 = right); sets\n\
+                \x20 filament_map_mode to Manual. result.json reports each plate's filament_maps either way.\n\
+                \x20 --filament-map-mode, --nozzle-volume-type";
+        out += if engine.is_bambu() {
+            ", --filament-volume-map, --filament-nozzle-map and the\n\
+             \x20 nozzle rack (--extruder-nozzle-count, --extruder-nozzle-volume-type, --extruder-nozzle-diameter,\n\
+             \x20 --ams-nozzle-idx) are taken as the official command line takes them"
+        } else {
+            " are taken as the official command line takes them"
+        };
+        out += "; docs/cli-reference.md,\n  \"Nozzles and filament grouping\".\n";
+    }
+    out += "\nPrint settings priorities:\n\
+            \t1) setting values from the command line (highest priority)\n\
+            \t2) setting values loaded with --load-settings and --load-filaments\n\
+            \t3) setting values loaded from 3mf (lowest priority)\n";
+
+    out += "\n=== This program ===\n";
+    help_row(
+        &mut out,
+        "--engine bambu|orca|snapmaker",
+        "The engine to slice as, and whose flags these are (default: bambu). orca and snapmaker are refused until the port slices as they do.",
+    );
+    help_row(
+        &mut out,
+        "--config RUN_FILE",
+        "A JSON file that sets a whole run: the engine, the input files, any of these flags and any print setting. It names its schema in \"$schema\"; a flag given on the command line wins over it.",
+    );
+    help_row(&mut out, "--config-schema", "The JSON Schema of the run files of this engine, on stdout.");
+    let settings = &libslic3r::print_config::config_def::print_config_def().options;
+    let waiting: Vec<String> = settings.keys().map(|key| key.replace('_', "-")).filter(|name| not_carried_out(name).is_some()).map(|name| dash(&name)).collect();
+    if !waiting.is_empty() {
+        out += &format!("  Print settings it refuses with the reason so far: {}.\n", waiting.join(", "));
+    }
+    out
+}
+
+/// One of slicer-cli's own flags, for `--list-flags` (cli_command_line.hpp 84-94).
+pub struct OwnFlag {
+    /// The name without dashes.
+    pub name: &'static str,
+    /// Whether it takes a value.
+    pub takes_value: bool,
+    /// What `--help` calls the value.
+    pub value_name: &'static str,
+    /// The line of `--help`.
+    pub help: &'static str,
+    /// The C++ programs that take it.
+    pub works_in: &'static str,
+    /// The sentence it is refused with, empty when it works.
+    pub refusal: String,
+}
+
+/// Lines 1056-1069 `own_flags`.
+pub fn own_flags() -> Vec<OwnFlag> {
+    let of = |flag: &OwnFlagDef| {
+        let keep_paint = flag.name == "simplify-keep-paint";
+        let refusal = if keep_paint { simplify_keep_paint_refusal() } else { "" };
+        OwnFlag {
+            name: flag.name,
+            takes_value: flag.takes_value(),
+            value_name: flag.value,
+            help: flag.help,
+            works_in: if keep_paint { "slicer_cli and slicer_cli-orcaslicer" } else { all_binaries_label() },
+            refusal: if refusal.is_empty() { not_carried_out(flag.name).unwrap_or_default() } else { refusal.to_owned() },
+        }
+    };
+    own_flag_defs().map(of).collect()
+}
+
+/// Lines 1071-1073: whether the name is a flag of the engine's own definitions, which are asked first.
+pub fn is_official_flag_name(name: &str) -> bool {
+    official_names().contains_key(name)
+}
+
+/// What the slice of model files and projects takes so far of [`CliOptions`].
+#[derive(Debug, PartialEq)]
+pub struct SliceRequest {
+    /// The first model file.
+    pub input: PathBuf,
+    /// The further model files.
+    pub more_inputs: Vec<PathBuf>,
+    /// `--slice N`
+    pub slice_plate: Option<i32>,
+    /// `--outputdir DIR`, where the slice mode writes `plate_<N>.gcode` and `result.json`: the current directory when it is
+    /// not given.
+    pub outputdir: Option<PathBuf>,
+    /// `--config`
+    pub config: Option<PathBuf>,
+    /// `-o`
+    pub output: PathBuf,
+    /// `-v`
+    pub verbose: bool,
+    /// Off with `--no-normalize-legacy-gcode`.
+    pub normalize_legacy_gcode: bool,
+    /// The settings given.
+    pub geometry: GeometryOptions,
+    /// `--no-check` when it is given.
+    pub no_check: Option<bool>,
+    /// `--allow-rotations`: the arrangement may turn the objects.
+    pub allow_rotations: bool,
+    /// `--project-settings-as-saved`
+    pub project_settings_as_saved: bool,
+    /// The flags of the steps before the slice.
+    pub part_c: PartCOptions,
+}
+
+/// The settings given as flags: the official ones as text with every digit, and slicer-cli's own short ones, which are
+/// applied last.
+#[derive(Default, Debug, Eq, PartialEq)]
+pub struct GeometryOptions {
+    /// `CliOptions::extra_config`
+    pub extra_config: BTreeMap<String, String>,
+    /// `CliOptions::overrides`
+    pub overrides: BTreeMap<String, String>,
+}
+
+impl SliceRequest {
+    /// The request of a command line that names a model file.
+    pub fn of(o: &CliOptions, m: &ModeArgs) -> Self {
+        let path = |text: &String| (!text.is_empty()).then(|| PathBuf::from(text));
+        let keys = ConfigBase::keys(&o.extra_config);
+        let settings = keys.into_iter().filter_map(|key| {
+            let text = full_text(o.extra_config.option(&key)?);
+            Some((key, text))
+        });
+        Self {
+            input: o.input_file.clone().into(),
+            more_inputs: o.input_files.iter().skip(1).map(PathBuf::from).collect(),
+            slice_plate: o.slice_mode.then_some(o.slice_plate),
+            outputdir: path(&o.outputdir),
+            config: path(&o.bundle_config),
+            output: o.output_file.clone().into(),
+            verbose: o.verbose,
+            normalize_legacy_gcode: o.normalize_legacy_gcode,
+            geometry: GeometryOptions { extra_config: settings.collect(), overrides: o.overrides.clone() },
+            no_check: o.given_flag("no_check").then(|| o.cli.opt_bool("no_check")),
+            allow_rotations: o.flag("allow_rotations", false),
+            project_settings_as_saved: o.project_settings_as_saved,
+            part_c: PartCOptions::of(o, m),
+        }
+    }
+}
+
+/// The text of a value with every digit of a number: `ConfigOption::serialize` rounds to six.
+fn full_text(option: &dyn ConfigOption) -> String {
+    use libslic3r::config::{ConfigOptionFloat, ConfigOptionFloatOrPercent, ConfigOptionPercent, FloatOrPercent};
     let any = option.as_any();
     if let Some(percent) = any.downcast_ref::<ConfigOptionPercent>() {
-        format!("{}%", percent.value)
+        return format!("{}%", percent.value);
     } else if let Some(number) = any.downcast_ref::<ConfigOptionFloat>() {
-        number.value.to_string()
+        return number.value.to_string();
     } else if let Some(either) = any.downcast_ref::<ConfigOptionFloatOrPercent>() {
-        format!("{}{}", either.value, if either.percent { "%" } else { "" })
-    } else {
-        option.serialize().unwrap_or_default()
+        return format!("{}{}", either.value, if either.percent { "%" } else { "" });
     }
-}
-
-/// cli_command_line.cpp 776-795: `extra_config.normalize_fdm()`, what the engine makes of the settings given together (a vase
-/// has one wall and no infill).
-fn normalize_settings(
-    given: &libslic3r::print_config::config_def::DynamicPrintConfig, texts: &mut std::collections::BTreeMap<String, String>,
-) -> Result<(), String> {
-    use libslic3r::config::{ConfigBase, ConfigOption, ConfigOptionResolver};
-    let mut normalized = given.clone();
-    // Snapmaker Orca's reads nozzle_diameter whenever wipe_tower_filament is set (its PrintConfig.cpp 7892-7897).
-    if normalized.has("wipe_tower_filament") && !normalized.has("nozzle_diameter") {
-        normalized.erase("wipe_tower_filament");
+    let number = |value: f64, unit: &str| if value.is_nan() { "nil".to_owned() } else { format!("{value}{unit}") };
+    let rows = option.vector_values_any();
+    if let Some(rows) = rows.and_then(|rows| rows.downcast_ref::<Vec<f64>>()) {
+        let unit = if option.r#type() == ConfigOptionType::CoPercents { "%" } else { "" };
+        return rows.iter().map(|value| number(*value, unit)).collect::<Vec<_>>().join(",");
+    } else if let Some(rows) = rows.and_then(|rows| rows.downcast_ref::<Vec<FloatOrPercent>>()) {
+        return rows.iter().map(|row| number(row.value, if row.percent { "%" } else { "" })).collect::<Vec<_>>().join(",");
     }
-    normalized.normalize_fdm().map_err(|e| format!("Error: {e}"))?;
-    for key in ConfigBase::keys(&normalized) {
-        let Some(option) = normalized.option(&key) else { continue };
-        let same = given.option(&key).is_some_and(|before| before.operator_eq(option).unwrap_or(false));
-        if !same {
-            texts.insert(key.clone(), ConfigOption::serialize(option).map_err(|e| format!("Error: {e}"))?);
-        }
-    }
-    Ok(())
-}
-
-/// Parse the supported single-model calls. cli_command_line.cpp 465–571, 620,
-/// 751–752 and 781–782. A parse refusal before slicing exits 1 (main.cpp
-/// 13580–13617). Unsupported Rust flags retain their named refusal.
-pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
-    use libslic3r::config::{ConfigBase, ConfigOptionResolver};
-    let mut official = libslic3r::print_config::config_def::DynamicPrintConfig::new();
-    let mut geometry = GeometryOptions::default();
-    let native = native_tokens();
-    // cli_command_line.cpp 37-46 kThisApp.
-    let app = crate::engine_choice::current().app;
-    let mut inputs = Vec::new();
-    let mut config = None;
-    let mut output = None;
-    let mut verbose = false;
-    let mut normalize_legacy_gcode = true;
-    let mut help = false;
-    let mut slice_plate: Option<i32> = None;
-    let mut outputdir: Option<PathBuf> = None;
-    let mut no_check: Option<bool> = None;
-    let mut allow_rotations = false;
-    let mut project_settings_as_saved = false;
-    // cli_startup.cpp 225: several filaments on one plate unless the flag says no.
-    let mut part_c = PartCOptions { arrange: -1, allow_multicolor_oneplate: true, ..Default::default() };
-    let mut parse_options = true;
-    let multiple_models = || {
-        (
-            format!("{PROGRAM} slices one model file per call; more than one was given."),
-            CLI_INVALID_PARAMS,
-        )
-    };
-
-    let mut words = args.iter().map(String::as_str);
-    while let Some(word) = words.next() {
-        let (spelling, inline) = match word.split_once('=') {
-            Some((flag, value)) => (flag, Some(value)),
-            None => (word, None),
-        };
-        if !parse_options || !word.starts_with('-') || word == "-" || (!native && spelling == "-") {
-            inputs.push(PathBuf::from(word));
-        } else if native && word == "--" {
-            parse_options = false;
-        } else if native && cfg!(target_vendor = "apple") && word.starts_with("-psn_") {
-            // Config.cpp's macOS process serial number (cli_command_line.cpp 473–476).
-            continue;
-        } else {
-            if !native
-                && !matches!(
-                    spelling,
-                    "-h" | "--help"
-                        | "-v"
-                        | "--verbose"
-                        | "-o"
-                        | "--output"
-                        | "--config"
-                        | "--input"
-                        | "--engine"
-                        | "--no-normalize-legacy-gcode"
-                )
-            {
-                return Err((refusal(spelling), CLI_INVALID_PARAMS));
-            }
-            let flag = spelling.strip_prefix("--").unwrap_or(&spelling[1..]);
-            let mut value = || {
-                inline
-                    .or_else(|| words.next())
-                    .map(PathBuf::from)
-                    .ok_or_else(|| {
-                        if native {
-                            (format!("Error: --{flag} needs a value"), 1)
-                        } else {
-                            (
-                                format!("{spelling} needs a file name after it."),
-                                CLI_INVALID_PARAMS,
-                            )
-                        }
-                    })
-            };
-            match flag {
-                "help" | "h" => {
-                    if !native {
-                        return Ok(Request::Help);
-                    }
-                    // store_official validates the bool. given_flag("help") selects
-                    // the action even for an explicit zero (cli_command_line.cpp 781).
-                    if let Some(value) = inline.filter(|v| !matches!(*v, "" | "0" | "1")) {
-                        return Err((format!("Error: --{flag}: '{value}' is not a value {app} takes for this flag; it takes 1 or 0"), 1));
-                    }
-                    help = true;
-                }
-                "v" | "verbose" => verbose = true,
-                "config" => {
-                    let path = value()?;
-                    config = if native && path.as_os_str().is_empty() {
-                        None
-                    } else {
-                        Some(path)
-                    };
-                }
-                "o" | "output" => output = Some(value()?),
-                "input" => inputs.push(value()?),
-                // Read before this parse: engine_choice::chosen.
-                "engine" => { value()?; }
-                "layer-height" | "wall-loops" | "sparse-infill-density" if geometry_options_enabled() => {
-                    let (key, kind) = match flag {
-                        "layer-height" => ("layer_height", "a number"),
-                        "wall-loops" => ("wall_loops", "a whole number"),
-                        _ => ("sparse_infill_density", "a percentage such as 15%"),
-                    };
-                    let word = value()?;
-                    let text = word.to_str().expect("arguments are UTF-8 strings");
-                    official.set_deserialize_strict(key, text, false).map_err(|_| (
-                        format!("Error: --{flag}: '{text}' is not a value {app} takes for this flag; it takes {kind}"), 1,
-                    ))?;
-                    // Keep the typed value through slicing. ConfigOption::serialize
-                    // deliberately rounds floats to six significant digits for output.
-                    let decoded = match key {
-                        "wall_loops" => official.opt_int(key).to_string(),
-                        _ => {
-                            let value = official.option(key).and_then(|opt| opt.get_float().ok())
-                                .ok_or_else(|| (format!("Error: missing numeric setting {key}"), 1))?;
-                            if key == "layer_height" { value.to_string() } else { format!("{value}%") }
-                        }
-                    };
-                    geometry.extra_config.insert(key.into(), decoded);
-                }
-                "nozzle-diameter" if nozzle_diameter_enabled() => {
-                    // cli_command_line.cpp 227–252: clear defaults on the first
-                    // occurrence, then append typed rows on each subsequent one.
-                    let key = "nozzle_diameter";
-                    let word = value()?;
-                    let text = word.to_str().expect("arguments are UTF-8 strings");
-                    let append = official.has(key);
-                    official.set_deserialize_strict(key, text, append).map_err(|_| (
-                        format!("Error: --{flag}: '{text}' is not a value {app} takes for this flag; it takes a numbers, comma separated"), 1,
-                    ))?;
-                    let rows = official.option(key).and_then(|opt| opt.vector_values_any()?.downcast_ref::<Vec<f64>>())
-                        .expect("the nozzle diameters are a vector of floats in every engine");
-                    // The profile loader needs each double before the config
-                    // block rounds it to six significant digits for display.
-                    let mut values = Vec::with_capacity(rows.len());
-                    for &diameter in rows {
-                        if diameter.is_infinite() {
-                            return Err((format!("Error: --{flag}: Serializing invalid number"), 1));
-                        }
-                        values.push(if diameter.is_nan() { "nil".into() } else { diameter.to_string() });
-                    }
-                    geometry.extra_config.insert(key.into(), values.join(","));
-                }
-                "infill" | "perimeters" if geometry_options_enabled() => {
-                    let key = if flag == "infill" { "fill_density" } else { "perimeters" };
-                    geometry.overrides.insert(key.into(), value()?.to_string_lossy().into_owned());
-                }
-                "nozzle" if nozzle_override_enabled() => {
-                    geometry.overrides.insert("nozzle_diameter".into(), value()?.to_string_lossy().into_owned());
-                }
-                "temp" | "bed-temp" if temperature_options_enabled() => {
-                    let key = if flag == "temp" { "nozzle_temperature" } else { "bed_temperature" };
-                    geometry.overrides.insert(key.into(), value()?.to_string_lossy().into_owned());
-                }
-                "single-instance" if native => {}
-                // R1047 CLI_NO_CHECK_FLAG (faithful): the official `no_check` option, spelled `--no-check`
-                // (ConfigOptionDef::cli_args, Config.cpp 252-270; PrintConfig.cpp 11057-11060, coBool): bare or `=` it
-                // is true, `=1` / `=0` as ConfigOptionBool reads them (cli_command_line.cpp 253-258), anything else
-                // refused with bad_value_sentence (202-222).
-                // `--allow-rotations` is one too (cli_startup.cpp 224).
-                "no-check" | "allow-rotations" if no_check_flag_enabled() => {
-                    let given = match inline {
-                        None | Some("") | Some("1") => true,
-                        Some("0") => false,
-                        Some(other) => {
-                            return Err((
-                                format!("Error: --{flag}: '{other}' is not a value {app} takes for this flag; it takes 1 or 0"),
-                                1,
-                            ))
-                        }
-                    };
-                    if flag == "no-check" {
-                        no_check = Some(given);
-                    } else {
-                        allow_rotations = given;
-                        part_c.allow_rotations_given = true;
-                    }
-                }
-                "project-settings-as-saved" => project_settings_as_saved = true,
-                // part C
-                _ if model_step_flags_enabled() && PartCOptions::takes(flag) => {
-                    let word = if PartCOptions::takes_value(flag) { value()? } else { PathBuf::from(inline.unwrap_or_default()) };
-                    part_c.store(flag, word.to_str().expect("arguments are UTF-8 strings")).map_err(|why| (why, 1))?;
-                }
-                // end of part C
-                // R1032 (gate CLI_SEVERAL_MODEL_FILES): `--slice N` for model files (cli_options.hpp;
-                // main.cpp 11181).
-                // R1034: `--outputdir DIR` (cli_options.hpp), read by the slice mode.
-                "outputdir" if several_model_files_enabled() => outputdir = Some(value()?),
-                "slice" if several_model_files_enabled() => {
-                    let word = value()?;
-                    let text = word.to_str().expect("arguments are UTF-8 strings");
-                    // cli_command_line.cpp 170-181 and 675-678: std::stol over the whole word; the usage follows.
-                    slice_plate = Some(text.trim_start().parse::<i32>().map_err(|_| (
-                        format!("Error: --{flag} expects an integer, got '{text}'\n"), 1,
-                    ))?);
-                }
-                // cli_command_line.cpp 572, cli_options.hpp 29.
-                "no-normalize-legacy-gcode" if libslic3r::faithful_gate("CLI_LEGACY_GCODE") => {
-                    normalize_legacy_gcode = false;
-                }
-                // cli_command_line.cpp 677-737: a print setting of the engine.
-                _ if setting_flags_enabled() && setting_of_flag(flag).is_some_and(|key| !needs_a_step_of_its_own(key)) => {
-                    use libslic3r::config::ConfigOptionType::{CoBool, CoBools};
-                    let key = setting_of_flag(flag).expect("the guard found it");
-                    let def = &libslic3r::print_config::config_def::print_config_def().options[key];
-                    let word = if matches!(def.r#type, CoBool | CoBools) { PathBuf::from(inline.unwrap_or_default()) } else { value()? };
-                    let text = word.to_str().expect("arguments are UTF-8 strings");
-                    // cli_flag_support.cpp 226-232.
-                    if key == "post_process" {
-                        return Err((
-                            "Error: --post-process: slicer-cli does not run post-processing scripts, as the official command lines do not; \
-                             run the script on the G-code yourself."
-                                .into(),
-                            1,
-                        ));
-                    }
-                    store_setting(&mut official, &mut geometry.extra_config, flag, key, text).map_err(|why| (why, 1))?;
-                }
-                // cli_command_line.cpp 739-744: a setting the engine keeps off its own command line.
-                _ if setting_flags_enabled() && kept_off_the_command_line(flag) => {
-                    return Err((
-                        format!("Error: {word} is not a flag of this binary and not a setting of its {app} engine; run --help for the flags"),
-                        1,
-                    ));
-                }
-                _ => return Err((refusal(spelling), CLI_INVALID_PARAMS)),
-            }
-        }
-        if !native && inputs.len() > 1 {
-            return Err(multiple_models());
-        }
-    }
-    // cli_command_line.cpp 705-716 validates the final values after repeats.
-    if !geometry.extra_config.is_empty() {
-        let findings = official.validate(true).map_err(|e| (e.to_string(), 1))?;
-        if !findings.is_empty() {
-            let message = findings.iter().map(|(key, why)| format!("{key}: {why}")).collect::<Vec<_>>().join("; ");
-            return Err((format!("Error: Params in command line error: {message}"), 1));
-        }
-        if setting_flags_enabled() {
-            normalize_settings(&official, &mut geometry.extra_config).map_err(|why| (why, 1))?;
-        }
-    }
-    // cli_command_line.cpp 792-796
-    if slice_plate.is_some_and(|plate| plate < 0) {
-        return Err(("Error: --slice expects 0 (every plate) or a plate number\n".into(), 1));
-    }
-    if help {
-        return Ok(Request::Help);
-    }
-    // Every list of files is loaded; model files after a project are laid out with it (cli_plate_plan.cpp `trailing_models_port`).
-    let files_are_loaded = model_step_flags_enabled();
-    if inputs.len() > 1
-        && !files_are_loaded
-        && slice_plate.is_none()
-        && !(several_model_files_output_enabled()
-            && inputs.iter().all(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl"))))
-    {
-        return Err(multiple_models());
-    }
-    // R1032: `--slice` arranges model files; with one 3MF it slices the plates of a project (CLI_PROJECT_PLATES).
-    let one_3mf = inputs.len() == 1 && inputs[0].extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
-    if slice_plate.is_some()
-        && !files_are_loaded
-        && inputs.iter().any(|p| !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl")))
-        && !(one_3mf && project_plates_enabled())
-    {
-        return Err((refusal("--slice"), CLI_INVALID_PARAMS));
-    }
-    if inputs.is_empty() && part_c.load_assemble_list.is_empty() && !part_c.is_layout() {
-        return Err((
-            format!("No model file was given. Run {PROGRAM} --help for the call."),
-            CLI_INVALID_PARAMS,
-        ));
-    }
-    // The assemble list stands in for the model files.
-    let input = if inputs.is_empty() { PathBuf::new() } else { inputs.remove(0) };
-    Ok(Request::Slice(SliceRequest {
-        input,
-        more_inputs: inputs,
-        slice_plate,
-        outputdir,
-        config,
-        output: output.unwrap_or_else(|| PathBuf::from("output.gcode")),
-        verbose,
-        normalize_legacy_gcode,
-        geometry,
-        no_check,
-        allow_rotations,
-        project_settings_as_saved,
-        part_c,
-    }))
+    option.serialize().unwrap_or_default()
 }
 
 // part C
 
 /// Gate CLI_MODEL_STEP_FLAGS (faithful): the flags of what a run does with its models and plates before it slices. `=0` refuses
-/// them by name as before.
+/// them by name as before (`cli_flag_support::GATES`).
 pub(crate) fn model_step_flags_enabled() -> bool {
-    native_tokens() && several_model_files_enabled() && libslic3r::faithful_gate("CLI_MODEL_STEP_FLAGS")
+    libslic3r::faithful_gate("CLI_SEVERAL_MODEL_FILES") && libslic3r::faithful_gate("CLI_MODEL_STEP_FLAGS")
 }
 
-/// `CliOptions::Simplify` (cli_options.hpp 90-99).
-#[derive(Default, Debug, Clone, PartialEq)]
-pub struct SimplifyOptions {
-    /// extra-high, high, medium, low, extra-low
-    pub level: String,
-    /// The percent of each part's triangles to remove, inside (0, 100).
-    pub ratio: Option<f64>,
-    /// The wanted triangle count of a part.
-    pub triangles: Option<i32>,
-    /// `--simplify-objects`: the ids of a project's objects; `None` for every object.
-    pub objects: Option<Vec<i32>>,
-    pub keep_paint: bool,
-}
-
-/// The options of `CLITransformConfigDef` and `CLIMiscConfigDef` that act on the models and the plates, and slicer-cli's own.
+/// What the flags that act on the models and the plates before the slice say (`CLITransformConfigDef`, `CLIMiscConfigDef` and
+/// slicer-cli's own), read out of [`CliOptions`] and [`ModeArgs`].
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct PartCOptions {
     /// `CliOptions::transforms`: the transforms given, in the order of the command line, each where it was given first.
-    pub transforms: Vec<&'static str>,
-    /// Every option given, by its key.
-    pub given: std::collections::BTreeSet<&'static str>,
+    pub transforms: Vec<String>,
+    /// The options given of these steps, by key.
+    pub given: std::collections::BTreeSet<String>,
     /// `--arrange`: 0 off, 1 forced, any other number automatic; -1 when it was not given.
     pub arrange: i32,
     pub repetitions: i32,
@@ -632,13 +934,13 @@ pub struct PartCOptions {
     pub clone_objects: Vec<i32>,
     /// `--plate`: 0 for every plate.
     pub plate_id: i32,
-    pub simplify: SimplifyOptions,
+    pub simplify: Simplify,
     pub ground_largest_face: bool,
     /// The text of `--ground-face-normal`, read when the step runs.
     pub ground_face_normal: String,
     pub ground_face_point: String,
     /// `ModeArgs::calib`
-    pub calib: crate::calib_args::CalibOptions,
+    pub calib: CalibOptions,
     /// `--load-custom-gcodes`
     pub load_custom_gcodes: String,
     /// `--load-assemble-list`: the file whose list the run builds its plates from (`assemble_list_file`).
@@ -647,371 +949,94 @@ pub struct PartCOptions {
     pub import_positions: String,
     /// `--allow-rotations` was given.
     pub allow_rotations_given: bool,
-    /// `ModeArgs::layout_json_file`: `--layout`
-    pub layout_json_file: String,
-    /// `ModeArgs::layout_plan_mode`: `--layout-plan`
-    pub layout_plan_mode: bool,
 }
 
-/// The flags of the engine's own definitions, by flag: the key, and whether it is a transform.
-const MODEL_FLAGS: [(&str, &str, bool); 22] = [
-    ("arrange", "arrange", true),
-    ("repetitions", "repetitions", true),
-    ("ensure-on-bed", "ensure_on_bed", true),
-    ("assemble", "assemble", true),
-    ("convert-unit", "convert_unit", true),
-    ("orient", "orient", true),
-    ("rotate", "rotate", true),
-    ("rotate-x", "rotate_x", true),
-    ("rotate-y", "rotate_y", true),
-    ("scale", "scale", true),
-    ("skip-objects", "skip_objects", false),
-    ("clone-objects", "clone_objects", false),
-    ("enable-timelapse", "enable_timelapse", false),
-    ("allow-multicolor-oneplate", "allow_multicolor_oneplate", false),
-    ("avoid-extrusion-cali-region", "avoid_extrusion_cali_region", false),
-    ("load-custom-gcodes", "load_custom_gcodes", false),
-    ("load-assemble-list", "load_assemble_list", false),
-    // Only of Bambu Studio (BAMBU_ONLY_FLAGS).
-    ("import-positions", "import_positions", false),
-    // Only of OrcaSlicer (ORCA_ONLY_FLAGS).
-    ("align-to-y-axis", "align_to_y_axis", false),
-    ("ground-largest-face", "ground_largest_face", true),
-    ("ground-face-normal", "ground_face_normal", true),
-    ("ground-face-point", "ground_face_point", true),
+/// The options that make a run go through the steps before the slice.
+const STEP_OPTIONS: &[&str] = &[
+    "align_to_y_axis", "allow_multicolor_oneplate", "arrange", "assemble", "avoid_extrusion_cali_region", "clone_objects", "convert_unit",
+    "enable_timelapse", "ensure_on_bed", "ground_face_normal", "ground_face_point", "ground_largest_face", "import_positions",
+    "load_assemble_list", "load_custom_gcodes", "orient", "repetitions", "rotate", "rotate_x", "rotate_y", "scale", "skip_objects",
 ];
-
-/// cli_flag_support.cpp 27-31 `bambu_only_keys`, those of these steps.
-const BAMBU_ONLY_FLAGS: [&str; 1] = ["import-positions"];
-
-/// cli_flag_support.cpp 34-40 `orca_only_keys`, those of these steps.
-const ORCA_ONLY_FLAGS: [&str; 5] = ["align-to-y-axis", "ground-largest-face", "ground-face-normal", "ground-face-point", "repair"];
-
-/// slicer-cli's own flags (cli_command_line.cpp `legacy_flags`).
-const OWN_MODEL_FLAGS: [&str; 14] = [
-    "plate", "simplify", "simplify-ratio", "simplify-triangles", "simplify-objects", "simplify-keep-paint", "calib-mode", "calib-start",
-    "calib-end", "calib-step", "calib-extruder-id", "calib-no-numbers", "layout", "layout-plan",
-];
-
-/// cli_command_line.cpp 170-181 `parse_int_text`: `std::stol` over the whole word.
-fn parse_int_text(text: &str) -> Option<i32> {
-    text.trim_start().parse().ok()
-}
 
 impl PartCOptions {
+    pub fn of(o: &CliOptions, m: &ModeArgs) -> Self {
+        let given = |key: &str| o.given_flag(key);
+        let whole = |key: &str| if given(key) { o.cli.opt_int(key) } else { 0 };
+        let number = |key: &str| if given(key) { *o.cli.opt_float(key) } else { 0. };
+        let text = |key: &str| if given(key) { o.cli.opt_string(key).clone() } else { String::new() };
+        let ids = |key: &str| match o.cli.option(key).filter(|_| given(key)).and_then(|option| option.as_any().downcast_ref::<ConfigOptionInts>()) {
+            Some(option) => option.values.clone(),
+            None => Vec::new(),
+        };
+        Self {
+            transforms: o.transforms.clone(),
+            given: STEP_OPTIONS.iter().filter(|key| given(key)).map(|key| (*key).to_owned()).collect(),
+            arrange: o.arrange,
+            repetitions: whole("repetitions"),
+            orient: whole("orient"),
+            ensure_on_bed: o.flag("ensure_on_bed", false),
+            rotate: number("rotate"),
+            rotate_x: number("rotate_x"),
+            rotate_y: number("rotate_y"),
+            scale: number("scale"),
+            enable_timelapse: o.flag("enable_timelapse", false),
+            allow_multicolor_oneplate: o.flag("allow_multicolor_oneplate", true),
+            avoid_extrusion_cali_region: o.flag("avoid_extrusion_cali_region", false),
+            align_to_y_axis: o.flag("align_to_y_axis", false),
+            skip_objects: ids("skip_objects"),
+            clone_objects: ids("clone_objects"),
+            plate_id: o.plate_id,
+            simplify: o.simplify.clone(),
+            ground_largest_face: o.flag("ground_largest_face", false),
+            ground_face_normal: text("ground_face_normal"),
+            ground_face_point: text("ground_face_point"),
+            calib: m.calib.clone(),
+            load_custom_gcodes: text("load_custom_gcodes"),
+            load_assemble_list: text("load_assemble_list"),
+            import_positions: text("import_positions"),
+            allow_rotations_given: given("allow_rotations"),
+        }
+    }
+
     pub fn given_flag(&self, key: &str) -> bool {
         self.given.contains(key)
     }
 
     /// Whether a flag of these steps was given.
     pub fn is_given(&self) -> bool {
-        !self.given.is_empty() || self.plate_id != 0 || self.simplify != SimplifyOptions::default() || !self.calib.mode.is_empty()
-    }
-
-    /// Whether the call arranges a layout request and slices nothing (cli_startup.cpp 470-505).
-    pub fn is_layout(&self) -> bool {
-        self.layout_plan_mode || !self.layout_json_file.is_empty()
+        !self.given.is_empty() || self.plate_id != 0 || self.simplify != Simplify::default() || !self.calib.mode.is_empty()
     }
 
     /// `CliOptions::arrange_forced`
     pub fn arrange_forced(&self) -> bool {
-        self.given_flag("arrange") && self.arrange == 1
+        self.arrange == 1
     }
 
     /// `CliOptions::arrange_auto`: neither 0 nor 1, or not given.
     pub fn arrange_auto(&self) -> bool {
-        !self.given_flag("arrange") || !matches!(self.arrange, 0 | 1)
-    }
-
-    pub(crate) fn takes(flag: &str) -> bool {
-        MODEL_FLAGS.iter().any(|(name, ..)| *name == flag) || OWN_MODEL_FLAGS.contains(&flag) || Self::foreign_flag_refusal(flag).is_some()
-    }
-
-    pub(crate) fn takes_value(flag: &str) -> bool {
-        Self::takes(flag)
-            && !matches!(
-                flag,
-                "ensure-on-bed" | "assemble" | "convert-unit" | "enable-timelapse" | "allow-multicolor-oneplate" | "avoid-extrusion-cali-region"
-                    | "align-to-y-axis" | "simplify-keep-paint" | "ground-largest-face" | "repair" | "calib-no-numbers" | "layout-plan"
-            )
-    }
-
-    /// cli_flag_support.cpp 135-161 `foreign_flag_refusal`: a flag only another engine's command line has.
-    fn foreign_flag_refusal(flag: &str) -> Option<String> {
-        let engine = crate::engine_choice::current();
-        if BAMBU_ONLY_FLAGS.contains(&flag) && engine.name != "bambu" {
-            let of = if engine.name == "orca" { "the OrcaSlicer engine" } else { "the Snapmaker Orca engine" };
-            return Some(format!(
-                "Error: --{flag} works only in slicer_cli (the Bambu Studio engine); {} runs {of}, which has no such flag.",
-                engine.cpp_program
-            ));
-        }
-        (ORCA_ONLY_FLAGS.contains(&flag) && engine.name != "orca").then(|| {
-            let of = if engine.name == "bambu" { "the Bambu Studio engine" } else { "the Snapmaker Orca engine" };
-            format!(
-                "Error: --{flag} works only in slicer_cli-orcaslicer (the OrcaSlicer engine); {} runs {of}, which has no such flag.",
-                engine.cpp_program
-            )
-        })
-    }
-
-    /// Takes one flag with its value, the empty text for a yes-or-no flag without one (cli_command_line.cpp 231-273, 544-640 and
-    /// 677-737).
-    fn store(&mut self, flag: &str, value: &str) -> Result<(), String> {
-        use libslic3r::config::{ConfigOption, ConfigOptionFloat, ConfigOptionInt, ConfigOptionInts};
-        if let Some(why) = Self::foreign_flag_refusal(flag) {
-            return Err(why);
-        }
-        let Some(&(_, key, transform)) = MODEL_FLAGS.iter().find(|(name, ..)| *name == flag) else {
-            return self.store_own(flag, value);
-        };
-        let refused = |takes: &str| {
-            let app = crate::engine_choice::current().app;
-            format!("Error: --{flag}: '{value}' is not a value {app} takes for this flag; it takes {takes}")
-        };
-        if key == "arrange" && parse_int_text(value).is_none() {
-            return Err(format!("Error: --{flag} expects an integer, got '{value}'\n"));
-        }
-        let first = self.given.insert(key);
-        if first && transform {
-            self.transforms.push(key);
-        }
-        match key {
-            "arrange" | "repetitions" | "orient" => {
-                let mut option = ConfigOptionInt::with_value(0);
-                option.deserialize(value, false).ok().filter(|read| *read).ok_or_else(|| refused("a whole number"))?;
-                *match key {
-                    "arrange" => &mut self.arrange,
-                    "repetitions" => &mut self.repetitions,
-                    _ => &mut self.orient,
-                } = option.value;
-            }
-            "rotate" | "rotate_x" | "rotate_y" | "scale" => {
-                let mut option = ConfigOptionFloat::with_value(0.);
-                option.deserialize(value, false).ok().filter(|read| *read).ok_or_else(|| refused("a number"))?;
-                *match key {
-                    "rotate" => &mut self.rotate,
-                    "rotate_x" => &mut self.rotate_x,
-                    "rotate_y" => &mut self.rotate_y,
-                    _ => &mut self.scale,
-                } = option.value;
-            }
-            "ground_face_normal" => self.ground_face_normal = value.to_owned(),
-            "ground_face_point" => self.ground_face_point = value.to_owned(),
-            "load_custom_gcodes" => self.load_custom_gcodes = value.to_owned(),
-            "load_assemble_list" => self.load_assemble_list = value.to_owned(),
-            "import_positions" => self.import_positions = value.to_owned(),
-            "skip_objects" | "clone_objects" => {
-                let ids = if key == "skip_objects" { &mut self.skip_objects } else { &mut self.clone_objects };
-                let mut option = ConfigOptionInts::from_values(std::mem::take(ids));
-                let read = option.deserialize(value, true).unwrap_or(false);
-                *ids = option.values;
-                if !read {
-                    return Err(refused("a whole numbers, comma separated"));
-                }
-            }
-            _ => {
-                let on = match value {
-                    "" | "1" => true,
-                    "0" => false,
-                    _ => return Err(refused("1 or 0")),
-                };
-                match key {
-                    "ensure_on_bed" => self.ensure_on_bed = on,
-                    "enable_timelapse" => self.enable_timelapse = on,
-                    "allow_multicolor_oneplate" => self.allow_multicolor_oneplate = on,
-                    "avoid_extrusion_cali_region" => self.avoid_extrusion_cali_region = on,
-                    "align_to_y_axis" => self.align_to_y_axis = on,
-                    "ground_largest_face" => self.ground_largest_face = on,
-                    // --assemble and --convert-unit run when they are given, whatever their value.
-                    _ => {}
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// cli_command_line.cpp 480-640 `apply_legacy_flag`
-    fn store_own(&mut self, flag: &str, value: &str) -> Result<(), String> {
-        match flag {
-            "plate" => {
-                self.plate_id = parse_int_text(value)
-                    .filter(|plate| *plate >= 0)
-                    .ok_or_else(|| format!("Error: --plate: '{value}' is not a plate number; give 0 for every plate, or a plate number"))?;
-            }
-            "simplify" => {
-                if !crate::cli_simplify::DETAIL_LEVELS.iter().any(|level| level.name == value) {
-                    return Err(format!("Error: --simplify expects one of extra-high, high, medium, low, extra-low, got '{value}'"));
-                }
-                self.simplify.level = value.to_owned();
-            }
-            "simplify-ratio" => {
-                let ratio: f64 = value.trim_start().parse().map_err(|_| format!("Error: --simplify-ratio expects a number, got '{value}'\n"))?;
-                // 0 keeps every triangle and 100 keeps none (GLGizmoSimplify.cpp 859-867): neither is a reduction.
-                if !ratio.is_finite() || ratio <= 0. || ratio >= 100. {
-                    return Err(format!("Error: --simplify-ratio expects a percent above 0 and below 100, got '{value}'"));
-                }
-                self.simplify.ratio = Some(ratio);
-            }
-            "simplify-triangles" => {
-                let count = parse_int_text(value).ok_or_else(|| format!("Error: --simplify-triangles expects an integer, got '{value}'\n"))?;
-                if count < 1 {
-                    return Err(format!("Error: --simplify-triangles expects a count of at least 1, got '{value}'"));
-                }
-                self.simplify.triangles = Some(count);
-            }
-            "simplify-objects" => {
-                // `std::getline` gives no item after a comma that ends the list.
-                let list = value.strip_suffix(',').unwrap_or(value);
-                let ids: Option<Vec<i32>> = if value.is_empty() { None } else { list.split(',').map(parse_int_text).collect() };
-                self.simplify.objects = Some(ids.ok_or_else(|| {
-                    format!("Error: --simplify-objects expects object ids separated by commas, like 3,5,10, got '{value}'")
-                })?);
-            }
-            "calib-mode" => self.calib.mode = value.to_owned(),
-            "calib-start" | "calib-end" | "calib-step" => {
-                let number: f64 = value.trim_start().parse().map_err(|_| format!("Error: --{flag} expects a number, got '{value}'\n"))?;
-                *match flag {
-                    "calib-start" => &mut self.calib.start,
-                    "calib-end" => &mut self.calib.end,
-                    _ => &mut self.calib.step,
-                } = Some(number);
-            }
-            "calib-extruder-id" => {
-                self.calib.extruder_id =
-                    parse_int_text(value).ok_or_else(|| format!("Error: --calib-extruder-id expects an integer, got '{value}'\n"))?;
-            }
-            "calib-no-numbers" => self.calib.print_numbers = false,
-            "layout" => self.layout_json_file = value.to_owned(),
-            "layout-plan" => self.layout_plan_mode = true,
-            _ => self.simplify.keep_paint = true,
-        }
-        Ok(())
+        !matches!(self.arrange, 0 | 1)
     }
 }
 
 // end of part C
 
-/// cli_command_line.cpp 75–126,137–155,388–422. A value-taking option
-/// consumes the next word even when that word spells the timing flag.
-pub(crate) fn gcode_timing_requested(args: &[String]) -> bool {
-    option_requested(args, "gcode-timing")
-}
-
-/// main.cpp 13579-13590: whether the command line asks for `--layout-plan`, in any spelling the
-/// parser takes (`-layout-plan`, `--layout-plan`, an inline `=value`), which keeps the
-/// "Engine resources" line off stderr. FIDELITY-NOTE: main.cpp reads it from a dry
-/// `parse_command_line`, which stops at the first refused word; this scan reads the words as
-/// [`gcode_timing_requested`] does, past any word the parse would refuse. slicer_cli-rust refuses
-/// that command line either way, so only the presence of that one stderr line can differ.
-pub(crate) fn layout_plan_requested(args: &[String]) -> bool {
-    option_requested(args, "layout-plan")
-}
-
-/// cli_command_line.cpp 426-464 `read_refusal_output_options`: the two values a refused command line needs, the
-/// plate of `--slice` (0 for a value that is no number, or a negative one) and `--outputdir`. `None` without `--slice`.
-pub(crate) fn refusal_output_options(args: &[String]) -> Option<(i32, PathBuf)> {
-    if !several_model_files_enabled() {
-        return None;
-    }
-    let mut slice = None;
-    let mut outputdir = PathBuf::from(".");
-    let mut words = args.iter();
-    while let Some(word) = words.next() {
-        if word == "--" {
-            break;
-        }
-        let Some(option) = word.strip_prefix("--").or_else(|| word.strip_prefix('-')).filter(|option| !option.is_empty()) else {
-            continue;
-        };
-        let (name, mut value) = match option.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (option, None),
-        };
-        if value.is_none() && timing_option_takes_value(name) {
-            value = words.next().map(String::as_str);
-        }
-        match name {
-            "slice" => {
-                let plate = value.and_then(|text| text.trim_start().parse::<i32>().ok());
-                slice = Some(plate.or(slice).unwrap_or(0));
-            }
-            "outputdir" => outputdir = value.filter(|text| !text.is_empty()).map_or_else(|| PathBuf::from("."), PathBuf::from),
-            _ => {}
-        }
-    }
-    slice.map(|plate| (plate.max(0), outputdir))
-}
-
-/// cli_command_line.cpp 388–422, the scan `gcode_timing_requested` makes, for the option `flag`:
-/// options until a bare `--`, a value-taking option consuming the next word.
-fn option_requested(args: &[String], flag: &str) -> bool {
-    fn split_option(word: &str) -> Option<(&str, bool)> {
-        let option = word.strip_prefix("--").or_else(|| word.strip_prefix('-'))?;
-        Some(option.split_once('=').map_or((option, false), |(name, _)| (name, true)))
-    }
-    if !args.iter().any(|word| matches!(split_option(word), Some((name, _)) if name == flag)) {
-        return false;
-    }
-    let mut words = args.iter();
-    while let Some(word) = words.next() {
-        if word == "--" {
-            break;
-        }
-        let Some((name, inline)) = split_option(word) else { continue };
-        if name == flag {
-            return true;
-        }
-        if !inline && timing_option_takes_value(name) {
-            words.next();
-        }
-    }
-    false
-}
-
-fn timing_option_takes_value(name: &str) -> bool {
-    use libslic3r::config::ConfigOptionType::{CoBool, CoBools};
-    use std::{collections::HashMap, sync::OnceLock};
-    static PROFILE_OPTIONS: OnceLock<HashMap<String, bool>> = OnceLock::new();
-    let profile = PROFILE_OPTIONS.get_or_init(|| {
-        let mut names = HashMap::new();
-        for (key, def) in &libslic3r::print_config::config_def::print_config_def().options {
-            for alias in def.cli_args(key) {
-                names.insert(alias, !matches!(def.r#type, CoBool | CoBools));
-            }
-        }
-        names
-    });
-    if let Some(&takes_value) = profile.get(name) {
-        return takes_value;
-    }
-    // CLIActionsConfigDef, CLITransformConfigDef and CLIMiscConfigDef
-    // (BambuStudio PrintConfig.cpp 10935–11434), followed by legacy_flags().
-    matches!(name,
-        "export-3mf" | "export-slicedata" | "load-slicedata" | "export-stls" | "slice" | "export-png"
-        | "mtcpp" | "mstpp" | "export-settings" | "pipe" | "arrange" | "repetitions" | "orient"
-        | "rotate" | "rotate-x" | "rotate-y" | "scale" | "load-settings" | "load-filaments"
-        | "skip-objects" | "clone-objects" | "uptodate-settings" | "uptodate-filaments"
-        | "downward-settings" | "load-assemble-list" | "datadir" | "outputdir" | "debug"
-        | "load-custom-gcodes" | "load-filament-ids" | "makerlab-name" | "makerlab-version"
-        | "metadata-name" | "metadata-value" | "camera-view"
-        | "o" | "output" | "machine" | "filament" | "process" | "config" | "layer-height" | "infill"
-        | "perimeters" | "nozzle" | "temp" | "bed-temp" | "plate" | "input" | "calib-mode"
-        | "calib-start" | "calib-end" | "calib-step" | "calib-extruder-id" | "layout"
-        | "printer-preset" | "process-preset" | "filament-preset" | "printer" | "engine-info"
-        | "simplify" | "simplify-ratio" | "simplify-triangles" | "simplify-objects")
-        // PrintConfig.cpp 11698 and 11745 of 7aff212, and `--user-presets` of legacy_flags() (cli_command_line.cpp 107)
-        || (libslic3r::faithful_gate("PIN_7AFF212_CLI")
-            && matches!(name, "import-positions" | "old-to-new-filament-map" | "user-presets"))
-}
-
 #[cfg(test)]
-mod timing_tests {
-    use super::gcode_timing_requested;
+mod tests {
+    use super::*;
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    fn parsed(list: &[&str]) -> Result<(CliOptions, ModeArgs), ParseRefusal> {
+        engine_choice::install_default();
+        let (mut o, mut m) = (CliOptions::default(), ModeArgs::default());
+        parse_command_line("slicer_cli", &words(list), &mut o, &mut m).map(|()| (o, m))
+    }
 
     #[test]
     fn timing_scan_matches_each_native_option() {
-        crate::engine_choice::install_default();
+        engine_choice::install_default();
         let vectors = if libslic3r::faithful_gate("PIN_7AFF212_VERSION") {
             include_str!("../tests/rust-engine/data/cli_command_line/timing_options.txt")
         } else {
@@ -1023,5 +1048,49 @@ mod timing_tests {
             assert_eq!(gcode_timing_requested(&args), selected == "1", "{row}");
         }
         assert!(vectors.lines().count() > 500);
+    }
+
+    #[test]
+    fn every_flag_nothing_carries_out_is_a_flag() {
+        engine_choice::install_default();
+        let known = |name: &str| engine_choice::ENGINES.iter().any(|engine| {
+            let defs = engine.engine.cli_config_defs();
+            let mut options = [&defs.actions, &defs.transforms, &defs.misc].into_iter().flat_map(|def| &def.options);
+            let found = options.any(|(key, def)| def.cli_args(key).iter().any(|n| n == name));
+            found
+        });
+        for name in crate::cli_flag_support::NOT_CARRIED_OUT {
+            let own = OWN_FLAGS.iter().any(|flag| flag.name == *name);
+            assert!(own || known(name) || takes_value(name) || matches!(*name, "filament-volume-type"), "{name}");
+        }
+    }
+
+    #[test]
+    fn actions_and_transforms_keep_the_order_of_the_command_line() {
+        let (o, _) = parsed(&["--rotate-x", "90", "--info", "--scale=2", "--rotate", "5", "--export-stl", "m.stl"]).ok().unwrap();
+        assert_eq!(o.transforms, ["rotate_x", "scale", "rotate"]);
+        assert_eq!(o.actions, ["info", "export_stl"]);
+        assert_eq!(o.cli.opt_int("mstpp"), 300);
+        assert!(!o.given_flag("mstpp"));
+    }
+
+    #[test]
+    fn a_refused_command_line_says_where_result_json_goes() {
+        engine_choice::install_default();
+        let (mut o, mut m) = (CliOptions::default(), ModeArgs::default());
+        let args = words(&["-o", "--slice", "--slice", "foo", "--outputdir=out", "--no-such-flag"]);
+        let refusal = parse_command_line("slicer_cli", &args, &mut o, &mut m).unwrap_err();
+        assert!(refusal.with_usage);
+        assert_eq!(refusal.message, "--slice expects an integer, got 'foo'");
+        assert_eq!((o.slice_given, o.slice_mode, o.outputdir.as_str()), (true, false, "out"));
+    }
+
+    #[test]
+    fn files_named_by_a_refused_command_line() {
+        engine_choice::install_default();
+        let args = words(&["m.stl", "-o", "x.gcode", "--load-settings", "a.json;b.json", "--machine=c.json", "--input", "d.stl", "--metadata-value", "e", "--", "-f"]);
+        let files = command_line_files(&args, &|path| vec![path.to_owned()]);
+        assert_eq!(files.models, ["m.stl", "d.stl", "-f"]);
+        assert_eq!(files.named, ["a.json", "b.json", "c.json"]);
     }
 }

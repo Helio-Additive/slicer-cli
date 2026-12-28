@@ -7,7 +7,7 @@ use libslic3r::app_slice::run_steps::RunStepRefusal;
 use libslic3r::model::{Model, ModelMesh, ModelVolume};
 use serde_json::json;
 
-use crate::cli_command_line::SimplifyOptions;
+use crate::cli_options::Simplify;
 use crate::cli_engine_info::unknown_object_ids_refusal;
 
 /// A detail level of the dialog, and the maximal quadric error it allows (GLGizmoSimplify.cpp 301-307 and 317-321).
@@ -36,45 +36,48 @@ fn has_any_painting(volume: &ModelVolume) -> bool {
 }
 
 /// cli_simplify.cpp 74-76 `modes_given`
-fn modes_given(simplify: &SimplifyOptions) -> usize {
-    usize::from(!simplify.level.is_empty()) + usize::from(simplify.ratio.is_some()) + usize::from(simplify.triangles.is_some())
+fn modes_given(simplify: &Simplify) -> usize {
+    usize::from(!simplify.level.is_empty()) + usize::from(simplify.ratio >= 0.) + usize::from(simplify.triangles >= 0)
 }
 
-/// cli_simplify.cpp 80-95 `simplify_keep_paint_refusal`
-fn simplify_keep_paint_refusal() -> Option<&'static str> {
-    (crate::engine_choice::current().name == "snapmaker").then_some(
-        "--simplify-keep-paint is not available in slicer_cli-snapmaker: its engine has no way to carry paint onto a changed mesh. \
-         Drop the flag to simplify without the paint, or keep it with slicer_cli-orcaslicer (OrcaSlicer) for a file an Orca \
-         printer can take, or slicer_cli (BambuStudio) for a Bambu Studio project",
-    )
+/// cli_simplify.cpp 79-92 `simplify_keep_paint_refusal`: empty for an engine that carries paint onto a changed mesh.
+pub(crate) fn simplify_keep_paint_refusal() -> &'static str {
+    if crate::engine_choice::current().is_snapmaker() {
+        "--simplify-keep-paint is not available in slicer_cli-snapmaker: its engine has no way to carry paint onto a changed mesh. Drop the flag to \
+         simplify without the paint, or keep it with slicer_cli-orcaslicer (OrcaSlicer) for a file an Orca printer can take, or slicer_cli \
+         (BambuStudio) for a Bambu Studio project"
+    } else {
+        ""
+    }
 }
 
 /// cli_simplify.cpp 97-112 `simplify_flags_refusal`: what the flags of a run cannot ask for, before anything loads.
-pub(crate) fn simplify_flags_refusal(simplify: &SimplifyOptions) -> Option<&'static str> {
+pub(crate) fn simplify_flags_refusal(simplify: &Simplify) -> Option<&'static str> {
     match modes_given(simplify) {
-        0 if simplify.objects.is_some() => Some("--simplify-objects needs --simplify, --simplify-ratio or --simplify-triangles"),
+        0 if simplify.objects_given => Some("--simplify-objects needs --simplify, --simplify-ratio or --simplify-triangles"),
         0 if simplify.keep_paint => Some("--simplify-keep-paint needs --simplify, --simplify-ratio or --simplify-triangles"),
         0 => None,
-        1 if simplify.keep_paint => simplify_keep_paint_refusal(),
+        1 if simplify.keep_paint => Some(simplify_keep_paint_refusal()).filter(|why| !why.is_empty()),
         1 => None,
         _ => Some("--simplify, --simplify-ratio and --simplify-triangles are mutually exclusive; give one of them"),
     }
 }
 
 /// cli_simplify.cpp 114-241 `simplify_meshes`
-pub(crate) fn simplify_meshes(simplify: &SimplifyOptions, model: &mut Model, known_object_ids: &BTreeSet<i32>) -> Result<(), RunStepRefusal> {
+pub(crate) fn simplify_meshes(simplify: &Simplify, model: &mut Model, known_object_ids: &BTreeSet<i32>) -> Result<(), RunStepRefusal> {
     if modes_given(simplify) == 0 {
         return Ok(());
     }
     // --simplify-objects: an id no object has is a mistake, not a no-op.
-    let wanted: BTreeSet<i32> = simplify.objects.iter().flatten().copied().collect();
-    if let Some(why) = unknown_object_ids_refusal("--simplify-objects", simplify.objects.as_deref().unwrap_or(&[]), known_object_ids) {
+    let wanted: BTreeSet<i32> = simplify.objects.iter().copied().collect();
+    let why = unknown_object_ids_refusal("--simplify-objects", &simplify.objects, known_object_ids);
+    if !why.is_empty() {
         return Err(RunStepRefusal::new(libslic3r::utils::CLI_INVALID_PARAMS, why));
     }
     let level = DETAIL_LEVELS.iter().find(|level| level.name == simplify.level);
     let mode = if level.is_some() {
         "level"
-    } else if simplify.ratio.is_some() {
+    } else if simplify.ratio >= 0. {
         "ratio"
     } else {
         "triangles"
@@ -99,12 +102,12 @@ pub(crate) fn simplify_meshes(simplify: &SimplifyOptions, model: &mut Model, kno
             if let Some(level) = level {
                 max_error = level.max_error;
                 event["level"] = level.name.into();
-            } else if let Some(ratio) = simplify.ratio {
-                count = wanted_count_by_ratio(before, ratio);
-                event["ratio"] = ratio.into();
+            } else if simplify.ratio >= 0. {
+                count = wanted_count_by_ratio(before, simplify.ratio);
+                event["ratio"] = simplify.ratio.into();
                 event["target_triangles"] = count.into();
             } else {
-                count = simplify.triangles.unwrap_or(0) as u32;
+                count = simplify.triangles as u32;
                 event["target_triangles"] = count.into();
             }
             let name = volume.name.clone();

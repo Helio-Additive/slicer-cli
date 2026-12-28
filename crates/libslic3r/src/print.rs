@@ -6164,6 +6164,8 @@ impl Print {
                         }
                     }
                     if let Some(fp) = tree_pin.as_mut() {
+                        fp.m_step_warnings = if tells[at] { self.step_warnings.clone() } else { Default::default() };
+                        fp.base.base.set_no_check_flag(no_check);
                         if obj.generate_support_material_tree_pin(fp)? {
                             if tree_pin_probe {
                                 let with_fills = obj.support_layers.iter().filter(|l| l.support_fills.as_ref().map_or(false, |f| !f.entities.is_empty())).count();

@@ -272,7 +272,7 @@ impl Contour<'_> {
                 // `follow_slope_down`
                 let adjustment = -half_width * slope_rad.sin();
                 if adjustment > 0.0 {
-                    return Err(Error::Slicing("ContourZ: got positive adjustment".into()));
+                    return Err(Error::ProcessRuntime(libslic3r::exception::RuntimeError::new("ContourZ: got positive adjustment".to_owned())));
                 }
                 d += adjustment;
                 if d < min_down {

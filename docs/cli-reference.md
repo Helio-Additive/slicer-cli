@@ -807,6 +807,9 @@ own `schemas/` folder, so a caller checks against the build it runs:
 | `--list-flags` | `list-flags.schema.json` |
 | An event line's JSON (`[[SLICER_EVENT]] {...}`) | `event.schema.json` |
 
+The `run-config.*.schema.json` files there are no output: they are what
+`slicer_cli-rust --config` reads ("Run files" below).
+
 A change to one of these documents changes its schema in the same commit. The
 tests check every document they make against its schema, so the two cannot
 drift apart. A field the schema does not list is a test failure, so a new field
@@ -1207,34 +1210,98 @@ it is not in the packages, and its G-code does not match `slicer_cli`'s yet
 ([rust-engine/README.md](rust-engine/README.md) has the scores). "All binaries"
 elsewhere in this document means the three packaged programs.
 
+Its command line is read as the C++ program of the chosen engine reads it: every
+flag of this document, with the same sentences for a wrong value, an unknown
+flag or a flag of another engine. `slicer_cli-rust --engine NAME --list-flags`
+and `--help` say which flags it carries out. A flag that nothing carries out yet
+is refused by name before anything is loaded, with a sentence that points at the
+C++ program (return code `-2`).
+
 ```sh
 slicer_cli-rust [--engine NAME] [--config FILE] [-o FILE] [-v] MODEL
+slicer_cli-rust --config run.json
 ```
+
+Three things are its own:
 
 | Flag | What it does |
 |-|-|
-| `MODEL`, `--input FILE` | An STL, or a Bambu Studio 3MF with its settings inside. One file per call |
-| `--config FILE` | Settings bundle (JSON), as `slicer_cli --config` takes. Required for an STL; for a 3MF it overrides the settings in the file |
-| `-o FILE`, `--output FILE` | Output G-code file (default: `output.gcode`) |
-| `--engine NAME` | Which engine to slice as: `bambu` (the default), `orca` or `snapmaker`. The port slices as Bambu Studio only so far: the other two are refused, with the name of the program to use |
-| `-v`, `--verbose` | Verbose engine log |
-| `--layer-height MM` | Set the layer height in millimeters |
-| `--wall-loops N`, `--sparse-infill-density PERCENT` | Set the global wall count or sparse infill percentage |
-| `--perimeters N`, `--infill N` | Apply a legacy integer wall or infill override after the official options. A malformed value emits `InvalidOverrideValue` and the slice continues with the previous setting |
-| `--SETTING VALUE` | Set any other print setting of the engine by its name, such as `--brim-width 5` or `--enable-support`, as the other programs do. The settings that choose the filaments' nozzles, `--filament-volume-type` and `--filament-colour` are still refused |
-| `--no-normalize-legacy-gcode` | Preserve legacy placeholders in custom G-code templates. By default the CLI normalizes them and reports any replacements in a `config_normalized` event |
-| `--single-instance` | Accepted for desktop compatibility |
-| `--` | End option parsing to pass a model name starting with a dash |
-| `-h`, `--help` | The call and this list |
+| `--engine NAME` | Which engine to slice as, and whose flags are read: `bambu` (the default), `orca` or `snapmaker`. The port slices as Bambu Studio only so far: a slice with the other two is refused, with the name of the program to use |
+| `--config FILE` | A settings bundle (JSON), as `slicer_cli --config` takes, or a run file, which sets the whole run (below) |
+| `--config-schema` | Prints the JSON Schema of the run files of the chosen engine |
 
-Every other flag is refused by name before anything is loaded, with a sentence
-that points at `slicer_cli`. It does not load presets, arrange, place a model
-on the plate, write `result.json` or print event lines.
+An STL needs a settings bundle, since presets are not loaded yet. Model files
+are STL so far, or one 3MF with its settings inside.
 
-Return codes are the official ones, as for the other programs: `0`, `-2`
-(a flag or an engine it does not take, no model, an STL without `--config`, a file
-type it does not read), `-3` (a file that is not there) and `-100` (the engine could
-not slice).
+### Run files
+
+A run file is one JSON file that sets a whole run: the engine, the model files,
+every flag and every print setting. `slicer_cli-rust --config run.json` needs
+nothing else.
+
+```json
+{
+  "$schema": "https://github.com/Helio-Additive/slicer-cli/blob/main/schemas/run-config.bambu.schema.json",
+  "engine": "bambu",
+  "inputs": ["parts/bracket.stl", "parts/cover.stl"],
+  "options": {
+    "config": "settings/x1c-pla.json",
+    "slice": 1,
+    "outputdir": "out",
+    "allow_rotations": true
+  },
+  "settings": {
+    "layer_height": 0.2,
+    "sparse_infill_density": "15%",
+    "nozzle_temperature": [220],
+    "enable_support": true
+  }
+}
+```
+
+- **`$schema` makes it a run file.** It names the engine's schema, as a URL or
+  as a path that ends in `run-config.<engine>.schema.json`. A file without it is
+  a settings bundle, whatever else it holds. An editor that knows JSON Schema
+  completes and checks the file from the same line.
+- **`engine`** may be left out: it is the schema's engine.
+- **`inputs`** are the model files, in the order of the command line.
+- **`options`** are the flags that are no print settings, by their long names
+  with underscores: the `key` of `--list-flags`, or the name of a flag of
+  slicer-cli's own (`printer_preset`, `replace_filament`). A flag without a value
+  is `true` or `false`, a number is a number, and a flag that may be repeated or
+  takes a list is a list. Transforms (`rotate`, `scale`) run in the order they
+  are written. The settings bundle of the run is `options.config`.
+- **`settings`** are the print settings `--list-settings` names, with the values a
+  settings bundle has: numbers and switches as such or as text, lists as lists.
+  They count as the flags of the same names do, so they win over the project, the
+  presets and `options.config`.
+- **Relative paths in the file start at the folder of the file**, not at the
+  current folder. Paths on the command line stay as they are. An output that
+  the file does not name goes where it goes without a file: `output.gcode`, or
+  `--outputdir`, in the current folder.
+- **The command line wins** over the file, for the same flag or setting; the rest
+  of the file stays. A list on the command line (`--filament-preset` twice, model
+  files) replaces the file's list. An `--engine` on the command line picks whose
+  flags the file is read with.
+- **One run file, and it is the only `--config`.** A second `--config` beside it is
+  refused, and so is a run file named in another one.
+
+The file goes through the parser of the command line, so a value is refused with
+the sentence it has there, and with its place in the file as a JSON pointer:
+
+```
+Error: --brim-width: 'wide' is not a value BambuStudio takes for this flag; it takes a number (run.json: /settings/brim_width)
+Error: 'layer_hight' is not a print setting of the BambuStudio engine; the nearest is 'layer_height' (run.json: /settings/layer_hight)
+```
+
+The schemas are [`run-config.bambu.schema.json`](../schemas/run-config.bambu.schema.json),
+[`run-config.orca.schema.json`](../schemas/run-config.orca.schema.json) and
+[`run-config.snapmaker.schema.json`](../schemas/run-config.snapmaker.schema.json).
+The program writes them from the table the parser reads, with the types, the
+names, the bounds, the defaults and the help texts, and checks every value of a
+run file against the same rules. What a schema cannot say is refused by the
+program: a rule between values (a vase has one wall), and the bounds of a number
+that is written as text. `pipe` works on Linux only, as the flag does.
 
 ## Known upstream behaviour
 
