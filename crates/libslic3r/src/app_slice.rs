@@ -937,6 +937,8 @@ pub struct CliJobSettings<'a> {
     /// R1047 CLI_NO_CHECK_FLAG: `--no-check` when given (main.cpp 11888-11894: `print.set_no_check_flag(value)` only
     /// when the flag is given; cli_run_steps.cpp 334).
     pub no_check: Option<bool>,
+    /// `--allow-rotations`: the arrangement may turn the objects.
+    pub allow_rotations: bool,
     /// `--project-settings-as-saved`: a project slices with the values saved in the file, not over the presets this engine
     /// ships (cli_load_project_archive.cpp `load_desktop_project_presets`).
     pub project_settings_as_saved: bool,
@@ -1228,7 +1230,7 @@ pub fn slice_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_to_gcode_with_job_settings(input, settings_json, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, project_settings_as_saved: false, printer_not_in_engine: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, printer_not_in_engine: None })
 }
 
 pub fn slice_to_gcode_with_job_settings(
@@ -2263,7 +2265,8 @@ fn cli_model_files_desktop_offsets(
             (offset.x, offset.y)
         })
         .collect();
-    let label_ids = model.objects.iter().map(|o| o.instances[0].get_labeled_id()).collect();
+    let file_count = model.objects.len();
+    let label_ids = model.objects.iter().enumerate().map(|(k, o)| cli_model_files_label_of(o, file_count, k)).collect();
     Ok((offsets, label_ids))
 }
 
@@ -2324,6 +2327,36 @@ fn cli_model_files_desktop_cells(model: &mut crate::model::Model, settings: &ser
             let trafo = object.instances[i].get_matrix(false, false, false, false);
             placed.push(object.convex_hull_2d(&trafo));
         }
+    }
+}
+
+/// Whether the port's counter gives the ids of the engine's program: a file takes as many here as in Bambu Studio, and more in
+/// OrcaSlicer.
+fn counts_ids_of_model_files() -> bool {
+    crate::faithful_gate("CLI_MODEL_LOAD_PIN") && crate::engine::engine().ids_of_a_model_file() == (18, 25)
+}
+
+/// The label id of the instance of model file `k` of `n`, whose object is `object`.
+fn cli_model_files_label_of(object: &crate::model::ModelObject, n: usize, k: usize) -> usize {
+    if counts_ids_of_model_files() {
+        object.instances[0].get_labeled_id()
+    } else {
+        cli_model_files_label_id(n, k)
+    }
+}
+
+/// Where the arrangement put the instance of a model file.
+struct ArrangedPlace {
+    offset: (f64, f64),
+    /// The whole transformation of an instance that the arrangement turned.
+    turned: Option<crate::geometry::geometry::Transformation>,
+    /// Where the instance is on the bed. The print leaves one out that is wholly outside.
+    print_volume_state: crate::model::ModelInstanceEPrintVolumeState,
+}
+
+impl ArrangedPlace {
+    fn place(&self, mesh: &TriangleMesh) -> DesktopPlacement {
+        DesktopPlacement { turned: self.turned, print_volume_state: self.print_volume_state, ..desktop_place_stl_at(mesh, self.offset) }
     }
 }
 
@@ -2676,8 +2709,8 @@ fn cli_plate_scope_leave(
 /// object's entry of the slice mode's result.json (R1034, main.cpp 5174-5186 with 3542-3547
 /// `object_world_bbox`).
 fn cli_model_files_arranged_offsets(
-    inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path, loaded: Option<crate::model::Model>,
-) -> Result<(Vec<(f64, f64)>, Vec<serde_json::Value>, Vec<usize>, CliArrangedTower)> {
+    inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path, loaded: Option<crate::model::Model>, allow_rotations: bool,
+) -> Result<(Vec<ArrangedPlace>, Vec<serde_json::Value>, Vec<usize>, CliArrangedTower)> {
     let mut model = cli_model_files_loaded(inputs, settings_json, loaded)?;
     let mut config = crate::g_code::full_print_config_from_settings(settings);
     let tower_as_loaded = CliArrangedTower::of(&config);
@@ -2693,22 +2726,11 @@ fn cli_model_files_arranged_offsets(
         // plate (origin (0, 0) for the plate of model files).
         // The scope's scene offsets are where `desktop_place_on_bed` put the files on load (main.cpp 11028-11036,
         // cli_model_load.cpp 348-373: the first at the bed centre, the others at free cells).
-        // FIDELITY-NOTE: the pin arranges the model so placed; the port's arrangement has run on the model as
-        // loaded since R1032, so the instances get their offsets of before the placement back for it.
         let plate_scope = crate::faithful_gate("PLATE_SCOPE_ARRANGED_OFFSETS").then(|| {
-            let as_loaded: Vec<Vec<crate::geometry::geometry::Vec3d>> =
-                model.objects.iter().map(|o| o.instances.iter().map(|i| i.get_offset()).collect()).collect();
             cli_model_files_desktop_cells(&mut model, settings);
-            let scope = cli_plate_scope_enter(&mut model, (0.0, 0.0));
-            for (object, offsets) in model.objects.iter_mut().zip(&as_loaded) {
-                for (inst, offset) in object.instances.iter_mut().zip(offsets) {
-                    inst.set_offset(offset);
-                }
-                object.invalidate_bounding_box();
-            }
-            scope
+            cli_plate_scope_enter(&mut model, (0.0, 0.0))
         });
-        let placed = match cli_arrange_model_files(&mut model, &mut config, &BedArrangement::default()) {
+        let placed = match cli_arrange_model_files(&mut model, &mut config, &BedArrangement { allow_rotations, ..Default::default() }) {
             Ok(placed) => placed,
             // R1054 (gate CLI_ARRANGE_FAILED_REFUSAL): main.cpp 4743-4759 and 11339-11343, the plate refused with
             // CLI_OBJECT_ARRANGE_FAILED, the `plate_error` event and the objects that did not land on the bed.
@@ -2726,23 +2748,31 @@ fn cli_model_files_arranged_offsets(
     } else {
         cli_model_files_desktop_cells(&mut model, settings);
     }
+    // src/cli_slice_plate.cpp:638-650 `check_slice_plate_objects`: the parts against the edge of the bed, which the arrangement
+    // does not keep on a round one. Gate MODEL_FILES_BED_CHECK (`=0`: they are not checked).
+    if crate::faithful_gate("MODEL_FILES_BED_CHECK") {
+        let run = BedArrangement { rotate_flag_ok: cli_bed_fit::rotate_flag_eligible(&model), ..Default::default() };
+        cli_plate_arrange::check_objects_inside_bed(&mut model, &config, &run)?;
+    }
     let offsets = model
         .objects
         .iter()
         .map(|o| {
-            let offset = o.instances[0].get_offset();
-            (offset.x, offset.y)
+            let instance = &o.instances[0];
+            let offset = instance.get_offset();
+            let turned = instance.get_rotation() != crate::geometry::geometry::Vec3d::zeros();
+            ArrangedPlace { offset: (offset.x, offset.y), turned: turned.then(|| *instance.get_transformation()), print_volume_state: instance.print_volume_state }
         })
         .collect();
     let file_count = model.objects.len();
     // R1035 (gate CLI_MODEL_LOAD_PIN): the ids the port's counter gave, as the pin's (cli_model_files_model);
     // `=0`, the formulas fitted to the pin.
-    let pin_ids = crate::faithful_gate("CLI_MODEL_LOAD_PIN");
+    let pin_ids = counts_ids_of_model_files();
     let label_ids: Vec<usize> = model
         .objects
         .iter()
         .enumerate()
-        .map(|(k, o)| if pin_ids { o.instances[0].get_labeled_id() } else { cli_model_files_label_id(file_count, k) })
+        .map(|(k, o)| cli_model_files_label_of(o, file_count, k))
         .collect();
     let objects = model
         .objects
@@ -3037,14 +3067,14 @@ fn slice_stl_print_files(
     let mut desktop_place = if crate::faithful_gate("STL_DESKTOP_PLACE") {
         if arrange {
             let (offsets, objects, labels, tower) =
-                cli_model_files_arranged_offsets(inputs, arrange_settings.as_ref().unwrap_or(&settings_value), settings_json, loaded_model)?;
+                cli_model_files_arranged_offsets(inputs, arrange_settings.as_ref().unwrap_or(&settings_value), settings_json, loaded_model, job.allow_rotations)?;
             tower.apply(&mut print_config, &mut raw_settings_json, &mut config_block_settings_json);
             result_objects = objects;
             label_ids = labels;
             for (k, other) in more_meshes.iter().enumerate() {
-                more_places.push((desktop_place_stl_at(other, offsets[k + 1]), file_name_of(&inputs[k + 1])));
+                more_places.push((offsets[k + 1].place(other), file_name_of(&inputs[k + 1])));
             }
-            Some(desktop_place_stl_at(&mesh, offsets[0]))
+            Some(offsets[0].place(&mesh))
         } else if inputs.len() > 1 && crate::faithful_gate("CLI_SEVERAL_MODEL_FILES_OUTPUT") {
             // R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT: several model files to `-o`, placed as on load, not arranged.
             let (offsets, labels) = cli_model_files_desktop_offsets(inputs, &settings_value, settings_json, loaded_model)?;
@@ -3664,23 +3694,17 @@ pub(crate) fn cli_model_files_arrange_params(
     params.avoid_extrusion_cali_region = false;
     params.clearance_height_to_rod = float_of("extruder_clearance_height_to_rod") as f32;
     params.clearance_height_to_lid = float_of("extruder_clearance_height_to_lid") as f32;
-    params.cleareance_radius = float_of("extruder_clearance_max_radius") as f32;
+    params.cleareance_radius = float_of(crate::engine::engine().extruder_clearance_radius_key()) as f32;
     params.printable_height = float_of("printable_height") as f32;
     params.min_obj_distance = 0;
-    if params.is_seq_print {
-        // BED_SHRINK_SEQ_PRINT (Bambu Arrange.hpp 8)
-        params.bed_shrink_x = 0.0;
-        params.bed_shrink_y = 0.0;
-    }
+    params.bed_shrink_x = crate::engine::engine().arrange_bed_shrink(params.is_seq_print);
+    params.bed_shrink_y = params.bed_shrink_x;
     // main.cpp 4695-4696
     if config.option("printer_structure").is_some() {
         params.align_to_y_axis = int_of("printer_structure") == crate::print_config::enums::PrinterStructure::PsI3 as i32;
     }
     // main.cpp 4703-4706
-    crate::arrange::update_arrange_params(&mut params, config, selected);
-    crate::arrange::update_selected_items_inflation(selected, config, &mut params);
-    crate::arrange::update_unselected_items_inflation(unselected, config, &params);
-    let beds = crate::arrange::get_shrink_bedpts(config, &params);
+    let beds = crate::engine::engine().arrange_update_params_and_items(config, selected, unselected, &mut params);
     (params, beds)
 }
 
@@ -4191,6 +4215,10 @@ struct DesktopPlacement {
     instance_xy: (f64, f64),
     /// `trafo_centered()` of an object that makes up for the filaments' shrinkage, which is no translation.
     compensated_trafo: Option<[f64; 12]>,
+    /// The instance's transformation where the arrangement turned it. Only the plate made of a Model reads it.
+    turned: Option<crate::geometry::geometry::Transformation>,
+    /// What the check against the bed made of the instance.
+    print_volume_state: crate::model::ModelInstanceEPrintVolumeState,
 }
 
 impl DesktopPlacement {
@@ -4289,7 +4317,12 @@ fn add_live_object_from_desktop_placement(model: &mut crate::model::Model, place
         v.name = name.to_string();
         v.set_offset(&Vec3d::new(place.volume_offset[0], place.volume_offset[1], place.volume_offset[2]));
     }
-    o.add_instance().set_offset(&Vec3d::new(bed_x, bed_y, place.object_translation[2]));
+    let instance = o.add_instance();
+    match &place.turned {
+        Some(transformation) => instance.set_transformation(transformation),
+        None => instance.set_offset(&Vec3d::new(bed_x, bed_y, place.object_translation[2])),
+    }
+    instance.print_volume_state = place.print_volume_state;
     o.invalidate_bounding_box();
 }
 
@@ -4482,6 +4515,8 @@ fn desktop_place_stl_at(mesh: &TriangleMesh, instance_xy: (f64, f64)) -> Desktop
         object_translation: [-(co.0 as f64 * sf), -(co.1 as f64 * sf), inst_z],
         instance_xy,
         compensated_trafo: None,
+        turned: None,
+        print_volume_state: crate::model::ModelInstanceEPrintVolumeState::ModelInstancePvsInside,
     }
 }
 
@@ -4530,7 +4565,7 @@ pub fn slice_3mf_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_3mf_to_gcode_with_job_settings(input, settings_override, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, project_settings_as_saved: false, printer_not_in_engine: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, printer_not_in_engine: None })
 }
 
 pub fn slice_3mf_to_gcode_with_job_settings(
@@ -9601,7 +9636,7 @@ fn cli_instance_arrange_poly(
     instance: &crate::model::ModelInstance,
     config: &DynamicPrintConfig,
 ) -> crate::arrange::ArrangePolygon {
-    crate::model_arrange::get_instance_arrange_poly(object, instance, config)
+    crate::engine::engine().get_instance_arrange_poly(object, instance, config)
 }
 
 /// main.cpp 3685-3699 `arrange_exclude_boxes` and 3709-3745 `arrange_add_exclude_areas` (one bed): the
@@ -9759,7 +9794,7 @@ fn cli_arrange_exclude_boxes(config: &DynamicPrintConfig) -> Vec<crate::bounding
 
 /// main.cpp 3985-4008 `arrange_instance_totally_inside` (PartPlate::contain_instance_totally(obj, 0) before
 /// the arrange): the first instance's convex hull box inside the plate box and clear of every exclusion box.
-fn cli_arrange_instance_totally_inside(
+pub fn cli_arrange_instance_totally_inside(
     object: &crate::model::ModelObject,
     plate_box_in: &crate::bounding_box::BoundingBoxf3,
     exclude_boxes: &[crate::bounding_box::BoundingBoxf],
@@ -10198,6 +10233,8 @@ fn cli_arrange_add_wipe_tower_item(
     let mut y = cli_arrange_get_at(&cli_arrange_floats(cli_arrange_opt(config, "wipe_tower_y")), plate_index) as f32;
     let mut w = cli_arrange_opt(config, "prime_tower_width").and_then(|o| o.get_float().ok()).unwrap_or(0.0) as f32;
     let a = cli_arrange_opt(config, "wipe_tower_rotation_angle").and_then(|o| o.get_float().ok()).unwrap_or(0.0) as f32;
+    // OrcaSlicer's and Snapmaker Orca's tower
+    let of_engine = crate::engine::engine().front_end_arrange_tower(model, config, plate_index, run.sliced_filament_count, &plate_box, &exclude_boxes);
     let mut volumes = cli_arrange_floats(cli_arrange_opt(config, "filament_prime_volume"));
     if config.option("prime_volume_mode").and_then(|o| o.get_int().ok()).unwrap_or(0) == 1 {
         for val in volumes.iter_mut() {
@@ -10207,26 +10244,33 @@ fn cli_arrange_add_wipe_tower_item(
     let v = if volumes.is_empty() { 0. } else { crate::utils::get_max_element(&volumes) };
     // The plate's filament count from its last slice (slice_info), else the filaments its objects use.
     let plate_filaments = arrange_plate_extruders_of_plate(model, config, plate_index);
-    let filaments_cnt = if run.sliced_filament_count == 0 { plate_filaments.len() } else { run.sliced_filament_count } as u32;
+    let filaments_cnt = match &of_engine {
+        Some(tower) => tower.filaments,
+        None if run.sliced_filament_count == 0 => plate_filaments.len(),
+        None => run.sliced_filament_count,
+    } as u32;
     if filaments_cnt <= 1 && !is_smooth_timelapse && (!enable_wrapping_detect || wrapping_area_empty) {
         // Not a multi-colour plate: no tower to keep clear of.
         return;
     }
     let extruder_count = config.option("nozzle_diameter").and_then(|o| o.as_vector_base()).map(|v| v.size().max(1) as i32).unwrap_or(1);
-    let wipe_tower_size = cli_arrange_estimate_wipe_tower_size(
-        model,
-        config,
-        w as f64,
-        v,
-        extruder_count,
-        filaments_cnt as i32,
-        enable_wrapping_detect,
-        &plate_box,
-        &exclude_boxes,
-        true,
-        // src/cli_plate_arrange.cpp 663-665 (the front end for 7aff212): the plate's filaments.
-        &plate_filaments,
-    );
+    let wipe_tower_size = match &of_engine {
+        Some(tower) => tower.size,
+        None => cli_arrange_estimate_wipe_tower_size(
+            model,
+            config,
+            w as f64,
+            v,
+            extruder_count,
+            filaments_cnt as i32,
+            enable_wrapping_detect,
+            &plate_box,
+            &exclude_boxes,
+            true,
+            // src/cli_plate_arrange.cpp 663-665 (the front end for 7aff212): the plate's filaments.
+            &plate_filaments,
+        ),
+    };
     let plate_width = if area.len() >= 4 { (area[2].x - area[0].x) as i32 } else { bed.size().x as i32 };
     let plate_depth = if area.len() >= 4 { (area[2].y - area[0].y) as i32 } else { bed.size().y as i32 };
     let depth = wipe_tower_size.y as f32;
@@ -10237,6 +10281,9 @@ fn cli_arrange_add_wipe_tower_item(
         if wp_brim_width < 0. {
             wp_brim_width = crate::gcode::wipe_tower::WipeTower::get_auto_brim_by_height(wipe_tower_size.z as f32);
         }
+    }
+    if let Some(tower) = &of_engine {
+        wp_brim_width = tower.brim_width;
     }
     w = wipe_tower_size.x as f32;
     // Nozzles that each reach only part of the bed (H2D, H2C): a tower outside the shared area moves inside
@@ -10286,6 +10333,14 @@ fn cli_arrange_add_wipe_tower_item(
     wipe_tower_ap.is_wipe_tower = true;
     wipe_tower_ap.priority += 1;
     unselected.push(wipe_tower_ap);
+}
+
+/// The prime tower that the arrangement keeps the parts clear of ([`crate::engine::Engine::front_end_arrange_tower`]).
+pub struct ArrangeTower {
+    /// How many filaments the plate prints with. One needs no tower.
+    pub filaments: usize,
+    pub size: crate::geometry::Vec3d,
+    pub brim_width: f32,
 }
 
 /// What `arrange_on_bed` (src/cli_plate_arrange.cpp:833-901) reads of its run beside the plate and its settings.
@@ -10473,7 +10528,7 @@ pub(crate) fn cli_arrange_model_files(
         for (ap, &(oi, ii)) in aps.iter().zip(owners.iter()) {
             if ap.is_arranged() {
                 let t = crate::geometry::geometry::Vec2d::new(ap.translation.x as f64, ap.translation.y as f64);
-                crate::model::ModelInstance::apply_arrange_result(&mut model.objects[oi], ii, &t, ap.rotation);
+                crate::engine::engine().apply_arrange_result(&mut model.objects[oi], ii, &t, ap.rotation);
             }
         }
     }

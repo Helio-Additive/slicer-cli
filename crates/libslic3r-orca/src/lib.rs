@@ -12,6 +12,7 @@ pub mod belt_g_code;
 pub mod belt_purge;
 pub mod belt_slice_strategy;
 pub mod belt_transform;
+pub mod arrange;
 pub mod brim;
 pub mod clipper_utils;
 pub mod clipper_z_utils;
@@ -1090,6 +1091,46 @@ impl Engine for OrcaSlicer {
 
     fn shared_settings(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Vec<(&'static str, String)> {
         libslic3r_snapmaker::shared_settings::shared_settings(config)
+    }
+
+    fn arrange(
+        &self, items: &mut ::libslic3r::arrange::ArrangePolygons, excludes: &::libslic3r::arrange::ArrangePolygons,
+        bed: &::libslic3r::geometry::Points, params: &::libslic3r::arrange::ArrangeParams,
+    ) {
+        libslic3r_snapmaker::arrange::arrange(items, excludes, bed, params, arrange::RULES);
+    }
+
+    fn arrange_update_params_and_items(
+        &self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig, selected: &mut ::libslic3r::arrange::ArrangePolygons,
+        unselected: &mut ::libslic3r::arrange::ArrangePolygons, params: &mut ::libslic3r::arrange::ArrangeParams,
+    ) -> ::libslic3r::geometry::Points {
+        arrange::update_params_and_items(config, &::libslic3r::print_config::config_def::get_bed_shape(config, true), selected, unselected, params)
+    }
+
+    fn arrange_bed_shrink(&self, is_seq_print: bool) -> f32 {
+        libslic3r_snapmaker::arrange::bed_shrink(is_seq_print)
+    }
+
+    fn extruder_clearance_radius_key(&self) -> &'static str {
+        "extruder_clearance_radius"
+    }
+
+    fn get_instance_arrange_poly(
+        &self, object: &::libslic3r::model::ModelObject, instance: &::libslic3r::model::ModelInstance,
+        config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+    ) -> ::libslic3r::arrange::ArrangePolygon {
+        libslic3r_snapmaker::arrange::get_instance_arrange_poly(object, instance, config, front_end::volume_extruders, true)
+    }
+
+    fn apply_arrange_result(&self, object: &mut ::libslic3r::model::ModelObject, instance: usize, offs: &::libslic3r::geometry::geometry::Vec2d, rotation: f64) {
+        libslic3r_snapmaker::arrange::apply_arrange_result(object, instance, offs, rotation);
+    }
+
+    fn front_end_arrange_tower(
+        &self, model: &::libslic3r::model::Model, config: &::libslic3r::print_config::config_def::DynamicPrintConfig, plate_index: usize,
+        sliced_filaments: usize, plate_box: &::libslic3r::bounding_box::BoundingBoxf3, exclude_boxes: &[::libslic3r::bounding_box::BoundingBoxf],
+    ) -> Option<::libslic3r::app_slice::ArrangeTower> {
+        Some(front_end::plate_arrange::arrange_tower(model, config, plate_index, sliced_filaments, plate_box, exclude_boxes))
     }
 
     fn conflict_check_copies(&self) -> ::libslic3r::engine::ConflictCheckCopies {

@@ -3032,6 +3032,11 @@ impl ModelInstance {
         self.m_transformation.set_rotation(rotation);
     }
 
+    /// Model.hpp `set_rotation(Axis axis, double rotation)` of OrcaSlicer and Snapmaker Orca
+    pub fn set_rotation_axis(&mut self, axis: Axis, rotation: f64) {
+        self.m_transformation.set_rotation_axis(axis, rotation);
+    }
+
     /// Model.cpp:4023-4027 `rotate(Matrix3d rotation_matrix)`
     pub fn rotate(&mut self, rotation_matrix: &Matrix3d) {
         let new_rotation_mat = eigen_mul_affine(&affine_of(rotation_matrix), &self.m_transformation.get_rotation_matrix());

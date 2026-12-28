@@ -13,12 +13,12 @@ use crate::print_region::collect_object_printing_extruders;
 use libslic3r::print_config::config_def::bed_temp_key_of_engine;
 use crate::gcode::g_code_processor::{BED_TEMP_TOO_HIGH_THAN_FILAMENT, NOT_SUPPORT_TRADITIONAL_TIMELAPSE, NOZZLE_HRC_CHECKER};
 use crate::high_flow_compat::{HighFlowLists, HighFlowResult};
-use libslic3r::app_slice::{emit_event, PrimeTowerBox};
-use libslic3r::geometry::Vec2d;
+use libslic3r::app_slice::{cli_arrange_instance_totally_inside, emit_event, ArrangeTower, PrimeTowerBox};
+use libslic3r::geometry::{Vec2d, Vec3d};
 use libslic3r::app_slice::plate_report::{feature_type_times, PlateTimes};
 use libslic3r::gcode::g_code_processor::{ETimeMode, PrintEstimatedStatistics};
 use crate::g_code::role_to_string;
-use libslic3r::bounding_box::BoundingBoxf;
+use libslic3r::bounding_box::{BoundingBoxf, BoundingBoxf3};
 use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule, ConfigOptionEnumsGeneric, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionResolver, ConfigOptionStrings, ConfigurationError};
 use libslic3r::config::c_atoi_str;
 use libslic3r::custom_g_code::Type;
@@ -427,6 +427,29 @@ fn snapmaker_wipe_tower_footprint(config: &DynamicPrintConfig, width: f64, wipe_
     } else {
         Vec2d::new(width, volume / (layer_height * wipe_volume) * extra_spacing)
     }
+}
+
+/// cli_plate_arrange.cpp:771-821, in `place_arrange_wipe_tower`: the tower that the arranged parts keep clear of.
+pub fn arrange_tower(
+    model: &Model, config: &DynamicPrintConfig, sliced_filaments: usize, plate_box: &BoundingBoxf3, exclude_boxes: &[BoundingBoxf],
+) -> ArrangeTower {
+    let filaments = if sliced_filaments > 0 { sliced_filaments } else { plate_extruders(config, Some(model)).len() };
+    // cli_arrange_geometry.cpp:438-496 `arrange_estimate_wipe_tower_size`
+    let on_plate = model.objects.iter().filter(|object| cli_arrange_instance_totally_inside(object, plate_box, exclude_boxes));
+    // The size of ModelObject::bounding_box_exact(), the box of all instances
+    let height = on_plate.map(|object| {
+        let boxes: Vec<_> = (0..object.instances.len()).map(|instance| object.instance_bounding_box(instance, false)).collect();
+        boxes.iter().map(|bbox| bbox.max.z).fold(f64::MIN, f64::max) - boxes.iter().map(|bbox| bbox.min.z).fold(f64::MAX, f64::min)
+    });
+    let height = height.fold(0., f64::max);
+    let layer_height = config.option("layer_height").and_then(|opt| opt.get_float().ok()).unwrap_or(0.08f32 as f64);
+    let or_default = |key: &str| {
+        config.option(key).or_else(|| static_print_config_defaults("FullPrintConfig").option(key)).and_then(|opt| opt.get_float().ok()).unwrap_or(0.)
+    };
+    let (width, volume) = (or_default("prime_tower_width") as f32 as f64, or_default("prime_volume") as f32 as f64);
+    let size = snapmaker_wipe_tower_footprint(config, width, volume, filaments as i32, layer_height, or_default("wipe_tower_rib_width"));
+    let brim_width = config.option("prime_tower_brim_width").and_then(|opt| opt.get_float().ok()).unwrap_or(0.) as f32;
+    ArrangeTower { filaments, size: Vec3d::new(size.x, size.y, height), brim_width: brim_width.max(0.) }
 }
 
 /// cli_plate_arrange.cpp:279-332, in `downward_plate_bbox` (check_plate_wipe_tower, Snapmaker_Orca.cpp:3186-3260): the tower of the

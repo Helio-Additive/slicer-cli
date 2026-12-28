@@ -467,6 +467,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         load_parent: (file_inherits || nozzle.is_some()).then_some(&load_parent),
         printer_plate: Some(&printer_plate),
         no_check: request.no_check,
+        allow_rotations: request.allow_rotations,
         project_settings_as_saved: request.project_settings_as_saved,
         printer_not_in_engine: Some(&printer_not_in_engine),
     };
@@ -510,7 +511,9 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                     // The checks after the slice name what they found.
                     Err(e)
                         if e.chain().any(|e| {
-                            matches!(e.downcast_ref(), Some(libslic3r::Error::Process(_))) || e.is::<libslic3r::app_slice::PostSliceRefusal>()
+                            matches!(e.downcast_ref(), Some(libslic3r::Error::Process(_)))
+                                || e.is::<libslic3r::app_slice::PostSliceRefusal>()
+                                || e.is::<libslic3r::app_slice::ValidationRefusal>()
                         }) =>
                     {
                         let stopped = stopped_plate(e);
@@ -806,6 +809,7 @@ mod tests {
                 normalize_legacy_gcode: true,
                 geometry: Default::default(),
                 no_check: None,
+                allow_rotations: false,
                 project_settings_as_saved: false,
             }))
         );

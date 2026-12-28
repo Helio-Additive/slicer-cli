@@ -975,6 +975,46 @@ impl Engine for BambuStudio {
         Vec::new()
     }
 
+    fn arrange(
+        &self, items: &mut ::libslic3r::arrange::ArrangePolygons, excludes: &::libslic3r::arrange::ArrangePolygons, bed: &::libslic3r::geometry::Points,
+        params: &::libslic3r::arrange::ArrangeParams,
+    ) {
+        ::libslic3r::arrange::arrange_bambu(items, excludes, bed, params);
+    }
+
+    fn arrange_update_params_and_items(
+        &self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig, selected: &mut ::libslic3r::arrange::ArrangePolygons,
+        unselected: &mut ::libslic3r::arrange::ArrangePolygons, params: &mut ::libslic3r::arrange::ArrangeParams,
+    ) -> ::libslic3r::geometry::Points {
+        ::libslic3r::arrange::update_params_and_items_bambu(config, selected, unselected, params)
+    }
+
+    fn arrange_bed_shrink(&self, _is_seq_print: bool) -> f32 {
+        0.0
+    }
+
+    fn extruder_clearance_radius_key(&self) -> &'static str {
+        "extruder_clearance_max_radius"
+    }
+
+    fn get_instance_arrange_poly(
+        &self, object: &::libslic3r::model::ModelObject, instance: &::libslic3r::model::ModelInstance,
+        config: &::libslic3r::print_config::config_def::DynamicPrintConfig,
+    ) -> ::libslic3r::arrange::ArrangePolygon {
+        ::libslic3r::model_arrange::get_instance_arrange_poly_bambu(object, instance, config)
+    }
+
+    fn apply_arrange_result(&self, object: &mut ::libslic3r::model::ModelObject, instance: usize, offs: &::libslic3r::geometry::geometry::Vec2d, rotation: f64) {
+        ::libslic3r::model::ModelInstance::apply_arrange_result(object, instance, offs, rotation);
+    }
+
+    fn front_end_arrange_tower(
+        &self, _model: &::libslic3r::model::Model, _config: &::libslic3r::print_config::config_def::DynamicPrintConfig, _plate_index: usize,
+        _sliced_filaments: usize, _plate_box: &::libslic3r::bounding_box::BoundingBoxf3, _exclude_boxes: &[::libslic3r::bounding_box::BoundingBoxf],
+    ) -> Option<::libslic3r::app_slice::ArrangeTower> {
+        None
+    }
+
     fn conflict_check_copies(&self) -> ::libslic3r::engine::ConflictCheckCopies {
         // ConflictChecker.cpp 223-252: `objs.size() <= 1 && !wtdptr` leaves the check out, then every instance gets its buckets
         ::libslic3r::engine::ConflictCheckCopies::AllOfSeveralObjects

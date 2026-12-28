@@ -7,7 +7,7 @@ use crate::gcode::wipe_tower_estimate::{
     estimate_wipe_tower_first_layer_outline, estimate_wipe_tower_footprint, nearest_clear_wipe_tower_anchor, resolve_wipe_tower_type, WipeTowerFootprint,
 };
 use crate::print_config::enums::{BrimType, WipeTowerWallType};
-use libslic3r::app_slice::{box_of_bed_and_objects, PrimeTowerBox};
+use libslic3r::app_slice::{box_of_bed_and_objects, ArrangeTower, PrimeTowerBox};
 use libslic3r::bounding_box::{BoundingBox, BoundingBoxf, BoundingBoxf3};
 use libslic3r::config::{ostream_double, CfgResult, ConfigBase, ConfigEnum, ConfigOptionFloats, ConfigOptionResolver};
 use libslic3r::engine::FittedTower;
@@ -89,6 +89,25 @@ fn plate_tower_footprint(
     }
     let filament_ids: Vec<u32> = plate_extruders.into_iter().filter(|&id| id > 0).map(|id| id as u32 - 1).collect();
     estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), &filament_ids, layer_height, max_height)
+}
+
+/// cli_plate_arrange.cpp:783-825, in `place_arrange_wipe_tower`: the tower that the arranged parts keep clear of.
+pub fn arrange_tower(
+    model: &Model, config: &DynamicPrintConfig, plate_index: usize, sliced_filaments: usize, plate_box: &BoundingBoxf3, exclude_boxes: &[BoundingBoxf],
+) -> ArrangeTower {
+    let mut plate: Vec<i32> = real_filaments(config, plate_extruders(config, Some(model), plate_index as i32 + 1)).into_iter().collect();
+    let filaments = if sliced_filaments > 0 { sliced_filaments } else { plate.len() };
+    // An explicit count is a floor: the lowest ids not already on the plate.
+    for id in 1.. {
+        if plate.len() >= filaments {
+            break;
+        }
+        if !plate.contains(&id) {
+            plate.push(id);
+        }
+    }
+    let footprint = plate_tower_footprint(model, config, plate, plate_box, exclude_boxes);
+    ArrangeTower { filaments, size: Vec3d::new(footprint.width, footprint.depth, footprint.height), brim_width: footprint.brim_width as f32 }
 }
 
 /// cli_plate_arrange.cpp:239-278, in `downward_plate_bbox` (check_plate_wipe_tower, OrcaSlicer.cpp:4560-4621): the tower of the

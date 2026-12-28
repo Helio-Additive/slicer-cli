@@ -1363,6 +1363,7 @@ fn slice_loaded_plate(
     let arrangement = BedArrangement {
         plate_index: usize::try_from(call.plate_id - 1).unwrap_or(0),
         sliced_filament_count: usize::try_from(call.plate_id - 1).ok().and_then(|k| project.plates.get(k)).map_or(0, |p| p.slice_filaments_info.len()),
+        allow_rotations: job.allow_rotations,
         rotate_flag_ok: cli_bed_fit::rotate_flag_eligible(&project.model),
         ..Default::default()
     };

@@ -308,6 +308,9 @@ expect_exit plan-object-frame 0 -- python3 "$ROOT/tests/rust-engine/plan_object_
 expect_exit gcode-path-conflicts 0 -- python3 "$ROOT/tests/rust-engine/gcode_path_conflicts.py" "$BIN"
 expect_exit step-events 0 -- python3 "$ROOT/tests/rust-engine/step_events.py" "$BIN"
 
+# Several model files where each engine's own Arrange.cpp and libnest2d put them.
+expect_exit model-files-arranged 0 -- python3 "$ROOT/tests/rust-engine/model_files_arranged.py" "$BIN"
+
 # A Print without objects (a build whose only item is unprintable, with THREEMF_UNPRINTABLE_ITEMS=0 keeping the live
 # object): no brim (Print.cpp 2753, has_brim() over no objects) and no skirt (Print.cpp 2928-2930).
 expect_exit empty-print 0 -- python3 "$ROOT/tests/rust-engine/empty_print.py" "$BIN"

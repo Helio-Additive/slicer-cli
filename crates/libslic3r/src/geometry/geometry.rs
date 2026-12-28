@@ -1199,6 +1199,20 @@ impl Transformation {
         self.set_offset(&offset);
     }
 
+    /// Geometry.cpp of OrcaSlicer and Snapmaker Orca `void Transformation::set_rotation(Axis axis, double rotation)`
+    pub fn set_rotation_axis(&mut self, axis: Axis, rotation: f64) {
+        let mut rotation = angle_to_0_2pi(rotation);
+        if (rotation.abs() - 2.0 * std::f64::consts::PI).abs() < crate::libslic3r::EPSILON {
+            rotation = 0.0;
+        }
+        let (curr_rotation, scale) = extract_rotation_scale(&self.m_matrix);
+        let mut angles = extract_euler_angles(&curr_rotation);
+        angles[axis as usize] = rotation;
+        let offset = self.get_offset();
+        self.m_matrix = transform_product(&rotation_transform(&angles), &scale);
+        self.set_offset(&offset);
+    }
+
     // Geometry.cpp:476-481 — const Vec3d &Transformation::get_scaling_factor() const
     pub fn get_scaling_factor(&self) -> Vec3d {
         // Geometry.cpp:478

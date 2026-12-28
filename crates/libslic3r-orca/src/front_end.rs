@@ -74,7 +74,7 @@ const PRESET_FILAMENT_OPTIONS: [&str; 154] = [
 pub mod applied_plate;
 pub mod load_project_archive;
 pub mod load_slice_inputs;
-mod plate_arrange;
+pub mod plate_arrange;
 pub use plate_arrange::prime_tower_box;
 
 /// cli_plate_report.cpp:73-139 `record_plate_statistics`, OrcaSlicer: the time of the model keeps the purging, and the time of a

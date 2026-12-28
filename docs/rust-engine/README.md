@@ -35,9 +35,10 @@ read, because the option table is the engine's too.
 Only Bambu Studio slices without a switch. A run with `--engine orca` or `--engine snapmaker` is refused (return
 code -2) with the name of the C++ program to use, until the port follows that engine. Snapmaker Orca is close: 480 of 488
 jobs and 1,077 jobs over its shipped presets are byte-identical to its C++ ([its README](../../crates/libslic3r-snapmaker/README.md) has what is
-left). OrcaSlicer is as close: of 974 jobs over its fills, walls, supports, mixed filaments, carriages and collision volumes,
-929 are byte-identical and 43 are refused by both; the two others have random fuzzy skin. 421 command lines over its
-projects give the C++'s result too. Fourteen real projects, sliced with the values of the presets and with their own, give
+left). OrcaSlicer is as close: of 1,169 jobs over its fills, walls, supports, mixed filaments, carriages, collision volumes,
+belt printers and pellet printers, 1,109 are byte-identical and 56 are refused by both; two of the others have random fuzzy
+skin, and two show a defect of that C++ program. 421 command lines over its projects give the C++'s result too. Both engines
+arrange several model files as their own C++ does (`scripts/parity/arrange_fuzz.py`). Fourteen real projects, sliced with the values of the presets and with their own, give
 the G-code or the refusal of the C++ on both engines. `UNFINISHED_ENGINE=1` lets them run, for work on the port, and `slicer-parity`
 always does, for a job with `"engine": "orca"` or `"snapmaker"`.
 
@@ -201,7 +202,9 @@ object tells (PrintObjectSlice.cpp 1103, 2191-2232) are behind
 `RESULT_WARNINGS_OF_FAILED_PLATE` lists in OrcaSlicer's result.json what a plate
 told before it was refused, and `ZERO_WIDTH_THROWS` ends the slicing at the
 first line without a width or a section, as `Flow` throws;
-`tests/rust-engine/step_events.py` checks both.
+`tests/rust-engine/step_events.py` checks both. `MODEL_FILES_BED_CHECK` holds model
+files against the edge of the bed after the arrangement, which a round bed does not keep;
+`tests/rust-engine/model_files_arranged.py` checks the arrangement on every engine.
 `CONFLICT_CHECK_COPIES` says which copies the check for crossing toolpaths
 compares, by engine (ConflictChecker.cpp), and `FAKE_WIPE_TOWER2_CONFLICTS`
 gives OrcaSlicer's check the outline of a tower of type 2 (Print.hpp 823-897).

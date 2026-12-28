@@ -169,6 +169,8 @@ pub struct ArrangePolygon {
     /// extruder_id for least extruder switch, filament type for different material judge
     /// Arrange.hpp:64  C++: std::map<int, std::string> extrude_id_filament_types;
     pub extrude_id_filament_types: std::collections::BTreeMap<i32, String>,
+    /// The same of OrcaSlicer and Snapmaker Orca: `std::vector<int> extrude_ids{}`, the filaments of the parts and the supports.
+    pub extrude_ids: Vec<i32>,
     /// Arrange.hpp:65  C++: int filament_temp_type{ -1 };
     pub filament_temp_type: i32,
     /// bed temperature for different material judge
@@ -229,6 +231,7 @@ impl Default for ArrangePolygon {
             row: 0,                        // Arrange.hpp:62
             col: 0,                        // Arrange.hpp:63
             extrude_id_filament_types: std::collections::BTreeMap::new(), // Arrange.hpp:64
+            extrude_ids: Vec::new(),
             filament_temp_type: -1,        // Arrange.hpp:65
             bed_temp: 0,                   // Arrange.hpp:66
             print_temp: 0,                 // Arrange.hpp:67
@@ -363,7 +366,7 @@ pub fn apply_arrange_polys(
         if input[i].bed_idx >= 0 {
             let (oi, ii) = instances[i];
             let t = nalgebra::Vector2::new(input[i].translation.x as f64, input[i].translation.y as f64);
-            crate::model::ModelInstance::apply_arrange_result(&mut model.objects[oi], ii, &t, input[i].rotation);
+            crate::engine::engine().apply_arrange_result(&mut model.objects[oi], ii, &t, input[i].rotation);
         }
     }
     // ModelArrange.cpp 40
@@ -541,7 +544,7 @@ pub fn get_filament_temp_type(filament_type: &str) -> crate::print::FilamentTemp
 /// app_slice.rs in R1041. The filament temperature types (146-155, R1042 CLI_ARRANGE_FILAMENT_TEMP_TYPE) go through
 /// [`get_filament_temp_type`] (R1043 FILAMENT_TEMP_TYPE_RESOURCES): filament_info.json when the front end's resources
 /// lookup finds a resources root beside the executable, Print.cpp's fallback lists (3140-3142) when it does not.
-pub fn get_instance_arrange_poly(
+pub fn get_instance_arrange_poly_bambu(
     object: &crate::model::ModelObject,
     instance: &crate::model::ModelInstance,
     config: &crate::print_config::config_def::DynamicPrintConfig,
@@ -550,7 +553,44 @@ pub fn get_instance_arrange_poly(
     let mut ap = crate::arrange::ArrangePolygon::default();
     instance.get_arrange_polygon(object, &mut ap, config, &std::collections::BTreeMap::new());
     ap.bed_idx = 0;
-    let first_extruder_id = ap.extrude_id_filament_types.keys().next().copied().unwrap_or(1) - 1;
+    let filaments: Vec<i32> = ap.extrude_id_filament_types.keys().copied().collect();
+    set_arrange_poly_temperatures(&mut ap, config, &filaments);
+    // R1040 gate CLI_ARRANGE_SUPPORT_BRIM_WIDTH (faithful): ModelArrange.cpp 158-181. The object's supports
+    // widen the item (6 mm for normal(auto) / normal(manual), max(24, raft_first_layer_expansion) and
+    // `has_tree_support` for the tree types, 0 without supports; each read through
+    // `ModelObject::get_config_value`, the object's own option before the global one), and the item carries the
+    // instance's convex-hull height and the object's name. `=0`: all three stay at their defaults (0, false,
+    // 0, empty). The filament temperature types (146-155) are not set (FIDELITY-NOTE: Print::
+    // get_filament_temp_type reads resources/info/filament_info.json, which the port does not ship).
+    if crate::faithful_gate("CLI_ARRANGE_SUPPORT_BRIM_WIDTH") {
+        use crate::print_config::enums::SupportType;
+        ap.brim_width = 0.0;
+        let enable_support = object.get_config_value(config, "enable_support").and_then(|o| o.get_bool().ok()).unwrap_or(false);
+        let support_type = object.get_config_value(config, "support_type").and_then(|o| o.get_int().ok()).unwrap_or(SupportType::StNormalAuto as i32);
+        let raft_expansion = object
+            .get_config_value(config, "raft_first_layer_expansion")
+            .and_then(|o| o.get_float().ok())
+            .map(|v| v as f32)
+            .unwrap_or(0.0);
+        if enable_support && (support_type == SupportType::StNormalAuto as i32 || support_type == SupportType::StNormal as i32) {
+            ap.brim_width = 6.0;
+        } else if enable_support {
+            // std::max(24.0f, raft_expansion): float, then widened to the double member
+            ap.brim_width = f64::from(24.0f32.max(raft_expansion));
+            ap.has_tree_support = true;
+        }
+        let bb = object.instance_convex_hull_bounding_box_of(instance, false);
+        ap.height = bb.max.z - bb.min.z;
+        ap.name = object.name.clone();
+    }
+    ap
+}
+
+/// ModelArrange.cpp:123-155 of `get_instance_arrange_poly`: the temperatures of the first of the item's `filaments` (1-based) and
+/// the temperature type of all of them.
+pub fn set_arrange_poly_temperatures(ap: &mut ArrangePolygon, config: &crate::print_config::config_def::DynamicPrintConfig, filaments: &[i32]) {
+    use crate::config::ConfigOptionResolver;
+    let first_extruder_id = filaments.first().copied().unwrap_or(1) - 1;
     let int_at = |key: &str, idx: i32| -> Option<i32> {
         let opt = config.option(key)?;
         let v = opt.as_vector_base()?.vserialize().ok()?;
@@ -586,7 +626,7 @@ pub fn get_instance_arrange_poly(
             .map(|o| o.values.clone());
         if let Some(types) = types {
             let mut filament_temp_types = std::collections::BTreeSet::new();
-            for &id in ap.extrude_id_filament_types.keys() {
+            for &id in filaments {
                 // ConfigOptionVector::get_at: the value at the index, the first one past the end
                 let idx = (id - 1).max(0) as usize;
                 let type_str = types.get(idx).or_else(|| types.first()).cloned().unwrap_or_default();
@@ -600,35 +640,6 @@ pub fn get_instance_arrange_poly(
             ap.filament_temp_type = crate::print::Print::get_compatible_filament_type(&filament_temp_types);
         }
     }
-    // R1040 gate CLI_ARRANGE_SUPPORT_BRIM_WIDTH (faithful): ModelArrange.cpp 158-181. The object's supports
-    // widen the item (6 mm for normal(auto) / normal(manual), max(24, raft_first_layer_expansion) and
-    // `has_tree_support` for the tree types, 0 without supports; each read through
-    // `ModelObject::get_config_value`, the object's own option before the global one), and the item carries the
-    // instance's convex-hull height and the object's name. `=0`: all three stay at their defaults (0, false,
-    // 0, empty). The filament temperature types (146-155) are not set (FIDELITY-NOTE: Print::
-    // get_filament_temp_type reads resources/info/filament_info.json, which the port does not ship).
-    if crate::faithful_gate("CLI_ARRANGE_SUPPORT_BRIM_WIDTH") {
-        use crate::print_config::enums::SupportType;
-        ap.brim_width = 0.0;
-        let enable_support = object.get_config_value(config, "enable_support").and_then(|o| o.get_bool().ok()).unwrap_or(false);
-        let support_type = object.get_config_value(config, "support_type").and_then(|o| o.get_int().ok()).unwrap_or(SupportType::StNormalAuto as i32);
-        let raft_expansion = object
-            .get_config_value(config, "raft_first_layer_expansion")
-            .and_then(|o| o.get_float().ok())
-            .map(|v| v as f32)
-            .unwrap_or(0.0);
-        if enable_support && (support_type == SupportType::StNormalAuto as i32 || support_type == SupportType::StNormal as i32) {
-            ap.brim_width = 6.0;
-        } else if enable_support {
-            // std::max(24.0f, raft_expansion): float, then widened to the double member
-            ap.brim_width = f64::from(24.0f32.max(raft_expansion));
-            ap.has_tree_support = true;
-        }
-        let bb = object.instance_convex_hull_bounding_box_of(instance, false);
-        ap.height = bb.max.z - bb.min.z;
-        ap.name = object.name.clone();
-    }
-    ap
 }
 
 /// ModelArrange.cpp:43

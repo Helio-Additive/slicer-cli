@@ -1142,6 +1142,11 @@ pub mod libnest2d {
     /// Note (as in the C++): `prev_rbox` is never updated by the visitor, so `lower_prev` compares
     /// the aspect ratio of a default box (0 / 0) and is always false.
     pub fn fit_into_box_rotation(shape: &ExPolygon, bx: &_Box, eps: f64) -> Result<f64, BadRational> {
+        fit_into_box_rotation_by(shape, bx, eps, RotatedBox::angle_to_x)
+    }
+
+    /// The same with the engine's `RotatedBox::angleToX()` (rotcalipers.hpp:39-46).
+    pub fn fit_into_box_rotation_by(shape: &ExPolygon, bx: &_Box, eps: f64, angle_to_x: fn(&RotatedBox) -> f64) -> Result<f64, BadRational> {
         // constexpr auto get_aspect_r = [](const auto &b) -> double { return double(b.width()) / b.height(); };
         let get_aspect_r_box = |b: &_Box| -> f64 { b.width() as f64 / b.height() as f64 };
         let get_aspect_r_rbox = |b: &RotatedBox| -> f64 { b.width() / b.height() };
@@ -1155,8 +1160,8 @@ pub mod libnest2d {
             let lower_current = get_aspect_r_rbox(rbox) < aspect_r;
 
             if lower_prev != lower_current {
-                a_from = prev_rbox.angle_to_x();
-                a_to = rbox.angle_to_x();
+                a_from = angle_to_x(&prev_rbox);
+                a_to = angle_to_x(rbox);
                 return false;
             }
 
@@ -1256,6 +1261,8 @@ pub mod libnest2d {
         pub itemid_: i32,
         /// nester.hpp:92 extrude id to filament type
         pub extrude_id_filament_types: std::collections::BTreeMap<i32, String>,
+        /// The same of OrcaSlicer and Snapmaker Orca: `std::vector<int> extrude_ids`
+        pub extrude_ids: Vec<i32>,
         /// nester.hpp:93 -1 means unset. otherwise should be one of FilamentTempType ie {0,1,2}
         pub filament_temp_type: i32,
         /// nester.hpp:94
@@ -1298,6 +1305,7 @@ pub mod libnest2d {
                 fixed_: false,
                 itemid_: 0,
                 extrude_id_filament_types: std::collections::BTreeMap::new(),
+                extrude_ids: Vec::new(),
                 filament_temp_type: -1,
                 height: 0.0,
                 print_temp: 0.0,
@@ -3181,7 +3189,7 @@ pub mod nfpplacer {
     }
 
     /// Point against an ExPolygon: Some(true) inside, Some(false) outside, None on a boundary.
-    fn expolygon_location(sh: &ExPolygon, p: &Point) -> Option<bool> {
+    pub fn expolygon_location(sh: &ExPolygon, p: &Point) -> Option<bool> {
         match ring_location(&sh.contour.points, p) {
             Some(true) => {}
             other => return other,
@@ -3379,6 +3387,15 @@ pub mod nfpplacer {
         qy < i32::MIN as i64 || qy > i32::MAX as i64
     }
 
+    /// Whether a ring turns one way only, once around.
+    fn is_convex(ring: &[Point]) -> bool {
+        let n = ring.len();
+        let turns = |sign: i128| (0..n).all(|i| orient_i128(&ring[i], &ring[(i + 1) % n], &ring[(i + 2) % n]) * sign >= 0);
+        // A star turns one way too, but it goes left and right more than once.
+        let goes_right = |i: usize| ring[(i + 1) % n].x > ring[i % n].x;
+        n >= 3 && (turns(1) || turns(-1)) && (0..n).filter(|&i| goes_right(i) != goes_right(i + 1)).count() <= 2
+    }
+
     /// boost::geometry::within(polygon A, polygon B) (boost_alg.hpp:378-382, `sl::isInside(sh1, sh2)`) for a
     /// convex A (the arrangement passes convex hulls): no point of A outside B and A's interior meeting B's:
     /// every vertex of A inside or on B, no edge of A properly crossing an edge of B, no vertex of B strictly
@@ -3396,10 +3413,16 @@ pub mod nfpplacer {
                 None => {}
             }
         }
+        // No corner of A is outside. In a convex B without holes nothing of A is then, and a corner inside is all it takes.
+        if any_inside && b.holes.is_empty() && is_convex(&b.contour.points) {
+            return true;
+        }
         let mut rings: Vec<&[Point]> = vec![&b.contour.points];
         for h in &b.holes {
             rings.push(&h.points);
         }
+        let twice = |ring: &Polygon| Polygon::from_points(ring.points.iter().map(|q| Point::new(2 * q.x, 2 * q.y)).collect());
+        let doubled = ExPolygon { contour: twice(&b.contour), holes: b.holes.iter().map(twice).collect() };
         let na = ap.len();
         for i in 0..na {
             let (p1, p2) = (ap[i], ap[(i + 1) % na]);
@@ -3424,11 +3447,7 @@ pub mod nfpplacer {
             }
             // the edge's midpoint (doubled coordinates to stay exact)
             let mid2 = Point::new(p1.x + p2.x, p1.y + p2.y);
-            let scaled = ExPolygon {
-                contour: Polygon::from_points(b.contour.points.iter().map(|q| Point::new(2 * q.x, 2 * q.y)).collect()),
-                holes: b.holes.iter().map(|h| Polygon::from_points(h.points.iter().map(|q| Point::new(2 * q.x, 2 * q.y)).collect())).collect(),
-            };
-            match expolygon_location(&scaled, &mid2) {
+            match expolygon_location(&doubled, &mid2) {
                 Some(false) => return false,
                 Some(true) => any_inside = true,
                 None => {}
@@ -5242,6 +5261,21 @@ pub fn _arrange_bin(shapes: &mut Vec<_Item>, excludes: &mut Vec<_Item>, nest_bin
     *excludes = rest;
 }
 
+/// `arrangement::arrange` of the engine.
+pub fn arrange(arrangables: &mut ArrangePolygons, excludes: &ArrangePolygons, bed: &Points, params: &ArrangeParams) {
+    crate::engine::engine().arrange(arrangables, excludes, bed, params);
+}
+
+/// Bambu Studio's steps before its command line arranges a plate (cli_plate_arrange.cpp:938-941).
+pub fn update_params_and_items_bambu(
+    config: &DynamicPrintConfig, selected: &mut ArrangePolygons, unselected: &mut ArrangePolygons, params: &mut ArrangeParams,
+) -> Points {
+    update_arrange_params(params, config, selected);
+    update_selected_items_inflation(selected, config, params);
+    update_unselected_items_inflation(unselected, config, params);
+    get_shrink_bedpts(config, params)
+}
+
 /// Arrange.cpp:1195-1236 `arrange(arrangables, excludes, bed, params)`: the bed dispatch (`call_with_bed`) and
 /// the template body for a box bed (an infinite bed is a box bin too): the items and fixed items from the
 /// arrangeables, the fixed items deflated by 2 * EPSILON, `_arrange`, and the translation, rotation, plate
@@ -5251,7 +5285,7 @@ pub fn _arrange_bin(shapes: &mut Vec<_Item>, excludes: &mut Vec<_Item>, nest_bin
 /// intersection strategy casts an int64 product that wrapped back to int32), NLopt's wrapper turns that into a
 /// failure and libnest2d's `_trypack` keeps a value-initialized optimizer result; `arrange` returns false for
 /// an irregular bed and leaves the arrangeables as they are.
-pub fn arrange(arrangables: &mut ArrangePolygons, excludes: &ArrangePolygons, bed: &Points, params: &ArrangeParams) -> bool {
+pub fn arrange_bambu(arrangables: &mut ArrangePolygons, excludes: &ArrangePolygons, bed: &Points, params: &ArrangeParams) -> bool {
     let bin = match call_with_bed(bed, |b| match b {
         ArrangeBed::Infinite(ib) => Some(nfpplacer::NestBin::Box(ib.to_nestbin())),
         ArrangeBed::Box(bb) => Some(nfpplacer::NestBin::Box(bb.to_nestbin())),

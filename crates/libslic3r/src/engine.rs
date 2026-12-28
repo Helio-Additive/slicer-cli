@@ -984,6 +984,43 @@ pub trait Engine: Send + Sync {
     /// PrintObject.cpp 6230 of Bambu Studio). The front end of the others says that nobody does (cli_plate_report.cpp 252-283).
     fn tree_support_coverage_is_checked(&self) -> bool;
 
+    /// `arrangement::arrange(items, excludes, bed, params)` (Arrange.cpp), with the nester of the engine's libnest2d.
+    fn arrange(
+        &self, items: &mut crate::arrange::ArrangePolygons, excludes: &crate::arrange::ArrangePolygons, bed: &crate::geometry::Points,
+        params: &crate::arrange::ArrangeParams,
+    );
+
+    /// What the command line does with its settings and items before it arranges a plate (`update_arrange_params` and the updates of
+    /// the items, Arrange.cpp). Returns the bed to arrange on.
+    fn arrange_update_params_and_items(
+        &self, config: &crate::print_config::config_def::DynamicPrintConfig, selected: &mut crate::arrange::ArrangePolygons,
+        unselected: &mut crate::arrange::ArrangePolygons, params: &mut crate::arrange::ArrangeParams,
+    ) -> crate::geometry::Points;
+
+    /// How far the bed shrinks before anything else is said: `ArrangeParams::bed_shrink_x`, `bed_shrink_y`, and
+    /// `BED_SHRINK_SEQ_PRINT` for a print by object (Arrange.hpp).
+    fn arrange_bed_shrink(&self, is_seq_print: bool) -> f32;
+
+    /// The setting of the toolhead's radius: `extruder_clearance_max_radius` or `extruder_clearance_radius`.
+    fn extruder_clearance_radius_key(&self) -> &'static str;
+
+    /// `get_instance_arrange_poly(instance, config)` (ModelArrange.cpp)
+    fn get_instance_arrange_poly(
+        &self, object: &crate::model::ModelObject, instance: &crate::model::ModelInstance,
+        config: &crate::print_config::config_def::DynamicPrintConfig,
+    ) -> crate::arrange::ArrangePolygon;
+
+    /// `ModelInstance::apply_arrange_result(offs, rotation)`: Bambu Studio turns the instance by the angle, the others to it.
+    fn apply_arrange_result(&self, object: &mut crate::model::ModelObject, instance: usize, offs: &crate::geometry::geometry::Vec2d, rotation: f64);
+
+    /// The prime tower that the command line keeps clear of the arranged parts (cli_plate_arrange.cpp `place_arrange_wipe_tower`):
+    /// `sliced_filaments` is the plate's count from its last slice, or 0. `None`: the shared front end works it out as Bambu
+    /// Studio's.
+    fn front_end_arrange_tower(
+        &self, model: &crate::model::Model, config: &crate::print_config::config_def::DynamicPrintConfig, plate_index: usize,
+        sliced_filaments: usize, plate_box: &crate::bounding_box::BoundingBoxf3, exclude_boxes: &[crate::bounding_box::BoundingBoxf],
+    ) -> Option<crate::app_slice::ArrangeTower>;
+
     /// Which copies of the objects the check for toolpaths that cross compares
     /// (`ConflictChecker::find_inter_of_lines_in_diff_objs`, ConflictChecker.cpp).
     fn conflict_check_copies(&self) -> ConflictCheckCopies;
@@ -2028,6 +2065,45 @@ mod bambu_pin {
         }
         fn tree_support_coverage_is_checked(&self) -> bool {
             true
+        }
+        fn arrange(
+            &self, items: &mut crate::arrange::ArrangePolygons, excludes: &crate::arrange::ArrangePolygons, bed: &crate::geometry::Points,
+            params: &crate::arrange::ArrangeParams,
+        ) {
+            crate::arrange::arrange_bambu(items, excludes, bed, params);
+        }
+    
+        fn arrange_update_params_and_items(
+            &self, config: &crate::print_config::config_def::DynamicPrintConfig, selected: &mut crate::arrange::ArrangePolygons,
+            unselected: &mut crate::arrange::ArrangePolygons, params: &mut crate::arrange::ArrangeParams,
+        ) -> crate::geometry::Points {
+            crate::arrange::update_params_and_items_bambu(config, selected, unselected, params)
+        }
+    
+        fn arrange_bed_shrink(&self, _is_seq_print: bool) -> f32 {
+            0.0
+        }
+    
+        fn extruder_clearance_radius_key(&self) -> &'static str {
+            "extruder_clearance_max_radius"
+        }
+    
+        fn get_instance_arrange_poly(
+            &self, object: &crate::model::ModelObject, instance: &crate::model::ModelInstance,
+            config: &crate::print_config::config_def::DynamicPrintConfig,
+        ) -> crate::arrange::ArrangePolygon {
+            crate::model_arrange::get_instance_arrange_poly_bambu(object, instance, config)
+        }
+    
+        fn apply_arrange_result(&self, object: &mut crate::model::ModelObject, instance: usize, offs: &crate::geometry::geometry::Vec2d, rotation: f64) {
+            crate::model::ModelInstance::apply_arrange_result(object, instance, offs, rotation);
+        }
+    
+        fn front_end_arrange_tower(
+            &self, _model: &crate::model::Model, _config: &crate::print_config::config_def::DynamicPrintConfig, _plate_index: usize,
+            _sliced_filaments: usize, _plate_box: &crate::bounding_box::BoundingBoxf3, _exclude_boxes: &[crate::bounding_box::BoundingBoxf],
+        ) -> Option<crate::app_slice::ArrangeTower> {
+            None
         }
         fn conflict_check_copies(&self) -> ConflictCheckCopies {
             ConflictCheckCopies::AllOfSeveralObjects

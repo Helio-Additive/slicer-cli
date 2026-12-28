@@ -30,6 +30,8 @@ pub struct SliceRequest {
     pub geometry: GeometryOptions,
     /// R1047 CLI_NO_CHECK_FLAG: `--no-check` when given.
     pub no_check: Option<bool>,
+    /// `--allow-rotations`: the arrangement may turn the objects.
+    pub allow_rotations: bool,
     /// `--project-settings-as-saved` (cli_command_line.cpp 120).
     pub project_settings_as_saved: bool,
 }
@@ -117,7 +119,7 @@ pub fn refusal(flag: &str) -> String {
     } else {
         ""
     };
-    let slice = if no_check_flag_enabled() { format!("{slice}, --no-check, --project-settings-as-saved") } else { slice.to_owned() };
+    let slice = if no_check_flag_enabled() { format!("{slice}, --no-check, --allow-rotations, --project-settings-as-saved") } else { slice.to_owned() };
     format!(
         "{flag} is not a flag of {PROGRAM}: the Rust engine takes only {flags}{geometry}{diameter}{nozzle}{temperatures}{slice}{extra}{timing} so far. \
          Use {program} ({maker}) for {flag}."
@@ -296,6 +298,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     let mut slice_plate: Option<i32> = None;
     let mut outputdir: Option<PathBuf> = None;
     let mut no_check: Option<bool> = None;
+    let mut allow_rotations = false;
     let mut project_settings_as_saved = false;
     let mut parse_options = true;
     let multiple_models = || {
@@ -438,8 +441,9 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                 // (ConfigOptionDef::cli_args, Config.cpp 252-270; PrintConfig.cpp 11057-11060, coBool): bare or `=` it
                 // is true, `=1` / `=0` as ConfigOptionBool reads them (cli_command_line.cpp 253-258), anything else
                 // refused with bad_value_sentence (202-222).
-                "no-check" if no_check_flag_enabled() => {
-                    no_check = Some(match inline {
+                // `--allow-rotations` is one too (cli_startup.cpp 224).
+                "no-check" | "allow-rotations" if no_check_flag_enabled() => {
+                    let given = match inline {
                         None | Some("") | Some("1") => true,
                         Some("0") => false,
                         Some(other) => {
@@ -448,7 +452,12 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                                 1,
                             ))
                         }
-                    });
+                    };
+                    if flag == "no-check" {
+                        no_check = Some(given);
+                    } else {
+                        allow_rotations = given;
+                    }
                 }
                 "project-settings-as-saved" => project_settings_as_saved = true,
                 // R1032 (gate CLI_SEVERAL_MODEL_FILES): `--slice N` for model files (cli_options.hpp;
@@ -550,6 +559,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
         normalize_legacy_gcode,
         geometry,
         no_check,
+        allow_rotations,
         project_settings_as_saved,
     }))
 }
