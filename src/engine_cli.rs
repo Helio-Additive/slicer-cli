@@ -387,7 +387,7 @@ fn slice(request: &SliceRequest, plates: &mut i32) -> Result<(), (String, i32)> 
     inputs.extend(request.more_inputs.iter().cloned());
     let mut plate_steps = crate::cli_slice_plate::PlateSteps::new(&request.part_c, &inputs, request.allow_rotations);
     plate_steps.assemble = assemble_list;
-    plate_steps.actions_only = request.slice_plate.is_none() && !request.part_d.stl_exports.is_empty();
+    plate_steps.actions_only = request.slice_plate.is_none() && !request.part_d.model_actions.is_empty();
     plate_steps.slice_data = (request.part_d.load_slicedata.is_some(), request.part_d.export_slicedata.is_some());
     // Without a flag of theirs, STL files and projects take the way they had before the steps were ported.
     let only_stl = inputs.iter().all(|input| extension(input) == "stl");

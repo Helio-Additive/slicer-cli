@@ -21,7 +21,7 @@ use serde_json::json;
 
 use crate::cli_command_line::SliceRequest;
 use crate::cli_run_steps::check_slicedata_flags;
-use crate::cli_run_steps::model_actions::{StlExport, CLI_EXPORT_STL_ERROR};
+use crate::cli_run_steps::model_actions::{ModelAction, CLI_EXPORT_STL_ERROR};
 use crate::cli_options::CliOptions;
 use crate::cli_plate_pictures::{draw_export_pictures, ExportPictures, ExportedPlates, GcodeThumbnails};
 use crate::cli_plate_report::{record_plate_for_export, PlateRecord};
@@ -55,8 +55,8 @@ pub struct PartDOptions {
     pub metadata_names: Vec<String>,
     /// `--metadata-value`
     pub metadata_values: Vec<String>,
-    /// `--export-stl` and `--export-stls`, in the order given.
-    pub stl_exports: Vec<StlExport>,
+    /// `--info`, `--export-stl` and `--export-stls`, in the order given.
+    pub model_actions: Vec<ModelAction>,
     /// `--load-slicedata`
     pub load_slicedata: Option<String>,
     /// `--export-slicedata`
@@ -72,10 +72,6 @@ pub struct PartDOptions {
 impl PartDOptions {
     pub(crate) fn of(o: &CliOptions) -> Self {
         let text = |key: &str| o.given_flag(key).then(|| o.cli.opt_string(key).clone());
-        // The actions run in the order of the command line, whatever a switch says (cli_run_steps.cpp:395-478), and every
-        // --export-stls reads the one folder the option holds.
-        let slice = o.actions.iter().position(|action| action == "slice");
-        let stl_exports = o.actions.iter().enumerate().filter(|(_, action)| matches!(action.as_str(), "export_stl" | "export_stls"));
         Self {
             export_3mf: Some(o.export_3mf.clone()).filter(|name| !name.is_empty()),
             no_plate_pictures: o.no_plate_pictures,
@@ -84,13 +80,7 @@ impl PartDOptions {
             makerlab_version: text("makerlab_version"),
             metadata_names: o.cli.strings("metadata_name").to_vec(),
             metadata_values: o.cli.strings("metadata_value").to_vec(),
-            stl_exports: stl_exports
-                .map(|(at, action)| {
-                    let names_folder = action == "export_stls";
-                    let dir = if names_folder { o.cli.opt_string("export_stls").clone() } else { String::new() };
-                    StlExport { dir, names_folder, after_slice: slice.is_some_and(|slice| at > slice) }
-                })
-                .collect(),
+            model_actions: (0..o.actions.len()).filter_map(|at| ModelAction::of(o, at)).collect(),
             // A list of strings whose default is one string: the value given is that string (cli_run_steps.cpp:650-661).
             load_slicedata: o.given_flag("load_slicedata").then(|| {
                 let one = o.cli.option("load_slicedata").filter(|option| option.r#type() == ConfigOptionType::CoString);
@@ -205,7 +195,7 @@ impl<'a> Exports<'a> {
             }
             return Err(self.stopped(CLI_INVALID_PARAMS, 0, &sentence).into());
         }
-        self.run_stl_exports(model, false).map_err(|sentence| {
+        self.run_model_actions(model, false).map_err(|sentence| {
             eprintln!("Error: {sentence}");
             self.stopped(CLI_EXPORT_STL_ERROR, 0, &sentence)
         })?;
@@ -221,13 +211,13 @@ impl<'a> Exports<'a> {
     }
 
     /// cli_run_steps.cpp:434-480 `run_model_actions` of the actions before or after `--slice`. The error is the sentence.
-    fn run_stl_exports(&self, model: &Model, after_slice: bool) -> Result<(), String> {
-        let mut exports = self.options.stl_exports.iter().filter(|export| export.after_slice == after_slice).peekable();
-        if exports.peek().is_none() {
+    fn run_model_actions(&self, model: &Model, after_slice: bool) -> Result<(), String> {
+        let mut actions = self.options.model_actions.iter().filter(|action| action.after_slice() == after_slice).peekable();
+        if actions.peek().is_none() {
             return Ok(());
         }
         let mut model = libslic3r::object_id::with_ids_given_back(|| model.clone_with_backup_ids());
-        exports.try_for_each(|export| export.run(&mut model, &self.outputdir()))
+        actions.try_for_each(|action| action.run(&mut model, &self.outputdir()))
     }
 
     /// `outdir / name` of boost::filesystem: a name that is a whole path itself stands behind the folder too.
@@ -536,7 +526,7 @@ impl RunExports for Exports<'_> {
             );
         }
         let planned = run.members.len();
-        if self.keeps_plates() || self.draws_gcode_thumbnails() || self.options.stl_exports.iter().any(|export| export.after_slice) {
+        if self.keeps_plates() || self.draws_gcode_thumbnails() || self.options.model_actions.iter().any(ModelAction::after_slice) {
             *self.kept.borrow_mut() = Some(KeptRun {
                 // The C++ exports the run's own model.
                 model: libslic3r::object_id::with_ids_given_back(|| run.model.clone_with_backup_ids()),
@@ -613,7 +603,7 @@ impl RunExports for Exports<'_> {
     }
 
     fn actions_only(&self) -> bool {
-        self.request.slice_plate.is_none() && !self.options.stl_exports.is_empty()
+        self.request.slice_plate.is_none() && !self.options.model_actions.is_empty()
     }
 
     fn slice_data_folders(&self, plate_id: i32) -> SliceDataFolders {
@@ -661,7 +651,7 @@ impl RunExports for Exports<'_> {
     }
 
     fn actions_after_slice(&self) -> Option<ExportOutcome> {
-        let sentence = self.kept.borrow().as_ref().and_then(|kept| self.run_stl_exports(&kept.model, true).err())?;
+        let sentence = self.kept.borrow().as_ref().and_then(|kept| self.run_model_actions(&kept.model, true).err())?;
         eprintln!("Error: {sentence}");
         let error_string = format!("{} {sentence}", cli_error_sentence(CLI_EXPORT_STL_ERROR));
         Some(ExportOutcome { code: CLI_EXPORT_STL_ERROR, error_string, ..Default::default() })

@@ -7780,7 +7780,14 @@ impl ModelObject {
         println!("max_z = {:.6}", bb.max.z);
         println!("number_of_facets = {}", mesh.facets_count());
 
-        println!("manifold = {}", if mesh.stats().manifold() { "yes" } else { "no" });
+        // OrcaSlicer and Snapmaker Orca count the open edges alone (`TriangleMeshStats::manifold`) and tell nothing of the others.
+        let counts_edges = crate::engine::engine().mesh_stats_count_non_manifold_edges();
+        let manifold = if counts_edges { mesh.stats().manifold() } else { mesh.stats().open_edges == 0 };
+        println!("manifold = {}", if manifold { "yes" } else { "no" });
+        if counts_edges && !manifold {
+            println!("non_manifold_edges = {}", mesh.stats().non_manifold_edges);
+            println!("non_manifold_vertices = {}", mesh.stats().non_manifold_vertices);
+        }
         if mesh.stats().open_edges > 0 {
             println!("open_edges = {}", mesh.stats().open_edges);
         }

@@ -12,7 +12,7 @@ use crate::engine_cli::PROGRAM;
 /// the parser fills `CliOptions` with it, `--help` and `--list-flags` say that it is supported.
 pub const NOT_CARRIED_OUT: &[&str] = &[
     // The run: cli_startup.cpp, cli_pipe.cpp, cli_file_info.cpp, cli_engine_info.cpp, cli_list_*.cpp
-    "estimate-mode", "export-settings", "info",
+    "estimate-mode", "export-settings",
     // Settings files, presets and projects
     "allow-mix-temp", "allow-newer-file", "allow-substitution", "check-preset", "downward-check", "downward-settings", "filament",
     "filament-preset", "list-presets", "load-defaultfila", "load-filament-ids", "load-filaments",

@@ -2,6 +2,7 @@
 
 use crate::cli_command_line::{help, parse_command_line, ParseRefusal};
 use crate::cli_options::{CliOptions, ModeArgs};
+use crate::cli_run_steps::model_actions::has_model_actions;
 use crate::engine_cli::{engine_resources_line, CLI_INVALID_PARAMS, CLI_SUCCESS, PROGRAM};
 use libslic3r::app_slice::{classify_3mf, cli_error_sentence, emit_event, write_result_json, ThreeMfKind};
 use serde_json::json;
@@ -240,7 +241,7 @@ pub(crate) fn check_assemble_input(o: &mut CliOptions) -> Result<(), i32> {
 fn geometry_only_3mf_check(o: &CliOptions) -> Result<(), i32> {
     let input = Path::new(&o.input_file);
     // A run of model actions alone needs no settings: the official programs run those on the loaded model.
-    let actions_only = !o.slice_mode && o.actions.iter().any(|action| matches!(action.as_str(), "export_stl" | "export_stls"));
+    let actions_only = !o.slice_mode && has_model_actions(o);
     if !o.bundle_config.is_empty()
         || actions_only
         || !libslic3r::faithful_gate("CLI_GEOMETRY_ONLY_3MF_REFUSAL")

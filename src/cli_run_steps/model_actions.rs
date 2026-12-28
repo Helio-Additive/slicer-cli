@@ -1,5 +1,5 @@
-//! src/cli_run_steps.cpp:29-122, 385-480 and 700-722: the actions on the run's model that write a file, `--export-stl` and
-//! `--export-stls`.
+//! src/cli_run_steps.cpp:29-122, 385-480 and 700-722: the actions on the run's model, `--info`,
+//! `--export-stl` and `--export-stls`.
 
 use std::fs::OpenOptions;
 use std::hash::{BuildHasher, RandomState};
@@ -10,8 +10,63 @@ use libslic3r::model::{Model, ModelObject};
 use libslic3r::triangle_mesh::its_write_stl_binary_its::its_write_stl_binary;
 use serde_json::json;
 
+use crate::cli_options::CliOptions;
+
 /// `CLI_EXPORT_STL_ERROR` (Utils.hpp).
 pub(crate) const CLI_EXPORT_STL_ERROR: i32 = -11;
+
+/// One action on the model (`run_model_actions`, cli_run_steps.cpp:434-480).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelAction {
+    /// `--info`: what each object is, on stdout (BambuStudio.cpp 6371-6376; OrcaSlicer.cpp 5504-5509).
+    Info { after_slice: bool },
+    Stl(StlExport),
+}
+
+impl ModelAction {
+    /// The action `at` of the command line, when it is one on the model. Every --export-stls reads the one folder the option holds.
+    pub(crate) fn of(o: &CliOptions, at: usize) -> Option<Self> {
+        // The actions run in the order of the command line, whatever a switch says (cli_run_steps.cpp:395-478).
+        let after_slice = o.actions.iter().position(|action| action == "slice").is_some_and(|slice| at > slice);
+        match o.actions[at].as_str() {
+            "info" => Some(Self::Info { after_slice }),
+            "export_stl" => Some(Self::Stl(StlExport { dir: String::new(), names_folder: false, after_slice })),
+            "export_stls" => Some(Self::Stl(StlExport { dir: o.cli.opt_string("export_stls").clone(), names_folder: true, after_slice })),
+            _ => None,
+        }
+    }
+
+    /// It stands behind `--slice`: it runs once every plate has sliced (`ActionPhase::AfterSlice`).
+    pub(crate) fn after_slice(&self) -> bool {
+        match self {
+            Self::Info { after_slice } | Self::Stl(StlExport { after_slice, .. }) => *after_slice,
+        }
+    }
+
+    pub(crate) fn stl(&self) -> Option<&StlExport> {
+        match self {
+            Self::Stl(export) => Some(export),
+            Self::Info { .. } => None,
+        }
+    }
+
+    /// The step of `run_model_actions`. The error is the sentence.
+    pub(crate) fn run(&self, model: &mut Model, outputdir: &str) -> Result<(), String> {
+        model.add_default_instances();
+        match self {
+            Self::Info { .. } => {
+                model.print_info();
+                Ok(())
+            }
+            Self::Stl(export) => export.export_stls(model, outputdir).map_err(|path| format!("Writing {path} failed")),
+        }
+    }
+}
+
+/// `model_actions_only`: the run has actions on the model and no `--slice`.
+pub(crate) fn has_model_actions(o: &CliOptions) -> bool {
+    (0..o.actions.len()).any(|at| ModelAction::of(o, at).is_some())
+}
 
 /// One `--export-stl` or `--export-stls DIR`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,14 +105,7 @@ impl StlExport {
         format!("{}/obj_{index}_{name}{ext}", self.folder(outputdir))
     }
 
-    /// The step of `run_model_actions` (cli_run_steps.cpp:464-475, BambuStudio.cpp 6387-6401; OrcaSlicer.cpp 5520-5534). The
-    /// error is the sentence.
-    pub(crate) fn run(&self, model: &mut Model, outputdir: &str) -> Result<(), String> {
-        model.add_default_instances();
-        self.export_stls(model, outputdir).map_err(|path| format!("Writing {path} failed"))
-    }
-
-    /// cli_run_steps.cpp:54-122 `export_stls`: one STL per object. The error is the path that could not be written.
+    /// cli_run_steps.cpp:54-122 `export_stls` (BambuStudio.cpp 6387-6401; OrcaSlicer.cpp 5520-5534): one STL per object. The error is the path that could not be written.
     fn export_stls(&self, model: &Model, outputdir: &str) -> Result<(), String> {
         for (at, object) in model.objects.iter().enumerate() {
             let path = self.object_stl_file(object, at + 1, outputdir);

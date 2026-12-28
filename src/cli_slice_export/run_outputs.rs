@@ -11,6 +11,7 @@ use libslic3r::utils::CLI_INVALID_PARAMS;
 use serde_json::json;
 
 use super::Exports;
+use crate::cli_run_steps::model_actions::ModelAction;
 
 /// cli_slice_export.hpp `RunOutput`.
 #[derive(Clone)]
@@ -124,7 +125,7 @@ impl Exports<'_> {
         }
         let first_action = usize::from(self.options.export_3mf.is_some());
         let mut written_before = 0;
-        for export in self.options.stl_exports.iter().filter(|export| export.after_slice || !after_slice_actions_only) {
+        for export in self.options.model_actions.iter().filter_map(ModelAction::stl).filter(|export| export.after_slice || !after_slice_actions_only) {
             let flag = export.flag();
             for (at, object) in model.objects.iter().enumerate() {
                 let file = export.object_stl_file(object, at + 1, &self.outputdir());
