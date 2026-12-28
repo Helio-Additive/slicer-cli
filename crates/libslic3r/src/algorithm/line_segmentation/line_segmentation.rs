@@ -778,15 +778,7 @@ pub fn create_continues_line_region_ranges(
     }
 
     // LineSegmentation.cpp:341 — std::sort(line_region_ranges.begin(), line_region_ranges.end());
-    line_region_ranges.sort_by(|a, b| {
-        if a.less(b) {
-            std::cmp::Ordering::Less
-        } else if b.less(a) {
-            std::cmp::Ordering::Greater
-        } else {
-            std::cmp::Ordering::Equal
-        }
-    });
+    crate::clipper::libcxx_sort(&mut line_region_ranges, |a, b| a.less(b));
 
     // Resolve overlapping regions if it happens, but it should never happen.
     // LineSegmentation.cpp:344 — for (size_t region_range_idx = 1; region_range_idx < line_region_ranges.size(); ++region_range_idx) {
@@ -1146,7 +1138,8 @@ pub fn create_extrusion_segments(
 #[inline]
 fn lerp_coord(a: i64, b: i64, t: f64) -> i64 {
     debug_assert!(t >= -crate::libslic3r::EPSILON && t <= 1. + crate::libslic3r::EPSILON);
-    ((1. - t) * a as f64 + t * b as f64) as i64
+    // One expression of plain numbers: the left product is fused into the sum.
+    crate::libslic3r::fused(1. - t, a as f64, t * b as f64) as i64
 }
 
 // ---------------------------------------------------------------------------
