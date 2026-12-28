@@ -912,7 +912,11 @@ fn numbers_in_full(option: &dyn crate::config::ConfigOption) -> Result<Option<se
             let rows = option.vector_values_any().and_then(|v| v.downcast_ref::<Vec<FloatOrPercent>>()).context("Expected float or percentage rows")?;
             rows.iter().map(|v| number(v.value, v.percent)).collect::<Vec<_>>().into()
         }
-        Kind::CoPoint => point(&option.as_any().downcast_ref::<ConfigOptionPoint>().context("Expected a point")?.value).into(),
+        // Config.hpp:1503-1510 writes a comma: "0x1" would be read as a hexadecimal number
+        Kind::CoPoint => {
+            let p = &option.as_any().downcast_ref::<ConfigOptionPoint>().context("Expected a point")?.value;
+            format!("{},{}", p.x, p.y).into()
+        }
         Kind::CoPoint3 => {
             let p = &option.as_any().downcast_ref::<ConfigOptionPoint3>().context("Expected a 3D point")?.value;
             format!("{},{},{}", p.x, p.y, p.z).into()
