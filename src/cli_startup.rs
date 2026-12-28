@@ -49,6 +49,7 @@ pub(crate) fn parse_startup_options(args: &[String]) -> Result<(CliOptions, Mode
     crate::cli_run_cleanup::sweep_stale_staging_folders();
     let (mut o, mut m) = (CliOptions::default(), ModeArgs::default());
     let parsed = parse_command_line(&argv0(), args, &mut o, &mut m);
+    crate::cli_result_json::note_files_read(&o, &m, args, parsed.is_ok());
     // The line comes before what the parse says. --layout-plan owns stderr as JSON documents and has none.
     if libslic3r::faithful_gate("CLI_ENGINE_RESOURCES_LINE") && !m.layout_plan_mode {
         eprintln!("  Engine resources: {}", engine_resources_line());

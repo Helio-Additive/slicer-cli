@@ -1929,8 +1929,7 @@ pub struct SliceModePlate {
 /// nlohmann's `dump(4)` (keys in order, four spaces) and a newline. The keys a run of model files with
 /// `--config` leaves empty are written empty (`unknown_settings`, `settings_replaced_by_presets`: only a
 /// project's load fills them, 8499); the preset names are not written (only catalogue selections are,
-/// 3380-3388). FIDELITY-NOTE: the check that result.json does not replace an input file (3305-3360) and
-/// `error_reason` (3372-3373) are not ported. False when the file cannot be written.
+/// 3380-3388). False when the file cannot be written, or is one the run reads.
 pub fn write_result_json(
     outputdir: &Path,
     code: i32,
@@ -1985,6 +1984,30 @@ impl FailedPlate {
     }
 }
 
+/// A file the run reads, and what the refusal to write result.json over it says of it.
+pub struct ReadByRun {
+    pub path: String,
+    pub why: String,
+}
+
+/// The files the run reads (`named_input_files`, src/cli_result_json.cpp:155-182), which the command line notes.
+pub static READ_BY_RUN: std::sync::Mutex<Vec<ReadByRun>> = std::sync::Mutex::new(Vec::new());
+
+/// src/cli_result_json.cpp:213-275: result.json never replaces a file the run reads. Gate RESULT_JSON_KEEPS_INPUTS (`=0`: it is
+/// written over it, as before).
+fn is_read_by_run(target: &Path) -> bool {
+    if !target.exists() || !crate::faithful_gate("RESULT_JSON_KEEPS_INPUTS") {
+        return false;
+    }
+    let read = READ_BY_RUN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(file) = read.iter().find(|file| same_file::is_same_file(target, &file.path).unwrap_or(false)) else { return false };
+    let shown = target.display();
+    let message = format!("{shown}{}; result.json is not written over it", file.why);
+    eprintln!("Error: {message}");
+    emit_event(&serde_json::json!({"event": "output_error", "tag": "ResultIsInput", "path": shown.to_string(), "message": message}));
+    true
+}
+
 /// [`write_result_json`] of a run that may have failed at a plate.
 #[allow(clippy::too_many_arguments)]
 pub fn write_result_json_of_run(
@@ -1992,6 +2015,9 @@ pub fn write_result_json_of_run(
     export_time_ms: i64,
 ) -> bool {
     use serde_json::{json, Map, Value};
+    if is_read_by_run(&outputdir.join("result.json")) {
+        return false;
+    }
     let mut j = Map::new();
     j.insert("plate_index".into(), plate_id.into());
     j.insert("return_code".into(), code.into());

@@ -972,6 +972,7 @@ dependencies = [
  "quick-xml",
  "rand 0.8.6",
  "rayon",
+ "same-file",
  "serde",
  "serde_json",
  "tempfile",

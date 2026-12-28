@@ -24,6 +24,7 @@ mod cli_nozzle_diameter;
 mod cli_options;
 mod cli_pipe;
 mod cli_printer_catalog;
+mod cli_result_json;
 mod cli_run_cleanup;
 mod cli_startup;
 mod cli_user_presets;

@@ -4303,9 +4303,10 @@ impl Model {
             0
         };
         new_object.volumes.last_mut().unwrap().source.volume_idx = new_object.volumes.len() as i32 - 1 + volume_idx;
-        // BBS: set default extruder id to 1
+        // BBS: set default extruder id to 1 (Snapmaker Orca, Model.cpp:460-490: 0, the filaments of the print's settings)
         if !new_object.config.has("extruder") || new_object.config.extruder() == 0 {
-            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(1)));
+            let filament = crate::engine::engine().model_default_filament();
+            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(filament)));
         }
         new_object.invalidate_bounding_box();
         new_object
@@ -4317,9 +4318,10 @@ impl Model {
     pub fn add_object_clone(&mut self, other: &ModelObject) -> &mut ModelObject {
         let mut new_object = ModelObject::new_clone(other);
         new_object.set_model(Some(self.id()));
-        // BBS: set default extruder id to 1
+        // BBS: set default extruder id to 1 (Snapmaker Orca, Model.cpp:460-490: 0, the filaments of the print's settings)
         if !new_object.config.has("extruder") || new_object.config.extruder() == 0 {
-            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(1)));
+            let filament = crate::engine::engine().model_default_filament();
+            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(filament)));
         }
         self.objects.push(new_object);
         if self.need_backup {

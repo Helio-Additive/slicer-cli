@@ -371,12 +371,32 @@ fn unloadable_input(request: &SliceRequest) -> Result<(), (String, i32)> {
     Err((format!("{sentence}\nError: {}", error.trim_end()), CLI_DATA_FILE_ERROR))
 }
 
-fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
-    // part B
+/// The settings files given one by one, with the kind of each.
+fn settings_files(request: &SliceRequest) -> [(&'static str, Option<&Path>); 4] {
     let own = &request.part_b;
-    if own.merge.switch_process == Some(true) {
-        crate::cli_load_settings::record_process_switch(&Default::default(), false);
-    }
+    [
+        ("bundle", request.config.as_deref()), ("machine", own.machine_config.as_deref()), ("process", own.process_config.as_deref()),
+        ("filament", own.filament_config.as_deref()),
+    ]
+}
+
+/// What the presets and settings files of a run come to before anything loads.
+struct InputPresets {
+    /// The presets named for model files, resolved.
+    presets: Option<crate::cli_named_presets::ResolvedPresets>,
+    /// The settings files to merge; those of the presets named for a project are among them.
+    merge: crate::cli_load_settings::MergeFlags,
+    /// Whether the run merges settings files.
+    merges: bool,
+    project_input: bool,
+    /// The folder of a project's presets, removed at the end of the run.
+    _staged: Option<tempfile::TempDir>,
+}
+
+/// cli_startup.cpp 348-452 `prepare_input_presets`: the user presets, the parents of the settings files, a 3MF without a printer
+/// and the presets by name, in that order and before the check for an input file.
+fn prepare_input_presets(request: &SliceRequest) -> Result<InputPresets, (String, i32)> {
+    let own = &request.part_b;
     let kind = libslic3r::app_slice::classify_3mf(&request.input);
     let project_input = kind == libslic3r::app_slice::ThreeMfKind::Project;
     let geometry_only = kind == libslic3r::app_slice::ThreeMfKind::GeometryOnly;
@@ -402,26 +422,35 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             CLI_INVALID_PARAMS,
         )));
     }
-    let files = [
-        ("bundle", request.config.as_deref()), ("machine", own.machine_config.as_deref()), ("process", own.process_config.as_deref()),
-        ("filament", own.filament_config.as_deref()),
-    ];
+    let files = settings_files(request);
     crate::cli_user_presets::set_user_preset_inputs(&own.user_presets);
     crate::cli_user_presets::check_user_presets().map_err(|refused| refuse_run(request, refused))?;
     crate::cli_user_presets::refuse_unknown_parents(&files).map_err(|refused| refuse_run(request, refused))?;
-    // cli_startup.cpp 417-445: a project takes the presets as a printer switch, through the merge of the settings files.
+    geometry_only_3mf_check(request)?;
+    // Lines 417-445: a project takes the presets as a printer switch, through the merge of the settings files.
     let mut merge = own.merge.clone();
-    let (presets, _staged) = if project_input {
+    let (presets, staged) = if project_input {
         (None, crate::cli_named_presets::stage_for_project(own, &mut merge).map_err(|refused| refuse_run(request, refused))?)
     } else {
         (crate::cli_named_presets::resolve_for_run(own).map_err(|refused| refuse_run(request, refused))?, None)
     };
     let merges = given_merges || merge.preset_switch;
+    Ok(InputPresets { presets, merge, merges, project_input, _staged: staged })
+}
+
+fn slice(request: &SliceRequest, prepared: InputPresets) -> Result<(), (String, i32)> {
+    // part B
+    let own = &request.part_b;
+    if own.merge.switch_process == Some(true) {
+        crate::cli_load_settings::record_process_switch(&Default::default(), false);
+    }
+    let InputPresets { presets, merge, merges, project_input, _staged } = prepared;
+    let given = &request.geometry.extra_config;
+    let files = settings_files(request);
     if request.slice_plate.is_some() {
         slice_mode_checks(request)?;
     }
     unloadable_input(request)?;
-    geometry_only_3mf_check(request)?;
     if let Some(parent) = request.output.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| {
@@ -833,6 +862,14 @@ fn run_with_engine(args: &[String], engine: &crate::engine_choice::EngineChoice)
     if let Some(sentence) = unported_refusal(&o) {
         return Err(startup::refuse_unported(&o, &sentence));
     }
+    let request = SliceRequest::of(&o);
+    let prepared = prepare_input_presets(&request).map_err(|(sentence, code)| {
+        // An empty sentence: the refusal has written its own lines.
+        if !sentence.is_empty() {
+            eprintln!("{sentence}");
+        }
+        code
+    })?;
     startup::check_slice_input(&o)?;
     startup::set_plate_loop_switches(&o);
     startup::announce();
@@ -840,8 +877,7 @@ fn run_with_engine(args: &[String], engine: &crate::engine_choice::EngineChoice)
         crate::cli_pipe::start_of_run(o.cli.opt_string("pipe"));
     }
     unfinished()?;
-    let request = SliceRequest::of(&o);
-    let sliced = slice(&request);
+    let sliced = slice(&request, prepared);
     crate::cli_pipe::end_of_run(sliced.is_ok(), if o.slice_mode && o.slice_plate == 0 { slice_mode_plate_count(&request) } else { 1 });
     match sliced {
         Ok(()) => {

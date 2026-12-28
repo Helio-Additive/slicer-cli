@@ -26,8 +26,11 @@ static INPUTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 /// cli_user_presets.cpp:243-251 `set_user_preset_inputs`, once for the run.
 pub(crate) fn set_user_preset_inputs(paths: &[String]) {
     let absolute = |path: &String| {
-        // boost's `absolute` puts the working folder before the path and changes nothing in it.
-        std::env::current_dir().map_or_else(|_| path.clone(), |folder| folder.join(path).to_string_lossy().into_owned())
+        // boost's `absolute` puts the working folder before the path and changes nothing in it; an empty path is that folder.
+        std::env::current_dir().map_or_else(
+            |_| path.clone(),
+            |folder| if path.is_empty() { folder } else { folder.join(path) }.to_string_lossy().into_owned(),
+        )
     };
     let _ = INPUTS.set(paths.iter().map(absolute).collect());
 }
@@ -163,6 +166,19 @@ fn preset_files_in(folder: &str) -> Vec<String> {
 }
 
 /// cli_user_presets.cpp:200-239 `collect_files`: the files of the inputs, in the order given.
+/// cli_user_presets.cpp:249-263 `user_preset_files`: the inputs and the preset files in those that are folders.
+pub(crate) fn user_preset_files(inputs: &[String]) -> Vec<String> {
+    let mut files = Vec::new();
+    for input in inputs {
+        files.push(input.clone());
+        if Path::new(input).is_dir() {
+            let in_folder = walkdir::WalkDir::new(input).into_iter().filter_map(Result::ok).filter(|entry| entry.path().is_file());
+            files.extend(in_folder.map(|entry| entry.path().to_string_lossy().into_owned()).filter(|path| is_json(path) || is_archive(path)));
+        }
+    }
+    files
+}
+
 fn collect_files() -> Result<Vec<String>, Refused> {
     let mut files = Vec::new();
     for input in inputs() {

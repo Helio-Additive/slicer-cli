@@ -30,6 +30,7 @@ path = "src/bin/generate-test-meshes.rs"
 required-features = ["bambu-pin-engine"]
 
 [dependencies]
+same-file = "1"
 # Geometry & Math
 nalgebra = "0.32"
 eigen-transform = { path = "../eigen-transform" }
