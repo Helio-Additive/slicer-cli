@@ -1477,7 +1477,11 @@ impl TreeModelVolumes {
             return result;
         }
         if self.m_precalculated {
-            tree_supports_show_error("Not precalculated Placeable areas requested.", false);
+            if crate::engine::engine().tree_support_errors_are_printed() {
+                tree_supports_show_error(&format!("Not precalculated Placeable areas requested, radius {radius}, layer {layer_idx}"), false);
+            } else {
+                tree_supports_show_error("Not precalculated Placeable areas requested.", false);
+            }
         }
         if orig_radius == 0 {
             // Placable areas for radius 0 are calculated in the general collision code.

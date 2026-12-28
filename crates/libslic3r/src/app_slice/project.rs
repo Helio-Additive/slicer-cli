@@ -562,7 +562,12 @@ impl ToldSlicing {
 /// reads them in `infill()`, where the live object no longer has the parts of the model. Gate CONFORMAL_MODIFIERS (`=0`:
 /// none, as before).
 fn conformal_modifier_islands(object: &pf::PrintObject, print: &pf::Print) -> Vec<Vec<Vec<crate::geometry::ExPolygon>>> {
-    let conformal = |region_id: usize| object.printing_region(region_id).borrow().config().opt_bool("conformal_infill");
+    // The setting is Bambu Studio's alone.
+    let conformal = |region_id: usize| {
+        let region = object.printing_region(region_id);
+        let region = region.borrow();
+        region.config().has("conformal_infill") && region.config().opt_bool("conformal_infill")
+    };
     let regions = object.num_printing_regions();
     let Some(first) = object.layers().first() else { return Vec::new() };
     if !(0..regions).any(conformal) || !crate::faithful_gate("CONFORMAL_MODIFIERS") {

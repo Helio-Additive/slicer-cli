@@ -1295,6 +1295,10 @@ impl Engine for SnapmakerOrca {
         // Model.cpp 1645-1673
         true
     }
+    fn tree_support_errors_are_printed(&self) -> bool {
+        // TreeSupportCommon.hpp 604-606
+        true
+    }
 
     fn tree_support_coverage_is_checked(&self) -> bool {
         // PrintObject.cpp has no such check

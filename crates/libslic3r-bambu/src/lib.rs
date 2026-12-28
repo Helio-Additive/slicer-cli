@@ -1100,6 +1100,10 @@ impl Engine for BambuStudio {
         // Model.cpp 3009-3035
         false
     }
+    fn tree_support_errors_are_printed(&self) -> bool {
+        // TreeSupportCommon.hpp 632-634
+        false
+    }
 
     fn tree_support_coverage_is_checked(&self) -> bool {
         // PrintObject.cpp 6230 `warn_uncovered_overhangs`

@@ -1253,6 +1253,10 @@ impl Engine for OrcaSlicer {
         // Model.cpp 1644-1672
         true
     }
+    fn tree_support_errors_are_printed(&self) -> bool {
+        // TreeSupportCommon.hpp 611-613
+        true
+    }
 
     fn tree_support_coverage_is_checked(&self) -> bool {
         // PrintObject.cpp has no such check

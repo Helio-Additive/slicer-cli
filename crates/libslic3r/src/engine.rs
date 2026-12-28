@@ -1145,6 +1145,11 @@ pub trait Engine: Send + Sync {
     /// (`ModelObject::update_min_max_z()` in Model.cpp of OrcaSlicer), not those of the convex hulls of every instance.
     fn object_heights_of_every_vertex(&self) -> bool;
 
+    /// Whether the errors of the organic supports go to stdout (`tree_supports_show_error()` in TreeSupportCommon.hpp): the
+    /// line is commented out in Bambu Studio. There the message about placeable areas names no radius and no layer either
+    /// (TreeModelVolumes.cpp 408 in Bambu Studio, 418 in OrcaSlicer).
+    fn tree_support_errors_are_printed(&self) -> bool;
+
     /// Whether the STL reader takes a file for binary whose size is the header, the facet count and one record per facet,
     /// though none of the 128 bytes after its header is above 127 (admesh/stlinit.cpp 81-93 `stl_open_count_facets` in Bambu
     /// Studio, 78-90 in OrcaSlicer). Without it such a file is read as text.
@@ -2281,6 +2286,9 @@ mod bambu_pin {
             true
         }
         fn object_heights_of_every_vertex(&self) -> bool {
+            false
+        }
+        fn tree_support_errors_are_printed(&self) -> bool {
             false
         }
         fn stl_binary_by_facet_count(&self) -> bool {
