@@ -169,7 +169,7 @@ mod plate_filament_map;
 mod project;
 pub mod project_load;
 mod project_presets;
-pub use project_presets::preset_resolution_failed_event;
+pub use project_presets::{preset_resolution_failed_event, record_changed_settings};
 mod project_slice;
 pub use cli_model_load::{classify_3mf, other_app_project, ThreeMfKind};
 pub use cli_project_archive::{count_3mf_plates, read_zip_member};
@@ -178,6 +178,7 @@ pub use project_load::ProjectRefusal;
 pub mod engine_events;
 pub mod plate_checks;
 pub mod plate_report;
+pub mod run_exports;
 pub mod validation_refusal;
 mod settings_file;
 pub use engine_events::emit_event;
@@ -945,6 +946,8 @@ pub struct CliJobSettings<'a> {
     /// The refusal of a project saved for a printer this engine does not have, from its `printer_model`
     /// (cli_load_project_archive.cpp:636-698 `check_project_version`, cli_printer_catalog.cpp).
     pub printer_not_in_engine: Option<&'a dyn Fn(&str) -> Option<String>>,
+    /// What the run writes beside its G-code and result.json (`--export-3mf` and the like).
+    pub exports: Option<&'a dyn run_exports::RunExports>,
 }
 
 impl CliJobSettings<'_> {
@@ -1230,7 +1233,7 @@ pub fn slice_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_to_gcode_with_job_settings(input, settings_json, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, printer_not_in_engine: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, printer_not_in_engine: None, exports: None })
 }
 
 pub fn slice_to_gcode_with_job_settings(
@@ -1793,6 +1796,8 @@ pub struct FailedPlate {
     pub replaced_values: ReplacedValues,
     /// `layer_height`, `wall_loops` and `sparse_infill_density` of a plate that was sliced before a check refused it.
     pub summary: Option<(f32, i32, f32)>,
+    /// Of a run that exported its project.
+    pub pictures: Option<run_exports::PlatePictures>,
 }
 
 impl FailedPlate {
@@ -1852,6 +1857,11 @@ pub fn write_result_json_of_run(
         let values: std::collections::BTreeSet<_> =
             plates.iter().flat_map(|p| p.replaced_values.of(&p.settings_replaced_by_presets)).chain(of_failed).collect();
         j.insert("settings_replaced_values".into(), values.into_iter().map(ReplacedValues::json).collect());
+    }
+    // src/cli_result_json.cpp:378-383.
+    if let Some(pictures) = &failed.pictures {
+        j.insert("plates_without_pictures".into(), json!(pictures.plates_without_pictures));
+        j.insert("plates_with_drawn_pictures".into(), json!(pictures.plates_with_drawn_pictures));
     }
     // src/cli_result_json.cpp:400-409 (the front end for 7aff212; BambuStudio.cpp 8491-8496). The two other notes belong
     // to --downward-check, which this program does not take.
@@ -1998,12 +2008,12 @@ fn record_plate_statistics(print: &Print, plate: &mut SliceModePlate) {
 /// earlier one removed first, 13318-13326), then result.json with the plate's figures
 /// (`record_plate_statistics`, 5097-5190) and the run's times (13398-13408: `prepare_time` is the run less the
 /// slicing and the export, `export_time` 0 without a 3MF export). `slice_plate` is the `--slice` value (0 or 1)
-/// result.json reports. Returns the result.json writer's verdict (false: CLI_ENVIRONMENT_ERROR, 13414-13415).
+/// result.json reports. Returns the code of the run (CLI_ENVIRONMENT_ERROR without a result.json, 13414-13415).
 #[allow(clippy::too_many_arguments)]
 pub fn slice_mode_files_for_cli(
     inputs: &[std::path::PathBuf], settings_json: &Path, outputdir: &Path, slice_plate: i32, legacy_gcode: LegacyGcode<'_>,
     job: CliJobSettings<'_>, verbose: bool, failed: &mut FailedPlate,
-) -> Result<bool> {
+) -> Result<i32> {
     let run_started = std::time::Instant::now();
     // main.cpp 13195-13198: before the plates (a default PlateOutcome: plate 0).
     cli_emit_progress(ProgressPlate::NONE, None, 0, "Prepare slicing");
@@ -2056,14 +2066,7 @@ pub fn slice_mode_files_for_cli(
     // main.cpp 5174-5186: every object on the plate.
     plate.triangle_count = objects.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
     plate.objects = objects;
-    let total_ms = run_started.elapsed().as_millis() as i64;
-    let prepare_ms = (total_ms - plate.sliced_time_ms).max(0);
-    let written = write_result_json(outputdir, 0, slice_plate, cli_error_sentence(0), &[plate], prepare_ms, 0);
-    // main.cpp 13416-13420: 100 only once everything is written.
-    if written {
-        cli_emit_progress(ProgressPlate::ONE, Some(100), 100, "All done, Success");
-    }
-    Ok(written)
+    Ok(run_exports::finish_slice_mode(job.exports, Some(ProgressPlate::ONE), outputdir, slice_plate, &[plate], run_started))
 }
 
 /// R1032 (gate CLI_SEVERAL_MODEL_FILES, faithful from R1033; several model files, #35, stage 3): `slicer_cli --slice N
@@ -4565,7 +4568,7 @@ pub fn slice_3mf_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_3mf_to_gcode_with_job_settings(input, settings_override, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, printer_not_in_engine: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, printer_not_in_engine: None, exports: None })
 }
 
 pub fn slice_3mf_to_gcode_with_job_settings(

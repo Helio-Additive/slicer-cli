@@ -72,6 +72,27 @@ impl ProjectReader {
     };
 }
 
+/// What the writers of a 3MF project (Format/bbs_3mf.cpp `_BBS_3MF_Exporter`) and the command line's export do differently.
+#[derive(Clone, Copy, Debug)]
+pub struct ProjectWriter {
+    /// src/desktop_presets.cpp:806-850 `record_changed_settings` over the engine's own presets.
+    pub record_changed_settings: RecordChangedSettings,
+}
+
+/// The settings of the project to write to a path, the presets saved inside it, and the settings that may be listed where only
+/// some may.
+pub type RecordChangedSettings = fn(
+    &str,
+    &mut crate::print_config::config_def::DynamicPrintConfig,
+    &[crate::preset::Preset],
+    Option<&std::collections::BTreeSet<String>>,
+) -> Result<(), String>;
+
+impl ProjectWriter {
+    /// Bambu Studio's.
+    pub const BAMBU_STUDIO: Self = Self { record_changed_settings: crate::app_slice::record_changed_settings };
+}
+
 /// What the slicing asks of a belt printer (OrcaSlicer's BeltTransform.cpp and BeltSliceStrategy.cpp).
 pub trait Belt: Sync {
     /// `BeltTransformPipeline::has_rotation()`: the mesh is turned.
@@ -690,6 +711,11 @@ pub trait Engine: Send + Sync {
         matrix: &crate::geometry::geometry::Transform3d,
         build_volume: &crate::build_volume::BuildVolume,
     ) -> crate::build_volume::ObjectState;
+
+    /// What the engine's project writer does of its own; `None` where the port does not have its writer yet.
+    fn project_writer(&self) -> Option<&'static ProjectWriter> {
+        None
+    }
 
     /// Whether the front end corrects the filament volumes in the header of the G-code to cm3 (cli_plate_report.cpp
     /// `correct_filament_volume_line`).

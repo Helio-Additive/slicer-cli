@@ -1418,12 +1418,14 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 name = "slicer-cli-rust"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64",
  "env_logger",
  "libslic3r",
  "libslic3r-bambu",
  "libslic3r-orca",
  "libslic3r-snapmaker",
+ "same-file",
  "serde",
  "serde_json",
  "sha2",

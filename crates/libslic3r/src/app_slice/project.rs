@@ -743,6 +743,8 @@ struct ProjectSettings {
     file_parent: Option<String>,
     /// The settings before the steps that lead to `Print::apply`.
     loaded: DynamicPrintConfig,
+    /// The filament map and its mode derived from a supplied nozzle map (src/cli_plate_settings.cpp:396-405).
+    derived_filament_map: Option<(Vec<i32>, String)>,
 }
 
 /// A settings file given with `--config`, as `load_json_config` reads it over the settings of the project
@@ -999,6 +1001,9 @@ fn project_settings(
             checked_job_config_of_plate(&mut value, quiet.as_ref(), None, Some((&unknown, plate_id)))?;
         }
     }
+    if let Some(exports) = job.exports.filter(|_| call.slice_mode && !call.later_plate) {
+        exports.run_loaded(loaded_run(project, &value, printer_change, rebased_on_presets, call, job, legacy_gcode)?)?;
+    }
     // src/cli_plate_settings.cpp:508-517: the named plate's own settings over the project's and the settings files';
     // the flags come over them below (BambuStudio.cpp 6902-6904).
     let plate_settings_event = cli_plate_scope::apply_plate_own_settings(&mut value, &project.plates, call.plate_id);
@@ -1015,11 +1020,15 @@ fn project_settings(
         settle_extruder_nozzle_stats(&mut config, &mut value, true)?;
     }
     apply_installed_nozzle_diameters(&mut config, &mut value)?;
+    let mut derived_filament_map = None;
     if let Some(data) = project.plates.get(plate_index).filter(|_| crate::engine::engine().front_end_maps_filaments_to_nozzles()) {
         let manual = plate_filament_map::apply_plate_filament_map(data, &mut config)?;
         let count = crate::g_code::front_end_project_filament_count(&config);
         crate::g_code::front_end_align_per_filament_maps(&mut config, count);
-        plate_filament_map::finish_nozzle_mapping(&mut config, supplied_nozzle_map, manual, verbose)?;
+        if plate_filament_map::finish_nozzle_mapping(&mut config, supplied_nozzle_map, manual, verbose)? {
+            use crate::config::ConfigBase;
+            derived_filament_map = Some((crate::gcode::wipe_tower::cfg_ints(&config, "filament_map"), config.opt_serialize("filament_map_mode")?));
+        }
         plate_filament_map::publish_maps(&config, &mut value)?;
         plate_filament_map::check_plate_extruders(&config, plate, data.plate_index)?;
     }
@@ -1061,7 +1070,48 @@ fn project_settings(
             filament_volume_type_given: given("filament_volume_type"),
         },
     )?;
-    Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, machine_rows, flat, replaced, replaced_file_values, file_variant_index, file_parent, loaded, fitted_tower })
+    Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, machine_rows, flat, replaced, replaced_file_values, file_variant_index, file_parent, loaded, fitted_tower, derived_filament_map })
+}
+
+/// What the exports of the run read: the project as it is loaded, and its settings before a plate's own (`run_settings.base`,
+/// src/cli_load_slice_inputs.cpp:1395-1477), which have the command line's over them.
+fn loaded_run<'a>(
+    project: &'a ImportedProject, value: &serde_json::Value, printer_change: bool, loaded_like_desktop: bool, call: PlateCall, job: &CliJobSettings<'_>, legacy_gcode: LegacyGcode<'_>,
+) -> Result<super::run_exports::LoadedRun<'a>> {
+    let quiet = job.overrides.map(|overrides| SliceOverrides { report_rejections: &|| {}, ..*overrides });
+    let mut value = value.clone();
+    let mut config = checked_job_config_of_plate(&mut value, quiet.as_ref(), None, None)?;
+    if !printer_change {
+        settle_extruder_nozzle_stats(&mut config, &mut value, true)?;
+    }
+    apply_installed_nozzle_diameters(&mut config, &mut value)?;
+    // src/cli_slice_export.cpp:221-225: the slice reports the placeholders it replaces.
+    let quiet_legacy = if matches!(legacy_gcode, LegacyGcode::Preserve) { LegacyGcode::Preserve } else { LegacyGcode::Normalize };
+    quiet_legacy.apply(&mut value);
+    let mut settings = crate::print::full_print_config_from_settings(&value);
+    if crate::engine::engine().config_before_print_apply().is_none() {
+        // src/cli_load_slice_inputs.cpp:1130-1294 `normalize_toolchanger_vectors`, of the Bambu Studio build.
+        crate::g_code::front_end_pad_vectors_to_extruder_count(&mut settings.base, &value);
+        crate::g_code::front_end_clamp_master_extruder_id(&mut settings.base);
+    }
+    let layout = PlateLayout::of(project);
+    let count = project.plates.len().max(1);
+    let members = (0..count)
+        .map(|index| match call.loaded_plate() {
+            0 if count > 1 => Some(layout.members(&project.model, &project.plates, index)),
+            0 => None,
+            plate => (plate - 1 != index as i32).then(Vec::new),
+        })
+        .collect();
+    Ok(super::run_exports::LoadedRun {
+        model: &project.model,
+        plates: &project.plates,
+        presets: &project.presets,
+        project: settings,
+        members,
+        origins: (0..count).map(|index| layout.grid_origin(index)).collect(),
+        loaded_like_desktop,
+    })
 }
 
 /// src/cli_plate_print.cpp:312-315: the plate's own print sequence, unless it is that of the project.
@@ -1100,7 +1150,7 @@ pub struct SliceModeFailure {
 /// The run loads the file once (`prepare_run`, 170-172): plate N alone for `--slice N` and for the one plate of a
 /// file with one, every plate for `--slice 0` on several, whose plates are then scoped out of that load by their
 /// members, with the objects' ids of that load. Gate CLI_PROJECT_PLATES_ONE_LOAD (`=0`: every plate of `--slice 0`
-/// loaded alone, as before). Returns the result.json writer's verdict.
+/// loaded alone, as before). Returns the code of the run.
 ///
 /// `--slice 0` on several plates checks every plate before it slices the first (`precheck_slice_plates`, 204-251): the
 /// first refusal ends the run with no G-code written. The records of a plate that passes are dropped, as the plate says them
@@ -1110,7 +1160,7 @@ pub struct SliceModeFailure {
 pub fn slice_mode_project_for_cli(
     input: &Path, settings_file: Option<&Path>, outputdir: &Path, slice_plate: i32, plate_count: i32, legacy_gcode: LegacyGcode<'_>,
     job: CliJobSettings<'_>, verbose: bool,
-) -> std::result::Result<bool, SliceModeFailure> {
+) -> std::result::Result<i32, SliceModeFailure> {
     let run_started = std::time::Instant::now();
     // src/cli_slice_run.cpp:164-167
     let plates: Vec<i32> = if slice_plate == 0 { (1..=plate_count.max(1)).collect() } else { vec![slice_plate] };
@@ -1210,14 +1260,9 @@ pub fn slice_mode_project_for_cli(
             }
         }
     }
-    let prepare_time_ms = prepare_time(&sliced);
-    let written = write_result_json(outputdir, 0, slice_plate, cli_error_sentence(0), &sliced, prepare_time_ms, 0);
-    if written && says_progress {
-        // src/cli_slice_run.cpp:376-380: 100 only once everything is written.
-        let last = call_of(plates.len() - 1).progress.unwrap_or(ProgressPlate::ONE);
-        cli_emit_progress(last, Some(100), 100, "All done, Success");
-    }
-    Ok(written)
+    // src/cli_slice_run.cpp:376-380: 100 only once everything is written.
+    let last = call_of(plates.len() - 1).progress.unwrap_or(ProgressPlate::ONE);
+    Ok(super::run_exports::finish_slice_mode(job.exports, says_progress.then_some(last), outputdir, slice_plate, &sliced, run_started))
 }
 
 /// src/cli_plate_report.cpp:184-207 `record_plate_statistics`, its objects: every object of the plate with an
@@ -1333,15 +1378,17 @@ fn slice_loaded_plate(
     let origin = if call.plate_id > 0 { layout.grid_origin(plate_index) } else { (0., 0.) };
     // src/cli_load_project_archive.cpp:858-888: a plate loaded alone has every instance of the model; with every
     // plate loaded, each has its members.
-    let mut scoped = if call.loaded_plate() > 0 {
-        layout.scoped_whole(&project.model, plate_index)
-    } else {
-        layout.scoped(&project.model, &project.plates, plate_index)
-    };
-    // src/cli_plate_print.cpp:197: the plate whose custom G-code per layer the print reads (Print.cpp 517-518).
-    scoped.curr_plate_index = plate_index as i32;
-    let mut plate = threemf_model_for_print(&scoped);
-    drop(scoped);
+    // The C++ slices the run's own model: the copies made here have no ids of their own.
+    let mut plate = crate::object_id::with_ids_given_back(|| {
+        let mut scoped = if call.loaded_plate() > 0 {
+            layout.scoped_whole(&project.model, plate_index)
+        } else {
+            layout.scoped(&project.model, &project.plates, plate_index)
+        };
+        // src/cli_plate_print.cpp:197: the plate whose custom G-code per layer the print reads (Print.cpp 517-518).
+        scoped.curr_plate_index = plate_index as i32;
+        threemf_model_for_print(&scoped)
+    });
     let nothing_on_plate = call.slice_mode && call.whole_file && plate.objects.is_empty() && crate::faithful_gate("CLI_PROJECT_PLATES_PRE_CHECK");
     for instance in plate.objects.iter_mut().flat_map(|object| object.instances.iter_mut()) {
         // src/cli_load_slice_inputs.cpp `finish_loaded_geometry`
@@ -1428,6 +1475,7 @@ fn slice_loaded_plate(
     let mut applied = super::process_catching_exception(|| {
         anyhow::Ok(crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &settings.print_variant_index))
     })?;
+    let ids_of_apply = crate::object_id::last_id();
     // src/cli_plate_print.cpp:1454-1459 `set_print_plate_frame`: the plate's own per-plate values need its index.
     if call.plate_id > 0 {
         applied.base.base.set_plate_index(call.plate_id - 1);
@@ -1449,6 +1497,7 @@ fn slice_loaded_plate(
             }
         }
     }
+    let derived_filament_map = settings.derived_filament_map.clone();
     let ori_full_print_config = settings.ori_full_print_config.clone();
     if let Some(ori) = settings.ori_full_print_config {
         let mut ori = with_bed_temperatures(ori);
@@ -1520,6 +1569,8 @@ fn slice_loaded_plate(
     print.set_model(plate.clone());
     print.set_extruders_model(plate);
     print.tower_misfit = tower_misfit;
+    let exports = job.exports.filter(|exports| call.slice_mode && !call.pre_check && exports.keeps_plates());
+    print.keeps_exported_plate = exports.map(|exports| super::run_exports::KeepPlate { statistics: exports.wants_statistics() });
     match call.progress.filter(|_| !call.pre_check) {
         // src/cli_plate_print.cpp:577-608 `install_plate_progress`
         Some(plate) => print.set_status_callback(move |percent, message| cli_emit_progress(plate, None, percent as i32, message)),
@@ -1591,6 +1642,12 @@ fn slice_loaded_plate(
             return Err(anyhow::Error::new(refusal));
         }
     }
+    if let Some(exports) = exports {
+        // src/cli_plate_print.cpp 1333-1336: `record_plate_for_export`.
+        super::run_exports::hand_over_plate(exports, &print, &applied, &full, call.plate_id, output, origin, derived_filament_map)?;
+    }
+    // The C++ makes no object after `Print::apply`: the next plate's ids follow this one's.
+    crate::object_id::give_ids_back_to(ids_of_apply);
     if let Some(plate) = call.progress {
         cli_emit_progress(plate, None, 100, "Slicing finished");
     }

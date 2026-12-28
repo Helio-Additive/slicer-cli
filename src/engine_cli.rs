@@ -461,6 +461,8 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             "printer_model": printer_model, "engine": fit.this_binary, "fits": fits, "message": sentence}));
         Some(sentence)
     };
+    let given = request.geometry.extra_config.keys().chain(request.geometry.overrides.keys()).cloned().collect();
+    let exports = crate::cli_slice_export::Exports::of(request, slice_mode_plate_count(request), given);
     let job = libslic3r::app_slice::CliJobSettings {
         overrides,
         nozzle: nozzle.as_ref(),
@@ -470,6 +472,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         allow_rotations: request.allow_rotations,
         project_settings_as_saved: request.project_settings_as_saved,
         printer_not_in_engine: Some(&printer_not_in_engine),
+        exports: exports.as_ref().map(|exports| exports as &dyn libslic3r::app_slice::run_exports::RunExports),
     };
     let failed = engine_failure;
     match extension(&request.input).as_str() {
@@ -504,9 +507,10 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                 let slice_plate = request.slice_plate.unwrap_or(1);
                 let mut of_plate = libslic3r::app_slice::FailedPlate::default();
                 match libslic3r::app_slice::slice_mode_files_for_cli(&inputs, config, &outdir, slice_plate, legacy_gcode, job, request.verbose, &mut of_plate) {
-                    Ok(true) => Ok(()),
-                    // main.cpp 13414-13415: no result document is a failed run.
-                    Ok(false) => Err((String::new(), CLI_ENVIRONMENT_ERROR)),
+                    Ok(0) => Ok(()),
+                    // The run has said why (src/cli_slice_run.cpp:356-383).
+                    Ok(code) => Err((String::new(), code)),
+                    Err(e) if e.is::<libslic3r::app_slice::run_exports::RunStopped>() => Err((String::new(), run_stopped_code(&e))),
                     // An exception of the engine sets no code: the run's is the slicing failure's (src/cli_slice_run.cpp:276-286).
                     // The checks after the slice name what they found.
                     Err(e)
@@ -573,9 +577,12 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                 return match libslic3r::app_slice::slice_mode_project_for_cli(
                     &request.input, request.config.as_deref(), &outdir, slice_plate, plate_count, legacy_gcode, job, request.verbose,
                 ) {
-                    Ok(true) => Ok(()),
-                    // src/cli_slice_run.cpp:368-371: no result document is a failed run.
-                    Ok(false) => Err((String::new(), CLI_ENVIRONMENT_ERROR)),
+                    Ok(0) => Ok(()),
+                    // The run has said why (src/cli_slice_run.cpp:356-383).
+                    Ok(code) => Err((String::new(), code)),
+                    Err(failure) if failure.error.is::<libslic3r::app_slice::run_exports::RunStopped>() => {
+                        Err((String::new(), run_stopped_code(&failure.error)))
+                    }
                     Err(failure) => {
                         // src/cli_slice_run.cpp:344-374: the failed plate's number, code and sentence, the plates sliced
                         // before it, and the sentence once more on stderr.
@@ -607,6 +614,11 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             CLI_INVALID_PARAMS,
         )),
     }
+}
+
+/// The code of a run its exports stopped; the run has said why.
+fn run_stopped_code(error: &anyhow::Error) -> i32 {
+    error.downcast_ref::<libslic3r::app_slice::run_exports::RunStopped>().map_or(CLI_ENVIRONMENT_ERROR, |stopped| stopped.code)
 }
 
 /// main.cpp 2951-2961 `configure_engine_resources`, its line: `engine_resources_root` (2918-2940, Bambu
@@ -811,6 +823,7 @@ mod tests {
                 no_check: None,
                 allow_rotations: false,
                 project_settings_as_saved: false,
+                part_d: Default::default(),
             }))
         );
     }

@@ -34,7 +34,111 @@ pub struct SliceRequest {
     pub allow_rotations: bool,
     /// `--project-settings-as-saved` (cli_command_line.cpp 120).
     pub project_settings_as_saved: bool,
+    /// What the run writes beside its G-code (part D).
+    pub part_d: PartDOptions,
 }
+
+// part D: the flags of the files a run writes (cli_options.hpp, cli_command_line.cpp).
+
+/// What the command line asks the run to write beside its G-code and result.json, and what goes into it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PartDOptions {
+    /// `--export-3mf NAME`: the sliced project, written into `--outputdir`.
+    pub export_3mf: Option<String>,
+    pub no_plate_pictures: bool,
+    /// `--skip-useless-pick`, of the Bambu Studio engine only.
+    pub skip_useless_pick: bool,
+    pub makerlab_name: Option<String>,
+    pub makerlab_version: Option<String>,
+    pub metadata_names: Vec<String>,
+    pub metadata_values: Vec<String>,
+}
+
+impl PartDOptions {
+    /// Whether the run writes a file beside its G-code and result.json.
+    pub fn writes_files(&self) -> bool {
+        self.export_3mf.is_some()
+    }
+
+    fn takes(flag: &str) -> bool {
+        matches!(
+            flag,
+            "export-3mf" | "no-plate-pictures" | "skip-useless-pick" | "makerlab-name" | "makerlab-version" | "metadata-name" | "metadata-value"
+        )
+    }
+
+    /// One flag (cli_command_line.cpp `parse_option_tokens`). `value` reads the word behind it.
+    fn store(
+        &mut self, flag: &str, inline: Option<&str>, value: &mut dyn FnMut() -> Result<PathBuf, (String, i32)>,
+    ) -> Result<(), (String, i32)> {
+        let engine = crate::engine_choice::current();
+        let mut text = || value().map(|word| word.to_string_lossy().into_owned());
+        // `store_official` of a list of strings: each flag adds the strings its value lists.
+        let add = |list: &mut Vec<String>, text: &str| {
+            if !libslic3r::config::unescape_strings_cstyle(text, list) {
+                return Err((format!("Error: --{flag}: '{text}' is not a value {} takes for this flag", engine.app), 1));
+            }
+            Ok(())
+        };
+        match flag {
+            // An empty name is no name (cli_slice_run.cpp 302).
+            "export-3mf" => self.export_3mf = Some(text()?).filter(|name| !name.is_empty()),
+            "no-plate-pictures" => self.no_plate_pictures = true,
+            "skip-useless-pick" if engine.name != "bambu" => {
+                // cli_flag_support.cpp 128-140 `foreign_flag_refusal`.
+                return Err((
+                    format!(
+                        "Error: --{flag} works only in slicer_cli (the Bambu Studio engine); {} runs the {} engine, which has no such flag.",
+                        engine.cpp_program, engine.app
+                    ),
+                    1,
+                ));
+            }
+            "skip-useless-pick" => {
+                self.skip_useless_pick = match inline {
+                    None | Some("" | "1") => true,
+                    Some("0") => false,
+                    Some(other) => {
+                        return Err((format!("Error: --{flag}: '{other}' is not a value {} takes for this flag; it takes 1 or 0", engine.app), 1))
+                    }
+                }
+            }
+            "makerlab-name" => self.makerlab_name = Some(text()?),
+            "makerlab-version" => self.makerlab_version = Some(text()?),
+            "metadata-name" => add(&mut self.metadata_names, &text()?)?,
+            _ => add(&mut self.metadata_values, &text()?)?,
+        }
+        Ok(())
+    }
+
+    /// The checks behind the last flag: cli_command_line.cpp 838-843, cli_startup.cpp 453-456.
+    fn finish(&self, slice_mode: bool) -> Result<(), (String, i32)> {
+        if self.metadata_names.len() != self.metadata_values.len() {
+            return Err(("Error: --metadata-name and --metadata-value must come in pairs".into(), 1));
+        }
+        if self.export_3mf.is_some() {
+            if !slice_mode {
+                return Err(("Error: --export-3mf needs --slice".into(), 1));
+            }
+            // Not ported yet: the pictures, and what the other two engines write differently.
+            let engine = crate::engine_choice::current();
+            if libslic3r::engine::engine().project_writer().is_none() {
+                return Err((refusal("--export-3mf"), CLI_INVALID_PARAMS));
+            }
+            if !self.no_plate_pictures {
+                return Err((
+                    format!(
+                        "{PROGRAM} draws no plate pictures yet: give --no-plate-pictures with --export-3mf, or use {} for a project with pictures.",
+                        engine.cpp_program
+                    ),
+                    CLI_INVALID_PARAMS,
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+// end of part D
 
 /// cli_command_line.cpp 496-563 keeps official settings and raw legacy
 /// overrides separately. main.cpp 10676-10681 applies the latter last.
@@ -300,6 +404,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     let mut no_check: Option<bool> = None;
     let mut allow_rotations = false;
     let mut project_settings_as_saved = false;
+    let mut part_d = PartDOptions::default();
     let mut parse_options = true;
     let multiple_models = || {
         (
@@ -472,6 +577,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                         format!("Error: --{flag} expects an integer, got '{text}'\n"), 1,
                     ))?);
                 }
+                _ if native && PartDOptions::takes(flag) => part_d.store(flag, inline, &mut value)?,
                 // cli_command_line.cpp 572, cli_options.hpp 29.
                 "no-normalize-legacy-gcode" if libslic3r::faithful_gate("CLI_LEGACY_GCODE") => {
                     normalize_legacy_gcode = false;
@@ -526,6 +632,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     if help {
         return Ok(Request::Help);
     }
+    part_d.finish(slice_plate.is_some())?;
     if inputs.len() > 1
         && slice_plate.is_none()
         && !(several_model_files_output_enabled()
@@ -561,6 +668,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
         no_check,
         allow_rotations,
         project_settings_as_saved,
+        part_d,
     }))
 }
 

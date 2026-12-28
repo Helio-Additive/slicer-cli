@@ -30,6 +30,7 @@ use libslic3r::filament_group_utils::update_used_filament_values;
 use libslic3r::multi_nozzle_utils::{LayeredNozzleGroupResult, NozzleInfo};
 use libslic3r_snapmaker::brim::make_brim_infill;
 use libslic3r_snapmaker::config_access::ConfigAccess;
+use libslic3r::app_slice::run_exports::{ExportedPlate, FirstLayerBox};
 use libslic3r::bounding_box::{BoundingBox, BoundingBoxf, BoundingBoxf3};
 use libslic3r::brim::InstanceBrim;
 use libslic3r::clipper::JoinType;
@@ -128,9 +129,12 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
     let step = live.engine_skirt_brim.as_ref().and_then(|step| step.downcast_ref::<SkirtBrimStep>());
     print.m_skirt_brim = step.cloned().ok_or_else(|| libslic3r::Error::Slicing("the step psSkirtBrim of the print is not done".to_string()))?;
     // BeltGCode of a belt printer and the plain GCode are one here, see belt_g_code.rs.
-    let exported = crate::g_code::GCode::do_export(&print)
+    let mut exported = crate::g_code::GCode::do_export(&print)
         .map_err(|thrown| libslic3r::Error::Export(libslic3r::app_slice::ExportSlicingError { kind: thrown.kind, message: thrown.message }))?;
-    std::fs::write(output_path, exported.gcode)?;
+    std::fs::write(output_path, &exported.gcode)?;
+    if live.keeps_exported_plate.is_some() {
+        live.set_exported_plate(print.exported_plate(&mut exported));
+    }
     let result = &exported.result;
     let printable = exported.filament_printable;
     live.set_export_filament_maps(print.get_filament_maps());
@@ -1732,6 +1736,51 @@ impl<'a> Print<'a> {
     /// `m_brimMap` of an object
     pub fn brim(&self, object_idx: usize) -> &ExtrusionEntityCollection {
         &self.m_skirt_brim.m_brim_map[object_idx]
+    }
+
+    /// What `record_plate_for_export` (src/cli_plate_report.cpp:367-531) reads of the print and of its result. The ids of the
+    /// objects are their places here; `Print::name_exported_objects` of the live print gives them the print objects' own.
+    fn exported_plate(&self, exported: &mut crate::g_code::do_export::Exported) -> ExportedPlate {
+        let mut result = exported.result.shared.clone_without_moves();
+        result.label_object_enabled = exported.label_object_enabled;
+        let first_layer_boxes = (0..self.objects().len())
+            .map(|object_idx| {
+                let (mut area, mut layer_height) = (0f32, 0f32);
+                if let Some(layer) = self.objects()[object_idx].layers.first() {
+                    layer_height = layer.height as f32;
+                    for slice in &layer.lslices {
+                        area = (f64::from(area) + slice.area()) as f32;
+                    }
+                }
+                let name = self.instances_of(object_idx).first().map_or_else(String::new, |instance| instance.model_object.name.clone());
+                let bbox = Some(self.get_first_layer_bbox(object_idx)).filter(|bbox| bbox.defined);
+                let bbox = bbox.map_or_else(libslic3r::geometry::BoundingBox::new, |bbox| {
+                    libslic3r::geometry::BoundingBox::from_points_minmax(bbox.min, bbox.max)
+                });
+                FirstLayerBox { id: object_idx, name, area, layer_height, bbox }
+            })
+            .collect();
+        let corners = if self.has_wipe_tower() { self.first_layer_wipe_tower_corners() } else { Vec::new() };
+        ExportedPlate {
+            result,
+            total_weight: exported.print_statistics.total_weight,
+            is_support_used: false,
+            filament_maps: self.get_filament_maps(),
+            used_mixed_filaments: self.used_mixed_filaments(),
+            first_extruder: self.tool_ordering().first_extruder(),
+            first_layer_boxes,
+            wipe_tower_corners: corners.first().copied().zip(corners.get(2).copied()),
+            config: self.config().clone(),
+            statistics: None,
+        }
+    }
+
+    /// Print.cpp:3870-3876, 3897 `Print::get_slice_used_mixed_filaments()`: the mixed filaments that print.
+    fn used_mixed_filaments(&self) -> Vec<u32> {
+        match &self.m_wipe_tower.sequential {
+            Some(sequential) => sequential.used_mixed_filaments.clone(),
+            None => self.tool_ordering().used_mixed_filaments().to_vec(),
+        }
     }
 
     /// Print.cpp:3530-3538

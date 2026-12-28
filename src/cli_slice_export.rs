@@ -1,0 +1,324 @@
+//! src/cli_slice_export.cpp: the project file of `--export-3mf`, and the check that no two outputs of a run are one file.
+
+mod run_outputs;
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use libslic3r::app_slice::run_exports::{ExportOutcome, LoadedRun, PlatePictures, RunExports, RunStopped, WrittenPlate};
+use libslic3r::app_slice::{cli_error_sentence, emit_event};
+use libslic3r::config::{ConfigBase, ConfigOptionInts};
+use libslic3r::format::bbs_3mf::{store_bbs_3mf, PlateData, PlateDataPtrs, SaveStrategy, StoreParams};
+use libslic3r::gcode::thumbnail_data::PlateBBoxData;
+use libslic3r::model::Model;
+use libslic3r::preset::Preset;
+use libslic3r::print_config::config_def::DynamicPrintConfig;
+use serde_json::json;
+
+use crate::cli_command_line::{PartDOptions, SliceRequest};
+use crate::cli_plate_report::{record_plate_for_export, PlateRecord};
+
+/// `CLI_EXPORT_3MF_ERROR` (Utils.hpp).
+const CLI_EXPORT_3MF_ERROR: i32 = -13;
+
+/// `Slic3r::resources_dir()` as the front end points it (src/cli_preset_staging.cpp `configure_engine_resources`).
+pub(crate) fn resources_dir() -> PathBuf {
+    let exe = std::env::current_exe().and_then(|exe| exe.canonicalize()).ok();
+    exe.and_then(|exe| libslic3r::model_arrange::engine_resources_root(exe.parent()?)).unwrap_or_default()
+}
+
+/// The run as it was loaded, kept for the export after its last plate.
+struct KeptRun {
+    model: Model,
+    plates: PlateDataPtrs,
+    presets: Vec<Preset>,
+    project: DynamicPrintConfig,
+    members: Vec<Option<Vec<(usize, usize)>>>,
+    loaded_like_desktop: bool,
+}
+
+/// What this run writes beside its G-code and result.json.
+pub(crate) struct Exports<'a> {
+    request: &'a SliceRequest,
+    options: &'a PartDOptions,
+    /// `o.outputdir`, "." without one.
+    outdir: PathBuf,
+    /// The plates `--slice` slices.
+    plates: Vec<i32>,
+    /// The settings the command line gave: the official setting flags and what this command line's own short flags change.
+    given_settings: BTreeSet<String>,
+    kept: RefCell<Option<KeptRun>>,
+    written: RefCell<Vec<PlateRecord>>,
+    checked: Cell<bool>,
+}
+
+impl<'a> Exports<'a> {
+    /// The exports of `request`; none where the run writes its G-code and result.json only.
+    pub(crate) fn of(request: &'a SliceRequest, plate_count: i32, given_settings: BTreeSet<String>) -> Option<Self> {
+        let options = &request.part_d;
+        if !options.writes_files() {
+            return None;
+        }
+        let plates = match request.slice_plate {
+            Some(0) => (1..=plate_count.max(1)).collect(),
+            Some(plate) => vec![plate],
+            None => Vec::new(),
+        };
+        let outdir = request.outputdir.clone().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or_else(|| PathBuf::from("."));
+        Some(Self {
+            request, options, outdir, plates, given_settings, kept: RefCell::default(), written: RefCell::default(), checked: Cell::new(false),
+        })
+    }
+
+    fn input_is_3mf(&self) -> bool {
+        self.request.input.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"))
+    }
+
+    /// cli_slice_run.cpp:313-343, and cli_slice_export.cpp:90-418 `export_sliced_3mf`. The error is the sentence behind the
+    /// code's own.
+    fn export_sliced_3mf(&self, name: &str, pictures: &mut Option<PlatePictures>) -> Result<(), String> {
+        let path = self.outdir.join(name).to_string_lossy().into_owned();
+        let Some(run) = self.kept.borrow_mut().take() else { return Err("Nothing was sliced to export.".to_owned()) };
+        let outcomes = self.written.take();
+        if outcomes.is_empty() {
+            return Err("Nothing was sliced to export.".to_owned());
+        }
+        let engine = crate::engine_choice::current().name;
+        let geometry_input = !self.input_is_3mf();
+        let KeptRun { mut model, plates: file_plates, mut presets, project: mut config, members, loaded_like_desktop } = run;
+
+        // The export stages the project's files in a folder of its own.
+        let backup = tempfile::Builder::new().prefix("slicer_cli_export-").tempdir().map_err(|e| e.to_string())?;
+        model.set_backup_path("detach");
+        model.set_backup_path(&backup.path().to_string_lossy());
+
+        // The plates (PartPlateList::store_to_3mf_structure, BambuStudio.cpp 7483-7484): the file's, or one plate for model
+        // files.
+        let count = members.len().max(file_plates.len()).max(1);
+        let mut file_plates = file_plates.into_iter();
+        let mut plates: PlateDataPtrs = (0..count).map(|_| file_plates.next().unwrap_or_default()).collect();
+        for (k, plate) in plates.iter_mut().enumerate() {
+            plate.plate_index = k as i32;
+            plate.objects_and_instances.clear();
+        }
+        // Each plate's instances (PartPlate::obj_to_instance_set).
+        for (oi, object) in model.objects.iter().enumerate() {
+            for ii in 0..object.instances.len() {
+                let on = members.iter().position(|members| members.as_ref().is_none_or(|members| members.contains(&(oi, ii))));
+                if let Some(k) = on {
+                    plates[k].objects_and_instances.push((oi as i32, ii as i32));
+                }
+            }
+        }
+        let place_of = |plate_id: i32| if geometry_input { Some(0) } else { usize::try_from(plate_id - 1).ok().filter(|&at| at < count) };
+        for of in &outcomes {
+            if let Some(at) = place_of(of.plate_id) {
+                copy_sliced_plate_results(engine, of, &mut plates[at]);
+            }
+        }
+
+        // The settings this run changed, listed as the desktop lists them when it saves (desktop_presets.hpp).
+        let presets_only = self.request.config.is_none() && (loaded_like_desktop || geometry_input);
+        let given = presets_only.then_some(&self.given_settings);
+        let writer = libslic3r::engine::engine().project_writer().ok_or("This engine's project writer is not ported yet.")?;
+        if let Err(unavailable) = (writer.record_changed_settings)(&path, &mut config, &presets, given) {
+            emit_event(&json!({"event": "export_note", "tag": "ChangedSettingsNotListed", "path": path, "reason": unavailable,
+                "message": format!("The project does not list the settings this run changed: {unavailable}")}));
+        }
+
+        // Each sliced plate's Metadata/plate_N.json; an empty box for the others (BambuStudio.cpp 7976-7988).
+        let bbox_of = |at: usize| outcomes.iter().rev().find(|of| place_of(of.plate_id) == Some(at)).map(|of| of.plate_bbox.clone());
+        let id_bboxes: Vec<PlateBBoxData> = (0..count).map(|at| bbox_of(at).unwrap_or_default()).collect();
+
+        let (mut pictures_dropped, mut pictures_kept) = (false, false);
+        for (k, plate) in plates.iter_mut().enumerate() {
+            let files = [&plate.thumbnail_file, &plate.no_light_thumbnail_file, &plate.top_file, &plate.pick_file];
+            if files.iter().all(|file| file.is_empty()) {
+                continue;
+            }
+            // A picture that no longer shows the plate is left out: this file does not hold the other plates' objects.
+            let slice_plate = self.request.slice_plate.unwrap_or(0);
+            if slice_plate > 0 && k as i32 != slice_plate - 1 {
+                plate.thumbnail_file.clear();
+                plate.no_light_thumbnail_file.clear();
+                plate.top_file.clear();
+                plate.pick_file.clear();
+                pictures_dropped = true;
+            } else if keeps_main_picture(plate) {
+                pictures_kept = true;
+            }
+        }
+        self.apply_model_metadata(&mut model);
+
+        if engine == "bambu" {
+            // Two keys this command line adds for itself, which the engine has no settings for.
+            config.erase("bed_temperature");
+            config.erase("bed_temperature_initial_layer");
+        }
+        let plates_without_pictures: Vec<i32> = plates.iter().filter(|plate| !keeps_main_picture(plate)).map(|plate| plate.plate_index + 1).collect();
+        *pictures = Some(PlatePictures { plates_without_pictures: plates_without_pictures.clone(), ..Default::default() });
+        for preset in &mut presets {
+            preset.is_project_embedded = true;
+        }
+        let mut store = StoreParams::new();
+        store.path.clone_from(&path);
+        store.model = Some(model);
+        store.plate_data_list = plates;
+        store.project_presets = presets;
+        store.config = Some(config);
+        store.id_bboxes = id_bboxes;
+        store.strategy = SaveStrategy::Silence | SaveStrategy::WithGcode | SaveStrategy::SplitModel | SaveStrategy::UseLoadedId | SaveStrategy::ShareMesh;
+        store.export_plate_idx = self.request.slice_plate.unwrap_or(0) - 1;
+        let stored = store_bbs_3mf(&mut store);
+        if let Some(model) = store.model.as_mut() {
+            model.set_backup_path("detach");
+        }
+        if !stored.map_err(|e| e.0)? {
+            return Err(format!("Writing {path} failed."));
+        }
+        emit_event(&json!({"event": "exported_3mf", "tag": "SlicedProjectWritten", "path": path, "message": format!("Wrote the sliced project {path}")}));
+        self.say_pictures(&path, pictures_dropped, pictures_kept, &plates_without_pictures);
+        Ok(())
+    }
+
+    /// cli_slice_export.cpp:361-416: what the project's pictures are.
+    fn say_pictures(&self, path: &str, dropped: bool, kept: bool, without: &[i32]) {
+        let why_none = match () {
+            () if without.is_empty() => "",
+            () if self.options.no_plate_pictures => ": --no-plate-pictures turned the drawing off",
+            () => ": a picture is drawn only for a plate this run slices",
+        };
+        let add_own = if without.is_empty() {
+            ""
+        } else {
+            ". To add one, put a PNG at Metadata/plate_N.png in the 3MF and add <metadata key=\"thumbnail_file\" \
+             value=\"Metadata/plate_N.png\"/> to that plate in Metadata/model_settings.config"
+        };
+        let none_list = match without {
+            [] => String::new(),
+            [one] => format!("plate {one} has none"),
+            many => format!("plates {} have none", numbers(many)),
+        };
+        if kept {
+            let of_unchanged = if dropped { " for the plates this run did not change" } else { "" };
+            let list = if none_list.is_empty() { String::new() } else { format!("; {none_list}{why_none}{add_own}") };
+            emit_event(&json!({"event": "export_note", "tag": "PlatePicturesKept", "path": path, "pictures_dropped": dropped,
+                "plates_without_pictures": without, "message": format!("The project keeps the plate pictures it came with{of_unchanged}{list}")}));
+        } else if !without.is_empty() {
+            let start = if dropped { format!("The pictures the project came with no longer show its plates, and {none_list}") } else { format!("The project's {none_list}") };
+            emit_event(&json!({"event": "export_note", "tag": "NoPlatePictures", "path": path, "pictures_dropped": dropped,
+                "plates_without_pictures": without, "message": format!("{start}{why_none}{add_own}")}));
+        }
+    }
+
+    /// cli_run_steps.cpp:685-698 `apply_model_metadata`: `--makerlab-*` and `--metadata-*` (BambuStudio.cpp 8137-8154).
+    fn apply_model_metadata(&self, model: &mut Model) {
+        if let Some(name) = self.options.makerlab_name.as_ref().filter(|name| !name.is_empty()) {
+            model.mk_name.clone_from(name);
+            model.mk_version = self.options.makerlab_version.clone().unwrap_or_default();
+        }
+        if !self.options.metadata_names.is_empty() {
+            model.md_name.clone_from(&self.options.metadata_names);
+            model.md_value.clone_from(&self.options.metadata_values);
+        }
+    }
+}
+
+/// "1, 2 and 3"
+fn numbers(plates: &[i32]) -> String {
+    let mut text = String::new();
+    for (i, plate) in plates.iter().enumerate() {
+        text.push_str(if i == 0 { "" } else if i + 1 == plates.len() { " and " } else { ", " });
+        text.push_str(&plate.to_string());
+    }
+    text
+}
+
+/// A plate "has a picture" when the writer keeps its main one, the picture the apps show: pixels in memory, or a thumbnail_file
+/// that exists.
+fn keeps_main_picture(plate: &PlateData) -> bool {
+    plate.plate_thumbnail.is_valid() || (!plate.thumbnail_file.is_empty() && Path::new(&plate.thumbnail_file).exists())
+}
+
+/// cli_slice_export.cpp:28-88 `copy_sliced_plate_results`, of one plate (BambuStudio.cpp 7483-7532).
+fn copy_sliced_plate_results(engine: &str, of: &PlateRecord, pd: &mut PlateData) {
+    let sliced = of.plate_data.clone();
+    pd.gcode_file = sliced.gcode_file;
+    pd.is_sliced_valid = true;
+    pd.gcode_prediction = sliced.gcode_prediction;
+    pd.gcode_weight = sliced.gcode_weight;
+    if engine == "orca" {
+        pd.statistics = sliced.statistics;
+        pd.first_layer_time = sliced.first_layer_time;
+        pd.mixed_filaments_info = sliced.mixed_filaments_info;
+    }
+    pd.toolpath_outside = sliced.toolpath_outside;
+    pd.timelapse_warning_code = sliced.timelapse_warning_code;
+    pd.is_label_object_enabled = sliced.is_label_object_enabled;
+    if engine != "snapmaker" {
+        pd.limit_filament_maps = sliced.limit_filament_maps;
+        pd.layer_filaments = sliced.layer_filaments;
+        pd.filament_change_sequence = sliced.filament_change_sequence;
+        pd.nozzle_change_sequence = sliced.nozzle_change_sequence;
+        pd.optimal_assignment = sliced.optimal_assignment;
+        pd.filament_maps = sliced.filament_maps;
+    }
+    pd.is_support_used = sliced.is_support_used;
+    pd.slice_filaments_info = sliced.slice_filaments_info;
+    pd.slice_filaments_extra = sliced.slice_filaments_extra;
+    pd.skipped_objects = sliced.skipped_objects;
+    pd.printer_model_id = sliced.printer_model_id;
+    pd.nozzle_diameters = sliced.nozzle_diameters;
+    if let Some((map, mode)) = of.derived_filament_map.as_ref().filter(|_| engine != "snapmaker") {
+        // The routing the slice derived from a supplied nozzle map, on this plate only.
+        pd.config.set_key_value("filament_map", Box::new(ConfigOptionInts::from_values(map.clone())));
+        let _ = pd.config.set_deserialize_strict("filament_map_mode", mode, false);
+    }
+}
+
+impl RunExports for Exports<'_> {
+    fn run_loaded(&self, run: LoadedRun<'_>) -> Result<()> {
+        if self.checked.replace(true) {
+            return Ok(());
+        }
+        self.check_run_outputs(run.model).map_err(|code| RunStopped { code })?;
+        if self.keeps_plates() {
+            *self.kept.borrow_mut() = Some(KeptRun {
+                // The C++ exports the run's own model.
+                model: libslic3r::object_id::with_ids_given_back(|| run.model.clone()),
+                plates: run.plates.clone(),
+                presets: run.presets.to_vec(),
+                project: run.project,
+                members: run.members,
+                loaded_like_desktop: run.loaded_like_desktop,
+            });
+        }
+        Ok(())
+    }
+
+    fn keeps_plates(&self) -> bool {
+        self.options.export_3mf.is_some()
+    }
+
+    fn plate_written(&self, plate: WrittenPlate<'_>) -> Result<()> {
+        self.written.borrow_mut().push(record_plate_for_export(plate, self.options.skip_useless_pick));
+        Ok(())
+    }
+
+    fn run_sliced(&self) -> ExportOutcome {
+        let Some(name) = &self.options.export_3mf else { return ExportOutcome::default() };
+        let started = std::time::Instant::now();
+        let mut pictures = None;
+        let exported = self.export_sliced_3mf(name, &mut pictures);
+        let export_ms = started.elapsed().as_millis() as i64;
+        match exported {
+            Ok(()) => ExportOutcome { export_ms, pictures, ..Default::default() },
+            Err(why) => {
+                let error_string = format!("{} {why}", cli_error_sentence(CLI_EXPORT_3MF_ERROR));
+                ExportOutcome { code: CLI_EXPORT_3MF_ERROR, error_string, export_ms, pictures }
+            }
+        }
+    }
+}

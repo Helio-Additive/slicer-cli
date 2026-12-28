@@ -467,3 +467,58 @@ pub(super) fn keep_file_nozzle_map(config: &mut DynamicPrintConfig, file: &Dynam
         config.set_key_value("filament_nozzle_map", Box::new(ConfigOptionInts::from_values(map.values.clone())));
     }
 }
+
+/// src/cli_slice_export.cpp:202-229 and src/desktop_presets.cpp:806-850 `record_changed_settings`, the Bambu Studio build:
+/// lists in the project's `different_settings_to_system` what the settings change of the presets they name; of what is not
+/// listed yet, only the settings in `given` where it is there. A project whose presets the engine does not ship keeps its
+/// list. The error says why nothing could be listed.
+pub fn record_changed_settings(path: &str, project: &mut DynamicPrintConfig, embedded: &[Preset], given: Option<&BTreeSet<String>>) -> Result<(), String> {
+    let staging = stage_system_presets().map_err(|e| e.to_string())?.ok_or("No profiles tree was found beside this binary.")?;
+    crate::log_sink::set_data_dir(staging.path().to_str().ok_or("The staging path is not UTF-8")?);
+    let recorded = list_changed_settings(path, project, embedded, given);
+    crate::log_sink::set_data_dir("");
+    recorded.map_err(|e| e.to_string())
+}
+
+fn list_changed_settings(path: &str, project: &mut DynamicPrintConfig, embedded: &[Preset], given: Option<&BTreeSet<String>>) -> Result<()> {
+    const LIST: &str = "different_settings_to_system";
+    let mut bundle = PresetBundle::new();
+    let mut app_config = crate::app_config::AppConfig::new();
+    bundle.load_presets(&mut app_config, ForwardCompatibilitySubstitutionRule::EnableSilent, &PresetPreferences::default())?;
+    if !embedded.is_empty() {
+        bundle.load_project_embedded_presets(&mut embedded.to_vec(), ForwardCompatibilitySubstitutionRule::Enable)?;
+    }
+    // `project_presets_shipped` (src/cli_named_presets.cpp:197-210)
+    let (printer, process) = (config_id_text(project, "printer_settings_id"), config_id_text(project, "print_settings_id"));
+    if printer.is_empty() || process.is_empty() || bundle.printers.find_preset(&printer, false).is_none() || bundle.prints.find_preset(&process, false).is_none() {
+        return Ok(());
+    }
+    let strings = |config: &DynamicPrintConfig, key: &str| {
+        config.option(key).and_then(|option| option.as_any().downcast_ref::<ConfigOptionStrings>()).map(|list| list.values.clone())
+    };
+    let slots = strings(project, "filament_settings_id").map_or(1, |names| names.len()) + 2;
+    // Every key listed as changed: the load then replaces none of the sliced values with a preset's, and the presets the
+    // bundle ends with are the run's own settings over their system presets.
+    let mut copy = project.clone();
+    let every_key = crate::config::escape_strings_cstyle(&ConfigBase::keys(&copy));
+    copy.set_key_value(LIST, Box::new(ConfigOptionStrings::from_values(vec![every_key; slots])));
+    let version = crate::semver::Semver::parse(crate::semver::slic3r_version()).unwrap_or_default();
+    bundle.load_config_model(path, copy, version)?;
+    let mut changed = strings(&bundle.full_config(false, None, None)?, LIST).unwrap_or_default();
+    changed.resize(slots, String::new());
+    let mut listed = strings(project, LIST).unwrap_or_default();
+    listed.resize(slots, String::new());
+    for (listed, changed) in listed.iter_mut().zip(&changed) {
+        let (mut keys, mut found) = (Vec::new(), Vec::new());
+        crate::config::unescape_strings_cstyle(listed, &mut keys);
+        crate::config::unescape_strings_cstyle(changed, &mut found);
+        for key in found {
+            if given.is_none_or(|given| given.contains(&key)) && !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        *listed = crate::config::escape_strings_cstyle(&keys);
+    }
+    project.set_key_value(LIST, Box::new(ConfigOptionStrings::from_values(listed)));
+    Ok(())
+}

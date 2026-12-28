@@ -2389,6 +2389,16 @@ pub struct GCodeProcessorResult {
     pub directly_used_filaments: Vec<u32>,
 }
 
+impl GCodeProcessorResult {
+    /// A copy without the moves, which are the bulk of the result and which nothing after the export reads.
+    pub fn clone_without_moves(&mut self) -> Self {
+        let moves = std::mem::take(&mut self.moves);
+        let kept = self.clone();
+        self.moves = moves;
+        kept
+    }
+}
+
 impl Default for GCodeProcessorResult {
     fn default() -> Self {
         let mut r = GCodeProcessorResult {

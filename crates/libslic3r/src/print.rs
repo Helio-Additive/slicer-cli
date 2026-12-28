@@ -243,6 +243,10 @@ pub struct Print {
     export_slice_warnings: std::sync::Mutex<Option<Vec<crate::gcode::g_code_processor::SliceWarning>>>,
     /// `timelapse_warning_code` of the last export, set by the engines whose export says it.
     export_timelapse_warning_code: std::sync::Mutex<Option<i32>>,
+    /// The front end's exports read the plate after its G-code is written: the export keeps [`Self::exported_plate`], with the
+    /// statistics of `--export-statistics` where they are asked for too.
+    pub keeps_exported_plate: Option<crate::app_slice::run_exports::KeepPlate>,
+    exported_plate: std::sync::Mutex<Option<crate::app_slice::run_exports::ExportedPlate>>,
 
     /// R1025 (gate FIRST_LAYER_HULL_ABSOLUTE): the brim's islands_area (Print.cpp 2756-2760), in print
     /// coordinates, scaled; part of the first-layer hull.
@@ -704,6 +708,33 @@ impl Print {
         }
     }
 
+    pub fn set_exported_plate(&self, plate: crate::app_slice::run_exports::ExportedPlate) {
+        if let Ok(mut slot) = self.exported_plate.lock() {
+            *slot = Some(plate);
+        }
+    }
+
+    /// Gives the first-layer boxes of an engine whose export runs on the live objects the ids of the print objects, and the
+    /// plate `is_support_used` (Print.hpp), which `Print::apply` settles.
+    pub fn name_exported_objects(&self, applied: &faithful::Print) {
+        let Ok(mut slot) = self.exported_plate.lock() else { return };
+        let Some(plate) = slot.as_mut() else { return };
+        let mut seen = std::collections::BTreeSet::new();
+        plate.first_layer_boxes.retain_mut(|of| {
+            let at = self.applied_objects.get(of.id).copied().unwrap_or(of.id);
+            if let Some(object) = applied.m_objects.get(at) {
+                of.id = object.id().id;
+            }
+            seen.insert(at)
+        });
+        plate.is_support_used = applied.is_support_used();
+    }
+
+    /// What the last export left for the front end's exports.
+    pub fn take_exported_plate(&self) -> Option<crate::app_slice::run_exports::ExportedPlate> {
+        self.exported_plate.lock().ok().and_then(|mut plate| plate.take())
+    }
+
     fn set_export_plate_times(&self, plate_times: crate::app_slice::plate_report::PlateTimes) {
         if let Ok(mut slot) = self.export_plate_times.lock() {
             *slot = plate_times;
@@ -864,6 +895,8 @@ impl Print {
             export_limit_filament_maps: std::sync::Mutex::new(None),
             export_slice_warnings: std::sync::Mutex::new(None),
             export_timelapse_warning_code: std::sync::Mutex::new(None),
+            keeps_exported_plate: None,
+            exported_plate: std::sync::Mutex::new(None),
             live_brim_islands_area: Vec::new(),
             live_skirt_convex_hull: Vec::new(),
             live_ooze_standby_points: None,

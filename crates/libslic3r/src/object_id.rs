@@ -62,6 +62,16 @@ impl ObjectID {
 // while preserving the monotonically-increasing `++ s_last_id` semantics.
 static S_LAST_ID: AtomicUsize = AtomicUsize::new(0);
 
+/// The last id given out.
+pub fn last_id() -> usize {
+    S_LAST_ID.load(Ordering::SeqCst)
+}
+
+/// Gives back every id after `last`, a [`last_id`] of before: the next object has the one after it.
+pub fn give_ids_back_to(last: usize) {
+    S_LAST_ID.store(last, Ordering::SeqCst);
+}
+
 /// Runs `f`, which makes objects that do not outlive it, and gives their ids back. For a step that reads the run's own
 /// model in C++ and builds one of its own here. Not while another thread makes objects.
 pub fn with_ids_given_back<R>(f: impl FnOnce() -> R) -> R {

@@ -11,6 +11,7 @@ use crate::print_apply::print_config_diffs;
 use crate::print_config::enums::{DraftShield, SkirtType};
 use crate::print_object::object_has_brim;
 use crate::print_region::collect_object_printing_extruders;
+use libslic3r::app_slice::run_exports::{ExportedPlate, FirstLayerBox};
 use libslic3r::bounding_box::{BoundingBox, BoundingBoxf3};
 use libslic3r::clipper_utils::{self, OffsetJoinType};
 use libslic3r::config::{CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionInt, ConfigOptionInts, ConfigOptionPercent, ConfigOptionString, ConfigOptionStrings, DynamicConfig};
@@ -43,9 +44,12 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
     live.set_status(80, "Generating G-code");
     let model = model_with_convex_hulls(live).map_err(libslic3r::Error::Slicing)?;
     let print = Print::new(live, &model).map_err(libslic3r::Error::Slicing)?;
-    let exported = crate::g_code::GCode::do_export(&print)
+    let mut exported = crate::g_code::GCode::do_export(&print)
         .map_err(|thrown| libslic3r::Error::Export(libslic3r::app_slice::ExportSlicingError { kind: thrown.kind, message: thrown.message }))?;
-    std::fs::write(output_path, exported.gcode)?;
+    std::fs::write(output_path, &exported.gcode)?;
+    if live.keeps_exported_plate.is_some() {
+        live.set_exported_plate(print.exported_plate(&mut exported));
+    }
     let result = &exported.result;
     live.set_export_result(
         result.print_statistics.clone(),
@@ -302,6 +306,50 @@ impl<'a> Print<'a> {
 
     pub fn wipe_tower_data(&self) -> &WipeTowerData {
         &self.m_wipe_tower.wipe_tower_data
+    }
+
+    /// What `record_plate_for_export` (src/cli_plate_report.cpp:367-531) reads of the print and of its result. The ids of the
+    /// objects are their places here; `Print::name_exported_objects` of the live print gives them the print objects' own.
+    fn exported_plate(&self, exported: &mut crate::g_code::do_export::Exported) -> ExportedPlate {
+        let mut result = exported.result.clone_without_moves();
+        result.label_object_enabled = exported.label_object_enabled;
+        let first_layer_boxes = (0..self.objects().len())
+            .map(|object_idx| {
+                let (mut area, mut layer_height) = (0f32, 0f32);
+                if let Some(layer) = self.objects()[object_idx].layers.first() {
+                    layer_height = layer.height as f32;
+                    for slice in &layer.lslices {
+                        area = (f64::from(area) + slice.area()) as f32;
+                    }
+                }
+                let name = self.instances_of(object_idx).first().map_or_else(String::new, |instance| instance.model_object.name.clone());
+                FirstLayerBox { id: object_idx, name, area, layer_height, bbox: self.object_first_layer_bbox(object_idx) }
+            })
+            .collect();
+        let corners = if self.has_wipe_tower() { self.first_layer_wipe_tower_corners() } else { Vec::new() };
+        ExportedPlate {
+            result,
+            total_weight: exported.print_statistics.total_weight,
+            is_support_used: false,
+            filament_maps: Vec::new(),
+            used_mixed_filaments: Vec::new(),
+            first_extruder: self.tool_ordering().first_extruder(),
+            first_layer_boxes,
+            wipe_tower_corners: corners.first().copied().zip(corners.get(2).copied()),
+            config: self.config().clone(),
+            statistics: None,
+        }
+    }
+
+    /// Print.cpp:2351-2373 `PrintObject::get_first_layer_bbox`, the box alone.
+    fn object_first_layer_bbox(&self, object_idx: usize) -> libslic3r::geometry::BoundingBox {
+        use libslic3r::geometry::BoundingBox;
+        if self.object_has_brim(object_idx) {
+            return self.live.instance_brims.get(object_idx).map_or_else(BoundingBox::new, |brims| brims.first_layer_box);
+        }
+        self.instances_of(object_idx).first().map(get_first_layer_bbox).filter(|bbox| bbox.defined).map_or_else(BoundingBox::new, |bbox| {
+            BoundingBox::from_points_minmax(bbox.min, bbox.max)
+        })
     }
 
     pub fn tool_ordering(&self) -> &ToolOrdering {

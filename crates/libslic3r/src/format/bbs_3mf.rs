@@ -172,6 +172,8 @@ pub struct PlateData {
     /// bbs_3mf.hpp:86
     pub pick_file: String,
     // bbs_3mf.hpp:87-88  pattern_thumbnail / pattern_file (commented out in C++)
+    /// OrcaSlicer's bbs_3mf.hpp `std::string statistics;`: the JSON of `--export-statistics`
+    pub statistics: String,
     /// bbs_3mf.hpp:89
     pub pattern_bbox_file: String,
     /// bbs_3mf.hpp:90
@@ -273,6 +275,7 @@ impl PlateData {
             plate_thumbnail: ThumbnailData::new(),
             top_file: String::new(),
             pick_file: String::new(),
+            statistics: String::new(),
             pattern_bbox_file: String::new(),
             gcode_prediction: String::new(),
             gcode_weight: String::new(),

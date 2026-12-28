@@ -5,10 +5,12 @@
 //! object of every print object.
 
 use super::{faithful, skirt_brim, PrintObject};
+use crate::app_slice::run_exports::{ExportedPlate, FirstLayerBox};
 use crate::config_access::ConfigAccess;
 use crate::extrusion_entity::ExtrusionEntityType;
 use crate::g_code::do_export::PlannedTools;
 use crate::g_code::gcode_class::{sort_object_instances_by_model_order, GCode};
+use crate::gcode::g_code_processor::GCodeProcessorResult;
 use crate::gcode::seam_placer::{SeamPlacer, SeamPlacerConfig, SeamPosition, SeamPositionMode};
 use crate::layer::{Layer, LayerRegion};
 use crate::object_id::ObjectID;
@@ -205,6 +207,12 @@ impl super::Print {
             PlannedTools::ByLayer(orderings.pop().ok_or_else(|| crate::Error::GCode("The print has no tool ordering".to_owned()))?)
         };
 
+        // `m_tool_ordering` of a print by object without a tower is empty (Print.cpp:2567-2582).
+        let first_extruder = match &tools {
+            PlannedTools::ByLayer(ordering) => ordering.first_extruder(),
+            PlannedTools::ByObject { .. } => None,
+        }
+        .unwrap_or(u32::MAX);
         let [origin_x, origin_y, _] = applied.get_plate_origin();
         let mut gcode = GCode::new();
         gcode.m_seam_placers = &seam_placers;
@@ -222,11 +230,43 @@ impl super::Print {
         })?;
         std::fs::write(output_path, exported.gcode)?;
 
-        let result = exported.result;
+        let mut result = exported.result;
         let printable = exported.filament_printable;
+        if self.keeps_exported_plate.is_some() {
+            self.set_exported_plate(exported_plate(applied, &mut result, exported.print_statistics.total_weight, first_extruder));
+        }
         self.set_export_check(result.gcode_check_result, result.limit_filament_maps, (printable.conflict_filament, printable.plate_name));
         let plate_times = crate::app_slice::plate_report::plate_times_bambu(&result.print_statistics);
         self.set_export_result(result.print_statistics, result.filament_densities, result.warnings, result.timelapse_warning_code, plate_times);
         Ok(())
+    }
+}
+
+/// What `record_plate_for_export` (src/cli_plate_report.cpp:367-531) reads of the print and of its result.
+fn exported_plate(applied: &faithful::Print, result: &mut GCodeProcessorResult, total_weight: f64, first_extruder: u32) -> ExportedPlate {
+    let mut kept = result.clone_without_moves();
+    // Print.cpp:2856, once the G-code is written.
+    kept.nozzle_group_result = applied.get_layered_nozzle_group_result();
+    let first_layer_boxes = applied
+        .m_objects
+        .iter()
+        .map(|object| {
+            let (mut area, mut layer_height, mut name) = (0f32, 0f32, String::new());
+            let bbox = object.get_first_layer_bbox(applied, &mut area, &mut layer_height, &mut name);
+            FirstLayerBox { id: object.id().id, name, area, layer_height, bbox }
+        })
+        .collect();
+    let corners = if applied.has_wipe_tower() { applied.first_layer_wipe_tower_corners(true) } else { Vec::new() };
+    ExportedPlate {
+        result: kept,
+        total_weight,
+        is_support_used: applied.is_support_used(),
+        filament_maps: applied.get_filament_maps(),
+        used_mixed_filaments: applied.get_slice_used_mixed_filaments().clone(),
+        first_extruder,
+        first_layer_boxes,
+        wipe_tower_corners: corners.first().copied().zip(corners.get(2).copied()),
+        config: applied.config().clone(),
+        statistics: None,
     }
 }
