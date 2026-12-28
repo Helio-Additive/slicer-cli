@@ -307,7 +307,8 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     let mut no_check: Option<bool> = None;
     let mut allow_rotations = false;
     let mut project_settings_as_saved = false;
-    let mut part_c = PartCOptions::default();
+    // cli_startup.cpp 225: several filaments on one plate unless the flag says no.
+    let mut part_c = PartCOptions { arrange: -1, allow_multicolor_oneplate: true, ..Default::default() };
     let mut parse_options = true;
     let multiple_models = || {
         (
@@ -560,13 +561,14 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     {
         return Err((refusal("--slice"), CLI_INVALID_PARAMS));
     }
-    if inputs.is_empty() {
+    if inputs.is_empty() && part_c.load_assemble_list.is_empty() {
         return Err((
             format!("No model file was given. Run {PROGRAM} --help for the call."),
             CLI_INVALID_PARAMS,
         ));
     }
-    let input = inputs.remove(0);
+    // The assemble list stands in for the model files.
+    let input = if inputs.is_empty() { PathBuf::new() } else { inputs.remove(0) };
     Ok(Request::Slice(SliceRequest {
         input,
         more_inputs: inputs,
@@ -613,6 +615,7 @@ pub struct PartCOptions {
     pub transforms: Vec<&'static str>,
     /// Every option given, by its key.
     pub given: std::collections::BTreeSet<&'static str>,
+    /// `--arrange`: 0 off, 1 forced, any other number automatic; -1 when it was not given.
     pub arrange: i32,
     pub repetitions: i32,
     pub orient: i32,
@@ -638,6 +641,8 @@ pub struct PartCOptions {
     pub calib: crate::calib_args::CalibOptions,
     /// `--load-custom-gcodes`
     pub load_custom_gcodes: String,
+    /// `--load-assemble-list`: the file whose list the run builds its plates from (`assemble_list_file`).
+    pub load_assemble_list: String,
     /// `--import-positions`
     pub import_positions: String,
     /// `--allow-rotations` was given.
@@ -645,7 +650,7 @@ pub struct PartCOptions {
 }
 
 /// The flags of the engine's own definitions, by flag: the key, and whether it is a transform.
-const MODEL_FLAGS: [(&str, &str, bool); 21] = [
+const MODEL_FLAGS: [(&str, &str, bool); 22] = [
     ("arrange", "arrange", true),
     ("repetitions", "repetitions", true),
     ("ensure-on-bed", "ensure_on_bed", true),
@@ -662,6 +667,7 @@ const MODEL_FLAGS: [(&str, &str, bool); 21] = [
     ("allow-multicolor-oneplate", "allow_multicolor_oneplate", false),
     ("avoid-extrusion-cali-region", "avoid_extrusion_cali_region", false),
     ("load-custom-gcodes", "load_custom_gcodes", false),
+    ("load-assemble-list", "load_assemble_list", false),
     // Only of Bambu Studio (BAMBU_ONLY_FLAGS).
     ("import-positions", "import_positions", false),
     // Only of OrcaSlicer (ORCA_ONLY_FLAGS).
@@ -784,6 +790,7 @@ impl PartCOptions {
             "ground_face_normal" => self.ground_face_normal = value.to_owned(),
             "ground_face_point" => self.ground_face_point = value.to_owned(),
             "load_custom_gcodes" => self.load_custom_gcodes = value.to_owned(),
+            "load_assemble_list" => self.load_assemble_list = value.to_owned(),
             "import_positions" => self.import_positions = value.to_owned(),
             "skip_objects" | "clone_objects" => {
                 let ids = if key == "skip_objects" { &mut self.skip_objects } else { &mut self.clone_objects };

@@ -5066,7 +5066,7 @@ impl Model {
             let filament_id0 = filament_id_at(&face, i, 0);
             let filament_id1 = filament_id_at(&face, i, 1);
             let filament_id2 = filament_id_at(&face, i, 2);
-            if filament_id0 <= 1 && filament_id1 <= 1 && filament_id2 <= 1 {
+            if crate::engine::engine().obj_vertex_colors_leave_unpainted([filament_id0, filament_id1, filament_id2], first_extruder_id) {
                 continue;
             }
             let mut vertex_color_case: Option<VertexColorCase> = None;
@@ -5168,7 +5168,7 @@ impl Model {
                 None => face_filament_ids[i] as i32,
                 Some(filament_id_callback) => filament_id_callback(volume_id, i as i32, 0),
             };
-            if filament_id < 1 {
+            if crate::engine::engine().obj_face_color_leaves_unpainted(filament_id, first_extruder_id) {
                 continue;
             }
             let mut result = String::new();

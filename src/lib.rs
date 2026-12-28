@@ -10,6 +10,7 @@
 //!   one job through `slicer_cli` and through the Rust engine so the two
 //!   G-codes can be scored against each other.
 
+mod cli_assemble;
 mod cli_command_line;
 mod cli_engine_info;
 mod cli_gcode_timing;
@@ -26,4 +27,5 @@ mod cli_slice_plate;
 mod desktop_presets;
 pub mod engine_choice;
 pub mod engine_cli;
+mod nlohmann;
 pub mod parity;

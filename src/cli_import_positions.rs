@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use libslic3r::app_slice::cli_plate_plan::{ProjectPlates, MAX_PLATE_COUNT};
 use libslic3r::app_slice::{emit_event, run_steps::RunStepRefusal};
-use libslic3r::config::{nlohmann_json_parse, nlohmann_type_name, ConfigOptionBool, ConfigOptionFloats, ConfigOptionResolver, ConfigOptionString};
+use libslic3r::config::{nlohmann_json_parse, ConfigOptionBool, ConfigOptionFloats, ConfigOptionResolver, ConfigOptionString};
 use libslic3r::geometry::{geometry::Vec3d, Vec2d};
 use libslic3r::model::Model;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
@@ -13,69 +13,13 @@ use libslic3r::utils::{CLI_DATA_FILE_ERROR, CLI_FILE_NOTFOUND, CLI_INVALID_PARAM
 use serde_json::{json, Value};
 
 use crate::cli_command_line::PartCOptions;
+use crate::nlohmann::{bool_of, double_of, double_or, elements, int_or, text_of, value};
 
 /// The flags that place the objects themselves.
 const CONFLICT_OPTS: [&str; 15] = [
     "arrange", "orient", "rotate", "rotate_x", "rotate_y", "scale", "repetitions", "convert_unit", "assemble", "ensure_on_bed", "clone_objects",
     "load_assemble_list", "allow_rotations", "allow_multicolor_oneplate", "avoid_extrusion_cali_region",
 ];
-
-/// `json::value(key, default)`: the value under `key`, `None` without one. Only an object has it.
-fn value<'a>(j: &'a Value, key: &str) -> Result<Option<&'a Value>, String> {
-    match j {
-        Value::Object(map) => Ok(map.get(key)),
-        _ => Err(format!("[json.exception.type_error.306] cannot use value() with {}", nlohmann_type_name(j))),
-    }
-}
-
-fn wrong_type(wanted: &str, j: &Value) -> String {
-    format!("[json.exception.type_error.302] type must be {wanted}, but is {}", nlohmann_type_name(j))
-}
-
-/// `get<std::string>()`
-fn text_of(j: &Value) -> Result<&str, String> {
-    j.as_str().ok_or_else(|| wrong_type("string", j))
-}
-
-/// `get<double>()`
-fn double_of(j: &Value) -> Result<f64, String> {
-    j.as_f64().ok_or_else(|| wrong_type("number", j))
-}
-
-/// `get<int>()`: a number is cut to an int, and a boolean is one too.
-fn int_of(j: &Value) -> Result<i32, String> {
-    match j {
-        Value::Bool(on) => Ok(i32::from(*on)),
-        Value::Number(number) => Ok(match number.as_i64().or_else(|| number.as_u64().map(|v| v as i64)) {
-            Some(whole) => whole as i32,
-            None => number.as_f64().unwrap_or(0.) as i32,
-        }),
-        _ => Err(wrong_type("number", j)),
-    }
-}
-
-/// `get<bool>()`
-fn bool_of(j: &Value) -> Result<bool, String> {
-    j.as_bool().ok_or_else(|| wrong_type("boolean", j))
-}
-
-fn int_or(j: &Value, key: &str, default: i32) -> Result<i32, String> {
-    value(j, key)?.map_or(Ok(default), int_of)
-}
-
-fn double_or(j: &Value, key: &str, default: f64) -> Result<f64, String> {
-    value(j, key)?.map_or(Ok(default), double_of)
-}
-
-/// The elements a range-based loop over `j` visits.
-fn elements(j: &Value) -> Vec<&Value> {
-    match j {
-        Value::Null => Vec::new(),
-        Value::Array(items) => items.iter().collect(),
-        Value::Object(map) => map.values().collect(),
-        _ => vec![j],
-    }
-}
 
 /// `import_positions`: the number of plates the run has then, `None` when the flag names no file. `project` holds the plates of a
 /// project file.

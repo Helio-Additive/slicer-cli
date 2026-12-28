@@ -1207,6 +1207,30 @@ impl Engine for SnapmakerOrca {
         Some(front_end::project_towers(job, config))
     }
 
+    fn front_end_assemble_tower(
+        &self, global_model: &::libslic3r::model::Model, config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig, plate_index: usize,
+        filaments: usize, plate_size: (i32, i32),
+    ) -> Option<::libslic3r::app_slice::cli_plate_plan::PlacedTower> {
+        Some(front_end::assemble_tower(global_model, config, plate_index, filaments, plate_size))
+    }
+
+    /// Model.cpp:3365-3367
+    fn obj_vertex_colors_leave_unpainted(&self, corners: [i32; 3], first_extruder_id: Option<u8>) -> bool {
+        corners.iter().all(|&filament| first_extruder_id.is_some_and(|first| filament == i32::from(first)))
+    }
+
+    /// Model.cpp:3455
+    fn obj_face_color_leaves_unpainted(&self, filament_id: i32, first_extruder_id: Option<u8>) -> bool {
+        first_extruder_id.is_some_and(|first| filament_id == i32::from(first))
+    }
+
+    fn front_end_assemble_tower_inside_plate(
+        &self, model: &::libslic3r::model::Model, config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig, plate_index: usize,
+    ) -> bool {
+        front_end::assemble_tower_inside_plate(model, config, plate_index);
+        true
+    }
+
     fn front_end_keeps_empty_plates_between(&self) -> bool {
         // PartPlate.cpp 6018-6037 of OrcaSlicer, the same here
         true

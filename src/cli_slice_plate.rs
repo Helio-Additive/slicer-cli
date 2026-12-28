@@ -10,7 +10,7 @@ use libslic3r::app_slice::run_steps::{self, ArrangeSwitches, RunPlate, RunStepRe
 use libslic3r::app_slice::{emit_event, ModelLoadRefusal};
 use libslic3r::model::Model;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
-use libslic3r::utils::{CLI_DATA_FILE_ERROR, CLI_FILE_NOTFOUND, CLI_NO_SUITABLE_OBJECTS_AFTER_SKIP};
+use libslic3r::utils::{CLI_DATA_FILE_ERROR, CLI_FILE_NOTFOUND, CLI_INVALID_PARAMS, CLI_NO_SUITABLE_OBJECTS_AFTER_SKIP};
 use serde_json::json;
 
 use crate::cli_command_line::PartCOptions;
@@ -24,6 +24,8 @@ pub(crate) struct PlateSteps<'a> {
     pub allow_rotations: bool,
     /// The first input is a project and model files follow it.
     pub model_files_after_project: bool,
+    /// The plates of `--load-assemble-list` (`CliRunContext::g_assemble`).
+    pub assemble: Option<crate::cli_assemble::AssembleList>,
     /// `PlateOutcome::error_reason`: the sentences the steps found.
     failure_reason: RefCell<Vec<String>>,
     /// `PlateOutcome::duplicate_count`
@@ -35,7 +37,7 @@ impl<'a> PlateSteps<'a> {
     pub fn new(options: &'a PartCOptions, inputs: &'a [PathBuf], allow_rotations: bool) -> Self {
         let model_files_after_project =
             inputs.len() > 1 && libslic3r::app_slice::classify_3mf(&inputs[0]) == libslic3r::app_slice::ThreeMfKind::Project;
-        Self { options, inputs, allow_rotations, model_files_after_project, failure_reason: Default::default(), duplicate_count: Cell::new(0), objects_arranged: Cell::new(false) }
+        Self { options, inputs, allow_rotations, model_files_after_project, assemble: None, failure_reason: Default::default(), duplicate_count: Cell::new(0), objects_arranged: Cell::new(false) }
     }
 
     /// cli_slice_plate.cpp 98-139 `transform_loaded_objects`
@@ -197,11 +199,35 @@ impl RunSteps for PlateSteps<'_> {
         })
     }
 
+    /// cli_load_slice_inputs.cpp 356-366 and 464-471
+    fn check_assembled_filaments(&self, filament_count: usize) -> Result<()> {
+        let Some(list) = &self.assemble else { return Ok(()) };
+        if crate::engine_choice::current().name == "bambu" && !list.colours.is_empty() {
+            let why = "The assemble list's OBJ files carry colours, which become filaments: give the filaments with --load-filaments.";
+            return Err(RunStepRefusal::new(CLI_INVALID_PARAMS, why).into());
+        }
+        match crate::cli_assemble::assemble_filament_refusal(&list.plates, filament_count) {
+            Some(why) => Err(RunStepRefusal::new(CLI_INVALID_PARAMS, why).into()),
+            None => Ok(()),
+        }
+    }
+
     fn prepare(&self, model: &mut Model, config: &mut DynamicPrintConfig, plate: &RunPlate, project: Option<&ProjectPlates<'_>>) -> Result<Option<ProjectPlan>> {
         // cli_load_slice_inputs.cpp 472-480
         if self.options.given_flag("load_custom_gcodes") {
             let plate_to_slice = if plate.slice_mode { plate.slice_plate } else { plate.plate_id };
             crate::cli_load_custom_gcodes::apply_custom_gcodes(&self.options.load_custom_gcodes, plate_to_slice, model)?;
+        }
+        // cli_slice_plate.cpp 138-147 and 346-424: the plates of an assemble list, which have an arrange of their own.
+        if let Some(assembled) = project.and_then(|project| project.assembled) {
+            let plan = assembled.place(model, config);
+            self.transform_loaded_objects(model, plate)?;
+            self.simplify_and_check_models(model)?;
+            if assembled.arrange(model, config, &plan, plate.plate_id, &self.switches(), self.allow_rotations)? {
+                self.objects_arranged.set(true);
+            }
+            crate::cli_run_steps::ensure_on_bed_if_asked(self.options, model);
+            return Ok(Some(plan));
         }
         self.transform_loaded_objects(model, plate)?;
         self.simplify_and_check_models(model)?;

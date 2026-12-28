@@ -174,7 +174,7 @@ pub use project_presets::preset_resolution_failed_event;
 mod project_slice;
 pub use cli_model_load::{classify_3mf, other_app_project, ThreeMfKind};
 pub use cli_project_archive::{count_3mf_plates, read_zip_member};
-pub use project::{slice_mode_project_for_cli, SliceModeFailure};
+pub use project::{slice_mode_assemble_list_for_cli, slice_mode_project_for_cli, SliceModeFailure};
 pub use project_load::ProjectRefusal;
 pub mod engine_events;
 pub mod plate_checks;
@@ -202,6 +202,8 @@ struct ImportedProject {
     loaded: Option<project_load::LoadedSettings>,
     /// The model with the objects of the model files after the project, where the run has any.
     with_model_files: std::cell::OnceCell<crate::model::Model>,
+    /// The plates of `--load-assemble-list`, where the run is made of one.
+    assembled: Vec<cli_plate_plan::AssembledPlate>,
     /// The model and the towers once the run's steps are done ([`run_steps::RunSteps::prepare`]), which a run does once.
     prepared: std::cell::OnceCell<project::PreparedProject>,
 }
@@ -671,7 +673,7 @@ fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStr
     model.set_backup_path("detach");
     // src/cli_load_project_archive.cpp:141-144: a project line without a key is not a setting.
     substitutions.unrecogized_keys.retain(|key| !key.is_empty());
-    Ok(ImportedProject { model, config, plates, presets, file_version, is_bbl_3mf, substitutions, loaded: None, with_model_files: Default::default(), prepared: Default::default() })
+    Ok(ImportedProject { model, config, plates, presets, file_version, is_bbl_3mf, substitutions, loaded: None, with_model_files: Default::default(), prepared: Default::default(), assembled: Vec::new() })
 }
 
 /// Slice a model file to G-code using a BambuStudio `project_settings.config` JSON.
@@ -2906,6 +2908,76 @@ fn cli_model_files_object_id(_n: usize, k: usize) -> usize {
     first + per_file * k
 }
 
+/// Whether the run maps its filaments to nozzles as slicer_cli does (gate EXPLICIT_NOZZLE_MAPPING).
+fn maps_nozzles_explicitly() -> bool {
+    crate::engine::engine().front_end_maps_filaments_to_nozzles() && crate::faithful_gate("EXPLICIT_NOZZLE_MAPPING")
+}
+
+/// The settings of a run without a project, as its settings file and the front end's own defaults make them.
+struct SettingsWithoutProject {
+    value: serde_json::Value,
+    /// The file states a nozzle for each filament.
+    nozzle_map: bool,
+    /// The parent the file names, where the run laid the file over its values.
+    parent: Option<String>,
+}
+
+/// The settings of the settings file of a run of model files or of `--load-assemble-list`. `report`: what the reading found is said;
+/// `of_printer` chooses the printer's settings by its nozzle.
+fn settings_without_project(
+    settings_json: &Path, job: &CliJobSettings<'_>, report: bool, of_printer: impl FnOnce(&mut serde_json::Value) -> Result<()>,
+) -> Result<SettingsWithoutProject> {
+    let json_config_pin = crate::faithful_gate("CLI_JSON_CONFIG_PIN");
+    // Load BambuStudio project_settings.config JSON.
+    info!("Loading BambuStudio settings from {:?}", settings_json);
+    // CLI_JSON_CONFIG_PIN (faithful): the file as cli_json_config.cpp reads it, and the records of the model files and
+    // of the settings file in every run, not in the slice mode alone. `=0`: the file's values as they stand.
+    let mut settings_value: serde_json::Value = if json_config_pin {
+        match settings_file::read_json_config(settings_json, report) {
+            Some(file) => settings_file::load_json_config(settings_json, file, report),
+            None => serde_json::Value::Object(Default::default()),
+        }
+    } else {
+        let settings_str = fs::read_to_string(settings_json)
+            .with_context(|| format!("Failed to read settings: {:?}", settings_json))?;
+        serde_json::from_str(&settings_str)
+            .with_context(|| format!("Failed to parse settings JSON: {:?}", settings_json))?
+    };
+    // R1036 CONFIG_STRINGS_LIST_SPLIT (faithful): the strings lists as slicer_cli's load_json_config reads them.
+    if crate::faithful_gate("CONFIG_STRINGS_LIST_SPLIT") {
+        split_strings_lists_as_load_json_config(&mut settings_value);
+    }
+    if crate::engine::engine().config_base_converts_fan_settings() && crate::faithful_gate("CONFIG_LOAD_FROM_JSON_FAN_FALLBACK") {
+        apply_load_from_json_fan_fallbacks(&mut settings_value);
+    }
+    // R1027 (gate CLI_SET_DEFAULT_CONFIG_KEYS): slicer_cli lays the settings file over
+    // set_default_config (main.cpp 8307, 1111-1376), so the keys it adds stand where the file
+    // has none.
+    if crate::engine::engine().front_end_sets_filament_defaults() && crate::faithful_gate("CLI_SET_DEFAULT_CONFIG_KEYS") {
+        if let Some(map) = settings_value.as_object_mut() {
+            set_default_config_keys(&DynamicPrintConfig::full_print_config(), map);
+        }
+    }
+    if crate::faithful_gate("EXPORT_EXTRUSION_MODE") {
+        if let Some(value) = settings_value.get(EXTRUSION_MODE) {
+            let relative = external_extrusion_mode(settings_json, value).unwrap_or(true);
+            settings_value[EXTRUSION_MODE] = u8::from(relative).to_string().into();
+        }
+    }
+    of_printer(&mut settings_value)?;
+    let nozzle_map = maps_nozzles_explicitly() && read_external_nozzle_map(&mut settings_value);
+    let file_states_plate = settings_value.get("curr_bed_type").is_some();
+    let parent = job.apply_file_parent(Some(settings_json), &mut settings_value)?;
+    if json_config_pin && parent.is_none() {
+        // cli_named_presets.cpp:104-107: the name comes into the settings with the parent's values, and not without them.
+        if let Some(map) = settings_value.as_object_mut() {
+            map.remove("inherits");
+        }
+    }
+    apply_printer_default_plate(job, file_states_plate, &mut settings_value);
+    Ok(SettingsWithoutProject { value: settings_value, nozzle_map, parent })
+}
+
 /// [`slice_stl_print`] for one or (with `arrange`, R1032, gate CLI_SEVERAL_MODEL_FILES, faithful from R1033) several model files.
 fn slice_stl_print_files(
     inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
@@ -2945,57 +3017,11 @@ fn slice_stl_print_files(
     }
     info!("Loaded {} triangles", mesh.triangle_count());
 
-    // Load BambuStudio project_settings.config JSON.
-    info!("Loading BambuStudio settings from {:?}", settings_json);
-    // CLI_JSON_CONFIG_PIN (faithful): the file as cli_json_config.cpp reads it, and the records of the model files and
-    // of the settings file in every run, not in the slice mode alone. `=0`: the file's values as they stand.
-    let mut settings_value: serde_json::Value = if json_config_pin {
-        match settings_file::read_json_config(settings_json, true) {
-            Some(file) => settings_file::load_json_config(settings_json, file, true),
-            None => serde_json::Value::Object(Default::default()),
-        }
-    } else {
-        let settings_str = fs::read_to_string(settings_json)
-            .with_context(|| format!("Failed to read settings: {:?}", settings_json))?;
-        serde_json::from_str(&settings_str)
-            .with_context(|| format!("Failed to parse settings JSON: {:?}", settings_json))?
-    };
-    // R1036 CONFIG_STRINGS_LIST_SPLIT (faithful): the strings lists as slicer_cli's load_json_config reads them.
-    if crate::faithful_gate("CONFIG_STRINGS_LIST_SPLIT") {
-        split_strings_lists_as_load_json_config(&mut settings_value);
-    }
-    if crate::engine::engine().config_base_converts_fan_settings() && crate::faithful_gate("CONFIG_LOAD_FROM_JSON_FAN_FALLBACK") {
-        apply_load_from_json_fan_fallbacks(&mut settings_value);
-    }
-    // R1027 (gate CLI_SET_DEFAULT_CONFIG_KEYS): slicer_cli lays the settings file over
-    // set_default_config (main.cpp 8307, 1111-1376), so the keys it adds stand where the file
-    // has none.
-    if crate::engine::engine().front_end_sets_filament_defaults() && crate::faithful_gate("CLI_SET_DEFAULT_CONFIG_KEYS") {
-        if let Some(map) = settings_value.as_object_mut() {
-            set_default_config_keys(&DynamicPrintConfig::full_print_config(), map);
-        }
-    }
-    if crate::faithful_gate("EXPORT_EXTRUSION_MODE") {
-        if let Some(value) = settings_value.get(EXTRUSION_MODE) {
-            let relative = external_extrusion_mode(settings_json, value).unwrap_or(true);
-            settings_value[EXTRUSION_MODE] = u8::from(relative).to_string().into();
-        }
-    }
-    if nozzle.is_some() {
-        resolve_project_printer(input, Some(settings_json), None, &mut settings_value, None)?;
-    }
     // main.cpp:9438-9593: the check of the settings' values before anything slices (FRONT_END_CONFIG_VALIDATE_PIN).
-    let map_gate = crate::engine::engine().front_end_maps_filaments_to_nozzles() && crate::faithful_gate("EXPLICIT_NOZZLE_MAPPING");
-    let supplied = map_gate && read_external_nozzle_map(&mut settings_value);
-    let file_states_plate = settings_value.get("curr_bed_type").is_some();
-    let parent = job.apply_file_parent(Some(settings_json), &mut settings_value)?;
-    if json_config_pin && parent.is_none() {
-        // cli_named_presets.cpp:104-107: the name comes into the settings with the parent's values, and not without them.
-        if let Some(map) = settings_value.as_object_mut() {
-            map.remove("inherits");
-        }
-    }
-    apply_printer_default_plate(&job, file_states_plate, &mut settings_value);
+    let map_gate = maps_nozzles_explicitly();
+    let SettingsWithoutProject { value: mut settings_value, nozzle_map: supplied, parent } = settings_without_project(settings_json, &job, true, |value| {
+        nozzle.map_or(Ok(()), |_| resolve_project_printer(input, Some(settings_json), None, value, None).map(|_| ()))
+    })?;
     let mut config = checked_job_config(&mut settings_value, overrides, nozzle)?;
     if crate::faithful_gate("CLI_SETTINGS_NOZZLE_STATS") {
         settle_extruder_nozzle_stats(&mut config, &mut settings_value, false)?;
@@ -9858,7 +9884,7 @@ fn cli_arrange_points(config: &DynamicPrintConfig, key: &str) -> Vec<crate::geom
 }
 
 /// main.cpp 3685-3699 `arrange_exclude_boxes`: one box per four points of `bed_exclude_area`.
-fn cli_arrange_exclude_boxes(config: &DynamicPrintConfig) -> Vec<crate::bounding_box::BoundingBoxf> {
+pub fn cli_arrange_exclude_boxes(config: &DynamicPrintConfig) -> Vec<crate::bounding_box::BoundingBoxf> {
     let area = cli_arrange_points(config, "bed_exclude_area");
     let mut boxes = Vec::new();
     let mut bx = crate::bounding_box::BoundingBoxf::new();
@@ -10012,7 +10038,7 @@ fn cli_arrange_estimate_wipe_tower_size(
 
 /// main.cpp 4425-4446 `tower_reach_box`: the plate's bounding box narrowed by every extruder's own area
 /// (`extruder_printable_area`), where every nozzle reaches.
-fn cli_tower_reach_box(config: &DynamicPrintConfig, area: &[crate::geometry::Vec2d]) -> crate::bounding_box::BoundingBoxf {
+pub fn cli_tower_reach_box(config: &DynamicPrintConfig, area: &[crate::geometry::Vec2d]) -> crate::bounding_box::BoundingBoxf {
     use crate::config::ConfigOptionResolver;
     let mut plate_bbox = crate::bounding_box::BoundingBoxf::new();
     for pt in area {
@@ -10038,8 +10064,8 @@ fn cli_tower_reach_box(config: &DynamicPrintConfig, area: &[crate::geometry::Vec
 fn cli_tower_default_corner(config: &DynamicPrintConfig, printer_model_id: &str) -> (f64, f64) {
     use crate::config::ConfigOptionResolver;
     let mut corner = (165., 250.);
-    // PrinterStructure::psI3 = 1 (PrintConfig.hpp)
-    if config.option("printer_structure").and_then(|o| o.get_int().ok()) == Some(1) {
+    let i3 = if crate::faithful_gate("TOWER_CORNER_I3") { crate::print_config::enums::PrinterStructure::PsI3 as i32 } else { 1 };
+    if config.option("printer_structure").and_then(|o| o.get_int().ok()) == Some(i3) {
         corner = (0., 250.);
     }
     if printer_model_id == "N9" {

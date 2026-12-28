@@ -8,7 +8,7 @@ use super::run_steps::RunSwitches;
 use super::*;
 use crate::arrange::{ArrangePolygon, ArrangePolygons};
 use crate::bounding_box::BoundingBoxf3;
-use crate::config::ConfigOptionResolver;
+use crate::config::{ConfigBase, ConfigOptionResolver};
 use crate::format::bbs_3mf::PlateData;
 use crate::geometry::geometry::Vec3d;
 use crate::model::Model;
@@ -41,6 +41,107 @@ pub struct ProjectPlates<'a> {
     pub(super) plates: &'a [PlateData],
     /// The program that wrote the file is Bambu Studio or OrcaSlicer.
     pub is_bbl_3mf: bool,
+    /// The plates are those of `--load-assemble-list`.
+    pub assembled: Option<AssembledRun<'a>>,
+}
+
+/// A plate of `--load-assemble-list` (cli_assemble.hpp `AssemblePlate`).
+#[derive(Clone)]
+pub struct AssembledPlate {
+    pub name: String,
+    /// Its own settings (`plate_params`).
+    pub config: DynamicPrintConfig,
+    pub need_arrange: bool,
+    /// The filaments its objects use.
+    pub filaments_count: usize,
+    /// How many of the objects of the list are its own: the list has them plate by plate.
+    pub objects: usize,
+}
+
+/// The plates of a run of `--load-assemble-list`.
+#[derive(Clone, Copy)]
+pub struct AssembledRun<'a> {
+    pub plates: &'a [AssembledPlate],
+    /// The objects as the list has them.
+    pub(super) model: &'a Model,
+    /// The flags state the place of the prime tower (`has_wipe_tower_position`, src/cli_slice_plate.cpp:393-397). A file of
+    /// `--config` does not count.
+    pub(super) tower_stated: bool,
+    /// A flag was given for the setting.
+    pub(super) flag_given: &'a dyn Fn(&str) -> bool,
+}
+
+impl AssembledRun<'_> {
+    /// cli_slice_plate.cpp:138-147: the plates at their places in the plate grid of this printer's bed
+    /// (PartPlateList::compute_origin, PartPlate.cpp 4306-4341), now that the bed is known.
+    pub fn place(&self, model: &mut Model, config: &DynamicPrintConfig) -> ProjectPlan {
+        let version = crate::semver::Semver::default();
+        let grid = PlateLayout::new(config, &version, self.plates.len());
+        let mut plan = ProjectPlan { file_plate_count: self.plates.len(), ..Default::default() };
+        let mut next = 0;
+        for (index, plate) in self.plates.iter().enumerate() {
+            let origin = grid.grid_origin(index);
+            let mut members = Vec::new();
+            for (at, object) in model.objects.iter_mut().enumerate().skip(next).take(plate.objects) {
+                for (instance_at, instance) in object.instances.iter_mut().enumerate() {
+                    let offset = instance.get_offset();
+                    instance.set_offset(&Vec3d::new(offset.x + origin.0, offset.y + origin.1, offset.z));
+                    members.push((at, instance_at));
+                }
+                object.invalidate_bounding_box();
+            }
+            next += plate.objects;
+            plan.members.push(members);
+            plan.origins.push(origin);
+        }
+        plan
+    }
+
+    /// cli_slice_plate.cpp:344-420, in `arrange_plate_instances`: the plates of the list take the list's own arrange in place of
+    /// `--arrange` and `--repetitions` (BambuStudio.cpp 5326-5557; OrcaSlicer.cpp 4582-4816), every plate of the run in its own
+    /// frame. `plate_id` is the plate whose settings `config` has, 0 for the settings of the run. Returns whether a plate was
+    /// arranged.
+    pub fn arrange(
+        &self, model: &mut Model, config: &mut DynamicPrintConfig, plan: &ProjectPlan, plate_id: i32, switches: &RunSwitches, allow_rotations: bool,
+    ) -> anyhow::Result<bool> {
+        let mut arranged = false;
+        let mut next = 0;
+        for (index, plate) in self.plates.iter().enumerate() {
+            // A plate of `--slice 0` reads its own settings over the run's, as its own slice does.
+            let mut own = None;
+            if plate_id == 0 {
+                let keys: Vec<String> = plate.config.keys().into_iter().filter(|key| !(self.flag_given)(key)).collect();
+                own.insert(config.clone()).apply_only(&plate.config, &keys, true)?;
+            }
+            let config_k = own.as_mut().unwrap_or(config);
+            let mut on_plate = crate::object_id::with_ids_given_back(Model::new);
+            on_plate.objects = model.objects.drain(next..next + plate.objects).collect();
+            let done = run_steps::on_plate(&mut on_plate, plan.origins[index], |on_plate| -> anyhow::Result<bool> {
+                if plate.need_arrange {
+                    cli_plate_arrange::arrange_assemble_plate(on_plate, config_k, index, plate.filaments_count, self.model, switches, allow_rotations)?;
+                    return Ok(true);
+                }
+                // The objects keep the list's positions; a plate of several filaments gets the tower's default corner unless a
+                // position was given.
+                let belt_printer = config_k.option("belt_printer").and_then(|option| option.get_bool().ok()).unwrap_or(false);
+                if !belt_printer && !run_steps::prints_by_object(config_k) && plate.filaments_count > 1 && !self.tower_stated {
+                    cli_plate_arrange::assemble_tower_inside_plate(on_plate, config_k, index);
+                }
+                Ok(false)
+            });
+            model.objects.splice(next..next, on_plate.objects.drain(..));
+            next += plate.objects;
+            arranged |= done?;
+            // The plate's tower entry goes into the run's settings.
+            if let Some(own) = &own {
+                let place = |key: &str| cli_arrange_floats(own.option(key)).get(index).copied();
+                if let (Some(x), Some(y)) = (place("wipe_tower_x"), place("wipe_tower_y")) {
+                    run_steps::set_tower_entry(config, index, (x, y));
+                }
+            }
+        }
+        Ok(arranged)
+    }
 }
 
 /// What the tower step of the project-wide arrangement reads ([`crate::engine::Engine::front_end_project_towers`]).
@@ -91,7 +192,7 @@ impl PlacedTower {
     }
 
     /// The fixed item of the arrangement.
-    fn item(&self, bed_idx: i32) -> ArrangePolygon {
+    pub(super) fn item(&self, bed_idx: i32) -> ArrangePolygon {
         // Point.hpp `scaled<coord_t>(float)`, in float.
         let scaled = |v: f32| (v / crate::libslic3r::scaling_factor() as f32) as crate::Coord;
         let (x, y, brim) = (self.x, self.y, self.brim_width);
@@ -144,30 +245,49 @@ pub fn towers_from_one_corner(
 /// The towers of Bambu Studio: for the filaments of the project and of `--load-filament-ids` (BambuStudio.cpp 2041-2046,
 /// 2083-2088).
 fn project_towers_bambu(job: &ProjectTowers<'_>, config: &mut DynamicPrintConfig) -> Vec<(usize, PlacedTower)> {
-    // libslic3r.h `WIPE_TOWER_MARGIN`
-    const MARGIN: f32 = 15.;
     let mut used: BTreeSet<i32> = (1..=job.file_filaments as i32).collect();
     used.extend(job.given_filaments);
     if used.is_empty() {
         return Vec::new();
     }
-    // The model id has no part here: the A2L's own corner is the desktop's.
-    let corner = cli_tower_default_corner(config, "");
-    let corner = ((corner.0 as f32).max(MARGIN), (corner.1 as f32).max(MARGIN));
+    let corner = corner_off_the_edges_bambu(config);
     towers_from_one_corner(config, job.file_plates, corner, &|config, plate_index| {
-        let wipe = cli_tower_wipe_params(config);
-        let size = cli_arrange_estimate_wipe_tower_size(
-            job.model, config, wipe.width as f64, wipe.volume, wipe.extruder_count, used.len() as i32, wipe.wrapping, None, &[], true, &[],
-        );
-        let mut brim_width = 0f32;
-        if let Some(brim) = config.option("prime_tower_brim_width") {
-            brim_width = brim.get_float().unwrap_or(0.) as f32;
-            if brim_width < 0. {
-                brim_width = crate::gcode::wipe_tower::WipeTower::get_auto_brim_by_height(size.z as f32);
-            }
-        }
-        PlacedTower::clamped(tower_of_plate(config, plate_index), (wipe.width, size.y as f32), brim_width, MARGIN, job.plate_size)
+        estimate_tower_bambu(job.model, config, plate_index, used.len(), job.plate_size)
     })
+}
+
+/// libslic3r.h `WIPE_TOWER_MARGIN` of Bambu Studio
+const BAMBU_WIPE_TOWER_MARGIN: f32 = 15.;
+
+/// The default corner kept off the near edges. The model id has no part here: the A2L's own corner is the desktop's.
+fn corner_off_the_edges_bambu(config: &DynamicPrintConfig) -> (f32, f32) {
+    let corner = cli_tower_default_corner(config, "");
+    ((corner.0 as f32).max(BAMBU_WIPE_TOWER_MARGIN), (corner.1 as f32).max(BAMBU_WIPE_TOWER_MARGIN))
+}
+
+/// cli_plate_arrange.cpp:1381-1440 `estimate_tower_polygon_global`
+fn estimate_tower_bambu(global_model: &Model, config: &DynamicPrintConfig, plate_index: usize, filaments: usize, plate_size: (i32, i32)) -> PlacedTower {
+    let wipe = cli_tower_wipe_params(config);
+    let size = cli_arrange_estimate_wipe_tower_size(
+        global_model, config, wipe.width as f64, wipe.volume, wipe.extruder_count, filaments as i32, wipe.wrapping, None, &[], true, &[],
+    );
+    let mut brim_width = 0f32;
+    if let Some(brim) = config.option("prime_tower_brim_width") {
+        brim_width = brim.get_float().unwrap_or(0.) as f32;
+        if brim_width < 0. {
+            brim_width = crate::gcode::wipe_tower::WipeTower::get_auto_brim_by_height(size.z as f32);
+        }
+    }
+    PlacedTower::clamped(tower_of_plate(config, plate_index), (wipe.width, size.y as f32), brim_width, BAMBU_WIPE_TOWER_MARGIN, plate_size)
+}
+
+/// cli_plate_arrange.cpp:1484-1507, in `arrange_assemble_plate`: Bambu Studio's tower of a plate of an assemble list.
+pub(super) fn assemble_tower_bambu(global_model: &Model, config: &mut DynamicPrintConfig, plate_index: usize, filaments: usize, plate_size: (i32, i32)) -> PlacedTower {
+    let corner = corner_off_the_edges_bambu(config);
+    set_tower_of_plate(config, plate_index, corner);
+    let tower = estimate_tower_bambu(global_model, config, plate_index, filaments, plate_size);
+    set_tower_of_plate(config, plate_index, (tower.x, tower.y));
+    tower
 }
 
 impl ProjectPlates<'_> {

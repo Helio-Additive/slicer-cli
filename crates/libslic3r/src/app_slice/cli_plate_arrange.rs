@@ -439,3 +439,80 @@ fn extruder_reach_refusal(model: &Model, config: &DynamicPrintConfig, build_volu
     };
     Some((sentence, blocked))
 }
+
+/// cli_plate_arrange.cpp:1271-1358 `assemble_tower_inside_plate` for a plate of an assemble list whose objects keep their places.
+pub(super) fn assemble_tower_inside_plate(model: &Model, config: &mut DynamicPrintConfig, plate_index: usize) {
+    if !crate::engine::engine().front_end_assemble_tower_inside_plate(model, config, plate_index) {
+        super::cli_assemble_tower_inside_plate(config, model, plate_index, false, "");
+    }
+}
+
+/// cli_plate_arrange.cpp:1443-1575 `arrange_assemble_plate` (BambuStudio.cpp 5350-5502; OrcaSlicer.cpp 4606-4760): one plate of an
+/// assemble list with `need_arrange`. Unlike the general arrange, the tower starts at the default corner and is sized for the
+/// filaments the plate's objects use, measured over every object of the list (`global_model`), and the objects are only moved, never
+/// dropped to the bed.
+pub(super) fn arrange_assemble_plate(
+    model: &mut Model, config: &mut DynamicPrintConfig, plate_index: usize, filaments_count: usize, global_model: &Model,
+    switches: &super::run_steps::RunSwitches, allow_rotations: bool,
+) -> anyhow::Result<()> {
+    use crate::arrange::ArrangePolygons;
+    let area = super::cli_arrange_points(config, "printable_area");
+    if area.len() < 3 {
+        return Err(PostSliceRefusal::new(crate::utils::CLI_OBJECT_ARRANGE_FAILED, "The printer states no bed shape (printable_area).".to_owned()).into());
+    }
+    let bed = BoundingBoxf::new_from_points_slice(&area).size();
+
+    // Step 1: every instance of the plate's objects.
+    let (mut selected, mut unselected) = (ArrangePolygons::new(), ArrangePolygons::new());
+    let mut owners = Vec::new();
+    for (oi, object) in model.objects.iter().enumerate() {
+        for (ii, instance) in object.instances.iter().enumerate() {
+            let mut ap = super::cli_instance_arrange_poly(object, instance, config);
+            ap.itemid = selected.len() as i32;
+            selected.push(ap);
+            owners.push((oi, ii));
+        }
+    }
+    let on = |key: &str| config.option(key).and_then(|option| option.get_bool().ok()).unwrap_or(false);
+    let wrapping_detect = on("enable_wrapping_detection") && !super::cli_arrange_points(config, "wrapping_exclude_area").is_empty();
+    let several_filaments = !super::run_steps::prints_by_object(config) && filaments_count > 1;
+    if !on("belt_printer") && (several_filaments || wrapping_detect) {
+        let plate_size = match &area[..] {
+            [first, _, third, _, ..] => ((third.x - first.x) as i32, (third.y - first.y) as i32),
+            _ => (bed.x as i32, bed.y as i32),
+        };
+        let tower = crate::engine::engine()
+            .front_end_assemble_tower(global_model, config, plate_index, filaments_count, plate_size)
+            .unwrap_or_else(|| super::cli_plate_plan::assemble_tower_bambu(global_model, config, plate_index, filaments_count, plate_size));
+        unselected.push(tower.item(0));
+    }
+    super::cli_arrange_add_exclude_areas(&mut unselected, config, 0, 1);
+
+    // Step 2: the same settings as the general arrange.
+    let (mut params, beds) = super::cli_model_files_arrange_params(config, allow_rotations, &switches.arrange, &mut selected, &mut unselected);
+    super::cli_arrange_add_exclude_areas(&mut params.excluded_regions, config, crate::scale(1.0), 1);
+
+    // Step 3 and the landing check (BambuStudio.cpp 5476-5499; OrcaSlicer.cpp 4733-4756).
+    crate::arrange::arrange(&mut selected, &unselected, &beds, &params);
+    let off_bed: Vec<String> = selected.iter().filter(|ap| ap.bed_idx != 0).map(|ap| format!("'{}'", ap.name)).collect();
+    if !off_bed.is_empty() {
+        let detail = format!(
+            "These objects of the assemble list's plate {} do not fit on the {} bed together: {}. Give the plate fewer objects or smaller copies, or use a bigger printer.",
+            plate_index + 1,
+            cli_bed_size_text(config),
+            off_bed.join(", ")
+        );
+        return Err(super::ArrangeRefusal { detail, larger_than_bed: None }.into());
+    }
+    super::apply_arrange_polys(model, &selected, &owners);
+    let placed: Vec<(String, f64, f64)> = model
+        .objects
+        .iter()
+        .map(|object| {
+            let center = object_world_bbox(object).center();
+            (object.name.clone(), center.x, center.y)
+        })
+        .collect();
+    super::cli_emit_arranged_event(&placed, config);
+    Ok(())
+}

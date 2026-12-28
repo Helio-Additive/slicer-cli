@@ -967,7 +967,7 @@ pub(crate) fn model_object_extruders(model_object: &ModelObject, extruders: &mut
 }
 
 /// Model.cpp:2754-2790 `std::vector<int> ModelVolume::get_extruders() const`, 1-based.
-pub(crate) fn volume_extruders(volume: &ModelVolume, object: &ModelObject) -> Vec<i32> {
+pub fn volume_extruders(volume: &ModelVolume, object: &ModelObject) -> Vec<i32> {
     if matches!(
         volume.type_(),
         ModelVolumeType::Invalid | ModelVolumeType::NegativeVolume | ModelVolumeType::SupportBlocker | ModelVolumeType::SupportEnforcer

@@ -1037,6 +1037,29 @@ impl Engine for BambuStudio {
         None
     }
 
+    fn front_end_assemble_tower(
+        &self, _global_model: &::libslic3r::model::Model, _config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig, _plate_index: usize,
+        _filaments: usize, _plate_size: (i32, i32),
+    ) -> Option<::libslic3r::app_slice::cli_plate_plan::PlacedTower> {
+        None
+    }
+
+    /// Model.cpp:4287-4289
+    fn obj_vertex_colors_leave_unpainted(&self, corners: [i32; 3], _first_extruder_id: Option<u8>) -> bool {
+        corners.iter().all(|&filament| filament <= 1)
+    }
+
+    /// Model.cpp:4370
+    fn obj_face_color_leaves_unpainted(&self, filament_id: i32, _first_extruder_id: Option<u8>) -> bool {
+        filament_id < 1
+    }
+
+    fn front_end_assemble_tower_inside_plate(
+        &self, _model: &::libslic3r::model::Model, _config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig, _plate_index: usize,
+    ) -> bool {
+        false
+    }
+
     fn front_end_keeps_empty_plates_between(&self) -> bool {
         // PartPlate.cpp 6837-6858
         false

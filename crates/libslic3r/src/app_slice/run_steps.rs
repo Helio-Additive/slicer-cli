@@ -115,6 +115,12 @@ pub trait RunSteps {
     /// `CliRunContext::objects_arranged`: the run has placed the plate's objects itself.
     fn objects_arranged(&self) -> bool;
 
+    /// `assemble_filament_refusal` (src/cli_assemble.cpp:626-645): the plates of `--load-assemble-list` ask for no filament past the
+    /// run's.
+    fn check_assembled_filaments(&self, _filament_count: usize) -> Result<()> {
+        Ok(())
+    }
+
     /// The parameters of a calibration (src/calib_args.cpp `build_calib_params`), `None` for a print without one.
     fn calibration(&self) -> Option<CalibParams> {
         None

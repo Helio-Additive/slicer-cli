@@ -13,8 +13,8 @@ use crate::print_region::collect_object_printing_extruders;
 use libslic3r::print_config::config_def::bed_temp_key_of_engine;
 use crate::gcode::g_code_processor::{BED_TEMP_TOO_HIGH_THAN_FILAMENT, NOT_SUPPORT_TRADITIONAL_TIMELAPSE, NOZZLE_HRC_CHECKER};
 use crate::high_flow_compat::{HighFlowLists, HighFlowResult};
-use libslic3r::app_slice::cli_plate_plan::{tower_of_plate, towers_from_one_corner, PlacedTower, ProjectTowers};
-use libslic3r::app_slice::{cli_arrange_instance_totally_inside, emit_event, ArrangeTower, PrimeTowerBox};
+use libslic3r::app_slice::cli_plate_plan::{set_tower_of_plate, tower_of_plate, towers_from_one_corner, PlacedTower, ProjectTowers};
+use libslic3r::app_slice::{cli_arrange_exclude_boxes, cli_arrange_instance_totally_inside, emit_event, ArrangeTower, PrimeTowerBox};
 use libslic3r::geometry::{Vec2d, Vec3d};
 use libslic3r::app_slice::plate_report::{feature_type_times, PlateTimes};
 use libslic3r::gcode::g_code_processor::{ETimeMode, PrintEstimatedStatistics};
@@ -459,6 +459,25 @@ fn arrange_estimate_wipe_tower_size(model: &Model, config: &DynamicPrintConfig, 
     Vec3d::new(size.x, size.y, height)
 }
 
+/// A float setting of `config`, or its default (`arrange_opt`).
+fn float_or_default(config: &DynamicPrintConfig, key: &str) -> f64 {
+    config.option(key).or_else(|| static_print_config_defaults("FullPrintConfig").option(key)).and_then(|opt| opt.get_float().ok()).unwrap_or(0.)
+}
+
+/// The margin the default corner keeps where the run arranges (Snapmaker_Orca.cpp:4206-4213, 4296-4303).
+fn corner_margin(config: &DynamicPrintConfig) -> f32 {
+    (f64::from(WIPE_TOWER_MARGIN) + float_or_default(config, "prime_tower_width")) as f32
+}
+
+/// cli_plate_arrange.cpp:1381-1441 `estimate_tower_polygon_global`
+fn estimate_tower_global(global_model: &Model, config: &DynamicPrintConfig, plate_index: usize, filaments: usize, plate_size: (i32, i32)) -> PlacedTower {
+    let size = arrange_estimate_wipe_tower_size(global_model, config, filaments, &|_| true);
+    let margin = (f64::from(WIPE_TOWER_MARGIN) + float_or_default(config, "prime_tower_brim_width")) as f32;
+    let brim_width = config.option("prime_tower_brim_width").and_then(|opt| opt.get_float().ok()).unwrap_or(0.) as f32;
+    let body = (float_or_default(config, "prime_tower_width") as f32, size.y as f32);
+    PlacedTower::clamped(tower_of_plate(config, plate_index), body, brim_width.max(0.), margin, plate_size)
+}
+
 /// cli_plate_plan.cpp:290-337, in `arrange_project_polygons` (Snapmaker_Orca.cpp:4206-4213, 4296-4303): the towers of an arrangement
 /// over every plate, which only the filaments of `--load-filament-ids` ask for.
 pub fn project_towers(job: &ProjectTowers<'_>, config: &mut DynamicPrintConfig) -> Vec<(usize, PlacedTower)> {
@@ -466,20 +485,51 @@ pub fn project_towers(job: &ProjectTowers<'_>, config: &mut DynamicPrintConfig) 
     if filaments == 0 {
         return Vec::new();
     }
-    let or_default = |config: &DynamicPrintConfig, key: &str| {
-        config.option(key).or_else(|| static_print_config_defaults("FullPrintConfig").option(key)).and_then(|opt| opt.get_float().ok()).unwrap_or(0.)
-    };
     let corner = snapmaker_tower_default_corner(config);
-    let tower_margin = (f64::from(WIPE_TOWER_MARGIN) + or_default(config, "prime_tower_width")) as f32;
+    let tower_margin = corner_margin(config);
     let corner = ((corner.0 as f32).max(tower_margin), (corner.1 as f32).max(tower_margin));
     towers_from_one_corner(config, job.file_plates, corner, &|config, plate_index| {
-        // cli_plate_arrange.cpp:1381-1441 `estimate_tower_polygon_global`
-        let size = arrange_estimate_wipe_tower_size(job.model, config, filaments, &|_| true);
-        let margin = (f64::from(WIPE_TOWER_MARGIN) + or_default(config, "prime_tower_brim_width")) as f32;
-        let brim_width = config.option("prime_tower_brim_width").and_then(|opt| opt.get_float().ok()).unwrap_or(0.) as f32;
-        let body = (or_default(config, "prime_tower_width") as f32, size.y as f32);
-        PlacedTower::clamped(tower_of_plate(config, plate_index), body, brim_width.max(0.), margin, job.plate_size)
+        estimate_tower_global(job.model, config, plate_index, filaments, job.plate_size)
     })
+}
+
+/// cli_plate_arrange.cpp:1484-1507, in `arrange_assemble_plate`: the tower of a plate of an assemble list.
+pub fn assemble_tower(global_model: &Model, config: &mut DynamicPrintConfig, plate_index: usize, filaments: usize, plate_size: (i32, i32)) -> PlacedTower {
+    let (corner, margin) = (snapmaker_tower_default_corner(config), corner_margin(config));
+    set_tower_of_plate(config, plate_index, ((corner.0 as f32).max(margin), (corner.1 as f32).max(margin)));
+    let tower = estimate_tower_global(global_model, config, plate_index, filaments, plate_size);
+    set_tower_of_plate(config, plate_index, (tower.x, tower.y));
+    tower
+}
+
+/// cli_plate_arrange.cpp:1271-1358 `assemble_tower_inside_plate`: the default corner clamped inside the plate, for a tower of two
+/// filaments. A negative brim is none.
+pub fn assemble_tower_inside_plate(model: &Model, config: &mut DynamicPrintConfig, plate_index: usize) {
+    let corner = snapmaker_tower_default_corner(config);
+    let (mut x, mut y) = (corner.0 as f32, corner.1 as f32);
+    let area = config.points("printable_area").to_vec();
+    if area.len() < 3 {
+        return;
+    }
+    // `tower_reach_box`: the plate, without a narrowing by nozzle.
+    let plate_bbox = BoundingBoxf::new_from_points_slice(&area);
+    let height = config.option("printable_height").and_then(|opt| opt.get_float().ok()).unwrap_or(0.);
+    let plate_box = BoundingBoxf3::new_from_points(Vec3d::new(plate_bbox.min.x, plate_bbox.min.y, 0.), Vec3d::new(plate_bbox.max.x, plate_bbox.max.y, height));
+    let exclude_boxes = cli_arrange_exclude_boxes(config);
+    let tower = arrange_estimate_wipe_tower_size(model, config, 2, &|object| cli_arrange_instance_totally_inside(object, &plate_box, &exclude_boxes));
+    let margin = WIPE_TOWER_MARGIN + (float_or_default(config, "prime_tower_brim_width") as f32).max(0.);
+    let (width, depth) = (tower.x as f32, tower.y as f32);
+    if x + margin + width > plate_bbox.max.x as f32 {
+        x = plate_bbox.max.x as f32 - width - margin;
+    } else if x < margin + plate_bbox.min.x as f32 {
+        x = margin + plate_bbox.min.x as f32;
+    }
+    if y + margin + depth > plate_bbox.max.y as f32 {
+        y = plate_bbox.max.y as f32 - depth - margin;
+    } else if y < margin {
+        y = margin;
+    }
+    set_tower_of_plate(config, plate_index, (x, y));
 }
 
 /// cli_plate_arrange.cpp:279-332, in `downward_plate_bbox` (check_plate_wipe_tower, Snapmaker_Orca.cpp:3186-3260): the tower of the

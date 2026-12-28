@@ -1041,6 +1041,27 @@ pub trait Engine: Send + Sync {
         &self, job: &crate::app_slice::cli_plate_plan::ProjectTowers<'_>, config: &mut crate::print_config::config_def::DynamicPrintConfig,
     ) -> Option<Vec<(usize, crate::app_slice::cli_plate_plan::PlacedTower)>>;
 
+    /// The prime tower that a plate of `--load-assemble-list` keeps clear of when the run arranges it (cli_plate_arrange.cpp
+    /// `arrange_assemble_plate`): from the default corner, for the filaments of the plate's objects, over every object of the list
+    /// (`global_model`). Its place goes into `config`. `None`: the shared front end works it out as Bambu Studio's.
+    fn front_end_assemble_tower(
+        &self, global_model: &crate::model::Model, config: &mut crate::print_config::config_def::DynamicPrintConfig, plate_index: usize,
+        filaments: usize, plate_size: (i32, i32),
+    ) -> Option<crate::app_slice::cli_plate_plan::PlacedTower>;
+
+    /// Whether a face of an OBJ whose corners have these filaments stays unpainted (Model.cpp `obj_import_vertex_color_deal`):
+    /// it is of the volume's own filament.
+    fn obj_vertex_colors_leave_unpainted(&self, corners: [i32; 3], first_extruder_id: Option<u8>) -> bool;
+
+    /// The same of a face with one filament (Model.cpp `obj_import_face_color_deal`).
+    fn obj_face_color_leaves_unpainted(&self, filament_id: i32, first_extruder_id: Option<u8>) -> bool;
+
+    /// The tower of such a plate whose objects keep the places of the list, put inside the plate (cli_plate_arrange.cpp
+    /// `assemble_tower_inside_plate`). False: the shared front end does it as Bambu Studio's.
+    fn front_end_assemble_tower_inside_plate(
+        &self, model: &crate::model::Model, config: &mut crate::print_config::config_def::DynamicPrintConfig, plate_index: usize,
+    ) -> bool;
+
     /// Whether an empty plate before the last one with a printable object stays after such an arrangement
     /// (`PartPlateList::rebuild_plates_after_arrangement`, PartPlate.cpp).
     fn front_end_keeps_empty_plates_between(&self) -> bool;
@@ -2149,6 +2170,23 @@ mod bambu_pin {
             &self, _job: &crate::app_slice::cli_plate_plan::ProjectTowers<'_>, _config: &mut crate::print_config::config_def::DynamicPrintConfig,
         ) -> Option<Vec<(usize, crate::app_slice::cli_plate_plan::PlacedTower)>> {
             None
+        }
+        fn front_end_assemble_tower(
+            &self, _global_model: &crate::model::Model, _config: &mut crate::print_config::config_def::DynamicPrintConfig, _plate_index: usize,
+            _filaments: usize, _plate_size: (i32, i32),
+        ) -> Option<crate::app_slice::cli_plate_plan::PlacedTower> {
+            None
+        }
+        fn obj_vertex_colors_leave_unpainted(&self, corners: [i32; 3], _first_extruder_id: Option<u8>) -> bool {
+            corners.iter().all(|&filament| filament <= 1)
+        }
+        fn obj_face_color_leaves_unpainted(&self, filament_id: i32, _first_extruder_id: Option<u8>) -> bool {
+            filament_id < 1
+        }
+        fn front_end_assemble_tower_inside_plate(
+            &self, _model: &crate::model::Model, _config: &mut crate::print_config::config_def::DynamicPrintConfig, _plate_index: usize,
+        ) -> bool {
+            false
         }
         fn front_end_keeps_empty_plates_between(&self) -> bool {
             false
