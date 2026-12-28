@@ -17,7 +17,7 @@ pub const NOT_CARRIED_OUT: &[&str] = &[
     "allow-mix-temp", "allow-newer-file", "allow-substitution", "check-preset", "downward-check", "downward-settings", "filament",
     "filament-preset", "list-presets", "load-custom-gcodes", "load-defaultfila", "load-filament-ids", "load-filaments",
     "load-settings", "machine", "old-to-new-filament-map", "printer", "printer-preset", "process", "process-preset",
-    "skip-modified-gcodes", "switch-process", "uptodate", "uptodate-filaments", "uptodate-settings", "user-presets",
+    "switch-process", "uptodate", "uptodate-filaments", "uptodate-settings", "user-presets",
     // What is done to the model, the plates and their arrangement
     "align-to-y-axis", "allow-multicolor-oneplate", "arrange", "assemble", "avoid-extrusion-cali-region", "clone-objects",
     "convert-unit", "enable-timelapse", "ensure-on-bed", "ground-face-normal", "ground-face-point", "ground-largest-face",

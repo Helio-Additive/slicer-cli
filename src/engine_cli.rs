@@ -479,6 +479,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         no_check: request.no_check,
         allow_rotations: request.allow_rotations,
         project_settings_as_saved: request.project_settings_as_saved,
+        skip_modified_gcodes: request.part_d.skip_modified_gcodes,
         printer_not_in_engine: Some(&printer_not_in_engine),
         exports: Some(&exports),
     };

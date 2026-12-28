@@ -26,7 +26,7 @@ grep -q -- '--config FILE' "$TMP/out" && ok help-names-config || fail help-names
 
 # A flag of slicer_cli that this program does not take: refused by name, with
 # CLI_INVALID_PARAMS (-2, exit status 254), pointing at slicer_cli.
-for pair in --arrange=1 --load-settings=a.json --export-3mf=a.3mf --simplify=low --plate=1; do
+for pair in --arrange=1 --load-settings=a.json --simplify=low --plate=1; do
     flag="${pair%%=*}"
     expect_exit "refuses$flag" 254 -- "$BIN" "$pair" --slice 1 --outputdir "$TMP/refused" "$DATA/painted_cube.3mf"
     if grep -q "^$flag is not a flag of slicer_cli-rust" "$TMP/err" && grep -q 'Use slicer_cli ' "$TMP/err"; then
@@ -447,6 +447,11 @@ fi
 if [ "${PIN_7AFF212_VERSION:-1}" != 0 ]; then
 expect_exit run-limits 0 -- python3 "$ROOT/tests/rust-engine/run_limits.py" "$BIN"
 expect_exit command-line 0 -- python3 "$ROOT/tests/rust-engine/command_line.py" "$BIN"
+fi
+# What a run writes beside its G-code: the exported project member by member with its plate pictures, the object STL files, the
+# slicing data and the statistics, for each engine, against its C++ program.
+if [ "${PIN_7AFF212_VERSION:-1}" != 0 ]; then
+expect_exit run-outputs 0 -- python3 "$ROOT/tests/rust-engine/run_outputs.py" "$BIN"
 fi
 # Run files (--config run.json): the same runs as the command line that says the same, and what is refused.
 expect_exit run-config 0 -- python3 "$ROOT/tests/rust-engine/run_config.py" "$BIN"

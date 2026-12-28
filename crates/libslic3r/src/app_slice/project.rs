@@ -667,6 +667,11 @@ impl std::ops::Deref for Loaded<'_> {
 fn load_project(input: &Path, plate_id: i32, slice_mode: bool, job: &CliJobSettings<'_>, failed: &mut FailedPlate) -> Result<ImportedProject> {
     info!("Loading 3MF...");
     let mut project = load_bbs_plate_and_config(input, plate_id)?;
+    if job.skip_modified_gcodes {
+        for info in project.model.plates_custom_gcodes.values_mut() {
+            info.gcodes.retain(|item| item.gcode_type != crate::custom_g_code::Type::Custom);
+        }
+    }
     super::cli_run_steps::pipe_before_plates(false);
     failed.unknown_settings = project.substitutions.unrecogized_keys.clone();
     if let Some(load_project_settings) = crate::engine::engine().load_project_settings() {

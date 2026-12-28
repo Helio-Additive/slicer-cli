@@ -250,6 +250,11 @@ pub trait RunExports {
     /// statistics. A [`super::PostSliceRefusal`] ends the plate.
     fn plate_written(&self, plate: WrittenPlate<'_>) -> Result<()>;
 
+    /// src/cli_plate_print.cpp:1382-1388: the actions behind `--slice`, once the last plate has sliced. A failed one ends the run.
+    fn actions_after_slice(&self) -> Option<ExportOutcome> {
+        None
+    }
+
     /// src/cli_slice_run.cpp:298-354 `export_slice_mode_project`, once every plate is sliced and before result.json.
     fn run_sliced(&self) -> ExportOutcome;
 }
@@ -286,11 +291,13 @@ pub(super) fn finish_slice_mode(
 ) -> i32 {
     let mut outcome = ExportOutcome::default();
     if let Some(exports) = exports {
-        if let Some(last) = last.filter(|_| exports.keeps_plates()) {
-            super::cli_emit_progress(last, Some(94), 100, "Generate thumbnails");
-            super::cli_emit_progress(last, Some(97), 100, "Exporting 3mf");
-        }
-        outcome = exports.run_sliced();
+        outcome = exports.actions_after_slice().unwrap_or_else(|| {
+            if let Some(last) = last.filter(|_| exports.keeps_plates()) {
+                super::cli_emit_progress(last, Some(94), 100, "Generate thumbnails");
+                super::cli_emit_progress(last, Some(97), 100, "Exporting 3mf");
+            }
+            exports.run_sliced()
+        });
     }
     let total_ms = run_started.elapsed().as_millis() as i64;
     let sliced_ms: i64 = sliced.iter().map(|plate| plate.sliced_time_ms).sum();

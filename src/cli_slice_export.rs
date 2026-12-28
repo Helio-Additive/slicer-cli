@@ -62,6 +62,8 @@ pub struct PartDOptions {
     pub export_slicedata: Option<String>,
     /// `--export-statistics`, of the OrcaSlicer engine only.
     pub export_statistics: bool,
+    /// `--skip-modified-gcodes`. What it leaves of a preset's own G-code goes with `--uptodate` and `--switch-process`.
+    pub skip_modified_gcodes: bool,
 }
 
 impl PartDOptions {
@@ -93,6 +95,7 @@ impl PartDOptions {
             }),
             export_slicedata: text("export_slicedata"),
             export_statistics: o.flag("export_statistics", false),
+            skip_modified_gcodes: o.flag("skip_modified_gcodes", false),
         }
     }
 }
@@ -552,14 +555,14 @@ impl RunExports for Exports<'_> {
         Ok(())
     }
 
+    fn actions_after_slice(&self) -> Option<ExportOutcome> {
+        let sentence = self.kept.borrow().as_ref().and_then(|kept| self.run_stl_exports(&kept.model, true).err())?;
+        eprintln!("Error: {sentence}");
+        let error_string = format!("{} {sentence}", cli_error_sentence(CLI_EXPORT_STL_ERROR));
+        Some(ExportOutcome { code: CLI_EXPORT_STL_ERROR, error_string, ..Default::default() })
+    }
+
     fn run_sliced(&self) -> ExportOutcome {
-        // cli_plate_print.cpp:1382-1388: the actions behind `--slice`, once the last plate has sliced.
-        let done = self.kept.borrow().as_ref().map_or(Ok(()), |kept| self.run_stl_exports(&kept.model, true));
-        if let Err(sentence) = done {
-            eprintln!("Error: {sentence}");
-            let error_string = format!("{} {sentence}", cli_error_sentence(CLI_EXPORT_STL_ERROR));
-            return ExportOutcome { code: CLI_EXPORT_STL_ERROR, error_string, ..Default::default() };
-        }
         let Some(name) = &self.options.export_3mf else { return ExportOutcome::default() };
         let started = std::time::Instant::now();
         let mut pictures = None;

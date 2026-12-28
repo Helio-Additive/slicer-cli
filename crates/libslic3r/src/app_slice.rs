@@ -947,6 +947,8 @@ pub struct CliJobSettings<'a> {
     /// `--project-settings-as-saved`: a project slices with the values saved in the file, not over the presets this engine
     /// ships (cli_load_project_archive.cpp `load_desktop_project_presets`).
     pub project_settings_as_saved: bool,
+    /// `--skip-modified-gcodes`: the G-code the maker put between layers is left out (cli_load_settings.cpp:3392-3399).
+    pub skip_modified_gcodes: bool,
     /// The refusal of a project saved for a printer this engine does not have, from its `printer_model`
     /// (cli_load_project_archive.cpp:636-698 `check_project_version`, cli_printer_catalog.cpp).
     pub printer_not_in_engine: Option<&'a dyn Fn(&str) -> Option<String>>,
@@ -1237,7 +1239,7 @@ pub fn slice_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_to_gcode_with_job_settings(input, settings_json, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, printer_not_in_engine: None, exports: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, skip_modified_gcodes: false, printer_not_in_engine: None, exports: None })
 }
 
 pub fn slice_to_gcode_with_job_settings(
@@ -4706,7 +4708,7 @@ pub fn slice_3mf_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_3mf_to_gcode_with_job_settings(input, settings_override, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, printer_not_in_engine: None, exports: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, skip_modified_gcodes: false, printer_not_in_engine: None, exports: None })
 }
 
 pub fn slice_3mf_to_gcode_with_job_settings(
