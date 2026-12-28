@@ -929,6 +929,10 @@ pub trait Engine: Send + Sync {
     /// layer to that layer's overhangs, so that a travel over a support lifts as a travel over an overhang does.
     fn detect_overhangs_for_lift_registers_supports(&self) -> bool;
 
+    /// `line_width` of `PrintObject::detect_overhangs_for_lift()` (PrintObject.cpp), in mm: a `float` in Bambu Studio, a
+    /// `double` that may be a share of the first nozzle in the other two.
+    fn detect_overhangs_for_lift_line_width(&self, object: &crate::print_object::PrintObject) -> f64;
+
     /// `ExPolygons expolys = ...` of `DistanceField::DistanceField()` (Fill/Lightning/DistanceField.cpp): the overhang of a
     /// layer of a lightning tree, closed and opened by half a cell to remove dangling lines, before it is sampled.
     fn lightning_distance_field_overhang_areas(&self, current_overhang: &[crate::geometry::Polygon], cell_size: crate::Coord) -> crate::geometry::ExPolygons;
@@ -1960,6 +1964,10 @@ mod bambu_pin {
         fn detect_overhangs_for_lift_registers_supports(&self) -> bool {
             // PrintObject.cpp:1280 `#define REGISTER_SUPPORTS_FOR_LIFT`, read at 1308-1322
             true
+        }
+        fn detect_overhangs_for_lift_line_width(&self, object: &crate::print_object::PrintObject) -> f64 {
+            // PrintObject.cpp:1289-1291; one nozzle diameter leaves the width as it is
+            object.config.line_width as f32 as f64
         }
         fn lightning_distance_field_box_holds_samples(&self) -> bool {
             false

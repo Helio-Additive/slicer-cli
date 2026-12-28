@@ -1043,6 +1043,13 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    fn detect_overhangs_for_lift_line_width(&self, object: &::libslic3r::print_object::PrintObject) -> f64 {
+        // PrintObject.cpp:933-934
+        use libslic3r_snapmaker::config_access::ConfigAccess;
+        let nozzle_diameter = object.print_config.engine_options.get().float_at("nozzle_diameter", 0);
+        object.config.engine_options.get().float_or_percent("line_width").get_abs_value(nozzle_diameter)
+    }
+
     fn refines_zero_gap_contacts(&self) -> bool {
         // No such step; `detect_surfaces_type()` decides (PrintObject.cpp).
         false

@@ -6360,9 +6360,26 @@ lines={} grown_polys={} grown_verts={}",
         };
 
         // PrintObject.cpp:816-817
-        const G_MIN_OVERHANG_PERCENT_FOR_LIFT: crate::CoordF = 0.3;
-        let min_overlap = self.config.line_width * G_MIN_OVERHANG_PERCENT_FOR_LIFT;
-        let open_delta = 0.1 * self.config.line_width;
+        const G_MIN_OVERHANG_PERCENT_FOR_LIFT: f32 = 0.3;
+        // LIFT_OVERHANG_WIDTH (on unless =0): the width as the engine reads it, a share of the nozzle included, and the
+        // deltas with the C++'s `float` factors. =0 takes the typed width, which keeps no share.
+        let pin = crate::faithful_gate("LIFT_OVERHANG_WIDTH");
+        let (min_overlap, open_delta) = if pin {
+            let line_width = crate::engine::engine().detect_overhangs_for_lift_line_width(self);
+            let scale = |mm: f64| mm / crate::libslic3r::scaling_factor();
+            let min_overlap = (line_width * G_MIN_OVERHANG_PERCENT_FOR_LIFT as f64) as f32;
+            (scale(min_overlap as f64) as f32, (0.1f32 as f64 * scale(line_width)) as f32)
+        } else {
+            (0., 0.)
+        };
+        let typed_line_width = self.config.line_width;
+        let open = |areas: &crate::geometry::ExPolygons| {
+            if pin {
+                return crate::clipper_calls::offset2_ex(areas.as_slice(), -open_delta, open_delta);
+            }
+            let open_delta = 0.1 * typed_line_width;
+            offset2_ex_clib(areas, -open_delta, open_delta, OffsetJoinType::Miter)
+        };
         // PrintObject.cpp:1293 `m_slicing_params.raft_layers()`: R1030 LIVE_RAFT_SLICE keeps the raft's layer count
         // in `raft_lift` (the live object's own slicing parameters carry no raft).
         let num_raft_layers = self.raft_lift.map_or_else(|| self.slicing_params.raft_layers(), |(raft_layers, _)| raft_layers);
@@ -6381,14 +6398,13 @@ lines={} grown_polys={} grown_verts={}",
             // as a result.
             let overhangs = difference_clib(
                 &self.layers[layer_id].lslices,
-                &offset_expolygons_clib(
-                    &self.layers[layer_id - 1].lslices,
-                    min_overlap,
-                    OffsetJoinType::Miter,
-                ),
+                &if pin {
+                    crate::clipper_calls::offset_ex(self.layers[layer_id - 1].lslices.as_slice(), min_overlap)
+                } else {
+                    offset_expolygons_clib(&self.layers[layer_id - 1].lslices, typed_line_width * 0.3, OffsetJoinType::Miter)
+                },
             );
-            let mut opened =
-                offset2_ex_clib(&overhangs, -open_delta, open_delta, OffsetJoinType::Miter);
+            let mut opened = open(&overhangs);
 
             // PrintObject.cpp:1308-1322 (REGISTER_SUPPORTS_FOR_LIFT, defined at :1280): "register all
             // supports to avoidance region for lift". The support layer is taken by the object
@@ -6405,12 +6421,12 @@ lines={} grown_polys={} grown_verts={}",
             {
                 let support_layer = &self.support_layers[layer_id];
                 if !support_layer.lslices.is_empty() {
-                    opened.extend(offset2_ex_clib(&support_layer.lslices, -open_delta, open_delta, OffsetJoinType::Miter));
+                    opened.extend(open(&support_layer.lslices));
                 } else if let Some(support_fills) = support_layer.support_fills.as_ref() {
                     let mut covered: Vec<crate::geometry::Polygon> = Vec::new();
                     support_fills.polygons_covered_by_spacing(&mut covered, crate::libslic3r::scaled_epsilon() as f32);
                     let support_infill_polygons = crate::clipper_utils::union_ex_clib(&covered, 1);
-                    opened.extend(offset2_ex_clib(&support_infill_polygons, -open_delta, open_delta, OffsetJoinType::Miter));
+                    opened.extend(open(&support_infill_polygons));
                 }
             }
 

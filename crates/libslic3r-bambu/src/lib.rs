@@ -930,6 +930,11 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn detect_overhangs_for_lift_line_width(&self, object: &::libslic3r::print_object::PrintObject) -> f64 {
+        // PrintObject.cpp:1289-1291; one nozzle diameter leaves the width as it is
+        object.config.line_width as f32 as f64
+    }
+
     fn refines_zero_gap_contacts(&self) -> bool {
         // PrintObject.cpp:932-957
         true
