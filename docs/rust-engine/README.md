@@ -460,10 +460,11 @@ The C++ program must run on one worker thread, and random fuzzy skin is left out
 `--route` says how the job reaches the programs: the model with a settings file (the default), the settings as flags
 (`flags`), a project sliced as saved (`saved`) or loaded over the shipped presets (`presets`), and `parts`, a project whose
 object has modifier parts, height ranges, paint, copies and settings of its own (`scripts/parity/benchy_parts.py`).
+`--events` compares the `[[SLICER_EVENT]]` records of the two programs too, but those of the engine's log.
 
 `--missing 4` deals the values that no job with identical G-code holds yet, in small hands, so that a refusal hides none.
 Every difference that was found and fixed is kept as a regression test with the C++ program's answer
-(`--export <file> --failures-of <folder>` writes them):
+(`--export <file> --failures-of <folder>` writes them). The program needs its `resources` folder beside it:
 
 ```sh
 python3 tests/rust-engine/benchy_settings.py target/release/slicer_cli-rust --model tests/rust-engine/fixtures/3DBenchy.stl
