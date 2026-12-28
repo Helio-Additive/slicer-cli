@@ -106,11 +106,18 @@ pub(super) fn settings_of_config(config: &DynamicPrintConfig) -> Value {
     let mut settings = serde_json::Map::new();
     for key in config.keys() {
         let Some(option) = config.option(&key) else { continue };
-        // The text of a setting keeps six digits; a number the front end worked out has more.
-        let exact = option.as_any().downcast_ref::<ConfigOptionFloats>().map(|o| o.values.iter().map(f64::to_string).collect());
-        let value = match exact.or_else(|| option.as_vector_base().and_then(|vector| vector.vserialize().ok())) {
-            Some(elements) => Value::Array(Vec::<String>::into_iter(elements).map(Value::String).collect()),
-            None => Value::String(config.opt_serialize(&key).unwrap_or_default()),
+        // SETTINGS_IN_FULL (faithful): each number with all its digits, `124.9375%`. `=0`: only those of a list of plain
+        // numbers, and the six digits of a setting's text for the others.
+        let exact = match crate::faithful_gate("SETTINGS_IN_FULL") {
+            true => super::numbers_in_full(option).ok().flatten(),
+            false => option.as_any().downcast_ref::<ConfigOptionFloats>().map(|o| o.values.iter().map(f64::to_string).collect()),
+        };
+        let value = match exact {
+            Some(value) => value,
+            None => match option.as_vector_base().and_then(|vector| vector.vserialize().ok()) {
+                Some(elements) => Value::Array(elements.into_iter().map(Value::String).collect()),
+                None => Value::String(config.opt_serialize(&key).unwrap_or_default()),
+            },
         };
         settings.insert(key, value);
     }

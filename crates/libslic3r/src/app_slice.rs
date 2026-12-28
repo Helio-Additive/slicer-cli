@@ -892,42 +892,51 @@ fn project_can_select_absolute(value: Option<&serde_json::Value>) -> bool {
     }
 }
 
+/// A setting of numbers in the form of a settings file, each number in full: the text of a setting (`ConfigOption::serialize()`)
+/// keeps six digits, and the C++ hands the numbers themselves on. None for a setting of another type.
+fn numbers_in_full(option: &dyn crate::config::ConfigOption) -> Result<Option<serde_json::Value>> {
+    use crate::config::{ConfigOptionType as Kind, ConfigOptionFloatOrPercent, ConfigOptionPoint, ConfigOptionPoint3, ConfigOptionPoints, ConfigOptionPointsGroups, FloatOrPercent};
+    let point = |p: &crate::geometry::Vec2d| format!("{}x{}", p.x, p.y);
+    let number = |value: f64, percent| if value.is_nan() { "nil".into() } else if percent { format!("{value}%") } else { value.to_string() };
+    Ok(Some(match option.r#type() {
+        Kind::CoFloat | Kind::CoPercent => number(option.get_float()?, option.r#type() == Kind::CoPercent).into(),
+        Kind::CoFloatOrPercent => {
+            let v = option.as_any().downcast_ref::<ConfigOptionFloatOrPercent>().context("Expected a float or percentage")?;
+            number(v.value, v.percent).into()
+        }
+        Kind::CoFloats | Kind::CoPercents => {
+            let rows = option.vector_values_any().and_then(|v| v.downcast_ref::<Vec<f64>>()).context("Expected float rows")?;
+            rows.iter().map(|v| number(*v, option.r#type() == Kind::CoPercents)).collect::<Vec<_>>().into()
+        }
+        Kind::CoFloatsOrPercents => {
+            let rows = option.vector_values_any().and_then(|v| v.downcast_ref::<Vec<FloatOrPercent>>()).context("Expected float or percentage rows")?;
+            rows.iter().map(|v| number(v.value, v.percent)).collect::<Vec<_>>().into()
+        }
+        Kind::CoPoint => point(&option.as_any().downcast_ref::<ConfigOptionPoint>().context("Expected a point")?.value).into(),
+        Kind::CoPoint3 => {
+            let p = &option.as_any().downcast_ref::<ConfigOptionPoint3>().context("Expected a 3D point")?.value;
+            format!("{},{},{}", p.x, p.y, p.z).into()
+        }
+        Kind::CoPoints => option.as_any().downcast_ref::<ConfigOptionPoints>().context("Expected points")?.values.iter().map(point).collect::<Vec<_>>().into(),
+        Kind::CoPointsGroups => option.as_any().downcast_ref::<ConfigOptionPointsGroups>().context("Expected point groups")?.values.iter()
+            .map(|group| group.iter().map(point).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().into(),
+        _ => return Ok(None),
+    }))
+}
+
 // main.cpp 5493–5517 applies the resolved parent and the file's own typed
 // options over the job. Keep doubles at full precision in the JSON bridge.
 fn apply_inherited_profile(settings: &mut serde_json::Value, inherited: &DynamicPrintConfig) -> Result<()> {
-    use crate::config::{ConfigBase, ConfigOptionResolver, ConfigOptionType as Kind, ConfigOptionFloatOrPercent,
-        ConfigOptionPoint, ConfigOptionPoint3, ConfigOptionPoints, ConfigOptionPointsGroups, FloatOrPercent};
-    let point = |p: &crate::geometry::Vec2d| format!("{}x{}", p.x, p.y);
-    let number = |value: f64, percent| if value.is_nan() { "nil".into() } else if percent { format!("{value}%") } else { value.to_string() };
+    use crate::config::{ConfigBase, ConfigOptionResolver, ConfigOptionType as Kind};
     for key in inherited.keys() {
         let option = inherited.option(&key).context("Missing inherited option")?;
-        let value: serde_json::Value = match option.r#type() {
-            Kind::CoFloat | Kind::CoPercent => number(option.get_float()?, option.r#type() == Kind::CoPercent).into(),
-            Kind::CoFloatOrPercent => {
-                let v = option.as_any().downcast_ref::<ConfigOptionFloatOrPercent>().context("Expected a float or percentage")?;
-                number(v.value, v.percent).into()
-            }
-            Kind::CoFloats | Kind::CoPercents => {
-                let rows = option.vector_values_any().and_then(|v| v.downcast_ref::<Vec<f64>>()).context("Expected float rows")?;
-                rows.iter().map(|v| number(*v, option.r#type() == Kind::CoPercents)).collect::<Vec<_>>().into()
-            }
-            Kind::CoFloatsOrPercents => {
-                let rows = option.vector_values_any().and_then(|v| v.downcast_ref::<Vec<FloatOrPercent>>()).context("Expected float or percentage rows")?;
-                rows.iter().map(|v| number(v.value, v.percent)).collect::<Vec<_>>().into()
-            }
-            Kind::CoPoint => point(&option.as_any().downcast_ref::<ConfigOptionPoint>().context("Expected a point")?.value).into(),
-            Kind::CoPoint3 => {
-                let p = &option.as_any().downcast_ref::<ConfigOptionPoint3>().context("Expected a 3D point")?.value;
-                format!("{},{},{}", p.x, p.y, p.z).into()
-            }
-            Kind::CoPoints => option.as_any().downcast_ref::<ConfigOptionPoints>().context("Expected points")?.values.iter().map(point).collect::<Vec<_>>().into(),
-            Kind::CoPointsGroups => option.as_any().downcast_ref::<ConfigOptionPointsGroups>().context("Expected point groups")?.values.iter()
-                .map(|group| group.iter().map(point).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().into(),
-            Kind::CoString => option.single_value_any().and_then(|value| value.downcast_ref::<String>()).context("Expected a string")?.clone().into(),
-            _ => match option.as_vector_base() {
+        let value: serde_json::Value = match numbers_in_full(option)? {
+            Some(value) => value,
+            None if option.r#type() == Kind::CoString => option.single_value_any().and_then(|value| value.downcast_ref::<String>()).context("Expected a string")?.clone().into(),
+            None => match option.as_vector_base() {
                 Some(v) => v.vserialize()?.into(),
                 None => option.serialize()?.into(),
-            }
+            },
         };
         settings[&key] = value;
     }

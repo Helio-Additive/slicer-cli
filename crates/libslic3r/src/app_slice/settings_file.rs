@@ -81,6 +81,11 @@ fn is_settings_form(value: &Value) -> bool {
 /// The value of an option in the form of a settings file: a list for an option of several values.
 fn settings_form(config: &DynamicPrintConfig, key: &str) -> Option<Value> {
     let option = config.option(key)?;
+    if crate::faithful_gate("SETTINGS_IN_FULL") {
+        if let Some(value) = super::numbers_in_full(option).ok().flatten() {
+            return Some(value);
+        }
+    }
     match option.as_vector_base().and_then(|vec| vec.vserialize().ok()) {
         Some(items) => Some(items.into()),
         None => ConfigBase::opt_serialize(config, key).ok().map(Value::String),
