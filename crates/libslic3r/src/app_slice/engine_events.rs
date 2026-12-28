@@ -75,8 +75,17 @@ pub(super) fn recorded_config_substitutions() -> std::sync::MutexGuard<'static, 
     RECORDED_CONFIG_SUBSTITUTIONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// cli_result_json.hpp:78-84 `PlateOutcome::printer_preset`, `process_preset`, `filament_presets`: the presets picked by name,
+/// from the engine's own.
+pub(super) static NAMED_PRESETS: std::sync::Mutex<(String, String, Vec<String>)> = std::sync::Mutex::new((String::new(), String::new(), Vec::new()));
+
+/// cli_load_slice_inputs.cpp:314-327: result.json of the run names them from here on.
+pub fn record_named_presets(printer: String, process: String, filaments: Vec<String>) {
+    *NAMED_PRESETS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = (printer, process, filaments);
+}
+
 /// cli_engine_events.cpp:132-170 `emit_config_substitutions`: one record for every substitution, then one with the unknown keys.
-pub(super) fn emit_config_substitutions(context: &ConfigSubstitutionContext, source: &str) {
+pub fn emit_config_substitutions(context: &ConfigSubstitutionContext, source: &str) {
     for sub in &context.substitutions {
         let opt_key = sub.opt_def.map(|d| d.opt_key.clone()).unwrap_or_default();
         let shown = sub.opt_def.map_or("<unknown>", |d| d.opt_key.as_str());

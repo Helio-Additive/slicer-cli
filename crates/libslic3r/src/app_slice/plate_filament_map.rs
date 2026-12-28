@@ -79,7 +79,7 @@ pub(super) fn publish_maps(config: &DynamicPrintConfig, settings: &mut serde_jso
 /// main.cpp 656–675, 784–879. Only a successfully loaded external integer
 /// map carries provenance. The file's value may contain comma-separated
 /// strings, integers, or JSON numbers representing exact integers.
-pub(super) fn external_nozzle_map(value: &serde_json::Value) -> Option<Vec<i32>> {
+pub fn external_nozzle_map(value: &serde_json::Value) -> Option<Vec<i32>> {
     use serde_json::Value;
 
     fn token(value: &Value) -> Option<String> {

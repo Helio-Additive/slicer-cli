@@ -373,6 +373,12 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             CLI_INVALID_PARAMS,
         )));
     }
+    let own = &request.part_b;
+    let files = [
+        ("bundle", request.config.as_deref()), ("machine", own.machine_config.as_deref()), ("process", own.process_config.as_deref()),
+        ("filament", own.filament_config.as_deref()),
+    ];
+    crate::cli_user_presets::refuse_unknown_parents(&files).map_err(|refused| refuse_run(request, refused))?;
     let presets = crate::cli_named_presets::resolve_for_run(&request.part_b).map_err(|refused| refuse_run(request, refused))?;
     if request.slice_plate.is_some() {
         slice_mode_checks(request)?;
@@ -475,11 +481,6 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         Some(sentence)
     };
     // part B
-    let own = &request.part_b;
-    let files = [
-        ("bundle", request.config.as_deref()), ("machine", own.machine_config.as_deref()), ("process", own.process_config.as_deref()),
-        ("filament", own.filament_config.as_deref()),
-    ];
     // `--config` alone is the one file the job reads itself.
     let composed = presets.is_some() || files[1..].iter().any(|(_, path)| path.is_some()) || request.config.is_none();
     let base_settings = || crate::cli_named_presets::load_named_and_file_profiles(presets.as_ref(), &files, request.verbose);

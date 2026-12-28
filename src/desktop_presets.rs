@@ -133,20 +133,9 @@ pub(crate) fn settings_file_kind(file: &serde_json::Value, kind: &str) -> Option
     found.next().is_none().then_some(first)
 }
 
-/// `kind`: the flag's word for the file (bundle, machine, process, filament).
-pub(crate) fn inherited_settings(root: &Path, file: &Path, kind: &str) -> Option<DynamicPrintConfig> {
-    let (own, meta) = read_preset(file)?;
-    let doc = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
-    let kind = settings_file_kind(&doc, kind)?;
-    let parent = meta.get("inherits").filter(|name| !name.is_empty())?;
-    let folder = file.parent()?;
-    let preferred = folder
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|s| s.to_str())
-        .filter(|vendor| {
-            folder.file_name().is_some_and(|s| s == kind) && root.join(vendor).exists()
-        });
+/// desktop_presets.cpp:356-370 `load_bundled_system_preset`: a preset of this engine with every parent applied, from
+/// `vendor`'s bundle when it names one, then from each.
+pub(crate) fn load_bundled_system_preset(root: &Path, kind: &str, name: &str, vendor: Option<&str>) -> Option<DynamicPrintConfig> {
     let mut vendors: Vec<String> = fs::read_dir(root)
         .ok()?
         .flatten()
@@ -155,23 +144,42 @@ pub(crate) fn inherited_settings(root: &Path, file: &Path, kind: &str) -> Option
         .filter_map(|file| Some(file.file_stem()?.to_str()?.to_owned()))
         .collect();
     vendors.sort();
-    for vendor in preferred
-        .into_iter()
-        .chain(vendors.iter().map(String::as_str))
-    {
+    vendor.into_iter().chain(vendors.iter().map(String::as_str)).find_map(|vendor| {
         let vendor = Vendor::open(root, vendor, kind);
-        let Some(path) = vendor.preset(parent) else {
-            continue;
+        flatten(&vendor.preset(name)?, Some(&vendor), 0)
+    })
+}
+
+/// What the parents of a settings file give it (desktop_presets.hpp `InheritsResolution`).
+pub(crate) enum Inherited {
+    /// The file names no parent, or is of no kind that has one.
+    None,
+    /// This engine does not ship the parent: its name and the kind, with the file's own settings.
+    NotBundled { parent: String, kind: &'static str, own: DynamicPrintConfig },
+    /// The parents' settings with the file's own over them.
+    Resolved(DynamicPrintConfig),
+}
+
+/// desktop_presets.cpp:391-440 `apply_inherited_settings`. `kind`: the flag's word for the file (bundle, machine, process,
+/// filament).
+pub(crate) fn apply_inherited_settings(root: Option<&Path>, file: &Path, kind: &str) -> Inherited {
+    let resolved = || {
+        let (own, meta) = read_preset(file)?;
+        let doc = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+        let kind = settings_file_kind(&doc, kind)?;
+        let parent = meta.get("inherits").filter(|name| !name.is_empty())?.clone();
+        // `vendor_of_settings_file` (372-389)
+        let folder = file.parent()?;
+        let vendor = folder.parent().and_then(Path::file_name).and_then(|s| s.to_str());
+        let vendor = vendor.filter(|vendor| folder.file_name().is_some_and(|s| s == kind) && root.is_some_and(|root| root.join(vendor).exists()));
+        let Some(mut config) = root.and_then(|root| load_bundled_system_preset(root, kind, &parent, vendor)) else {
+            return Some(Inherited::NotBundled { parent, kind, own });
         };
-        if let Some(mut config) = flatten(&path, Some(&vendor), 0) {
-            config.apply(&own, true).ok()?;
-            config
-                .set_deserialize_strict("inherits", parent, false)
-                .ok()?;
-            return Some(config);
-        }
-    }
-    None
+        config.apply(&own, true).ok()?;
+        config.set_deserialize_strict("inherits", &parent, false).ok()?;
+        Some(Inherited::Resolved(config))
+    };
+    resolved().unwrap_or(Inherited::None)
 }
 
 #[cfg(test)]
@@ -188,7 +196,10 @@ mod tests {
         for row in include_str!("../tests/rust-engine/data/desktop_presets/inherited.jsonl").lines() {
             let case: serde_json::Value = serde_json::from_str(row).unwrap();
             fs::write(&file, serde_json::to_vec(&case["file"]).unwrap()).unwrap();
-            let config = inherited_settings(&profiles, &file, "bundle");
+            let config = match apply_inherited_settings(Some(&profiles), &file, "bundle") {
+                Inherited::Resolved(config) => Some(config),
+                _ => None,
+            };
             assert_eq!(config.is_some(), case["resolved"].as_bool().unwrap(), "{}", case["file"]);
             let Some(config) = config else { continue; };
             for key in ["inherits", "nozzle_diameter", "printer_model", "printer_variant",

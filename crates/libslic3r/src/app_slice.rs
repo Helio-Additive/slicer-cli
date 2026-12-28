@@ -179,9 +179,10 @@ pub mod engine_events;
 pub mod plate_checks;
 pub mod plate_report;
 pub mod validation_refusal;
-mod settings_file;
-pub use settings_file::{settings_config, BaseSettings};
-pub use engine_events::emit_event;
+pub mod settings_file;
+pub use settings_file::BaseSettings;
+pub use cli_failure_reason::add_failure_reason;
+pub use engine_events::{emit_config_substitutions, emit_event, record_named_presets};
 pub use plate_filament_map::ManualMapRefusal;
 
 struct ImportedProject {
@@ -1818,8 +1819,9 @@ pub fn write_result_json_of_run(
     j.insert("plate_index".into(), plate_id.into());
     j.insert("return_code".into(), code.into());
     j.insert("error_string".into(), error_string.into());
-    if !failed.error_reason.is_empty() {
-        j.insert("error_reason".into(), failed.error_reason.clone().into());
+    let error_reason = if failed.error_reason.is_empty() && code != 0 { cli_failure_reason::load_reasons() } else { failed.error_reason.clone() };
+    if !error_reason.is_empty() {
+        j.insert("error_reason".into(), error_reason.into());
     }
     j.insert("prepare_time".into(), prepare_time_ms.into());
     j.insert("export_time".into(), export_time_ms.into());
@@ -1843,6 +1845,16 @@ pub fn write_result_json_of_run(
     j.insert("layer_height".into(), json!(layer_height as f64));
     j.insert("wall_loops".into(), json!(wall_loops));
     j.insert("sparse_infill_density".into(), json!(sparse_infill_density as f64));
+    // src/cli_result_json.cpp:346-355
+    let (printer_preset, process_preset, filament_presets) = engine_events::NAMED_PRESETS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    for (key, name) in [("printer_preset", printer_preset), ("process_preset", process_preset)] {
+        if !name.is_empty() {
+            j.insert(key.into(), name.into());
+        }
+    }
+    if filament_presets.iter().any(|name| !name.is_empty()) {
+        j.insert("filament_presets".into(), filament_presets.into());
+    }
     // src/cli_result_json.cpp:322-335: what any plate names, each once, in order.
     let of_plates = |keys: fn(&SliceModePlate) -> &Vec<String>, of_failed: &Vec<String>| -> Vec<String> {
         plates.iter().flat_map(keys).chain(of_failed).cloned().collect::<std::collections::BTreeSet<_>>().into_iter().collect()
@@ -2925,9 +2937,9 @@ fn slice_stl_print_files(
     // of the settings file in every run, not in the slice mode alone. `=0`: the file's values as they stand.
     let base = job.base_settings.map(|settings| settings()).transpose()?;
     let mut settings_value: serde_json::Value = if let Some(base) = &base {
-        base.settings.clone()
+        base.settings()?
     } else if json_config_pin {
-        match settings_file::read_json_config(settings_json, "bundle", true) {
+        match settings_file::read_json_config(settings_json, true) {
             Some(file) => settings_file::load_json_config(settings_json, file, true),
             None => serde_json::Value::Object(Default::default()),
         }
@@ -2938,10 +2950,10 @@ fn slice_stl_print_files(
             .with_context(|| format!("Failed to parse settings JSON: {:?}", settings_json))?
     };
     // R1036 CONFIG_STRINGS_LIST_SPLIT (faithful): the strings lists as slicer_cli's load_json_config reads them.
-    if crate::faithful_gate("CONFIG_STRINGS_LIST_SPLIT") {
+    if base.is_none() && crate::faithful_gate("CONFIG_STRINGS_LIST_SPLIT") {
         split_strings_lists_as_load_json_config(&mut settings_value);
     }
-    if crate::engine::engine().config_base_converts_fan_settings() && crate::faithful_gate("CONFIG_LOAD_FROM_JSON_FAN_FALLBACK") {
+    if base.is_none() && crate::engine::engine().config_base_converts_fan_settings() && crate::faithful_gate("CONFIG_LOAD_FROM_JSON_FAN_FALLBACK") {
         apply_load_from_json_fan_fallbacks(&mut settings_value);
     }
     // R1027 (gate CLI_SET_DEFAULT_CONFIG_KEYS): slicer_cli lays the settings file over

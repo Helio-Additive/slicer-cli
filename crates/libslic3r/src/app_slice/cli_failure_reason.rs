@@ -38,6 +38,22 @@ pub(super) fn engine_reason(what: &str) -> String {
     text
 }
 
+/// The reasons the load of the run's inputs left in the outcome (`add_failure_reason`).
+static LOAD_REASONS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// `add_failure_reason` before a plate is reached: what may make the plates of the run fail.
+pub fn add_failure_reason(sentence: String) {
+    let mut reasons = LOAD_REASONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !reasons.is_empty() && !sentence.is_empty() {
+        reasons.push(' ');
+    }
+    reasons.push_str(&sentence);
+}
+
+pub(super) fn load_reasons() -> String {
+    LOAD_REASONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+}
+
 /// The outcome of a plate that failed: the code, `error_string` and `error_reason` of result.json.
 pub struct FailureOutcome {
     pub code: i32,
@@ -62,7 +78,11 @@ impl FailureOutcome {
 
     /// An exception of the engine that set no code (src/cli_slice_run.cpp:276-286).
     fn exception(what: &str) -> Self {
-        let error_reason = engine_reason(what);
+        let mut error_reason = engine_reason(what);
+        let earlier = load_reasons();
+        if !earlier.is_empty() {
+            error_reason = format!("{error_reason} {earlier}");
+        }
         Self { error_reason: error_reason.clone(), ..Self::new(CLI_SLICING_ERROR, &error_reason) }
     }
 }

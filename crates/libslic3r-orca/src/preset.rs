@@ -495,7 +495,7 @@ impl PresetCollection {
     }
 
     /// Preset.cpp:3921-3942 `Preset* PresetCollection::find_preset2(const std::string& name, bool auto_match)`
-    fn find_preset2(&mut self, name: &str, auto_match: bool) -> CfgResult<Option<Preset>> {
+    pub fn find_preset2(&mut self, name: &str, auto_match: bool) -> CfgResult<Option<Preset>> {
         let preset = self.find_preset(name, true)?;
         if preset.is_none() && auto_match && name.contains("Generic") {
             // Orca: one more try, find the most likely preset in OrcaFilamentLibrary

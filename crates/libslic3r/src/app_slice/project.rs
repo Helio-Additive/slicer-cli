@@ -805,11 +805,11 @@ fn file_values_as_load_json_config_reads(settings: &mut serde_json::Value) {
 /// Gate PROJECT_FILE_LOAD_JSON_CONFIG (faithful): the reading is [`load_json_config`], and a key the engine does not know is
 /// left out. `=0`: only the forms of the values are read as it does, and nothing is reported.
 fn settings_of_file(path: &Path, job: &CliJobSettings<'_>, report: bool) -> Result<SettingsOfFile> {
-    let mut settings = settings_file::read_json_config(path, "bundle", report).unwrap_or_else(|| serde_json::Value::Object(Default::default()));
+    let mut settings = settings_file::read_json_config(path, report).unwrap_or_else(|| serde_json::Value::Object(Default::default()));
     if crate::faithful_gate("PROJECT_FILE_LOAD_JSON_CONFIG") {
         // The nozzle map has a reading of its own below.
         let nozzle_map = settings.as_object_mut().and_then(|map| map.remove("filament_nozzle_map"));
-        let (read, unknown) = settings_file::load_json_config_and_unknown(path, "bundle", settings, &DynamicPrintConfig::new(), report);
+        let (read, unknown) = settings_file::load_json_config_and_unknown(path, settings, report);
         settings = read;
         if let Some(map) = settings.as_object_mut() {
             unknown.iter().for_each(|key| drop(map.remove(key)));

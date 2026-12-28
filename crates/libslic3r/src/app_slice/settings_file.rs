@@ -10,8 +10,10 @@ use crate::print_config::config_def::{print_config_def, DynamicPrintConfig};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
+pub use super::plate_filament_map::external_nozzle_map;
+
 /// cli_json_config.cpp:73-82, the keys of a profile that its loop over the file leaves to `ConfigBase::load_from_json`.
-const PROFILE_METADATA: [&str; 18] = [
+pub const PROFILE_METADATA: [&str; 18] = [
     "type", "name", "inherits", "from", "setting_id", "instantiation", "description", "compatible_printers",
     "compatible_prints", "include", "upward_compatible_machine", "printer_variant", "default_filament_profile",
     "default_print_profile", "filament_id", "version", "url", "is_custom_defined",
@@ -20,8 +22,8 @@ const PROFILE_METADATA: [&str; 18] = [
 /// cli_load_slice_inputs.cpp:259-294 `load_profile` around `load_json_config`: the file's text and its JSON. A file that
 /// cannot be read is reported, and the run goes on with the settings it has.
 ///
-/// `kind`: the flag's word for the file (bundle, machine, process, filament). `report`: whether this reading says so.
-pub(super) fn read_json_config(settings_json: &Path, kind: &str, report: bool) -> Option<Value> {
+/// `report`: whether this reading says so.
+pub(super) fn read_json_config(settings_json: &Path, report: bool) -> Option<Value> {
     let path = settings_json.to_string_lossy();
     let problem = match std::fs::read(settings_json) {
         Err(_) => format!("Error: Cannot open config file: {path}"),
@@ -36,14 +38,14 @@ pub(super) fn read_json_config(settings_json: &Path, kind: &str, report: bool) -
         return None;
     }
     eprintln!("{problem}");
-    emit_event(&json!({"event": "config_load_failed", "tag": "ProfileLoadFailed", "kind": kind, "path": path,
-        "message": format!("Failed to load {kind} config; slicing continues with the previously resolved settings")}));
-    eprintln!("Warning: Failed to load {kind} config");
+    emit_event(&json!({"event": "config_load_failed", "tag": "ProfileLoadFailed", "kind": "bundle", "path": path,
+        "message": "Failed to load bundle config; slicing continues with the previously resolved settings"}));
+    eprintln!("Warning: Failed to load bundle config");
     None
 }
 
 /// cli_json_config.cpp:116-163: the text a value of the file is deserialized from. Empty: the key is left as it is.
-fn value_text(key: &str, value: &Value) -> String {
+pub fn value_text(key: &str, value: &Value) -> String {
     let number = |n: &serde_json::Number| format!("{:.6}", n.as_f64().unwrap_or(0.0));
     match value {
         Value::Array(items) => {
@@ -94,19 +96,18 @@ fn settings_form(config: &DynamicPrintConfig, key: &str) -> Option<Value> {
 ///
 /// `report`: the records of the substitutions, of the refused values and of the unknown keys go to stdout.
 pub(super) fn load_json_config(settings_json: &Path, file: Value, report: bool) -> Value {
-    load_json_config_and_unknown(settings_json, "bundle", file, &DynamicPrintConfig::new(), report).0
+    load_json_config_and_unknown(settings_json, file, report).0
 }
 
-/// [`load_json_config`] of a file of any `kind` over the settings `before` it, and the keys of the file the engine does not
-/// know, which are among the settings.
-pub(super) fn load_json_config_and_unknown(settings_json: &Path, kind: &str, file: Value, before: &DynamicPrintConfig, report: bool) -> (Value, Vec<String>) {
+/// [`load_json_config`], and the keys of the file the engine does not know, which are among the settings.
+pub(super) fn load_json_config_and_unknown(settings_json: &Path, file: Value, report: bool) -> (Value, Vec<String>) {
     // json::parse gives any value; the loop goes over the items of a list by their places.
     let file: Map<String, Value> = match file {
         Value::Object(map) => map,
         Value::Array(items) => items.into_iter().enumerate().map(|(i, value)| (i.to_string(), value)).collect(),
         _ => Map::new(),
     };
-    let source = format!("profile:{kind}:{}", settings_json.to_string_lossy());
+    let source = format!("profile:bundle:{}", settings_json.to_string_lossy());
     let whole_file_read = {
         let mut loaded = DynamicPrintConfig::new();
         let mut context = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::EnableSilent);
@@ -114,7 +115,7 @@ pub(super) fn load_json_config_and_unknown(settings_json: &Path, kind: &str, fil
         loaded.load_from_json_with_context(&settings_json.to_string_lossy(), &mut context, false, &mut key_values, &mut reason);
         reason.is_empty()
     };
-    let mut accepted = before.clone();
+    let mut accepted = DynamicPrintConfig::new();
     let mut context = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Enable);
     let mut settings = Map::new();
     for (key, value) in file {
@@ -167,11 +168,10 @@ pub(super) fn load_json_config_and_unknown(settings_json: &Path, kind: &str, fil
     (Value::Object(settings), context.unrecogized_keys.iter().cloned().collect())
 }
 
-/// The settings of a run's model files while the command line puts them together.
-#[derive(Default)]
+/// The settings of a run's model files as the command line puts them together.
 pub struct BaseSettings {
-    /// In the form of a settings file, without the engine's defaults.
-    pub settings: Value,
+    /// What the presets and the files state; the engine's defaults need not be there.
+    pub config: DynamicPrintConfig,
     /// Whether the presets by name or a file chose the plate type (cli_load_slice_inputs.cpp:593-598).
     pub plate_chosen: bool,
     /// `explicit_config_supplied_nozzle_map`: a file states the filaments' nozzles.
@@ -179,45 +179,13 @@ pub struct BaseSettings {
 }
 
 impl BaseSettings {
-    /// cli_load_slice_inputs.cpp:285-311 `load_profile`: a settings file over what is there, with the presets it inherits
-    /// from. `false`: it cannot be read, and the settings stay.
-    pub fn lay_file(
-        &mut self, path: &Path, kind: &str, inherited: &dyn Fn(&Path, &str, &Value) -> Option<DynamicPrintConfig>,
-    ) -> anyhow::Result<bool> {
-        let Some(file) = read_json_config(path, kind, true) else { return Ok(false) };
-        self.plate_chosen |= file.get("curr_bed_type").is_some();
-        let stated = file.clone();
-        let before = settings_config(&self.settings);
-        let (mut settings, unknown) = load_json_config_and_unknown(path, kind, file, &before, true);
-        if let Some(map) = settings.as_object_mut() {
-            // What the engine's config has no option for: the file's name, its type, its version.
-            map.retain(|key, _| !unknown.contains(key) && key != "inherits" && print_config_def().get(key).is_some());
-        }
-        if crate::engine::engine().config_base_converts_fan_settings() {
-            super::apply_load_from_json_fan_fallbacks(&mut settings);
-        }
-        if let Some(relative) = settings.get(super::EXTRUSION_MODE).and_then(|value| super::external_extrusion_mode(path, value)) {
-            settings[super::EXTRUSION_MODE] = u8::from(relative).to_string().into();
-        }
-        self.nozzle_map_supplied |= crate::engine::engine().front_end_maps_filaments_to_nozzles() && super::read_external_nozzle_map(&mut settings);
-        if let Some(parent) = inherited(path, kind, &stated) {
-            super::apply_inherited_profile(&mut settings, &parent)?;
-        }
-        if let (Some(base), Value::Object(settings)) = (self.settings.as_object_mut(), settings) {
-            base.extend(settings);
-        }
-        Ok(true)
+    /// The settings in the form of a settings file whose values are a configuration's own.
+    pub fn settings(&self) -> anyhow::Result<Value> {
+        let mut settings = json!({});
+        super::apply_inherited_profile(&mut settings, &self.config)?;
+        settings[crate::print::SETTINGS_OF_CONFIG] = true.into();
+        Ok(settings)
     }
-}
-
-/// The settings of a settings file's form as the engine's config holds them; what an option does not take is left out.
-pub fn settings_config(settings: &Value) -> DynamicPrintConfig {
-    let mut config = DynamicPrintConfig::new();
-    let mut context = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::EnableSilent);
-    for (key, value) in settings.as_object().into_iter().flatten() {
-        let _ = config.set_deserialize(key, &value_text(key, value), &mut context, false);
-    }
-    config
 }
 
 /// cli_model_load.cpp:779-865 `note_mesh_state`, with the facts of `object_mesh_facts`: what the load did to a mesh and

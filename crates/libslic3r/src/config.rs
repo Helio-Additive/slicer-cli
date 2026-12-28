@@ -5868,7 +5868,7 @@ fn iequals(a: &str, b: &str) -> bool {
 /// flag off (what follows the first value is not read). The DOM it builds is held as a
 /// serde_json::Value (an object is sorted by key as the std::map of nlohmann::json is when it is
 /// iterated; a later duplicate key replaces the earlier value, as `operator[]` does).
-pub(crate) mod nlohmann_json {
+pub mod nlohmann_json {
     /// lexer_base::token_type (lexer.hpp:34-52)
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum TokenType {
@@ -5926,7 +5926,7 @@ pub(crate) mod nlohmann_json {
 
     /// The exceptions `parse` throws: parse_error (Config.cpp catches it by its class) and the
     /// out_of_range of a number that overflows (caught as a std::exception).
-    pub(crate) enum Error {
+    pub enum Error {
         Parse(String),
         Other(String),
     }
@@ -6682,7 +6682,7 @@ pub(crate) mod nlohmann_json {
     }
 
     /// `ifs >> j` (json.hpp:7131-7135): `parser(detail::input_adapter(i)).parse(false, j)`.
-    pub(crate) fn parse(data: &[u8]) -> Result<serde_json::Value, Error> {
+    pub fn parse(data: &[u8]) -> Result<serde_json::Value, Error> {
         let mut p = Parser::new(data);
         p.sax_parse_internal()
     }

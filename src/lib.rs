@@ -12,7 +12,9 @@
 
 mod cli_command_line;
 mod cli_gcode_timing;
+mod cli_json_config;
 mod cli_named_presets;
+mod cli_user_presets;
 mod cli_printer_catalog;
 mod desktop_presets;
 pub mod engine_choice;

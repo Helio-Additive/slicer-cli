@@ -231,6 +231,11 @@ impl PresetBundle {
         let system = Rc::new(system);
         let mut project_config = DynamicPrintConfig::new();
         project_config.apply_only(static_print_config_defaults("FullPrintConfig"), &PROJECT_OPTIONS.map(str::to_owned), false)?;
+        // PresetBundle.cpp:1857-1859 (`load_selections`): the colour of the one filament selected without a configuration.
+        for key in ["filament_colour", "filament_multi_colors"] {
+            project_config.set_key_value(key, Box::new(ConfigOptionStrings::from_values(vec!["#26A69A".to_owned()])));
+        }
+        ensure_filament_color_fields_aligned(&mut project_config)?;
         Ok(Self {
             prints: PresetCollection::new(Type::Print, system.clone())?,
             filaments: PresetCollection::new(Type::Filament, system.clone())?,

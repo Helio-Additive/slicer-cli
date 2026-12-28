@@ -6,6 +6,8 @@
 //! each engine's own bundle.
 
 use crate::cli_command_line::PartBOptions;
+use crate::cli_json_config::{json_file_has_key, load_json_config};
+use crate::desktop_presets::Inherited;
 use crate::engine_choice;
 use libslic3r::app_slice::{emit_event, BaseSettings};
 use libslic3r::config::{CfgResult, ConfigBase, ConfigOptionResolver, ConfigurationError, ForwardCompatibilitySubstitutionRule};
@@ -179,6 +181,15 @@ impl Bundle {
         }
     }
 
+    /// cli_user_presets.cpp:74-80 `engine_parent`: the preset the engine's import takes for a parent's name.
+    pub fn engine_parent(&mut self, kind: Kind, name: &str) -> CfgResult<Option<WholePreset>> {
+        if let Self::Orca(bundle) = self {
+            let found = collection!(bundle, kind).find_preset2(name, true)?.map(|preset| preset.name);
+            return found.map_or(Ok(None), |name| self.whole(kind, &name));
+        }
+        self.whole(kind, name)
+    }
+
     /// `preset->is_visible = true; collection.select_preset_by_name(name, true)`: whether it is the one edited then.
     pub fn select(&mut self, kind: Kind, name: &str) -> CfgResult<bool> {
         Ok(match self {
@@ -275,6 +286,11 @@ impl Bundle {
 /// The app's name in the sentences: Snapmaker Orca is an OrcaSlicer build here (cli_named_presets.cpp:507-512).
 fn app_name() -> &'static str {
     if is_bambu() { "BambuStudio" } else { "OrcaSlicer" }
+}
+
+/// cli_user_presets.cpp:32-38 `kApp`: the desktop app's own name.
+pub(crate) fn app_title() -> &'static str {
+    if is_snapmaker() { "Snapmaker Orca" } else { app_name() }
 }
 
 fn is_bambu() -> bool {
@@ -571,6 +587,7 @@ fn apply_named_preset_selection(
             }
         }
     }
+    let filaments = bundle.filament_presets().clone();
     // What the desktop app sets in the project when the printer is picked: the plate type and, on the Bambu Studio engine,
     // the nozzle statistics.
     let (bed, why) = desktop_bed_type(printer);
@@ -592,8 +609,6 @@ fn apply_named_preset_selection(
     if let Bundle::Snapmaker(bundle) = bundle {
         apply_named_preset_rules(&mut out, &bundle.prints.get_edited_preset().config)?;
     }
-    // `filaments = bundle.filament_presets` before the trim.
-    let filaments = strings(&out, "filament_settings_id");
     let used = if substituted_defaults.is_empty() { String::new() } else { format!("; used {}", substituted_defaults.join(", ")) };
     emit_event(&json!({"event": "presets_resolved", "tag": "NamedPresetsResolved", "printer": printer, "process": process,
         "filaments": filaments, "curr_bed_type": bed, "curr_bed_type_reason": why, "defaults_replaced": substituted_defaults,
@@ -735,30 +750,68 @@ pub(crate) type ProfileFiles<'a> = [(&'static str, Option<&'a Path>); 4];
 /// cli_load_slice_inputs.cpp:272-332 `load_named_and_file_profiles`: the settings of the named presets, and those of the
 /// settings files over them.
 pub(crate) fn load_named_and_file_profiles(presets: Option<&ResolvedPresets>, files: &ProfileFiles, verbose: bool) -> anyhow::Result<BaseSettings> {
-    let mut base = BaseSettings { settings: json!({}), plate_chosen: presets.is_some(), nozzle_map_supplied: false };
+    let mut base = BaseSettings { config: DynamicPrintConfig::new(), plate_chosen: presets.is_some(), nozzle_map_supplied: false };
     if let Some(presets) = presets {
-        base.settings = libslic3r::app_slice::settings_of_config(&presets.config);
+        base.config = presets.config.clone();
+        // Before a settings file can replace the ids: it is no proof that they were picked from this engine's presets.
+        libslic3r::app_slice::record_named_presets(
+            text(&presets.config, "printer_settings_id"), text(&presets.config, "print_settings_id"),
+            strings(&presets.config, "filament_settings_id"),
+        );
     }
-    let inherited = |path: &Path, kind: &str, doc: &Value| inherited_settings_of_file(path, kind, doc, verbose);
-    for (kind, path) in files {
-        if let Some(path) = path {
-            base.lay_file(path, kind, &inherited)?;
+    for &(kind, path) in files {
+        let Some(path) = path else { continue };
+        base.plate_chosen |= json_file_has_key(Some(path), "curr_bed_type");
+        // load_profile (285-311)
+        let source = format!("profile:{kind}:{}", path.display());
+        if load_json_config(path, &mut base.config, verbose, &source, &mut base.nozzle_map_supplied) {
+            apply_file_inherits(path, kind, &mut base.config, verbose)?;
+            continue;
         }
+        emit_event(&json!({"event": "config_load_failed", "tag": "ProfileLoadFailed", "kind": kind, "path": path.to_string_lossy(),
+            "message": format!("Failed to load {kind} config; slicing continues with the previously resolved settings")}));
+        eprintln!("Warning: Failed to load {kind} config");
+        libslic3r::app_slice::add_failure_reason(format!("The {kind} file {} could not be read, so its settings were not used.", path.display()));
+    }
+    if libslic3r::probe_enabled("DUMP_BASE_SETTINGS") {
+        eprintln!("{}", serde_json::to_string_pretty(&base.settings()?).unwrap_or_default());
     }
     Ok(base)
 }
 
-/// cli_named_presets.cpp:89-150 `apply_file_inherits`: the presets of this engine a settings file inherits from, with the
-/// file's own settings over them.
+/// cli_named_presets.cpp:89-150 `apply_file_inherits`
+fn apply_file_inherits(path: &Path, kind: &str, config: &mut DynamicPrintConfig, verbose: bool) -> CfgResult<()> {
+    let doc = std::fs::read(path).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok());
+    match doc.and_then(|doc| inherited_settings_of_file(path, kind, &doc, verbose)) {
+        Some(with_parents) => config.apply(&with_parents, true),
+        None => Ok(()),
+    }
+}
+
+/// The presets of this engine a settings file inherits from, with the file's own settings over them.
 pub(crate) fn inherited_settings_of_file(path: &Path, kind: &str, doc: &Value, verbose: bool) -> Option<DynamicPrintConfig> {
     let name = doc.get("inherits")?.as_str().filter(|name| !name.is_empty())?;
     let file_inherits = libslic3r::faithful_gate("CLI_FILE_INHERITS");
     if file_inherits && doc.get("from").is_some_and(|v| !v.is_string()) {
         return None;
     }
-    let settings = crate::desktop_presets::inherited_settings(&crate::engine_cli::printer::profiles_dir()?, path, kind)?;
-    if file_inherits && verbose {
-        println!("Applied {name}, the preset {} inherits", path.display());
+    match crate::desktop_presets::apply_inherited_settings(this_engine_profiles_dir().as_deref(), path, kind) {
+        Inherited::None => None,
+        Inherited::Resolved(settings) => {
+            if file_inherits && verbose {
+                println!("Applied {name}, the preset {} inherits", path.display());
+            }
+            Some(settings)
+        }
+        // A system preset under a former name, or one that --user-presets gave.
+        Inherited::NotBundled { parent, kind, own } => {
+            let mut full = crate::cli_user_presets::preset_full_config(kind, &parent)?;
+            full.apply(&own, true).ok()?;
+            full.set_deserialize_strict("inherits", &parent, false).ok()?;
+            if verbose {
+                println!("Applied user preset {parent}, the preset {} inherits", path.display());
+            }
+            Some(full)
+        }
     }
-    Some(settings)
 }
