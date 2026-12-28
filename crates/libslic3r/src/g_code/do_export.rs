@@ -600,7 +600,9 @@ impl<'a> GCode<'a> {
         }
 
         if print.config().boolean("spiral_mode") {
-            self.m_spiral_vase = Some(crate::gcode::spiral_vase::SpiralVase::new(settings));
+            let mut settings = settings.clone();
+            settings.spiral_mode_smooth = crate::faithful_gate("SPIRAL_MODE_SMOOTH_READ") && print.config().boolean("spiral_mode_smooth");
+            self.m_spiral_vase = Some(crate::gcode::spiral_vase::SpiralVase::new(&settings));
         }
         self.m_enable_extrusion_role_markers = false;
 
