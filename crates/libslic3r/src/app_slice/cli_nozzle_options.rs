@@ -1,14 +1,141 @@
-//! src/cli_nozzle_options.cpp: the nozzles of a project on another printer.
+//! src/cli_nozzle_options.cpp: the nozzles the command line describes, and those of a project on another printer.
 
 use super::DynamicPrintConfig;
-use crate::config::{CfgResult, ConfigOption, ConfigOptionResolver};
+use crate::config::{CfgResult, ConfigBase, ConfigOption, ConfigOptionResolver, ConfigOptionStrings};
 use crate::preset_bundle::{per_slot_nozzle_options_consistent, sync_per_slot_nozzle_options_from_full_stat, ExtruderFullStat};
 use crate::print_config::config_def::{get_default_nozzle_volume_type, get_nozzle_volume_type_string, nozzle_variant_exists};
 use crate::print_config::enums::NozzleVolumeType;
 use crate::utils::format_diameter_to_str_default as format_diameter_to_str;
+use std::collections::BTreeMap;
 
-fn values<T: Clone + 'static>(config: &DynamicPrintConfig, key: &str) -> Vec<T> {
+pub(super) fn values<T: Clone + 'static>(config: &DynamicPrintConfig, key: &str) -> Vec<T> {
     config.option(key).and_then(|opt| opt.vector_values_any()?.downcast_ref::<Vec<T>>().cloned()).unwrap_or_default()
+}
+
+/// src/cli_nozzle_options.cpp:39-51 `has_nozzle_rack`
+pub(super) fn has_nozzle_rack(config: &DynamicPrintConfig, rules: &super::cli_filament_map::FilamentMapRules) -> bool {
+    values::<i32>(config, "extruder_max_nozzle_count").iter().any(|&count| count > 1 && !(rules.as_print_apply_reads && count == i32::MAX))
+}
+
+/// The per-slot nozzle lists given as flags without describing a whole rack: the flags come over the plate's settings again after the
+/// lists were made from the counts of the printer (src/cli_plate_settings.cpp `apply_plate_settings`).
+pub(super) fn lay_slot_flags_again(overrides: Option<&super::SliceOverrides<'_>>, config: &mut DynamicPrintConfig, settings: &mut serde_json::Value) -> CfgResult<()> {
+    let flags = overrides.map(|given| given.values);
+    if CommandLineRack::of(flags, config).is_some() {
+        return Ok(());
+    }
+    for key in ["extruder_nozzle_count", "extruder_nozzle_volume_type", "extruder_nozzle_diameter", "extruder_nozzle_slot"] {
+        if let Some(text) = flags.and_then(|flags| flags.get(key)) {
+            config.set_deserialize_strict(key, text, false)?;
+            settings[key] = super::setting_of_flag(key, text);
+        }
+    }
+    Ok(())
+}
+
+/// The nozzle rack of `--extruder-nozzle-count` and `--extruder-nozzle-volume-type`: the lists as the run takes them.
+pub(super) struct CommandLineRack {
+    counts: Vec<i32>,
+    volume_types: Vec<i32>,
+    diameters: Vec<f64>,
+    slot_given: bool,
+    ams_nozzle_given: bool,
+}
+
+impl CommandLineRack {
+    /// src/cli_nozzle_options.cpp:85-177 `command_line_nozzle_rack`, without `--estimate-mode`; `config` has the flags over it.
+    pub(super) fn of(flags: Option<&BTreeMap<String, String>>, config: &DynamicPrintConfig) -> Option<Self> {
+        let given = |key: &str| flags.is_some_and(|flags| flags.contains_key(key));
+        if !crate::engine::engine().front_end_filament_map_rules()?.rack_from_flags || !given("extruder_nozzle_count") || !given("extruder_nozzle_volume_type") {
+            return None;
+        }
+        let mut of_flags = DynamicPrintConfig::new();
+        for key in ["extruder_nozzle_count", "extruder_nozzle_volume_type", "extruder_nozzle_diameter"] {
+            if let Some(text) = flags.and_then(|flags| flags.get(key)) {
+                of_flags.set_deserialize_strict(key, text, false).ok()?;
+            }
+        }
+        let mut counts = values::<i32>(&of_flags, "extruder_nozzle_count");
+        let mut volume_types = values::<i32>(&of_flags, "extruder_nozzle_volume_type");
+        // The nozzles' diameters: the command line's, else the printer's own on every slot (7107-7116).
+        let mut diameters = if of_flags.has("extruder_nozzle_diameter") {
+            values::<f64>(&of_flags, "extruder_nozzle_diameter")
+        } else {
+            vec![values::<f64>(config, "nozzle_diameter").first().copied().unwrap_or(0.4); volume_types.len()]
+        };
+        // An extruder given 0 nozzles gets one Standard nozzle of a diameter the list does not hold yet (7117-7150).
+        let extruders = values::<f64>(config, "nozzle_diameter").len().max(1);
+        let mut insert_at = 0;
+        for count in counts.iter_mut().take(extruders) {
+            if *count > 0 {
+                insert_at += *count as usize;
+                continue;
+            }
+            *count = 1;
+            let candidates = [0.2, 0.4, 0.6, 0.8];
+            let unused = candidates.into_iter().find(|candidate| diameters.iter().all(|held| (held - candidate).abs() >= 1e-3));
+            volume_types.insert(insert_at.min(volume_types.len()), NozzleVolumeType::NvtStandard as i32);
+            diameters.insert(insert_at.min(diameters.len()), unused.unwrap_or(candidates[0]));
+            insert_at += 1;
+        }
+        Some(Self { counts, volume_types, diameters, slot_given: given("extruder_nozzle_slot"), ams_nozzle_given: given("ams_nozzle_idx") })
+    }
+
+    /// How many nozzles of each flow type each extruder holds. A list shorter than the counts state ends the count.
+    pub(super) fn stats(&self, extruders: usize) -> Vec<BTreeMap<NozzleVolumeType, i32>> {
+        let mut stats = vec![BTreeMap::new(); extruders];
+        let mut nozzles = self.volume_types.iter();
+        for (of_extruder, count) in stats.iter_mut().zip(&self.counts) {
+            for kind in nozzles.by_ref().take((*count).max(0) as usize) {
+                *of_extruder.entry(NozzleVolumeType::from_i32(*kind)).or_insert(0) += 1;
+            }
+        }
+        stats
+    }
+
+    /// The lists in the settings, over the flags as typed. The input's slots go: the command line's types are slots 0 and on,
+    /// the ones `ams_nozzle_idx` counts in, and no AMS nozzle is named unless the command line does (7164-7169).
+    pub(super) fn lay(&self, config: &mut DynamicPrintConfig, settings: &mut serde_json::Value) -> CfgResult<()> {
+        let mut lay = |key: &str, set: &dyn Fn(&mut dyn std::any::Any)| -> CfgResult<()> {
+            let Some(option) = config.option_mut(key, true)? else { return Ok(()) };
+            if let Some(list) = option.vector_values_any_mut() {
+                set(list);
+            }
+            settings[key] = option.as_vector_base().map_or(Ok(Vec::new()), |list| list.vserialize())?.into();
+            Ok(())
+        };
+        fn put<T: Clone + 'static>(values: &[T]) -> impl Fn(&mut dyn std::any::Any) + '_ {
+            move |list| {
+                if let Some(list) = list.downcast_mut::<Vec<T>>() {
+                    *list = values.to_vec();
+                }
+            }
+        }
+        lay("extruder_nozzle_count", &put(&self.counts))?;
+        lay("extruder_nozzle_volume_type", &put(&self.volume_types))?;
+        lay("extruder_nozzle_diameter", &put(&self.diameters))?;
+        if !self.slot_given {
+            lay("extruder_nozzle_slot", &put::<i32>(&[]))?;
+        }
+        if !self.ams_nozzle_given {
+            lay("ams_nozzle_idx", &put(&[-1]))?;
+        }
+        Ok(())
+    }
+}
+
+/// src/cli_nozzle_options.cpp:179-201 `sync_ams_count_with_command_line`, without `--estimate-mode`: an index below 0 gives no
+/// AMS, an index of a nozzle one AMS of four slots; without the flag the input's count stands.
+pub(super) fn sync_ams_count_with_command_line(
+    flags: Option<&BTreeMap<String, String>>, config: &mut DynamicPrintConfig, settings: &mut serde_json::Value,
+) {
+    if !flags.is_some_and(|flags| flags.contains_key("ams_nozzle_idx")) || !crate::print_config::config_def::is_single_ext_multi_nozzle(&*config) {
+        return;
+    }
+    let no_ams = values::<i32>(config, "ams_nozzle_idx").first().copied().unwrap_or(-1) < 0;
+    let count = vec![if no_ams { "1#0|4#0" } else { "1#0|4#1" }.to_owned(); values::<f64>(config, "nozzle_diameter").len().max(1)];
+    settings["extruder_ams_count"] = count.clone().into();
+    config.set_key_value("extruder_ams_count", Box::new(ConfigOptionStrings::from_values(count)));
 }
 
 /// src/cli_nozzle_options.cpp:408-507 `fit_project_nozzles_to_printer`: a project moved to another printer keeps its nozzles only

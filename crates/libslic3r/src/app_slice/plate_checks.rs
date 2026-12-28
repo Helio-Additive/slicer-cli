@@ -152,8 +152,11 @@ pub fn check_toolheads(config: &DynamicPrintConfig, plate_id: i32, used: &BTreeS
         facts["tag"] = "ToolheadMapNeeded".into();
         facts["event"] = "warning".into();
         facts["tools"] = tools.into();
-        facts["message"] = message.into();
+        facts["message"] = message.clone().into();
         emit_event(&facts);
+        // In the result file too, where a caller that reads no events finds it.
+        super::plate_report::told_of_plate()
+            .push(json!({"message": message, "level": "warning", "tag": "ToolheadMapNeeded", "toolheads": toolheads, "tools": facts["tools"]}));
     } else if highest > toolheads {
         // Another printer with one filament for each toolhead: the G-code would call a tool the printer does not have.
         let why = format!(

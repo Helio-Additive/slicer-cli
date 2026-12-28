@@ -9,6 +9,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use log::info;
 
+use super::cli_filament_map::{apply_filament_map_flag, apply_reported_plate_map, FilamentMapFlag};
 use super::cli_load_slice_inputs::{merged_flags, settle_project_settings, PlacedPlate};
 use super::project_load::{model_metadata, tower_positions_per_plate, unknown_values, LoadedSettings, ProjectLoad};
 use super::project_presets;
@@ -671,6 +672,9 @@ impl std::ops::Deref for Loaded<'_> {
 fn load_project(input: &Path, call: PlateCall, job: &CliJobSettings<'_>, failed: &mut FailedPlate) -> Result<ImportedProject> {
     let (plate_id, slice_mode) = (call.loaded_plate(), call.slice_mode);
     info!("Loading 3MF...");
+    // Gate PERCENT_LINE_WIDTHS (faithful): `=0` reads "100%" as the engine's loader does.
+    let converted = if crate::faithful_gate("PERCENT_LINE_WIDTHS") { super::cli_percent_widths::converted_project(input)? } else { None };
+    let input = converted.as_ref().map_or(input, |converted| converted.path.as_path());
     let mut project = load_bbs_plate_and_config(input, plate_id)?;
     failed.unknown_settings = project.substitutions.unrecogized_keys.clone();
     if let Some(load_project_settings) = crate::engine::engine().load_project_settings() {
@@ -694,6 +698,7 @@ fn load_project(input: &Path, call: PlateCall, job: &CliJobSettings<'_>, failed:
         let (loaded, _) = project_settings_as_loaded(input, &project, &plate, call, &embedded, job, failed)?;
         project.as_loaded = Some(settle_project_settings(&mut project, loaded, plate_id, call.named, job, steps, failed)?);
     }
+    project.converted = converted;
     Ok(project)
 }
 
@@ -1135,25 +1140,41 @@ fn project_settings(
     let mut config = checked_job_config_of_plate(&mut value, job.overrides, None, check)?;
     // A run with settings files of its own settled them over the whole project ([`settle_project_settings`]).
     if !printer_change && project.as_loaded.is_none() {
-        settle_extruder_nozzle_stats(&mut config, &mut value, true)?;
+        settle_extruder_nozzle_stats(&mut config, &mut value, true, job.overrides)?;
+    } else if let Some(rack) = super::cli_nozzle_options::CommandLineRack::of(job.overrides.map(|given| given.values), &config) {
+        rack.lay(&mut config, &mut value)?;
     }
     apply_installed_nozzle_diameters(&mut config, &mut value)?;
-    if let Some(data) = project.plates.get(plate_index).filter(|_| crate::engine::engine().front_end_maps_filaments_to_nozzles()) {
-        // src/cli_plate_settings.cpp:256-287: a move to a printer with one extruder, from one with another number of them, clears
-        // the plate's own maps.
-        let nozzles = config.option("nozzle_diameter").and_then(|opt| opt.as_vector_base()).map_or(0, |nozzles| nozzles.size());
-        let without_maps = extruders_before_move.filter(|&before| nozzles == 1 && before != nozzles).map(|_| plate_filament_map::without_maps(data, &mut config));
-        let data = without_maps.as_ref().unwrap_or(data);
-        let manual = plate_filament_map::apply_plate_filament_map(data, &mut config)?;
+    let maps_to_nozzles = crate::engine::engine().front_end_maps_filaments_to_nozzles();
+    let own_plate = project.plates.get(plate_index);
+    // src/cli_plate_settings.cpp:256-287: a move to a printer with one extruder, from one with another number of them, clears
+    // the plate's own maps.
+    let nozzles = config.option("nozzle_diameter").and_then(|opt| opt.as_vector_base()).map_or(0, |nozzles| nozzles.size());
+    let cleared = extruders_before_move.filter(|&before| maps_to_nozzles && nozzles == 1 && before != nozzles).zip(own_plate);
+    let without_maps = cleared.map(|(_, data)| plate_filament_map::without_maps(data, &mut config));
+    let map_flag = apply_filament_map_flag(job.overrides, &mut config, &mut value, !job.every_plate, call.plate_id)?;
+    if maps_to_nozzles {
+        let data = without_maps.as_ref().or(own_plate);
+        let settled = if map_flag == FilamentMapFlag::Applied {
+            plate_filament_map::mirror_filament_map(&mut config);
+            true
+        } else {
+            data.map_or(Ok(false), |data| plate_filament_map::apply_plate_filament_map(data, &mut config, map_flag == FilamentMapFlag::ModeOnly))?
+        };
         let count = crate::g_code::front_end_project_filament_count(&config);
         crate::g_code::front_end_align_per_filament_maps(&mut config, count);
-        plate_filament_map::finish_nozzle_mapping(&mut config, nozzle_map_supplied, manual, verbose)?;
+        let automatic = map_flag != FilamentMapFlag::NotGiven && !plate_filament_map::is_manual(&config);
+        plate_filament_map::finish_nozzle_mapping(&mut config, nozzle_map_supplied, settled || automatic, verbose)?;
         plate_filament_map::publish_maps(&config, &mut value)?;
-        plate_filament_map::check_plate_extruders(&config, plate, data.plate_index)?;
+    } else if crate::engine::engine().front_end_filament_map_rules().is_some_and(|rules| rules.plate_map_is_reported) {
+        if let Some(data) = own_plate.filter(|_| call.plate_id > 0) {
+            apply_reported_plate_map(data, call.plate_id, map_flag, &mut config, &mut value)?;
+        }
     }
     if let Some(event) = plate_settings_event {
         emit_slicer_event(&event);
     }
+    plate_filament_map::check_plate_extruders(&config, plate, own_plate.map_or(plate_index as i32, |data| data.plate_index))?;
     if let Some(load) = job.downward_printers {
         // src/cli_slice_plate.cpp:767-769. `project_facts` describes the file.
         let mut file = DynamicPrintConfig::full_print_config();
@@ -1461,6 +1482,7 @@ fn slice_loaded_plate(
     let merged = merged.as_ref().zip(job.overrides);
     let merged = merged.map(|(values, given)| SliceOverrides { values, fill_density: given.fill_density, report_rejections: given.report_rejections });
     let job = CliJobSettings { overrides: merged.as_ref().or(job.overrides), ..job };
+    let input = project.converted.as_ref().map_or(input, |converted| converted.path.as_path());
     let embedded = embedded_settings(input)?.context("The 3MF has no project settings")?;
     // src/cli_load_project_archive.cpp:141-144: what the engine left out of the file's settings.
     let unknown_settings = project.substitutions.unrecogized_keys.clone();

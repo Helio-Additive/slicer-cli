@@ -8363,8 +8363,10 @@ impl PresetBundle {
                         let old_i = if i >= to_delete_filament_id { i + 1 } else { i };
                         let old_j = if j >= to_delete_filament_id { j + 1 } else { j };
                         for nozzle_id in 0..nozzle_nums {
+                            // The C++ reads past the end when the printer got more nozzles than the matrix has parts (the bundle's
+                            // own matrix is one filament's, 0): a filament purged into itself, 0.
                             new_matrix[i * num_filaments + j + new_matrix_size * nozzle_id] =
-                                old_matrix[old_i * old_number_of_filaments + old_j + old_matrix_size * nozzle_id];
+                                old_matrix.get(old_i * old_number_of_filaments + old_j + old_matrix_size * nozzle_id).copied().unwrap_or(0.);
                         }
                     } else {
                         for nozzle_id in 0..nozzle_nums {

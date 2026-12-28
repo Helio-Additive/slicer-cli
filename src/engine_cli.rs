@@ -84,9 +84,6 @@ where
         if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::plate_checks::PlateRefusal>() {
             return (refusal.text.clone(), 1);
         }
-        if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::ManualMapRefusal>() {
-            return (format!("Error: {refusal}"), 1);
-        }
         if let Some(refusal) = err.downcast_ref::<libslic3r::app_slice::NozzleVariantRefusal>() {
             let event = serde_json::json!({"event": "config_refused", "tag": "NozzleFlagNotAPrinterVariant",
                 "message": refusal.message, "nozzle": refusal.given, "printer_variant": refusal.printer_variant,
@@ -382,9 +379,11 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             CLI_INVALID_PARAMS,
         )));
     }
-    if !own.replace_filaments.is_empty() && !project_input {
+    // PARTIAL: a 3MF that holds geometry only is no model file here yet.
+    let own_filaments = [("--replace-filament", !own.replace_filaments.is_empty()), ("--load-filament-ids", !own.load_filament_ids.is_empty())];
+    if let Some((flag, _)) = own_filaments.iter().find(|(_, given)| *given && !project_input && extension(&request.input) == "3mf") {
         return Err(refuse_run(request, (
-            format!("{PROGRAM} takes --replace-filament for a project 3MF only yet; use {}.", crate::engine_choice::current().cpp_program),
+            format!("{PROGRAM} does not take {flag} for a 3MF that holds geometry only yet; use {}.", crate::engine_choice::current().cpp_program),
             CLI_INVALID_PARAMS,
         )));
     }
@@ -504,21 +503,30 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         Some(sentence)
     };
     // part B
+    // A filament remap has its say with no merge too: it refuses (cli_load_slice_inputs.cpp:367-377).
+    let settles = merges || !merge.old_to_new_filament_map.is_empty();
     // `--config` alone is the one file the job reads itself.
-    let composed = merges || presets.is_some() || files[1..].iter().any(|(_, path)| path.is_some()) || request.config.is_none();
-    let base_settings = || {
+    let composed = settles || presets.is_some() || files[1..].iter().any(|(_, path)| path.is_some()) || request.config.is_none();
+    let base_settings = |model: &libslic3r::model::Model| {
+        // cli_load_slice_inputs.cpp:1380-1391: the filaments the model uses, which the refusal says to result.json alone.
+        let added = presets.as_ref().map(|presets| crate::cli_named_presets::add_filaments_the_model_uses(own, presets, model)).transpose();
+        let added = added.map_err(|(sentence, code)| {
+            libslic3r::app_slice::emit_event(&serde_json::json!({"event": "preset_error", "tag": "NamedPresetRefused", "message": sentence}));
+            libslic3r::app_slice::plate_checks::PlateRefusal { text: String::new(), sentence, code }
+        })?;
+        let presets = added.flatten().or(presets.clone());
         let mut base = crate::cli_named_presets::load_named_and_file_profiles(presets.as_ref(), &files, merges, request.verbose)?;
-        if merges {
+        if settles {
             let job = crate::cli_load_settings::MergeJob { flags: &merge, given, named_presets: presets.is_some(), files: &files };
             crate::cli_load_settings::merge_slice_settings(&job, &mut base)?;
         }
         Ok(base)
     };
     // Over a project, `--config` alone stays the one file the job reads itself.
-    let over_project = merges || files[1..].iter().any(|(_, path)| path.is_some());
+    let over_project = settles || files[1..].iter().any(|(_, path)| path.is_some());
     let project_settings = |base: &mut libslic3r::app_slice::BaseSettings, file: &_, model: &mut _| {
         crate::cli_named_presets::load_profile_files(&files, base, request.verbose)?;
-        let job = merges.then_some(crate::cli_load_settings::MergeJob { flags: &merge, given, named_presets: false, files: &files });
+        let job = settles.then_some(crate::cli_load_settings::MergeJob { flags: &merge, given, named_presets: false, files: &files });
         crate::cli_load_settings::project_settings_steps(job.as_ref(), base, file, model)
     };
     let downward_printers = |file: &_| crate::cli_load_settings::load_downward_printers(&own.downward_settings, file);
@@ -536,6 +544,11 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         allows: own.allows(),
         downward_printers: (own.downward_check == Some(true)).then_some(&downward_printers),
         replace_filaments: &own.replace_filaments,
+        load_filament_ids: libslic3r::app_slice::LoadFilamentIds {
+            ids: &own.load_filament_ids,
+            loaded: own.merge.load_filaments.len() + own.presets.filaments.len(),
+        },
+        every_plate: request.slice_plate == Some(0),
     };
     let failed = engine_failure;
     match extension(&request.input).as_str() {
@@ -559,7 +572,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                     // The checks after the slice name what they found.
                     Err(e)
                         if e.chain().any(|e| {
-                            matches!(e.downcast_ref(), Some(libslic3r::Error::Process(_)))
+                            matches!(e.downcast_ref(), Some(libslic3r::Error::Process(_) | libslic3r::Error::ProcessRuntime(_)))
                                 || e.is::<libslic3r::app_slice::PostSliceRefusal>()
                                 || e.is::<libslic3r::app_slice::ValidationRefusal>()
                                 || e.is::<libslic3r::app_slice::plate_checks::PlateRefusal>()
@@ -584,8 +597,12 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                         let not_loaded = e
                             .downcast_ref::<libslic3r::app_slice::ModelLoadRefusal>()
                             .map(|r| (format!("{r}\nError: {}", r.error_string()), r.code));
+                        // cli_load_slice_inputs.cpp:1355-1363: --replace-filament to a filament the run does not have.
+                        let refused = e.downcast_ref::<libslic3r::app_slice::ProjectRefusal>().map(|r| (r.error_string(), r.code));
                         let said = failed(e);
-                        let (sentence, code) = not_loaded.unwrap_or(said);
+                        let conflict = conflict.or_else(|| refused.as_ref().map(|(error, _)| error.clone()));
+                        let refused = refused.map(|(error, code)| (format!("{}\nError: {error}", said.0), code));
+                        let (sentence, code) = not_loaded.or(refused).unwrap_or(said);
                         // main.cpp 13403-13409: the failed plate's code and sentence in result.json.
                         // FIDELITY-NOTE: the official sentence alone, without the engine's detail.
                         let error_string = conflict.unwrap_or_else(|| libslic3r::app_slice::cli_error_sentence(code).to_owned());

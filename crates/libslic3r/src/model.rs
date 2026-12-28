@@ -1281,6 +1281,20 @@ impl ModelFacetsAnnotation {
         self.set(&selector);
     }
 
+    /// Model.cpp:4658-4670 (7aff212) `remap_filament_ids(const ModelVolume &mv, EnforcerBlockerType max_type, const std::vector<int> &)`:
+    /// read with the old filaments' limit, so that no paint of theirs is lost before it is renumbered.
+    pub fn remap_filament_ids(&mut self, mesh: &ModelMesh, max_type: EnforcerBlockerType, old_to_new_1based: &[i32]) {
+        if self.is_empty() {
+            return;
+        }
+        let mut selector = crate::triangle_selector::TriangleSelector::new(mesh.to_triangle_mesh(), 0.6);
+        let old_limit = EnforcerBlockerType(old_to_new_1based.len() as i8);
+        selector.deserialize(&self.facets.data, false, old_limit, EnforcerBlockerType::NONE, EnforcerBlockerType::NONE);
+        selector.remap_filament_states(old_to_new_1based, max_type);
+        self.set(&selector);
+        self.set_enforcer_block_type_limit(mesh, max_type, EnforcerBlockerType::NONE, EnforcerBlockerType::NONE);
+    }
+
     /// Model.cpp:4644-4650 `get_facets_strict(const ModelVolume& mv, EnforcerBlockerType type)`
     pub fn get_facets_strict(&self, mesh: &ModelMesh, type_: EnforcerBlockerType) -> indexed_triangle_set {
         self.selector_of(mesh).get_facets_strict(type_)

@@ -55,8 +55,8 @@ pub(super) struct NozzlesOfMove<'a> {
     /// The run names a printer that is not the project's.
     pub renamed: bool,
     pub project_printer_model: &'a str,
-    /// The command line gives the nozzles of each slot.
-    pub per_slot_given: bool,
+    /// The flags of the run, which may describe the nozzle rack.
+    pub flags: Option<&'a std::collections::BTreeMap<String, String>>,
 }
 
 /// Where a plate stands in the scene and the instances on it, once the run moved the project to another bed.
@@ -162,7 +162,7 @@ pub(super) fn settle_project_settings(
                 printer_changed: merge.printer_changed,
                 renamed: !merge.new_printer_name.is_empty() && merge.new_printer_name != merge.current_printer_name,
                 project_printer_model: &merge.current_printer_model,
-                per_slot_given: given("extruder_nozzle_count") && given("extruder_nozzle_volume_type"),
+                flags: overrides.as_ref().map(|given| given.values),
             },
         )?;
     }

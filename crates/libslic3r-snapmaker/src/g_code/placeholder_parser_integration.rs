@@ -104,8 +104,10 @@ impl<'a> PlaceholderParserIntegration<'a> {
         self.parser.config_writable().set_key_value("zhop", Box::new(ConfigOptionFloat::with_value(writer.get_zhop())));
 
         if self.num_extruders > 0 {
-            self.e_retracted = vec![0.0; MAXIMUM_EXTRUDER_NUMBER];
-            self.e_restart_extra = vec![0.0; MAXIMUM_EXTRUDER_NUMBER];
+            // The C++ lists end at MAXIMUM_EXTRUDER_NUMBER (64), and it writes the values of a later filament past their end.
+            let filaments = MAXIMUM_EXTRUDER_NUMBER.max(self.num_extruders);
+            self.e_retracted = vec![0.0; filaments];
+            self.e_restart_extra = vec![0.0; filaments];
             let mut extruded_volume = vec![0.0; self.num_extruders];
             let mut extruded_weight = vec![0.0; self.num_extruders];
             let mut total_volume = 0.0;

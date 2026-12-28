@@ -642,6 +642,13 @@ pub trait Engine: Send + Sync {
     /// `apply_explicit_nozzle_mapping`, with the options `filament_map_mode` and `filament_nozzle_map`).
     fn front_end_maps_filaments_to_nozzles(&self) -> bool;
 
+    /// TriangleSelector.hpp or Model.hpp, `EnforcerBlockerType::ExtruderMax`: the last filament a model can print with.
+    fn last_filament(&self) -> i32;
+
+    /// How the command line takes `--filament-map` and its mode (src/cli_filament_map.cpp); `None` where the engine's plates
+    /// carry no map.
+    fn front_end_filament_map_rules(&self) -> Option<crate::app_slice::FilamentMapRules>;
+
     /// Whether a filament has values for several extruder variants, which `filament_extruder_variant` and
     /// `filament_self_index` name (Print.cpp `update_filament_self_index_cache`).
     fn filament_has_extruder_variants(&self) -> bool;
@@ -1756,6 +1763,19 @@ mod bambu_pin {
         }
         fn front_end_maps_filaments_to_nozzles(&self) -> bool {
             true
+        }
+        fn last_filament(&self) -> i32 {
+            i32::from(crate::triangle_selector::EnforcerBlockerType::extruder_max().0)
+        }
+        fn front_end_filament_map_rules(&self) -> Option<crate::app_slice::FilamentMapRules> {
+            Some(crate::app_slice::FilamentMapRules {
+                bambu_lab_printers_only: false,
+                rack_from_flags: true,
+                as_print_apply_reads: false,
+                plate_map_is_reported: false,
+                plate_filaments: crate::app_slice::plate_filaments,
+                plate_refusal: |_, _, _| None,
+            })
         }
         fn filament_has_extruder_variants(&self) -> bool {
             true

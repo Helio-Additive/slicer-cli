@@ -544,6 +544,7 @@ fn printer_of_another_binary(name: &str) -> Option<String> {
 }
 
 /// What `resolve_named_presets` leaves for the run.
+#[derive(Clone)]
 pub(crate) struct ResolvedPresets {
     /// `g_preset_config`: the desktop's `full_config()` of the presets.
     pub config: DynamicPrintConfig,
@@ -737,6 +738,82 @@ pub(crate) fn resolve_for_run(options: &PartBOptions) -> Result<Option<ResolvedP
     resolve_named_presets(&mut named).map(Some).inspect_err(|(error, _)| {
         emit_event(&json!({"event": "preset_error", "tag": "NamedPresetRefused", "message": error}));
     })
+}
+
+/// The highest filament number the model prints with (cli_named_presets.cpp:1022-1041).
+fn highest_filament_used(model: &libslic3r::model::Model) -> i32 {
+    let mut highest = 0;
+    for object in &model.objects {
+        let own = |config: &libslic3r::model::ModelConfig| if config.has("extruder") { config.extruder() } else { 0 };
+        highest = highest.max(own(&object.config));
+        for volume in &object.volumes {
+            let printed = if is_bambu() {
+                volume.get_extruders(object, &Default::default())
+            } else {
+                libslic3r_orca::front_end::volume_extruders(volume, object)
+            };
+            highest = printed.into_iter().fold(highest.max(own(&volume.config)), i32::max);
+        }
+        // A height range may print in a filament of its own.
+        highest = object.layer_config_ranges.values().map(own).fold(highest, i32::max);
+    }
+    highest
+}
+
+/// `get_next_color_for_filament` of the desktop apps: the colours of filaments that are added (cli_named_presets.cpp:1112-1123).
+const APP_COLOURS: [[&str; 16]; 2] = [
+    [
+        "#FFFF00", "#FF0000", "#0000FF", "#00FFFF", "#C0C0C0", "#FFFFFF", "#000000", "#007FFF", "#8B00FF", "#66FF00", "#FFD700", "#002364",
+        "#FF00FF", "#082567", "#7FFFD4", "#FFBF00",
+    ],
+    [
+        "#00C1AE", "#F4E2C1", "#ED1C24", "#00FF7F", "#F26722", "#FFEB31", "#7841CE", "#115877", "#ED1E79", "#2EBDEF", "#345B2F", "#800080",
+        "#FA8173", "#800000", "#F7B763", "#A4C41E",
+    ],
+];
+
+/// cli_named_presets.cpp:1017-1166 `add_filaments_the_model_uses`: a model with more filaments than the presets named gets copies
+/// of the last one, each with its own colour, as the desktop apps add them when they load a model. `None`: the presets stay.
+/// PARTIAL: the colours and mixes a 3MF of another app states are not read; such a file is no model file here yet.
+pub(crate) fn add_filaments_the_model_uses(
+    options: &PartBOptions, presets: &ResolvedPresets, model: &libslic3r::model::Model,
+) -> Result<Option<ResolvedPresets>, Refused> {
+    use libslic3r::config::ConfigOptionStrings;
+    let named = strings(&presets.config, "filament_settings_id");
+    let (have, highest) = (named.len(), highest_filament_used(model));
+    // set_num_filaments stops at the engine's filament limit.
+    let wanted = highest.min(libslic3r::engine::engine().last_filament()) as usize;
+    let Some(added) = named.last().cloned().filter(|_| wanted > have) else { return Ok(None) };
+    let mut more = NamedPresets { filaments: named, ..options.presets.clone() };
+    more.filaments.resize(wanted, added.clone());
+    let mut resolved = resolve_named_presets(&mut more)?;
+    let config = &mut resolved.config;
+    let mut colours = strings(config, "filament_colour");
+    let now = colours.len();
+    if now <= have {
+        // The printer does not take that many filaments (a switch that trims them): the run keeps what the printer takes.
+        return Ok(Some(resolved));
+    }
+    let mut multi = strings(config, "filament_multi_colour");
+    for (slot, colour) in (have..now).zip(APP_COLOURS[usize::from(!is_bambu())].iter().cycle()) {
+        colours[slot] = (*colour).to_owned();
+        if let Some(multi) = multi.get_mut(slot) {
+            multi.clone_from(&colours[slot]);
+        }
+    }
+    config.set_key_value("filament_colour", Box::new(ConfigOptionStrings::from_values(colours)));
+    if config.has("filament_multi_colour") {
+        config.set_key_value("filament_multi_colour", Box::new(ConfigOptionStrings::from_values(multi)));
+    }
+    if is_bambu() {
+        (have..now).try_for_each(|slot| crate::cli_load_settings::auto_calc_flushing_volumes(config, slot)).map_err(internal)?;
+    }
+    emit_event(&json!({"event": "presets_resolved", "tag": "FilamentsAddedForModel", "filaments_named": have, "filaments": now,
+        "highest_filament_used": highest, "filament_added": added,
+        "message": format!("The model uses filament {highest} and the run named {have}{}{} more of '{added}' were added, each with its own colour, as \
+                            the desktop app adds them when it loads a model. Name every filament with --filament-preset to choose them.",
+                           if have == 1 { " filament: " } else { " filaments: " }, now - have)}));
+    Ok(Some(resolved))
 }
 
 /// cli_named_presets.cpp:444-471 `write_named_preset_file`: a named preset as a settings file the merge reads: its settings with

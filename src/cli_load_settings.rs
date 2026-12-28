@@ -26,7 +26,9 @@ use std::path::Path;
 
 mod downward;
 pub(crate) use downward::load_downward_printers;
+mod filament_remap;
 mod flush_volumes;
+pub(crate) use flush_volumes::auto_calc_flushing_volumes;
 use flush_volumes::merge_filament_colours_and_flush_volumes;
 
 /// `StepResult` that failed: the `CLI_*` code and the sentence.
@@ -2377,6 +2379,10 @@ fn merge_settings(
         extra.set_deserialize_strict(key, text, false)?;
     }
     if !job.flags.wants_settings_merge(&extra) {
+        // cli_load_slice_inputs.cpp:367-377: a remap with no settings merge has no new presets and refuses.
+        if let Err(StepError { code, message }) = filament_remap::apply_filament_remap(&job.flags.old_to_new_filament_map, &[], &extra, &mut base.config, model) {
+            return Err(libslic3r::app_slice::plate_checks::PlateRefusal { text: format!("Error: {message}"), sentence: message, code }.into());
+        }
         return Ok(SettingsMerge::default());
     }
     let mut merge = SettingsMerge {
@@ -2403,8 +2409,17 @@ fn merge_settings(
             colours.push("#FFFFFF".to_owned());
         }
     }
-    if let Some(model) = model {
+    let of_project = model.is_some();
+    let mut model = model;
+    if let Some(model) = &mut model {
         update_object_configs_after_switch(facts, &merge, config, model)?;
+    }
+    let remapped = filament_remap::apply_filament_remap(&job.flags.old_to_new_filament_map, &merge.remap_new_filaments, &given, config, model);
+    if let Err(StepError { code, message }) = remapped {
+        emit_event(&json!({"event": "config_refused", "tag": "FilamentRemapRefused", "message": message}));
+        return Err(libslic3r::app_slice::plate_checks::PlateRefusal { text: format!("Error: {message}"), sentence: message, code }.into());
+    }
+    if of_project {
         report_maker_settings(&merge, config);
     }
     if disable_tower_after_mapping(job.flags, &merge, config, &extra)? {

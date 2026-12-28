@@ -707,6 +707,21 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    fn last_filament(&self) -> i32 {
+        32
+    }
+
+    fn front_end_filament_map_rules(&self) -> Option<::libslic3r::app_slice::FilamentMapRules> {
+        Some(::libslic3r::app_slice::FilamentMapRules {
+            bambu_lab_printers_only: true,
+            rack_from_flags: false,
+            as_print_apply_reads: true,
+            plate_map_is_reported: true,
+            plate_filaments: front_end::filament_map::plate_filaments,
+            plate_refusal: front_end::filament_map::plate_refusal,
+        })
+    }
+
     fn filament_has_extruder_variants(&self) -> bool {
         true
     }

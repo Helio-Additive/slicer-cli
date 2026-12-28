@@ -607,6 +607,21 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn last_filament(&self) -> i32 {
+        i32::from(::libslic3r::triangle_selector::EnforcerBlockerType::extruder_max().0)
+    }
+
+    fn front_end_filament_map_rules(&self) -> Option<::libslic3r::app_slice::FilamentMapRules> {
+        Some(::libslic3r::app_slice::FilamentMapRules {
+            bambu_lab_printers_only: false,
+            rack_from_flags: true,
+            as_print_apply_reads: false,
+            plate_map_is_reported: false,
+            plate_filaments: ::libslic3r::app_slice::plate_filaments,
+            plate_refusal: |_, _, _| None,
+        })
+    }
+
     fn filament_has_extruder_variants(&self) -> bool {
         true
     }

@@ -332,7 +332,11 @@ impl ToolOrderingPrintObjects for AppliedPrint<'_> {
 fn process_error(error: FilamentGroupError) -> crate::Error {
     match error {
         FilamentGroupError::Runtime(e) => crate::Error::ProcessRuntime(e),
-        other => crate::Error::Slicing(format!("{other:?}")),
+        FilamentGroupError::Group(e) => crate::Error::Process(crate::app_slice::ExportSlicingError {
+            kind: "N6Slic3r18FilamentGroupUtils22FilamentGroupExceptionE",
+            message: e.to_string(),
+        }),
+        FilamentGroupError::OutOfRange(message) => crate::Error::Process(crate::app_slice::ExportSlicingError { kind: "St12out_of_range", message }),
     }
 }
 

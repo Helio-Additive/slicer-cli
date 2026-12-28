@@ -59,8 +59,12 @@ pub struct PartBOptions {
     pub(crate) allow_newer_file: Option<bool>,
     pub(crate) allow_mix_temp: Option<bool>,
     pub(crate) allow_substitution: bool,
+    /// `--check-preset`, which changes nothing in slicer_cli either
+    pub(crate) check_preset: Option<bool>,
     /// `--replace-filament`, each filament and the one in its place
     pub(crate) replace_filaments: Vec<(i32, i32)>,
+    /// `--load-filament-ids`, one filament for each model file
+    pub(crate) load_filament_ids: Vec<i32>,
     /// `--downward-check` and `--downward-settings`
     pub(crate) downward_check: Option<bool>,
     pub(crate) downward_settings: Vec<String>,
@@ -112,21 +116,34 @@ impl PartBOptions {
             merge.given_lists |= flag != "downward-settings";
             return Ok(true);
         }
+        // cli_flag_support.cpp:187-199: a flag of Bambu Studio's command line alone.
+        if matches!(flag, "switch-process" | "old-to-new-filament-map") && crate::engine_choice::current().name != "bambu" {
+            let engine = if crate::cli_named_presets::is_snapmaker() { "Snapmaker Orca" } else { "OrcaSlicer" };
+            let program = crate::engine_choice::current().cpp_program;
+            return Err((
+                format!("Error: --{flag} works only in slicer_cli (the Bambu Studio engine); {program} runs the {engine} engine, which has no such flag."),
+                1,
+            ));
+        }
+        if matches!(flag, "old-to-new-filament-map" | "load-filament-ids") {
+            let word = value()?;
+            let text = word.to_str().expect("arguments are UTF-8 strings");
+            let mut numbers = libslic3r::config::ConfigOptionInts::new();
+            if !numbers.deserialize(text, false).unwrap_or(false) {
+                return Err((format!("Error: --{flag}: '{text}' is not a value {app} takes for this flag; it takes a whole numbers, comma separated"), 1));
+            }
+            let list = if flag == "load-filament-ids" { &mut self.load_filament_ids } else { &mut merge.old_to_new_filament_map };
+            list.extend(numbers.values);
+            return Ok(true);
+        }
         let switch = match flag {
             "uptodate" => &mut merge.uptodate,
             "load-defaultfila" => &mut merge.load_defaultfila,
-            // cli_flag_support.cpp:187-199: a flag of Bambu Studio's command line alone.
-            "switch-process" if crate::engine_choice::current().name != "bambu" => {
-                let engine = if crate::cli_named_presets::is_snapmaker() { "Snapmaker Orca" } else { "OrcaSlicer" };
-                let program = crate::engine_choice::current().cpp_program;
-                return Err((
-                    format!("Error: --{flag} works only in slicer_cli (the Bambu Studio engine); {program} runs the {engine} engine, which has no such flag."),
-                    1,
-                ));
-            }
             "switch-process" => &mut merge.switch_process,
             "allow-newer-file" => &mut self.allow_newer_file,
             "downward-check" => &mut self.downward_check,
+            // Bambu Studio's own flag, which slicer_cli reads and then uses for nothing (no file of src/ reads `check_preset`).
+            "check-preset" if crate::cli_named_presets::is_bambu() => &mut self.check_preset,
             // cli_command_line.cpp:505-517: a flag of slicer-cli in the Snapmaker Orca build, whose engine has no such setting.
             "allow-mix-temp" if crate::cli_named_presets::is_snapmaker() && !matches!(inline, None | Some("0" | "1")) => {
                 let value = inline.unwrap_or_default();
@@ -198,8 +215,7 @@ pub(crate) fn geometry_options_enabled() -> bool {
 }
 
 /// Gate CLI_SETTING_FLAGS (faithful): every print setting of the engine is a flag, as it is of slicer_cli
-/// (cli_command_line.cpp `official_names`), but for those the command line does more with than lay them over the job's
-/// settings ([`needs_a_step_of_its_own`]). `=0` refuses them by name as before.
+/// (cli_command_line.cpp `official_names`), but for those of [`setting_flag_refusal`]. `=0` refuses them by name as before.
 pub(crate) fn setting_flags_enabled() -> bool {
     native_tokens() && geometry_options_enabled() && libslic3r::faithful_gate("CLI_SETTING_FLAGS")
 }
@@ -275,22 +291,58 @@ pub fn refusal(flag: &str) -> String {
     )
 }
 
-/// The settings the command line does more with than lay them over the job's (cli_flag_support.cpp `setting_flag_refusal`,
-/// cli_plate_settings.cpp `apply_filament_map_flag`, cli_nozzle_options.cpp, cli_load_settings.cpp). These steps are not
-/// ported, so the flags are refused by name.
-fn needs_a_step_of_its_own(key: &str) -> bool {
-    matches!(
-        key,
-        "nozzle_volume_type" | "filament_map" | "filament_map_mode" | "filament_volume_map" | "filament_nozzle_map"
-            | "extruder_nozzle_count" | "extruder_nozzle_volume_type" | "extruder_nozzle_diameter" | "extruder_nozzle_slot"
-            | "ams_nozzle_idx" | "filament_volume_type"
-    )
-    // Its own arm of the parser takes it, unless its gate is off.
-    || key == "nozzle_diameter"
+/// `--nozzle-diameter` has its own arm of the parser, unless its gate is off.
+fn has_its_own_arm(key: &str) -> bool {
+    key == "nozzle_diameter"
+}
+
+/// cli_flag_support.cpp:135-142 `foreign_flag_refusal`, its first arm: the engine keeps the filament map off its command line.
+fn filament_map_refusal(flag: &str) -> Option<String> {
+    (crate::cli_named_presets::is_snapmaker() && matches!(flag, "filament-map" | "filament-map-mode")).then(|| {
+        format!(
+            "--{flag} works in slicer_cli and slicer_cli-orcaslicer, for printers with a left and a right extruder; slicer_cli-snapmaker runs the \
+             Snapmaker Orca engine, which keeps no filament map on a plate."
+        )
+    })
+}
+
+/// cli_flag_support.cpp:190-237 `setting_flag_refusal`: a setting the official command line does more with than lay it over the
+/// loaded settings, in the engines whose command line does not do the same yet.
+fn setting_flag_refusal(key: &str) -> Option<String> {
+    let engine = crate::engine_choice::current();
+    // Neither official command line runs post-processing scripts, so the setting would be taken and do nothing.
+    if key == "post_process" {
+        return Some(
+            "--post-process: slicer-cli does not run post-processing scripts, as the official command lines do not; run the script on the \
+             G-code yourself."
+                .into(),
+        );
+    }
+    let reason = match (engine.name, key) {
+        ("snapmaker", "filament_volume_map" | "filament_nozzle_map") => "the official CLI re-derives the filament-to-nozzle grouping from it",
+        ("orca", "extruder_nozzle_count" | "extruder_nozzle_volume_type" | "extruder_nozzle_diameter" | "extruder_nozzle_slot" | "ams_nozzle_idx") => {
+            "the official CLI re-derives the nozzle setup from it"
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "--{} is a {} setting that slicer-cli does not take on the command line yet: {reason}. Set it in the 3MF or the presets instead.",
+        key.replace('_', "-"),
+        engine.app
+    ))
 }
 
 /// cli_command_line.cpp 141-162 `official_names`, for the print settings: the setting a flag names in the engine of this run.
 fn setting_of_flag(flag: &str) -> Option<&'static str> {
+    // cli_command_line.cpp:148-156: Snapmaker Orca's nozzle flow and the filaments' use of it, which its engine keeps off its own
+    // command line.
+    if crate::cli_named_presets::is_snapmaker() {
+        match flag {
+            "nozzle-volume-type" => return Some("nozzle_volume_type"),
+            "filament-volume-type" => return Some("filament_volume_type"),
+            _ => {}
+        }
+    }
     use std::{collections::HashMap, sync::OnceLock};
     static NAMES: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
     let names = NAMES.get_or_init(|| {
@@ -304,7 +356,7 @@ fn setting_of_flag(flag: &str) -> Option<&'static str> {
 fn kept_off_the_command_line(flag: &str) -> bool {
     let key = flag.replace('-', "_");
     let def = libslic3r::print_config::config_def::print_config_def().options.get(&key);
-    !needs_a_step_of_its_own(&key) && !flag.contains('_') && def.is_some_and(|def| def.cli_args(&key).is_empty())
+    !has_its_own_arm(&key) && !flag.contains('_') && def.is_some_and(|def| def.cli_args(&key).is_empty())
 }
 
 /// cli_command_line.cpp 202-229: why a value did not take, in words a user can act on.
@@ -366,7 +418,9 @@ fn store_setting(
     // A value the engine knows but does not list as a choice is not one for the setting itself.
     if def.r#type == ConfigOptionType::CoEnum && !def.enum_values.is_empty() {
         let chosen = given.opt_serialize(key).unwrap_or_default();
-        if !def.has_enum_value(&chosen) {
+        // cli_command_line.cpp:704-712: "Auto For Quality" is a mode the engine's list leaves out.
+        let quality_mode = key == "filament_map_mode" && chosen == "Auto For Quality";
+        if !quality_mode && !def.has_enum_value(&chosen) {
             return Err(refused());
         }
     }
@@ -637,23 +691,17 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                 "process" => part_b.process_config = Some(value()?).filter(|path| !path.as_os_str().is_empty()),
                 "filament" => part_b.filament_config = Some(value()?).filter(|path| !path.as_os_str().is_empty()),
                 _ if native && part_b.take(flag, inline, &mut value)? => {}
+                _ if native && filament_map_refusal(flag).is_some() => {
+                    return Err((format!("Error: {}", filament_map_refusal(flag).expect("the guard found it")), 1));
+                }
                 // end of part B
                 // cli_command_line.cpp 677-737: a print setting of the engine.
-                _ if setting_flags_enabled() && setting_of_flag(flag).is_some_and(|key| !needs_a_step_of_its_own(key)) => {
+                _ if setting_flags_enabled() && setting_of_flag(flag).is_some_and(|key| !has_its_own_arm(key)) => {
                     use libslic3r::config::ConfigOptionType::{CoBool, CoBools};
                     let key = setting_of_flag(flag).expect("the guard found it");
                     let def = &libslic3r::print_config::config_def::print_config_def().options[key];
                     let word = if matches!(def.r#type, CoBool | CoBools) { PathBuf::from(inline.unwrap_or_default()) } else { value()? };
                     let text = word.to_str().expect("arguments are UTF-8 strings");
-                    // cli_flag_support.cpp 226-232.
-                    if key == "post_process" {
-                        return Err((
-                            "Error: --post-process: slicer-cli does not run post-processing scripts, as the official command lines do not; \
-                             run the script on the G-code yourself."
-                                .into(),
-                            1,
-                        ));
-                    }
                     store_setting(&mut official, &mut geometry.extra_config, flag, key, text).map_err(|why| (why, 1))?;
                 }
                 // cli_command_line.cpp 739-744: a setting the engine keeps off its own command line.
@@ -679,6 +727,10 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
         }
         if setting_flags_enabled() {
             normalize_settings(&official, &mut geometry.extra_config).map_err(|why| (why, 1))?;
+        }
+        // cli_command_line.cpp:797-800 `extra_config_refusal`
+        if let Some(why) = geometry.extra_config.keys().find_map(|key| setting_flag_refusal(key)) {
+            return Err((format!("Error: {why}"), 1));
         }
     }
     // cli_command_line.cpp 792-796

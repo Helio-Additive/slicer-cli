@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 /// Utils.hpp:90
-const CLI_MIXED_FILAMENT_INVALID: i32 = -69;
+pub(super) const CLI_MIXED_FILAMENT_INVALID: i32 = -69;
 
 /// normalize_project_support_filaments (586-629): the feature filaments it resets.
 const FEATURE_FILAMENTS: [&str; 6] = [

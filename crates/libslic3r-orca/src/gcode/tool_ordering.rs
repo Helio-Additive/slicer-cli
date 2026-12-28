@@ -1,7 +1,7 @@
 //! OrcaSlicer's `GCode/ToolOrdering.cpp`: the filaments of each layer in the order they are printed.
 
 mod mixed_filaments;
-mod nozzle_grouping;
+pub(crate) mod nozzle_grouping;
 
 pub use nozzle_grouping::{build_sequential_group_result, get_recommended_filament_maps, shared_nozzle_volume_type, Unprintables};
 use nozzle_grouping::{build_group_result_from_map, check_filament_printable_after_group, plan_nozzles_of_each_layer};

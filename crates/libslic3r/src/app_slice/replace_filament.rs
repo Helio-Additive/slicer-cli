@@ -33,7 +33,7 @@ fn replace_filament_in_settings(settings: &mut serde_json::Value, from: i32, to:
 
 /// src/cli_run_steps.cpp:539-608 `replace_filament_on_model`: the places of the model that printed with `from`.
 pub(super) fn replace_filament_on_model(model: &mut Model, from: i32, to: i32) -> i32 {
-    let last = i32::from(EnforcerBlockerType::extruder_max().0);
+    let last = crate::engine::engine().last_filament();
     if from == to || from < 1 || to < 1 || from > last || to > last {
         return 0;
     }

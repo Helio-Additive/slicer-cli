@@ -771,6 +771,15 @@ impl Engine for SnapmakerOrca {
         false
     }
 
+    fn last_filament(&self) -> i32 {
+        255
+    }
+
+    fn front_end_filament_map_rules(&self) -> Option<::libslic3r::app_slice::FilamentMapRules> {
+        // cli_flag_support.cpp: a plate of Snapmaker Orca carries no map
+        None
+    }
+
     fn filament_has_extruder_variants(&self) -> bool {
         false
     }

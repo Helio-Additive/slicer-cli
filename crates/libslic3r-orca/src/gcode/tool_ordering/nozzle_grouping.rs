@@ -338,7 +338,7 @@ fn apply_master_extruder_preference(ctx: &FilamentGroupContext, used_filaments: 
 
 /// `LayeredNozzleGroupResult::create(used_filaments, filament_map, filament_volume_map, filament_nozzle_map, ...)` of the maps
 /// of the configuration, which are taken only when a producer sized them to the filament count.
-fn create_from_config_maps(print_config: &DynamicPrintConfig, filament_map: &[i32], used_filaments: &[u32]) -> Result<Option<LayeredNozzleGroupResult>, String> {
+pub(crate) fn create_from_config_maps(print_config: &DynamicPrintConfig, filament_map: &[i32], used_filaments: &[u32]) -> Result<Option<LayeredNozzleGroupResult>, String> {
     let filament_nums = print_config.strings("filament_colour").len();
     let volume_map = print_config.ints("filament_volume_map");
     let nozzle_map = print_config.ints("filament_nozzle_map");

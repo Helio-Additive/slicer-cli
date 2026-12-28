@@ -247,3 +247,52 @@ pub(super) fn merge_filament_colours_and_flush_volumes(
     }
     Ok(())
 }
+
+/// cli_load_settings.cpp:2623-2629 `auto_calc_flushing_volumes` (Bambu Studio): the flush volumes from and to one filament, as the
+/// desktop works them out when a filament is added or changed, on every nozzle of the printer.
+pub(crate) fn auto_calc_flushing_volumes(config: &mut DynamicPrintConfig, filament_idx: usize) -> CfgResult<()> {
+    let nozzles = vals::<f64>(config, "nozzle_diameter").map_or(0, Vec::len);
+    (0..nozzles).try_for_each(|nozzle| auto_calc_flushing_volumes_internal(config, filament_idx, nozzle, nozzles))
+}
+
+/// cli_load_settings.cpp:2547-2621 `auto_calc_flushing_volumes_internal`. A mixed filament is never flushed, so its row and column
+/// stay; so does the flush from the filament into a support filament.
+fn auto_calc_flushing_volumes_internal(config: &mut DynamicPrintConfig, modify: usize, nozzle: usize, nozzles: usize) -> CfgResult<()> {
+    let flag = |key: &str, idx: usize| vals::<u8>(config, key).and_then(|flags| flags.get(idx)).is_some_and(|flag| *flag != 0);
+    let mixed = |idx: usize| flag("filament_is_mixed", idx);
+    let is_support = |idx: usize| flag("filament_is_support", idx);
+    if mixed(modify) {
+        return Ok(());
+    }
+    let (Some(colours), Some(all)) = (vals::<String>(config, "filament_colour"), vals::<f64>(config, "flush_volumes_matrix")) else { return Ok(()) };
+    let n = colours.len();
+    if modify >= n {
+        return Ok(());
+    }
+    let dataset = vals::<i32>(config, "nozzle_flush_dataset").and_then(|datasets| datasets.get(nozzle)).copied().unwrap_or(0);
+    // `get_flush_volumes_matrix`: the part of the matrix that is this nozzle's.
+    let size = all.len() / nozzles;
+    let offset = size * nozzle;
+    let number_of_filaments = ((size as f64).sqrt() + 0.001) as usize;
+    let min_flush_volumes = get_min_flush_volumes(config, nozzle, n);
+    let min_flush = |idx: usize| min_flush_volumes.get(idx).copied().unwrap_or(0);
+    let ids = strings(config, "filament_ids");
+    let id = |idx: usize| ids.get(idx).map_or("", String::as_str);
+    let volume = |from: usize, to: usize| {
+        calc_flush_vol(min_flush(from), dataset, parse_color4(&colours[from]), parse_color4(&colours[to]), (id(from), id(to))).max(0)
+    };
+    let mut changed = Vec::new();
+    for i in (0..n).filter(|&i| i != modify && !mixed(i)) {
+        let from_support = |filament: usize, volume: i32| if is_support(filament) { volume.max(min_flush_volume_from_support()) } else { volume };
+        let into = if is_support(modify) { flush_vol_calc::G_FLUSH_VOLUME_TO_SUPPORT } else { from_support(i, volume(i, modify)) };
+        changed.push((number_of_filaments * i + modify, into));
+        if !is_support(i) {
+            changed.push((number_of_filaments * modify + i, from_support(modify, volume(modify, i))));
+        }
+    }
+    let matrix = vals_mut::<f64>(config, "flush_volumes_matrix")?;
+    for (at, volume) in changed.into_iter().filter(|(at, _)| *at < size) {
+        matrix[offset + at] = volume.into();
+    }
+    Ok(())
+}

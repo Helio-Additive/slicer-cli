@@ -306,6 +306,7 @@ pub mod filament_group;
 pub mod filament_group_utils;
 pub mod filament_mixer;
 pub mod filament_mixer_model;
+pub mod filament_remapper;
 pub mod file_parser_error;
 pub mod fill;
 pub mod flow;
