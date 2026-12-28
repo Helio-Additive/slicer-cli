@@ -2,7 +2,9 @@
 
 The exported project (--export-3mf) member by member with its plate pictures, the object STL files (--export-stl, --export-stls),
 the slicing data (--export-slicedata, --load-slicedata), the statistics of the OrcaSlicer engine (--export-statistics), what goes
-into the project (--makerlab-*, --metadata-*), the pictures a project comes with, and the calls that are refused: src/cli_slice_export.cpp,
+into the project (--makerlab-*, --metadata-*, --min-save), the pictures a project comes with, what the steps of a run on its models
+and plates leave in these files (the transforms, --arrange, --orient, --repetitions, --clone-objects, --skip-objects,
+--load-assemble-list, model files after a project, the calibrations), and the calls that are refused: src/cli_slice_export.cpp,
 cli_plate_report.cpp, cli_plate_pictures.cpp and the export steps of cli_run_steps.cpp and cli_plate_print.cpp.
 
 data/run_outputs.json.gz holds what slicer_cli, slicer_cli-orcaslicer and slicer_cli-snapmaker gave for the projects of tests/fixtures:
@@ -46,6 +48,13 @@ CUSTOM_GCODES = """<?xml version="1.0" encoding="utf-8"?>
 <mode value="SingleExtruder"/>
 </plate>
 </custom_gcodes_per_layer>"""
+ASSEMBLY = {"plates": [{"plate_name": "First & <plate>", "need_arrange": True, "objects": [{"path": "cube.stl", "count": 2, "filaments": [1]}]},
+                      {"plate_name": "", "need_arrange": True, "objects": [{"path": "cube.stl", "count": 1, "filaments": [1]}]}]}
+FILE, PLAIN = ["cube.stl", "--config", "settings.json"], [*PROJECT, "--no-plate-pictures"]
+LIST = ["--load-assemble-list", "list.json", "--config", "settings.json"]
+# A project of two plates, which the next run opens.
+PLATES = [*LIST, "--slice", "0", "--outputdir", "out", "--export-3mf", "p.3mf"]
+AGAIN = ["--outputdir", "again", "--export-3mf", "p.3mf"]
 CALLS = {
     "project": [["base.3mf", *PROJECT]],
     "no-pictures": [["base.3mf", *PROJECT, "--no-plate-pictures"]],
@@ -62,11 +71,36 @@ CALLS = {
     "slicing-data-both-ways": [["base.3mf", *SLICE, "--export-slicedata", "data", "--load-slicedata", "data"]],
     "no-slicing-data": [["base.3mf", *SLICE, "--load-slicedata", "nowhere"]],
     "one-file-twice": [["base.3mf", *SLICE, "--export-3mf", "plate_1.gcode"]],
+    # What the steps of a run leave in its files.
+    "arranged": [["cube.stl", *FILE, *PROJECT, "--arrange", "1", "--export-stls", "parts"]],
+    "turned": [["cube.stl", *FILE, *PLAIN, "--rotate", "30", "--scale", "0.7", "--export-stl", "--export-slicedata", "data"]],
+    "oriented": [[*FILE, *PLAIN, "--rotate-x", "20", "--orient", "1"]],
+    "repeated": [[*FILE, *PLAIN, "--repetitions", "3", "--export-stls", "parts", "--export-slicedata", "data"]],
+    "cloned": [["cube.stl", *FILE, *PLAIN, "--clone-objects", "2,1"]],
+    "simplified": [["base.3mf", *PROJECT, "--simplify-ratio", "50"]],
+    "model-after-the-project": [["base.3mf", "cube.stl", *PLAIN, "--export-stls", "parts"]],
+    "plates-as-they-were": [PLATES, ["out/p.3mf", "--slice", "0", *AGAIN, "--rotate", "360", "--scale", "1", "--orient", "0"]],
+    "plates-turned": [PLATES, ["out/p.3mf", "--slice", "0", *AGAIN, "--rotate", "45"]],
+    "plates-arranged": [PLATES, ["out/p.3mf", "--slice", "0", *AGAIN, "--arrange", "1"]],
+    "one-plate-turned": [PLATES, ["out/p.3mf", "--slice", "2", *AGAIN, "--rotate", "45"]],
+    "object-skipped": [PLATES, ["out/p.3mf", "--slice", "0", *AGAIN, "--skip-objects", "FIRST_ID", "--export-stl"]],
+    "temperature-tower": [[*FILE, *PLAIN, "--calib-mode", "temp_tower", "--calib-start", "230", "--calib-end", "210", "--calib-step", "5"]],
+    "pressure-pattern": [["base.3mf", *PLAIN, "--calib-mode", "pressure_advance_pattern", "--export-stl", "--export-slicedata", "data"]],
+    "pressure-pattern-clash": [["base.3mf", *SLICE, "--calib-mode", "pressure_advance_pattern", "--export-3mf", "plate_1.gcode"]],
+    "slicing-data-arranged": [[*FILE, *SLICE, "--export-slicedata", "data"], [*FILE, "--slice", "1", "--outputdir", "again", "--load-slicedata", "data", "--arrange", "1"]],
+    "slicing-data-repeated": [[*FILE, *SLICE, "--export-slicedata", "data"], [*FILE, "--slice", "1", "--outputdir", "again", "--load-slicedata", "data", "--repetitions", "2"]],
+    "without-models": [PLATES, ["out/p.3mf", "--slice", "0", *AGAIN, "--min-save"]],
+    "stls-of-arranged": [["cube.stl", *FILE, "--arrange", "1", "--rotate", "20", "--export-stls", "parts", "--outputdir", "out"]],
+    "stls-of-clones": [["base.3mf", "--clone-objects", "3", "--export-stls", "parts", "--outputdir", "out"]],
+    "stls-of-repeated": [[*FILE, "--repetitions", "2", "--export-stls", "parts", "--outputdir", "out"]],
+    "failed-step-and-one-file-twice": [["base.3mf", *SLICE, "--scale", "0", "--export-3mf", "plate_1.gcode"]],
+    "assembled-and-one-file-twice": [[*LIST, "--slice", "0", "--outputdir", "out", "--export-3mf", "plate_2.gcode"]],
     "folder-that-is-not-there": [["base.3mf", *SLICE, "--no-plate-pictures", "--export-3mf", "no/such/p.3mf"]],
 }
 ONLY = {
     "bambu": {"no-useless-pick": [["base.3mf", *PROJECT, "--skip-useless-pick"]]},
-    "orca": {"statistics": [["base.3mf", *SLICE, "--export-statistics"]]},
+    "orca": {"statistics": [["base.3mf", *SLICE, "--export-statistics"]],
+             "statistics-repeated": [[*FILE, *SLICE, "--export-statistics", "--repetitions", "2"]]},
     "snapmaker": {},
 }
 
@@ -102,6 +136,13 @@ def fingerprint(name, data):
         text = re.sub(r'(?i)(uuid)="[0-9a-f-]{36}"', r'\1=""', text)
         text = re.sub(r'(<metadata name="(?:Creation|Modification)Date">)[^<]*', r"\1", text)
         text = re.sub(r"(slicer_cli_\w+-)\w{6,}", r"\1", text)
+        if name.endswith("model_settings.config"):
+            # The C++ writes the objects in the order of their addresses.
+            objects = r"(?:  <object .*?</object>\n)+"
+            text = re.sub(objects, lambda found: "".join(sorted(re.findall(r"  <object .*?</object>\n", found[0], re.S))), text, count=1, flags=re.S)
+        if name.endswith("custom_gcode_per_layer.xml"):
+            # A pressure advance pattern states no extruder, and the C++ writes what the memory held.
+            text = re.sub(r'(type="4" extruder)="\d+"', r"\1", text)
         data = "\n".join(line for line in text.splitlines() if not line.startswith("; generated by")).encode()
     return hashlib.sha256(data).hexdigest()[:16]
 
@@ -128,8 +169,14 @@ def observe(command, engine, runs):
             for name in archive.namelist():
                 out.writestr(name, archive.read(name))
             out.writestr("Metadata/custom_gcode_per_layer.xml", CUSTOM_GCODES)
+        with open(os.path.join(folder, "list.json"), "w") as out:
+            json.dump(ASSEMBLY, out)
         before = set(files_of(folder))
         for words in runs:
+            if "FIRST_ID" in words:
+                with zipfile.ZipFile(os.path.join(folder, words[0])) as archive:
+                    first = re.search(rb'key="identify_id" value="(\d+)"', archive.read("Metadata/model_settings.config"))[1].decode()
+                words = [first if word == "FIRST_ID" else word for word in words]
             done = subprocess.run(command + words, cwd=folder, capture_output=True, stdin=subprocess.DEVNULL,
                                   env=dict(os.environ, UNFINISHED_ENGINE="1", TMPDIR=temporary))
             clean = lambda text: re.sub(r"(slicer_cli_\w+-)\w{6,}", r"\1", text.replace(temporary, "TMP").replace(folder, "FOLDER"))

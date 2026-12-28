@@ -2723,8 +2723,13 @@ pub mod eigen {
             Self::of(em_quat::Quaterniond::from_rotation_matrix(&to_arr3(mat)))
         }
 
-        /// `a * b`.
+        /// `a * b`. EIGEN_3_3_QUATERNION_PRODUCT (faithful): the generic product of the engine built with Eigen 3.3; `=0`:
+        /// the packet product of Eigen 5 for every engine.
         pub fn mul(&self, b: &Quaterniond) -> Quaterniond {
+            static GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if crate::engine::eigen_3_3() && *GATE.get_or_init(|| crate::faithful_gate("EIGEN_3_3_QUATERNION_PRODUCT")) {
+                return Self::of(self.em().mul_3_3(&b.em()));
+            }
             Self::of(self.em().mul(&b.em()))
         }
 
@@ -2752,6 +2757,9 @@ pub mod eigen {
 
         /// `setFromTwoVectors(a, b)`.
         pub fn set_from_two_vectors(a: &Vec3d, b: &Vec3d) -> Self {
+            if eigen_3_3_dot() {
+                return Self::of(em_quat::Quaterniond::set_from_two_vectors_3_3(&v3(a), &v3(b)));
+            }
             Self::of(em_quat::Quaterniond::set_from_two_vectors(&v3(a), &v3(b)))
         }
     }
@@ -2800,7 +2808,11 @@ pub mod eigen {
 
     /// The rotation of `Transform::rotate(AngleAxisd(z, UnitZ) * AngleAxisd(y, UnitY) * AngleAxisd(x, UnitX))`.
     pub fn zyx_quaternion(rotation: &Vec3d) -> Quaterniond {
-        Quaterniond::of(em_quat::zyx_quaternion(&v3(rotation)))
+        let about = |angle: f64, axis: Vec3d| Quaterniond::from_angle_axis(angle, &axis);
+        let qz = about(rotation.z, Vec3d::new(0.0, 0.0, 1.0));
+        let qy = about(rotation.y, Vec3d::new(0.0, 1.0, 0.0));
+        let qx = about(rotation.x, Vec3d::new(1.0, 0.0, 0.0));
+        qz.mul(&qy).mul(&qx)
     }
 
     /// `JacobiSVD<Matrix3d, ComputeFullU | ComputeFullV>(m)`: `(U, V, singular values)` (eigen-min svd/jacobi_svd.rs).
@@ -2810,8 +2822,12 @@ pub mod eigen {
     }
 
     /// `Transform::computeRotationScaling(&rotation, &scaling)` of the linear part (eigen-min geometry/transform.rs).
+    /// EIGEN_3_3_ROTATION_SCALING (faithful): that of the engine built with Eigen 3.3; `=0`: that of Eigen 5 for every engine.
     pub fn compute_rotation_scaling(lin: &Matrix3d) -> (Matrix3d, Matrix3d) {
-        let (r, s) = em_tr::compute_rotation_scaling(&to_arr3(lin));
+        static GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let of_3_3 = crate::engine::eigen_3_3() && *GATE.get_or_init(|| crate::faithful_gate("EIGEN_3_3_ROTATION_SCALING"));
+        let split = if of_3_3 { em_tr::compute_rotation_scaling_3_3 } else { em_tr::compute_rotation_scaling };
+        let (r, s) = split(&to_arr3(lin));
         (from_arr3(&r), from_arr3(&s))
     }
 

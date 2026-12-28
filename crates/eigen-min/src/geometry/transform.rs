@@ -208,6 +208,22 @@ pub fn compute_rotation_scaling(lin: &M3) -> (M3, M3) {
     (rotation, scaling)
 }
 
+/// [`compute_rotation_scaling`] of Eigen 3.3.7 (Geometry/Transform.h 1079-1093): the determinant itself, which rounding leaves
+/// beside 1, multiplies the first singular value and divides the first column of U.
+pub fn compute_rotation_scaling_3_3(lin: &M3) -> (M3, M3) {
+    let (u, v, sv) = jacobi_svd3(lin);
+    let vt = transpose3(&v);
+    let x = determinant3(&mat3_mul(&u, &vt));
+    let mut sv = sv;
+    sv[0] *= x;
+    let scaling = mat3_mul(&mat3_mul_diag(&v, &sv), &vt);
+    let mut m = u;
+    for row in &mut m {
+        row[0] /= x;
+    }
+    (mat3_mul(&m, &vt), scaling)
+}
+
 /// `Transform::prescale(const MatrixBase &other)` (Transform.h: `m_matrix.block<Dim, HDim>(0, 0) = other.asDiagonal() *
 /// m_matrix.block<Dim, HDim>(0, 0)`): row `r` of the affine part times `other(r)`, one product per coefficient, as
 /// TriangleMeshSlicer.cpp 1949 / 1974 `t.prescale(Vec3d(s, s, 1.))` call it.
