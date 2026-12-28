@@ -235,6 +235,13 @@ class Fuzz:
         return '\n'.join(l for l in text.splitlines()
                          if (l.startswith('Error') or ' error: ' in l or ' failed (' in l) and 'Potentially lost branch' not in l)[:2000]
 
+    @staticmethod
+    def events(text, *paths):
+        """The events of a run, without the engine's log lines (docs/cli-reference.md: `engine_log`), which the Rust program does not have."""
+        for path, name in paths: text = text.replace(path, name)
+        lines = {l.split(' ', 1)[1] for l in text.splitlines() if l.startswith('[[SLICER_EVENT]] ')}
+        return sorted(json.dumps(e, sort_keys=True) for e in map(json.loads, lines) if e.get('event') != 'engine_log')
+
     def bundle(self, base, hand):
         b = dict(self.base[base])
         for k, v in hand.items():
@@ -308,6 +315,7 @@ class Fuzz:
         except subprocess.TimeoutExpired: code, text = 'timeout', ''
         shutil.rmtree(tmp, ignore_errors=True)
         ans = {'code': code, 'text': text.replace(folder, ''), 'seconds': round(time.time() - t, 1)}
+        if self.a.events and code != 'timeout': ans['events'] = self.events(said + '\n' + complained, (out, 'out.gcode'), (tmp, ''), (folder, ''))
         if code == 0 and os.path.exists(out):
             data = gcode_of(self.a.engine, out)
             ans['hash'] = hashlib.sha256(data).hexdigest(); ans['lines'] = data.count(b'\n')
@@ -317,7 +325,9 @@ class Fuzz:
     def cpp(self, base, hand, folder):
         name = hashlib.sha256((json.dumps(self.bundle(base, hand), sort_keys=True) + ('' if self.a.route == 'model' else self.a.route + (json.dumps(hand, sort_keys=True) if self.a.route == 'parts' else ' '.join(sorted(hand))))).encode()).hexdigest()[:24]
         f = os.path.join(self.a.out, 'cpp', name + '.json')
-        if os.path.exists(f): return json.load(open(f))
+        if os.path.exists(f):
+            ans = json.load(open(f))
+            if not self.a.events or 'events' in ans or ans['code'] == 'timeout': return ans
         ans = self.slice('cpp', base, hand, folder)
         with open(f + '.new', 'w') as g: json.dump(ans, g)
         os.replace(f + '.new', f); return ans
@@ -331,6 +341,9 @@ class Fuzz:
         elif c['code'] == 0: k = 'rust-timeout' if r['code'] == 'timeout' else 'rust-refuses' if r['code'] in (1, 253, 255) or str(r['text']).startswith('Error') else 'rust-crash'
         elif r['code'] == 0: k = 'cpp-refuses'
         else: k = 'same-refusal' if (c['code'], c['text']) == (r['code'], r['text']) else 'other-refusal'
+        if k.startswith('same') and c.get('events') != r.get('events'):
+            k = 'other-events'
+            c, r = ({**x, 'text': '\n'.join(e for e in x.get('events', []) if e not in y.get('events', []))} for x, y in ((c, r), (r, c)))
         return k, c, r
 
     # ---- where the two outputs part
@@ -344,7 +357,7 @@ class Fuzz:
                 'lines': [len(c), len(r)], 'at_same_place': sum(x != y for x, y in zip(c, r))}
 
     # ---- a job
-    def bad(self, kind): return kind in ('differs', 'rust-refuses', 'rust-crash', 'rust-timeout', 'cpp-refuses', 'other-refusal')
+    def bad(self, kind): return kind in ('differs', 'rust-refuses', 'rust-crash', 'rust-timeout', 'cpp-refuses', 'other-refusal', 'other-events')
 
     def reduce(self, base, hand, kind, folder):
         """Delta debugging: the smallest part of the hand that still gives this kind of failure."""
@@ -491,6 +504,7 @@ def main():
     p.add_argument('--cpp-env', action='append', default=[], metavar='NAME=VALUE'); p.add_argument('--rust-env', action='append', default=[], metavar='NAME=VALUE')
     p.add_argument('--fuzzy-skin', action='store_true', help='vary fuzzy skin too: only for programs that both take a fixed seed (--cpp-env, --rust-env)')
     p.add_argument('--missing', type=int, default=0, metavar='SIZE', help='instead of random hands (route `parts`: once on the object and once on a modifier): every value no job with identical G-code of the folder holds yet, once, in hands of SIZE')
+    p.add_argument('--events', action='store_true', help='compare the events of the two programs too, but those of the engine\'s log')
     p.add_argument('--keep', action='store_true', help='keep the G-code of the jobs that fail'); p.add_argument('--only', help='only the jobs of this name')
     p.add_argument('--again', action='store_true', help='the jobs that did not pass, once more'); p.add_argument('--every', action='store_true', help='all the jobs of the folder, once more')
     p.add_argument('--route', choices=['model', 'saved', 'presets', 'flags', 'parts'], default='', help='see above (default: model)'); p.add_argument('--report', action='store_true')

@@ -2951,6 +2951,8 @@ fn slice_stl_print_files(
     }
     legacy_gcode.apply(&mut settings_value);
     apply_belt_tilt(&mut settings_value, &config);
+    // src/cli_load_slice_inputs.cpp:1449-1462 reads the setting before the tower of one filament is switched off.
+    let tower_stated = crate::config::ConfigOptionResolver::option(&config, "enable_prime_tower").and_then(|o| o.get_bool().ok()).unwrap_or(false);
     if crate::faithful_gate("PRINT_APPLY_SCARF_SEAM") && profile_can_enable_scarf(&config) {
         use crate::model::{Model, ModelMesh, ModelVolume, ModelVolumeType};
         // STL.cpp:36-39, Model.cpp:605-621,3416-3466. get_extruders uses
@@ -2976,7 +2978,7 @@ fn slice_stl_print_files(
         None
     };
     if !overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")) {
-        crate::object_id::with_ids_given_back(|| put_tower_of_model_files_inside_plate(&mut settings_value, &mesh, inputs))?;
+        crate::object_id::with_ids_given_back(|| put_tower_of_model_files_inside_plate(&mut settings_value, &mesh, inputs, tower_stated))?;
     }
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
     // R1040 CLI_ARRANGE_FRONT_END_CONFIG (faithful): main.cpp arranges the model files (arrange_on_bed, 11341) with
@@ -10088,7 +10090,7 @@ fn cli_put_tower_inside_plate(config: &mut DynamicPrintConfig, model: &crate::mo
 /// one or two filaments; with the filaments the model uses the tower can be wider and must be inside the plate all the
 /// same. Gate CLI_MODEL_FILES_TOWER_INSIDE_PLATE.
 fn put_tower_of_model_files_inside_plate(
-    settings: &mut serde_json::Value, mesh: &TriangleMesh, inputs: &[std::path::PathBuf],
+    settings: &mut serde_json::Value, mesh: &TriangleMesh, inputs: &[std::path::PathBuf], tower_on: bool,
 ) -> Result<()> {
     if !crate::engine::engine().front_end_puts_towers_inside_plate() || !crate::faithful_gate("CLI_MODEL_FILES_TOWER_INSIDE_PLATE") {
         return Ok(());
@@ -10129,13 +10131,11 @@ fn put_tower_of_model_files_inside_plate(
     // src/cli_load_slice_inputs.cpp 171-178 and 1403-1417: the plate whose tower moved, said only when the run prints a
     // tower. The record's keys are in nlohmann's order.
     if empty_scope {
-        use crate::config::ConfigOptionResolver;
         let position = |lists: &[Vec<f64>; 2]| match (lists[0].first(), lists[1].first()) {
             (Some(&x), Some(&y)) => (x, y),
             _ => (f64::NAN, f64::NAN),
         };
         let (before, after) = (position(&before), position(&after));
-        let tower_on = config.option("enable_prime_tower").and_then(|o| o.get_bool().ok()).unwrap_or(false);
         if !before.0.is_nan()
             && !after.0.is_nan()
             && ((before.0 - after.0).abs() > 1e-3 || (before.1 - after.1).abs() > 1e-3)
