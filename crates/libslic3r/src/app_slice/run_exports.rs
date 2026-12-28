@@ -73,6 +73,8 @@ pub struct LoadedRun<'a> {
     pub project: DynamicPrintConfig,
     /// Of each plate, its instances as (object, instance); `None` for a plate that has them all (`RunPlate::all`).
     pub members: Vec<Option<Vec<(usize, usize)>>>,
+    /// The plates are those an arrangement over every plate or a positions file made (`ProjectPlan::done`).
+    pub planned: bool,
     /// The origin of each plate in the project's scene.
     pub origins: Vec<(f64, f64)>,
     /// The folder of the files the plates name.
@@ -228,6 +230,22 @@ pub trait RunExports {
     /// [`RunExports::run_loaded`] or [`RunExports::model_arranged`] ends it with a [`RunStopped`].
     fn actions_only(&self) -> bool {
         false
+    }
+
+    /// src/cli_slice_run.cpp:455-464: a step before the slice failed on `model`. The outputs are checked all the same, and a clash
+    /// ends the run in the place of `failure`.
+    fn preparation_failed(&self, _model: &Model, _failure: &anyhow::Error) -> Result<()> {
+        Ok(())
+    }
+
+    /// src/cli_slice_plate.cpp:74-86 `plate_object_steps`: the loaded ids `--skip-objects` left out of a plate. The C++ makes these
+    /// instances unprintable in the run's own model.
+    fn objects_skipped(&self, _plate_id: i32, _skipped: &[i32]) {}
+
+    /// src/cli_plate_print.cpp:1480-1492: the pattern of a calibration is the run's model from here on, and the outputs still to
+    /// come are checked again.
+    fn model_replaced(&self, _model: &Model) -> Result<()> {
+        Ok(())
     }
 
     /// Whether the export of a plate keeps its [`ExportedPlate`].

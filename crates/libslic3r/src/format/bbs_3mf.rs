@@ -9707,7 +9707,7 @@ impl _BBS_3MF_Exporter {
     fn _add_bbox_file_to_archive(&mut self, archive: &mut MzZipWriter, id_bboxes: &PlateBBoxData, index: i32) -> bool {
         let mut j = serde_json::Value::Null;
         id_bboxes.to_json(&mut j);
-        let out = serde_json::to_string(&j).unwrap_or_default();
+        let out = crate::app_slice::json_dump(&j);
 
         let json_file_name = PATTERN_CONFIG_FILE_FORMAT.replace("%1%", &(index + 1).to_string());
         if !mz_zip_writer_add_mem(archive, &json_file_name, out.as_bytes(), false) {

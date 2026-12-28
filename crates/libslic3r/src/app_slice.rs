@@ -1295,7 +1295,7 @@ pub fn run_model_file_actions(inputs: &[std::path::PathBuf], settings_json: Opti
         let mut model = steps.load_geometry_files(inputs)?;
         let geometry_only_3mf = inputs[0].extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
         let plate = run_steps::RunPlate { geometry_input: true, geometry_only_3mf, plate_id: job.plate_id, plate_count: 1, ..Default::default() };
-        run_steps::prepare(steps, &mut model, &mut settings, &plate, None)?;
+        run_steps::prepare(steps, job.exports, &mut model, &mut settings, &plate, None)?;
         let Some(exports) = job.exports else { return Ok(()) };
         return exports.run_loaded(run_exports::LoadedRun { objects_arranged: steps.objects_arranged(), to_be_arranged: false, ..loaded_run_of_model_files(&model, &settings)? });
     }
@@ -3045,6 +3045,7 @@ fn loaded_run_of_model_files<'a>(model: &'a crate::model::Model, settings: &serd
         presets: &[],
         project: project::exported_settings(settings.clone(), LegacyGcode::Preserve),
         members: vec![None],
+        planned: false,
         origins: vec![(0., 0.)],
         files: None,
         printer_changed: false,
@@ -3249,19 +3250,19 @@ fn slice_stl_print_files(
             plate_count: 1,
             ..Default::default()
         };
-        let prepared = run_steps::prepare(steps, model, &mut settings_value, &plate, None)?;
+        let prepared = run_steps::prepare(steps, job.exports, model, &mut settings_value, &plate, None)?;
         if let (Some(exports), Some(of_run)) = (job.exports, &mut settings_of_run) {
             // src/cli_slice_plate.cpp:584-592
-            prepared.write_settings(of_run);
+            prepared.write_project_settings(of_run);
             exports.run_loaded(run_exports::LoadedRun { objects_arranged: steps.objects_arranged(), to_be_arranged: false, ..loaded_run_of_model_files(model, of_run)? })?;
         }
         run_tower = prepared.tower;
-        run_steps::finish_model_files(steps, model, &settings_value, &plate, job.allow_rotations)?;
+        run_steps::finish_model_files(steps, job.exports, model, &settings_value, &plate, job.allow_rotations)?;
         cli_run_steps::pipe_before_plates(true);
         cli_run_steps::check_triangle_limit(model, plate.plate_id.max(1))?;
         legacy_gcode.apply(&mut settings_value);
         if run_steps::calibration_makes_geometry(job.run_steps) {
-            settings_summary = Some(run_steps::apply_calibration_geometry(steps, model, &mut settings_value, (0., 0.))?);
+            settings_summary = Some(run_steps::apply_calibration_geometry(steps, job.exports, model, &mut settings_value, (0., 0.))?);
         }
     }
     // `--plate N` of model files is a place in the lists that have one entry per plate.

@@ -717,7 +717,7 @@ impl ImportedProject {
             return Ok(());
         };
         // The C++ loads them into the project's own model.
-        let mut model = crate::object_id::with_ids_given_back(|| self.model.clone());
+        let mut model = crate::object_id::with_ids_given_back(|| self.model.clone_with_backup_ids());
         steps.load_model_files_after_project(&mut model)?;
         self.with_model_files.get_or_init(|| model);
         Ok(())
@@ -1321,7 +1321,7 @@ fn project_settings(
         let prepared = match project.prepared.get() {
             Some(prepared) => prepared,
             None => {
-                let mut model = crate::object_id::with_ids_given_back(|| project.run_model().clone());
+                let mut model = crate::object_id::with_ids_given_back(|| project.run_model().clone_with_backup_ids());
                 let flag_given = |key: &str| job.overrides.is_some_and(|o| o.values.contains_key(key));
                 let assembled = (!project.assembled.is_empty()).then(|| cli_plate_plan::AssembledRun {
                     plates: &project.assembled,
@@ -1330,7 +1330,7 @@ fn project_settings(
                     flag_given: &flag_given,
                 });
                 let plates = cli_plate_plan::ProjectPlates { layout: PlateLayout::of(project), plates: &project.plates, is_bbl_3mf: project.is_bbl_3mf, file_config: &project.config, assembled };
-                let steps = run_steps::prepare(steps, &mut model, &mut value, &run_steps::RunPlate { slice_plate: job.slice_plate, ..call.run_plate(project) }, Some(&plates))?;
+                let steps = run_steps::prepare(steps, exports, &mut model, &mut value, &run_steps::RunPlate { slice_plate: job.slice_plate, ..call.run_plate(project) }, Some(&plates))?;
                 project.prepared.get_or_init(|| PreparedProject { model, steps })
             }
         };
@@ -1364,7 +1364,7 @@ fn project_settings(
     let mut calibration_model = None;
     if let Some(steps) = job.run_steps.filter(|_| run_steps::calibration_makes_geometry(job.run_steps)) {
         let model = calibration_model.insert(crate::object_id::with_ids_given_back(|| plate.clone()));
-        settings_summary = Some(run_steps::apply_calibration_geometry(steps, model, &mut value, project.plate_origin(call.plate_id))?);
+        settings_summary = Some(run_steps::apply_calibration_geometry(steps, job.exports, model, &mut value, project.plate_origin(call.plate_id))?);
     }
     let plate = calibration_model.as_ref().unwrap_or(plate);
     let normalized = normalized_model_config(crate::print::full_print_config_from_settings(&value))?;
@@ -1429,8 +1429,8 @@ fn loaded_run<'a>(
     apply_installed_nozzle_diameters(&mut config, &mut value)?;
     let prepared = project.prepared.get();
     if let Some(prepared) = prepared {
-        // src/cli_slice_plate.cpp:292-299, 566-582: the arrangement's towers come over every setting of the run.
-        prepared.steps.write_settings(&mut value);
+        // src/cli_slice_plate.cpp:291-299, 566-582: the towers of the steps come over every setting of the run.
+        prepared.steps.write_project_settings(&mut value);
     }
     // src/cli_slice_export.cpp:189-194: the settings files of an assemble list keep their custom G-code.
     let settings = exported_settings(value, if project.assembled.is_empty() { legacy_gcode } else { LegacyGcode::Preserve });
@@ -1453,6 +1453,7 @@ fn loaded_run<'a>(
         presets: &project.presets,
         project: settings,
         members,
+        planned: plan.is_some() && project.assembled.is_empty(),
         origins: plan.map_or_else(|| (0..count).map(|index| layout.grid_origin(index)).collect(), |plan| plan.origins.clone()),
         files: project.files.clone(),
         printer_changed: printer_change,
@@ -1808,7 +1809,7 @@ fn slice_loaded_plate(
     }
     // The C++ slices the run's own model: the copies made here have no ids of their own, and the run's steps have theirs.
     let mut plate = crate::object_id::with_ids_given_back(|| plate_of_call(&project, &project.model, call));
-    let steps_to_run = job.run_steps.is_some() && project.prepared.get().is_none();
+    let steps_to_run = (job.run_steps.is_some() && project.prepared.get().is_none()) || run_steps::calibration_makes_geometry(job.run_steps);
     let ids_of_load = crate::object_id::last_id();
     let settings = project_settings(input, settings_file, &project, &mut plate, call, &embedded, legacy_gcode, &job, verbose, failed)?;
     if !steps_to_run {
@@ -1856,7 +1857,7 @@ fn slice_loaded_plate(
     let mut has_left_out = false;
     let mut tower_misfit = super::PrimeTowerMisfit::default();
     if let Some(steps) = job.run_steps {
-        steps.plate_object_steps(&mut plate, call.plate_id.max(1))?;
+        run_steps::plate_object_steps(steps, job.exports, &mut plate, call.plate_id.max(1))?;
     }
     if call.slice_mode {
         // src/cli_slice_plate.cpp:572-622 `check_slice_plate_objects`: the plate's objects against the bed, with the
@@ -1930,6 +1931,10 @@ fn slice_loaded_plate(
     super::cli_run_steps::check_strict(job.no_check)?;
     if let Some(check_applied_plate) = crate::engine::engine().check_applied_plate() {
         check_applied_plate(&plate_checks::AppliedPlate { loaded: &settings.loaded, config: &full, model: Some(&plate), plate_id: call.plate_id })?;
+    }
+    if run_steps::calibration_makes_geometry(job.run_steps) {
+        // The `Print` made here has had its ids: the objects it makes follow the pattern's.
+        crate::object_id::give_ids_back_to(crate::object_id::last_id() - run_steps::IDS_OF_PRINT);
     }
     // src/cli_plate_print.cpp:1588-1621: what Print::apply throws is reported as the slicing step's.
     let mut applied = super::process_catching_exception(|| {

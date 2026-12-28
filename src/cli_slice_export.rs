@@ -3,13 +3,13 @@
 mod run_outputs;
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
 use libslic3r::app_slice::run_exports::{ExportOutcome, LoadedRun, PlatePictures, RunExports, RunStopped, SliceDataFolders, WrittenPlate};
-use libslic3r::app_slice::{cli_error_sentence, emit_event, PostSliceRefusal};
+use libslic3r::app_slice::{classify_3mf, cli_error_sentence, emit_event, PostSliceRefusal, ThreeMfKind};
 use libslic3r::config::{ConfigBase, ConfigOptionFloats, ConfigOptionInts, ConfigOptionResolver, ConfigOptionType};
 use libslic3r::format::bbs_3mf::{store_bbs_3mf, PlateData, PlateDataPtrs, SaveStrategy, StoreParams};
 use libslic3r::gcode::thumbnail_data::{PlateBBoxData, ThumbnailData, Vec2ds};
@@ -20,6 +20,7 @@ use libslic3r::utils::CLI_INVALID_PARAMS;
 use serde_json::json;
 
 use crate::cli_command_line::SliceRequest;
+use crate::cli_run_steps::check_slicedata_flags;
 use crate::cli_run_steps::model_actions::{StlExport, CLI_EXPORT_STL_ERROR};
 use crate::cli_options::CliOptions;
 use crate::cli_plate_pictures::{draw_export_pictures, ExportPictures, ExportedPlates, GcodeThumbnails};
@@ -64,6 +65,8 @@ pub struct PartDOptions {
     pub export_statistics: bool,
     /// `--skip-modified-gcodes`. What it leaves of a preset's own G-code goes with `--uptodate` and `--switch-process`.
     pub skip_modified_gcodes: bool,
+    /// `--min-save`: the exported project without its model parts.
+    pub min_save: bool,
 }
 
 impl PartDOptions {
@@ -96,6 +99,7 @@ impl PartDOptions {
             export_slicedata: text("export_slicedata"),
             export_statistics: o.flag("export_statistics", false),
             skip_modified_gcodes: o.flag("skip_modified_gcodes", false),
+            min_save: o.flag("min_save", false),
         }
     }
 }
@@ -112,6 +116,7 @@ struct KeptRun {
     printer_changed: bool,
     members: Vec<Option<Vec<(usize, usize)>>>,
     loaded_like_desktop: bool,
+    objects_arranged: bool,
 }
 
 /// What this run writes beside its G-code and result.json.
@@ -128,6 +133,10 @@ pub(crate) struct Exports<'a> {
     written: RefCell<Vec<PlateRecord>>,
     thumbnails: RefCell<GcodeThumbnails>,
     checked: Cell<bool>,
+    /// The files of the actions before `--slice`, which stay taken when a calibration makes its own model.
+    reserved: RefCell<Vec<run_outputs::RunOutput>>,
+    /// `PlateOutcome::skipped_objects`, by plate.
+    skipped: RefCell<BTreeMap<i32, Vec<i32>>>,
 }
 
 impl<'a> Exports<'a> {
@@ -140,28 +149,62 @@ impl<'a> Exports<'a> {
             None => Vec::new(),
         };
         let outdir = request.outputdir.clone().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or_else(|| PathBuf::from("."));
-        Self { request, options, outdir, plates, given_settings, kept: RefCell::default(), written: RefCell::default(), thumbnails: RefCell::default(), checked: Cell::new(false) }
+        Self { request, options, outdir, plates, given_settings, kept: RefCell::default(), written: RefCell::default(), thumbnails: RefCell::default(), checked: Cell::new(false), reserved: RefCell::default(), skipped: RefCell::default() }
     }
 
-    fn input_is_3mf(&self) -> bool {
-        self.request.input.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"))
+    /// Model files, or a 3MF of geometry alone (cli_slice_export.cpp:123-124).
+    fn geometry_input(&self) -> bool {
+        !self.request.input.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf")) || classify_3mf(&self.request.input) == ThreeMfKind::GeometryOnly
+    }
+
+    fn assembled(&self) -> bool {
+        !self.request.part_c.load_assemble_list.is_empty()
+    }
+
+    /// cli_slice_export.cpp:243-269: what the run did shows on no picture the project came with. `--arrange`, a transform whose
+    /// value leaves the model as it is, and the settings change nothing by themselves.
+    fn changes_pictures(&self, run: &KeptRun) -> bool {
+        let options = &self.request.part_c;
+        let changes_model = |key: &String| match key.as_str() {
+            "arrange" => false,
+            "scale" => options.scale != 1.,
+            "rotate" => options.rotate % 360. != 0.,
+            "rotate_x" => options.rotate_x % 360. != 0.,
+            "rotate_y" => options.rotate_y % 360. != 0.,
+            "orient" => options.orient != 0,
+            _ => true,
+        };
+        let simplify = &options.simplify;
+        options.transforms.iter().any(changes_model)
+            || !simplify.level.is_empty()
+            || simplify.ratio > 0.
+            || simplify.triangles > 0
+            || run.objects_arranged
+            || run.printer_changed
     }
 
     /// cli_slice_plate.cpp:605-632: the check of every output, then the actions given before `--slice`. Without `--slice` they
     /// are the whole run.
-    fn start_actions(&self, model: &Model) -> Result<()> {
+    ///
+    /// `planned`: how many plates the run made of the project's.
+    fn start_actions(&self, model: &Model, planned: Option<usize>) -> Result<()> {
+        // Twice in a `--slice` run: `PreparedPlate::outputs_ok` (cli_slice_plate.cpp:585) for every plate the run could write,
+        // and `run_slice_mode` (cli_slice_run.cpp:463) for those it slices. A calibration that makes its own model has the
+        // first check at its plate, behind the second.
         let sliced = self.request.slice_plate.is_some();
-        if let Some(sentence) = self.check_slicedata_flags() {
-            eprintln!("Error: {sentence}");
-            if sliced {
-                // The preparation of the plates failed; `run_slice_mode` checks the outputs all the same.
-                self.check_run_outputs(model, 1)?;
-            }
-            return Err(self.stopped(CLI_INVALID_PARAMS, self.plates.first().copied().unwrap_or(1), sentence).into());
+        if sliced && self.makes_geometry() {
+            self.check_run_outputs(model)?;
         }
-        // Twice in a `--slice` run, and both say it: `PreparedPlate::outputs_ok` (cli_slice_plate.cpp:585) and `run_slice_mode`
-        // (cli_slice_run.cpp:463).
-        self.check_run_outputs(model, if sliced { 2 } else { 1 })?;
+        let most = self.plates.len().max(planned.unwrap_or(0)) as i32;
+        let known: Vec<i32> = if self.request.slice_plate == Some(0) { (1..=most).collect() } else { self.plates.clone() };
+        let (outputs, before_slice) = self.collect_run_outputs(model, &known, false);
+        *self.reserved.borrow_mut() = outputs[before_slice].to_vec();
+        if let Err(sentence) = self.check_outputs(&outputs, &known) {
+            if sliced {
+                self.check_run_outputs(model)?;
+            }
+            return Err(self.stopped(CLI_INVALID_PARAMS, 0, &sentence).into());
+        }
         self.run_stl_exports(model, false).map_err(|sentence| {
             eprintln!("Error: {sentence}");
             self.stopped(CLI_EXPORT_STL_ERROR, 0, &sentence)
@@ -208,12 +251,23 @@ impl<'a> Exports<'a> {
         RunStopped { code, result }
     }
 
-    /// cli_run_steps.cpp:665-683 `check_slicedata_flags`: the sentence of the refusal.
-    fn check_slicedata_flags(&self) -> Option<&'static str> {
-        let both = self.options.load_slicedata.is_some() && self.options.export_slicedata.is_some();
-        (both && crate::engine_choice::current().name != "bambu").then_some(
-            "--load-slicedata and --export-slicedata cannot be used together; give one of them: load a saved slicing, or write one",
-        )
+    /// calib_args.cpp:39-42 `calib_mode_generates_geometry`
+    fn makes_geometry(&self) -> bool {
+        let params = crate::calib_args::build_calib_params(&self.request.part_c.calib);
+        params.is_ok_and(|params| params.mode == libslic3r::calib::CalibMode::PAPattern)
+    }
+
+    /// The check of the slice data flags of a run without steps, which have it behind the simplification
+    /// (cli_slice_plate.cpp:197-203).
+    fn check_slicedata_flags(&self, model: &Model) -> Result<()> {
+        let options = self.options;
+        let Some(sentence) = check_slicedata_flags(options.load_slicedata.is_some(), options.export_slicedata.is_some(), 0) else { return Ok(()) };
+        eprintln!("Error: {sentence}");
+        if self.request.slice_plate.is_some() {
+            // The preparation of the plates failed; `run_slice_mode` checks the outputs all the same.
+            self.check_run_outputs(model)?;
+        }
+        Err(self.stopped(CLI_INVALID_PARAMS, self.plates.first().copied().unwrap_or(1), sentence).into())
     }
 
     /// cli_run_steps.cpp:650-663 `slicedata_dir`: the folder of a plate below the one the flag names.
@@ -231,8 +285,9 @@ impl<'a> Exports<'a> {
             return Err("Nothing was sliced to export.".to_owned());
         }
         let engine = crate::engine_choice::current().name;
-        let geometry_input = !self.input_is_3mf();
-        let KeptRun { mut model, plates: file_plates, mut presets, project: mut config, origins, files: _files, printer_changed, members, loaded_like_desktop } = run;
+        let geometry_input = self.geometry_input();
+        let changed = self.changes_pictures(&run);
+        let KeptRun { mut model, plates: file_plates, mut presets, project: mut config, mut origins, files: _files, members, loaded_like_desktop, .. } = run;
 
         // The export stages the project's files in a folder of its own.
         let backup = tempfile::Builder::new().prefix("slicer_cli_export-").tempdir().map_err(|e| e.to_string())?;
@@ -257,7 +312,10 @@ impl<'a> Exports<'a> {
                 }
             }
         }
-        let place_of = |plate_id: i32| if geometry_input { Some(0) } else { usize::try_from(plate_id - 1).ok().filter(|&at| at < count) };
+        // `RunPlatePlan::plate` (cli_slice_state.hpp:88-94): the first plate stands for one the run does not have.
+        origins.resize(count, origins.first().copied().unwrap_or_default());
+        let one_plate = geometry_input && !self.assembled();
+        let place_of = |plate_id: i32| if one_plate { Some(0) } else { usize::try_from(plate_id - 1).ok().filter(|&at| at < count) };
         for of in &outcomes {
             if let Some(at) = place_of(of.plate_id) {
                 copy_sliced_plate_results(engine, of, &mut plates[at]);
@@ -283,10 +341,10 @@ impl<'a> Exports<'a> {
             if files.iter().all(|file| file.is_empty()) {
                 continue;
             }
-            // A picture that no longer shows the plate is left out: the plates stand on another printer's bed, or this file does
-            // not hold the plate's objects.
+            // A picture that no longer shows the plate is left out: the objects are not as they were, the plates stand on another
+            // printer's bed, or this file does not hold the plate's objects.
             let slice_plate = self.request.slice_plate.unwrap_or(0);
-            if printer_changed || (slice_plate > 0 && k as i32 != slice_plate - 1) {
+            if changed || (slice_plate > 0 && k as i32 != slice_plate - 1) {
                 plate.thumbnail_file.clear();
                 plate.no_light_thumbnail_file.clear();
                 plate.top_file.clear();
@@ -314,6 +372,10 @@ impl<'a> Exports<'a> {
         store.config = Some(config);
         store.id_bboxes = id_bboxes;
         store.strategy = SaveStrategy::Silence | SaveStrategy::WithGcode | SaveStrategy::SplitModel | SaveStrategy::UseLoadedId | SaveStrategy::ShareMesh;
+        if self.options.min_save {
+            // The project without its model parts (BambuStudio.cpp 8493-8494).
+            store.strategy = store.strategy | SaveStrategy::SkipModel;
+        }
         store.export_plate_idx = self.request.slice_plate.unwrap_or(0) - 1;
         let drawn = if self.options.no_plate_pictures { ExportPictures::default() } else { self.draw_pictures(&mut store, &origins, &outcomes, place_of) };
         let without = store.plate_data_list.iter().filter(|plate| !keeps_main_picture(plate));
@@ -473,6 +535,7 @@ impl RunExports for Exports<'_> {
                 crate::engine_choice::current().cpp_program
             );
         }
+        let planned = run.members.len();
         if self.keeps_plates() || self.draws_gcode_thumbnails() || self.options.stl_exports.iter().any(|export| export.after_slice) {
             *self.kept.borrow_mut() = Some(KeptRun {
                 // The C++ exports the run's own model.
@@ -485,12 +548,48 @@ impl RunExports for Exports<'_> {
                 printer_changed: run.printer_changed,
                 members: run.members,
                 loaded_like_desktop: run.loaded_like_desktop,
+                objects_arranged: run.objects_arranged,
             });
         }
+        self.check_slicedata_flags(run.model)?;
         if run.to_be_arranged {
             return Ok(());
         }
-        self.start_actions(run.model)
+        self.start_actions(run.model, run.planned.then_some(planned))
+    }
+
+    fn preparation_failed(&self, model: &Model, failure: &anyhow::Error) -> Result<()> {
+        if self.request.slice_plate.is_none() {
+            return Ok(());
+        }
+        let outputs = self.collect_run_outputs(model, &self.plates, false).0;
+        if self.first_clash(&outputs, &self.plates).is_some() {
+            eprintln!("{failure}");
+            self.check_run_outputs(model)?;
+        }
+        Ok(())
+    }
+
+    fn objects_skipped(&self, plate_id: i32, skipped: &[i32]) {
+        self.skipped.borrow_mut().insert(plate_id, skipped.to_vec());
+        let mut kept = self.kept.borrow_mut();
+        let Some(run) = kept.as_mut().filter(|_| !skipped.is_empty()) else { return };
+        let at = usize::try_from(plate_id - 1).unwrap_or(0).min(run.members.len().saturating_sub(1));
+        let members = run.members.get(at).and_then(Option::as_ref);
+        for (oi, object) in run.model.objects.iter_mut().enumerate() {
+            for (ii, instance) in object.instances.iter_mut().enumerate() {
+                if skipped.contains(&(instance.loaded_id as i32)) && members.is_none_or(|members| members.contains(&(oi, ii))) {
+                    instance.printable = false;
+                }
+            }
+        }
+    }
+
+    fn model_replaced(&self, model: &Model) -> Result<()> {
+        self.model_placed(model);
+        let (mut outputs, _) = self.collect_run_outputs(model, &self.plates, true);
+        outputs.splice(0..0, self.reserved.borrow().iter().cloned());
+        self.check_outputs(&outputs, &self.plates).map_err(|sentence| self.stopped(CLI_INVALID_PARAMS, 0, &sentence).into())
     }
 
     fn model_arranged(&self, model: &Model, tower: Option<(&[f64], &[f64])>) -> Result<()> {
@@ -500,7 +599,7 @@ impl RunExports for Exports<'_> {
                 kept.project.set_key_value(key, Box::new(ConfigOptionFloats::from_values(places.to_vec())));
             }
         }
-        self.start_actions(model)
+        self.start_actions(model, None)
     }
 
     fn keeps_model(&self) -> bool {
@@ -556,7 +655,8 @@ impl RunExports for Exports<'_> {
         if !self.keeps_plates() {
             return Ok(());
         }
-        self.written.borrow_mut().push(record_plate_for_export(plate, self.options.skip_useless_pick));
+        let skipped = self.skipped.borrow().get(&plate.plate_id).cloned().unwrap_or_default();
+        self.written.borrow_mut().push(record_plate_for_export(plate, &skipped, self.options.skip_useless_pick));
         Ok(())
     }
 

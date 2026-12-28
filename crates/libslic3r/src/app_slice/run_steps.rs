@@ -9,6 +9,7 @@ use anyhow::Result;
 
 use crate::calib::CalibParams;
 use super::cli_plate_plan::{ProjectPlan, ProjectPlates};
+use super::run_exports::RunExports;
 use super::{cli_arrange_model_files, cli_emit_arranged_event, cli_error_sentence, BedArrangement, CliArrangedTower};
 use crate::model::{Model, ModelInstanceEPrintVolumeState::ModelInstancePvsFullyOutside};
 use crate::print_config::config_def::DynamicPrintConfig;
@@ -168,18 +169,24 @@ pub(super) fn calibration_makes_geometry(steps: Option<&dyn RunSteps>) -> bool {
     steps.and_then(RunSteps::calibration).is_some_and(|params| params.mode == crate::calib::CalibMode::PAPattern)
 }
 
+/// How many ids a new `Print` takes: its own, its model's and the model's wipe tower's.
+pub(super) const IDS_OF_PRINT: usize = 3;
+
 /// src/cli_plate_print.cpp:1476-1493, in `prepare_calibration_geometry`: before `Print::apply`, which reads the model, its custom
 /// G-code and the settings. The pattern is laid out on the bed, and the plate then taken out of the project's scene as any other: past
 /// the first one, the handle is moved off the bed by the plate's `origin`, as in the C++. Returns the summary that result.json has of
 /// the settings, which the pattern does not change.
 pub(super) fn apply_calibration_geometry(
-    steps: &dyn RunSteps, model: &mut Model, settings: &mut serde_json::Value, origin: (f64, f64),
+    steps: &dyn RunSteps, exports: Option<&dyn RunExports>, model: &mut Model, settings: &mut serde_json::Value, origin: (f64, f64),
 ) -> Result<(f32, i32, f32)> {
     let before = crate::print::full_print_config_from_settings(settings);
     let mut config = before.clone();
-    // The model of the `Print`, which the C++ makes first.
-    crate::object_id::take_ids(1);
+    // The `Print` of the plate, which the C++ makes first (src/cli_plate_print.cpp:1524-1529).
+    crate::object_id::take_ids(IDS_OF_PRINT);
     if steps.calibration_geometry(model, &mut config)? {
+        if let Some(exports) = exports {
+            exports.model_replaced(model)?;
+        }
         let mut changed = DynamicPrintConfig::new();
         changed.apply_only(&config, &before.diff(&config)?, true)?;
         if let (Some(settings), serde_json::Value::Object(changed)) = (settings.as_object_mut(), super::project_presets::settings_of_config(&changed)) {
@@ -237,31 +244,102 @@ pub(super) struct PreparedRun {
     pub tower: Option<CliArrangedTower>,
     /// `enable_prime_tower` as a positions file states it.
     enable_prime_tower: Option<bool>,
+    project_towers: ProjectTowerPlaces,
     pub plan: Option<ProjectPlan>,
 }
 
+/// The places of the prime towers the project has from the steps on, for `wipe_tower_x` and `wipe_tower_y`
+/// (src/cli_slice_plate.cpp:291-299, 566-582). An arrangement over every plate is not among them: the C++ takes note of the
+/// towers behind it (469-473).
+#[derive(Default)]
+struct ProjectTowerPlaces {
+    /// Those of a positions file.
+    imported: Option<CliArrangedTower>,
+    /// Every place after the arrangement of a plate, and whether that arrangement changed it.
+    arranged: [Vec<(f64, bool)>; 2],
+}
+
+impl ProjectTowerPlaces {
+    fn of(plan: Option<&ProjectPlan>, before: &CliArrangedTower, after: &CliArrangedTower) -> Self {
+        let planned = plan.filter(|plan| !plan.towers.0.is_empty());
+        let before = planned.map_or_else(|| before.clone(), |plan| CliArrangedTower { x: plan.towers.0.clone(), y: plan.towers.1.clone() });
+        let changes = |before: &[f64], after: &[f64]| after.iter().enumerate().map(|(k, &place)| (place, before.get(k) != Some(&place))).collect();
+        Self { arranged: [changes(&before.x, &after.x), changes(&before.y, &after.y)], imported: planned.filter(|plan| plan.imported).map(|_| before) }
+    }
+
+    fn write(&self, settings: &mut serde_json::Value) {
+        if let Some(tower) = &self.imported {
+            write_tower(settings, tower);
+        }
+        for (key, places) in ["wipe_tower_x", "wipe_tower_y"].into_iter().zip(&self.arranged) {
+            if places.iter().all(|(_, changed)| !changed) {
+                continue;
+            }
+            let mut values: Vec<serde_json::Value> = match &settings[key] {
+                serde_json::Value::Array(values) => values.clone(),
+                serde_json::Value::Null => Vec::new(),
+                value => vec![value.clone()],
+            };
+            let first = values.first().cloned();
+            for (k, (place, changed)) in places.iter().enumerate() {
+                let Some(first) = &first else {
+                    values.push(place.to_string().into());
+                    continue;
+                };
+                if *changed {
+                    if values.len() <= k {
+                        values.resize(k + 1, first.clone());
+                    }
+                    values[k] = place.to_string().into();
+                }
+            }
+            settings[key] = values.into();
+        }
+    }
+}
+
 impl PreparedRun {
+    /// The settings the steps changed, into those of the project (`RunSettings::base`).
+    pub(super) fn write_project_settings(&self, settings: &mut serde_json::Value) {
+        self.project_towers.write(settings);
+        self.write_prime_tower_switch(settings);
+    }
+
+    fn write_prime_tower_switch(&self, settings: &mut serde_json::Value) {
+        if let Some(enabled) = self.enable_prime_tower {
+            settings["enable_prime_tower"] = u8::from(enabled).to_string().into();
+        }
+    }
+
     /// The settings the steps changed, into the run's (src/cli_slice_plate.cpp:292-299, 566-582).
     pub(super) fn write_settings(&self, settings: &mut serde_json::Value) {
         if let Some(tower) = &self.tower {
             write_tower(settings, tower);
         }
-        if let Some(enabled) = self.enable_prime_tower {
-            settings["enable_prime_tower"] = u8::from(enabled).to_string().into();
-        }
+        self.write_prime_tower_switch(settings);
     }
 }
 
 /// Runs the steps with the run's settings, and writes what they changed back to them.
 pub(super) fn prepare(
-    steps: &dyn RunSteps, model: &mut Model, settings: &mut serde_json::Value, plate: &RunPlate, project: Option<&ProjectPlates<'_>>,
+    steps: &dyn RunSteps, exports: Option<&dyn RunExports>, model: &mut Model, settings: &mut serde_json::Value, plate: &RunPlate,
+    project: Option<&ProjectPlates<'_>>,
 ) -> Result<PreparedRun> {
     let mut config = crate::print::full_print_config_from_settings(settings);
     let prime_tower = |config: &DynamicPrintConfig| config.option("enable_prime_tower").and_then(|option| option.get_bool().ok());
     let before = (CliArrangedTower::of(&config), prime_tower(&config));
-    let plan = steps.prepare(model, &mut config, plate, project)?;
+    let plan = match steps.prepare(model, &mut config, plate, project) {
+        Ok(plan) => plan,
+        Err(failure) => {
+            if let Some(exports) = exports {
+                exports.preparation_failed(model, &failure)?;
+            }
+            return Err(failure);
+        }
+    };
     let after = (CliArrangedTower::of(&config), prime_tower(&config));
     let prepared = PreparedRun {
+        project_towers: ProjectTowerPlaces::of(plan.as_ref(), &before.0, &after.0),
         enable_prime_tower: after.1.filter(|_| after.1 != before.1),
         tower: (after.0 != before.0).then_some(after.0),
         plan,
@@ -286,16 +364,27 @@ pub(super) fn checks_of<'a>(switches: &RunSwitches, plate: &RunPlate, allow_rota
     }
 }
 
+/// [`RunSteps::plate_object_steps`], which the run's exports hear of.
+pub(super) fn plate_object_steps(steps: &dyn RunSteps, exports: Option<&dyn RunExports>, model: &mut Model, plate: i32) -> Result<()> {
+    let skipped = steps.plate_object_steps(model, plate)?;
+    if let Some(exports) = exports {
+        exports.objects_skipped(plate, &skipped);
+    }
+    Ok(())
+}
+
 /// `check_slice_plate_objects` (src/cli_slice_plate.cpp:573-653) for the plate of model files, which has every instance of the
 /// model. An object wholly outside the bed is left out of the print.
-pub(super) fn finish_model_files(steps: &dyn RunSteps, model: &mut Model, settings: &serde_json::Value, plate: &RunPlate, allow_rotations: bool) -> Result<()> {
+pub(super) fn finish_model_files(
+    steps: &dyn RunSteps, exports: Option<&dyn RunExports>, model: &mut Model, settings: &serde_json::Value, plate: &RunPlate, allow_rotations: bool,
+) -> Result<()> {
     if !plate.slice_mode {
-        steps.plate_object_steps(model, plate.plate_id.max(1))?;
+        plate_object_steps(steps, exports, model, plate.plate_id.max(1))?;
         return Ok(());
     }
     let switches = steps.switches();
     let rotate_flag_ok = rotate_flag_eligible(model, switches.rotation_given);
-    steps.plate_object_steps(model, if plate.plate_id > 0 { plate.plate_id } else { plate.slice_plate.max(1) })?;
+    plate_object_steps(steps, exports, model, if plate.plate_id > 0 { plate.plate_id } else { plate.slice_plate.max(1) })?;
     let config = crate::print::full_print_config_from_settings(settings);
     super::cli_plate_arrange::check_objects_inside_bed(model, &config, &checks_of(&switches, plate, allow_rotations, rotate_flag_ok))?;
     model.objects.retain(|object| object.instances.iter().any(|instance| instance.print_volume_state != ModelInstancePvsFullyOutside));

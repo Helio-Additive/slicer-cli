@@ -387,6 +387,8 @@ fn slice(request: &SliceRequest, plates: &mut i32) -> Result<(), (String, i32)> 
     inputs.extend(request.more_inputs.iter().cloned());
     let mut plate_steps = crate::cli_slice_plate::PlateSteps::new(&request.part_c, &inputs, request.allow_rotations);
     plate_steps.assemble = assemble_list;
+    plate_steps.actions_only = request.slice_plate.is_none() && !request.part_d.stl_exports.is_empty();
+    plate_steps.slice_data = (request.part_d.load_slicedata.is_some(), request.part_d.export_slicedata.is_some());
     // Without a flag of theirs, STL files and projects take the way they had before the steps were ported.
     let only_stl = inputs.iter().all(|input| extension(input) == "stl");
     // OrcaSlicer and Snapmaker Orca may arrange one plate of a project again (src/cli_slice_plate.cpp:492-535).
@@ -495,7 +497,8 @@ fn slice(request: &SliceRequest, plates: &mut i32) -> Result<(), (String, i32)> 
         Some(sentence)
     };
     let given = request.geometry.extra_config.keys().chain(request.geometry.overrides.keys()).cloned().collect();
-    let exports = crate::cli_slice_export::Exports::of(request, slice_mode_plate_count(request), given);
+    let plate_count = if assemble { *plates } else { slice_mode_plate_count(request) };
+    let exports = crate::cli_slice_export::Exports::of(request, plate_count, given);
     let job = libslic3r::app_slice::CliJobSettings {
         overrides,
         nozzle: nozzle.as_ref(),
@@ -522,7 +525,7 @@ fn slice(request: &SliceRequest, plates: &mut i32) -> Result<(), (String, i32)> 
         }
         None => engine_failure(e),
     };
-    let actions_only = request.slice_plate.is_none() && !request.part_d.stl_exports.is_empty();
+    let actions_only = plate_steps.actions_only;
     // A run of actions on the model ends with code 0 where they are done.
     let ended = |stopped: (String, i32)| match stopped {
         (sentence, 0) if sentence.is_empty() => Ok(()),

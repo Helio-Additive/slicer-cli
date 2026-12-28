@@ -14,6 +14,17 @@ use serde_json::json;
 
 use crate::cli_command_line::PartCOptions;
 
+/// cli_run_steps.cpp 665-683 `check_slicedata_flags`: the sentence of the refusal. `load` and `export`: the two flags were given.
+pub(crate) fn check_slicedata_flags(load: bool, export: bool, duplicate_count: i32) -> Option<&'static str> {
+    if !load {
+        return None;
+    }
+    if export && !crate::engine_choice::current().is_bambu() {
+        return Some("--load-slicedata and --export-slicedata cannot be used together; give one of them: load a saved slicing, or write one");
+    }
+    (duplicate_count > 0).then_some("--load-slicedata cannot be used with --repetitions; drop --repetitions, or slice without --load-slicedata")
+}
+
 /// What the transforms leave for the steps after them (`StepResult::note`, `duplicate_count`).
 #[derive(Default)]
 pub(crate) struct Transformed {

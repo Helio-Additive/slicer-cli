@@ -110,7 +110,7 @@ fn bed_type_to_gcode_string(config: &DynamicPrintConfig) -> Option<&'static str>
 
 /// cli_plate_report.cpp:361-531 `record_plate_for_export`: the plate as the exported project states it, and its
 /// Metadata/plate_N.json.
-pub(crate) fn record_plate_for_export(plate: WrittenPlate<'_>, skip_useless_pick: bool) -> PlateRecord {
+pub(crate) fn record_plate_for_export(plate: WrittenPlate<'_>, skipped: &[i32], skip_useless_pick: bool) -> PlateRecord {
     let engine = crate::engine_choice::current().name;
     let WrittenPlate { plate_id, gcode_path, exported, config, origin, model, derived_filament_map } = plate;
     let result = &exported.result;
@@ -152,6 +152,7 @@ pub(crate) fn record_plate_for_export(plate: WrittenPlate<'_>, skip_useless_pick
             pd.statistics.clone_from(statistics);
         }
     }
+    pd.skipped_objects = skipped.iter().map(|&id| id as usize).collect();
     if let Some(nozzles) = config.option("nozzle_diameter") {
         pd.nozzle_diameters = ConfigOption::serialize(nozzles).unwrap_or_default();
     }
