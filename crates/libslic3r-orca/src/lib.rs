@@ -627,6 +627,10 @@ impl Engine for OrcaSlicer {
         Some(print_object_slice::apply_fuzzy_skin_segmentation)
     }
 
+    fn warns_of_xy_compensation_with_fuzzy_paint(&self, applies: bool) -> bool {
+        applies
+    }
+
     fn limit_region_config(&self, config: &mut ::libslic3r::region_config::PrintRegionConfig) {
         print_apply::limit_region_config(config)
     }

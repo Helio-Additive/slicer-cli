@@ -539,6 +539,10 @@ impl Engine for BambuStudio {
         None
     }
 
+    fn warns_of_xy_compensation_with_fuzzy_paint(&self, _applies: bool) -> bool {
+        true
+    }
+
     fn limit_region_config(&self, _config: &mut ::libslic3r::region_config::PrintRegionConfig) {
     }
 

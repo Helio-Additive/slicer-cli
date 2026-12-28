@@ -322,12 +322,14 @@ fn slice_with_steps_of_engine(
     print_config: &PrintConfig,
 ) -> Result<()> {
     object.slice_to_regions(print).map_err(slice_error)?;
-    crate::print_object_slice::warn_of_unused_xy_compensation(print, object);
+    crate::print_object_slice::warn_of_xy_compensation_with_colours(print, object);
     live.set_print_config(Arc::new(print_config.clone()));
     live.set_shared_regions(Arc::new(crate::print_object::PrintObjectRegions::with_regions(regions)));
     super::project_slice::set_painted_facets(print, object, live);
     live.layers = std::mem::take(&mut object.m_layers);
-    live.finish_model_slices()?;
+    let finished = live.finish_model_slices();
+    crate::print_object_slice::warn_of_xy_compensation_with_fuzzy_paint(print, object, live.fuzzy_painting_applies);
+    finished?;
     object.m_layers = std::mem::take(&mut live.layers);
     crate::print_object_slice::groupingVolumesForBrim(print, object, live.first_layer_replaced_by);
     object.place_layers_on_belt(print);

@@ -579,6 +579,11 @@ pub trait Engine: Send + Sync {
     /// result is whether the paint drops the XY size compensation of the object, as painted filaments do.
     fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<bool>>;
 
+    /// Whether an object with painted fuzzy skin and an XY size compensation gets the warning that the compensation is not used
+    /// (`PrintObject::slice_volumes()`, PrintObjectSlice.cpp). `applies` is the answer of `apply_fuzzy_skin_segmentation()`:
+    /// OrcaSlicer (1437) warns only where the paint moved something, the others always do.
+    fn warns_of_xy_compensation_with_fuzzy_paint(&self, applies: bool) -> bool;
+
     /// The limits at the end of `region_config_from_model_volume()` (PrintObject.cpp) for a region the live path makes without
     /// that function. Nothing for Bambu Studio, whose live path does not have them.
     fn limit_region_config(&self, config: &mut crate::region_config::PrintRegionConfig);
@@ -1701,6 +1706,10 @@ mod bambu_pin {
 
         fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<bool>> {
             None
+        }
+
+        fn warns_of_xy_compensation_with_fuzzy_paint(&self, _applies: bool) -> bool {
+            true
         }
 
         fn limit_region_config(&self, _config: &mut crate::region_config::PrintRegionConfig) {}
