@@ -556,6 +556,16 @@ impl<'a> GCode<'a> {
         // FIDELITY-NOTE: `bed_match_result` (GCode.cpp:2278-2296) is not filled in, nothing of a command line reads it.
 
         let gcode = processor.finalize(Some(&file.text)).ok_or("the G-code processor gave no text back")?;
+        // GCodeProcessor.cpp:4900-4905
+        for message in processor.print_warnings.drain(..) {
+            print.live.step_warnings.add(libslic3r::print_base::StepWarning {
+                message,
+                message_type: libslic3r::print_base::SlicingNotificationType::SlicingDefaultNotification,
+                warning_level: libslic3r::print_base::WarningLevel::Critical,
+                step: print.active_step(),
+                object: None,
+            });
+        }
         this.update_print_estimated_stats(&processor);
 
         let label_object_enabled = print.is_bbl_printer() && this.m_enable_exclude_object;

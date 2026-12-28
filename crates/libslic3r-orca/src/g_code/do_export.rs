@@ -720,6 +720,10 @@ impl<'a> GCode<'a> {
         );
 
         let gcode = processor.finalize(Some(&file.text)).ok_or("the G-code processor gave no text back")?;
+        // GCodeProcessor.cpp:1540-1545
+        for warning in processor.print_warnings.drain(..) {
+            print.export_step_add_warning(WarningLevel::Critical, warning, SlicingNotificationType::SlicingDefaultNotification);
+        }
         this.update_print_estimated_stats(&processor);
         this.warn_of_exclusion_volume_conflict(&processor);
         this.check_printed_mass(&mut processor);

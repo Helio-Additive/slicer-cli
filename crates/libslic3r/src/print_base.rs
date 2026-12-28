@@ -684,12 +684,15 @@ pub struct StepWarnings {
 }
 
 impl StepWarnings {
-    /// PrintBase.hpp `PrintState::active_step_add_warning`: a warning the step already has with the same words is not told
-    /// again.
+    /// PrintBase.hpp 300-326 `PrintState::active_step_add_warning`: a warning the step already has is not told again. One
+    /// without a number is known by its words, the others by their number, whose words may change.
     pub fn add(&self, warning: StepWarning) {
         {
             let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
-            let last = told.iter().rev().find(|w| (w.step, w.message_type, w.object) == (warning.step, warning.message_type, warning.object));
+            let numbered = warning.message_type != SlicingNotificationType::SlicingDefaultNotification;
+            let last = told.iter().rev().find(|w| {
+                (w.step, w.message_type, w.object) == (warning.step, warning.message_type, warning.object) && (numbered || w.message == warning.message)
+            });
             if last == Some(&warning) {
                 return;
             }
