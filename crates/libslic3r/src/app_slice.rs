@@ -1259,7 +1259,7 @@ pub fn run_model_file_actions(inputs: &[std::path::PathBuf], settings_json: Opti
     let settings = serde_json::json!({});
     let model = cli_model_files_model(inputs)?;
     if let Some(exports) = job.exports {
-        exports.run_loaded(loaded_run_of_model_files(&model, &settings, legacy_gcode)?)?;
+        exports.run_loaded(loaded_run_of_model_files(&model, &settings)?)?;
     }
     cli_model_files_arranged_offsets(inputs, &settings, Path::new(""), Some(model), job.allow_rotations, job.exports).map(|_| ())
 }
@@ -2967,13 +2967,14 @@ fn cli_model_files_object_id(_n: usize, k: usize) -> usize {
 }
 
 /// What the exports of a run of model files read ([`project::loaded_run`] is that of a project): one plate that holds every
-/// instance, with the settings before a plate's own steps.
-fn loaded_run_of_model_files<'a>(model: &'a crate::model::Model, settings: &serde_json::Value, legacy_gcode: LegacyGcode<'_>) -> Result<run_exports::LoadedRun<'a>> {
+/// instance, with the settings before a plate's own steps. The project keeps the custom G-code as the settings file has it
+/// (src/cli_slice_export.cpp:189-194).
+fn loaded_run_of_model_files<'a>(model: &'a crate::model::Model, settings: &serde_json::Value) -> Result<run_exports::LoadedRun<'a>> {
     Ok(run_exports::LoadedRun {
         model,
         plates: &[],
         presets: &[],
-        project: project::exported_settings(settings.clone(), legacy_gcode),
+        project: project::exported_settings(settings.clone(), LegacyGcode::Preserve),
         members: vec![None],
         origins: vec![(0., 0.)],
         loaded_like_desktop: false,
@@ -3075,7 +3076,7 @@ fn slice_stl_print_files(
         apply_installed_nozzle_diameters(&mut config, &mut settings_value)?;
     }
     if let (Some(exports), Some(model)) = (job.exports, &loaded_model) {
-        let run = loaded_run_of_model_files(model, &settings_value, legacy_gcode)?;
+        let run = loaded_run_of_model_files(model, &settings_value)?;
         exports.run_loaded(run_exports::LoadedRun { to_be_arranged: arrange, ..run })?;
     }
     if map_gate {
