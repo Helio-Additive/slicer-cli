@@ -172,6 +172,8 @@ pub struct Print {
     pub step_warnings: crate::print_base::StepWarnings,
     /// Why the plate's prime tower does not fit its bed (cli_result_json.hpp `PlateOutcome::tower_misfit`).
     pub tower_misfit: crate::app_slice::PrimeTowerMisfit,
+    /// Layer height, wall loops and infill density for result.json, when a calibration pattern has changed the settings since.
+    pub settings_summary: Option<(f32, i32, f32)>,
 
     /// Skirt extrusions (first layer outline)
     /// Print.hpp:897
@@ -203,6 +205,10 @@ pub struct Print {
     /// R1046: `m_no_check` (Print.hpp, `set_no_check_flag`; main.cpp 11892-11894 `--no_check`), which skips the
     /// conflict check (Print.cpp 2810). False unless the caller sets it.
     pub no_check: bool,
+    /// `--enable-timelapse`: the print is sent with timelapse (`SliceWarningFacts::timelapse_requested`).
+    pub timelapse_requested: bool,
+    /// `m_calib_params` (Print.hpp, `set_calib_params`): the calibration this print is, `None` for any other.
+    pub calib_params: Option<crate::calib::CalibParams>,
     /// `m_plate_index` (PrintBase.hpp, `set_plate_index`; src/cli_plate_print.cpp 1458-1459): the plate of a project
     /// this print slices, 0 for the first and for a run without a named plate.
     pub plate_index: i32,
@@ -877,6 +883,7 @@ impl Print {
             support_coverage_note: None,
             step_warnings: Default::default(),
             tower_misfit: Default::default(),
+            settings_summary: None,
             skirt: ExtrusionEntityCollection::new(),
             skirt_first_layer: ExtrusionEntityCollection::new(),
             brim: ExtrusionEntityCollection::new(),
@@ -888,6 +895,8 @@ impl Print {
             engine_wipe_tower: None,
             engine_skirt_brim: None,
             no_check: false,
+            timelapse_requested: false,
+            calib_params: None,
             plate_index: 0,
             extruders_model: None,
             print_variant_index: vec![0],
@@ -5776,29 +5785,26 @@ impl Print {
     /// `use_cache`: some of the objects may have their slicing from files ([`cached_data::load_cached_data`]).
     pub(crate) fn process_applied(&mut self, applied: &mut faithful::Print, use_cache: bool) -> Result<()> {
         applied.m_step_warnings = self.step_warnings.clone();
-        self.objects_sliced = Vec::new();
-        for at in 0..applied.m_objects.len() {
-            if self.objects.iter().zip(&self.applied_objects).any(|(live, &object)| object == at && live.loaded_slicing) {
-                self.objects_sliced.push(false);
-                continue;
-            }
-            let sliced = !(0..at).any(|k| self.objects_sliced[k] && applied.m_objects[at].is_the_same(&applied.m_objects[k], applied));
-            self.objects_sliced.push(sliced || !crate::faithful_gate("PROGRESS_OF_SHARED_OBJECTS"));
-        }
+        let loaded: Vec<bool> = (0..applied.m_objects.len())
+            .map(|at| self.objects.iter().zip(&self.applied_objects).any(|(live, &object)| object == at && live.loaded_slicing))
+            .collect();
+        self.objects_sliced = applied.need_slicing_objects(&loaded);
         self.process_steps(None, use_cache, Some(applied))
     }
 
     /// The status callback for the steps of the objects. A `PrintObject` of the C++ tells its steps once for all its
     /// instances (`m_print->set_status`), and here each instance is a live object of its own: the lines of the others are
     /// left out while the flag, set for each live object from the list, is off. Gate PROGRESS_OF_PRINT_OBJECTS (`=0`:
-    /// every live object tells its steps). An object that takes over the layers of an equal one tells none either
-    /// (Print.cpp:2332-2440); gate PROGRESS_OF_SHARED_OBJECTS (`=0`: it does).
+    /// every live object tells its steps). A print object that is the same as an earlier one is not sliced in the C++, which
+    /// takes the earlier one's layers (Print.cpp 2271-2290): here it is sliced to the same layers, and tells nothing (gate
+    /// PROGRESS_OF_SHARED_OBJECTS).
     #[allow(clippy::type_complexity)]
     fn status_of_print_objects(&self) -> (Option<Arc<dyn Fn(usize, &str) + Send + Sync>>, Arc<std::sync::atomic::AtomicBool>, Vec<bool>) {
         let telling = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let every = !crate::faithful_gate("PROGRESS_OF_PRINT_OBJECTS");
+        let sliced_ones = crate::faithful_gate("PROGRESS_OF_SHARED_OBJECTS");
         let first = |at: usize| match self.applied_objects.get(at) {
-            Some(object) => !self.applied_objects[..at].contains(object) && self.objects_sliced.get(*object).copied().unwrap_or(true),
+            Some(object) => !self.applied_objects[..at].contains(object) && (!sliced_ones || self.objects_sliced.get(*object).copied().unwrap_or(true)),
             None => true,
         };
         let tells = (0..self.objects.len()).map(|at| every || first(at)).collect();
@@ -13989,32 +13995,6 @@ pub mod faithful {
         pub fn config_apply_only(&mut self, other: &dyn ConfigBase, keys: &[String], ignore_nonexistent: bool) {
             let _ = self.m_config.apply_only(other, keys, ignore_nonexistent);
         }
-        /// Print.cpp:2216-2269 (7aff212), `is_print_object_the_same` of `Print::process()`: the second of two such objects
-        /// is not sliced, it takes over the layers of the first.
-        pub fn is_the_same(&self, other: &PrintObject, print: &Print) -> bool {
-            let by_place = crate::engine::engine().same_print_objects_have_one_place();
-            if self.trafo() != other.trafo() || by_place && self.center_offset() != other.center_offset() {
-                return false;
-            }
-            let (one, two) = (self.model_object(print), other.model_object(print));
-            let place_of = |mesh: Option<&crate::triangle_mesh::model_mesh::ModelMesh>| mesh.map(std::ptr::from_ref);
-            let same = |a: &crate::model::ModelConfig, b: &crate::model::ModelConfig| a.keys() == b.keys() && a.get().base.equals(&b.get().base, None).unwrap_or(false);
-            one.volumes.len() == two.volumes.len()
-                && one.volumes.iter().zip(&two.volumes).all(|(a, b)| {
-                    a.type_() == b.type_()
-                        && place_of(a.mesh_ptr()) == place_of(b.mesh_ptr())
-                        && a.get_transformation() == b.get_transformation()
-                        && a.supported_facets.equals(&b.supported_facets)
-                        && a.fuzzy_skin_facets.equals(&b.fuzzy_skin_facets)
-                        && a.seam_facets.equals(&b.seam_facets)
-                        && a.mmu_segmentation_facets.equals(&b.mmu_segmentation_facets)
-                        && same(&a.config, &b.config)
-                })
-                && one.layer_config_ranges.len() == two.layer_config_ranges.len()
-                && one.layer_config_ranges.iter().zip(&two.layer_config_ranges).all(|(a, b)| a.0 == b.0 && same(a.1, b.1))
-                && (!by_place || one.layer_height_profile.get() == two.layer_height_profile.get())
-                && same(&one.config, &two.config)
-        }
         /// Print.cpp:2073-2077 `void PrintObject::set_shared_object(PrintObject *object)`
         pub fn set_shared_object(&mut self, object: usize) {
             self.m_shared_object = Some(object);
@@ -14816,6 +14796,82 @@ pub mod faithful {
     // ------------------------------------------------------------------------
     // Print.hpp:900-1336 `class Print`
     // ------------------------------------------------------------------------
+
+    /// `ConfigBase::operator==` of two settings of a model.
+    fn same_settings(a: &crate::model::ModelConfig, b: &crate::model::ModelConfig) -> bool {
+        a.get().keys() == b.get().keys() && matches!(a.get().equals(b.get(), None), Ok(true))
+    }
+
+    /// Eigen's `Transform::isApprox` with the default precision of a double.
+    fn transforms_approx(a: &crate::geometry::geometry::Transform3d, b: &crate::geometry::geometry::Transform3d) -> bool {
+        let (mut difference, mut norm_a, mut norm_b) = (0.0f64, 0.0f64, 0.0f64);
+        for column in 0..4 {
+            for row in 0..4 {
+                let (x, y) = (a[(row, column)], b[(row, column)]);
+                difference += (x - y) * (x - y);
+                norm_a += x * x;
+                norm_b += y * y;
+            }
+        }
+        difference <= 1e-12 * 1e-12 * norm_a.min(norm_b)
+    }
+
+    impl Print {
+        /// Print.cpp 2214-2266, `is_print_object_the_same` of `Print::process` (3381-3437 in OrcaSlicer, 2417-2458 in
+        /// Snapmaker Orca, which looks at neither the place of the layers nor the heights an object has of its own).
+        pub(crate) fn is_print_object_the_same(&self, object1: &PrintObject, object2: &PrintObject) -> bool {
+            let compares_layers = crate::engine::engine().shared_objects_have_same_layer_heights();
+            if object1.trafo() != object2.trafo() || (compares_layers && object1.center_offset() != object2.center_offset()) {
+                return false;
+            }
+            let (model_obj1, model_obj2) = (object1.model_object(self), object2.model_object(self));
+            if model_obj1.volumes.len() != model_obj2.volumes.len() {
+                return false;
+            }
+            let same_volumes = model_obj1.volumes.iter().zip(&model_obj2.volumes).all(|(volume1, volume2)| {
+                let same_mesh = match (volume1.get_mesh_shared_ptr(), volume2.get_mesh_shared_ptr()) {
+                    (Some(mesh1), Some(mesh2)) => Arc::ptr_eq(mesh1, mesh2),
+                    (None, None) => true,
+                    _ => false,
+                };
+                volume1.type_() == volume2.type_()
+                    && same_mesh
+                    && transforms_approx(&volume1.get_matrix(false, false, false, false), &volume2.get_matrix(false, false, false, false))
+                    && volume1.supported_facets.equals(&volume2.supported_facets)
+                    && volume1.fuzzy_skin_facets.equals(&volume2.fuzzy_skin_facets)
+                    && volume1.seam_facets.equals(&volume2.seam_facets)
+                    && volume1.mmu_segmentation_facets.equals(&volume2.mmu_segmentation_facets)
+                    && same_settings(&volume1.config, &volume2.config)
+            });
+            let same_ranges = || {
+                let (ranges1, ranges2) = (&model_obj1.layer_config_ranges, &model_obj2.layer_config_ranges);
+                ranges1.len() == ranges2.len()
+                    && ranges1.iter().zip(ranges2).all(|((range1, config1), (range2, config2))| range1 == range2 && same_settings(config1, config2))
+            };
+            same_volumes
+                && (!compares_layers || (same_ranges() && model_obj1.layer_height_profile.get() == model_obj2.layer_height_profile.get()))
+                && same_settings(&model_obj1.config, &model_obj2.config)
+        }
+
+        /// Print.cpp 2271-2290, `need_slicing_objects` of `Print::process`: which print objects are sliced. Not one whose
+        /// layers came from a file, nor one that is the same as an earlier one that is sliced. On a belt printer the second
+        /// kind is sliced too (Print.cpp 3442-3444 of OrcaSlicer).
+        pub(crate) fn need_slicing_objects(&self, loaded: &[bool]) -> Vec<bool> {
+            let shares = crate::engine::engine().belt(self.config()).is_none();
+            let mut need_slicing_objects: Vec<&PrintObject> = Vec::new();
+            self.m_objects
+                .iter()
+                .zip(loaded)
+                .map(|(object, &loaded)| {
+                    let sliced = !loaded && !(shares && need_slicing_objects.iter().any(|slicing| self.is_print_object_the_same(object, slicing)));
+                    if sliced {
+                        need_slicing_objects.push(object);
+                    }
+                    sliced
+                })
+                .collect()
+        }
+    }
 
     /// Print.hpp:900-1336 `class Print : public PrintBaseWithState<PrintStep, psCount>`
     pub struct Print {

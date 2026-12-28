@@ -224,10 +224,10 @@ fn cross_f64(a: &Vec3d, b: &Vec3d) -> Vec3d {
     Vec3d::new(a.y.mul_add(b.z, -(a.z * b.y)), a.z.mul_add(b.x, -(a.x * b.z)), a.x.mul_add(b.y, -(a.y * b.x)))
 }
 
-/// `Vec3d::dot`, `fma(a.z, b.z, a.x * b.x + a.y * b.y)` (the order found for `Vec3f`, R880)
+/// `Vec3d::dot` in the order of the engine's Eigen
 #[inline]
 fn dot_f64(a: &Vec3d, b: &Vec3d) -> f64 {
-    a.z.mul_add(b.z, a.x * b.x + a.y * b.y)
+    crate::geometry::geometry::eigen::vec3d_dot(&[a.x, a.y, a.z], &[b.x, b.y, b.z])
 }
 
 /// `Vec3d::norm()`: the square root of `(x * x + y * y) + z * z`, unfused

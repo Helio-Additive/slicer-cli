@@ -377,7 +377,7 @@ pub(crate) fn load_cached_data(print: &faithful::Print, directory: &str) -> Resu
     for k in 0..loaded.len() {
         if !own.contains(&k) {
             let object = &print.m_objects[k];
-            loaded[k] = own.iter().find(|&&of| object.is_the_same(&print.m_objects[of], print)).and_then(|&of| loaded[of].clone());
+            loaded[k] = own.iter().find(|&&of| print.is_print_object_the_same(object, &print.m_objects[of])).and_then(|&of| loaded[of].clone());
         }
     }
     Ok(loaded)

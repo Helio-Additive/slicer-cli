@@ -97,7 +97,7 @@ pub fn sat_cross(a: &Vec3d, b: &Vec3d) -> Vec3d {
 #[inline]
 pub fn sat_dot(a: &Vec3d, b: &Vec3d) -> f64 {
     if fill_adaptive_sat_fma_pin() {
-        return eigen_min::core::dot::dot3(&[a.x, a.y, a.z], &[b.x, b.y, b.z]);
+        return crate::geometry::geometry::eigen::vec3d_dot(&[a.x, a.y, a.z], &[b.x, b.y, b.z]);
     }
     a.dot(b)
 }

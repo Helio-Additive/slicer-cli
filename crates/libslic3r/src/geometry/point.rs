@@ -1413,7 +1413,7 @@ impl Point3F {
     #[inline]
     pub fn dot(&self, other: &Point3F) -> CoordF {
         if eigen_vec3_arith_pin() {
-            return eigen_min::core::dot::dot3(&[self.x, self.y, self.z], &[other.x, other.y, other.z]);
+            return crate::geometry::geometry::eigen::vec3d_dot(&[self.x, self.y, self.z], &[other.x, other.y, other.z]);
         }
         self.x * other.x + self.y * other.y + self.z * other.z
     }

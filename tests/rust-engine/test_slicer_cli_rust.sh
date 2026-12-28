@@ -26,7 +26,7 @@ grep -q -- '--config FILE' "$TMP/out" && ok help-names-config || fail help-names
 
 # A flag of slicer_cli that this program does not take: refused by name, with
 # CLI_INVALID_PARAMS (-2, exit status 254), pointing at slicer_cli.
-for pair in --arrange=1 --load-settings=a.json --simplify=low --plate=1; do
+for pair in --load-settings=a.json --printer-preset=x --filament-map=1; do
     flag="${pair%%=*}"
     expect_exit "refuses$flag" 254 -- "$BIN" "$pair" --slice 1 --outputdir "$TMP/refused" "$DATA/painted_cube.3mf"
     if grep -q "^$flag is not a flag of slicer_cli-rust" "$TMP/err" && grep -q 'Use slicer_cli ' "$TMP/err"; then
@@ -42,7 +42,7 @@ expect_exit timing-missing-input 1 -- "$BIN" --gcode-timing "$TMP/missing.gcode"
 grep -q '"error_code":"INPUT_UNREADABLE"' "$TMP/out" && test ! -s "$TMP/err" && ok timing-error-json || fail timing-error-json "$(cat "$TMP/out" "$TMP/err")"
 
 # The refusal comes before anything loads: the model file here does not exist.
-expect_exit refused-before-loading 254 -- "$BIN" "$TMP/no-such.stl" --orient 1
+expect_exit refused-before-loading 254 -- "$BIN" "$TMP/no-such.stl" --export-stl
 # slicer_cli's loader refuses an STL that is not there (cli_load_slice_inputs.cpp 99-105): its sentence, exit 1.
 expect_exit missing-model 1 -- "$BIN" "$TMP/no-such.stl"
 grep -q '^Failed to load STL file$' "$TMP/err" && ok missing-model-sentence || fail missing-model-sentence "$(cat "$TMP/err")"
@@ -454,6 +454,8 @@ if [ "${PIN_7AFF212_VERSION:-1}" != 0 ]; then
 expect_exit run-outputs 0 -- python3 "$ROOT/tests/rust-engine/run_outputs.py" "$BIN"
 fi
 # Run files (--config run.json): the same runs as the command line that says the same, and what is refused.
+# The transforms, the arrangement, the assemble list, the calibrations and the layout commands, as the C++ programs do them.
+expect_exit model-steps 0 -- python3 "$ROOT/tests/rust-engine/model_steps.py" "$BIN"
 expect_exit run-config 0 -- python3 "$ROOT/tests/rust-engine/run_config.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"

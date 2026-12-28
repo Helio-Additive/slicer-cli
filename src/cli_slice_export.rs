@@ -10,7 +10,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use libslic3r::app_slice::run_exports::{ExportOutcome, LoadedRun, PlatePictures, RunExports, RunStopped, SliceDataFolders, WrittenPlate};
 use libslic3r::app_slice::{cli_error_sentence, emit_event, PostSliceRefusal};
-use libslic3r::config::{ConfigBase, ConfigOptionInts, ConfigOptionResolver, ConfigOptionType};
+use libslic3r::config::{ConfigBase, ConfigOptionFloats, ConfigOptionInts, ConfigOptionResolver, ConfigOptionType};
 use libslic3r::format::bbs_3mf::{store_bbs_3mf, PlateData, PlateDataPtrs, SaveStrategy, StoreParams};
 use libslic3r::gcode::thumbnail_data::{PlateBBoxData, ThumbnailData, Vec2ds};
 use libslic3r::model::Model;
@@ -20,7 +20,7 @@ use libslic3r::utils::CLI_INVALID_PARAMS;
 use serde_json::json;
 
 use crate::cli_command_line::SliceRequest;
-use crate::cli_model_actions::{StlExport, CLI_EXPORT_STL_ERROR};
+use crate::cli_run_steps::model_actions::{StlExport, CLI_EXPORT_STL_ERROR};
 use crate::cli_options::CliOptions;
 use crate::cli_plate_pictures::{draw_export_pictures, ExportPictures, ExportedPlates, GcodeThumbnails};
 use crate::cli_plate_report::{record_plate_for_export, PlateRecord};
@@ -493,8 +493,13 @@ impl RunExports for Exports<'_> {
         self.start_actions(run.model)
     }
 
-    fn model_arranged(&self, model: &Model) -> Result<()> {
+    fn model_arranged(&self, model: &Model, tower: Option<(&[f64], &[f64])>) -> Result<()> {
         self.model_placed(model);
+        if let (Some(kept), Some((x, y))) = (self.kept.borrow_mut().as_mut(), tower) {
+            for (key, places) in [("wipe_tower_x", x), ("wipe_tower_y", y)] {
+                kept.project.set_key_value(key, Box::new(ConfigOptionFloats::from_values(places.to_vec())));
+            }
+        }
         self.start_actions(model)
     }
 

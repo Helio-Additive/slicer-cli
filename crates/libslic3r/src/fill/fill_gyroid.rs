@@ -664,7 +664,7 @@ pub fn generate_gyroid_infill(
 
     // FillGyroid.cpp:172-177 — generate pattern.
     let mut polylines = make_gyroid_waves(
-        scale(config.z) as f64,
+        crate::libslic3r::scale_macro(config.z),
         density_adjusted,
         config.spacing,
         width,

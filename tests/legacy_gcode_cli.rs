@@ -72,6 +72,8 @@ fn repeated_driver_calls_keep_their_own_template_policy() {
     for preserve in [false, true, false] {
         let mut words = vec![
             project.to_str().unwrap().to_owned(),
+            // The plain call takes the templates of the presets the program ships, as slicer_cli does.
+            "--project-settings-as-saved".into(),
             "-o".into(),
             gcode.to_str().unwrap().to_owned(),
         ];

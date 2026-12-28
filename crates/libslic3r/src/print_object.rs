@@ -441,6 +441,9 @@ pub struct PrintObject {
     /// translation) and whether it is a negative volume; then `trafo_centered()`
     /// in the same layout.
     pub occlusion_volumes: Option<(Vec<(crate::triangle_mesh::TriangleMesh, [f64; 12], bool)>, [f64; 12])>,
+    /// The transformation of the object's first instance, in the same layout, where the object makes up for the filaments'
+    /// shrinkage: `trafo_centered()` holds that scale, `ModelInstance::get_transformation()` does not.
+    pub instance_trafo: Option<[f64; 12]>,
     /// `PrintObject::bounding_box()` (Print.hpp:442) where the object has no merged `mesh`: an object sliced on the
     /// loaded Model ([`PrintObject::take_sliced_layers`]).
     pub(crate) object_bounding_box: Option<crate::geometry::BoundingBox>,
@@ -574,6 +577,7 @@ impl PrintObject {
             raft_gap_object: 0.,
             occlusion_place: None,
             occlusion_volumes: None,
+            instance_trafo: None,
             separated_body_bboxes: Vec::new(),
             object_bounding_box: None,
             object_size: None,
@@ -641,6 +645,7 @@ impl PrintObject {
             raft_gap_object: 0.,
             occlusion_place: None,
             occlusion_volumes: None,
+            instance_trafo: None,
             separated_body_bboxes: Vec::new(),
             object_bounding_box: None,
             object_size: None,

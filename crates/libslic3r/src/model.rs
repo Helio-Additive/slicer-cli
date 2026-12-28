@@ -1173,6 +1173,16 @@ impl std::ops::DerefMut for ModelFacetsAnnotation {
     }
 }
 
+/// OrcaSlicer TriangleSelector.hpp `struct SavedPainting`: what `ModelVolume::save_painting` keeps.
+#[derive(Debug, Clone)]
+pub struct SavedPainting {
+    pub mesh: ModelMesh,
+    pub supported: FacetsAnnotation,
+    pub seam: FacetsAnnotation,
+    pub mmu: FacetsAnnotation,
+    pub fuzzy: FacetsAnnotation,
+}
+
 impl ModelFacetsAnnotation {
     /// Model.hpp:820 — default constructor assigns a unique ID.
     pub fn new() -> Self {
@@ -1551,15 +1561,16 @@ pub struct ModelVolume {
 }
 
 impl ModelVolume {
-    /// The painted facets of a part besides the four every engine has: `exterior_facets`, or OrcaSlicer's masks of a texture
-    /// displacement, which have no field here. They take `ids` ids.
-    fn facets_of_the_engine(ids: usize) -> ModelFacetsAnnotation {
-        if ids == 0 {
-            return ModelFacetsAnnotation::new_invalid();
+    /// The facets after `fuzzy_skin_facets`: `exterior_facets`, or the facets of OrcaSlicer's texture displacement in its place
+    /// (Model.hpp:928-935 of OrcaSlicer), of which only the ids count here.
+    fn new_last_facets() -> ModelFacetsAnnotation {
+        match crate::engine::engine().texture_displacement_layers() {
+            0 => ModelFacetsAnnotation::new(),
+            layers => {
+                crate::object_id::take_ids(layers);
+                ModelFacetsAnnotation::new_invalid()
+            }
         }
-        let facets = ModelFacetsAnnotation::new();
-        crate::object_id::take_ids(ids - 1);
-        facets
     }
 
     /// The members every constructor starts from, the IDs allocated in the C++ declaration order:
@@ -1572,7 +1583,7 @@ impl ModelVolume {
         let seam_facets = ModelFacetsAnnotation::new();
         let mmu_segmentation_facets = ModelFacetsAnnotation::new();
         let fuzzy_skin_facets = ModelFacetsAnnotation::new();
-        let exterior_facets = Self::facets_of_the_engine(crate::engine::engine().ids_of_a_part().new);
+        let exterior_facets = Self::new_last_facets();
         Self {
             base,
             name: String::new(),
@@ -1638,7 +1649,9 @@ impl ModelVolume {
     /// FIDELITY-NOTE: `set_material_id(other.material_id())` registers the material in the
     /// parent's model; the caller with the model does that (`Model::add_material`).
     pub fn new_copy_of(other: &ModelVolume) -> Self {
-        let exterior_facets = Self::facets_of_the_engine(crate::engine::engine().ids_of_a_part().copy);
+        // OrcaSlicer's facets after these are copied with their ids.
+        let exterior_facets =
+            if crate::engine::engine().texture_displacement_layers() > 0 { ModelFacetsAnnotation::new_invalid() } else { ModelFacetsAnnotation::new() };
         Self {
             base: other.base,
             name: other.name.clone(),
@@ -1686,7 +1699,7 @@ impl ModelVolume {
         let seam_facets = ModelFacetsAnnotation::new();
         let mmu_segmentation_facets = ModelFacetsAnnotation::new();
         let fuzzy_skin_facets = ModelFacetsAnnotation::new();
-        let exterior_facets = Self::facets_of_the_engine(crate::engine::engine().ids_of_a_part().new);
+        let exterior_facets = Self::new_last_facets();
         let facets = mesh.facets_count();
         let mut v = Self {
             base,
@@ -1883,7 +1896,8 @@ impl ModelVolume {
         self.fuzzy_skin_facets.set_new_unique_id();
         self.seam_facets.set_new_unique_id();
         self.mmu_segmentation_facets.set_new_unique_id();
-        crate::object_id::take_ids(crate::engine::engine().ids_of_a_part().renew);
+        // Model.hpp:1149-1150 and Model.cpp:3083-3084 of OrcaSlicer.
+        crate::object_id::take_ids(crate::engine::engine().texture_displacement_layers());
     }
 
     /// Model.hpp:1176
@@ -1983,6 +1997,39 @@ impl ModelVolume {
         self.fuzzy_skin_facets.reset();
         self.seam_facets.reset();
         self.mmu_segmentation_facets.reset();
+    }
+
+    /// OrcaSlicer Model.cpp:2164-2177 `save_painting`: the mesh and its four paint layers, of a painted model part.
+    pub fn save_painting(&self) -> Option<SavedPainting> {
+        let painted = [&self.supported_facets, &self.seam_facets, &self.mmu_segmentation_facets, &self.fuzzy_skin_facets].iter().any(|f| !f.is_empty());
+        (painted && self.is_model_part() && !self.mesh().its.indices.is_empty()).then(|| SavedPainting {
+            mesh: self.mesh().clone(),
+            supported: self.supported_facets.annotation().clone(),
+            seam: self.seam_facets.annotation().clone(),
+            mmu: self.mmu_segmentation_facets.annotation().clone(),
+            fuzzy: self.fuzzy_skin_facets.annotation().clone(),
+        })
+    }
+
+    /// OrcaSlicer Model.cpp:2179-2207 `restore_painting` with `keep_existing_paint` false: the saved layers remapped to
+    /// this volume's mesh.
+    pub fn restore_painting(&mut self, saved: Option<&SavedPainting>) {
+        self.reset_extra_facets();
+        let Some(saved) = saved else { return };
+        let target = self.mesh().to_triangle_mesh();
+        let remap_one = |src_data: &FacetsAnnotation, target_facets: &mut ModelFacetsAnnotation| {
+            if src_data.data.1.is_empty() {
+                return;
+            }
+            let result = crate::triangle_selector::TriangleSelector::remap_painting(saved.mesh.to_triangle_mesh(), &src_data.data, target.clone());
+            if !result.1.is_empty() {
+                target_facets.set_data(FacetsAnnotation { data: result });
+            }
+        };
+        remap_one(&saved.supported, &mut self.supported_facets);
+        remap_one(&saved.seam, &mut self.seam_facets);
+        remap_one(&saved.mmu, &mut self.mmu_segmentation_facets);
+        remap_one(&saved.fuzzy, &mut self.fuzzy_skin_facets);
     }
 
     /// Model.cpp:3268-3298 `reproject_paint_keep(new_mesh, out, progress, cancel)`: re-project the
@@ -2621,7 +2668,8 @@ impl ModelVolume {
         self.fuzzy_skin_facets.set_new_unique_id();
         self.seam_facets.set_new_unique_id();
         self.mmu_segmentation_facets.set_new_unique_id();
-        crate::object_id::take_ids(crate::engine::engine().ids_of_a_part().renew);
+        // Model.hpp:1149-1150 and Model.cpp:3083-3084 of OrcaSlicer.
+        crate::object_id::take_ids(crate::engine::engine().texture_displacement_layers());
     }
 
     /// Model.cpp:3865-3874 `rotate(double angle, Axis axis)`
@@ -2859,6 +2907,8 @@ pub struct ModelInstance {
     pub arrange_order: i32,
     /// Model.hpp:1472
     pub loaded_id: usize,
+    /// Model.hpp:1480 (7aff212): the id of the build item of the project the instance comes from.
+    pub uuid: String,
     /// Model.hpp:1573 `ModelObject* object`: the parent object, held as its ID (FIDELITY-NOTE
     /// (back pointers) at the top of this file).
     object: Option<ObjectID>,
@@ -2886,6 +2936,7 @@ impl ModelInstance {
             use_loaded_id_for_label: false,
             arrange_order: 0,
             loaded_id: 0,
+            uuid: String::new(),
             object: None,
         }
     }
@@ -2898,6 +2949,7 @@ impl ModelInstance {
         i.m_assemble_transformation.set(other.m_assemble_transformation.get());
         i.m_offset_to_assembly = other.m_offset_to_assembly;
         i.printable = other.printable;
+        i.uuid.clone_from(&other.uuid);
         i.position = other.position;
         i.rotation_z = other.rotation_z;
         i.scale = other.scale;
@@ -3963,22 +4015,16 @@ impl Model {
             let mut obj_info = crate::format::obj::ObjInfo::new();
             let mut mtl_data = crate::format::objparser::MtlData::new();
             let gamma = matches!(is_xxx, Some(ref b) if **b);
-            match crate::format::obj::load_obj_to_model_with_mtl(
+            result = crate::format::obj::load_obj_into_model(
                 std::path::Path::new(input_file),
+                &mut model,
                 &mut obj_info,
                 &mut message,
                 None,
                 gamma,
                 Some(&mut mtl_data),
-            ) {
-                Ok(loaded) => {
-                    for o in loaded.objects {
-                        model.add_object(o);
-                    }
-                    result = true;
-                }
-                Err(_) => result = false,
-            }
+            )
+            .is_ok();
             if result {
                 if obj_info.has_uv_png && !obj_info.uvs.is_empty() && !model.objects.is_empty() {
                     // Model.cpp:350-363: same mapping as AssimpImport: (x, y, z) -> (x, -z, y).
@@ -4341,8 +4387,7 @@ impl Model {
         new_object.volumes.last_mut().unwrap().source.volume_idx = new_object.volumes.len() as i32 - 1 + volume_idx;
         // BBS: set default extruder id to 1
         if !new_object.config.has("extruder") || new_object.config.extruder() == 0 {
-            let extruder = crate::engine::engine().extruder_of_a_new_object();
-            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(extruder)));
+            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(crate::engine::engine().model_default_filament())));
         }
         new_object.invalidate_bounding_box();
         new_object
@@ -4356,8 +4401,7 @@ impl Model {
         new_object.set_model(Some(self.id()));
         // BBS: set default extruder id to 1
         if !new_object.config.has("extruder") || new_object.config.extruder() == 0 {
-            let extruder = crate::engine::engine().extruder_of_a_new_object();
-            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(extruder)));
+            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(crate::engine::engine().model_default_filament())));
         }
         self.objects.push(new_object);
         if self.need_backup {
@@ -5096,7 +5140,7 @@ impl Model {
             let filament_id0 = filament_id_at(&face, i, 0);
             let filament_id1 = filament_id_at(&face, i, 1);
             let filament_id2 = filament_id_at(&face, i, 2);
-            if filament_id0 <= 1 && filament_id1 <= 1 && filament_id2 <= 1 {
+            if crate::engine::engine().obj_vertex_colors_leave_unpainted([filament_id0, filament_id1, filament_id2], first_extruder_id) {
                 continue;
             }
             let mut vertex_color_case: Option<VertexColorCase> = None;
@@ -5198,7 +5242,7 @@ impl Model {
                 None => face_filament_ids[i] as i32,
                 Some(filament_id_callback) => filament_id_callback(volume_id, i as i32, 0),
             };
-            if filament_id < 1 {
+            if crate::engine::engine().obj_face_color_leaves_unpainted(filament_id, first_extruder_id) {
                 continue;
             }
             let mut result = String::new();

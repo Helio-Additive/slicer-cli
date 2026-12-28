@@ -1300,6 +1300,8 @@ struct ClusterInfo {
 pub struct QuantKMeans {
     pub m_alpha_thres: i32,
     pub m_do_convert: bool,
+    /// The colours are read as blue, green, red (OrcaSlicer's and Snapmaker Orca's `convert_color_space`).
+    m_bgr: bool,
     /// `cv::Mat m_flatten_labels`: N x 1 `CV_32S`.
     pub m_flatten_labels: Vec<i32>,
     /// `cv::Mat m_centers8UC3`: K x 1 `CV_8UC3`.
@@ -1315,7 +1317,7 @@ impl Default for QuantKMeans {
 impl QuantKMeans {
     /// ObjColorUtils.hpp:33 `QuantKMeans(int alpha_thres = 10)`
     pub fn new(alpha_thres: i32) -> Self {
-        QuantKMeans { m_alpha_thres: alpha_thres, m_do_convert: false, m_flatten_labels: Vec::new(), m_centers8_uc3: Vec::new() }
+        QuantKMeans { m_alpha_thres: alpha_thres, m_do_convert: false, m_bgr: false, m_flatten_labels: Vec::new(), m_centers8_uc3: Vec::new() }
     }
 
     /// ObjColorUtils.hpp:34-42 `void apply(cv::Mat &ori_image, cv::Mat &new_image, int num_cluster,
@@ -1458,6 +1460,86 @@ impl QuantKMeans {
             let center = [c[0] as f32, c[1] as f32, c[2] as f32];
             cluster_results.push([center[0] / 255.0f32, center[1] / 255.0f32, center[2] / 255.0f32, 1.0f32]);
         }
+        Ok(())
+    }
+
+    /// `apply` of OrcaSlicer and Snapmaker Orca (Snapmaker Orca ObjColorUtils.hpp:44-130): a k-means for each count of clusters
+    /// up to `max_cluster`, and the best count once more, with the generator left where each ended. Colours are read as blue,
+    /// green, red. `stable_order` (Snapmaker Orca): the clusters in the order in which the colours use them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_best_count(
+        &mut self, ori_colors: &[[f32; 4]], cluster_results: &mut Vec<[f32; 4]>, labels: &mut Vec<i32>, num_cluster: i32, mut max_cluster: i32,
+        color_space: i32, stable_order: bool,
+    ) -> Result<(), String> {
+        self.m_bgr = true;
+        let flatten_image8_uc3 = self.flatten_vector(ori_colors);
+        let mut image8_uc3 = Mat8u::default();
+        self.convert_color_space(&flatten_image8_uc3, &mut image8_uc3, color_space, false);
+        let mut image32_fc3 = Mat32f::new(image8_uc3.rows, 1, 3);
+        for i in 0..image8_uc3.rows {
+            let p = image8_uc3.vec3b(i);
+            image32_fc3.data[i * 3..i * 3 + 3].copy_from_slice(&[p[0] as f32, p[1] as f32, p[2] as f32]);
+        }
+        let criteria = || cv::TermCriteria { type_: cv::TermCriteria::EPS + cv::TermCriteria::COUNT, max_count: 300, epsilon: 0.5 };
+
+        let mut best_cluster = 1;
+        let num_cluster = num_cluster.min(max_cluster);
+        if num_cluster < 1 {
+            if !self.more_than_request(&image8_uc3, max_cluster, 1) {
+                max_cluster = self.compute_num_colors(&image8_uc3);
+            }
+            let mut best_score =
+                cv::kmeans(&image32_fc3, 1, &mut self.m_flatten_labels, criteria(), 3, cv::KMEANS_PP_CENTERS, &mut Mat32f::default())?;
+            for cur_cluster in 2..max_cluster + 1 {
+                let mut centers32_fc3 = Mat32f::default();
+                let cur_score =
+                    cv::kmeans(&image32_fc3, cur_cluster, &mut self.m_flatten_labels, criteria(), 3, cv::KMEANS_PP_CENTERS, &mut centers32_fc3)?;
+                if self.repeat_center(cur_cluster, &centers32_fc3, color_space) {
+                    break;
+                }
+                if cur_score < best_score {
+                    best_cluster = cur_cluster;
+                    best_score = cur_score;
+                }
+            }
+        } else if self.more_than_request(&image8_uc3, num_cluster, 1) {
+            best_cluster = num_cluster;
+        } else {
+            best_cluster = self.compute_num_colors(&image8_uc3);
+            println!("num of image color is {best_cluster}, less than custom number {num_cluster}");
+        }
+
+        let mut centers32_fc3 = Mat32f::default();
+        cv::kmeans(&image32_fc3, best_cluster, &mut self.m_flatten_labels, criteria(), 3, cv::KMEANS_PP_CENTERS, &mut centers32_fc3)?;
+        // uchar(float): the conversion truncates
+        self.m_centers8_uc3 = (0..best_cluster as usize)
+            .map(|i| {
+                let center = centers32_fc3.row(i);
+                [center[0] as u8, center[1] as u8, center[2] as u8]
+            })
+            .collect();
+        let mut converted = Mat8u::default();
+        self.convert_color_space(&self.centers_mat(), &mut converted, color_space, true);
+        self.set_centers_mat(&converted);
+
+        if stable_order {
+            // stabilize the cluster order to make sure the same color is assigned to the same filament id.
+            let mut new_index = vec![-1; best_cluster as usize]; // old cluster id -> new cluster id
+            let centers_sorted = self.m_centers8_uc3.clone();
+            let mut next_id = 0;
+            for label in &mut self.m_flatten_labels {
+                let old = *label as usize;
+                if new_index[old] < 0 {
+                    new_index[old] = next_id;
+                    self.m_centers8_uc3[next_id as usize] = centers_sorted[old];
+                    next_id += 1;
+                }
+                *label = new_index[old];
+            }
+        }
+
+        labels.clone_from(&self.m_flatten_labels);
+        *cluster_results = self.m_centers8_uc3.iter().map(|c| [c[0] as f32 / 255.0f32, c[1] as f32 / 255.0f32, c[2] as f32 / 255.0f32, 1.0f32]).collect();
         Ok(())
     }
 
@@ -1663,6 +1745,22 @@ impl QuantKMeans {
     /// ObjColorUtils.hpp:277-295 `convert_color_space(ori_image, image, color_space, reverse)`:
     /// 0 none, 1 HSV, 2 Lab.
     pub fn convert_color_space(&self, ori_image: &Mat8u, image: &mut Mat8u, color_space: i32, reverse: bool) {
+        // COLOR_BGR2HSV, COLOR_BGR2Lab and their reverses are the conversions below with the first and the third channel swapped.
+        let swap = |image: &Mat8u| {
+            let mut swapped = image.clone();
+            swapped.data.chunks_exact_mut(3).for_each(|pixel| pixel.swap(0, 2));
+            swapped
+        };
+        if self.m_bgr && matches!(color_space, 1 | 2) {
+            let of_rgb = Self { m_bgr: false, ..Self::new(self.m_alpha_thres) };
+            if reverse {
+                of_rgb.convert_color_space(ori_image, image, color_space, true);
+                *image = swap(image);
+            } else {
+                of_rgb.convert_color_space(&swap(ori_image), image, color_space, false);
+            }
+            return;
+        }
         match color_space {
             0 => *image = ori_image.clone(),
             1 => {

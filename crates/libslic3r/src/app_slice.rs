@@ -162,6 +162,7 @@ mod cli_bed_fit;
 mod cli_model_load;
 pub mod cli_failure_reason;
 mod cli_plate_arrange;
+pub mod cli_plate_plan;
 pub use cli_plate_arrange::{bambu_prime_tower_box, box_of_bed_and_objects, PrimeTowerBox, PrimeTowerMisfit};
 mod cli_plate_scope;
 mod cli_project_archive;
@@ -174,14 +175,15 @@ pub use project_presets::{list_changed_over_presets, preset_resolution_failed_ev
 mod project_slice;
 pub use cli_model_load::{classify_3mf, other_app_project, ThreeMfKind};
 pub use cli_project_archive::{count_3mf_plates, read_zip_member, zip_member_unpacks};
-pub use project::{slice_mode_project_for_cli, SliceModeFailure};
+pub use project::{slice_mode_assemble_list_for_cli, slice_mode_project_for_cli, SliceModeFailure};
 pub use project_load::ProjectRefusal;
 pub mod engine_events;
 pub mod plate_checks;
 pub mod plate_report;
 pub mod run_exports;
+pub mod run_steps;
 pub mod validation_refusal;
-mod settings_file;
+pub mod settings_file;
 pub use engine_events::emit_event;
 pub use plate_filament_map::ManualMapRefusal;
 
@@ -193,13 +195,21 @@ struct ImportedProject {
     presets: Vec<crate::preset::Preset>,
     /// The version of the program that wrote the file.
     file_version: crate::semver::Semver,
+    /// The file is a project of the engine's kind (`m_is_bbl_3mf`).
+    is_bbl_3mf: bool,
     /// What the engine changed or left out while it read the file's settings (`archive.config_subst`); its
     /// `unrecogized_keys` are the settings the engine has no definition for (src/cli_load_project_archive.cpp:141-144).
     substitutions: crate::config::ConfigSubstitutionContext,
-    /// The folder the loader put the pictures and the G-code of the plates in; it goes with its last holder.
-    files: std::sync::Arc<tempfile::TempDir>,
+    /// The folder the loader put the pictures and the G-code of the plates in; it goes with its last holder. An assemble list has none.
+    files: Option<std::sync::Arc<tempfile::TempDir>>,
     /// The settings an engine with steps of its own made of the file's.
     loaded: Option<project_load::LoadedSettings>,
+    /// The model with the objects of the model files after the project, where the run has any.
+    with_model_files: std::cell::OnceCell<crate::model::Model>,
+    /// The plates of `--load-assemble-list`, where the run is made of one.
+    assembled: Vec<cli_plate_plan::AssembledPlate>,
+    /// The model and the towers once the run's steps are done ([`run_steps::RunSteps::prepare`]), which a run does once.
+    prepared: std::cell::OnceCell<project::PreparedProject>,
 }
 
 /// bbs_3mf.cpp:2263-2331. The importer decides whether to read embedded
@@ -658,16 +668,17 @@ fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStr
     let mut plates = Vec::new();
     let mut presets = Vec::new();
     let mut file_version = crate::semver::Semver::new();
+    let mut is_bbl_3mf = false;
     let loaded = load_bbs_3mf(
         path.to_str().context("3MF model path is not UTF-8")?, &mut config, &mut substitutions,
-        &mut model, &mut plates, &mut presets, None, &mut file_version, None,
+        &mut model, &mut plates, &mut presets, Some(&mut is_bbl_3mf), &mut file_version, None,
         strategy, None, plate_id, None, None, None, None,
     )?;
     anyhow::ensure!(loaded, "Failed to load the model settings from {}", path.display());
     model.set_backup_path("detach");
     // src/cli_load_project_archive.cpp:141-144: a project line without a key is not a setting.
     substitutions.unrecogized_keys.retain(|key| !key.is_empty());
-    Ok(ImportedProject { model, config, plates, presets, file_version, substitutions, files: backup.into(), loaded: None })
+    Ok(ImportedProject { model, config, plates, presets, file_version, is_bbl_3mf, substitutions, files: Some(backup.into()), loaded: None, with_model_files: Default::default(), prepared: Default::default(), assembled: Vec::new() })
 }
 
 /// Slice a model file to G-code using a BambuStudio `project_settings.config` JSON.
@@ -885,42 +896,55 @@ fn project_can_select_absolute(value: Option<&serde_json::Value>) -> bool {
     }
 }
 
+/// A setting of numbers in the form of a settings file, each number in full: the text of a setting (`ConfigOption::serialize()`)
+/// keeps six digits, and the C++ hands the numbers themselves on. None for a setting of another type.
+fn numbers_in_full(option: &dyn crate::config::ConfigOption) -> Result<Option<serde_json::Value>> {
+    use crate::config::{ConfigOptionType as Kind, ConfigOptionFloatOrPercent, ConfigOptionPoint, ConfigOptionPoint3, ConfigOptionPoints, ConfigOptionPointsGroups, FloatOrPercent};
+    let point = |p: &crate::geometry::Vec2d| format!("{}x{}", p.x, p.y);
+    let number = |value: f64, percent| if value.is_nan() { "nil".into() } else if percent { format!("{value}%") } else { value.to_string() };
+    Ok(Some(match option.r#type() {
+        Kind::CoFloat | Kind::CoPercent => number(option.get_float()?, option.r#type() == Kind::CoPercent).into(),
+        Kind::CoFloatOrPercent => {
+            let v = option.as_any().downcast_ref::<ConfigOptionFloatOrPercent>().context("Expected a float or percentage")?;
+            number(v.value, v.percent).into()
+        }
+        Kind::CoFloats | Kind::CoPercents => {
+            let rows = option.vector_values_any().and_then(|v| v.downcast_ref::<Vec<f64>>()).context("Expected float rows")?;
+            rows.iter().map(|v| number(*v, option.r#type() == Kind::CoPercents)).collect::<Vec<_>>().into()
+        }
+        Kind::CoFloatsOrPercents => {
+            let rows = option.vector_values_any().and_then(|v| v.downcast_ref::<Vec<FloatOrPercent>>()).context("Expected float or percentage rows")?;
+            rows.iter().map(|v| number(v.value, v.percent)).collect::<Vec<_>>().into()
+        }
+        // Config.hpp:1503-1510 writes a comma: "0x1" would be read as a hexadecimal number
+        Kind::CoPoint => {
+            let p = &option.as_any().downcast_ref::<ConfigOptionPoint>().context("Expected a point")?.value;
+            format!("{},{}", p.x, p.y).into()
+        }
+        Kind::CoPoint3 => {
+            let p = &option.as_any().downcast_ref::<ConfigOptionPoint3>().context("Expected a 3D point")?.value;
+            format!("{},{},{}", p.x, p.y, p.z).into()
+        }
+        Kind::CoPoints => option.as_any().downcast_ref::<ConfigOptionPoints>().context("Expected points")?.values.iter().map(point).collect::<Vec<_>>().into(),
+        Kind::CoPointsGroups => option.as_any().downcast_ref::<ConfigOptionPointsGroups>().context("Expected point groups")?.values.iter()
+            .map(|group| group.iter().map(point).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().into(),
+        _ => return Ok(None),
+    }))
+}
+
 // main.cpp 5493–5517 applies the resolved parent and the file's own typed
 // options over the job. Keep doubles at full precision in the JSON bridge.
 fn apply_inherited_profile(settings: &mut serde_json::Value, inherited: &DynamicPrintConfig) -> Result<()> {
-    use crate::config::{ConfigBase, ConfigOptionResolver, ConfigOptionType as Kind, ConfigOptionFloatOrPercent,
-        ConfigOptionPoint, ConfigOptionPoint3, ConfigOptionPoints, ConfigOptionPointsGroups, FloatOrPercent};
-    let point = |p: &crate::geometry::Vec2d| format!("{}x{}", p.x, p.y);
-    let number = |value: f64, percent| if value.is_nan() { "nil".into() } else if percent { format!("{value}%") } else { value.to_string() };
+    use crate::config::{ConfigBase, ConfigOptionResolver, ConfigOptionType as Kind};
     for key in inherited.keys() {
         let option = inherited.option(&key).context("Missing inherited option")?;
-        let value: serde_json::Value = match option.r#type() {
-            Kind::CoFloat | Kind::CoPercent => number(option.get_float()?, option.r#type() == Kind::CoPercent).into(),
-            Kind::CoFloatOrPercent => {
-                let v = option.as_any().downcast_ref::<ConfigOptionFloatOrPercent>().context("Expected a float or percentage")?;
-                number(v.value, v.percent).into()
-            }
-            Kind::CoFloats | Kind::CoPercents => {
-                let rows = option.vector_values_any().and_then(|v| v.downcast_ref::<Vec<f64>>()).context("Expected float rows")?;
-                rows.iter().map(|v| number(*v, option.r#type() == Kind::CoPercents)).collect::<Vec<_>>().into()
-            }
-            Kind::CoFloatsOrPercents => {
-                let rows = option.vector_values_any().and_then(|v| v.downcast_ref::<Vec<FloatOrPercent>>()).context("Expected float or percentage rows")?;
-                rows.iter().map(|v| number(v.value, v.percent)).collect::<Vec<_>>().into()
-            }
-            Kind::CoPoint => point(&option.as_any().downcast_ref::<ConfigOptionPoint>().context("Expected a point")?.value).into(),
-            Kind::CoPoint3 => {
-                let p = &option.as_any().downcast_ref::<ConfigOptionPoint3>().context("Expected a 3D point")?.value;
-                format!("{},{},{}", p.x, p.y, p.z).into()
-            }
-            Kind::CoPoints => option.as_any().downcast_ref::<ConfigOptionPoints>().context("Expected points")?.values.iter().map(point).collect::<Vec<_>>().into(),
-            Kind::CoPointsGroups => option.as_any().downcast_ref::<ConfigOptionPointsGroups>().context("Expected point groups")?.values.iter()
-                .map(|group| group.iter().map(point).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().into(),
-            Kind::CoString => option.single_value_any().and_then(|value| value.downcast_ref::<String>()).context("Expected a string")?.clone().into(),
-            _ => match option.as_vector_base() {
+        let value: serde_json::Value = match numbers_in_full(option)? {
+            Some(value) => value,
+            None if option.r#type() == Kind::CoString => option.single_value_any().and_then(|value| value.downcast_ref::<String>()).context("Expected a string")?.clone().into(),
+            None => match option.as_vector_base() {
                 Some(v) => v.vserialize()?.into(),
                 None => option.serialize()?.into(),
-            }
+            },
         };
         settings[&key] = value;
     }
@@ -954,6 +978,12 @@ pub struct CliJobSettings<'a> {
     pub printer_not_in_engine: Option<&'a dyn Fn(&str) -> Option<String>>,
     /// What the run writes beside its G-code and result.json (`--export-3mf` and the like).
     pub exports: Option<&'a dyn run_exports::RunExports>,
+    /// What the run does with its models and plates before it slices, from its flags.
+    pub run_steps: Option<&'a dyn run_steps::RunSteps>,
+    /// `--slice N`, 0 without it.
+    pub slice_plate: i32,
+    /// `--plate N`, 0 without it.
+    pub plate_id: i32,
 }
 
 impl CliJobSettings<'_> {
@@ -1239,7 +1269,7 @@ pub fn slice_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_to_gcode_with_job_settings(input, settings_json, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, skip_modified_gcodes: false, printer_not_in_engine: None, exports: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, skip_modified_gcodes: false, printer_not_in_engine: None, exports: None, run_steps: None, slice_plate: 0, plate_id: 0 })
 }
 
 pub fn slice_to_gcode_with_job_settings(
@@ -1260,7 +1290,15 @@ pub fn run_model_file_actions(inputs: &[std::path::PathBuf], settings_json: Opti
     if let Some(settings_json) = settings_json {
         return slice_stl_print_files(inputs, true, settings_json, legacy_gcode, job, verbose).map(|_| ());
     }
-    let settings = serde_json::json!({});
+    let mut settings = serde_json::json!({});
+    if let Some(steps) = job.run_steps {
+        let mut model = steps.load_geometry_files(inputs)?;
+        let geometry_only_3mf = inputs[0].extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
+        let plate = run_steps::RunPlate { geometry_input: true, geometry_only_3mf, plate_id: job.plate_id, plate_count: 1, ..Default::default() };
+        run_steps::prepare(steps, &mut model, &mut settings, &plate, None)?;
+        let Some(exports) = job.exports else { return Ok(()) };
+        return exports.run_loaded(run_exports::LoadedRun { objects_arranged: steps.objects_arranged(), to_be_arranged: false, ..loaded_run_of_model_files(&model, &settings)? });
+    }
     let model = cli_model_files_model(inputs)?;
     if let Some(exports) = job.exports {
         exports.run_loaded(loaded_run_of_model_files(&model, &settings)?)?;
@@ -1344,7 +1382,7 @@ pub use nlohmann_to_chars::{dump as json_dump, dump_indented as json_dump_indent
 /// vendored nlohmann, `dtoa_impl::grisu2` and `format_buffer`), how slicer_cli's result.json prints a number:
 /// Grisu2's digits (not always the shortest, e.g. 183.10916137695313 where the shortest is ...312), fixed
 /// notation for exponents in [-4, 15), else `d.ddde+NN`, and ".0" after an integral value.
-mod nlohmann_to_chars {
+pub mod nlohmann_to_chars {
     #[derive(Clone, Copy)]
     struct DiyFp {
         f: u64,
@@ -2039,6 +2077,9 @@ fn record_plate_statistics(print: &Print, plate: &mut SliceModePlate) {
             plate.sparse_infill_density = v as f32;
         }
     }
+    if let Some(summary) = print.settings_summary {
+        (plate.layer_height, plate.wall_loops, plate.sparse_infill_density) = summary;
+    }
 }
 
 /// R1034: the slice mode of model files (main.cpp 13040-13420 with one plate): `<outputdir>/plate_1.gcode` (an
@@ -2057,13 +2098,17 @@ pub fn slice_mode_files_for_cli(
     let gcode_path = outputdir.join("plate_1.gcode");
     let _ = fs::remove_file(&gcode_path);
     let slice_started = std::time::Instant::now();
+    let run_steps = job.run_steps;
+    let timelapse_requested = run_steps.is_some_and(|steps| steps.switches().enable_timelapse);
     let (mut print, _, objects, mut applied) = slice_stl_print_files(inputs, true, settings_json, legacy_gcode, job, verbose)?;
+    print.timelapse_requested = timelapse_requested;
     // R1047 CLI_GCODE_PATH_CONFLICT_REFUSAL (faithful): main.cpp 12177-12187, a toolpath conflict stops the plate
     // before any G-code is written (the engine's result: print.rs GCODE_PATH_CONFLICT_CHECK).
     if crate::faithful_gate("CLI_GCODE_PATH_CONFLICT_REFUSAL") {
         let conflict = print.get_conflict_string();
         if !conflict.is_empty() {
-            return Err(anyhow::Error::new(GcodePathConflictRefusal::new(&conflict, true, &print.tower_misfit)));
+            let objects_arranged = run_steps.map_or(inputs.len() > 1, |steps| steps.objects_arranged());
+            return Err(anyhow::Error::new(GcodePathConflictRefusal::new(&conflict, objects_arranged, &print.tower_misfit)));
         }
     }
     let exports = job.exports.filter(|exports| (exports.keeps_plates() || exports.wants_statistics()));
@@ -2145,7 +2190,9 @@ pub fn slice_stl_files_to_gcode_for_cli(
 fn slice_files_to_gcode_for_cli(
     inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
 ) -> Result<()> {
+    let timelapse_requested = job.run_steps.is_some_and(|steps| steps.switches().enable_timelapse);
     let (mut print, __proc_s, _, mut applied) = slice_stl_print_files(inputs, arrange, settings_json, legacy_gcode, job, verbose)?;
+    print.timelapse_requested = timelapse_requested;
     let __timing = crate::probe_enabled("SLICE_PHASE_TIMING");
 
     // Export G-code using Print::export_gcode().
@@ -2841,12 +2888,13 @@ fn cli_model_files_arranged_offsets(
         cli_model_files_desktop_cells(&mut model, settings);
     }
     if let Some(exports) = exports {
-        exports.model_arranged(&model)?;
+        let tower = CliArrangedTower::of(&config);
+        exports.model_arranged(&model, (tower != tower_as_loaded).then_some((&tower.x[..], &tower.y[..])))?;
     }
     // src/cli_slice_plate.cpp:638-650 `check_slice_plate_objects`: the parts against the edge of the bed, which the arrangement
     // does not keep on a round one. Gate MODEL_FILES_BED_CHECK (`=0`: they are not checked).
     if crate::faithful_gate("MODEL_FILES_BED_CHECK") {
-        let run = BedArrangement { rotate_flag_ok: cli_bed_fit::rotate_flag_eligible(&model), ..Default::default() };
+        let run = BedArrangement { rotate_flag_ok: cli_bed_fit::rotate_flag_eligible(&model, false), ..Default::default() };
         cli_plate_arrange::check_objects_inside_bed(&mut model, &config, &run)?;
     }
     cli_run_steps::check_triangle_limit(&model, 1)?;
@@ -2870,7 +2918,20 @@ fn cli_model_files_arranged_offsets(
         .enumerate()
         .map(|(k, o)| cli_model_files_label_of(o, file_count, k))
         .collect();
-    let objects = model
+    let objects = model_files_result_objects(&model, pin_ids);
+    // main.cpp 4630-4636: the tower position the arrangement clamped is the plate's from here on (the slice reads
+    // it from the same config).
+    // The doubles themselves (cli_arrange_floats reads them back through their 6-digit text).
+    // A tower it left alone stays where the settings have it, which the engine's own default may have replaced.
+    let tower = CliArrangedTower::of(&config);
+    let tower = if tower == tower_as_loaded { CliArrangedTower::default() } else { tower };
+    Ok((offsets, objects, label_ids, tower))
+}
+
+/// main.cpp 5174-5186 with 3542-3547 `object_world_bbox`: result.json's entry of every object of model files.
+fn model_files_result_objects(model: &crate::model::Model, pin_ids: bool) -> Vec<serde_json::Value> {
+    let file_count = model.objects.len();
+    model
         .objects
         .iter()
         .enumerate()
@@ -2887,19 +2948,12 @@ fn cli_model_files_arranged_offsets(
                 "bbox": {"x": bb.min.x, "y": bb.min.y, "z": bb.min.z, "width": size.x, "depth": size.y, "height": size.z},
             })
         })
-        .collect();
-    // main.cpp 4630-4636: the tower position the arrangement clamped is the plate's from here on (the slice reads
-    // it from the same config).
-    // The doubles themselves (cli_arrange_floats reads them back through their 6-digit text).
-    // A tower it left alone stays where the settings have it, which the engine's own default may have replaced.
-    let tower = CliArrangedTower::of(&config);
-    let tower = if tower == tower_as_loaded { CliArrangedTower::default() } else { tower };
-    Ok((offsets, objects, label_ids, tower))
+        .collect()
 }
 
 /// R1040: `wipe_tower_x` / `wipe_tower_y` (one value per plate) as `cli_arrange_model_files` leaves them in its
 /// config: clamped into the plate when the tower would reach past it (main.cpp 4621-4636).
-#[derive(Default, PartialEq)]
+#[derive(Default, Clone, Debug, PartialEq)]
 struct CliArrangedTower {
     x: Vec<f64>,
     y: Vec<f64>,
@@ -2976,6 +3030,11 @@ fn cli_model_files_object_id(_n: usize, k: usize) -> usize {
     first + per_file * k
 }
 
+/// Whether the run maps its filaments to nozzles as slicer_cli does (gate EXPLICIT_NOZZLE_MAPPING).
+fn maps_nozzles_explicitly() -> bool {
+    crate::engine::engine().front_end_maps_filaments_to_nozzles() && crate::faithful_gate("EXPLICIT_NOZZLE_MAPPING")
+}
+
 /// What the exports of a run of model files read ([`project::loaded_run`] is that of a project): one plate that holds every
 /// instance, with the settings before a plate's own steps. The project keeps the custom G-code as the settings file has it
 /// (src/cli_slice_export.cpp:189-194).
@@ -2990,52 +3049,33 @@ fn loaded_run_of_model_files<'a>(model: &'a crate::model::Model, settings: &serd
         files: None,
         printer_changed: false,
         loaded_like_desktop: false,
+        objects_arranged: false,
         to_be_arranged: true,
     })
 }
 
-/// [`slice_stl_print`] for one or (with `arrange`, R1032, gate CLI_SEVERAL_MODEL_FILES, faithful from R1033) several model files.
-fn slice_stl_print_files(
-    inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
-) -> Result<(Print, f64, Vec<serde_json::Value>, Option<crate::print::faithful::Print>)> {
-    let input: &Path = inputs.first().context("no model file")?;
-    let CliJobSettings { overrides, nozzle, no_check, .. } = job;
-    // `outcome.plate_id`: the plate of `--slice`, 0 without it (cli_slice_run.cpp 214, 494).
-    let plate_id = i32::from(arrange);
-    info!("Slicing (in-process): {:?}", input);
+/// The settings of a run without a project, as its settings file and the front end's own defaults make them.
+struct SettingsWithoutProject {
+    value: serde_json::Value,
+    /// The file states a nozzle for each filament.
+    nozzle_map: bool,
+    /// The parent the file names, where the run laid the file over its values.
+    parent: Option<String>,
+}
 
-    // Load mesh — only STL is wired for the library entrypoint.
-    let is_3mf = input
-        .extension()
-        .map_or(false, |e| e.eq_ignore_ascii_case("3mf"));
-    if is_3mf {
-        anyhow::bail!(
-            "3MF input is not supported by the in-process Rust engine entrypoint \
-             (use the slicer-cli binary's 3mf path); got {:?}",
-            input
-        );
-    }
-
+/// The settings of the settings file of a run of model files or of `--load-assemble-list`. `report`: what the reading found is said;
+/// `of_printer` chooses the printer's settings by its nozzle.
+fn settings_without_project(
+    settings_json: &Path, job: &CliJobSettings<'_>, report: bool, of_printer: impl FnOnce(&mut serde_json::Value) -> Result<()>,
+) -> Result<SettingsWithoutProject> {
     let json_config_pin = crate::faithful_gate("CLI_JSON_CONFIG_PIN");
-    // The files as the command line loads them, with what it says about them.
-    let loaded_model = if json_config_pin { Some(cli_model_files_model(inputs)?) } else { None };
-    cli_run_steps::pipe_before_plates(false);
-
-    info!("Loading STL...");
-    let mut mesh = load_stl(input).with_context(|| format!("Failed to load STL: {:?}", input))?;
-    info!("Loaded {} triangles", mesh.triangle_count());
-    let mut more_meshes = Vec::new();
-    for other in &inputs[1..] {
-        more_meshes.push(load_stl(other).with_context(|| format!("Failed to load STL: {:?}", other))?);
-    }
-
     // Load BambuStudio project_settings.config JSON.
     info!("Loading BambuStudio settings from {:?}", settings_json);
     // CLI_JSON_CONFIG_PIN (faithful): the file as cli_json_config.cpp reads it, and the records of the model files and
     // of the settings file in every run, not in the slice mode alone. `=0`: the file's values as they stand.
     let mut settings_value: serde_json::Value = if json_config_pin {
-        match settings_file::read_json_config(settings_json, true) {
-            Some(file) => settings_file::load_json_config(settings_json, file, true),
+        match settings_file::read_json_config(settings_json, report) {
+            Some(file) => settings_file::load_json_config(settings_json, file, report),
             None => serde_json::Value::Object(Default::default()),
         }
     } else {
@@ -3065,12 +3105,8 @@ fn slice_stl_print_files(
             settings_value[EXTRUSION_MODE] = u8::from(relative).to_string().into();
         }
     }
-    if nozzle.is_some() {
-        resolve_project_printer(input, Some(settings_json), None, &mut settings_value, None)?;
-    }
-    // main.cpp:9438-9593: the check of the settings' values before anything slices (FRONT_END_CONFIG_VALIDATE_PIN).
-    let map_gate = crate::engine::engine().front_end_maps_filaments_to_nozzles() && crate::faithful_gate("EXPLICIT_NOZZLE_MAPPING");
-    let supplied = map_gate && read_external_nozzle_map(&mut settings_value);
+    of_printer(&mut settings_value)?;
+    let nozzle_map = maps_nozzles_explicitly() && read_external_nozzle_map(&mut settings_value);
     let file_states_plate = settings_value.get("curr_bed_type").is_some();
     let parent = job.apply_file_parent(Some(settings_json), &mut settings_value)?;
     if json_config_pin && parent.is_none() {
@@ -3079,7 +3115,55 @@ fn slice_stl_print_files(
             map.remove("inherits");
         }
     }
-    apply_printer_default_plate(&job, file_states_plate, &mut settings_value);
+    apply_printer_default_plate(job, file_states_plate, &mut settings_value);
+    Ok(SettingsWithoutProject { value: settings_value, nozzle_map, parent })
+}
+
+/// [`slice_stl_print`] for one or (with `arrange`, R1032, gate CLI_SEVERAL_MODEL_FILES, faithful from R1033) several model files.
+fn slice_stl_print_files(
+    inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
+) -> Result<(Print, f64, Vec<serde_json::Value>, Option<crate::print::faithful::Print>)> {
+    let input: &Path = inputs.first().context("no model file")?;
+    let CliJobSettings { overrides, nozzle, no_check, .. } = job;
+    // `outcome.plate_id`: the plate of `--slice`, 0 without it (cli_slice_run.cpp 214, 494).
+    let plate_id = i32::from(arrange);
+    info!("Slicing (in-process): {:?}", input);
+
+    // Load mesh — only STL is wired for the library entrypoint.
+    let is_3mf = input
+        .extension()
+        .map_or(false, |e| e.eq_ignore_ascii_case("3mf"));
+    if is_3mf && job.run_steps.is_none() {
+        anyhow::bail!(
+            "3MF input is not supported by the in-process Rust engine entrypoint \
+             (use the slicer-cli binary's 3mf path); got {:?}",
+            input
+        );
+    }
+
+    let json_config_pin = crate::faithful_gate("CLI_JSON_CONFIG_PIN");
+    // The files as the command line loads them, with what it says about them.
+    // With the run's steps the Model is the run's one, and the steps place its objects.
+    let mut run_model = job.run_steps.map(|steps| steps.load_geometry_files(inputs)).transpose()?;
+    let loaded_model = if json_config_pin && run_model.is_none() { Some(cli_model_files_model(inputs)?) } else { None };
+    cli_run_steps::pipe_before_plates(false);
+
+    info!("Loading STL...");
+    let mut mesh = TriangleMesh::new();
+    let mut more_meshes = Vec::new();
+    if run_model.is_none() {
+        mesh = load_stl(input).with_context(|| format!("Failed to load STL: {:?}", input))?;
+        for other in &inputs[1..] {
+            more_meshes.push(load_stl(other).with_context(|| format!("Failed to load STL: {:?}", other))?);
+        }
+    }
+    info!("Loaded {} triangles", mesh.triangle_count());
+
+    // main.cpp:9438-9593: the check of the settings' values before anything slices (FRONT_END_CONFIG_VALIDATE_PIN).
+    let map_gate = maps_nozzles_explicitly();
+    let SettingsWithoutProject { value: mut settings_value, nozzle_map: supplied, parent } = settings_without_project(settings_json, &job, true, |value| {
+        nozzle.map_or(Ok(()), |_| resolve_project_printer(input, Some(settings_json), None, value, None).map(|_| ()))
+    })?;
     let mut config = checked_job_config(&mut settings_value, overrides, nozzle)?;
     if crate::faithful_gate("CLI_SETTINGS_NOZZLE_STATS") {
         settle_extruder_nozzle_stats(&mut config, &mut settings_value, false)?;
@@ -3087,10 +3171,8 @@ fn slice_stl_print_files(
     if nozzle.is_none() {
         apply_installed_nozzle_diameters(&mut config, &mut settings_value)?;
     }
-    if let (Some(exports), Some(model)) = (job.exports, &loaded_model) {
-        let run = loaded_run_of_model_files(model, &settings_value)?;
-        exports.run_loaded(run_exports::LoadedRun { to_be_arranged: arrange, ..run })?;
-    }
+    // `run_settings.base` (src/cli_load_slice_inputs.cpp:1476), for the exports.
+    let mut settings_of_run = job.exports.map(|_| settings_value.clone());
     if map_gate {
         if supplied {
             let count = crate::g_code::front_end_project_filament_count(&config);
@@ -3100,7 +3182,10 @@ fn slice_stl_print_files(
             plate_filament_map::publish_maps(&config, &mut settings_value)?;
         }
     }
-    legacy_gcode.apply(&mut settings_value);
+    // src/cli_plate_print.cpp:1461-1470: after the run's steps, when it has any.
+    if job.run_steps.is_none() {
+        legacy_gcode.apply(&mut settings_value);
+    }
     apply_belt_tilt(&mut settings_value, &config);
     // src/cli_load_slice_inputs.cpp:1449-1462 reads the setting before the tower of one filament is switched off.
     let tower_stated = crate::config::ConfigOptionResolver::option(&config, "enable_prime_tower").and_then(|o| o.get_bool().ok()).unwrap_or(false);
@@ -3109,15 +3194,19 @@ fn slice_stl_print_files(
         // STL.cpp:36-39, Model.cpp:605-621,3416-3466. get_extruders uses
         // the unpainted facets of the part to include the default extruder.
         // No convex hull is needed to read filament assignments.
-        let model = crate::object_id::with_ids_given_back(|| {
+        if let Some(model) = &run_model {
+            apply_model_scarf_flag(&mut settings_value, &normalized_model_config(config)?, model);
+        } else {
+            let model = crate::object_id::with_ids_given_back(|| {
             let mut model = Model::new();
             let object = model.add_object_new();
             let mut part = ModelVolume::new_shared(ModelMesh::from_triangle_mesh(&mesh).into(), ModelVolumeType::ModelPart);
             part.set_model_object(Some(object.id()));
             object.volumes.push(part);
             model
-        });
-        apply_model_scarf_flag(&mut settings_value, &normalized_model_config(config)?, &model);
+            });
+            apply_model_scarf_flag(&mut settings_value, &normalized_model_config(config)?, &model);
+        }
     }
     if crate::engine::engine().front_end_disables_unused_prime_tower() && crate::faithful_gate("CLI_PRIME_TOWER_WITHOUT_MULTI_MATERIAL") {
         disable_prime_tower_without_multi_material(&mut settings_value);
@@ -3131,9 +3220,52 @@ fn slice_stl_print_files(
     } else {
         None
     };
-    if !overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")) {
-        crate::object_id::with_ids_given_back(|| put_tower_of_model_files_inside_plate(&mut settings_value, &mesh, inputs, tower_stated))?;
+    // src/cli_load_slice_inputs.cpp:1448-1451
+    let arrange_forced = job.run_steps.is_some_and(|steps| steps.switches().arrange_forced);
+    if !arrange_forced && !overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")) {
+        crate::object_id::with_ids_given_back(|| put_tower_of_model_files_inside_plate(&mut settings_value, &mesh, inputs, tower_stated, run_model.is_some()))?;
+        if let Some(of_run) = &mut settings_of_run {
+            for key in ["wipe_tower_x", "wipe_tower_y"] {
+                if let Some(place) = settings_value.get(key) {
+                    of_run[key] = place.clone();
+                }
+            }
+        }
     }
+    if let (Some(exports), Some(model), Some(of_run)) = (job.exports, &loaded_model, &settings_of_run) {
+        let run = loaded_run_of_model_files(model, of_run)?;
+        exports.run_loaded(run_exports::LoadedRun { to_be_arranged: arrange, ..run })?;
+    }
+    // src/cli_slice_plate.cpp:783-821: the run's steps, and the plate's objects against the bed.
+    let mut run_tower = None;
+    let mut settings_summary = None;
+    if let (Some(steps), Some(model)) = (job.run_steps, run_model.as_mut()) {
+        let plate = run_steps::RunPlate {
+            geometry_input: true,
+            geometry_only_3mf: is_3mf,
+            slice_mode: arrange && !job.exports.is_some_and(|exports| exports.actions_only()),
+            slice_plate: job.slice_plate,
+            plate_id: if arrange { plate_id } else { job.plate_id },
+            plate_count: 1,
+            ..Default::default()
+        };
+        let prepared = run_steps::prepare(steps, model, &mut settings_value, &plate, None)?;
+        if let (Some(exports), Some(of_run)) = (job.exports, &mut settings_of_run) {
+            // src/cli_slice_plate.cpp:584-592
+            prepared.write_settings(of_run);
+            exports.run_loaded(run_exports::LoadedRun { objects_arranged: steps.objects_arranged(), to_be_arranged: false, ..loaded_run_of_model_files(model, of_run)? })?;
+        }
+        run_tower = prepared.tower;
+        run_steps::finish_model_files(steps, model, &settings_value, &plate, job.allow_rotations)?;
+        cli_run_steps::pipe_before_plates(true);
+        cli_run_steps::check_triangle_limit(model, plate.plate_id.max(1))?;
+        legacy_gcode.apply(&mut settings_value);
+        if run_steps::calibration_makes_geometry(job.run_steps) {
+            settings_summary = Some(run_steps::apply_calibration_geometry(steps, model, &mut settings_value, (0., 0.))?);
+        }
+    }
+    // `--plate N` of model files is a place in the lists that have one entry per plate.
+    let plate_index = if arrange || job.run_steps.is_none() { 0 } else { usize::try_from(job.plate_id - 1).unwrap_or(0) };
     let config_block_settings_json = config_block_settings_before_patch(&settings_value);
     // R1040 CLI_ARRANGE_FRONT_END_CONFIG (faithful): main.cpp arranges the model files (arrange_on_bed, 11341) with
     // the front end's config before align_per_filament_config_vectors (11596) and Print::apply widen the
@@ -3142,20 +3274,21 @@ fn slice_stl_print_files(
     let arrange_settings = crate::faithful_gate("CLI_ARRANGE_FRONT_END_CONFIG").then(|| settings_value.clone());
     // Only for an engine whose own steps read it, and a run that may print a tower.
     let tower_on = settings_value.get("enable_prime_tower").and_then(|v| v.as_str()) != Some("0");
-    let placed_model = (inputs.len() == 1 && tower_on && crate::engine::engine().config_before_print_apply().is_some()).then(|| {
+    let placed_model = (run_model.is_none() && inputs.len() == 1 && tower_on && crate::engine::engine().config_before_print_apply().is_some()).then(|| {
         crate::object_id::with_ids_given_back(|| live_model_from_desktop_placement(&desktop_place_stl(&mesh, &settings_value), &settings_value, ""))
     });
     let (print_variant_index, ori_full_print_config, machine_rows, fitted_tower) = settings_before_print_apply(
         &mut settings_value,
         &crate::engine::FrontEndJob {
-            model: None,
-            placed_model: placed_model.as_ref(),
+            model: run_model.as_ref(),
+            placed_model: run_model.as_ref().filter(|_| tower_on).or(placed_model.as_ref()),
             plate_prints_by_object: None,
-            objects: inputs.len(),
+            objects: run_model.as_ref().map_or(inputs.len(), |model| model.objects.len()),
             model_file: true,
             tower_given: overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")),
-            arranged: false,
-            plate_index: 0,
+            arranged: job.run_steps.is_some_and(|steps| steps.switches().arrange_given),
+            // src/cli_plate_print.cpp:298-301: `--plate N` of a model file is a place in the lists of the towers.
+            plate_index,
             plate_id: 0,
             filament_volume_type_given: overrides.is_some_and(|o| o.values.contains_key("filament_volume_type")),
         },
@@ -3186,18 +3319,27 @@ fn slice_stl_print_files(
     let mut more_places: Vec<(DesktopPlacement, String)> = Vec::new();
     let mut result_objects: Vec<serde_json::Value> = Vec::new();
     let mut label_ids: Vec<usize> = Vec::new();
-    if let Some(model) = loaded_model.as_ref().filter(|_| !arrange) {
-        cli_run_steps::check_triangle_limit(model, 1)?;
+    let mut desktop_place = if let Some(model) = &run_model {
+        if let Some(tower) = run_tower {
+            tower.apply(&mut print_config, &mut raw_settings_json, &mut config_block_settings_json);
+        }
+        if arrange {
+            result_objects = model_files_result_objects(model, counts_ids_of_model_files());
+        }
         cli_run_steps::check_strict(no_check)?;
-    }
-    if let (Some(exports), Some(model), false) = (job.exports.filter(|exports| exports.keeps_model()), &loaded_model, arrange) {
-        crate::object_id::with_ids_given_back(|| {
-            let mut placed = model.clone_with_backup_ids();
-            cli_model_files_desktop_cells(&mut placed, &settings_value);
-            exports.model_placed(&placed);
-        });
-    }
-    let mut desktop_place = if crate::faithful_gate("STL_DESKTOP_PLACE") {
+        None
+    } else if crate::faithful_gate("STL_DESKTOP_PLACE") {
+        if let Some(model) = loaded_model.as_ref().filter(|_| !arrange) {
+            cli_run_steps::check_triangle_limit(model, 1)?;
+            cli_run_steps::check_strict(no_check)?;
+            if let Some(exports) = job.exports.filter(|exports| exports.keeps_model()) {
+                crate::object_id::with_ids_given_back(|| {
+                    let mut placed = model.clone_with_backup_ids();
+                    cli_model_files_desktop_cells(&mut placed, &settings_value);
+                    exports.model_placed(&placed);
+                });
+            }
+        }
         if arrange {
             let (offsets, objects, labels, tower) =
                 cli_model_files_arranged_offsets(inputs, arrange_settings.as_ref().unwrap_or(&settings_value), settings_json, loaded_model, job.allow_rotations, job.exports)?;
@@ -3233,7 +3375,7 @@ fn slice_stl_print_files(
             place.shift.0, place.shift.1, place.trafo16[11]
         );
         mesh = place.placed_mesh.clone();
-    } else {
+    } else if run_model.is_none() {
     // Match the C++ `slicer_cli` (the parity reference): it slices a bare STL
     // AS-IS in XY — it does NOT bed-center it (that's a GUI-only behavior). The
     // earlier XY auto-centering shifted every body coordinate by ~bed_center,
@@ -3279,12 +3421,13 @@ fn slice_stl_print_files(
     }
 
     }
-    let frame_origin = if desktop_place.is_some() { (0.0, 0.0) } else { frame_origin_legacy };
+    let frame_origin = if desktop_place.is_some() || run_model.is_some() { (0.0, 0.0) } else { frame_origin_legacy };
 
     // Gate TREE_SUPPORT_ORGANIC_PIN (opt-in from R933, faithful from R1024): the Model of the placed object for the
     // support step's faithful Print (print.rs, `assemble_faithful_print`). Off: no Model is built and the live
     // Print's stays empty.
     let tree_pin_model = match &desktop_place {
+        _ if run_model.is_some() => None,
         // Only where print.rs's gated support block will run (a tree support type with supports or a raft): with
         // the gate on, Benchy (no supports) ran away in R933 (>10 min, 11 GB) with the Model built; not localized.
         Some(place)
@@ -3305,6 +3448,7 @@ fn slice_stl_print_files(
     };
     // R1023 (gate LIVE_BRIM_PIN): the Model the pin's brim reads (its volumes, instances, brim ears).
     let live_brim_model = match &desktop_place {
+        _ if run_model.is_some() => run_model.clone(),
         Some(place) if crate::faithful_gate("LIVE_BRIM_PIN") => {
             let name = input.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             if more_places.is_empty() {
@@ -3330,7 +3474,9 @@ fn slice_stl_print_files(
     // (project.rs `slice_loaded_plate`). Off: the live objects made of the placed meshes and the export of
     // `Print::export_gcode`. A belt printer slices the turned Model, which the live objects are not made for.
     let on_belt = || crate::engine::engine().belt(&crate::print::full_print_config_from_settings(&settings_value)).is_some();
+    let run_instances = run_model.as_ref().map_or(0, |model| model.objects.iter().map(|object| object.instances.len()).sum::<usize>());
     let class_plate = match &desktop_place {
+        _ if run_model.is_some() => run_model.take(),
         Some(place) if crate::engine::engine().slices_project_from_model() && (crate::faithful_gate("MODEL_FILES_GCODE_CLASS") || on_belt()) => {
             let mut all = vec![(place, file_name_of(input))];
             all.extend(more_places.iter().map(|(p, n)| (p, n.clone())));
@@ -3408,7 +3554,7 @@ fn slice_stl_print_files(
     // R1052 SEVERAL_FILES_CLEARANCE_HULLS: several model files printed by object also get slicer_cli's
     // `clearance_violation` event (main.cpp 11997-12033; CLI_CLEARANCE_VIOLATION_EVENT), on the Model whose volumes
     // carry their hulls (above). Without the hulls, and for one file, there is none.
-    let several_files = !more_places.is_empty() && crate::faithful_gate("SEVERAL_FILES_CLEARANCE_HULLS");
+    let several_files = (!more_places.is_empty() || run_instances > 1) && crate::faithful_gate("SEVERAL_FILES_CLEARANCE_HULLS");
     let clearance_event = clearance_violation_event(live_brim_model.as_ref(), raw_settings_json.as_ref(), several_files);
     // Create Print and add object.
     info!("Creating Print...");
@@ -3416,6 +3562,7 @@ fn slice_stl_print_files(
     // main.cpp:1456 — print.apply(model, config). Applies the resolved config +
     // default region config; objects are added separately below.
     print.apply(print_config, region_config);
+    print.settings_summary = settings_summary;
     print.set_raw_settings(raw_settings_json);
     print.config_block_settings = config_block_settings_json;
     if let Some(shrinkage) = &shrinkage {
@@ -3459,9 +3606,11 @@ fn slice_stl_print_files(
     // R1033 (several model files): the instances' label ids (`ModelInstance::get_labeled_id`, the ObjectBase id).
     let file_count = 1 + more_places.len();
     if let (Some(mut plate), Some(region_config)) = (class_plate, class_region_config) {
+        // src/cli_plate_print.cpp:197, 1458: the plate the engine's classes ask for.
+        plate.curr_plate_index = plate_index as i32;
         let labelled = arrange || (file_count > 1 && !label_ids.is_empty());
         for (k, object) in plate.objects.iter_mut().enumerate() {
-            for instance in object.instances.iter_mut() {
+            for instance in object.instances.iter_mut().filter(|_| job.run_steps.is_none()) {
                 // The id the instance has in slicer_cli's run (`ModelInstance::get_labeled_id`).
                 instance.loaded_id = label_ids.get(k).copied().filter(|_| labelled).unwrap_or_else(|| cli_model_files_label_id(file_count, k));
                 instance.use_loaded_id_for_label = true;
@@ -3484,6 +3633,11 @@ fn slice_stl_print_files(
         let mut applied = process_catching_exception(|| {
             anyhow::Ok(crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &print_variant_index))
         })?;
+        if plate_index > 0 {
+            applied.base.base.set_plate_index(plate_index as i32);
+            print.plate_index = plate_index as i32;
+            project::tower_place_of_plate(&applied, &full, plate_index, print.config_mut())?;
+        }
         print.ori_full_print_config.clone_from(&ori_full_print_config);
         if let Some(ori) = ori_full_print_config {
             use crate::config::ConfigBase;
@@ -3506,12 +3660,13 @@ fn slice_stl_print_files(
         print.print_variant_index = print_variant_index;
         print.set_live_brim_model(plate.clone());
         print.set_model(plate.clone());
-        print.tower_misfit = cli_plate_arrange::prime_tower_misfit(&plate, &full, 0);
+        print.tower_misfit = cli_plate_arrange::prime_tower_misfit(&plate, &full, plate_index);
         print.set_extruders_model(plate);
         applied.set_BBL_Printer(print.is_bbl_printer());
+        run_steps::apply_print_calibration(job.run_steps, &mut applied, &mut print);
         if applied.is_sequential_print() {
-            // Print.cpp:1126, in Print::validate: the order of the instances, which is kept on them.
-            crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
+            // Print.cpp:1441, in Print::validate: the order of the instances, which is kept on them.
+            crate::g_code::gcode_class::number_instances_by_object(&mut applied);
         }
         let told = project::ToldSlicing::default();
         let slice_data = run_exports::SliceData::of_plate(job.exports, 1, &applied);
@@ -3703,7 +3858,7 @@ fn validate_and_emit_warnings(print: &Print) -> crate::print_base::StringObjectE
         let text = validation_warning.string.clone();
         let record = ValidationRefusal { exception: validation_warning, sentence: String::new() }.event_record();
         engine_events::write_record(&record);
-        engine_events::write_record(&format!("Validation warning: {text}\n"));
+        engine_events::write_line(&format!("Validation warning: {text}\n"));
     }
     validation_result
 }
@@ -3788,7 +3943,7 @@ fn no_check_layer_height_warning(
         let record = ValidationRefusal { exception: validation, sentence: String::new() }.event_record();
         let mut out = std::io::stdout();
         let _ = out.write_all(record.as_bytes());
-        engine_events::write_record(&format!("Validation warning: {text}\n"));
+        engine_events::write_line(&format!("Validation warning: {text}\n"));
         return crate::print_base::StringObjectException::default();
     }
     validation
@@ -3821,6 +3976,7 @@ fn setting_flag(key: &str) -> String {
 pub(crate) fn cli_model_files_arrange_params(
     config: &DynamicPrintConfig,
     allow_rotations: bool,
+    switches: &run_steps::ArrangeSwitches,
     selected: &mut crate::arrange::ArrangePolygons,
     unselected: &mut crate::arrange::ArrangePolygons,
 ) -> (crate::arrange::ArrangeParams, crate::geometry::Points) {
@@ -3833,8 +3989,8 @@ pub(crate) fn cli_model_files_arrange_params(
     params.is_seq_print = int_of("print_sequence") == crate::print_config::PrintSequence::ByObject as i32;
     // main.cpp 4676-4688
     params.allow_rotations = allow_rotations;
-    params.allow_multi_materials_on_same_plate = true;
-    params.avoid_extrusion_cali_region = false;
+    params.allow_multi_materials_on_same_plate = switches.allow_multicolor_oneplate;
+    params.avoid_extrusion_cali_region = switches.avoid_extrusion_cali_region;
     params.clearance_height_to_rod = float_of("extruder_clearance_height_to_rod") as f32;
     params.clearance_height_to_lid = float_of("extruder_clearance_height_to_lid") as f32;
     params.cleareance_radius = float_of(crate::engine::engine().extruder_clearance_radius_key()) as f32;
@@ -3843,7 +3999,9 @@ pub(crate) fn cli_model_files_arrange_params(
     params.bed_shrink_x = crate::engine::engine().arrange_bed_shrink(params.is_seq_print);
     params.bed_shrink_y = params.bed_shrink_x;
     // main.cpp 4695-4696
-    if config.option("printer_structure").is_some() {
+    if let Some(align) = switches.align_to_y_axis {
+        params.align_to_y_axis = align;
+    } else if config.option("printer_structure").is_some() {
         params.align_to_y_axis = int_of("printer_structure") == crate::print_config::enums::PrinterStructure::PsI3 as i32;
     }
     // main.cpp 4703-4706
@@ -3873,7 +4031,9 @@ pub(crate) fn process_catching_exception<T, E: ProcessError>(
     HOOK.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            if info.payload().is::<crate::config::ConfigurationError>() || info.payload().is::<crate::flow::FlowError>() {
+            if info.payload().is::<crate::config::ConfigurationError>() || info.payload().is::<crate::flow::FlowError>()
+                || info.payload().is::<crate::clipper::ClipperException>()
+            {
                 return;
             }
             previous(info);
@@ -3885,7 +4045,14 @@ pub(crate) fn process_catching_exception<T, E: ProcessError>(
             Ok(error) => Err(crate::Error::ProcessRuntime(crate::exception::RuntimeError::new(error.message.clone())).into()),
             Err(payload) => match payload.downcast::<crate::flow::FlowError>() {
                 Ok(error) => catches_flow_errors(Err(crate::Error::Flow(*error).into())),
-                Err(payload) => std::panic::resume_unwind(payload),
+                Err(payload) => match payload.downcast::<crate::clipper::ClipperException>() {
+                    Ok(error) => Err(crate::Error::Process(ExportSlicingError {
+                        kind: crate::clipper::ClipperException::TYPE_NAME,
+                        message: error.0.to_owned(),
+                    })
+                    .into()),
+                    Err(payload) => std::panic::resume_unwind(payload),
+                },
             },
         },
     }
@@ -4358,6 +4525,8 @@ struct DesktopPlacement {
     instance_xy: (f64, f64),
     /// `trafo_centered()` of an object that makes up for the filaments' shrinkage, which is no translation.
     compensated_trafo: Option<[f64; 12]>,
+    /// The instance's transformation without that scale (`PrintObject::instance_trafo`).
+    instance_trafo: Option<[f64; 12]>,
     /// The instance's transformation where the arrangement turned it. Only the plate made of a Model reads it.
     turned: Option<crate::geometry::geometry::Transformation>,
     /// What the check against the bed made of the instance.
@@ -4371,6 +4540,7 @@ impl DesktopPlacement {
         }
         let object = self.object_translation;
         let mut trafo_centered = [1., 0., 0., 0., 1., 0., 0., 0., 1., object[0], object[1], object[2]];
+        self.instance_trafo = Some(trafo_centered);
         shrinkage.apply(&mut trafo_centered);
         let t = compose12_rows(&self.volume_matrix(), &trafo_centered);
         self.trafo16 = [t[0], t[1], t[2], t[9], t[3], t[4], t[5], t[10], t[6], t[7], t[8], t[11], 0., 0., 0., 1.];
@@ -4386,6 +4556,7 @@ impl DesktopPlacement {
     fn place_object(self, print_object: &mut PrintObject) {
         print_object.paint_tb_trafo = Some(self.trafo16);
         print_object.slice_center_override = Some(self.center_mm);
+        print_object.instance_trafo = self.instance_trafo;
         match self.compensated_trafo {
             Some(trafo) => print_object.occlusion_volumes = Some((vec![(self.local_mesh.clone(), self.volume_matrix(), false)], trafo)),
             None => print_object.occlusion_place = Some((self.volume_offset, self.object_translation)),
@@ -4658,6 +4829,7 @@ fn desktop_place_stl_at(mesh: &TriangleMesh, instance_xy: (f64, f64)) -> Desktop
         object_translation: [-(co.0 as f64 * sf), -(co.1 as f64 * sf), inst_z],
         instance_xy,
         compensated_trafo: None,
+        instance_trafo: None,
         turned: None,
         print_volume_state: crate::model::ModelInstanceEPrintVolumeState::ModelInstancePvsInside,
     }
@@ -4708,7 +4880,7 @@ pub fn slice_3mf_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_3mf_to_gcode_with_job_settings(input, settings_override, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, skip_modified_gcodes: false, printer_not_in_engine: None, exports: None })
+        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, skip_modified_gcodes: false, printer_not_in_engine: None, exports: None, run_steps: None, slice_plate: 0, plate_id: 0 })
 }
 
 pub fn slice_3mf_to_gcode_with_job_settings(
@@ -5178,6 +5350,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     let mut paint_tb_trafo: Option<[f64; 16]> = None;
     let mut paint_tc: Option<[f64; 12]> = None;
     let mut paint_trafo_z: Option<f64> = None;
+    let mut instance_trafo: Option<[f64; 12]> = None;
     // R1025 (gate THREEMF_OBJECT_FRAME): the object's frame as the pin's importer leaves it, for the
     // painted and the unpainted path alike. bbs_3mf.cpp 5752-5753 adds each volume with
     // `modify_to_center_geometry`: ModelVolume::center_geometry_after_creation (Model.cpp 3513-3529)
@@ -5294,6 +5467,7 @@ pub fn slice_3mf_to_gcode_for_cli(
         }
         let mut dz = if placed_minz.is_finite() { -placed_minz } else { 0.0 };
         if let Some(shrinkage) = &shrinkage {
+            instance_trafo = Some(b0);
             shrinkage.apply(&mut b0);
             dz *= shrinkage.scale.z;
         }
@@ -5519,6 +5693,7 @@ pub fn slice_3mf_to_gcode_for_cli(
             print_object.seam_facets = Some(painted_seam(local, &seam_facets, &paint_segments[0].2, &tc_occlusion));
         }
         print_object.occlusion_volumes = Some((volumes, tc_occlusion));
+        print_object.instance_trafo = instance_trafo;
     }
     print_object.painted_submeshes_strict = painted_submeshes_strict;
     // Painted fuzzy skin, for an engine that splits the slices by it.
@@ -6420,6 +6595,7 @@ fn threemf_extra_print_object(
     }
     let mut dz = if placed_minz.is_finite() { -placed_minz } else { 0.0 };
     if let Some(shrinkage) = shrinkage {
+        print_object.instance_trafo = Some(b0);
         shrinkage.apply(&mut b0);
         dz *= shrinkage.scale.z;
         print_object.object_layers = shrinkage.object_layers(model_object_id);
@@ -6822,7 +6998,7 @@ impl GcodePathConflictRefusal {
     /// main.cpp 12183 `set_outcome_failure(outcome, CLI_GCODE_PATH_CONFLICTS, conflict + ".")`: the code's sentence, a
     /// space, the conflict and a full stop (stderr after "Error: ", and result.json's error_string).
     pub fn error_string(&self) -> String {
-        format!("{} {}", cli_error_sentence(crate::utils::CLI_GCODE_PATH_CONFLICTS), self.detail())
+        cli_failure_reason::FailureOutcome::new(crate::utils::CLI_GCODE_PATH_CONFLICTS, &self.detail()).error_string
     }
 
     /// The conflict with its full stop.
@@ -9786,10 +9962,10 @@ fn cli_instance_arrange_poly(
     crate::engine::engine().get_instance_arrange_poly(object, instance, config)
 }
 
-/// main.cpp 3685-3699 `arrange_exclude_boxes` and 3709-3745 `arrange_add_exclude_areas` (one bed): the
+/// main.cpp 3685-3699 `arrange_exclude_boxes` and 3709-3745 `arrange_add_exclude_areas` for `beds` beds: the
 /// wrapping region when wrapping detection is on, then one fixed virtual item per four points of
 /// `bed_exclude_area`, inflated by `inflation`.
-fn cli_arrange_add_exclude_areas(out: &mut crate::arrange::ArrangePolygons, config: &DynamicPrintConfig, inflation: crate::Coord) {
+pub fn cli_arrange_add_exclude_areas(out: &mut crate::arrange::ArrangePolygons, config: &DynamicPrintConfig, inflation: crate::Coord, beds: i32) {
     use crate::config::ConfigOptionResolver;
     let points_of = |key: &str| -> Vec<(f64, f64)> {
         let Some(opt) = config.option(key) else { return Vec::new() };
@@ -9801,13 +9977,13 @@ fn cli_arrange_add_exclude_areas(out: &mut crate::arrange::ArrangePolygons, conf
             })
             .collect()
     };
-    let virt = |contour: crate::geometry::Polygon, name: String| {
+    let virt = |contour: crate::geometry::Polygon, name: String, bed: i32| {
         let mut ret = crate::arrange::ArrangePolygon::default();
         ret.poly.contour = contour;
         ret.translation = crate::Point::new(0, 0);
         ret.rotation = 0.0;
         ret.is_virt_object = true;
-        ret.bed_idx = 0;
+        ret.bed_idx = bed;
         ret.height = 1.0;
         ret.name = name;
         ret.inflation = inflation;
@@ -9818,7 +9994,7 @@ fn cli_arrange_add_exclude_areas(out: &mut crate::arrange::ArrangePolygons, conf
         let area = points_of("wrapping_exclude_area");
         if !area.is_empty() {
             let contour = crate::geometry::Polygon::from_points(area.iter().map(|&(x, y)| crate::Point::new(crate::scale(x), crate::scale(y))).collect());
-            out.push(virt(contour, "WrappingRegion".to_owned()));
+            out.extend((0..beds).map(|bed| virt(contour.clone(), "WrappingRegion".to_owned(), bed)));
         }
     }
     // arrange_exclude_boxes: a box per four points
@@ -9856,7 +10032,7 @@ fn cli_arrange_add_exclude_areas(out: &mut crate::arrange::ArrangePolygons, conf
             crate::Point::new(s(x1), s(y1)),
             crate::Point::new(s(x0), s(y1)),
         ]);
-        out.push(virt(contour, format!("ExcludedRegion{index}")));
+        out.extend((0..beds).map(|bed| virt(contour.clone(), format!("ExcludedRegion{index}"), bed)));
     }
 }
 
@@ -9923,7 +10099,7 @@ fn cli_arrange_points(config: &DynamicPrintConfig, key: &str) -> Vec<crate::geom
 }
 
 /// main.cpp 3685-3699 `arrange_exclude_boxes`: one box per four points of `bed_exclude_area`.
-fn cli_arrange_exclude_boxes(config: &DynamicPrintConfig) -> Vec<crate::bounding_box::BoundingBoxf> {
+pub fn cli_arrange_exclude_boxes(config: &DynamicPrintConfig) -> Vec<crate::bounding_box::BoundingBoxf> {
     let area = cli_arrange_points(config, "bed_exclude_area");
     let mut boxes = Vec::new();
     let mut bx = crate::bounding_box::BoundingBoxf::new();
@@ -9968,7 +10144,7 @@ pub fn cli_arrange_instance_totally_inside(
 /// main.cpp 4021-4146 `arrange_estimate_wipe_tower_size` (PartPlate::estimate_wipe_tower_size, Bambu
 /// PartPlate.cpp 2350-2440 at v02.09.01.70), the Bambu arm with `legacy_behavior` as the official
 /// command line passes it (the desktop does not) and no global model: the tower's width, depth and height for `plate_extruder_size`
-/// filaments over the objects that lie wholly on the plate. The filament-change length, filament diameter
+/// filaments over the objects that lie wholly on the plate, or over every object without a `plate_box`. The filament-change length, filament diameter
 /// and extra rib length are `FullPrintConfig::defaults()`'s, as the plate's fresh Print holds them.
 #[allow(clippy::too_many_arguments)]
 fn cli_arrange_estimate_wipe_tower_size(
@@ -9979,7 +10155,7 @@ fn cli_arrange_estimate_wipe_tower_size(
     extruder_count: i32,
     plate_extruder_size: i32,
     enable_wrapping_detection: bool,
-    plate_box: &crate::bounding_box::BoundingBoxf3,
+    plate_box: Option<&crate::bounding_box::BoundingBoxf3>,
     exclude_boxes: &[crate::bounding_box::BoundingBoxf],
     legacy_behavior: bool,
     plate_filaments: &[i32],
@@ -9996,7 +10172,7 @@ fn cli_arrange_estimate_wipe_tower_size(
         return wipe_tower_size;
     }
     for mo in &model.objects {
-        if !cli_arrange_instance_totally_inside(mo, plate_box, exclude_boxes) {
+        if plate_box.is_some_and(|plate_box| !cli_arrange_instance_totally_inside(mo, plate_box, exclude_boxes)) {
             continue;
         }
         for i in 0..mo.instances.len() {
@@ -10077,7 +10253,7 @@ fn cli_arrange_estimate_wipe_tower_size(
 
 /// main.cpp 4425-4446 `tower_reach_box`: the plate's bounding box narrowed by every extruder's own area
 /// (`extruder_printable_area`), where every nozzle reaches.
-fn cli_tower_reach_box(config: &DynamicPrintConfig, area: &[crate::geometry::Vec2d]) -> crate::bounding_box::BoundingBoxf {
+pub fn cli_tower_reach_box(config: &DynamicPrintConfig, area: &[crate::geometry::Vec2d]) -> crate::bounding_box::BoundingBoxf {
     use crate::config::ConfigOptionResolver;
     let mut plate_bbox = crate::bounding_box::BoundingBoxf::new();
     for pt in area {
@@ -10103,8 +10279,8 @@ fn cli_tower_reach_box(config: &DynamicPrintConfig, area: &[crate::geometry::Vec
 fn cli_tower_default_corner(config: &DynamicPrintConfig, printer_model_id: &str) -> (f64, f64) {
     use crate::config::ConfigOptionResolver;
     let mut corner = (165., 250.);
-    // PrinterStructure::psI3 = 1 (PrintConfig.hpp)
-    if config.option("printer_structure").and_then(|o| o.get_int().ok()) == Some(1) {
+    let i3 = if crate::faithful_gate("TOWER_CORNER_I3") { crate::print_config::enums::PrinterStructure::PsI3 as i32 } else { 1 };
+    if config.option("printer_structure").and_then(|o| o.get_int().ok()) == Some(i3) {
         corner = (0., 250.);
     }
     if printer_model_id == "N9" {
@@ -10176,7 +10352,7 @@ fn cli_assemble_tower_inside_plate(
         wipe.extruder_count,
         2,
         wipe.wrapping,
-        &plate_box,
+        Some(&plate_box),
         &cli_arrange_exclude_boxes(config),
         true,
         &[],
@@ -10244,7 +10420,7 @@ fn cli_put_tower_inside_plate(config: &mut DynamicPrintConfig, model: &crate::mo
             wipe.extruder_count,
             filaments,
             wipe.wrapping,
-            &plate_box,
+            Some(&plate_box),
             &exclude,
             false,
             &plate_filaments,
@@ -10274,12 +10450,15 @@ fn cli_put_tower_inside_plate(config: &mut DynamicPrintConfig, model: &crate::mo
 /// one or two filaments; with the filaments the model uses the tower can be wider and must be inside the plate all the
 /// same. Gate CLI_MODEL_FILES_TOWER_INSIDE_PLATE.
 fn put_tower_of_model_files_inside_plate(
-    settings: &mut serde_json::Value, mesh: &TriangleMesh, inputs: &[std::path::PathBuf], tower_on: bool,
+    settings: &mut serde_json::Value, mesh: &TriangleMesh, inputs: &[std::path::PathBuf], tower_on: bool, run_loaded: bool,
 ) -> Result<()> {
     if !crate::engine::engine().front_end_puts_towers_inside_plate() || !crate::faithful_gate("CLI_MODEL_FILES_TOWER_INSIDE_PLATE") {
         return Ok(());
     }
-    let mut model = if inputs.len() == 1 {
+    let mut model = if run_loaded {
+        // The scope holds no object (below).
+        crate::model::Model::new()
+    } else if inputs.len() == 1 {
         live_model_from_desktop_placement(&desktop_place_stl(mesh, settings), settings, "")
     } else {
         // CLI_MODEL_FILES_ANNOUNCED_ONCE (faithful): the files were announced when the run loaded them; `=0`
@@ -10411,7 +10590,7 @@ fn cli_arrange_add_wipe_tower_item(
             extruder_count,
             filaments_cnt as i32,
             enable_wrapping_detect,
-            &plate_box,
+            Some(&plate_box),
             &exclude_boxes,
             true,
             // src/cli_plate_arrange.cpp 663-665 (the front end for 7aff212): the plate's filaments.
@@ -10492,7 +10671,7 @@ pub struct ArrangeTower {
 
 /// What `arrange_on_bed` (src/cli_plate_arrange.cpp:833-901) reads of its run beside the plate and its settings.
 #[derive(Clone, Default)]
-pub(crate) struct BedArrangement<'a> {
+pub struct BedArrangement<'a> {
     /// `--enable-timelapse`
     pub enable_timelapse: bool,
     /// The printer preset's model id (`g_preset_printer_model_id`).
@@ -10506,6 +10685,17 @@ pub(crate) struct BedArrangement<'a> {
     pub rotate_flag_ok: bool,
     /// Inside a replay of the arrangement ([`cli_bed_fit::plate_arranges`]).
     pub replaying: bool,
+    pub switches: run_steps::ArrangeSwitches,
+    /// The run gave `--arrange 1`.
+    pub arranged: bool,
+    /// The plate is one of an assemble list.
+    pub from_list: bool,
+    /// The refusal of a plate without an object inside names `--allow-rotations`: OrcaSlicer's, after an arrangement
+    /// without them.
+    pub says_arranged_without_rotations: bool,
+    /// For `--repetitions` (`landed_out`): takes how many printable items landed on the plate and whether all did, and the
+    /// arrangement is applied even when some did not.
+    pub landed: Option<&'a std::cell::Cell<Option<(i32, bool)>>>,
 }
 
 /// src/cli_plate_arrange.cpp:489-500 `refuse_oversized`: the refusal of an object larger than the bed, with its size
@@ -10520,6 +10710,16 @@ fn refuse_oversized(config: &DynamicPrintConfig, object: &crate::model::ModelObj
         cli_bed_size_text(config)
     );
     ArrangeRefusal { detail, larger_than_bed: Some(object.name.clone()) }
+}
+
+/// ModelArrange.cpp 29-41 `apply_arrange_polys`: where the arrangement put each instance.
+fn apply_arrange_polys(model: &mut crate::model::Model, aps: &crate::arrange::ArrangePolygons, owners: &[(usize, usize)]) {
+    for (ap, &(oi, ii)) in aps.iter().zip(owners) {
+        if ap.is_arranged() {
+            let t = crate::geometry::geometry::Vec2d::new(ap.translation.x as f64, ap.translation.y as f64);
+            crate::engine::engine().apply_arrange_result(&mut model.objects[oi], ii, &t, ap.rotation);
+        }
+    }
 }
 
 /// main.cpp 4471-4783 `arrange_on_bed` for model files (Bambu arm), not called on the live path: the
@@ -10597,13 +10797,22 @@ pub(crate) fn cli_arrange_model_files(
     }
     let config: &DynamicPrintConfig = config;
     // main.cpp 4657
-    cli_arrange_add_exclude_areas(&mut unselected, config, 0);
-    let (mut params, beds) = cli_model_files_arrange_params(config, run.allow_rotations, &mut selected, &mut unselected);
+    cli_arrange_add_exclude_areas(&mut unselected, config, 0, 1);
+    let (mut params, beds) = cli_model_files_arrange_params(config, run.allow_rotations, &run.switches, &mut selected, &mut unselected);
     // main.cpp 4710
-    cli_arrange_add_exclude_areas(&mut params.excluded_regions, config, crate::scale(1.0));
+    cli_arrange_add_exclude_areas(&mut params.excluded_regions, config, crate::scale(1.0), 1);
     // main.cpp 4713-4714
     crate::arrange::arrange(&mut selected, &unselected, &beds, &params);
     crate::arrange::arrange(&mut unprintable, &crate::arrange::ArrangePolygons::new(), &beds, &params);
+    if let Some(landed) = run.landed {
+        // src/cli_plate_arrange.cpp:652-662
+        let count = selected.iter().filter(|ap| ap.bed_idx == 0).count();
+        landed.set(Some((count as i32, count == selected.len())));
+        apply_arrange_polys(model, &selected, &owners);
+        apply_arrange_polys(model, &unprintable, &unprintable_owners);
+        model.objects.iter_mut().for_each(|object| object.ensure_on_bed(false));
+        return Ok(Vec::new());
+    }
     // main.cpp 4731-4759: every selected item must land on this plate; the ones that did not are named, and of
     // those the ones whose box does not fit the bed as it stands (4738-4741).
     let mut off_bed = String::new();
@@ -10671,14 +10880,8 @@ pub(crate) fn cli_arrange_model_files(
         }
         return Err(ArrangeRefusal { detail, larger_than_bed: None });
     }
-    for (aps, owners) in [(&selected, &owners), (&unprintable, &unprintable_owners)] {
-        for (ap, &(oi, ii)) in aps.iter().zip(owners.iter()) {
-            if ap.is_arranged() {
-                let t = crate::geometry::geometry::Vec2d::new(ap.translation.x as f64, ap.translation.y as f64);
-                crate::engine::engine().apply_arrange_result(&mut model.objects[oi], ii, &t, ap.rotation);
-            }
-        }
-    }
+    apply_arrange_polys(model, &selected, &owners);
+    apply_arrange_polys(model, &unprintable, &unprintable_owners);
     for object in model.objects.iter_mut() {
         object.ensure_on_bed(false);
     }
@@ -10719,7 +10922,7 @@ mod cli_model_files_arrange_params_tests {
     fn parameters_follow_main_cpp() {
         let config = crate::g_code::full_print_config_from_settings(&settings("by layer", "corexy"));
         let (mut selected, mut unselected) = (crate::arrange::ArrangePolygons::new(), crate::arrange::ArrangePolygons::new());
-        let (params, beds) = cli_model_files_arrange_params(&config, false, &mut selected, &mut unselected);
+        let (params, beds) = cli_model_files_arrange_params(&config, false, &Default::default(), &mut selected, &mut unselected);
         assert!(!params.is_seq_print);
         assert!(!params.allow_rotations);
         assert!(params.allow_multi_materials_on_same_plate);
@@ -10739,7 +10942,7 @@ mod cli_model_files_arrange_params_tests {
         assert!((crate::scale(256.0) - bb.max.y - bb.min.y).abs() <= 1);
 
         let config = crate::g_code::full_print_config_from_settings(&settings("by object", "i3"));
-        let (params, _) = cli_model_files_arrange_params(&config, false, &mut selected, &mut unselected);
+        let (params, _) = cli_model_files_arrange_params(&config, false, &Default::default(), &mut selected, &mut unselected);
         assert!(params.is_seq_print);
         assert!(params.align_to_y_axis);
     }

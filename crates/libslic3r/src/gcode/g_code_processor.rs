@@ -4858,8 +4858,11 @@ impl GCodeProcessor {
                 }
             }
 
+            // `max_allowable_speed(-acceleration, ...)`: of an arc the acceleration before the axes limit it
+            // (GCodeProcessor.cpp:5244, 5307), which only `block.acceleration` has.
+            let v_acceleration = if crate::faithful_gate("ARC_ENTRY_ACCELERATION") { acceleration } else { block.acceleration };
             let v_allowable =
-                max_allowable_speed(-block.acceleration, safe_feedrate, block.distance);
+                max_allowable_speed(-v_acceleration, safe_feedrate, block.distance);
             block.feedrate_profile.entry = vmax_junction.min(v_allowable);
             block.max_entry_speed = vmax_junction;
             block.flags.nominal_length = block.feedrate_profile.cruise <= v_allowable;

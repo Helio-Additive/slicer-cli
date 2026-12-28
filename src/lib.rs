@@ -10,27 +10,38 @@
 //!   one job through `slicer_cli` and through the Rust engine so the two
 //!   G-codes can be scored against each other.
 
+mod calib_args;
+mod cli_assemble;
 mod cli_command_line;
 mod cli_engine_info;
 mod cli_file_info;
 mod cli_flag_support;
 mod cli_gcode_timing;
 mod cli_gl_context;
+mod cli_import_positions;
+mod cli_layout_command;
 mod cli_list_flags;
 mod cli_list_settings;
-#[path = "cli_run_steps/model_actions.rs"]
-mod cli_model_actions;
+mod cli_load_custom_gcodes;
+mod cli_model_load;
 mod cli_options;
+mod cli_orient_report;
 mod cli_pipe;
 mod cli_plate_pictures;
 mod cli_plate_report;
 mod cli_printer_catalog;
+mod cli_repetitions;
 mod cli_run_cleanup;
+mod cli_run_steps;
+mod cli_simplify;
 mod cli_slice_export;
+mod cli_slice_plate;
 mod cli_startup;
 mod desktop_presets;
 pub mod engine_choice;
 pub mod engine_cli;
+mod layout_plan;
+mod nlohmann;
 pub mod parity;
 mod plate_pictures;
 pub mod run_config;

@@ -624,6 +624,8 @@ pub enum CursorShape {
     // DoublePointCursor adds first_center/second_center (TriangleSelector.hpp:125-126).
     Capsule3D { first_center: Vec3f, second_center: Vec3f },
     Capsule2D { first_center: Vec3f, second_center: Vec3f },
+    // OrcaSlicer's `class TriangleCursor : public SinglePointCursor` (OrcaSlicer TriangleSelector.cpp:2372-2507).
+    Triangle { center: Vec3f, barycentric: Barycentric },
 }
 
 /// `class Cursor` plus its subclasses, as a single owning value.
@@ -801,7 +803,7 @@ impl Cursor {
     fn is_pointer_in_triangle_points(&self, p1: &Vec3f, p2: &Vec3f, p3: &Vec3f) -> bool {
         match &self.shape {
             // SinglePointCursor::is_pointer_in_triangle  // TriangleSelector.cpp:2185-2188
-            CursorShape::Sphere { center } | CursorShape::Circle { center } => SinglePointCursor::is_pointer_in_triangle(self, center, p1, p2, p3),
+            CursorShape::Sphere { center } | CursorShape::Circle { center } | CursorShape::Triangle { center, .. } => SinglePointCursor::is_pointer_in_triangle(self, center, p1, p2, p3),
             // HeightRange::is_pointer_in_triangle  // TriangleSelector.cpp:1141-1144 — return false
             CursorShape::HeightRange { .. } => HeightRange::is_pointer_in_triangle(self, p1, p2, p3),
             // DoublePointCursor::is_pointer_in_triangle  // TriangleSelector.cpp:2191-2195
@@ -837,6 +839,7 @@ impl Cursor {
             CursorShape::Capsule3D { first_center, second_center } => Capsule3D::is_mesh_point_inside(self, first_center, second_center, point),
             // Capsule2D::is_mesh_point_inside  // TriangleSelector.cpp:2130-2160
             CursorShape::Capsule2D { first_center, second_center } => Capsule2D::is_mesh_point_inside(self, first_center, second_center, point),
+            CursorShape::Triangle { barycentric, .. } => TriangleCursor::is_mesh_point_inside(barycentric, point),
         }
     }
 
@@ -853,6 +856,7 @@ impl Cursor {
             CursorShape::Capsule3D { first_center, second_center } => Capsule3D::is_edge_inside_cursor(self, first_center, second_center, tr, vertices),
             // Capsule2D::is_edge_inside_cursor  // TriangleSelector.cpp:2234-2286
             CursorShape::Capsule2D { first_center, second_center } => Capsule2D::is_edge_inside_cursor(self, first_center, second_center, tr, vertices),
+            CursorShape::Triangle { center, barycentric } => TriangleCursor::is_edge_inside_cursor(self, center, barycentric, tr, vertices),
         }
     }
 
@@ -865,6 +869,7 @@ impl Cursor {
             CursorShape::Capsule3D { .. } => Capsule3D::is_facet_visible(self, facet_idx, face_normals),
             CursorShape::Circle { .. } => Circle::is_facet_visible(self, facet_idx, face_normals),
             CursorShape::Capsule2D { .. } => Capsule2D::is_facet_visible(self, facet_idx, face_normals),
+            CursorShape::Triangle { .. } => TriangleCursor::is_facet_visible(self, facet_idx, face_normals),
         }
     }
 
@@ -1223,10 +1228,10 @@ fn eigen_fp() -> bool {
     crate::faithful_gate("TS_EIGEN_FP")
 }
 
-/// `Vec3f::dot` as the C++ build evaluates it (R880)
+/// `Vec3f::dot` as the C++ build evaluates it (R880), in the order of the engine's Eigen
 #[inline]
 fn eigen_dot_f32(a: &Vec3f, b: &Vec3f) -> f32 {
-    a.z.mul_add(b.z, a.x * b.x + a.y * b.y)
+    crate::geometry::geometry::eigen::vec3f_dot(&[a.x, a.y, a.z], &[b.x, b.y, b.z])
 }
 
 // TriangleSelector.cpp:224-243
@@ -1601,6 +1606,13 @@ impl TriangleSelector {
     // void select_patch(int facet_start, std::unique_ptr<Cursor> &&cursor, EnforcerBlockerType new_state, const Transform3d& trafo_no_translate, bool triangle_splitting, float highlight_by_angle_deg)
     // TriangleSelector.cpp:252-326
     pub fn select_patch(&mut self, facet_start: i32, cursor: Cursor, new_state: EnforcerBlockerType, trafo_no_translate: &Transform3d, triangle_splitting: bool, highlight_by_angle_deg: f32) {
+        self.select_patch_with(facet_start, cursor, new_state, trafo_no_translate, triangle_splitting, highlight_by_angle_deg, 0.2, false);
+    }
+
+    /// `select_patch` with what OrcaSlicer's differs in (OrcaSlicer TriangleSelector.cpp:301-374): the cap of the edge
+    /// limit (`max_edge_limit`, 0.05 there) and `select_partially`, which paints a triangle too small to be split.
+    #[allow(clippy::too_many_arguments)]
+    fn select_patch_with(&mut self, facet_start: i32, cursor: Cursor, new_state: EnforcerBlockerType, trafo_no_translate: &Transform3d, triangle_splitting: bool, highlight_by_angle_deg: f32, max_edge_limit: f32, select_partially: bool) {
         debug_assert!(facet_start < self.m_orig_size_indices); // TriangleSelector.cpp:254
 
         // Save current cursor center, squared radius and camera direction.
@@ -1614,7 +1626,7 @@ impl TriangleSelector {
             // TriangleSelector.cpp:265 — dynamic_cast<HeightRange*>
             let is_hr = matches!(self.m_cursor.as_ref().unwrap().shape, CursorShape::HeightRange { .. });
             if !is_hr {
-                self.set_edge_limit((cursor_radius_sqr.sqrt() / 5.0).min(0.2)); // TriangleSelector.cpp:267
+                self.set_edge_limit((cursor_radius_sqr.sqrt() / 5.0).min(max_edge_limit)); // TriangleSelector.cpp:267
                 self.m_old_cursor_radius_sqr = cursor_radius_sqr; // TriangleSelector.cpp:268
             } else {
                 self.set_edge_limit(0.1); // TriangleSelector.cpp:271
@@ -1674,7 +1686,7 @@ impl TriangleSelector {
                 let world_normal_z = (normal_matrix * facet_normal).normalize().z; // TriangleSelector.cpp:313
                 if !visited[facet as usize] && (highlight_by_angle_deg == 0.0 || world_normal_z < highlight_angle_limit) {
                     // TriangleSelector.cpp:314
-                    if self.select_triangle(facet, new_state, triangle_splitting) {
+                    if self.select_triangle(facet, new_state, triangle_splitting, select_partially) {
                         // TriangleSelector.cpp:315
                         // add neighboring facets to list to be processed later
                         for k in 0..3usize {
@@ -2039,7 +2051,7 @@ impl TriangleSelector {
 
     // bool select_triangle(int facet_idx, EnforcerBlockerType type, bool triangle_splitting)
     // TriangleSelector.cpp:585-613
-    fn select_triangle(&mut self, facet_idx: i32, ty: EnforcerBlockerType, triangle_splitting: bool) -> bool {
+    fn select_triangle(&mut self, facet_idx: i32, ty: EnforcerBlockerType, triangle_splitting: bool, select_partially: bool) -> bool {
         debug_assert!(facet_idx < self.m_triangles.len() as i32); // TriangleSelector.cpp:587
 
         if !self.m_triangles[facet_idx as usize].valid() {
@@ -2049,7 +2061,7 @@ impl TriangleSelector {
         let neighbors = self.m_neighbors[facet_idx as usize]; // TriangleSelector.cpp:592
         debug_assert!(self.verify_triangle_neighbors(&self.m_triangles[facet_idx as usize], &neighbors)); // TriangleSelector.cpp:593
 
-        if !self.select_triangle_recursive(facet_idx, &neighbors, ty, triangle_splitting) {
+        if !self.select_triangle_recursive(facet_idx, &neighbors, ty, triangle_splitting, select_partially) {
             return false; // TriangleSelector.cpp:595-596
         }
 
@@ -2470,7 +2482,7 @@ impl TriangleSelector {
 
     // bool select_triangle_recursive(int facet_idx, const Vec3i &neighbors, EnforcerBlockerType type, bool triangle_splitting)
     // TriangleSelector.cpp:935-986
-    fn select_triangle_recursive(&mut self, facet_idx: i32, neighbors: &Vec3i, ty: EnforcerBlockerType, triangle_splitting: bool) -> bool {
+    fn select_triangle_recursive(&mut self, facet_idx: i32, neighbors: &Vec3i, ty: EnforcerBlockerType, triangle_splitting: bool, select_partially: bool) -> bool {
         debug_assert!(facet_idx < self.m_triangles.len() as i32); // TriangleSelector.cpp:937
 
         if !self.m_triangles[facet_idx as usize].valid() {
@@ -2511,6 +2523,11 @@ impl TriangleSelector {
             } else if !self.m_triangles[facet_idx as usize].is_split() {
                 self.m_triangles[facet_idx as usize].set_state(ty); // TriangleSelector.cpp:969
             }
+            // OrcaSlicer TriangleSelector.cpp:1003-1006: what was not split takes the state whole.
+            if select_partially && !self.m_triangles[facet_idx as usize].is_split() {
+                self.m_triangles[facet_idx as usize].set_state(ty);
+                return true;
+            }
             // tr = &m_triangles[facet_idx]; // might have been invalidated by split_triangle(). (TriangleSelector.cpp:970)
 
             let num_of_children = self.m_triangles[facet_idx as usize].number_of_split_sides() + 1; // TriangleSelector.cpp:972
@@ -2522,7 +2539,7 @@ impl TriangleSelector {
                     let tr_clone = self.m_triangles[facet_idx as usize].clone();
                     let child = tr_clone.children[i as usize];
                     let cn = self.child_neighbors(&tr_clone, neighbors, i); // TriangleSelector.cpp:979
-                    self.select_triangle_recursive(child, &cn, ty, triangle_splitting);
+                    self.select_triangle_recursive(child, &cn, ty, triangle_splitting, select_partially);
                     // tr = &m_triangles[facet_idx]; // might have been invalidated (TriangleSelector.cpp:980)
                 }
             }
@@ -4230,4 +4247,258 @@ impl TriangleSelector {
             }
         }
     }
+}
+
+// ============================================================================
+// OrcaSlicer TriangleSelector.cpp:191-256 and 2351-2610: painting carried from one mesh onto another. Bambu Studio
+// has its own way (paint_reproject.rs); nothing but the caller chooses between the two.
+// ============================================================================
+
+/// OrcaSlicer TriangleSelector.cpp:194-251 `struct Barycentric`: the pre-computed barycentric resolver.
+#[derive(Debug, Clone, Copy)]
+pub struct Barycentric {
+    a_: Vec3f,
+    x1_: Vec3f,
+    x2_: Vec3f,
+}
+
+impl Barycentric {
+    fn new(a: &Vec3f, b: &Vec3f, c: &Vec3f) -> Self {
+        // Pre-compute denominator
+        let v0 = b - a;
+        let v1 = c - a;
+        let d00 = dotf(&v0, &v0);
+        let d01 = dotf(&v0, &v1);
+        let d11 = dotf(&v1, &v1);
+        let inv_denom = 1.0 / fms(d00, d11, d01, d01);
+        Self { a_: *a, x1_: (d11 * v0 - d01 * v1) * inv_denom, x2_: (d00 * v1 - d01 * v0) * inv_denom }
+    }
+
+    fn calc(&self, p: &Vec3f) -> Vec3f {
+        let v2 = p - self.a_;
+        let v = dotf(&v2, &self.x1_);
+        let w = dotf(&v2, &self.x2_);
+        let u = 1.0 - v - w;
+        Vec3f::new(u, v, w)
+    }
+
+    fn is_point_inside_triangle(&self, p: &Vec3f) -> bool {
+        self.calc(p).iter().all(|&cord| 0.0 <= cord && cord as f64 <= 1.0)
+    }
+}
+
+/// OrcaSlicer TriangleSelector.cpp:2351-2370 `segments_intersect_proj`.
+fn segments_intersect_proj(p1: &Vec3f, p2: &Vec3f, p3: &Vec3f, p4: &Vec3f, proj: (usize, usize)) -> bool {
+    let cross2d = |ax: f32, ay: f32, bx: f32, by: f32| fms(ax, by, ay, bx);
+    let (u_axis, v_axis) = proj;
+    let (u1, v1) = (p1[u_axis], p1[v_axis]);
+    let (u2, v2) = (p2[u_axis], p2[v_axis]);
+    let (u3, v3) = (p3[u_axis], p3[v_axis]);
+    let (u4, v4) = (p4[u_axis], p4[v_axis]);
+    let (ru, rv) = (u2 - u1, v2 - v1);
+    let (su, sv) = (u4 - u3, v4 - v3);
+    let denom = cross2d(ru, rv, su, sv);
+    if denom.abs() < 1e-10 {
+        return false;
+    }
+    let (dpu, dpv) = (u3 - u1, v3 - v1);
+    let t1 = cross2d(dpu, dpv, su, sv) / denom;
+    let t2 = cross2d(dpu, dpv, ru, rv) / denom;
+    (0.0..=1.0).contains(&t1) && (0.0..=1.0).contains(&t2)
+}
+
+/// OrcaSlicer TriangleSelector.cpp:2372-2507 `class TriangleCursor : public TriangleSelector::SinglePointCursor`:
+/// a cursor of the shape of one painted triangle.
+pub struct TriangleCursor;
+
+impl TriangleCursor {
+    const TOLERANCE: f32 = 0.01;
+
+    /// OrcaSlicer TriangleSelector.cpp:2388-2407 `build_cursor`
+    fn build_cursor(source_selector: &TriangleSelector, tri: &Triangle) -> Cursor {
+        let [pv0, pv1, pv2] = tri.verts_idxs.map(|index| source_selector.m_vertices[index as usize].v);
+
+        // Calculate the centroid of the triangle
+        let center = (pv0 + pv1 + pv2) / 3.0;
+
+        // Calculate the norm of the plane
+        let norm = source_selector.m_face_normals[tri.source_triangle as usize];
+
+        // Calculate the min distance from the centroid to every edges
+        let radius = Self::point_to_line_dist(&center, &pv0, &pv1)
+            .min(Self::point_to_line_dist(&center, &pv0, &pv2))
+            .min(Self::point_to_line_dist(&center, &pv1, &pv2))
+            .max(0.1);
+
+        let (base, center) = Cursor::single_point_new(&center, &(center + norm), radius, &Transform3d::identity(), &ClippingPlane::new());
+        Cursor { base, shape: CursorShape::Triangle { center, barycentric: Barycentric::new(&pv0, &pv1, &pv2) } }
+    }
+
+    fn is_mesh_point_inside(barycentric: &Barycentric, point: &Vec3f) -> bool {
+        barycentric.is_point_inside_triangle(point)
+    }
+
+    /// OrcaSlicer TriangleSelector.cpp:2414-2475
+    fn is_edge_inside_cursor(cursor: &Cursor, center: &Vec3f, barycentric: &Barycentric, tr: &Triangle, vertices: &[Vertex]) -> bool {
+        let tolerance = Self::TOLERANCE;
+        let mut pts_proj = [Vec3f::zeros(); 3]; // Projected point onto the plane
+        let mut pts_dist = [0f32; 3]; // Distance to the plane, positive means above, negative means below the plane
+        for i in 0..3 {
+            let mut p = vertices[tr.verts_idxs[i] as usize].v;
+            if !cursor.base.uniform_scaling {
+                p = transform_point_f32(&cursor.base.trafo, &p);
+            }
+            let diff = p - center;
+            pts_dist[i] = dotf(&diff, &cursor.base.dir);
+            pts_proj[i] = p - pts_dist[i] * cursor.base.dir;
+        }
+
+        for side in 0..3 {
+            let idx_a = side;
+            let idx_b = if side < 2 { side + 1 } else { 0 };
+
+            // If both ends at the same side and farther than tolerance, skip
+            let dist_a = pts_dist[idx_a];
+            let dist_b = pts_dist[idx_b];
+            if (dist_a > tolerance && dist_b > tolerance) || (dist_a < -tolerance && dist_b < -tolerance) {
+                continue;
+            }
+
+            // Find the projected line segment which has distance to the plane within the tolerance
+            let mut pt_a = pts_proj[idx_a];
+            let mut pt_b = pts_proj[idx_b];
+            if dist_a.abs() > tolerance {
+                pt_a = (tolerance - dist_b) / (dist_a - dist_b) * (pts_proj[idx_a] - pts_proj[idx_b]) + pts_proj[idx_b];
+            }
+            if dist_b.abs() > tolerance {
+                pt_b = (tolerance - dist_a) / (dist_b - dist_a) * (pts_proj[idx_b] - pts_proj[idx_a]) + pts_proj[idx_a];
+            }
+
+            // If any projected end is inside the triangle, then is in
+            if barycentric.is_point_inside_triangle(&pt_a) || barycentric.is_point_inside_triangle(&pt_b) {
+                return true;
+            }
+
+            // Otherwise see if the segment (pt_a, pt_b) intersects the triangle
+            let uvw_a = barycentric.calc(&pt_a);
+            let uvw_b = barycentric.calc(&pt_b);
+            let uvw_0 = Vec3f::new(1.0, 0.0, 0.0);
+            let uvw_1 = Vec3f::new(0.0, 1.0, 0.0);
+            let uvw_2 = Vec3f::new(0.0, 0.0, 1.0);
+            let proj = (0, 1);
+            if segments_intersect_proj(&uvw_a, &uvw_b, &uvw_0, &uvw_1, proj)
+                || segments_intersect_proj(&uvw_a, &uvw_b, &uvw_0, &uvw_2, proj)
+                || segments_intersect_proj(&uvw_a, &uvw_b, &uvw_1, &uvw_2, proj)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn is_facet_visible(cursor: &Cursor, facet_idx: i32, face_normals: &[Vec3f]) -> bool {
+        Self::check_normal(&face_normals[facet_idx as usize], &cursor.base.dir)
+    }
+
+    /// OrcaSlicer TriangleSelector.cpp:2484-2488, with `facet_angle_limit` = cos(5 degrees)
+    fn check_normal(facet_norm: &Vec3f, camera_dir: &Vec3f) -> bool {
+        let a = -dotf(facet_norm, camera_dir);
+        a.clamp(0.0, 1.0) as f64 >= deg2rad(5.0).cos()
+    }
+
+    /// `Eigen::ParametrizedLine<float, 3>::Through(a, b).distance(p)`
+    fn point_to_line_dist(p: &Vec3f, a: &Vec3f, b: &Vec3f) -> f32 {
+        let direction = (b - a).normalize();
+        let diff = p - a;
+        (diff - dotf(&direction, &diff) * direction).norm_squared().sqrt()
+    }
+}
+
+impl TriangleSelector {
+    /// OrcaSlicer TriangleSelector.cpp:2510-2610 `remap_painting`: painting of the source mesh remapped to the target
+    /// mesh by where the triangles lie. The C++ moves the target by a transform first, which is the identity for every
+    /// caller of this port (a mesh just set has no init shift), and may start from an existing painting, which none gives.
+    pub fn remap_painting(source_mesh: TriangleMesh, source_painting: &SerializedData, target_mesh: TriangleMesh) -> SerializedData {
+        if source_painting.1.is_empty() {
+            return SerializedData::default();
+        }
+
+        // 1. Deserialize source painting
+        let mut source_selector = TriangleSelector::new(source_mesh, 0.6);
+        source_selector.deserialize(source_painting, false, EnforcerBlockerType::EXTRUDER_MAX, EnforcerBlockerType::NONE, EnforcerBlockerType::NONE);
+
+        // 2. Extract painted geometry
+        let painted_triangles: Vec<&Triangle> =
+            source_selector.m_triangles.iter().filter(|tr| tr.valid() && !tr.is_split() && tr.get_state() != EnforcerBlockerType::NONE).collect();
+        if painted_triangles.is_empty() {
+            return SerializedData::default();
+        }
+
+        // 4. (the selector first: it holds the target's float vertices)
+        let mut target_selector = TriangleSelector::new(target_mesh, 0.6);
+        let its = target_selector.its();
+
+        // 3. Build AABB tree of target mesh so we could find nearest face quickly
+        let point = |v: &Vec3f| crate::geometry::Point3F::new(v.x as f64, v.y as f64, v.z as f64);
+        let vertices: Vec<_> = its.vertices.iter().map(point).collect();
+        let faces: Vec<[usize; 3]> = its.indices.iter().map(|f| [f[0] as usize, f[1] as usize, f[2] as usize]).collect();
+        let target_tree = crate::aabb_tree_indirect::build_aabb_tree_over_indexed_triangle_set_tree3f(&vertices, &faces);
+
+        // For each painted face, find the target faces it lies on, and apply the TriangleCursor to paint them
+        for tri in painted_triangles {
+            let pv = tri.verts_idxs.map(|index| source_selector.m_vertices[index as usize].v);
+            let mut min = pv[0];
+            let mut max = pv[0];
+            for v in &pv[1..] {
+                min = min.inf(v);
+                max = max.sup(v);
+            }
+            min -= Vec3f::repeat(TriangleCursor::TOLERANCE);
+            max += Vec3f::repeat(TriangleCursor::TOLERANCE);
+            let pt_bbox = crate::geometry::BoundingBox3F::from_points_minmax(point(&min), point(&max));
+
+            crate::aabb_tree_indirect::traverse(&target_tree, crate::aabb_tree_indirect::intersecting(pt_bbox), |node| {
+                let face_idx = node.idx;
+                if face_idx >= its.indices.len() {
+                    return true;
+                }
+                let norm_a = source_selector.m_face_normals[tri.source_triangle as usize];
+                let norm_b = target_selector.m_face_normals[face_idx];
+                let [ta, tb, tc] = faces[face_idx].map(|index| its.vertices[index]);
+                if TriangleCursor::check_normal(&norm_b, &-norm_a) && check_overlap(&pv, &[ta, tb, tc]) {
+                    // Paint this face
+                    let cursor = TriangleCursor::build_cursor(&source_selector, tri);
+                    target_selector.select_patch_with(face_idx as i32, cursor, tri.get_state(), &Transform3d::identity(), true, 0.0, 0.05, true);
+                }
+                true // continue traversal
+            });
+        }
+        target_selector.serialize()
+    }
+}
+
+/// OrcaSlicer TriangleSelector.cpp:2543-2583 `check_overlap`, a lambda of `remap_painting`: whether a paint triangle
+/// and a target triangle overlap.
+fn check_overlap(p: &[Vec3f; 3], t: &[Vec3f; 3]) -> bool {
+    let ([pa, pb, pc], [ta, tb, tc]) = (p, t);
+    // Check if any target vertex is inside the paint triangle, or any paint vertex inside the target triangle
+    if t.iter().any(|v| is_point_inside_triangle(v, pa, pb, pc)) || p.iter().any(|v| is_point_inside_triangle(v, ta, tb, tc)) {
+        return true;
+    }
+
+    // Check edge-edge intersections using dominant-axis 2D projection.
+    let n1 = crossf(&(pb - pa), &(pc - pa));
+    let n2 = crossf(&(tb - ta), &(tc - ta));
+    let n_abs = n1.abs() + n2.abs();
+    let axis = if n_abs.x >= n_abs.y && n_abs.x >= n_abs.z {
+        0
+    } else if n_abs.y >= n_abs.z {
+        1
+    } else {
+        2
+    };
+    let proj = ((axis + 1) % 3, (axis + 2) % 3);
+    [(pa, pb), (pb, pc), (pc, pa)]
+        .iter()
+        .any(|(a, b)| [(ta, tb), (tb, tc), (tc, ta)].iter().any(|(c, d)| segments_intersect_proj(a, b, c, d, proj)))
 }

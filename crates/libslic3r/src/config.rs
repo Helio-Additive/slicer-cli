@@ -6725,7 +6725,7 @@ fn json_type_name(v: &serde_json::Value) -> &'static str {
 /// `ifs >> j` of nlohmann::json over the bytes of a file, for the readers of Preset.cpp
 /// (get_version_from_json, get_values_from_json): `Err((true, what))` for a parse_error,
 /// `Err((false, what))` for the other exceptions.
-pub(crate) fn nlohmann_json_parse(data: &[u8]) -> Result<serde_json::Value, (bool, String)> {
+pub fn nlohmann_json_parse(data: &[u8]) -> Result<serde_json::Value, (bool, String)> {
     match nlohmann_json::parse(data) {
         Ok(v) => Ok(v),
         Err(nlohmann_json::Error::Parse(what)) => Err((true, what)),
@@ -6736,7 +6736,7 @@ pub(crate) fn nlohmann_json_parse(data: &[u8]) -> Result<serde_json::Value, (boo
 /// `nlohmann::json::parse(std::string)` of nlohmann::json 3.10.4 (strict: nothing may follow the
 /// value), with the lexer's correctly rounded `strtod` for floats: `Err(what)` where it throws.
 /// Desensitize.cpp's json_log and the assembly JSON readers call it.
-pub(crate) fn nlohmann_json_parse_strict(data: &[u8]) -> Result<serde_json::Value, String> {
+pub fn nlohmann_json_parse_strict(data: &[u8]) -> Result<serde_json::Value, String> {
     match nlohmann_json::parse_strict(data) {
         Ok(v) => Ok(v),
         Err(nlohmann_json::Error::Parse(what)) | Err(nlohmann_json::Error::Other(what)) => Err(what),
@@ -6744,7 +6744,7 @@ pub(crate) fn nlohmann_json_parse_strict(data: &[u8]) -> Result<serde_json::Valu
 }
 
 /// `nlohmann::json::type_name()`, for Preset.cpp.
-pub(crate) fn nlohmann_type_name(v: &serde_json::Value) -> &'static str {
+pub fn nlohmann_type_name(v: &serde_json::Value) -> &'static str {
     json_type_name(v)
 }
 

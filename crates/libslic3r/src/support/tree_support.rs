@@ -8798,7 +8798,15 @@ pub fn print_object_remove_bridges_from_contacts_with_flow(
             for overhang_part in overhang_regions_with_type.iter_mut() {
                 let part_bbox = BBoxCpp::of_expolygon(&overhang_part.0);
                 if !bridges_bbox.overlap(&part_bbox) {
-                    kept.push((std::mem::take(&mut overhang_part.0), overhang_part.1));
+                    // `Polygon(Polygon &&other) : MultiPoint(std::move(other.points))` (Polygon.hpp:29) copies:
+                    // MultiPoint takes `const Points &` only. The moved expolygon keeps its contour and loses
+                    // the vector of its holes.
+                    if crate::faithful_gate("MOVED_POLYGON_KEEPS_POINTS") {
+                        kept.push((overhang_part.0.clone(), overhang_part.1));
+                        overhang_part.0.holes.clear();
+                    } else {
+                        kept.push((std::mem::take(&mut overhang_part.0), overhang_part.1));
+                    }
                     continue;
                 }
                 let remaining: ExPolygons = scu::diff_ex_ep(std::slice::from_ref(&overhang_part.0), &all_bridges, ApplySafetyOffset::Yes);
@@ -8807,8 +8815,8 @@ pub fn print_object_remove_bridges_from_contacts_with_flow(
                     kept.push((expoly, overhang_part.1));
                 }
             }
-            // `kept.emplace_back(std::move(overhang_part.first), ...)` above leaves the expolygon of a part that
-            // was not trimmed empty in the list, which stays as it is when no part was trimmed.
+            // `kept.emplace_back(std::move(overhang_part.first), ...)` above leaves a part that was not trimmed
+            // without its holes in the list, which stays as it is when no part was trimmed.
             if any_trimmed {
                 *overhang_regions_with_type = kept;
             }

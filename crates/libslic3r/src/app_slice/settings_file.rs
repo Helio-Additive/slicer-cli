@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 
 /// cli_json_config.cpp:73-82, the keys of a profile that its loop over the file leaves to `ConfigBase::load_from_json`.
-const PROFILE_METADATA: [&str; 18] = [
+pub const PROFILE_METADATA: [&str; 18] = [
     "type", "name", "inherits", "from", "setting_id", "instantiation", "description", "compatible_printers",
     "compatible_prints", "include", "upward_compatible_machine", "printer_variant", "default_filament_profile",
     "default_print_profile", "filament_id", "version", "url", "is_custom_defined",
@@ -43,7 +43,7 @@ pub(super) fn read_json_config(settings_json: &Path, report: bool) -> Option<Val
 }
 
 /// cli_json_config.cpp:116-163: the text a value of the file is deserialized from. Empty: the key is left as it is.
-fn value_text(key: &str, value: &Value) -> String {
+pub fn value_text(key: &str, value: &Value) -> String {
     let number = |n: &serde_json::Number| format!("{:.6}", n.as_f64().unwrap_or(0.0));
     match value {
         Value::Array(items) => {
@@ -81,6 +81,11 @@ fn is_settings_form(value: &Value) -> bool {
 /// The value of an option in the form of a settings file: a list for an option of several values.
 fn settings_form(config: &DynamicPrintConfig, key: &str) -> Option<Value> {
     let option = config.option(key)?;
+    if crate::faithful_gate("SETTINGS_IN_FULL") {
+        if let Some(value) = super::numbers_in_full(option).ok().flatten() {
+            return Some(value);
+        }
+    }
     match option.as_vector_base().and_then(|vec| vec.vserialize().ok()) {
         Some(items) => Some(items.into()),
         None => ConfigBase::opt_serialize(config, key).ok().map(Value::String),
@@ -172,7 +177,7 @@ pub(super) fn load_json_config_and_unknown(settings_json: &Path, file: Value, re
 /// Gate MESH_STATE_FACTS (faithful): the facets the STL import dropped, which the engines no longer count
 /// (cli_model_load.cpp 806-812), and the edges and points that make a closed mesh no solid body, named apart from the
 /// open edges (838-859). `=0`: the reports of the front end before them.
-pub(super) fn note_mesh_state(object: &ModelObject, path: &str, name: &str) {
+pub fn note_mesh_state(object: &ModelObject, path: &str, name: &str) {
     let mesh = object.raw_mesh();
     let stats = mesh.stats();
     let fixed = &stats.repaired_errors;

@@ -15,17 +15,11 @@ pub const NOT_CARRIED_OUT: &[&str] = &[
     "estimate-mode", "export-settings", "info", "min-save",
     // Settings files, presets and projects
     "allow-mix-temp", "allow-newer-file", "allow-substitution", "check-preset", "downward-check", "downward-settings", "filament",
-    "filament-preset", "list-presets", "load-custom-gcodes", "load-defaultfila", "load-filament-ids", "load-filaments",
+    "filament-preset", "list-presets", "load-defaultfila", "load-filament-ids", "load-filaments",
     "load-settings", "machine", "old-to-new-filament-map", "printer", "printer-preset", "process", "process-preset",
     "switch-process", "uptodate", "uptodate-filaments", "uptodate-settings", "user-presets",
     // What is done to the model, the plates and their arrangement
-    "align-to-y-axis", "allow-multicolor-oneplate", "arrange", "assemble", "avoid-extrusion-cali-region", "clone-objects",
-    "convert-unit", "enable-timelapse", "ensure-on-bed", "ground-face-normal", "ground-face-point", "ground-largest-face",
-    "import-positions", "layout", "layout-plan", "load-assemble-list", "orient", "plate", "repair", "repetitions",
-    "replace-filament", "rotate", "rotate-x", "rotate-y", "scale", "simplify", "simplify-keep-paint", "simplify-objects",
-    "simplify-ratio", "simplify-triangles", "skip-objects",
-    // Calibration
-    "calib-end", "calib-extruder-id", "calib-mode", "calib-no-numbers", "calib-start", "calib-step",
+    "repair", "replace-filament",
     // Print settings with a step of their own (cli_plate_settings.cpp, cli_nozzle_options.cpp, cli_load_settings.cpp)
     "ams-nozzle-idx", "extruder-nozzle-count", "extruder-nozzle-diameter", "extruder-nozzle-slot", "extruder-nozzle-volume-type",
     "filament-colour", "filament-map", "filament-map-mode", "filament-nozzle-map", "filament-volume-map", "filament-volume-type",
@@ -36,6 +30,16 @@ pub const NOT_CARRIED_OUT: &[&str] = &[
 const GATES: &[(&str, &[&str])] = &[
     ("CLI_GEOMETRY_OPTIONS", &["layer-height", "wall-loops", "sparse-infill-density", "perimeters", "infill"]),
     ("CLI_LEGACY_GCODE", &["no-normalize-legacy-gcode"]),
+    (
+        "CLI_MODEL_STEP_FLAGS",
+        &[
+            "align-to-y-axis", "allow-multicolor-oneplate", "arrange", "assemble", "avoid-extrusion-cali-region", "calib-end",
+            "calib-extruder-id", "calib-mode", "calib-no-numbers", "calib-start", "calib-step", "clone-objects", "convert-unit",
+            "enable-timelapse", "ensure-on-bed", "ground-face-normal", "ground-face-point", "ground-largest-face", "import-positions", "layout",
+            "layout-plan", "load-assemble-list", "load-custom-gcodes", "orient", "plate", "repetitions", "rotate", "rotate-x", "rotate-y",
+            "scale", "simplify", "simplify-keep-paint", "simplify-objects", "simplify-ratio", "simplify-triangles", "skip-objects",
+        ],
+    ),
     ("CLI_NOZZLE_DIAMETER", &["nozzle-diameter"]),
     ("CLI_NOZZLE_OVERRIDE", &["nozzle"]),
     ("CLI_NO_CHECK_FLAG", &["no-check", "allow-rotations"]),

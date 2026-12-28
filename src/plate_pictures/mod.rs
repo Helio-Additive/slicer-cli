@@ -12,7 +12,7 @@ use std::path::Path;
 
 use gl_offscreen::{Context, Current, FramebufferNames, Target, VertexArray};
 use libslic3r::bounding_box::BoundingBoxf3;
-use libslic3r::config::{ConfigBase, ConfigOptionPoints, ConfigOptionResolver, ConfigOptionStrings};
+use libslic3r::config::{ConfigOptionPoints, ConfigOptionResolver, ConfigOptionStrings};
 use libslic3r::gcode::thumbnail_data::{ThumbnailData, ThumbnailsList, Vec2ds};
 use libslic3r::geometry::Vec3d;
 use libslic3r::model::Model;

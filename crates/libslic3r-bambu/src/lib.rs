@@ -735,6 +735,22 @@ impl Engine for BambuStudio {
         (18, 25)
     }
 
+    fn texture_displacement_layers(&self) -> usize {
+        0
+    }
+
+    fn orient_rules(&self) -> ::libslic3r::orient::OrientRules {
+        ::libslic3r::orient::OrientRules::AREA_PARAMS
+    }
+
+    fn simplify_keeps_link_condition(&self) -> bool {
+        true
+    }
+
+    fn refusal_names_allow_rotations(&self) -> bool {
+        false
+    }
+
     fn belt(&self, _print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn ::libslic3r::engine::Belt> {
         None
     }
@@ -1040,6 +1056,40 @@ impl Engine for BambuStudio {
         None
     }
 
+    fn front_end_project_towers(
+        &self, _job: &::libslic3r::app_slice::cli_plate_plan::ProjectTowers<'_>, _config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+    ) -> Option<Vec<(usize, ::libslic3r::app_slice::cli_plate_plan::PlacedTower)>> {
+        None
+    }
+
+    fn front_end_assemble_tower(
+        &self, _global_model: &::libslic3r::model::Model, _config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig, _plate_index: usize,
+        _filaments: usize, _plate_size: (i32, i32),
+    ) -> Option<::libslic3r::app_slice::cli_plate_plan::PlacedTower> {
+        None
+    }
+
+    /// Model.cpp:4287-4289
+    fn obj_vertex_colors_leave_unpainted(&self, corners: [i32; 3], _first_extruder_id: Option<u8>) -> bool {
+        corners.iter().all(|&filament| filament <= 1)
+    }
+
+    /// Model.cpp:4370
+    fn obj_face_color_leaves_unpainted(&self, filament_id: i32, _first_extruder_id: Option<u8>) -> bool {
+        filament_id < 1
+    }
+
+    fn front_end_assemble_tower_inside_plate(
+        &self, _model: &::libslic3r::model::Model, _config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig, _plate_index: usize,
+    ) -> bool {
+        false
+    }
+
+    fn front_end_keeps_empty_plates_between(&self) -> bool {
+        // PartPlate.cpp 6837-6858
+        false
+    }
+
     fn conflict_check_copies(&self) -> ::libslic3r::engine::ConflictCheckCopies {
         // ConflictChecker.cpp 223-252: `objs.size() <= 1 && !wtdptr` leaves the check out, then every instance gets its buckets
         ::libslic3r::engine::ConflictCheckCopies::AllOfSeveralObjects
@@ -1048,6 +1098,11 @@ impl Engine for BambuStudio {
     fn conflict_check_skips_own_layer_heights(&self) -> bool {
         // Print.cpp 2802: the condition is commented out
         false
+    }
+
+    fn shared_objects_have_same_layer_heights(&self) -> bool {
+        // Print.cpp 2220-2262
+        true
     }
 
     fn tree_support_coverage_is_checked(&self) -> bool {

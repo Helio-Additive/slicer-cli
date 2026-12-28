@@ -7,6 +7,8 @@ use crate::g_code_writer::{gcode_flavor, GCodeWriter, LiftType};
 use crate::print::{scaled_epsilon, Print, PrintInstance};
 use crate::print_config::enums::{GCodeFlavor, InfillPattern, RetractLiftEnforceType};
 use crate::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
+use libslic3r::bounding_box::BoundingBoxf;
+use libslic3r::calib::CalibMode;
 use libslic3r::clipper::libcxx_sort;
 use libslic3r::clipper_utils;
 use libslic3r::config::{ConfigEnum, ConfigOptionBool, ConfigOptionFloat, ConfigOptionInt, DynamicConfig};
@@ -768,6 +770,17 @@ impl<'a> GCode<'a> {
         }
         let print = self.print;
         let gflavor = gcode_flavor(print.config());
+        // Orca: check if we are in pa calib mode
+        if self.calib_mode() == CalibMode::PALine {
+            let mut bbox_bed = BoundingBoxf::new_from_points_slice(print.config().points("printable_area"));
+            bbox_bed.offset(-25.0);
+            let (min, max) = (bbox_bed.min, bbox_bed.max);
+            // The corners are whole numbers, as `Point` holds them.
+            let corner = |x: f64, y: f64| format!("[{},{}]", ostream_double(x.round()), ostream_double(y.round()));
+            let first = corner(min.x, min.y);
+            let polygon = [first.clone(), corner(max.x, min.y), corner(max.x, max.y), corner(min.x, max.y), first].join(",");
+            return format!("EXCLUDE_OBJECT_DEFINE NAME=Orca-PA-Calibration-Test CENTER=0,0 POLYGON=[{polygon}]\n");
+        }
         for inst in print.instances() {
             let center = inst.get_bounding_box().center();
             let center = print.translate_to_print_space(Vec2d::new(center.x, center.y));

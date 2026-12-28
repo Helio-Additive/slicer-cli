@@ -254,8 +254,12 @@ impl ToolOrderingPrint for AppliedPrint<'_> {
             .collect()
     }
     fn calib_params(&self) -> ToolOrderingCalibParams {
-        // `slicer_cli` sets calibration parameters only for its calibration modes, which take no project.
-        ToolOrderingCalibParams::default()
+        // Print.hpp:1183. The front end's calibrations name no Bowden extruder (`has_bowden_extruder` stays false).
+        self.print.borrow().m_calib_params.as_ref().map_or_else(ToolOrderingCalibParams::default, |params| ToolOrderingCalibParams {
+            extruder_id: params.extruder_id as _,
+            has_bowden_extruder: false,
+            mode: params.mode,
+        })
     }
     fn get_extruder_filament_info(&self) -> &[Vec<ToolOrderingPrintConfig>] {
         &self.ext_info
@@ -349,7 +353,10 @@ fn measure_objects(print: &mut faithful::Print, live: &mut [PrintObject], first_
                 all.extend(filaments);
             }
         }
-        for (filament, extruder_time) in object.calc_estimated_filament_print_time(print) {
+        // Print.cpp:2555: a calibration has no print times.
+        let calibrates = print.m_calib_params.as_ref().is_some_and(|params| params.mode != crate::calib::CalibMode::None);
+        let times = if calibrates { HashMap::new() } else { object.calc_estimated_filament_print_time(print) };
+        for (filament, extruder_time) in times {
             for (extruder, time) in extruder_time {
                 *filament_print_time.entry(filament).or_default().entry(extruder).or_insert(0.0) += time;
             }

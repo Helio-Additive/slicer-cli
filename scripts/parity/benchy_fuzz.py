@@ -231,6 +231,9 @@ class Fuzz:
         for n, role in ((2, 'sparse_infill'), (3, 'solid_infill')):
             key = next((k for k in (role + '_filament', role + '_filament_id') if k in b), None)
             if key and n <= filaments_of(b): b[key] = str(n)
+        # a start G-code may draw random numbers, which differ from run to run: the lower bound stands for them
+        fixed = lambda x: [fixed(y) for y in x] if isinstance(x, list) else re.sub(r'\{\s*random\(\s*(-?[\d.]+)\s*,[^()]*\)\s*\}', r'\1', x) if isinstance(x, str) else x
+        b = {k: fixed(v) if 'gcode' in k else v for k, v in b.items()}
         json.dump(b, open(f, 'w'), indent=1, sort_keys=True); shutil.rmtree(w)
 
     # ---- one slice

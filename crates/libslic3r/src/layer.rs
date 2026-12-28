@@ -127,7 +127,8 @@ fn conformal_fill_surface(
     }
     // Fill.cpp:787-789
     f.link_max_length = link_max_length;
-    f.loop_clipping = crate::scale(params.flow.nozzle_diameter() * 0.15);
+    // `coord_t(scale_(nozzle_diameter) * LOOP_CLIPPING_LENGTH_OVER_NOZZLE_DIAMETER)`
+    f.loop_clipping = (crate::libslic3r::scale_macro(params.flow.nozzle_diameter()) * 0.15) as crate::Coord;
     // Fill.cpp:844 — f->spacing = surface_fill.params.spacing;
     f.spacing = params.spacing;
     // Fill.cpp:791-811 — the FillParams.
@@ -1620,7 +1621,7 @@ impl LayerRegion {
             // (PerimeterGenerator.cpp:911). ExPolygon::douglas_peucker takes the
             // *scaled* tolerance directly (forwards to MultiPoint::_douglas_peucker
             // without rescale), so scale print_config.resolution here.
-            let scaled_resolution = crate::scale(print_config.resolution) as f64;
+            let scaled_resolution = crate::libslic3r::scale_macro(print_config.resolution);
             let surface_simplify_resolution = if config.fuzzy_skin_type
                 == crate::region_config::FuzzySkinType::None
                 && (print_config.arc_fitting_enabled
@@ -2499,6 +2500,14 @@ impl Layer {
     /// Layer.hpp:205
     pub fn set_id(&mut self, id: usize) {
         self.id = id;
+        // LAYER_ID_OF_REGIONS (faithful): a region of the C++ asks its layer (`m_layer->id()`, LayerRegion.cpp 28), so
+        // its number moves with the layer's. `=0`: the regions keep the number they were made with, so the first layer
+        // left after empty bottom layers were removed (PrintObjectSlice.cpp 1046-1053) had the walls of a later one.
+        if crate::faithful_gate("LAYER_ID_OF_REGIONS") {
+            for region in &mut self.regions {
+                region.set_layer_id(id);
+            }
+        }
     }
 
     /// R1031: record the id of the object's first layer (`object()->get_layer(0)->id()`), set by the raft lift.
@@ -4094,7 +4103,7 @@ impl Layer {
                 //   * LOOP_CLIPPING_LENGTH_OVER_NOZZLE_DIAMETER), const = 0.15
                 //   (libslic3r.h:62).
                 let loop_clipping =
-                    crate::scale(surface_fill.params.flow.nozzle_diameter() * 0.15);
+                    (crate::libslic3r::scale_macro(surface_fill.params.flow.nozzle_diameter()) * 0.15) as crate::Coord;
 
                 // Fill.cpp:700-712 — the FillParams the filler reads.
                 let mut fp = crate::fill::FillParams::new();
@@ -5083,7 +5092,7 @@ impl Layer {
                         }
                         // FillGyroid.cpp:188-195 — drop very small bits, but keep lines that
                         // connect thin walls: minlength = scale_(0.8 * this->spacing).
-                        let minlength = crate::scale(0.8 * raw_line_spacing);
+                        let minlength = crate::libslic3r::scale_macro(0.8 * raw_line_spacing);
                         clipped_pls
                             .into_iter()
                             .filter(|pl| pl.length() >= minlength as f64)

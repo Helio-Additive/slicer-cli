@@ -7,7 +7,7 @@ pub mod nfpplacer;
 
 use self::nfpplacer::{convex_hull_shapes, pack_items, NofitPolyPlacer, PlacerRules};
 use libslic3r::arrange::libnest2d::{
-    bounding_box_of_boxes, distance, fit_into_box_rotation_by, min_area_bounding_box, NfpPConfig, NfpPConfigAlignment, RotatedBox, _Box, _Item,
+    bounding_box_of_boxes, distance, fit_into_box_rotation_by, is_inside_shape_box, is_inside_shape_circle, min_area_bounding_box, NfpPConfig, NfpPConfigAlignment, RotatedBox, _Box, _Item,
     LARGE_COST_TO_REJECT,
 };
 use libslic3r::arrange::nfpplacer::{bounding_box_shapes, overfit_box_box, shape_within, NestBin};
@@ -47,10 +47,23 @@ pub struct ArrangeRules {
     /// The last word on the order of the items of a print by object. OrcaSlicer takes two areas within a fifth as the same and
     /// goes by the filament then.
     pub similar_areas_by_filament: bool,
+    /// Whether a fixed item that is no virtual one takes part: Arrange.cpp:930-941 `remove_large_items` leaves out the ones that are
+    /// not wholly on the bed, OrcaSlicer's `remove_items_outside_bin` (its Arrange.cpp:1227-1241) those wholly outside.
+    pub keeps_fixed_item: fn(&_Item, &NestBin) -> bool,
 }
 
 pub const RULES: ArrangeRules =
-    ArrangeRules { placer: PlacerRules { should_check_collision: |_, _| true, pile_stays_on_bin: false }, similar_areas_by_filament: false };
+    ArrangeRules { placer: PlacerRules { should_check_collision: |_, _| true, pile_stays_on_bin: false }, similar_areas_by_filament: false, keeps_fixed_item: is_inside_bin };
+
+/// `sl::isInside(item.transformedShape(), bin)`
+fn is_inside_bin(item: &_Item, bin: &NestBin) -> bool {
+    let shape = item.transformed_shape();
+    match bin {
+        NestBin::Box(bin) => is_inside_shape_box(&shape, bin),
+        NestBin::Circle(bin) => is_inside_shape_circle(&shape, bin),
+        NestBin::Polygon(bin) => libslic3r::clipper_calls::diff_ex(&shape, bin).is_empty(),
+    }
+}
 
 /// `scaled<coord_t>(double)`
 pub fn scaled(v: f64) -> Coord {
@@ -73,8 +86,18 @@ pub fn update_arrange_params(params: &mut ArrangeParams, skirt_distance: f32) {
 
 /// PrintConfig.cpp:9510-9517 `has_skirt`
 pub fn has_skirt(config: &DynamicPrintConfig) -> bool {
-    let draft_shield = config.option("draft_shield").is_some() && config.int("draft_shield") != 0;
-    (config.int("skirt_height") > 0 && config.int("skirt_loops") > 0) || draft_shield
+    // The settings of a layout request need not state them.
+    let above_zero = |key: &str| config.option(key).is_some() && config.int(key) > 0;
+    (above_zero("skirt_height") && above_zero("skirt_loops")) || above_zero("draft_shield")
+}
+
+/// PrintConfig.cpp:9518-9520 `get_real_skirt_dist`
+pub fn get_real_skirt_dist(config: &DynamicPrintConfig) -> f32 {
+    if has_skirt(config) {
+        config.float("skirt_distance") as f32
+    } else {
+        0.0
+    }
 }
 
 /// Arrange.cpp:103-111, printing by object: the distance the extruder needs between the parts. `short` is the one that parts
@@ -106,7 +129,7 @@ pub fn inflate_selected_items(selected: &mut ArrangePolygons, params: &ArrangePa
 }
 
 /// Arrange.cpp:101-133 `update_selected_items_inflation`
-fn update_selected_items_inflation(selected: &mut ArrangePolygons, bed: &Points, params: &mut ArrangeParams) {
+pub fn update_selected_items_inflation(selected: &mut ArrangePolygons, bed: &Points, params: &mut ArrangeParams) {
     // do not inflate brim_width. Objects are allowed to have overlapped brim.
     let bedbb = BoundingBox::from_points(&get_shrink_bedpts(bed, params));
     if params.is_seq_print {
@@ -232,8 +255,7 @@ pub fn get_shrink_bedpts(bed: &Points, params: &ArrangeParams) -> Points {
 pub fn update_params_and_items(
     config: &DynamicPrintConfig, bed: &Points, selected: &mut ArrangePolygons, unselected: &mut ArrangePolygons, params: &mut ArrangeParams,
 ) -> Points {
-    // PrintConfig.cpp:9518-9520 `get_real_skirt_dist`
-    update_arrange_params(params, if has_skirt(config) { config.float("skirt_distance") as f32 } else { 0.0 });
+    update_arrange_params(params, get_real_skirt_dist(config));
     // for sequential print, we need to inflate the bed because clearance_radius is so large
     if params.is_seq_print {
         params.bed_shrink_x -= params.cleareance_radius / 2.0;
@@ -647,16 +669,16 @@ fn _arrange(shapes: &mut Vec<_Item>, excludes: Vec<_Item>, bin: &NestBin, params
         }
     }
 
-    // `remove_large_items`, or OrcaSlicer's `remove_items_outside_bin`, leave virtual items in, and the command line has no others.
     let placed = shapes.len();
-    shapes.extend(excludes.into_iter().map(|mut item| {
+    let excludes = excludes.into_iter().filter(|item| item.is_virt_object || (rules.keeps_fixed_item)(item, bin));
+    shapes.extend(excludes.map(|mut item| {
         let bin_id = item.bin_id();
         item.mark_as_fixed_in_bin(bin_id);
         item
     }));
     // `preload(excludes)` counts the fixed items, and `operator()` all of them.
     state.borrow_mut().m_item_count = 2 * shapes.len() - placed;
-    pack_items(shapes, bin, &pconf, rules.placer);
+    pack_items(shapes, bin, &pconf, rules.placer, params.progressind.as_deref());
     shapes.truncate(placed);
     for itm in shapes {
         itm.set_inflation(0);
@@ -692,6 +714,10 @@ pub fn arrange(arrangables: &mut ArrangePolygons, excludes: &ArrangePolygons, be
 
 /// PrintConfig.cpp:9464-9480 `get_bed_shape`
 pub fn get_bed_shape(config: &DynamicPrintConfig) -> Points {
+    if config.option("printable_area").is_none() {
+        // The bed shape is missing, so an infinite one has to be used. No profile states a "center".
+        return Points::new();
+    }
     // to_points(make_counter_clockwise(printable_area)): Point(double, double) rounds.
     let area = config.points("printable_area");
     let mut bed = libslic3r::geometry::Polygon::from_points(
@@ -703,28 +729,26 @@ pub fn get_bed_shape(config: &DynamicPrintConfig) -> Points {
     bed.points
 }
 
-/// ModelArrange.cpp:119-185 `get_instance_arrange_poly`, with `volume_extruders`, the engine's `ModelVolume::get_extruders()`.
-/// `unique`: OrcaSlicer leaves a filament out that follows itself (Model.cpp:3978).
-pub fn get_instance_arrange_poly(
+/// Model.cpp:3634-3682 `ModelInstance::get_arrange_polygon(ap, config)`: the outline as the part stands but for its turn about Z,
+/// which is the item's rotation. The filaments go after those that `ap` has. `volume_extruders` is the engine's
+/// `ModelVolume::get_extruders()`. `unique`: OrcaSlicer leaves a filament out that follows itself (Model.cpp:3978).
+pub fn get_arrange_polygon(
     object: &ModelObject, instance: &ModelInstance, config: &DynamicPrintConfig, volume_extruders: fn(&ModelVolume, &ModelObject) -> Vec<i32>, unique: bool,
-) -> ArrangePolygon {
-    // Model.cpp:3634-3682 `ModelInstance::get_arrange_polygon`: the outline as the part stands but for its turn about Z, which is
-    // the item's rotation.
+    ap: &mut ArrangePolygon,
+) {
     let rotation = instance.get_rotation();
     let mut t = *instance.get_transformation();
     t.set_offset(&Vec3d::new(0.0, 0.0, instance.get_offset_axis(Axis::Z)));
     t.set_rotation(&Vec3d::new(rotation.x, rotation.y, 0.0));
-    let mut ap = ArrangePolygon::default();
     ap.poly.contour = object.convex_hull_2d(&t.matrix());
     ap.translation = Point::new(scaled(instance.get_offset_axis(Axis::X)), scaled(instance.get_offset_axis(Axis::Y)));
     ap.rotation = rotation.z;
 
     //BBS: add materials related information
-    ap.extrude_ids = object.volumes.iter().filter(|volume| volume.is_model_part()).flat_map(|volume| volume_extruders(volume, object)).collect();
+    ap.extrude_ids.extend(object.volumes.iter().filter(|volume| volume.is_model_part()).flat_map(|volume| volume_extruders(volume, object)));
     // get per-object support extruders
     let of_object = |key: &str| object.get_config_value(config, key);
-    let enable_support = of_object("enable_support").is_some_and(|opt| opt.get_bool().unwrap_or(false));
-    if enable_support {
+    if of_object("enable_support").is_some_and(|opt| opt.get_bool().unwrap_or(false)) {
         // id==0 means follow previous material, so need not be recorded
         let of_support = ["support_filament", "support_interface_filament"].into_iter().filter_map(of_object);
         ap.extrude_ids.extend(of_support.filter_map(|opt| opt.get_int().ok()).filter(|&id| id > 0));
@@ -735,6 +759,33 @@ pub fn get_instance_arrange_poly(
     if ap.extrude_ids.is_empty() {
         ap.extrude_ids.push(1); // the default extruder
     }
+}
+
+/// ModelArrange.cpp:10-27 `get_arrange_polys(model, instances)`: one item is filled again for every instance, so the filaments of
+/// those before it stay in it.
+pub fn get_arrange_polys(
+    model: &libslic3r::model::Model, instances: &mut Vec<(usize, usize)>, volume_extruders: fn(&ModelVolume, &ModelObject) -> Vec<i32>, unique: bool,
+) -> ArrangePolygons {
+    let (mut input, mut ap, config) = (ArrangePolygons::new(), ArrangePolygon::default(), DynamicPrintConfig::default());
+    instances.clear();
+    for (oi, object) in model.objects.iter().enumerate() {
+        for (ii, instance) in object.instances.iter().enumerate() {
+            get_arrange_polygon(object, instance, &config, volume_extruders, unique, &mut ap);
+            input.push(ap.clone());
+            instances.push((oi, ii));
+        }
+    }
+    input
+}
+
+/// ModelArrange.cpp:119-185 `get_instance_arrange_poly`
+pub fn get_instance_arrange_poly(
+    object: &ModelObject, instance: &ModelInstance, config: &DynamicPrintConfig, volume_extruders: fn(&ModelVolume, &ModelObject) -> Vec<i32>, unique: bool,
+) -> ArrangePolygon {
+    let mut ap = ArrangePolygon::default();
+    get_arrange_polygon(object, instance, config, volume_extruders, unique, &mut ap);
+    let of_object = |key: &str| object.get_config_value(config, key);
+    let enable_support = of_object("enable_support").is_some_and(|opt| opt.get_bool().unwrap_or(false));
 
     ap.bed_idx = 0;
     let filaments = ap.extrude_ids.clone();

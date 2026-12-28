@@ -116,6 +116,21 @@ pub enum CalibMode {
     RetractionTower,
 }
 
+impl CalibMode {
+    /// src/calib_args.cpp:28-38 `calib_mode_name`
+    pub fn command_line_name(self) -> &'static str {
+        match self {
+            CalibMode::None => "none",
+            CalibMode::TempTower => "temp_tower",
+            CalibMode::RetractionTower => "retraction_tower",
+            CalibMode::PALine => "pressure_advance_line",
+            CalibMode::PAPattern => "pressure_advance_pattern",
+            CalibMode::PATower => "pressure_advance_tower",
+            _ => "unsupported",
+        }
+    }
+}
+
 impl Default for CalibMode {
     fn default() -> Self {
         CalibMode::None
@@ -969,6 +984,50 @@ pub struct CalibPressureAdvance {
     /// Maximum number length for labels
     /// Calib.hpp:220
     pub max_number_len: usize,
+
+    /// What OrcaSlicer and Snapmaker Orca do differently, `None` for Bambu Studio.
+    pub orca: Option<OrcaDrawing>,
+}
+
+/// The drawing of OrcaSlicer's and Snapmaker Orca's calib.cpp where it is not Bambu Studio's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OrcaDrawing {
+    /// `m_number_len`: how many characters a label has.
+    pub number_len: usize,
+    /// What `draw_line` extrudes per millimetre: `DrawBoxOptArgs::e_per_mm`, or what the line works out itself.
+    pub line_e_per_mm: f64,
+}
+
+/// What the drawing asks of an engine's `GCodeWriter`.
+pub trait CalibWriter {
+    /// `retract()`
+    fn retract_for_travel(&mut self) -> String;
+    /// `unretract()`
+    fn unretract_after_travel(&mut self) -> String;
+    /// `travel_to_xy(point, comment)`
+    fn move_to_xy(&mut self, point: PointF, comment: &str) -> String;
+    /// `set_speed(speed)`
+    fn set_line_speed(&mut self, speed: f64) -> String;
+    /// `extrude_to_xy(point, dE, comment)`
+    fn draw_to_xy(&mut self, point: PointF, d_e: f64, comment: &str) -> String;
+}
+
+impl CalibWriter for GCodeWriter {
+    fn retract_for_travel(&mut self) -> String {
+        self.retract(false)
+    }
+    fn unretract_after_travel(&mut self) -> String {
+        self.unretract(0.0)
+    }
+    fn move_to_xy(&mut self, point: PointF, comment: &str) -> String {
+        self.travel_to_xy(point, comment)
+    }
+    fn set_line_speed(&mut self, speed: f64) -> String {
+        self.set_speed(speed, "", "")
+    }
+    fn draw_to_xy(&mut self, point: PointF, d_e: f64, comment: &str) -> String {
+        self.extrude_to_xy(point, d_e, comment, false)
+    }
 }
 
 impl CalibPressureAdvance {
@@ -984,6 +1043,7 @@ impl CalibPressureAdvance {
             digit_segment_len: 2.0,
             digit_gap_len: 1.0,
             max_number_len: 5,
+            orca: None,
         }
     }
 
@@ -1044,6 +1104,11 @@ impl CalibPressureAdvance {
     /// Calib.hpp:201
     /// Calib.cpp:41-48
     pub fn convert_number_to_string(&self, num: f64) -> String {
+        if let Some(orca) = self.orca {
+            // OrcaSlicer calib.cpp:79-94: a number under 1000 leaves one character for the decimal separator.
+            let precision = if num >= 1000. { orca.number_len } else { orca.number_len - 1 };
+            return crate::g_code_writer::format_g(num, precision);
+        }
         // Calib.cpp:43 — std::to_string(double) formats with %f (6 decimals).
         let mut s_number = format!("{:.6}", num);
         // Calib.cpp:44 — erase trailing zeros.
@@ -1099,14 +1164,14 @@ impl CalibPressureAdvance {
 
     /// Calib.cpp:20-31 `std::string CalibPressureAdvance::move_to(Vec2d pt, GCodeWriter &writer,
     /// std::string comment)`
-    pub fn move_to(&mut self, pt: PointF, writer: &mut GCodeWriter, comment: &str) -> String {
+    pub fn move_to<W: CalibWriter>(&mut self, pt: PointF, writer: &mut W, comment: &str) -> String {
         // Calib.cpp:22
         let mut gcode = String::new();
 
         // Calib.cpp:24-26
-        gcode += &writer.retract(false);
-        gcode += &writer.travel_to_xy(pt, comment);
-        gcode += &writer.unretract(0.0);
+        gcode += &writer.retract_for_travel();
+        gcode += &writer.move_to_xy(pt, comment);
+        gcode += &writer.unretract_after_travel();
 
         // Calib.cpp:28
         self.last_pos = (pt.x, pt.y, 0.0);
@@ -1119,7 +1184,7 @@ impl CalibPressureAdvance {
     /// char c, CalibPressureAdvance::DrawDigitMode mode, double line_width, double e_per_mm,
     /// GCodeWriter &writer)`
     #[allow(clippy::too_many_arguments)]
-    pub fn draw_digit(
+    pub fn draw_digit<W: CalibWriter>(
         &mut self,
         startx: f64,
         starty: f64,
@@ -1127,7 +1192,7 @@ impl CalibPressureAdvance {
         mode: DrawDigitMode,
         line_width: f64,
         e_per_mm: f64,
-        writer: &mut GCodeWriter,
+        writer: &mut W,
     ) -> String {
         // Calib.cpp:53-54
         let len = self.digit_segment_len;
@@ -1196,78 +1261,78 @@ impl CalibPressureAdvance {
         match c {
             b'0' => {
                 gcode += &self.move_to(p0, writer, "Glyph: 0");
-                gcode += &writer.extrude_to_xy(p1, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p5, two_d_e, "", false);
-                gcode += &writer.extrude_to_xy(p4, d_e, "", false);
-                gcode += &writer.extrude_to_xy(gap_p0_toward_p3, two_d_e, "", false);
+                gcode += &writer.draw_to_xy(p1, d_e, "");
+                gcode += &writer.draw_to_xy(p5, two_d_e, "");
+                gcode += &writer.draw_to_xy(p4, d_e, "");
+                gcode += &writer.draw_to_xy(gap_p0_toward_p3, two_d_e, "");
             }
             b'1' => {
                 gcode += &self.move_to(p0_5, writer, "Glyph: 1");
-                gcode += &writer.extrude_to_xy(p4_5, two_d_e, "", false);
+                gcode += &writer.draw_to_xy(p4_5, two_d_e, "");
             }
             b'2' => {
                 gcode += &self.move_to(p0, writer, "Glyph: 2");
-                gcode += &writer.extrude_to_xy(p1, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p2, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p3, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p4, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p5, d_e, "", false);
+                gcode += &writer.draw_to_xy(p1, d_e, "");
+                gcode += &writer.draw_to_xy(p2, d_e, "");
+                gcode += &writer.draw_to_xy(p3, d_e, "");
+                gcode += &writer.draw_to_xy(p4, d_e, "");
+                gcode += &writer.draw_to_xy(p5, d_e, "");
             }
             b'3' => {
                 gcode += &self.move_to(p0, writer, "Glyph: 3");
-                gcode += &writer.extrude_to_xy(p1, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p5, two_d_e, "", false);
-                gcode += &writer.extrude_to_xy(p4, d_e, "", false);
+                gcode += &writer.draw_to_xy(p1, d_e, "");
+                gcode += &writer.draw_to_xy(p5, two_d_e, "");
+                gcode += &writer.draw_to_xy(p4, d_e, "");
                 gcode += &self.move_to(gap_p2_toward_p3, writer, "");
-                gcode += &writer.extrude_to_xy(p3, d_e, "", false);
+                gcode += &writer.draw_to_xy(p3, d_e, "");
             }
             b'4' => {
                 gcode += &self.move_to(p0, writer, "Glyph: 4");
-                gcode += &writer.extrude_to_xy(p3, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p2, d_e, "", false);
+                gcode += &writer.draw_to_xy(p3, d_e, "");
+                gcode += &writer.draw_to_xy(p2, d_e, "");
                 gcode += &self.move_to(p1, writer, "");
-                gcode += &writer.extrude_to_xy(p5, two_d_e, "", false);
+                gcode += &writer.draw_to_xy(p5, two_d_e, "");
             }
             b'5' => {
                 gcode += &self.move_to(p1, writer, "Glyph: 5");
-                gcode += &writer.extrude_to_xy(p0, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p3, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p2, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p5, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p4, d_e, "", false);
+                gcode += &writer.draw_to_xy(p0, d_e, "");
+                gcode += &writer.draw_to_xy(p3, d_e, "");
+                gcode += &writer.draw_to_xy(p2, d_e, "");
+                gcode += &writer.draw_to_xy(p5, d_e, "");
+                gcode += &writer.draw_to_xy(p4, d_e, "");
             }
             b'6' => {
                 gcode += &self.move_to(p1, writer, "Glyph: 6");
-                gcode += &writer.extrude_to_xy(p0, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p4, two_d_e, "", false);
-                gcode += &writer.extrude_to_xy(p5, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p2, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p3, d_e, "", false);
+                gcode += &writer.draw_to_xy(p0, d_e, "");
+                gcode += &writer.draw_to_xy(p4, two_d_e, "");
+                gcode += &writer.draw_to_xy(p5, d_e, "");
+                gcode += &writer.draw_to_xy(p2, d_e, "");
+                gcode += &writer.draw_to_xy(p3, d_e, "");
             }
             b'7' => {
                 gcode += &self.move_to(p0, writer, "Glyph: 7");
-                gcode += &writer.extrude_to_xy(p1, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p5, two_d_e, "", false);
+                gcode += &writer.draw_to_xy(p1, d_e, "");
+                gcode += &writer.draw_to_xy(p5, two_d_e, "");
             }
             b'8' => {
                 gcode += &self.move_to(p2, writer, "Glyph: 8");
-                gcode += &writer.extrude_to_xy(p3, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p4, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p5, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p1, two_d_e, "", false);
-                gcode += &writer.extrude_to_xy(p0, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p3, d_e, "", false);
+                gcode += &writer.draw_to_xy(p3, d_e, "");
+                gcode += &writer.draw_to_xy(p4, d_e, "");
+                gcode += &writer.draw_to_xy(p5, d_e, "");
+                gcode += &writer.draw_to_xy(p1, two_d_e, "");
+                gcode += &writer.draw_to_xy(p0, d_e, "");
+                gcode += &writer.draw_to_xy(p3, d_e, "");
             }
             b'9' => {
                 gcode += &self.move_to(p5, writer, "Glyph: 9");
-                gcode += &writer.extrude_to_xy(p1, two_d_e, "", false);
-                gcode += &writer.extrude_to_xy(p0, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p3, d_e, "", false);
-                gcode += &writer.extrude_to_xy(p2, d_e, "", false);
+                gcode += &writer.draw_to_xy(p1, two_d_e, "");
+                gcode += &writer.draw_to_xy(p0, d_e, "");
+                gcode += &writer.draw_to_xy(p3, d_e, "");
+                gcode += &writer.draw_to_xy(p2, d_e, "");
             }
             b'.' => {
                 gcode += &self.move_to(p4_5, writer, "Glyph: .");
-                gcode += &writer.extrude_to_xy(PointF::new(p4_5.x + dot_direction.x, p4_5.y + dot_direction.y), d_e, "", false);
+                gcode += &writer.draw_to_xy(PointF::new(p4_5.x + dot_direction.x, p4_5.y + dot_direction.y), d_e, "");
             }
             _ => {}
         }
@@ -1280,7 +1345,7 @@ impl CalibPressureAdvance {
     /// double value, CalibPressureAdvance::DrawDigitMode mode, double line_width, double e_per_mm,
     /// double speed, GCodeWriter &writer)`
     #[allow(clippy::too_many_arguments)]
-    pub fn draw_number(
+    pub fn draw_number<W: CalibWriter>(
         &mut self,
         startx: f64,
         starty: f64,
@@ -1289,17 +1354,17 @@ impl CalibPressureAdvance {
         line_width: f64,
         e_per_mm: f64,
         speed: f64,
-        writer: &mut GCodeWriter,
+        writer: &mut W,
     ) -> String {
         // Calib.cpp:190-192
         let s_number = self.convert_number_to_string(value);
         let mut gcode = String::new();
-        gcode += &writer.set_speed(speed, "", "");
+        gcode += &writer.set_line_speed(speed);
 
         // Calib.cpp:194-200
         let bytes = s_number.as_bytes();
         for i in 0..bytes.len() {
-            if i > self.max_number_len {
+            if self.orca.map_or(i > self.max_number_len, |orca| i >= orca.number_len) {
                 break;
             }
             match mode {
@@ -1317,9 +1382,9 @@ impl CalibPressureAdvance {
 
     /// Calib.cpp:207-224 `std::string CalibPressureAdvance::draw_line(GCodeWriter &writer, Vec2d to_pt,
     /// double line_width, double layer_height, double speed, const std::string &comment)`
-    pub fn draw_line(
+    pub fn draw_line<W: CalibWriter>(
         &mut self,
-        writer: &mut GCodeWriter,
+        writer: &mut W,
         to_pt: PointF,
         line_width: f64,
         layer_height: f64,
@@ -1327,13 +1392,16 @@ impl CalibPressureAdvance {
         comment: &str,
     ) -> Result<String> {
         // Calib.cpp:209-211 (the doubles of the options passed to the float parameters)
-        let e_per_mm = self.e_per_mm(
-            line_width,
-            layer_height,
-            floats_nullable_at(&self.config, "nozzle_diameter", 0)? as f32,
-            floats_at(&self.config, "filament_diameter", 0)? as f32,
-            floats_nullable_at(&self.config, "filament_flow_ratio", 0)? as f32,
-        )?;
+        let e_per_mm = match self.orca {
+            Some(orca) => orca.line_e_per_mm,
+            None => self.e_per_mm(
+                line_width,
+                layer_height,
+                floats_nullable_at(&self.config, "nozzle_diameter", 0)? as f32,
+                floats_at(&self.config, "filament_diameter", 0)? as f32,
+                floats_nullable_at(&self.config, "filament_flow_ratio", 0)? as f32,
+            )?,
+        };
 
         // Calib.cpp:213-214
         let length = self.get_distance(PointF::new(self.last_pos.0, self.last_pos.1), to_pt);
@@ -1343,8 +1411,8 @@ impl CalibPressureAdvance {
         let mut gcode = String::new();
 
         // Calib.cpp:218-219
-        gcode += &writer.set_speed(speed, "", "");
-        gcode += &writer.extrude_to_xy(to_pt, d_e, comment, false);
+        gcode += &writer.set_line_speed(speed);
+        gcode += &writer.draw_to_xy(to_pt, d_e, comment);
 
         // Calib.cpp:221
         self.last_pos = (to_pt.x, to_pt.y, 0.0);
@@ -1355,9 +1423,9 @@ impl CalibPressureAdvance {
 
     /// Calib.cpp:226-405 `std::string CalibPressureAdvance::draw_box(GCodeWriter &writer, double min_x,
     /// double min_y, double size_x, double size_y, DrawBoxOptArgs opt_args)`
-    pub fn draw_box(
+    pub fn draw_box<W: CalibWriter>(
         &mut self,
-        writer: &mut GCodeWriter,
+        writer: &mut W,
         min_x: f64,
         min_y: f64,
         size_x: f64,

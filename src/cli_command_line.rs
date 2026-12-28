@@ -5,15 +5,16 @@
 //! sentences are the ones of the C++ program of the engine that runs. A flag that is read and that nothing carries out yet
 //! is refused later, by `cli_flag_support::not_carried_out`.
 
+use crate::cli_simplify::simplify_keep_paint_refusal;
 use crate::cli_flag_support::{
     all_binaries_label, dash, extra_config_refusal, foreign_flag_refusal, not_carried_out, official_flag_refusal, other_engine_only_flags, works_in,
 };
-use crate::cli_options::{CliOptions, ModeArgs};
+use crate::cli_options::{CalibOptions, CliOptions, ModeArgs, Simplify};
 use crate::cli_slice_export::PartDOptions;
 use crate::engine_choice;
 use crate::engine_cli::CLI_INVALID_PARAMS;
 use libslic3r::cli_config_def::{cli_config_defs, DynamicPrintAndCliConfig};
-use libslic3r::config::{ConfigBase, ConfigOption, ConfigOptionDef, ConfigOptionResolver, ConfigOptionType};
+use libslic3r::config::{ConfigBase, ConfigOption, ConfigOptionDef, ConfigOptionInts, ConfigOptionResolver, ConfigOptionType};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -805,24 +806,13 @@ pub fn own_flags() -> Vec<OwnFlag> {
     own_flag_defs().map(of).collect()
 }
 
-/// cli_simplify.cpp 79-92 `simplify_keep_paint_refusal`: empty for an engine that carries paint onto a changed mesh.
-pub fn simplify_keep_paint_refusal() -> &'static str {
-    if engine_choice::current().is_snapmaker() {
-        "--simplify-keep-paint is not available in slicer_cli-snapmaker: its engine has no way to carry paint onto a changed mesh. Drop the flag to \
-         simplify without the paint, or keep it with slicer_cli-orcaslicer (OrcaSlicer) for a file an Orca printer can take, or slicer_cli \
-         (BambuStudio) for a Bambu Studio project"
-    } else {
-        ""
-    }
-}
-
 /// Lines 1071-1073: whether the name is a flag of the engine's own definitions, which are asked first.
 pub fn is_official_flag_name(name: &str) -> bool {
     official_names().contains_key(name)
 }
 
 /// What the slice of model files and projects takes so far of [`CliOptions`].
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct SliceRequest {
     /// The first model file.
     pub input: PathBuf,
@@ -849,6 +839,8 @@ pub struct SliceRequest {
     pub allow_rotations: bool,
     /// `--project-settings-as-saved`
     pub project_settings_as_saved: bool,
+    /// The flags of the steps before the slice.
+    pub part_c: PartCOptions,
     /// The files the run writes beside its G-code and result.json.
     pub part_d: PartDOptions,
 }
@@ -865,7 +857,7 @@ pub struct GeometryOptions {
 
 impl SliceRequest {
     /// The request of a command line that names a model file.
-    pub fn of(o: &CliOptions) -> Self {
+    pub fn of(o: &CliOptions, m: &ModeArgs) -> Self {
         let path = |text: &String| (!text.is_empty()).then(|| PathBuf::from(text));
         let keys = ConfigBase::keys(&o.extra_config);
         let settings = keys.into_iter().filter_map(|key| {
@@ -885,6 +877,7 @@ impl SliceRequest {
             no_check: o.given_flag("no_check").then(|| o.cli.opt_bool("no_check")),
             allow_rotations: o.flag("allow_rotations", false),
             project_settings_as_saved: o.project_settings_as_saved,
+            part_c: PartCOptions::of(o, m),
             part_d: PartDOptions::of(o),
         }
     }
@@ -911,6 +904,125 @@ fn full_text(option: &dyn ConfigOption) -> String {
     }
     option.serialize().unwrap_or_default()
 }
+
+// part C
+
+/// Gate CLI_MODEL_STEP_FLAGS (faithful): the flags of what a run does with its models and plates before it slices. `=0` refuses
+/// them by name as before (`cli_flag_support::GATES`).
+pub(crate) fn model_step_flags_enabled() -> bool {
+    libslic3r::faithful_gate("CLI_SEVERAL_MODEL_FILES") && libslic3r::faithful_gate("CLI_MODEL_STEP_FLAGS")
+}
+
+/// What the flags that act on the models and the plates before the slice say (`CLITransformConfigDef`, `CLIMiscConfigDef` and
+/// slicer-cli's own), read out of [`CliOptions`] and [`ModeArgs`].
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct PartCOptions {
+    /// `CliOptions::transforms`: the transforms given, in the order of the command line, each where it was given first.
+    pub transforms: Vec<String>,
+    /// The options given of these steps, by key.
+    pub given: std::collections::BTreeSet<String>,
+    /// `--arrange`: 0 off, 1 forced, any other number automatic; -1 when it was not given.
+    pub arrange: i32,
+    pub repetitions: i32,
+    pub orient: i32,
+    pub ensure_on_bed: bool,
+    pub rotate: f64,
+    pub rotate_x: f64,
+    pub rotate_y: f64,
+    pub scale: f64,
+    pub enable_timelapse: bool,
+    pub allow_multicolor_oneplate: bool,
+    pub avoid_extrusion_cali_region: bool,
+    pub align_to_y_axis: bool,
+    pub skip_objects: Vec<i32>,
+    pub clone_objects: Vec<i32>,
+    /// `--plate`: 0 for every plate.
+    pub plate_id: i32,
+    pub simplify: Simplify,
+    pub ground_largest_face: bool,
+    /// The text of `--ground-face-normal`, read when the step runs.
+    pub ground_face_normal: String,
+    pub ground_face_point: String,
+    /// `ModeArgs::calib`
+    pub calib: CalibOptions,
+    /// `--load-custom-gcodes`
+    pub load_custom_gcodes: String,
+    /// `--load-assemble-list`: the file whose list the run builds its plates from (`assemble_list_file`).
+    pub load_assemble_list: String,
+    /// `--import-positions`
+    pub import_positions: String,
+    /// `--allow-rotations` was given.
+    pub allow_rotations_given: bool,
+}
+
+/// The options that make a run go through the steps before the slice.
+const STEP_OPTIONS: &[&str] = &[
+    "align_to_y_axis", "allow_multicolor_oneplate", "arrange", "assemble", "avoid_extrusion_cali_region", "clone_objects", "convert_unit",
+    "enable_timelapse", "ensure_on_bed", "ground_face_normal", "ground_face_point", "ground_largest_face", "import_positions",
+    "load_assemble_list", "load_custom_gcodes", "orient", "repetitions", "rotate", "rotate_x", "rotate_y", "scale", "skip_objects",
+];
+
+impl PartCOptions {
+    pub fn of(o: &CliOptions, m: &ModeArgs) -> Self {
+        let given = |key: &str| o.given_flag(key);
+        let whole = |key: &str| if given(key) { o.cli.opt_int(key) } else { 0 };
+        let number = |key: &str| if given(key) { *o.cli.opt_float(key) } else { 0. };
+        let text = |key: &str| if given(key) { o.cli.opt_string(key).clone() } else { String::new() };
+        let ids = |key: &str| match o.cli.option(key).filter(|_| given(key)).and_then(|option| option.as_any().downcast_ref::<ConfigOptionInts>()) {
+            Some(option) => option.values.clone(),
+            None => Vec::new(),
+        };
+        Self {
+            transforms: o.transforms.clone(),
+            given: STEP_OPTIONS.iter().filter(|key| given(key)).map(|key| (*key).to_owned()).collect(),
+            arrange: o.arrange,
+            repetitions: whole("repetitions"),
+            orient: whole("orient"),
+            ensure_on_bed: o.flag("ensure_on_bed", false),
+            rotate: number("rotate"),
+            rotate_x: number("rotate_x"),
+            rotate_y: number("rotate_y"),
+            scale: number("scale"),
+            enable_timelapse: o.flag("enable_timelapse", false),
+            allow_multicolor_oneplate: o.flag("allow_multicolor_oneplate", true),
+            avoid_extrusion_cali_region: o.flag("avoid_extrusion_cali_region", false),
+            align_to_y_axis: o.flag("align_to_y_axis", false),
+            skip_objects: ids("skip_objects"),
+            clone_objects: ids("clone_objects"),
+            plate_id: o.plate_id,
+            simplify: o.simplify.clone(),
+            ground_largest_face: o.flag("ground_largest_face", false),
+            ground_face_normal: text("ground_face_normal"),
+            ground_face_point: text("ground_face_point"),
+            calib: m.calib.clone(),
+            load_custom_gcodes: text("load_custom_gcodes"),
+            load_assemble_list: text("load_assemble_list"),
+            import_positions: text("import_positions"),
+            allow_rotations_given: given("allow_rotations"),
+        }
+    }
+
+    pub fn given_flag(&self, key: &str) -> bool {
+        self.given.contains(key)
+    }
+
+    /// Whether a flag of these steps was given.
+    pub fn is_given(&self) -> bool {
+        !self.given.is_empty() || self.plate_id != 0 || self.simplify != Simplify::default() || !self.calib.mode.is_empty()
+    }
+
+    /// `CliOptions::arrange_forced`
+    pub fn arrange_forced(&self) -> bool {
+        self.arrange == 1
+    }
+
+    /// `CliOptions::arrange_auto`: neither 0 nor 1, or not given.
+    pub fn arrange_auto(&self) -> bool {
+        !matches!(self.arrange, 0 | 1)
+    }
+}
+
+// end of part C
 
 #[cfg(test)]
 mod tests {

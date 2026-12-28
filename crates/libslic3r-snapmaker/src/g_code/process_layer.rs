@@ -1,7 +1,7 @@
 //! GCode.cpp:4833-5167 and 5174-7163: one layer of the print, its extrusions grouped by extruder, object and island.
 //!
-//! FIDELITY-NOTE: the parts of `process_layer` for the calibration prints are left out. The export refuses a print that uses
-//! them (do_export.rs). The pointillism of mixed filaments is switched off in the C++ itself:
+//! FIDELITY-NOTE: the parts of `process_layer` for the calibration prints the command line has no name for are left out
+//! (GCode.cpp:5494-5503, 5513-5553: speeds, input shaping and junction deviation). The pointillism of mixed filaments is switched off in the C++ itself:
 //! `pointillism_sequence_for_row_for_gcode` (GCode.cpp:4553-4618) returns nothing, its body is in `#if 0`.
 
 use super::extrude::{entity_role, Region};
@@ -442,7 +442,7 @@ impl<'a> GCode<'a> {
 
         self.m_avoid_crossing_perimeters.use_external_mp(true);
         let previous = if skirt_done.len() == 1 { 0.0 } else { skirt_done[skirt_done.len() - 2] };
-        let layer_skirt_flow = print.skirt_flow()?.with_height((skirt_done[skirt_done.len() - 1] - previous) as f32 as f64).map_err(|e| e.to_string())?;
+        let layer_skirt_flow = print.skirt_flow()?.with_height((skirt_done[skirt_done.len() - 1] - previous) as f32 as f64)?;
         let mm3_per_mm = layer_skirt_flow.mm3_per_mm().map_err(|e| format!("{e:?}"))?;
         // Decide where to start looping:
         // - If it's the first layer or if we do NOT want a single-wall skirt/draft shield, start from loops.first (all loops).
@@ -955,6 +955,8 @@ impl<'a> GCode<'a> {
         }
         // BBS: set layer time fan speed after layer change gcode
         gcode += ";_SET_FAN_SPEED_CHANGING_LAYER\n";
+
+        gcode += &self.calibration_layer_gcode(print_z);
 
         self.first_and_second_layer_settings(&mut gcode, first_layer);
 

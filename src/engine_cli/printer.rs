@@ -9,7 +9,7 @@ use std::{
 };
 
 /// cli_named_presets.cpp `this_engine_profiles_dir`: the profiles of the engine that slices.
-pub(super) fn profiles_dir() -> Option<PathBuf> {
+pub(crate) fn profiles_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     libslic3r::engine::engine().engine_profiles_dir(exe.parent()?)
 }

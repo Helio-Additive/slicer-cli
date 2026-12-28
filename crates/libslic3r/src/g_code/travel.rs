@@ -1,6 +1,7 @@
 //! Travel moves, the choice to retract before them and the filament change without a prime tower
 //! (GCode.cpp:4844-4917, 8198-8496, 8617-8991).
 
+use super::thrown::ExportResult;
 use super::gcode_class::GCode;
 use super::placeholder_parser_integration::SetOption;
 use super::wipe_tower_integration::{filament_area, set_flush_lengths};
@@ -351,12 +352,12 @@ impl<'a> GCode<'a> {
 
     /// GCode.cpp:8617-8991 `std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bool
     /// by_object)`
-    pub fn set_extruder(&mut self, new_filament_id: u32, print_z: f64, by_object: bool) -> String {
+    pub fn set_extruder(&mut self, new_filament_id: u32, print_z: f64, by_object: bool) -> ExportResult<String> {
         let new_extruder_id = self.get_extruder_id(new_filament_id) as i32;
         if !self.m_writer.need_toolchange(new_filament_id) {
-            return String::new();
+            return Ok(String::new());
         }
-        let Some(group_result) = self.group_result() else { return String::new() };
+        let Some(group_result) = self.group_result() else { return Ok(String::new()) };
         let new_nozzle_id = group_result.get_nozzle_id(new_filament_id as i32, self.m_layer_index);
         let new = new_filament_id as usize;
         let filament_start_gcode = self.m_config.string_at("filament_start_gcode", new).to_owned();
@@ -378,7 +379,7 @@ impl<'a> GCode<'a> {
             }
             gcode += &self.pressure_advance_of(new_filament_id);
             gcode += &self.m_writer.toolchange(new_filament_id, new_nozzle_id as u32);
-            return gcode;
+            return Ok(gcode);
         }
 
         // BBS. Should be placed before retract.
@@ -507,7 +508,7 @@ impl<'a> GCode<'a> {
         let variant = |extruder: i32| usize::try_from(extruder).ok().and_then(|i| extruder_variants.get(i)).cloned().unwrap_or_default();
 
         // set volumetric speed of outer wall ,ignore per obejct,just use default setting
-        let outer_wall_volumetric_speed = self.outer_wall_volumetric_speed(new_filament_id as i32, new_extruder_id, new_index);
+        let outer_wall_volumetric_speed = self.outer_wall_volumetric_speed(new_filament_id as i32, new_extruder_id, new_index)?;
         let mut dyn_config = DynamicConfig::new();
         dyn_config.set_integer("current_extruder_id", old.extruder_id);
         dyn_config.set_integer("next_extruder_id", new_extruder_id);
@@ -649,7 +650,7 @@ impl<'a> GCode<'a> {
         }
         gcode += &self.pressure_advance_of(new_filament_id);
 
-        gcode
+        Ok(gcode)
     }
 }
 

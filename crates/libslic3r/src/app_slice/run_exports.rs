@@ -81,6 +81,8 @@ pub struct LoadedRun<'a> {
     pub printer_changed: bool,
     /// `project_loaded_like_desktop`
     pub loaded_like_desktop: bool,
+    /// `CliRunContext::objects_arranged` or `ProjectPlan::arranged`: the run's steps put the objects at other places.
+    pub objects_arranged: bool,
     /// The objects are not at their places yet: [`RunExports::model_arranged`] follows.
     pub to_be_arranged: bool,
 }
@@ -210,8 +212,9 @@ pub trait RunExports {
     fn run_loaded(&self, run: LoadedRun<'_>) -> Result<()>;
 
     /// The model files stand where the arrangement of their plate put them. The C++ arranges the run's own model, which is
-    /// the one it exports.
-    fn model_arranged(&self, model: &Model) -> Result<()>;
+    /// the one it exports. `tower`: the places the arrangement gave the prime towers, where it moved one
+    /// (src/cli_slice_plate.cpp:566-582).
+    fn model_arranged(&self, model: &Model, tower: Option<(&[f64], &[f64])>) -> Result<()>;
 
     /// Whether a model of the run is held here, for what is written after a plate.
     fn keeps_model(&self) -> bool {
