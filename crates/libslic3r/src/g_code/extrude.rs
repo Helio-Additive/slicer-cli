@@ -423,7 +423,7 @@ impl<'a> GCode<'a> {
                 continue;
             }
             self.apply_region_config(region_id);
-            for ChainedEntity { entity: fill, .. } in &self.m_reversed.chain_and_reorder(extrusions.into_iter(), false, &self.m_last_pos) {
+            for ChainedEntity { entity: fill, .. } in &self.m_reversed.chain_and_reorder(extrusions.into_iter(), None, &self.m_last_pos) {
                 if let ExtrusionEntityType::Collection(eec) = fill {
                     for ee in &eec.chained_path_from_self(&self.m_last_pos, ExtrusionRole::Mixed).entities {
                         gcode += &self.extrude_entity(ee, extrusion_name, -1.)?;

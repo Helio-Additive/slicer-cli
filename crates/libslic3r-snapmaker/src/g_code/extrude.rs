@@ -552,7 +552,7 @@ impl<'a> GCode<'a> {
             }
             self.m_config.apply(region_config(self.print.get_print_region(region_id)), false);
             let extrusions = extrusions.into_iter().map(|ee| (ReversedEntities::key(ee), ee.clone()));
-            for ChainedEntity { entity: fill, .. } in &self.m_reversed.chain_and_reorder(extrusions, false, &self.m_last_pos) {
+            for ChainedEntity { entity: fill, .. } in &self.m_reversed.chain_and_reorder(extrusions, None, &self.m_last_pos) {
                 if let ExtrusionEntityType::Collection(eec) = fill {
                     for ee in &eec.chained_path_from_self(&self.m_last_pos, ExtrusionRole::Mixed).entities {
                         gcode += &self.extrude_entity(ee, extrusion_name, -1.0, &[])?;
@@ -597,8 +597,7 @@ impl<'a> GCode<'a> {
             return Ok(gcode);
         }
 
-        let within_reversed = parent.is_some_and(|parent| parent.reversed);
-        for chained in &self.m_reversed.chain_and_reorder(extrusions.into_iter(), within_reversed, &self.m_last_pos) {
+        for chained in &self.m_reversed.chain_and_reorder(extrusions.into_iter(), parent, &self.m_last_pos) {
             let ee = &chained.entity;
             let label = match entity_role(ee) {
                 ExtrusionRole::SupportMaterial => "support material",

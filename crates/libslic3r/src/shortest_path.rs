@@ -1628,7 +1628,11 @@ pub fn chain_and_reorder_extrusion_entities(
 /// reverses the print's own extrusions, so the next copy of the object starts from the turned ones. The print is not changed
 /// here: this remembers the turned extrusions by their address, or by [`Self::key_within`] for those of a collection.
 #[derive(Debug, Clone, Default)]
-pub struct ReversedEntities(std::collections::HashSet<u64>);
+pub struct ReversedEntities {
+    turned: std::collections::HashSet<u64>,
+    /// Whether `turned` holds extrusions of a collection.
+    within: bool,
+}
 
 /// An extrusion as [`ReversedEntities::chain_and_reorder`] leaves it.
 pub struct ChainedEntity {
@@ -1646,27 +1650,48 @@ impl ReversedEntities {
 
     /// The key of extrusion `index` of the collection `parent`, which has `len` of them in the order it has now.
     pub fn key_within(parent: &ChainedEntity, index: usize, len: usize) -> u64 {
+        Self::key_at(parent.key, parent.reversed, index, len)
+    }
+
+    fn key_at(parent: u64, reversed: bool, index: usize, len: usize) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::hash::DefaultHasher::new();
-        (parent.key, if parent.reversed { len - 1 - index } else { index }).hash(&mut hasher);
+        (parent, if reversed { len - 1 - index } else { index }).hash(&mut hasher);
         hasher.finish()
     }
 
-    /// `chain_and_reorder_extrusion_entities()` of the extrusions with their keys. `within_reversed` is whether they are the
-    /// extrusions of a collection that is turned around.
+    /// Makes of the extrusion `key` of the print the one it is now: what was turned around of a collection moves its end points too.
+    fn turn_as_it_is(&self, key: u64, entity: &mut ExtrusionEntityType) {
+        if self.within {
+            if let ExtrusionEntityType::Collection(collection) = entity {
+                let len = collection.entities.len();
+                for (index, child) in collection.entities.iter_mut().enumerate() {
+                    self.turn_as_it_is(Self::key_at(key, false, index, len), child);
+                }
+            }
+        }
+        if self.turned.contains(&key) {
+            entity_reverse(entity);
+        }
+    }
+
+    /// `chain_and_reorder_extrusion_entities()` of the extrusions with their keys: those of the print, or those `parent`,
+    /// a collection chained before, holds.
     /// INFILL_REVERSED_IN_PLACE (on unless =0): =0 starts every copy from the extrusions as they were sliced.
     pub fn chain_and_reorder(
         &mut self,
         entities: impl Iterator<Item = (u64, ExtrusionEntityType)>,
-        within_reversed: bool,
+        parent: Option<&ChainedEntity>,
         start_near: &Point,
     ) -> Vec<ChainedEntity> {
+        let within_reversed = parent.is_some_and(|parent| parent.reversed);
         let engine = crate::engine::engine();
         let (keys, entities): (Vec<u64>, Vec<ExtrusionEntityType>) = entities
             .filter(|(_, entity)| engine.extrusion_entity_has_endpoints(entity))
+            // The extrusions of a chained collection are as they are now already.
             .map(|(key, mut entity)| {
-                if self.0.contains(&key) {
-                    entity_reverse(&mut entity);
+                if parent.is_none() {
+                    self.turn_as_it_is(key, &mut entity);
                 }
                 (key, entity)
             })
@@ -1674,8 +1699,9 @@ impl ReversedEntities {
         let chain = chain_extrusion_entities(&entities, Some(start_near));
         if crate::faithful_gate("INFILL_REVERSED_IN_PLACE") {
             for &(idx, _) in chain.iter().filter(|(_, reversed)| *reversed) {
-                if !self.0.remove(&keys[idx]) {
-                    self.0.insert(keys[idx]);
+                if !self.turned.remove(&keys[idx]) {
+                    self.turned.insert(keys[idx]);
+                    self.within |= parent.is_some();
                 }
             }
         }
@@ -1684,7 +1710,7 @@ impl ReversedEntities {
         entities
             .into_iter()
             .zip(&chain)
-            .map(|(entity, &(idx, _))| ChainedEntity { entity, key: keys[idx], reversed: self.0.contains(&keys[idx]) != within_reversed })
+            .map(|(entity, &(idx, _))| ChainedEntity { entity, key: keys[idx], reversed: self.turned.contains(&keys[idx]) != within_reversed })
             .collect()
     }
 }
