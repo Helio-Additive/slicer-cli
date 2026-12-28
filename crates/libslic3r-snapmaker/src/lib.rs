@@ -879,6 +879,22 @@ impl Engine for SnapmakerOrca {
         (18, 25)
     }
 
+    fn texture_displacement_layers(&self) -> usize {
+        0
+    }
+
+    fn orient_rules(&self) -> ::libslic3r::orient::OrientRules {
+        ::libslic3r::orient::OrientRules::DEFAULT_PARAMS
+    }
+
+    fn simplify_keeps_link_condition(&self) -> bool {
+        false
+    }
+
+    fn refusal_names_allow_rotations(&self) -> bool {
+        false
+    }
+
     fn belt(&self, _print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn ::libslic3r::engine::Belt> {
         None
     }

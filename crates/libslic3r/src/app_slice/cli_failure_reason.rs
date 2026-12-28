@@ -73,6 +73,12 @@ pub fn failure_outcome(error: &anyhow::Error) -> Option<FailureOutcome> {
         if let Some(refusal) = error.downcast_ref::<ProjectRefusal>() {
             return Some(FailureOutcome { said: true, ..FailureOutcome::new(refusal.code, &refusal.why) });
         }
+        if let Some(refusal) = error.downcast_ref::<super::run_steps::RunStepRefusal>() {
+            return Some(FailureOutcome { said: true, ..FailureOutcome::new(refusal.code, &refusal.message) });
+        }
+        if let Some(refusal) = error.downcast_ref::<super::ArrangeRefusal>() {
+            return Some(FailureOutcome { said: true, ..FailureOutcome::new(refusal.code(), &refusal.detail) });
+        }
         if let Some(refusal) = error.downcast_ref::<ConfigRefusal>() {
             return Some(FailureOutcome::new(refusal.return_code(), &refusal.sentence));
         }

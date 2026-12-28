@@ -1539,6 +1539,18 @@ pub struct ModelVolume {
 }
 
 impl ModelVolume {
+    /// The facets after `fuzzy_skin_facets`: `exterior_facets`, or the facets of OrcaSlicer's texture displacement in its place
+    /// (Model.hpp:928-935 of OrcaSlicer), of which only the ids count here.
+    fn new_last_facets() -> ModelFacetsAnnotation {
+        match crate::engine::engine().texture_displacement_layers() {
+            0 => ModelFacetsAnnotation::new(),
+            layers => {
+                crate::object_id::take_ids(layers);
+                ModelFacetsAnnotation::new_invalid()
+            }
+        }
+    }
+
     /// The members every constructor starts from, the IDs allocated in the C++ declaration order:
     /// the volume, `config`, `supported_facets`, `seam_facets`, `mmu_segmentation_facets`,
     /// `fuzzy_skin_facets`, `exterior_facets`.
@@ -1549,7 +1561,7 @@ impl ModelVolume {
         let seam_facets = ModelFacetsAnnotation::new();
         let mmu_segmentation_facets = ModelFacetsAnnotation::new();
         let fuzzy_skin_facets = ModelFacetsAnnotation::new();
-        let exterior_facets = ModelFacetsAnnotation::new();
+        let exterior_facets = Self::new_last_facets();
         Self {
             base,
             name: String::new(),
@@ -1613,7 +1625,9 @@ impl ModelVolume {
     /// FIDELITY-NOTE: `set_material_id(other.material_id())` registers the material in the
     /// parent's model; the caller with the model does that (`Model::add_material`).
     pub fn new_copy_of(other: &ModelVolume) -> Self {
-        let exterior_facets = ModelFacetsAnnotation::new();
+        // OrcaSlicer's facets after these are copied with their ids.
+        let exterior_facets =
+            if crate::engine::engine().texture_displacement_layers() > 0 { ModelFacetsAnnotation::new_invalid() } else { ModelFacetsAnnotation::new() };
         Self {
             base: other.base,
             name: other.name.clone(),
@@ -1659,7 +1673,7 @@ impl ModelVolume {
         let seam_facets = ModelFacetsAnnotation::new();
         let mmu_segmentation_facets = ModelFacetsAnnotation::new();
         let fuzzy_skin_facets = ModelFacetsAnnotation::new();
-        let exterior_facets = ModelFacetsAnnotation::new();
+        let exterior_facets = Self::new_last_facets();
         let facets = mesh.facets_count();
         let mut v = Self {
             base,
@@ -1854,6 +1868,8 @@ impl ModelVolume {
         self.fuzzy_skin_facets.set_new_unique_id();
         self.seam_facets.set_new_unique_id();
         self.mmu_segmentation_facets.set_new_unique_id();
+        // Model.hpp:1149-1150 and Model.cpp:3083-3084 of OrcaSlicer.
+        crate::object_id::take_ids(crate::engine::engine().texture_displacement_layers());
     }
 
     /// Model.hpp:1176
@@ -2591,6 +2607,8 @@ impl ModelVolume {
         self.fuzzy_skin_facets.set_new_unique_id();
         self.seam_facets.set_new_unique_id();
         self.mmu_segmentation_facets.set_new_unique_id();
+        // Model.hpp:1149-1150 and Model.cpp:3083-3084 of OrcaSlicer.
+        crate::object_id::take_ids(crate::engine::engine().texture_displacement_layers());
     }
 
     /// Model.cpp:3865-3874 `rotate(double angle, Axis axis)`

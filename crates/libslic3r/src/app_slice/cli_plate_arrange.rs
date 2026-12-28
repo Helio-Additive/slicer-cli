@@ -285,15 +285,25 @@ pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintC
                 return Err(tower_refused(CLI_OBJECTS_PARTLY_INSIDE, &misfit));
             }
             let mut detail = format!(
-                "Object '{}' ({}) crosses the edge of the {} bed. Give --arrange 1 to re-arrange the plate on this bed, or use a \
-                 printer with a bigger bed.",
+                "Object '{}' ({}) crosses the edge of the {} bed.{}",
                 object.name,
                 object_size_text(&object.instance_bounding_box(i, false)),
-                cli_bed_size_text(config)
+                cli_bed_size_text(config),
+                if run.arranged {
+                    " Use a printer with a bigger bed."
+                } else if run.from_list {
+                    " Set need_arrange for this plate in the assemble list, or use a printer with a bigger bed."
+                } else {
+                    " Give --arrange 1 to re-arrange the plate on this bed, or use a printer with a bigger bed."
+                }
             );
             if crate::faithful_gate("CLI_BED_FIT_ADVICE") {
                 if let Some(turn) = cli_bed_fit::oversized_fitting_z_rotation(object, i, config) {
-                    let turned_fits = |turned: &mut Model| passes_bed_checks(turned, config, &build_volume, extruder_count);
+                    // A replay keeps the run's own --arrange 1 when it has one.
+                    let turned_fits = |turned: &mut Model| {
+                        (!run.arranged || cli_bed_fit::plate_arranges(turned, config, run, false))
+                            && passes_bed_checks(turned, config, &build_volume, extruder_count)
+                    };
                     let arrange_fits = || {
                         let mut plate = model.clone();
                         cli_bed_fit::plate_arranges(&mut plate, config, run, true) && passes_bed_checks(&mut plate, config, &build_volume, extruder_count)
@@ -318,6 +328,10 @@ pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintC
             detail += &format!("Object '{}' is {};", object.name, object_size_text(&object_world_bbox(object)));
         }
         detail += &format!(" the bed is {}.", cli_bed_size_text(config));
+        // src/cli_plate_arrange.cpp:177-181, of OrcaSlicer (OrcaSlicer.cpp 6579-6586).
+        if run.says_arranged_without_rotations {
+            detail += " Arrange ran without rotations. If an object only fits the bed when rotated, pass --allow-rotations.";
+        }
         let event = serde_json::json!({"event": "plate_error", "tag": "NoObjectInsideBed", "message": detail});
         return Err(refused(CLI_NO_SUITABLE_OBJECTS, detail, event));
     }

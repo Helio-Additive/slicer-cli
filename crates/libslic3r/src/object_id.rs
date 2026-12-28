@@ -71,6 +71,11 @@ pub fn with_ids_given_back<R>(f: impl FnOnce() -> R) -> R {
     result
 }
 
+/// Takes `count` ids for the members of an engine's class that the port has no field for.
+pub fn take_ids(count: usize) {
+    S_LAST_ID.fetch_add(count, Ordering::SeqCst);
+}
+
 // ObjectID.hpp:86 : static inline ObjectID generate_new_id() { return ObjectID(++ s_last_id); }
 fn generate_new_id() -> ObjectID {
     // Pre-increment: increment first, then use the new value. fetch_add returns the previous

@@ -386,6 +386,7 @@ impl Default for OrientParams {
     /// `OrientParams() = default;`
     /// Orient.hpp:146 — default member initializers from Orient.hpp:101-137.
     fn default() -> Self {
+        let rules = crate::engine::engine().orient_rules();
         Self {
             tar_a: 0.01,
             tar_b: 0.177,
@@ -399,7 +400,7 @@ impl Default for OrientParams {
             first_lay_h: 0.2,
             vector_tol: -0.0011163303070972383,
             negl_face_size: 0.1,
-            ascent: -0.86602540378,
+            ascent: rules.ascent,
             plafond_adv: 0.04079208948120519,
             contour_amount: 0.0101472219892684,
             ov_h: 1.0370178217794535,
@@ -415,7 +416,7 @@ impl Default for OrientParams {
             height_to_bottom_hull_ratio_min: 1.0,
             bottom_hull_max: 2000.0,
             apperance_face_supp: 3.0,
-            overhang_angle: 30.0,
+            overhang_angle: rules.overhang_angle,
             use_low_angle_face: true,
             min_volume: false,
             fun_dir: Vec3f::new(0.0, 0.0, 0.0),
@@ -431,6 +432,84 @@ pub type OrientMeshs = Vec<OrientMesh>;
 // =====================================================================
 // Orient.cpp
 // =====================================================================
+
+/// How an engine's Auto Orient differs from another's (Orient.cpp, Orient.hpp of the three pins).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OrientRules {
+    /// `add_principal_axes()`: the principal axes of the surface are weighed too.
+    pub principal_axes: bool,
+    /// `orient(ModelObject*)` takes `OrientParamsArea` and the object's `support_threshold_angle`; else the parameters stay
+    /// the default ones.
+    pub object_area_params: bool,
+    /// `OrientParams::ASCENT` and `OrientParams::overhang_angle` as they are initialized.
+    pub ascent: f32,
+    pub overhang_angle: f32,
+    /// `overhang_areas` is evaluated before it is summed, so its sum runs over packets.
+    pub overhang_evaluated: bool,
+    /// Every line of the log goes to the standard output too.
+    pub prints: bool,
+    /// The cooling weights are those of the orientation chosen, not of the first one.
+    pub cooling_of_the_chosen: bool,
+}
+
+impl OrientRules {
+    /// Bambu Studio
+    pub const AREA_PARAMS: Self = Self {
+        principal_axes: true,
+        object_area_params: true,
+        ascent: -0.86602540378,
+        overhang_angle: 30.,
+        overhang_evaluated: false,
+        prints: false,
+        cooling_of_the_chosen: false,
+    };
+    /// OrcaSlicer and Snapmaker Orca
+    pub const DEFAULT_PARAMS: Self = Self {
+        principal_axes: false,
+        object_area_params: false,
+        ascent: -0.5,
+        overhang_angle: 60.,
+        overhang_evaluated: true,
+        prints: true,
+        cooling_of_the_chosen: true,
+    };
+}
+
+thread_local! {
+    /// The info lines of the log, while [`with_log`] collects them.
+    static LOG: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `orient` and gives the info lines it wrote to the log.
+pub fn with_log(orient: impl FnOnce()) -> Vec<String> {
+    LOG.set(Some(Vec::new()));
+    orient();
+    LOG.take().unwrap_or_default()
+}
+
+/// `BOOST_LOG_TRIVIAL(info) << line`, and `std::cout << line << std::endl` where the engine prints it.
+fn log_line(line: impl FnOnce() -> String) {
+    let prints = crate::engine::engine().orient_rules().prints;
+    LOG.with_borrow_mut(|log| {
+        if !prints && log.is_none() {
+            return;
+        }
+        let line = line();
+        if prints {
+            println!("{line}");
+        }
+        if let Some(log) = log {
+            log.push(line);
+        }
+    });
+}
+
+/// `operator<<` of a row vector in Eigen's default format: every number as wide as the widest, one space between.
+fn row_text(v: &Vec3f, precision: usize) -> String {
+    let texts = [v.x, v.y, v.z].map(|x| format!("{x:.precision$}"));
+    let width = texts.iter().map(String::len).max().unwrap_or(0);
+    texts.map(|text| format!("{text:>width$}")).join(" ")
+}
 
 /// Orient.cpp:29-53
 #[derive(Clone)]
@@ -1135,7 +1214,8 @@ impl AutoOrienter {
         if min_volume {
             costs.overhang = seq_sum_n(n, &|i| ((self.z_mean[i] - total_min_z) * overhang_area(i)) * inner(i));
         } else {
-            costs.overhang = seq_sum_n(n, &|i| overhang_area(i).abs());
+            let area = |i: usize| overhang_area(i).abs();
+            costs.overhang = if crate::engine::engine().orient_rules().overhang_evaluated { redux_sum(n, area) } else { seq_sum_n(n, &area) };
         }
         // contour perimeter: the simple way
         costs.contour = 4.0 * costs.bottom.sqrt();
@@ -1454,7 +1534,10 @@ impl AutoOrienter {
         let areas_hull = self.areas_hull.clone();
         self.area_cumulation_accurate(&face_normals_hull, &normals_hull_quantize, &areas_hull, 14);
         // Orient.cpp:124
-        self.add_principal_axes(its);
+        let rules = crate::engine::engine().orient_rules();
+        if rules.principal_axes {
+            self.add_principal_axes(its);
+        }
         // Orient.cpp:126
         self.add_supplements();
         // Orient.cpp:128-129 — if(progressind) progressind(20); (no indicator here)
@@ -1462,6 +1545,7 @@ impl AutoOrienter {
         self.remove_duplicates(0.0000001);
         // Orient.cpp:136 — std::unordered_map<Vec3f, CostItems, VecHash> results;
         let mut results: LibcxxUnorderedMap<Option<CostItems>> = LibcxxUnorderedMap::new();
+        log_line(CostItems::field_names);
         // Orient.cpp:138-149
         for i in 0..self.orientations.len() {
             let orientation = -self.orientations[i];
@@ -1477,6 +1561,7 @@ impl AutoOrienter {
                     unprintability.to_bits()
                 );
             }
+            log_line(|| format!("orientation:{}, cost:{}", row_text(&orientation, 4), cost_items.field_values()));
             // results[orientation] = cost_items;
             let k = results.emplace_unique(orientation, || None);
             results.nodes[k].value = Some(cost_items);
@@ -1506,6 +1591,9 @@ impl AutoOrienter {
             if (((unprint_i - first_unprint).abs()) as f64) < EPSILON && (((dot_n1(&first_key) - 1.0).abs()) as f64) > EPSILON {
                 if (((dot_n1(&node.key) - 1.0).abs()) as f64) < EPSILON * EPSILON {
                     best_orientation = n1;
+                    if rules.cooling_of_the_chosen {
+                        self.areas_cooling = node.value.as_ref().expect("cost").areas_cooling.clone();
+                    }
                     break;
                 }
             } else {
@@ -1513,6 +1601,7 @@ impl AutoOrienter {
             }
             i += 1;
         }
+        log_line(|| format!("best:{}, costs:{}", row_text(&best_orientation, 6), first_cost.field_values()));
         // Orient.cpp:182 — return best_orientation.cast<double>();
         crate::geometry::geometry::Vec3d::new(best_orientation.x as f64, best_orientation.y as f64, best_orientation.z as f64)
     }
@@ -1873,9 +1962,11 @@ pub mod orient_model_object {
     pub fn orient(obj: &mut crate::model::ModelObject) {
         let m = obj.mesh();
         let (mut orienter, hull) = AutoOrienter::new_on_mesh(&m);
-        let params_area = OrientParamsArea::default();
-        orienter.params = orient_params_from_area(&params_area);
-        if obj.config.has("support_threshold_angle") {
+        let area_params = crate::engine::engine().orient_rules().object_area_params;
+        if area_params {
+            orienter.params = orient_params_from_area(&OrientParamsArea::default());
+        }
+        if area_params && obj.config.has("support_threshold_angle") {
             orienter.params.overhang_angle = obj.config.opt_int("support_threshold_angle") as f32;
             orienter.params.ascent = (PI - orienter.params.overhang_angle as f64 * PI / 180.0).cos() as f32;
         }

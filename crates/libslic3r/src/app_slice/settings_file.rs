@@ -172,7 +172,7 @@ pub(super) fn load_json_config_and_unknown(settings_json: &Path, file: Value, re
 /// Gate MESH_STATE_FACTS (faithful): the facets the STL import dropped, which the engines no longer count
 /// (cli_model_load.cpp 806-812), and the edges and points that make a closed mesh no solid body, named apart from the
 /// open edges (838-859). `=0`: the reports of the front end before them.
-pub(super) fn note_mesh_state(object: &ModelObject, path: &str, name: &str) {
+pub fn note_mesh_state(object: &ModelObject, path: &str, name: &str) {
     let mesh = object.raw_mesh();
     let stats = mesh.stats();
     let fixed = &stats.repaired_errors;

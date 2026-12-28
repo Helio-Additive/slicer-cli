@@ -6,13 +6,13 @@ pub(crate) fn native_tokens() -> bool {
     libslic3r::faithful_gate("CLI_OPTION_TOKENS")
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Request {
     Help,
     Slice(SliceRequest),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct SliceRequest {
     pub input: PathBuf,
     /// R1032 (gate CLI_SEVERAL_MODEL_FILES): the further model files of a `--slice` call.
@@ -34,6 +34,8 @@ pub struct SliceRequest {
     pub allow_rotations: bool,
     /// `--project-settings-as-saved` (cli_command_line.cpp 120).
     pub project_settings_as_saved: bool,
+    /// What the run does with its models and plates before it slices.
+    pub part_c: PartCOptions,
 }
 
 /// cli_command_line.cpp 496-563 keeps official settings and raw legacy
@@ -120,6 +122,11 @@ pub fn refusal(flag: &str) -> String {
         ""
     };
     let slice = if no_check_flag_enabled() { format!("{slice}, --no-check, --allow-rotations, --project-settings-as-saved") } else { slice.to_owned() };
+    let slice = if model_step_flags_enabled() {
+        format!("{slice}, the steps on the models (--scale, --rotate, --orient, --arrange, --repetitions, --simplify and their kind)")
+    } else {
+        slice
+    };
     format!(
         "{flag} is not a flag of {PROGRAM}: the Rust engine takes only {flags}{geometry}{diameter}{nozzle}{temperatures}{slice}{extra}{timing} so far. \
          Use {program} ({maker}) for {flag}."
@@ -300,6 +307,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     let mut no_check: Option<bool> = None;
     let mut allow_rotations = false;
     let mut project_settings_as_saved = false;
+    let mut part_c = PartCOptions::default();
     let mut parse_options = true;
     let multiple_models = || {
         (
@@ -460,6 +468,12 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                     }
                 }
                 "project-settings-as-saved" => project_settings_as_saved = true,
+                // part C
+                _ if model_step_flags_enabled() && PartCOptions::takes(flag) => {
+                    let word = if PartCOptions::takes_value(flag) { value()? } else { PathBuf::from(inline.unwrap_or_default()) };
+                    part_c.store(flag, word.to_str().expect("arguments are UTF-8 strings")).map_err(|why| (why, 1))?;
+                }
+                // end of part C
                 // R1032 (gate CLI_SEVERAL_MODEL_FILES): `--slice N` for model files (cli_options.hpp;
                 // main.cpp 11181).
                 // R1034: `--outputdir DIR` (cli_options.hpp), read by the slice mode.
@@ -526,7 +540,14 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     if help {
         return Ok(Request::Help);
     }
+    // A project with model files after it takes `plan_project_plates`, which is not ported; every other list of files is loaded.
+    let files_are_loaded = model_step_flags_enabled()
+        && inputs.first().is_some_and(|first| {
+            !first.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"))
+                || libslic3r::app_slice::classify_3mf(first) == libslic3r::app_slice::ThreeMfKind::GeometryOnly
+        });
     if inputs.len() > 1
+        && !files_are_loaded
         && slice_plate.is_none()
         && !(several_model_files_output_enabled()
             && inputs.iter().all(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl"))))
@@ -536,6 +557,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     // R1032: `--slice` arranges model files; with one 3MF it slices the plates of a project (CLI_PROJECT_PLATES).
     let one_3mf = inputs.len() == 1 && inputs[0].extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"));
     if slice_plate.is_some()
+        && !files_are_loaded
         && inputs.iter().any(|p| !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl")))
         && !(one_3mf && project_plates_enabled())
     {
@@ -561,8 +583,246 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
         no_check,
         allow_rotations,
         project_settings_as_saved,
+        part_c,
     }))
 }
+
+// part C
+
+/// Gate CLI_MODEL_STEP_FLAGS (faithful): the flags of what a run does with its models and plates before it slices. `=0` refuses
+/// them by name as before.
+pub(crate) fn model_step_flags_enabled() -> bool {
+    native_tokens() && several_model_files_enabled() && libslic3r::faithful_gate("CLI_MODEL_STEP_FLAGS")
+}
+
+/// `CliOptions::Simplify` (cli_options.hpp 90-99).
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct SimplifyOptions {
+    /// extra-high, high, medium, low, extra-low
+    pub level: String,
+    /// The percent of each part's triangles to remove, inside (0, 100).
+    pub ratio: Option<f64>,
+    /// The wanted triangle count of a part.
+    pub triangles: Option<i32>,
+    /// `--simplify-objects`: the ids of a project's objects; `None` for every object.
+    pub objects: Option<Vec<i32>>,
+    pub keep_paint: bool,
+}
+
+/// The options of `CLITransformConfigDef` and `CLIMiscConfigDef` that act on the models and the plates, and slicer-cli's own.
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct PartCOptions {
+    /// `CliOptions::transforms`: the transforms given, in the order of the command line, each where it was given first.
+    pub transforms: Vec<&'static str>,
+    /// Every option given, by its key.
+    pub given: std::collections::BTreeSet<&'static str>,
+    pub arrange: i32,
+    pub repetitions: i32,
+    pub orient: i32,
+    pub ensure_on_bed: bool,
+    pub rotate: f64,
+    pub rotate_x: f64,
+    pub rotate_y: f64,
+    pub scale: f64,
+    pub enable_timelapse: bool,
+    pub allow_multicolor_oneplate: bool,
+    pub avoid_extrusion_cali_region: bool,
+    pub align_to_y_axis: bool,
+    pub skip_objects: Vec<i32>,
+    pub clone_objects: Vec<i32>,
+    /// `--plate`: 0 for every plate.
+    pub plate_id: i32,
+    pub simplify: SimplifyOptions,
+}
+
+/// The flags of the engine's own definitions, by flag: the key, and whether it is a transform.
+const MODEL_FLAGS: [(&str, &str, bool); 16] = [
+    ("arrange", "arrange", true),
+    ("repetitions", "repetitions", true),
+    ("ensure-on-bed", "ensure_on_bed", true),
+    ("assemble", "assemble", true),
+    ("convert-unit", "convert_unit", true),
+    ("orient", "orient", true),
+    ("rotate", "rotate", true),
+    ("rotate-x", "rotate_x", true),
+    ("rotate-y", "rotate_y", true),
+    ("scale", "scale", true),
+    ("skip-objects", "skip_objects", false),
+    ("clone-objects", "clone_objects", false),
+    ("enable-timelapse", "enable_timelapse", false),
+    ("allow-multicolor-oneplate", "allow_multicolor_oneplate", false),
+    ("avoid-extrusion-cali-region", "avoid_extrusion_cali_region", false),
+    // Only of OrcaSlicer.
+    ("align-to-y-axis", "align_to_y_axis", false),
+];
+
+/// slicer-cli's own flags (cli_command_line.cpp `legacy_flags`).
+const OWN_MODEL_FLAGS: [&str; 6] = ["plate", "simplify", "simplify-ratio", "simplify-triangles", "simplify-objects", "simplify-keep-paint"];
+
+/// cli_command_line.cpp 170-181 `parse_int_text`: `std::stol` over the whole word.
+fn parse_int_text(text: &str) -> Option<i32> {
+    text.trim_start().parse().ok()
+}
+
+impl PartCOptions {
+    pub fn given_flag(&self, key: &str) -> bool {
+        self.given.contains(key)
+    }
+
+    /// Whether a flag of these steps was given.
+    pub fn is_given(&self) -> bool {
+        !self.given.is_empty() || self.plate_id != 0 || self.simplify != SimplifyOptions::default()
+    }
+
+    /// `CliOptions::arrange_forced`
+    pub fn arrange_forced(&self) -> bool {
+        self.given_flag("arrange") && self.arrange == 1
+    }
+
+    /// `CliOptions::arrange_auto`: neither 0 nor 1, or not given.
+    pub fn arrange_auto(&self) -> bool {
+        !self.given_flag("arrange") || !matches!(self.arrange, 0 | 1)
+    }
+
+    pub(crate) fn takes(flag: &str) -> bool {
+        MODEL_FLAGS.iter().any(|(name, ..)| *name == flag) || OWN_MODEL_FLAGS.contains(&flag)
+    }
+
+    pub(crate) fn takes_value(flag: &str) -> bool {
+        Self::takes(flag)
+            && !matches!(
+                flag,
+                "ensure-on-bed" | "assemble" | "convert-unit" | "enable-timelapse" | "allow-multicolor-oneplate" | "avoid-extrusion-cali-region"
+                    | "align-to-y-axis" | "simplify-keep-paint"
+            )
+    }
+
+    /// cli_flag_support.cpp 135-161 `foreign_flag_refusal`: a flag only another engine's command line has.
+    fn foreign_flag_refusal(flag: &str) -> Option<String> {
+        let engine = crate::engine_choice::current();
+        (flag == "align-to-y-axis" && engine.name != "orca").then(|| {
+            let of = if engine.name == "bambu" { "the Bambu Studio engine" } else { "the Snapmaker Orca engine" };
+            format!(
+                "Error: --{flag} works only in slicer_cli-orcaslicer (the OrcaSlicer engine); {} runs {of}, which has no such flag.",
+                engine.cpp_program
+            )
+        })
+    }
+
+    /// Takes one flag with its value, the empty text for a yes-or-no flag without one (cli_command_line.cpp 231-273, 544-640 and
+    /// 677-737).
+    fn store(&mut self, flag: &str, value: &str) -> Result<(), String> {
+        use libslic3r::config::{ConfigOption, ConfigOptionFloat, ConfigOptionInt, ConfigOptionInts};
+        if let Some(why) = Self::foreign_flag_refusal(flag) {
+            return Err(why);
+        }
+        let Some(&(_, key, transform)) = MODEL_FLAGS.iter().find(|(name, ..)| *name == flag) else {
+            return self.store_own(flag, value);
+        };
+        let refused = |takes: &str| {
+            let app = crate::engine_choice::current().app;
+            format!("Error: --{flag}: '{value}' is not a value {app} takes for this flag; it takes {takes}")
+        };
+        if key == "arrange" && parse_int_text(value).is_none() {
+            return Err(format!("Error: --{flag} expects an integer, got '{value}'\n"));
+        }
+        let first = self.given.insert(key);
+        if first && transform {
+            self.transforms.push(key);
+        }
+        match key {
+            "arrange" | "repetitions" | "orient" => {
+                let mut option = ConfigOptionInt::with_value(0);
+                option.deserialize(value, false).ok().filter(|read| *read).ok_or_else(|| refused("a whole number"))?;
+                *match key {
+                    "arrange" => &mut self.arrange,
+                    "repetitions" => &mut self.repetitions,
+                    _ => &mut self.orient,
+                } = option.value;
+            }
+            "rotate" | "rotate_x" | "rotate_y" | "scale" => {
+                let mut option = ConfigOptionFloat::with_value(0.);
+                option.deserialize(value, false).ok().filter(|read| *read).ok_or_else(|| refused("a number"))?;
+                *match key {
+                    "rotate" => &mut self.rotate,
+                    "rotate_x" => &mut self.rotate_x,
+                    "rotate_y" => &mut self.rotate_y,
+                    _ => &mut self.scale,
+                } = option.value;
+            }
+            "skip_objects" | "clone_objects" => {
+                let ids = if key == "skip_objects" { &mut self.skip_objects } else { &mut self.clone_objects };
+                let mut option = ConfigOptionInts::from_values(std::mem::take(ids));
+                let read = option.deserialize(value, true).unwrap_or(false);
+                *ids = option.values;
+                if !read {
+                    return Err(refused("a whole numbers, comma separated"));
+                }
+            }
+            _ => {
+                let on = match value {
+                    "" | "1" => true,
+                    "0" => false,
+                    _ => return Err(refused("1 or 0")),
+                };
+                match key {
+                    "ensure_on_bed" => self.ensure_on_bed = on,
+                    "enable_timelapse" => self.enable_timelapse = on,
+                    "allow_multicolor_oneplate" => self.allow_multicolor_oneplate = on,
+                    "avoid_extrusion_cali_region" => self.avoid_extrusion_cali_region = on,
+                    "align_to_y_axis" => self.align_to_y_axis = on,
+                    // --assemble and --convert-unit run when they are given, whatever their value.
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// cli_command_line.cpp 480-640 `apply_legacy_flag`
+    fn store_own(&mut self, flag: &str, value: &str) -> Result<(), String> {
+        match flag {
+            "plate" => {
+                self.plate_id = parse_int_text(value)
+                    .filter(|plate| *plate >= 0)
+                    .ok_or_else(|| format!("Error: --plate: '{value}' is not a plate number; give 0 for every plate, or a plate number"))?;
+            }
+            "simplify" => {
+                if !crate::cli_simplify::DETAIL_LEVELS.iter().any(|level| level.name == value) {
+                    return Err(format!("Error: --simplify expects one of extra-high, high, medium, low, extra-low, got '{value}'"));
+                }
+                self.simplify.level = value.to_owned();
+            }
+            "simplify-ratio" => {
+                let ratio: f64 = value.trim_start().parse().map_err(|_| format!("Error: --simplify-ratio expects a number, got '{value}'\n"))?;
+                // 0 keeps every triangle and 100 keeps none (GLGizmoSimplify.cpp 859-867): neither is a reduction.
+                if !ratio.is_finite() || ratio <= 0. || ratio >= 100. {
+                    return Err(format!("Error: --simplify-ratio expects a percent above 0 and below 100, got '{value}'"));
+                }
+                self.simplify.ratio = Some(ratio);
+            }
+            "simplify-triangles" => {
+                let count = parse_int_text(value).ok_or_else(|| format!("Error: --simplify-triangles expects an integer, got '{value}'\n"))?;
+                if count < 1 {
+                    return Err(format!("Error: --simplify-triangles expects a count of at least 1, got '{value}'"));
+                }
+                self.simplify.triangles = Some(count);
+            }
+            "simplify-objects" => {
+                // `std::getline` gives no item after a comma that ends the list.
+                let list = value.strip_suffix(',').unwrap_or(value);
+                let ids: Option<Vec<i32>> = if value.is_empty() { None } else { list.split(',').map(parse_int_text).collect() };
+                self.simplify.objects = Some(ids.ok_or_else(|| {
+                    format!("Error: --simplify-objects expects object ids separated by commas, like 3,5,10, got '{value}'")
+                })?);
+            }
+            _ => self.simplify.keep_paint = true,
+        }
+        Ok(())
+    }
+}
+
+// end of part C
 
 /// cli_command_line.cpp 75–126,137–155,388–422. A value-taking option
 /// consumes the next word even when that word spells the timing flag.

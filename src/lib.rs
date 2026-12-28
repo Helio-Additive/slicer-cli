@@ -11,8 +11,15 @@
 //!   G-codes can be scored against each other.
 
 mod cli_command_line;
+mod cli_engine_info;
 mod cli_gcode_timing;
+mod cli_model_load;
+mod cli_orient_report;
 mod cli_printer_catalog;
+mod cli_repetitions;
+mod cli_run_steps;
+mod cli_simplify;
+mod cli_slice_plate;
 mod desktop_presets;
 pub mod engine_choice;
 pub mod engine_cli;

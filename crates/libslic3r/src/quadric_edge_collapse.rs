@@ -383,6 +383,44 @@ mod quadric_edge_collapse {
     // using CopyEdgeInfos = std::vector<CopyEdgeInfo>;  QuadricEdgeCollapse.cpp:106
     pub type CopyEdgeInfos = Vec<CopyEdgeInfo>;
 
+    /// QuadricEdgeCollapse.cpp 655-725 `breaks_link_condition` (Bambu Studio): collapsing the edge (vi0, vi1) keeps the mesh
+    /// manifold only when the two vertices share no more than the two vertices opposite the edge.
+    pub fn breaks_link_condition(
+        vi0: u32, vi1: u32, v_info0: &VertexInfo, v_info1: &VertexInfo, e_infos: &EdgeInfos, its: &TriangleMesh, ring0: &mut Vec<u32>,
+    ) -> bool {
+        let neighbours = |v_info: &VertexInfo, but: u32, ring: &mut Vec<u32>| {
+            ring.clear();
+            for e_info in &e_infos[v_info.start as usize..(v_info.start + v_info.count) as usize] {
+                let t = its.indices()[e_info.t_index as usize];
+                ring.extend((1..=2).map(|k| t.indices[(e_info.edge as usize + k) % 3]).filter(|v| *v != but));
+            }
+        };
+        neighbours(v_info0, vi1, ring0);
+        ring0.sort_unstable();
+        // A neighbour reached through a single triangle marks a boundary edge. An interior edge between two boundary vertices
+        // is not collapsed: that would pinch the boundary.
+        let on_boundary = |ring: &[u32]| ring.chunk_by(|a, b| a == b).any(|same| same.len() == 1);
+        if on_boundary(ring0) {
+            let mut ring1 = Vec::with_capacity(2 * v_info1.count as usize);
+            neighbours(v_info1, vi0, &mut ring1);
+            ring1.sort_unstable();
+            if on_boundary(&ring1) {
+                return true;
+            }
+        }
+        ring0.dedup();
+        // The distinct neighbours of vi1 that vi0 has too.
+        let mut ring1 = Vec::with_capacity(2 * v_info1.count as usize);
+        neighbours(v_info1, vi0, &mut ring1);
+        let mut shared: Vec<u32> = Vec::new();
+        for v in ring1 {
+            if ring0.binary_search(&v).is_ok() && !shared.contains(&v) {
+                shared.push(v);
+            }
+        }
+        shared.len() > 2
+    }
+
     // constants --> may be move to config
     // QuadricEdgeCollapse.cpp:145-155
     // const uint32_t check_cancel_period = 16; // how many edge to reduce before call throw_on_cancel
@@ -1407,6 +1445,8 @@ pub fn its_quadric_edge_collapse(
     let mut changed_triangle_indices: Vec<u32> =
         Vec::with_capacity(2 * MAX_TRIANGLE_COUNT_FOR_ONE_VERTEX);
 
+    let keeps_link_condition = crate::engine::engine().simplify_keeps_link_condition();
+    let mut link_ring: Vec<u32> = Vec::with_capacity(2 * MAX_TRIANGLE_COUNT_FOR_ONE_VERTEX);
     // uint32_t actual_triangle_count = its.indices.size();  QuadricEdgeCollapse.cpp:206
     let mut actual_triangle_count: u32 = its.indices().len() as u32;
     // uint32_t count_triangle_to_reduce = actual_triangle_count - triangle_count;  QuadricEdgeCollapse.cpp:207
@@ -1511,6 +1551,7 @@ pub fn its_quadric_edge_collapse(
         if ti1_opt.is_none()
             || degenerate(vi0, ti0, ti1, &v_info1, &e_infos, its)
             || degenerate(vi1, ti0, ti1, &v_info0, &e_infos, its)
+            || (keeps_link_condition && breaks_link_condition(vi0, vi1, &v_info0, &v_info1, &e_infos, its, &mut link_ring))
             || create_no_volume(vi0, vi1, ti0, ti1, &v_info0, &v_info1, &e_infos, its)
             || is_flipped(&new_vertex0, ti0, ti1, &v_info0, &t_infos, &e_infos, its)
             || is_flipped(&new_vertex0, ti0, ti1, &v_info1, &t_infos, &e_infos, its)

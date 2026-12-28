@@ -822,6 +822,22 @@ impl Engine for OrcaSlicer {
         (25, 40)
     }
 
+    fn texture_displacement_layers(&self) -> usize {
+        8
+    }
+
+    fn orient_rules(&self) -> ::libslic3r::orient::OrientRules {
+        ::libslic3r::orient::OrientRules::DEFAULT_PARAMS
+    }
+
+    fn simplify_keeps_link_condition(&self) -> bool {
+        false
+    }
+
+    fn refusal_names_allow_rotations(&self) -> bool {
+        true
+    }
+
     /// PrintObjectSlice.cpp:56-81.
     fn belt(&self, print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn ::libslic3r::engine::Belt> {
         belt_transform::belt(print_config)

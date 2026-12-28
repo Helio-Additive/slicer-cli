@@ -112,7 +112,7 @@ fn takes_value(flag: &str) -> bool {
         "config" | "o" | "output" | "input" | "outputdir" | "slice" | "layer-height" | "wall-loops"
             | "sparse-infill-density" | "nozzle-diameter" | "infill" | "perimeters" | "nozzle" | "temp"
             | "bed-temp" | "gcode-timing"
-    )
+    ) || crate::cli_command_line::PartCOptions::takes_value(flag)
 }
 
 /// For unit tests of what `run` does after it has installed the engine: the default one.

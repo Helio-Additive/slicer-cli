@@ -1,0 +1,241 @@
+//! The steps of the command line on the run's Model before anything slices (src/cli_slice_plate.cpp `slice_one_plate`: the
+//! transforms, the simplification, the placement, the arrangement). The front end has the flags and does the steps
+//! ([`RunSteps`]); here are the places in the run they are called from, and what they share with the rest of the run.
+
+use crate::config::ConfigOptionResolver;
+use std::path::PathBuf;
+
+use anyhow::Result;
+
+use super::{cli_arrange_model_files, cli_emit_arranged_event, cli_error_sentence, BedArrangement, CliArrangedTower};
+use crate::model::{Model, ModelInstanceEPrintVolumeState::ModelInstancePvsFullyOutside};
+use crate::print_config::config_def::DynamicPrintConfig;
+
+pub use super::settings_file::note_mesh_state;
+
+/// A step that ends the run: the code, and the sentence it says on stderr.
+#[derive(Debug)]
+pub struct RunStepRefusal {
+    pub code: i32,
+    pub message: String,
+}
+
+impl RunStepRefusal {
+    pub fn new(code: i32, message: impl Into<String>) -> Self {
+        Self { code, message: message.into() }
+    }
+
+    /// src/cli_result_json.cpp `set_outcome_failure`: the code's sentence, then the message.
+    pub fn error_string(&self) -> String {
+        format!("{} {}", cli_error_sentence(self.code), self.message)
+    }
+}
+
+impl std::fmt::Display for RunStepRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Error: {}", self.message)
+    }
+}
+
+impl std::error::Error for RunStepRefusal {}
+
+/// The arrange switches of the run (src/cli_startup.cpp:213-233 `read_arrange_switches`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArrangeSwitches {
+    pub allow_multicolor_oneplate: bool,
+    pub avoid_extrusion_cali_region: bool,
+    /// `None`: as the structure of the printer has it.
+    pub align_to_y_axis: Option<bool>,
+}
+
+impl Default for ArrangeSwitches {
+    fn default() -> Self {
+        Self { allow_multicolor_oneplate: true, avoid_extrusion_cali_region: false, align_to_y_axis: None }
+    }
+}
+
+/// What the plate checks and the settings of a run read of its flags.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RunSwitches {
+    pub arrange: ArrangeSwitches,
+    pub enable_timelapse: bool,
+    /// `--arrange` was given.
+    pub arrange_given: bool,
+    /// `--arrange 1`
+    pub arrange_forced: bool,
+    /// `--rotate`, `--rotate-x` or `--rotate-y` was given.
+    pub rotation_given: bool,
+}
+
+/// The plate the steps are done for: the plate of `--slice N` or `--plate N`, or the whole run (0).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RunPlate {
+    /// The run's input is model files, or a 3MF of geometry alone.
+    pub geometry_input: bool,
+    pub geometry_only_3mf: bool,
+    pub slice_mode: bool,
+    /// The number of `--slice`.
+    pub slice_plate: i32,
+    pub plate_id: i32,
+    /// The plates the input has, at least 1.
+    pub plate_count: i32,
+    /// Where the plate stands in the desktop's scene.
+    pub origin: (f64, f64),
+    /// The plate's filaments of its last slice, 0 when it has none.
+    pub sliced_filament_count: usize,
+}
+
+/// The steps, which the front end has the flags of.
+pub trait RunSteps {
+    fn switches(&self) -> RunSwitches;
+
+    /// src/cli_model_load.cpp:348-545 `load_geometry_files`
+    fn load_geometry_files(&self, inputs: &[PathBuf]) -> Result<Model>;
+
+    /// src/cli_slice_plate.cpp:783-799: from the transforms to `--ensure-on-bed`, once in a run.
+    fn prepare(&self, model: &mut Model, config: &mut DynamicPrintConfig, plate: &RunPlate) -> Result<()>;
+
+    /// src/cli_slice_plate.cpp:74-86 `plate_object_steps`: `--skip-objects`, for every plate.
+    /// The loaded ids of the instances it leaves out.
+    fn plate_object_steps(&self, model: &mut Model, plate: i32) -> Result<Vec<i32>>;
+
+    /// What the steps found that explains a failure later in the run (`PlateOutcome::error_reason`).
+    fn failure_reason(&self) -> String;
+}
+
+/// The arrangement of the front end's plate, as the steps ask for it.
+pub fn arrangement_of<'a>(switches: &RunSwitches, plate: &RunPlate, allow_rotations: bool, rotate_flag_ok: bool) -> BedArrangement<'a> {
+    BedArrangement {
+        enable_timelapse: switches.enable_timelapse,
+        plate_index: usize::try_from(plate.plate_id - 1).unwrap_or(0),
+        sliced_filament_count: plate.sliced_filament_count,
+        allow_rotations,
+        rotate_flag_ok,
+        switches: switches.arrange,
+        ..Default::default()
+    }
+}
+
+/// `arrange_on_bed` (src/cli_plate_arrange.cpp:975-1043) with its `arranged` event.
+pub fn arrange_on_bed(model: &mut Model, config: &mut DynamicPrintConfig, run: &BedArrangement<'_>) -> Result<()> {
+    let placed = cli_arrange_model_files(model, config, run).map_err(anyhow::Error::new)?;
+    cli_emit_arranged_event(&placed, config);
+    Ok(())
+}
+
+/// `arrange_on_bed` for `--repetitions`: how many instances landed on the plate, and whether all did.
+pub fn arrange_landed(model: &mut Model, config: &mut DynamicPrintConfig, run: &BedArrangement<'_>) -> Result<(i32, bool)> {
+    let landed = std::cell::Cell::new(None);
+    let run = BedArrangement { landed: Some(&landed), ..run.clone() };
+    cli_arrange_model_files(model, config, &run).map_err(anyhow::Error::new)?;
+    Ok(landed.get().unwrap_or((0, false)))
+}
+
+/// `rotate_flag_eligible` (src/cli_bed_fit.cpp)
+pub fn rotate_flag_eligible(whole: &Model, rotation_given: bool) -> bool {
+    super::cli_bed_fit::rotate_flag_eligible(whole, rotation_given)
+}
+
+/// Runs the steps with the run's settings, and writes the places the arrangement gave the prime towers back to them.
+/// `None` when the towers stayed where they were.
+pub(super) fn prepare(steps: &dyn RunSteps, model: &mut Model, settings: &mut serde_json::Value, plate: &RunPlate) -> Result<Option<CliArrangedTower>> {
+    let mut config = crate::print::full_print_config_from_settings(settings);
+    let before = CliArrangedTower::of(&config);
+    steps.prepare(model, &mut config, plate)?;
+    let after = CliArrangedTower::of(&config);
+    if after == before {
+        return Ok(None);
+    }
+    write_tower(settings, &after);
+    Ok(Some(after))
+}
+
+/// The places of the prime towers into the run's settings.
+pub(super) fn write_tower(settings: &mut serde_json::Value, tower: &CliArrangedTower) {
+    for (key, values) in [("wipe_tower_x", &tower.x), ("wipe_tower_y", &tower.y)] {
+        settings[key] = values.iter().map(f64::to_string).collect::<Vec<_>>().into();
+    }
+}
+
+/// What the plate checks read of the run's arrangement (src/cli_slice_plate.cpp:589-622).
+pub(super) fn checks_of<'a>(switches: &RunSwitches, plate: &RunPlate, allow_rotations: bool, rotate_flag_ok: bool) -> BedArrangement<'a> {
+    BedArrangement {
+        arranged: switches.arrange_forced,
+        says_arranged_without_rotations: crate::engine::engine().refusal_names_allow_rotations() && switches.arrange_forced && !allow_rotations,
+        ..arrangement_of(switches, plate, switches.arrange_forced && allow_rotations, rotate_flag_ok)
+    }
+}
+
+/// `check_slice_plate_objects` (src/cli_slice_plate.cpp:573-653) for the plate of model files, which has every instance of the
+/// model. An object wholly outside the bed is left out of the print.
+pub(super) fn finish_model_files(steps: &dyn RunSteps, model: &mut Model, settings: &serde_json::Value, plate: &RunPlate, allow_rotations: bool) -> Result<()> {
+    if !plate.slice_mode {
+        steps.plate_object_steps(model, plate.plate_id.max(1))?;
+        return Ok(());
+    }
+    let switches = steps.switches();
+    let rotate_flag_ok = rotate_flag_eligible(model, switches.rotation_given);
+    steps.plate_object_steps(model, if plate.plate_id > 0 { plate.plate_id } else { plate.slice_plate.max(1) })?;
+    let config = crate::print::full_print_config_from_settings(settings);
+    super::cli_plate_arrange::check_objects_inside_bed(model, &config, &checks_of(&switches, plate, allow_rotations, rotate_flag_ok))?;
+    model.objects.retain(|object| object.instances.iter().any(|instance| instance.print_volume_state != ModelInstancePvsFullyOutside));
+    Ok(())
+}
+
+/// The place of the prime tower of plate `plate_index` (`ConfigOptionFloats::set_at` on `wipe_tower_x` and `wipe_tower_y`).
+pub fn set_tower_entry(config: &mut DynamicPrintConfig, plate_index: usize, (x, y): (f64, f64)) {
+    for (key, value) in [("wipe_tower_x", x), ("wipe_tower_y", y)] {
+        let mut values = super::cli_arrange_floats(config.option(key));
+        let first = values.first().copied().unwrap_or(0.);
+        if values.len() <= plate_index {
+            values.resize(plate_index + 1, first);
+        }
+        values[plate_index] = value;
+        let mut option = crate::config::ConfigOptionFloats::new();
+        option.values = values;
+        config.set_key_value(key, Box::new(option));
+    }
+}
+
+/// Whether the bed of the printer moves along Y (`printer_structure`).
+pub fn printer_is_i3(config: &DynamicPrintConfig) -> bool {
+    config.option("printer_structure").is_some_and(|option| option.get_int() == Ok(crate::print_config::enums::PrinterStructure::PsI3 as i32))
+}
+
+/// Whether the plate prints by object.
+pub fn prints_by_object(config: &DynamicPrintConfig) -> bool {
+    config.option("print_sequence").is_some_and(|option| option.get_int() == Ok(crate::print_config::PrintSequence::ByObject as i32))
+}
+
+/// Runs `steps` with the instances of the model in the frame of the plate that has them all (src/cli_plate_scope.cpp:7-61
+/// `PlateScope` for a whole plate).
+pub fn on_plate<R>(model: &mut Model, origin: (f64, f64), steps: impl FnOnce(&mut Model) -> R) -> R {
+    let saved = super::cli_plate_scope_enter(model, origin);
+    let result = steps(model);
+    super::cli_plate_scope_leave(model, origin, &saved);
+    result
+}
+
+/// The box of the bed (src/cli_model_load.cpp:67-76 `bed_box`): its corners, and its centre.
+pub fn bed_box(config: &DynamicPrintConfig) -> crate::bounding_box::BoundingBoxf {
+    let mut bed = crate::bounding_box::BoundingBoxf::new();
+    for point in super::cli_arrange_points(config, "printable_area") {
+        bed.merge_point(point);
+    }
+    if !bed.defined {
+        bed.merge_point(crate::geometry::Vec2d::new(0., 0.));
+        bed.merge_point(crate::geometry::Vec2d::new(200., 200.));
+    }
+    bed
+}
+
+/// `Point(scale_(x), scale_(y))` (Point.hpp 179, lrint).
+pub fn scaled_point(x: f64, y: f64) -> crate::Point {
+    let sf = crate::libslic3r::scaling_factor();
+    crate::Point::new((x / sf).round_ties_even() as i64, (y / sf).round_ties_even() as i64)
+}
+
+/// Whether the plate prints as a spiral vase.
+pub fn is_spiral(config: &DynamicPrintConfig) -> bool {
+    config.option("spiral_mode").is_some_and(|option| option.get_bool() == Ok(true))
+}
