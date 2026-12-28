@@ -1219,6 +1219,7 @@ impl<'a> SkeletalTrapezoidation<'a> {
 
             // SkeletalTrapezoidation.cpp:620 float cap = sin(beading_strategy.getTransitioningAngle() * 0.5);
             let cap = (self.beading_strategy.get_transitioning_angle() * 0.5).sin();
+            let central_in_float = crate::faithful_gate("ARACHNE_CENTRAL_F32");
             // SkeletalTrapezoidation.cpp:621 for (edge_t& edge: graph.edges)
             // The body never inserts or erases, so a copy of the handles walks the same list.
             let edges_in_order: Vec<EdgePtr> = self.graph.edges.iter().collect();
@@ -1263,10 +1264,16 @@ impl<'a> SkeletalTrapezoidation<'a> {
                         // SkeletalTrapezoidation.cpp:647 coord_t dD = ab.cast<int64_t>().norm();
                         let d_d = ab.length() as Coord;
                         // SkeletalTrapezoidation.cpp:648 edge.data.setIsCentral(dR < dD * cap);
-                        self.graph[edge].data.set_is_central((d_r as f64) < (d_d as f64) * cap);
+                        // `cap` is a float, and so is what a coord_t is multiplied and compared with
+                        let central = if central_in_float {
+                            (d_r as f32) < (d_d as f32) * (cap as f32)
+                        } else {
+                            (d_r as f64) < (d_d as f64) * cap
+                        };
+                        self.graph[edge].data.set_is_central(central);
                         iscprobe(
                             3,
-                            (d_r as f64) < (d_d as f64) * cap,
+                            central,
                             outer_edge_filter_length,
                             cap,
                         );
