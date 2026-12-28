@@ -1193,6 +1193,10 @@ impl AutoOrienter {
         // filter overhang
         let normal_projection: Vec<f32> = (0..n)
             .map(|i| {
+                if crate::engine::eigen_3_3() && crate::faithful_gate("ORIENT_AREA_BY_EIGEN") {
+                    // Redux.h 176-190 of 3.3.7: the products summed one after the other, nothing fused.
+                    return (self.normals[(i, 0)] * orientation.x + self.normals[(i, 1)] * orientation.y) + self.normals[(i, 2)] * orientation.z;
+                }
                 // InnerProduct.h 112-126, the scalar loop (a strided row): `a0 * b0`, then `pmadd(a_k, b_k, result)`,
                 // a fused multiply-add per step.
                 self.normals[(i, 2)].mul_add(orientation.z, self.normals[(i, 1)].mul_add(orientation.y, self.normals[(i, 0)] * orientation.x))
@@ -1468,7 +1472,14 @@ impl AutoOrienter {
             let ix = its.indices[f];
             let (v0, v1, v2) = (its.vertices[ix[0] as usize], its.vertices[ix[1] as usize], its.vertices[ix[2] as usize]);
             let c = eigen_cross3f(&(v0 - v1), &(v0 - v2));
-            eigen_min::core::dot::norm3f(&[c.x, c.y, c.z]).abs() / 2.0
+            // ORIENT_AREA_BY_EIGEN (on unless =0): =0 sums the squares as Eigen 5 does for Eigen 3.3 too. Equal areas
+            // decide the order of the orientations.
+            let squared = if crate::faithful_gate("ORIENT_AREA_BY_EIGEN") {
+                crate::triangle_set_sampling::eigen_squared_norm3f(&c)
+            } else {
+                eigen_min::core::dot::squared_norm3f(&[c.x, c.y, c.z])
+            };
+            squared.sqrt().abs() / 2.0
         };
         // Orient.cpp:192-205
         let face_count = its.indices.len();
