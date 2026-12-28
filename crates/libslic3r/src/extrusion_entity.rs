@@ -1313,7 +1313,7 @@ impl ExtrusionLoop {
 
         // split at the new vertex
         // ExtrusionEntity.cpp:305 — this->split_at_vertex(p); (default scaled_epsilon = scaled<double>(0.001))
-        self.split_at_vertex(&p, scale(0.001) as f64);
+        self.split_at_vertex(&p, crate::libslic3r::scale_macro(0.001));
         // LOOP_SPLIT_PROBE (diagnostic only): the point asked for and the loop's first point after the split.
         if crate::probe_enabled("LOOP_SPLIT_PROBE") {
             let fp = self.paths.first().and_then(|pa| pa.polyline.points().first().copied()).unwrap_or_default();

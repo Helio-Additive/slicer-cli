@@ -669,7 +669,7 @@ fn group_fills_lower(
                     || params.pattern == InfillPattern::LockedZag
                 {
                     // Fill.cpp:258 — scale_(infill_shift_step)
-                    params.infill_shift_step = scale(region_config.infill_shift_step) as f32;
+                    params.infill_shift_step = crate::libslic3r::scale_macro(region_config.infill_shift_step) as f32;
                     params.symmetric_infill_y_axis = region_config.symmetric_infill_y_axis;
                 } else if params.pattern == InfillPattern::ZigZag {
                     // Fill.cpp:261 — infill_rotate_step * M_PI / 360
@@ -963,12 +963,12 @@ fn group_fills_lower(
                     );
                     append_density_param(
                         &mut lock_param.skin_depths_params,
-                        scale(region_config.skin_infill_depth) as f32,
+                        crate::libslic3r::scale_macro(region_config.skin_infill_depth) as f32,
                         &surface.expolygon,
                     );
                     append_density_param(
                         &mut lock_param.locked_depths_params,
-                        scale(region_config.infill_lock_depth) as f32,
+                        crate::libslic3r::scale_macro(region_config.infill_lock_depth) as f32,
                         &surface.expolygon,
                     );
 

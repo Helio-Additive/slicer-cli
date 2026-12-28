@@ -1131,7 +1131,7 @@ fn chain_open_polylines_close_gaps(
     try_connect_reversed: bool,
 ) {
     // TriangleMeshSlicer.cpp:1280
-    let max_gap_scaled = scale(max_gap);
+    let max_gap_scaled = crate::scaled(max_gap);
 
     // Sort the open polylines by their length, update lengths, return only not yet consumed.
     // TriangleMeshSlicer.cpp:1284

@@ -1721,7 +1721,7 @@ impl<'a> FillFloatingConcentric<'a> {
                 // !is_closed) — the closed flag keeps the raw closing edge.
                 grid.create_from_polylines_flag(
                     std::slice::from_ref(&polyline),
-                    crate::scale(10.0),
+                    crate::scaled(10.0),
                     !all_extrusions[idx].is_closed,
                 );
                 // FillFloatingConcentric.cpp:699-700
@@ -1785,8 +1785,9 @@ impl<'a> FillFloatingConcentric<'a> {
             let mut thick_line_with_floating = thick_line_with_floating;
             smooth_floating_line(
                 &mut thick_line_with_floating,
-                crate::scale(2.0),
-                crate::scale(2.0),
+                // `scale_(2)` handed on as a `coord_t`: 199999 in Bambu Studio, not 200000
+                crate::scaled(2.0),
+                crate::scaled(2.0),
             );
             // FillFloatingConcentric.cpp:704
             let mut split_idx: i32 = 0;
