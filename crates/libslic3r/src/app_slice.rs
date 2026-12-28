@@ -3919,7 +3919,9 @@ pub(crate) fn process_catching_exception<T, E: ProcessError>(
     HOOK.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            if info.payload().is::<crate::config::ConfigurationError>() || info.payload().is::<crate::flow::FlowError>() {
+            if info.payload().is::<crate::config::ConfigurationError>() || info.payload().is::<crate::flow::FlowError>()
+                || info.payload().is::<crate::clipper::ClipperException>()
+            {
                 return;
             }
             previous(info);
@@ -3931,7 +3933,14 @@ pub(crate) fn process_catching_exception<T, E: ProcessError>(
             Ok(error) => Err(crate::Error::ProcessRuntime(crate::exception::RuntimeError::new(error.message.clone())).into()),
             Err(payload) => match payload.downcast::<crate::flow::FlowError>() {
                 Ok(error) => catches_flow_errors(Err(crate::Error::Flow(*error).into())),
-                Err(payload) => std::panic::resume_unwind(payload),
+                Err(payload) => match payload.downcast::<crate::clipper::ClipperException>() {
+                    Ok(error) => Err(crate::Error::Process(ExportSlicingError {
+                        kind: crate::clipper::ClipperException::TYPE_NAME,
+                        message: error.0.to_owned(),
+                    })
+                    .into()),
+                    Err(payload) => std::panic::resume_unwind(payload),
+                },
             },
         },
     }

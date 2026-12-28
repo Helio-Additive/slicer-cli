@@ -1637,6 +1637,22 @@ pub const IO_PRESERVE_COLLINEAR: i32 = 4;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClipperException(pub &'static str);
 
+impl ClipperException {
+    /// `typeid(e).name()`
+    pub const TYPE_NAME: &'static str = "N6Slic3r10ClipperLib16clipperExceptionE";
+}
+
+/// clipper.cpp:602-615 `static inline void RangeTest(const IntPoint& Pt, bool& useFullRange)` of the 64-bit ClipperLib, for
+/// one coordinate of a path handed to it: throws (a panic that carries the exception) where the number is above `hiRange`.
+/// The test of the 32-bit ClipperLib is compiled out (clipper.cpp:592-600).
+#[inline]
+pub fn range_test(coordinate: i64) {
+    const HI_RANGE: i64 = 0x3FFF_FFFF_FFFF_FFFF;
+    if (coordinate > HI_RANGE || coordinate.wrapping_neg() > HI_RANGE) && !crate::engine::engine().coord_t_is_int32() {
+        std::panic::panic_any(ClipperException("Coordinate outside allowed range"));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The polygon tree (clipper.hpp:133-189, clipper.cpp:122-171). The C++ nodes hold
 // pointers to each other (`Parent`, `Childs`); here a `PolyNode*` is an index: the
