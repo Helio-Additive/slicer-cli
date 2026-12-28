@@ -1120,6 +1120,11 @@ impl Engine for BambuStudio {
         false
     }
 
+    fn split_keeps_other_volumes(&self) -> bool {
+        // Model.cpp 2720-2837
+        false
+    }
+
     fn mesh_stats_count_non_manifold_edges(&self) -> bool {
         // TriangleMesh.cpp 46-77
         true

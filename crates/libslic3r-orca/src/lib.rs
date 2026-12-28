@@ -1289,6 +1289,11 @@ impl Engine for OrcaSlicer {
         ::libslic3r::faithful_gate("STL_NEARBY_CHECK_NEEDS_TOLERANCE")
     }
 
+    fn split_keeps_other_volumes(&self) -> bool {
+        // `ModelObject::split` of Model.cpp
+        false
+    }
+
     fn mesh_stats_count_non_manifold_edges(&self) -> bool {
         // TriangleMesh.cpp 59-68
         !::libslic3r::faithful_gate("ORCA_MESH_STATS")

@@ -1293,6 +1293,10 @@ pub trait Engine: Send + Sync {
     /// not, `its_face_neighbors` finds the open edges and nothing counts the others (TriangleMesh.cpp 59-68 in OrcaSlicer).
     fn mesh_stats_count_non_manifold_edges(&self) -> bool;
 
+    /// Whether `ModelObject::split` gives the modifiers, the negative volumes and the support volumes of the object to the new
+    /// objects, and counts its parts alone (Snapmaker Orca's Model.cpp 2160-2382). The others leave them out.
+    fn split_keeps_other_volumes(&self) -> bool;
+
     /// Whether the engine's `libslic3r` has the change that Bambu Studio made between its pins `56a57d0` (02.09.01.70)
     /// and `7aff212` (02.09.02.65) and that `gate`, one of [`crate::PIN_7AFF212_GATES`], stands for. Bambu Studio
     /// answers with the gate ([`crate::pin_7aff212_gate`]). An engine whose crate follows a source without the change
@@ -2428,6 +2432,9 @@ mod bambu_pin {
         }
         fn mesh_stats_count_non_manifold_edges(&self) -> bool {
             true
+        }
+        fn split_keeps_other_volumes(&self) -> bool {
+            false
         }
         fn pin_7aff212(&self, gate: &'static str) -> bool {
             crate::pin_7aff212_gate(gate)

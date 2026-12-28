@@ -5979,6 +5979,49 @@ impl ModelVolumeSetMesh<Arc<ModelMesh>> for ModelVolume {
 }
 
 /// ModelObject methods for geometry and instance management.
+/// Snapmaker Orca's Model.cpp:2191-2197 `CreatedObjectInfo`, in the order of the new objects of a split.
+struct CreatedObjectInfo {
+    /// The offset of the part, which the instances of its object took over.
+    absorbed_offset: Vec3d,
+    /// The part's box in the coordinates of the object that is split.
+    part_bbox: BoundingBoxf3,
+    /// [`ModelVolume::merged_group_id`] of the part.
+    group_id: usize,
+}
+
+/// Snapmaker Orca's Model.cpp:2148-2158 `bbox_overlap_volume`
+fn bbox_overlap_volume(a: &BoundingBoxf3, b: &BoundingBoxf3) -> f64 {
+    let x = a.max.x.min(b.max.x) - a.min.x.max(b.min.x);
+    let y = a.max.y.min(b.max.y) - a.min.y.max(b.min.y);
+    let z = a.max.z.min(b.max.z) - a.min.z.max(b.min.z);
+    if x > 0. && y > 0. && z > 0. {
+        x * y * z
+    } else {
+        0.
+    }
+}
+
+/// Snapmaker Orca's Model.cpp:2351-2378: the new object a volume that is no part goes to. The one its box shares the most
+/// room with, the first of equals: among those of its own source object if an "Assemble" noted one. Then the first of that
+/// source object, then the one of any with the most room shared, then the first.
+fn object_of_non_part_volume(bbox: &BoundingBoxf3, group_id: usize, created: &[CreatedObjectInfo]) -> Option<usize> {
+    let most_shared = |qualifies: &dyn Fn(&CreatedObjectInfo) -> bool| {
+        let mut best: Option<(usize, f64)> = None;
+        for (index, info) in created.iter().enumerate().filter(|(_, info)| qualifies(info)) {
+            let overlap = bbox_overlap_volume(bbox, &info.part_bbox);
+            if overlap > 0. && best.is_none_or(|(_, best_overlap)| overlap > best_overlap) {
+                best = Some((index, overlap));
+            }
+        }
+        best.map(|(index, _)| index)
+    };
+    let labeled = group_id != 0;
+    most_shared(&|info| !labeled || info.group_id == group_id)
+        .or_else(|| created.iter().position(|info| labeled && info.group_id == group_id))
+        .or_else(|| most_shared(&|_| true))
+        .or(if created.is_empty() { None } else { Some(0) })
+}
+
 impl ModelObject {
     /// An object of the loaders: one merged mesh and one default instance (the IDs as
     /// Model.hpp:574 `explicit ModelObject(Model* model)`, then the instance's).
@@ -7210,11 +7253,24 @@ impl ModelObject {
     ///
     /// FIDELITY-NOTE: `FaceDetector::detect_exterior_face()` marks face properties of the meshes,
     /// which the crate's `indexed_triangle_set` has no member for; it is not run.
+    ///
+    /// Snapmaker Orca (Model.cpp:2160-2382) counts the parts alone, and gives every other volume to one of the new objects.
     pub fn split(&self, new_objects: &mut Vec<ModelObject>) {
         let mut all_meshes: Vec<ModelMesh> = Vec::with_capacity(self.volumes.len() * 5);
         let mut all_transfos: Vec<Transform3d> = Vec::new();
         let mut volume_mesh_counts: Vec<(usize, usize)> = Vec::new();
-        let is_multi_volume_object = self.volumes.len() > 1;
+        let keeps_other_volumes = crate::engine::engine().split_keeps_other_volumes();
+        let is_part = |volume: &&ModelVolume| volume.type_() == ModelVolumeType::ModelPart;
+        let is_multi_volume_object = if keeps_other_volumes { self.volumes.iter().filter(is_part).count() > 1 } else { self.volumes.len() > 1 };
+        let box_in_object = |mesh: &ModelMesh, volume: &ModelVolume| mesh.bounding_box().transformed(&volume.matrix().transpose().data.0);
+        let non_part_volumes: Vec<(&ModelVolume, BoundingBoxf3)> = self
+            .volumes
+            .iter()
+            .filter(|volume| keeps_other_volumes && !is_part(volume) && !volume.mesh().empty())
+            .map(|volume| (volume, box_in_object(volume.mesh(), volume)))
+            .collect();
+        let mut created_objects: Vec<CreatedObjectInfo> = Vec::new();
+        let first_new_object = new_objects.len();
 
         for (volume_idx, volume) in self.volumes.iter().enumerate() {
             if volume.type_() != ModelVolumeType::ModelPart {
@@ -7264,6 +7320,8 @@ impl ModelObject {
                 if mesh.facets_count() < 3 {
                     continue;
                 }
+
+                let part_bbox = keeps_other_volumes.then(|| box_in_object(&mesh, volume));
 
                 // XXX: this seems to be the only real usage of m_model, maybe refactor this so that it's not needed?
                 // m_model->add_object(): the new object's parent is this object's model.
@@ -7327,6 +7385,10 @@ impl ModelObject {
                 // BBS: keep the assembly-view world transform identical across split.
                 new_vol.set_assemble_transformation(volume.get_assemble_transformation());
 
+                if let Some(part_bbox) = part_bbox {
+                    created_objects.push(CreatedObjectInfo { absorbed_offset: new_vol_offset, part_bbox, group_id: volume.merged_group_id });
+                }
+
                 new_vol.set_offset(&Vec3d::zeros());
                 // reset the source to disable reload from disk
                 new_vol.source = ModelVolumeSource::default();
@@ -7334,6 +7396,14 @@ impl ModelObject {
             }
         }
         let _ = all_transfos;
+
+        for (nv, nv_bbox) in &non_part_volumes {
+            let Some(best) = object_of_non_part_volume(nv_bbox, nv.merged_group_id, &created_objects) else { continue };
+            // The instances took the offset of the part, so the volume stays where it was in the world.
+            let back = crate::geometry::geometry::translation_transform(&-created_objects[best].absorbed_offset);
+            let new_nv = new_objects[first_new_object + best].add_volume_copy(nv, ModelVolumeType::Invalid);
+            new_nv.set_transformation_matrix(&eigen_mul_affine(&back, &nv.matrix()));
+        }
     }
 
     /// Model.cpp:2840-2858

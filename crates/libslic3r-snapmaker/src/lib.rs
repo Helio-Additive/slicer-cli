@@ -1332,6 +1332,11 @@ impl Engine for SnapmakerOrca {
         false
     }
 
+    fn split_keeps_other_volumes(&self) -> bool {
+        // Model.cpp 2160-2382
+        ::libslic3r::faithful_gate("SNAPMAKER_SPLIT_KEEPS_OTHER_VOLUMES")
+    }
+
     fn mesh_stats_count_non_manifold_edges(&self) -> bool {
         // TriangleMesh.cpp 59-68 of OrcaSlicer, the same here
         !::libslic3r::faithful_gate("ORCA_MESH_STATS")
