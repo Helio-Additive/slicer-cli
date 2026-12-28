@@ -164,18 +164,18 @@ fn nozzle_diameter_vector_reaches_stl_and_bambu_project() {
 
 #[test]
 fn nozzle_diameter_validation_precedes_model_loading_and_replays_the_old_refusal() {
-    let run = |gate: &str| {
+    let run = |gate: &str, value: &str| {
         Command::new(env!("CARGO_BIN_EXE_slicer_cli-rust"))
             .env("CLI_NOZZLE_DIAMETER", gate)
-            .args(["--nozzle-diameter=0.4,bad", "missing.stl"])
+            .args([format!("--nozzle-diameter={value}").as_str(), "missing.stl"])
             .output()
             .unwrap()
     };
-    let enabled = run("1");
+    let enabled = run("1", "0.4,bad");
     assert_eq!(enabled.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&enabled.stderr)
         .contains("Params in command line error: nozzle_diameter: invalid value 0.4,0"));
-    let disabled = run("0");
+    let disabled = run("0", "0.4");
     assert_eq!(disabled.status.code(), Some(254));
     // main.cpp 13579-13590: the resources line comes first, then the refusal.
     let stderr = String::from_utf8_lossy(&disabled.stderr);

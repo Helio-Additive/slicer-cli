@@ -31,7 +31,7 @@ fn times_both_inputs_with_the_original_nozzle_group() {
         );
         assert!(out.stderr.is_empty());
         assert_eq!(String::from_utf8(out.stdout).unwrap(), format!(
-            "{{\"engine\":\"bambustudio\",\"engine_revision\":\"56a57d0\",\"optimized_seconds\":{seconds},\"original_seconds\":{seconds},\"schema_version\":1}}\n"
+            "{{\"engine\":\"bambustudio\",\"engine_revision\":\"7aff212\",\"optimized_seconds\":{seconds},\"original_seconds\":{seconds},\"schema_version\":1}}\n"
         ));
     }
     assert_eq!(std::fs::read(&a).unwrap(), single.as_bytes());
@@ -103,7 +103,7 @@ fn timing_conflicts_unreadable_files_and_unavailable_results() {
             String::from_utf8_lossy(&out.stderr)
         );
         assert_eq!(String::from_utf8(out.stdout).unwrap(), format!(
-            "{{\"engine\":\"bambustudio\",\"engine_revision\":\"56a57d0\",\"error_code\":\"{reason}\",\"schema_version\":1}}\n"
+            "{{\"engine\":\"bambustudio\",\"engine_revision\":\"7aff212\",\"error_code\":\"{reason}\",\"schema_version\":1}}\n"
         ));
     }
     let off = Command::new(env!("CARGO_BIN_EXE_slicer_cli-rust"))
