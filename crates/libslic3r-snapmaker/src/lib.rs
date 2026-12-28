@@ -941,6 +941,10 @@ impl Engine for SnapmakerOrca {
         support::support_spots_generator::estimate_curled_extrusions(this)
     }
 
+    fn print_contour_z(&self, _this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        Ok(())
+    }
+
     /// Print.cpp:2630-2645
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         print::process_wipe_tower(this)
@@ -1139,9 +1143,9 @@ impl Engine for SnapmakerOrca {
         shared_settings::shared_settings(config)
     }
 
-    fn conflict_check_compares_copies(&self) -> bool {
+    fn conflict_check_copies(&self) -> ::libslic3r::engine::ConflictCheckCopies {
         // ConflictChecker.cpp `find_inter_of_lines_in_diff_objs`: `obj->instances().front().shift`
-        false
+        ::libslic3r::engine::ConflictCheckCopies::First
     }
 
     fn conflict_check_skips_own_layer_heights(&self) -> bool {

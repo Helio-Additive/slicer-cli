@@ -306,6 +306,7 @@ expect_exit plan-object-frame 0 -- python3 "$ROOT/tests/rust-engine/plan_object_
 # Two objects whose toolpaths meet (two cubes on rafts, 2 mm apart): Print::process finds the conflict as the pin does
 # (Print.cpp 2803-2830, ConflictChecker.cpp 223-287); the slice mode's refusal (main.cpp 12177-12187) is kept OPEN.
 expect_exit gcode-path-conflicts 0 -- python3 "$ROOT/tests/rust-engine/gcode_path_conflicts.py" "$BIN"
+expect_exit step-events 0 -- python3 "$ROOT/tests/rust-engine/step_events.py" "$BIN"
 
 # A Print without objects (a build whose only item is unprintable, with THREEMF_UNPRINTABLE_ITEMS=0 keeping the live
 # object): no brim (Print.cpp 2753, has_brim() over no objects) and no skirt (Print.cpp 2928-2930).

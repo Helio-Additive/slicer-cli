@@ -678,7 +678,7 @@ impl<'a> GCode<'a> {
             let model_object = print.instances().iter().find(|instance| instance.object_idx == object_idx).map(|instance| instance.model_object);
             warning += &format!("Object: {}\n", model_object.map_or("", |object| object.name.as_str()));
             warning += "Parts of the object at these heights may be too thin or the object may have a faulty mesh.";
-            print.export_step_add_warning(WarningLevel::Critical, warning, SlicingNotificationType::SlicingEmptyGcodeLayers);
+            print.active_step_add_warning(WarningLevel::Critical, warning, SlicingNotificationType::SlicingEmptyGcodeLayers);
         }
 
         // Belt printers: drop the layers that print nothing at all, the empty lead-in of an object. With several objects along

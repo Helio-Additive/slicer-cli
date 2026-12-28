@@ -198,6 +198,10 @@ through the arrangement and names the turn that fits it in the refusal.
 160-176) with the exception the engine throws; the warnings the slicing of an
 object tells (PrintObjectSlice.cpp 1103, 2191-2232) are behind
 `SLICING_STEP_WARNINGS`.
+`RESULT_WARNINGS_OF_FAILED_PLATE` lists in OrcaSlicer's result.json what a plate
+told before it was refused, and `ZERO_WIDTH_THROWS` ends the slicing at the
+first line without a width or a section, as `Flow` throws;
+`tests/rust-engine/step_events.py` checks both.
 `CONFLICT_CHECK_COPIES` says which copies the check for crossing toolpaths
 compares, by engine (ConflictChecker.cpp), and `FAKE_WIPE_TOWER2_CONFLICTS`
 gives OrcaSlicer's check the outline of a tower of type 2 (Print.hpp 823-897).

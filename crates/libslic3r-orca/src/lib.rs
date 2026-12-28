@@ -840,10 +840,9 @@ impl Engine for OrcaSlicer {
         contour_z::slice_z_offset(region_configs)
     }
 
-    /// PrintObject.cpp:835-858, with the Z contouring that follows it in `Print::process` (Print.cpp:3579-3590).
+    /// PrintObject.cpp:835-858
     fn print_object_ironing(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
-        fill::print_object_ironing(this)?;
-        contour_z::print_object_contour_z(this)
+        fill::print_object_ironing(this)
     }
 
     fn print_validate(
@@ -876,6 +875,11 @@ impl Engine for OrcaSlicer {
 
     fn print_estimate_curled_extrusions(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         print_object::estimate_curled_extrusions(this)
+    }
+
+    /// Print.cpp:3579-3590
+    fn print_contour_z(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        contour_z::print_contour_z(this)
     }
 
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
@@ -1088,9 +1092,9 @@ impl Engine for OrcaSlicer {
         libslic3r_snapmaker::shared_settings::shared_settings(config)
     }
 
-    fn conflict_check_compares_copies(&self) -> bool {
+    fn conflict_check_copies(&self) -> ::libslic3r::engine::ConflictCheckCopies {
         // ConflictChecker.cpp 235-290
-        true
+        ::libslic3r::engine::ConflictCheckCopies::All
     }
 
     fn conflict_check_skips_own_layer_heights(&self) -> bool {

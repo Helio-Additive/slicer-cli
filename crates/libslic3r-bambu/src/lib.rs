@@ -760,6 +760,10 @@ impl Engine for BambuStudio {
         Ok(())
     }
 
+    fn print_contour_z(&self, _this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
+        Ok(())
+    }
+
     fn print_process_wipe_tower(&self, this: &mut ::libslic3r::print::Print) -> ::libslic3r::Result<()> {
         this.process_wipe_tower_bambu()
     }
@@ -971,9 +975,9 @@ impl Engine for BambuStudio {
         Vec::new()
     }
 
-    fn conflict_check_compares_copies(&self) -> bool {
-        // ConflictChecker.cpp `find_inter_of_lines_in_diff_objs`: `obj->instances().front().shift`
-        false
+    fn conflict_check_copies(&self) -> ::libslic3r::engine::ConflictCheckCopies {
+        // ConflictChecker.cpp 223-252: `objs.size() <= 1 && !wtdptr` leaves the check out, then every instance gets its buckets
+        ::libslic3r::engine::ConflictCheckCopies::AllOfSeveralObjects
     }
 
     fn conflict_check_skips_own_layer_heights(&self) -> bool {

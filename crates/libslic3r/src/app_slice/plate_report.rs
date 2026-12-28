@@ -54,9 +54,18 @@ pub(super) fn support_need_warning(need: &SupportNeed) -> Value {
     warning
 }
 
+/// What the print of the plate has told and the run keeps (cli_plate_print.cpp:586-602, `outcome.warnings`): a plate that
+/// fails keeps it too.
+static TOLD_OF_PLATE: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+
+pub(super) fn told_of_plate() -> std::sync::MutexGuard<'static, Vec<Value>> {
+    TOLD_OF_PLATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// cli_engine_events.cpp:494-507 `emit_status_warning`, then the record of `add_unsupported_heights`.
 pub(super) fn emit_support_need(need: &SupportNeed) {
     let warning = support_need_warning(need);
+    told_of_plate().push(warning.clone());
     emit_event(&json!({"event": "warning", "tag": warning["tag"], "level": warning["level"], "message": warning["message"],
         "step": need.step, "scope": "object"}));
     if let Some(regions) = warning["unsupported_regions"].as_str() {
@@ -78,6 +87,9 @@ pub(super) fn is_kept(warning: &StepWarning) -> bool {
 
 /// cli_engine_events.cpp:494-507 `emit_status_warning`
 pub(super) fn emit_step_warning(warning: &StepWarning) {
+    if is_kept(warning) {
+        told_of_plate().push(step_warning(warning));
+    }
     emit_event(&json!({"event": "warning", "tag": slicing_notification_tag(warning.message_type), "level": warning_level_tag(warning.warning_level),
         "message": warning.message, "step": warning.step, "scope": if warning.object.is_some() { "object" } else { "print" }}));
 }

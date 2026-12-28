@@ -67,7 +67,8 @@ pub use libslic3r_snapmaker::print::EntityPlace;
 use libslic3r_snapmaker::print::{entity_places, region_key, region_perimeters};
 pub use wipe_tower::{process_wipe_tower, WipeTowerData, WipeTowerStep};
 
-/// Print.hpp:108-121 `enum PrintStep`: `psGCodeExport`
+/// Print.hpp:108-121 `enum PrintStep`: `psSkirtBrim` and `psGCodeExport`
+pub const PS_SKIRT_BRIM: i32 = 1;
 pub const PS_GCODE_EXPORT: i32 = 2;
 
 /// `tlSmooth` (PrintConfig.hpp:249-252 `enum TimelapseType`)
@@ -78,6 +79,8 @@ pub const TL_SMOOTH: i32 = 1;
 pub(crate) enum Thrown {
     /// `Slic3r::SlicingError`
     Slicing(String),
+    /// What the export throws too, with the name of its type.
+    Export(crate::g_code::Thrown),
     /// `Slic3r::RuntimeError`, as ToolOrdering.cpp (:112, :1713, :1949) throws.
     Runtime(String),
 }
@@ -98,6 +101,7 @@ impl From<Thrown> for libslic3r::Error {
     fn from(thrown: Thrown) -> Self {
         use libslic3r::app_slice::ExportSlicingError;
         match thrown {
+            Thrown::Export(thrown) => Self::Process(ExportSlicingError { kind: thrown.kind, message: thrown.message }),
             Thrown::Slicing(message) => Self::Process(ExportSlicingError { kind: ExportSlicingError::SLICING_ERROR, message }),
             Thrown::Runtime(message) => Self::ProcessRuntime(libslic3r::exception::RuntimeError::new(message)),
         }
@@ -253,6 +257,8 @@ pub struct Print<'a> {
     /// `Print::m_tool_ordering` and `Print::m_wipe_tower_data`
     m_wipe_tower: Arc<WipeTowerStep>,
     m_skirt_brim: SkirtBrimStep,
+    /// The step that adds a warning now (PrintBase.hpp `active_step_add_warning`).
+    m_step_active: i32,
     /// `Print::m_imex_slice_offset` (Print.hpp:1583): the center of the primary tool's zone where the firmware manages the zones
     /// of independent carriages, zero everywhere else.
     m_imex_slice_offset: Vec2d,
@@ -419,6 +425,7 @@ impl<'a> Print<'a> {
             m_perimeters: Arc::new(m_perimeters),
             m_wipe_tower: Arc::default(),
             m_skirt_brim: SkirtBrimStep::default(),
+            m_step_active: PS_GCODE_EXPORT,
             m_imex_slice_offset: Vec2d::new(0.0, 0.0),
         };
         this.update_imex_slice_offset();
@@ -1162,9 +1169,9 @@ impl<'a> Print<'a> {
         Vec3d::new(0.0, 0.0, 0.0)
     }
 
-    /// PrintBase.hpp `active_step_add_warning(warning_level, message, message_id)` within the step `psGCodeExport`.
-    pub fn export_step_add_warning(&self, warning_level: WarningLevel, message: String, message_type: SlicingNotificationType) {
-        self.live.step_warnings.add(StepWarning { message, message_type, warning_level, step: PS_GCODE_EXPORT, object: None });
+    /// PrintBase.hpp `active_step_add_warning(warning_level, message, message_id)`
+    pub fn active_step_add_warning(&self, warning_level: WarningLevel, message: String, message_type: SlicingNotificationType) {
+        self.live.step_warnings.add(StepWarning { message, message_type, warning_level, step: self.m_step_active, object: None });
     }
 
     /// Print.hpp:1313
@@ -1202,7 +1209,12 @@ impl<'a> Print<'a> {
 
     /// Print.cpp:3692-3959, the step `psSkirtBrim` of `Print::process()`.
     fn process_skirt_brim(&mut self) -> Result<(), Thrown> {
+        self.m_step_active = PS_SKIRT_BRIM;
         self.m_skirt_brim = SkirtBrimStep { m_brim_map: vec![ExtrusionEntityCollection::new(); self.objects().len()], ..Default::default() };
+
+        // Print.cpp:3745. The layers order the brims, which are the live print's; what collecting them says and refuses is
+        // this step's.
+        crate::g_code::GCode::collect_all_layers_to_print(self).map_err(Thrown::Export)?;
 
         let step = self.m_wipe_tower.clone();
         if let Some(sequential) = &step.sequential {

@@ -6016,6 +6016,8 @@ impl Print {
                 for obj in &mut self.objects {
                     obj.ironing()?;
                 }
+                // Print.cpp:3579-3590 of OrcaSlicer
+                crate::engine::engine().print_contour_z(self)?;
             });
 
             // Print.cpp:1966-1969
@@ -6351,7 +6353,8 @@ impl Print {
             // A copy is a live object of its own, or a placed instance of one. Gate CONFLICT_CHECK_COPIES (faithful): the copies
             // are compared where the engine compares them. `=0`: the live objects are.
             let by_engine = crate::faithful_gate("CONFLICT_CHECK_COPIES");
-            let copies = by_engine && crate::engine::engine().conflict_check_compares_copies();
+            let which = crate::engine::engine().conflict_check_copies();
+            let copies = by_engine && which != crate::engine::ConflictCheckCopies::First;
             let first_copy = |at: usize| self.applied_objects.get(at).is_none_or(|object| !self.applied_objects[..at].contains(object));
             let mut objs: Vec<(&PrintObject, crate::geometry::Point, &str)> = Vec::new();
             for (at, (o, name)) in self.objects.iter().zip(&names).enumerate() {
@@ -6359,6 +6362,12 @@ impl Print {
                     objs.extend(o.placed_instances.iter().map(|placed| (o, crate::geometry::Point::new(placed.shift.0, placed.shift.1), name.as_str())));
                 } else if !by_engine || copies || first_copy(at) {
                     objs.push((o, shift_of(o), name.as_str()));
+                }
+            }
+            if by_engine && which == crate::engine::ConflictCheckCopies::AllOfSeveralObjects {
+                let object_of = |at: usize| self.applied_objects.get(at).copied().unwrap_or(at);
+                if tower_layers.is_none() && (1..self.objects.len()).all(|at| object_of(at) == object_of(0)) {
+                    objs.clear();
                 }
             }
             let found =

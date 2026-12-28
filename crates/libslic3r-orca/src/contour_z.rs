@@ -7,6 +7,7 @@ use libslic3r::geometry::{Point, Polyline};
 use libslic3r::layer::Layer;
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
 use libslic3r::normal_utils::indexed_triangle_set;
+use libslic3r::print::Print;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::print_object::PrintObject;
 use libslic3r::sla::indexed_mesh::IndexedMesh;
@@ -32,11 +33,27 @@ fn need_z_contouring(this: &PrintObject) -> bool {
         .any(|region| region.config().engine_options.get().boolean("zaa_enabled"))
 }
 
-/// PrintObject.cpp:873-917 `PrintObject::contour_z`, where `need_z_contouring` asks for it.
-pub fn print_object_contour_z(this: &mut PrintObject) -> Result<()> {
-    if !need_z_contouring(this) {
-        return Ok(());
+/// Print.cpp:3579-3590, the Z contouring of `Print::process()`
+pub fn print_contour_z(print: &mut Print) -> Result<()> {
+    for object_idx in 0..print.objects().len() {
+        if !need_z_contouring(&print.objects()[object_idx]) {
+            continue;
+        }
+        // PrintObject.cpp:873-917: the status lines of `PrintObject::contour_z`. The layers are done side by side, and each
+        // tells how many are done.
+        print.set_status(40, "Z contouring");
+        print_object_contour_z(&mut print.objects_mut()[object_idx])?;
+        let layers = print.objects()[object_idx].layers.len();
+        for completed in 1..layers {
+            let percent = (completed as f64 / layers as f64 * 100.0) as i32;
+            print.set_status(40, &format!("Z contoured layer {completed}/{layers} ({percent}%)"));
+        }
     }
+    Ok(())
+}
+
+/// PrintObject.cpp:873-917 `PrintObject::contour_z`
+fn print_object_contour_z(this: &mut PrintObject) -> Result<()> {
     let mesh = placed_mesh(this).ok_or_else(|| Error::Slicing("Z contouring: the object keeps no mesh".into()))?;
 
     // Contouring starting with layer second layer to avoid build plate collision

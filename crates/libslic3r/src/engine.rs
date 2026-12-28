@@ -96,6 +96,17 @@ pub trait Belt: Sync {
     fn physical_tilt(&self, print_config: &crate::print_config::config_def::DynamicPrintConfig) -> (f64, f64);
 }
 
+/// Which copies the check for toolpaths that cross compares, by engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConflictCheckCopies {
+    /// The first copy of every print object.
+    First,
+    /// Every copy, but nothing on a plate with one print object and no prime tower.
+    AllOfSeveralObjects,
+    /// Every copy.
+    All,
+}
+
 /// What the shared code asks its engine. Implementations cite their engine's file and line.
 pub trait Engine: Send + Sync {
     /// `SLIC3R_APP_NAME` (version.inc, into libslic3r_version.h): the name in the G-code header.
@@ -773,6 +784,10 @@ pub trait Engine: Send + Sync {
     /// extrusions that curl up, in `Layer::curled_lines`. Bambu Studio has no such step.
     fn print_estimate_curled_extrusions(&self, this: &mut crate::print::Print) -> crate::Result<()>;
 
+    /// `PrintObject::contour_z()` (PrintObject.cpp) of every object that asks for it, after the ironing and before the supports:
+    /// OrcaSlicer's paths that follow the surface of the model. Bambu Studio and Snapmaker Orca have no such step.
+    fn print_contour_z(&self, this: &mut crate::print::Print) -> crate::Result<()>;
+
     /// The step `psWipeTower` of `Print::process()` (Print.cpp): the order of the filaments on every layer and the prime
     /// tower. The supports are done, the brim, the skirt and the simplified toolpaths are not.
     fn print_process_wipe_tower(&self, this: &mut crate::print::Print) -> crate::Result<()>;
@@ -969,10 +984,9 @@ pub trait Engine: Send + Sync {
     /// PrintObject.cpp 6230 of Bambu Studio). The front end of the others says that nobody does (cli_plate_report.cpp 252-283).
     fn tree_support_coverage_is_checked(&self) -> bool;
 
-    /// Whether the check for toolpaths that cross compares the copies of an object with each other
-    /// (`ConflictChecker::find_inter_of_lines_in_diff_objs`, ConflictChecker.cpp 235-290 of OrcaSlicer). The others compare
-    /// the first copy of every print object.
-    fn conflict_check_compares_copies(&self) -> bool;
+    /// Which copies of the objects the check for toolpaths that cross compares
+    /// (`ConflictChecker::find_inter_of_lines_in_diff_objs`, ConflictChecker.cpp).
+    fn conflict_check_copies(&self) -> ConflictCheckCopies;
 
     /// Whether that check is left out when an object of the plate has layer heights of its own (Print.cpp 2735-2743 of
     /// Snapmaker Orca).
@@ -1827,6 +1841,9 @@ mod bambu_pin {
         fn print_estimate_curled_extrusions(&self, _this: &mut crate::print::Print) -> crate::Result<()> {
             Ok(())
         }
+        fn print_contour_z(&self, _this: &mut crate::print::Print) -> crate::Result<()> {
+            Ok(())
+        }
         fn print_process_wipe_tower(&self, this: &mut crate::print::Print) -> crate::Result<()> {
             this.process_wipe_tower_bambu()
         }
@@ -2012,8 +2029,8 @@ mod bambu_pin {
         fn tree_support_coverage_is_checked(&self) -> bool {
             true
         }
-        fn conflict_check_compares_copies(&self) -> bool {
-            false
+        fn conflict_check_copies(&self) -> ConflictCheckCopies {
+            ConflictCheckCopies::AllOfSeveralObjects
         }
         fn conflict_check_skips_own_layer_heights(&self) -> bool {
             false

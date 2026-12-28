@@ -1320,6 +1320,7 @@ fn slice_loaded_plate(
     job: CliJobSettings<'_>, verbose: bool, failed: &mut FailedPlate,
 ) -> Result<Option<SliceModePlate>> {
     let plate_index = call.index();
+    plate_report::told_of_plate().clear();
     let embedded = embedded_settings(input)?.context("The 3MF has no project settings")?;
     // src/cli_load_project_archive.cpp:141-144: what the engine left out of the file's settings.
     let unknown_settings = project.substitutions.unrecogized_keys.clone();

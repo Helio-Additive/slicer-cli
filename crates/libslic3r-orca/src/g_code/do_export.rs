@@ -722,7 +722,7 @@ impl<'a> GCode<'a> {
         let gcode = processor.finalize(Some(&file.text)).ok_or("the G-code processor gave no text back")?;
         // GCodeProcessor.cpp:1540-1545
         for warning in processor.print_warnings.drain(..) {
-            print.export_step_add_warning(WarningLevel::Critical, warning, SlicingNotificationType::SlicingDefaultNotification);
+            print.active_step_add_warning(WarningLevel::Critical, warning, SlicingNotificationType::SlicingDefaultNotification);
         }
         this.update_print_estimated_stats(&processor);
         this.warn_of_exclusion_volume_conflict(&processor);
@@ -748,7 +748,7 @@ impl<'a> GCode<'a> {
                 conflict.gcode_id
             );
         }
-        self.print.export_step_add_warning(WarningLevel::Critical, warning, SlicingNotificationType::SlicingExclusionVolumeToolpath);
+        self.print.active_step_add_warning(WarningLevel::Critical, warning, SlicingNotificationType::SlicingExclusionVolumeToolpath);
     }
 
     /// GCode.cpp:4586-4599. Preserve the startup
@@ -1124,7 +1124,7 @@ impl<'a> GCode<'a> {
         // Precise Seam: init() only prepares its warning; issue it here, inside the active export step.
         let precise_seam_warning = self.m_seam_placer.precise_seam_warning();
         if !precise_seam_warning.is_empty() {
-            print.export_step_add_warning(WarningLevel::NonCritical, precise_seam_warning.to_string(), SlicingNotificationType::SlicingPreciseSeamWarning);
+            print.active_step_add_warning(WarningLevel::NonCritical, precise_seam_warning.to_string(), SlicingNotificationType::SlicingPreciseSeamWarning);
         }
 
         // BBS: get path for change filament
@@ -1695,7 +1695,7 @@ impl<'a> GCode<'a> {
                          mode instead. Pick a mode from the plate's IDEX/IQEX button, or restore the mode in Printer Settings."
                     )
                 };
-                print.export_step_add_warning(WarningLevel::NonCritical, message, SlicingNotificationType::SlicingDefaultNotification);
+                print.active_step_add_warning(WarningLevel::NonCritical, message, SlicingNotificationType::SlicingDefaultNotification);
                 // Primary is a real row in the table (always the first one), so it may carry its own setup script.
                 mode = find_imex_mode(config, IMEX_PRIMARY_MODE).unwrap_or_default();
                 self.m_imex_parallel_mode = IMEX_PRIMARY_MODE.to_string();

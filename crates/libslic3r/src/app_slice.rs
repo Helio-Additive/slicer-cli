@@ -1819,10 +1819,12 @@ pub fn write_result_json_of_run(
     j.insert("engine".into(), crate::engine::engine().front_end_names().engine.into());
     if crate::engine::engine().front_end_lists_classed_warnings() {
         // src/cli_result_json.cpp:278-306. `--strict` is refused.
-        let of_plates = plates.iter().flat_map(|p| {
-            p.warnings.iter().filter(|warning| warning["level"] == "non_critical").map(|warning| {
-                json!({"class": "slicing_warning_non_critical", "plate_id": p.plate_id, "text": warning["message"].as_str().unwrap_or_default()})
-            })
+        // The plate that failed is the last one run. Gate RESULT_WARNINGS_OF_FAILED_PLATE (`=0`: its warnings are left out).
+        let of_failed = if code != 0 && crate::faithful_gate("RESULT_WARNINGS_OF_FAILED_PLATE") { plate_report::told_of_plate().clone() } else { Vec::new() };
+        let of_plates = plates.iter().flat_map(|p| p.warnings.iter().map(|warning| (p.plate_id, warning)));
+        let of_plates = of_plates.chain(of_failed.iter().map(|warning| (plate_id, warning))).filter(|(_, warning)| warning["level"] == "non_critical");
+        let of_plates = of_plates.map(|(plate_id, warning)| {
+            json!({"class": "slicing_warning_non_critical", "plate_id": plate_id, "text": warning["message"].as_str().unwrap_or_default()})
         });
         let classes: Vec<Value> = engine_events::recorded_config_substitutions().iter().cloned().chain(of_plates).collect();
         j.insert("strict_mode".into(), false.into());

@@ -914,7 +914,7 @@ impl<'a> GCode<'a> {
         if !matches!(gcode_flavor(print.config()), GCodeFlavor::GcfMarlinLegacy | GCodeFlavor::GcfMarlinFirmware) {
             // This is not Marlin, M1 command is probably not supported.
             if overlap {
-                print.export_step_add_warning(
+                print.active_step_add_warning(
                     WarningLevel::Critical,
                     "Your print is very close to the priming regions. Make sure there is no collision.".to_string(),
                     SlicingNotificationType::SlicingDefaultNotification,
