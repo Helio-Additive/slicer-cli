@@ -169,8 +169,11 @@ mod plate_filament_map;
 mod project;
 pub mod project_load;
 mod project_presets;
-pub use project_presets::{preset_resolution_failed_event, settings_of_config, stage_system_presets};
+pub use project_presets::{
+    file_value_printed_by_variant, preset_resolution_failed_event, same_value_repeated_options, settings_of_config, stage_system_presets, variant_index_lists,
+};
 mod project_slice;
+mod replace_filament;
 pub use cli_model_load::{classify_3mf, other_app_project, ThreeMfKind};
 pub use cli_project_archive::{count_3mf_plates, read_zip_member};
 pub use project::{slice_mode_project_for_cli, SliceModeFailure};
@@ -182,7 +185,7 @@ pub mod validation_refusal;
 pub mod settings_file;
 pub use settings_file::BaseSettings;
 pub use cli_failure_reason::add_failure_reason;
-pub use engine_events::{emit_config_substitutions, emit_event, record_named_presets};
+pub use engine_events::{emit_config_substitutions, emit_event, record_named_presets, record_process_switch};
 pub use plate_filament_map::ManualMapRefusal;
 
 struct ImportedProject {
@@ -198,6 +201,8 @@ struct ImportedProject {
     substitutions: crate::config::ConfigSubstitutionContext,
     /// The settings an engine with steps of its own made of the file's.
     loaded: Option<project_load::LoadedSettings>,
+    /// The places of the model each `--replace-filament` changed.
+    replaced_places: Vec<i32>,
 }
 
 /// bbs_3mf.cpp:2263-2331. The importer decides whether to read embedded
@@ -513,6 +518,31 @@ fn set_default_config_keys(config: &DynamicPrintConfig, map: &mut serde_json::Ma
     }
 }
 
+/// cli_filament_config.cpp:293-345 `set_default_config`: the settings a run's presets and files are laid over.
+pub fn set_default_config() -> crate::config::CfgResult<DynamicPrintConfig> {
+    use crate::config::{ConfigBase, ConfigOptionInts, ConfigOptionResolver, ConfigOptionStrings};
+    let mut config = DynamicPrintConfig::full_print_config();
+    // The static defaults hold the lists of choices without the names of their values.
+    for (key, def) in crate::print_config::config_def::print_config_def().options.iter() {
+        if def.r#type == crate::config::ConfigOptionType::CoEnums && config.has(key) {
+            config.set_key_value(key, def.create_default_option()?);
+        }
+    }
+    if crate::engine::engine().front_end_sets_filament_defaults() {
+        let mut added = serde_json::Map::new();
+        set_default_config_keys(&config, &mut added);
+        let mut settings = serde_json::Value::Object(added);
+        settings[crate::print::SETTINGS_OF_CONFIG] = true.into();
+        config.apply(&crate::print::full_print_config_from_settings(&settings), true)?;
+    }
+    config.set_deserialize_strict("print_settings_id", "", false)?;
+    config.set_key_value("filament_settings_id", Box::new(ConfigOptionStrings::from_values(vec![String::new()])));
+    config.set_deserialize_strict("printer_settings_id", "", false)?;
+    config.set_key_value("filament_map", Box::new(ConfigOptionInts::from_values(vec![1])));
+    config.set_key_value("filament_volume_map", Box::new(ConfigOptionInts::from_values(vec![0])));
+    Ok(config)
+}
+
 /// main.cpp 10535-10583 (Bambu build): the front end turns the prime tower off when there is no
 /// actual multi-material printing: a project that declares one filament or none (the roster of
 /// filament_colour / filament_settings_id / filament_ids / filament_type / filament_diameter,
@@ -664,7 +694,7 @@ fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStr
     model.set_backup_path("detach");
     // src/cli_load_project_archive.cpp:141-144: a project line without a key is not a setting.
     substitutions.unrecogized_keys.retain(|key| !key.is_empty());
-    Ok(ImportedProject { model, config, plates, presets, file_version, substitutions, loaded: None })
+    Ok(ImportedProject { model, config, plates, presets, file_version, substitutions, loaded: None, replaced_places: Vec::new() })
 }
 
 /// Slice a model file to G-code using a BambuStudio `project_settings.config` JSON.
@@ -955,6 +985,20 @@ pub struct CliJobSettings<'a> {
     /// (cli_load_slice_inputs.cpp `load_named_and_file_profiles`, `merge_slice_settings`), asked for once the model files
     /// are loaded. With it no settings file is read here.
     pub base_settings: Option<&'a dyn Fn() -> Result<BaseSettings>>,
+    pub allows: Allows,
+    /// `--replace-filament`, each filament and the one in its place.
+    pub replace_filaments: &'a [(i32, i32)],
+}
+
+/// The refusals a flag of the command line lifts.
+#[derive(Clone, Copy, Default)]
+pub struct Allows {
+    /// `--allow-newer-file`: a project a newer version of the engine saved.
+    pub newer_file: bool,
+    /// `--allow-substitution`: a word of a project that this engine has no meaning for.
+    pub substitution: bool,
+    /// `--allow-mix-temp`: filaments of high and low temperature on one plate.
+    pub mix_temp: bool,
 }
 
 impl CliJobSettings<'_> {
@@ -1859,6 +1903,9 @@ pub fn write_result_json_of_run(
     j.insert("layer_height".into(), json!(layer_height as f64));
     j.insert("wall_loops".into(), json!(wall_loops));
     j.insert("sparse_infill_density".into(), json!(sparse_infill_density as f64));
+    if let Some(switch) = engine_events::PROCESS_SWITCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() {
+        j.insert("process_switch".into(), switch);
+    }
     // src/cli_result_json.cpp:346-355
     let (printer_preset, process_preset, filament_presets) = engine_events::NAMED_PRESETS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     for (key, name) in [("printer_preset", printer_preset), ("process_preset", process_preset)] {
@@ -2951,6 +2998,22 @@ fn slice_stl_print_files(
     // CLI_JSON_CONFIG_PIN (faithful): the file as cli_json_config.cpp reads it, and the records of the model files and
     // of the settings file in every run, not in the slice mode alone. `=0`: the file's values as they stand.
     let base = job.base_settings.map(|settings| settings()).transpose()?;
+    // The flags as the merge of the settings files left them.
+    let merged_flags = overrides.zip(base.as_ref()).filter(|(_, base)| !base.flags_changed.is_empty()).map(|(given, base)| {
+        let mut values = given.values.clone();
+        for (key, value) in &base.flags_changed {
+            match value {
+                Some(value) => values.insert(key.clone(), value.clone()),
+                None => values.remove(key),
+            };
+        }
+        values
+    });
+    let merged_overrides = merged_flags
+        .as_ref()
+        .zip(overrides)
+        .map(|(values, given)| SliceOverrides { values, fill_density: given.fill_density, report_rejections: given.report_rejections });
+    let overrides = merged_overrides.as_ref().or(overrides);
     let mut settings_value: serde_json::Value = if let Some(base) = &base {
         base.settings()?
     } else if json_config_pin {
@@ -3306,6 +3369,7 @@ fn slice_stl_print_files(
             config: &crate::print::full_print_config_from_settings(&settings_value),
             model: live_brim_model.as_ref(),
             plate_id,
+            allow_mix_temp: job.allows.mix_temp,
         })?;
     }
     // R1052 SEVERAL_FILES_CLEARANCE_HULLS: several model files printed by object also get slicer_cli's

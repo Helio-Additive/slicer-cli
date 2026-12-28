@@ -18,6 +18,8 @@ pub struct AppliedPlate<'a> {
     pub model: Option<&'a crate::model::Model>,
     /// The plate's number in the records of the run: 0 when no plate was chosen.
     pub plate_id: i32,
+    /// `--allow-mix-temp`
+    pub allow_mix_temp: bool,
 }
 
 /// `set_outcome_failure(outcome, code, sentence); return 1;` of a check: the plate is not sliced.

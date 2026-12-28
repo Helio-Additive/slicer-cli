@@ -84,6 +84,13 @@ pub fn record_named_presets(printer: String, process: String, filaments: Vec<Str
     *NAMED_PRESETS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = (printer, process, filaments);
 }
 
+/// cli_result_json.cpp:327-345: what result.json says of `--switch-process`.
+pub(super) static PROCESS_SWITCH: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+
+pub fn record_process_switch(switch: serde_json::Value) {
+    *PROCESS_SWITCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(switch);
+}
+
 /// cli_engine_events.cpp:132-170 `emit_config_substitutions`: one record for every substitution, then one with the unknown keys.
 pub fn emit_config_substitutions(context: &ConfigSubstitutionContext, source: &str) {
     for sub in &context.substitutions {

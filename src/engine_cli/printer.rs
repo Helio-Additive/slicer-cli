@@ -269,20 +269,35 @@ pub(crate) fn desktop_plate_type_for_printer(profiles: &Path, printer_name: &str
         let (model, _) = preset_text(vendor, parent, "printer_model")?;
         model_of(&model)
     });
+    let (default_bed_type, _) = preset_text(vendor, printer_name, "default_bed_type")?;
+    Some(plate_type(&vendors, pm, &printer_model, &default_bed_type))
+}
+
+/// desktop_presets.cpp 26-36 and 435-500 for a printer of `--user-presets`: its model is that of the shipped parent.
+pub(crate) fn desktop_plate_type_for_own_printer(profiles: &Path, printer_model: &str, parent: &str, default_bed_type: &str) -> (String, String) {
+    let vendors = vendor_bundles(profiles);
+    let of_parent = |vendor: &&VendorBundle| !parent.is_empty() && vendor.machines.iter().any(|(name, _)| name == parent);
+    let pm = vendors.iter().find(of_parent).and_then(|vendor| {
+        let (model, _) = preset_text(vendor, parent, "printer_model")?;
+        vendor.models.iter().find(|m| !model.is_empty() && m.id == model)
+    });
+    plate_type(&vendors, pm, printer_model, default_bed_type)
+}
+
+fn plate_type(vendors: &[VendorBundle], pm: Option<&PrinterModel>, printer_model: &str, default_bed_type: &str) -> (String, String) {
     // Preset::is_bbl_vendor_preset (Preset.cpp 1003-1032): the last vendor, in
     // map order, with a model of that name. Preset::get_printer_type: the first one.
     let named = |v: &VendorBundle| !printer_model.is_empty() && v.models.iter().any(|m| m.name == printer_model);
     let is_bbl_vendor = vendors.iter().rfind(|v| named(v)).is_some_and(|v| v.id == "BBL");
     let model_id = vendors.iter().flat_map(|v| &v.models).find(|m| !printer_model.is_empty() && m.name == printer_model);
-    let (default_bed_type, _) = preset_text(vendor, printer_name, "default_bed_type")?;
     let (bed, why) = libslic3r::engine::engine().desktop_bed_type(&PickedPrinter {
         is_bbl_vendor,
         model_default_bed_type: pm.map_or("", |pm| &pm.default_bed_type),
         not_support_bed_types: pm.map_or(&[], |pm| &pm.not_support_bed_types),
-        default_bed_type: &default_bed_type,
+        default_bed_type,
         model_id: model_id.map_or("", |m| &m.model_id),
     });
-    Some((bed_type_name(bed), why))
+    (bed_type_name(bed), why)
 }
 
 /// main.cpp 9701-9736 and 9806-9821: the printer preset a settings-file run

@@ -1,5 +1,7 @@
 //! PresetBundle.cpp: the engine's own presets and how a project's settings are laid over them.
 
+mod import_presets;
+
 use crate::preset::{
     default_config, extend_default_config_length, is_compatible_with_printer, normalize, remove_invalid_keys, Preset, PresetCollection,
 };

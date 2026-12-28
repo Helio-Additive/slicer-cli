@@ -176,6 +176,9 @@ pub struct BaseSettings {
     pub plate_chosen: bool,
     /// `explicit_config_supplied_nozzle_map`: a file states the filaments' nozzles.
     pub nozzle_map_supplied: bool,
+    /// The settings given as flags that putting the files together changed, with their new text, or that it took away
+    /// (cli_load_settings.cpp changes `CliOptions::extra_config` as it merges).
+    pub flags_changed: std::collections::BTreeMap<String, Option<String>>,
 }
 
 impl BaseSettings {

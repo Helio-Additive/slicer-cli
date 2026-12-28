@@ -10,7 +10,7 @@ pub(crate) fn native_tokens() -> bool {
 pub enum Request {
     Help,
     /// `--list-presets`, with the printer of `--printer`.
-    ListPresets { printer: String },
+    ListPresets { printer: String, user_presets: Vec<String> },
     Slice(SliceRequest),
 }
 
@@ -51,6 +51,116 @@ pub struct PartBOptions {
     pub(crate) machine_config: Option<PathBuf>,
     pub(crate) process_config: Option<PathBuf>,
     pub(crate) filament_config: Option<PathBuf>,
+    /// `--user-presets`, one for each time it is given
+    pub(crate) user_presets: Vec<String>,
+    /// `--load-settings`, `--load-filaments`, `--load-defaultfila`, `--uptodate` and its files, `--switch-process`
+    pub(crate) merge: crate::cli_load_settings::MergeFlags,
+    /// `--allow-newer-file` and `--allow-mix-temp`, the switch given, and `--allow-substitution`
+    pub(crate) allow_newer_file: Option<bool>,
+    pub(crate) allow_mix_temp: Option<bool>,
+    pub(crate) allow_substitution: bool,
+    /// `--replace-filament`, each filament and the one in its place
+    pub(crate) replace_filaments: Vec<(i32, i32)>,
+}
+
+impl PartBOptions {
+    /// cli_command_line.cpp:231-273 `store_official`, for the options of the engine's own command line that part B reads.
+    /// Whether `flag` is one of them.
+    fn take(
+        &mut self, flag: &str, inline: Option<&str>, value: &mut dyn FnMut() -> Result<PathBuf, (String, i32)>,
+    ) -> Result<bool, (String, i32)> {
+        use libslic3r::config::{ConfigOption, ConfigOptionStrings};
+        let app = crate::engine_choice::current().app;
+        let merge = &mut self.merge;
+        // A list of files, each separated from the next by a semicolon; a repeated flag adds to it.
+        let list = match flag {
+            "load-settings" => Some(&mut merge.load_settings),
+            "load-filaments" => Some(&mut merge.load_filaments),
+            "uptodate-settings" => Some(&mut merge.uptodate_settings),
+            "uptodate-filaments" => Some(&mut merge.uptodate_filaments),
+            _ => None,
+        };
+        if let Some(list) = list {
+            let word = value()?;
+            let text = word.to_str().expect("arguments are UTF-8 strings");
+            let mut files = ConfigOptionStrings::new();
+            if !files.deserialize(text, false).unwrap_or(false) {
+                return Err((format!("Error: --{flag}: '{text}' is not a value {app} takes for this flag"), 1));
+            }
+            list.extend(files.values);
+            merge.given_lists = true;
+            return Ok(true);
+        }
+        let switch = match flag {
+            "uptodate" => &mut merge.uptodate,
+            "load-defaultfila" => &mut merge.load_defaultfila,
+            // cli_flag_support.cpp:187-199: a flag of Bambu Studio's command line alone.
+            "switch-process" if crate::engine_choice::current().name != "bambu" => {
+                let engine = if crate::cli_named_presets::is_snapmaker() { "Snapmaker Orca" } else { "OrcaSlicer" };
+                let program = crate::engine_choice::current().cpp_program;
+                return Err((
+                    format!("Error: --{flag} works only in slicer_cli (the Bambu Studio engine); {program} runs the {engine} engine, which has no such flag."),
+                    1,
+                ));
+            }
+            "switch-process" => &mut merge.switch_process,
+            "allow-newer-file" => &mut self.allow_newer_file,
+            // cli_command_line.cpp:505-517: a flag of slicer-cli in the Snapmaker Orca build, whose engine has no such setting.
+            "allow-mix-temp" if crate::cli_named_presets::is_snapmaker() && !matches!(inline, None | Some("0" | "1")) => {
+                let value = inline.unwrap_or_default();
+                return Err((format!("Error: --allow-mix-temp takes =0 or =1, not '{value}'"), 1));
+            }
+            "allow-mix-temp" => &mut self.allow_mix_temp,
+            "allow-substitution" => {
+                self.allow_substitution = true;
+                return Ok(true);
+            }
+            // cli_command_line.cpp:614-634: "5:2" or "5:2,6:3".
+            "replace-filament" => {
+                let word = value()?;
+                let text = word.to_str().expect("arguments are UTF-8 strings");
+                let number = |text: &str| text.trim_start().parse::<i32>().ok().filter(|number| *number >= 1);
+                let pair = |item: &str| {
+                    let (from, to) = item.split_once(':')?;
+                    Some((number(from)?, number(to)?)).filter(|(from, to)| from != to)
+                };
+                // std::getline gives no last piece after a comma that ends the text.
+                let pairs: Option<Vec<_>> = text.strip_suffix(',').unwrap_or(text).split(',').map(pair).collect();
+                self.replace_filaments.extend(pairs.ok_or_else(|| {
+                    (format!("Error: --replace-filament expects two different filament numbers from 1 as FROM:TO, like 5:2 (several: 5:2,6:3), got '{text}'"), 1)
+                })?);
+                return Ok(true);
+            }
+            _ => return Ok(false),
+        };
+        *switch = Some(match inline {
+            None | Some("" | "1") => true,
+            Some("0") => false,
+            Some(other) => return Err((format!("Error: --{flag}: '{other}' is not a value {app} takes for this flag; it takes 1 or 0"), 1)),
+        });
+        Ok(true)
+    }
+
+    /// cli_command_line.cpp:820-830 and cli_run_steps.cpp:486-489, with what the engines are told of `--allow-mix-temp`
+    /// (cli_slice_run.cpp:481-490, cli_plate_print.cpp:627-639).
+    pub(crate) fn allows(&self) -> libslic3r::app_slice::Allows {
+        let mut newer_file = self.allow_newer_file == Some(true);
+        // Snapmaker's command line also takes the flag from the environment (Snapmaker_Orca.cpp:1274-1279): any value but empty
+        // or "0" turns it on, with this warning.
+        if crate::cli_named_presets::is_snapmaker() && std::env::var_os("SNAPMAKER_ORCA_ALLOW_NEWER_FILE").is_some_and(|value| !value.is_empty() && value != "0") {
+            eprintln!("Forcing CLI newer-file compatibility from SNAPMAKER_ORCA_ALLOW_NEWER_FILE");
+            newer_file = true;
+        }
+        if let Some(allow) = self.allow_mix_temp {
+            match crate::engine_choice::current().name {
+                "bambu" => libslic3r::app_slice::emit_event(&serde_json::json!({"event": "warning", "tag": "AllowMixTempIgnored",
+                    "message": "--allow-mix-temp has no effect: Bambu Studio 2.9.1 has no plate-level temperature-mix check to lift"})),
+                "orca" => libslic3r_orca::print::set_check_multi_filaments_compatibility(!allow),
+                _ => {}
+            }
+        }
+        libslic3r::app_slice::Allows { newer_file, substitution: self.allow_substitution, mix_temp: self.allow_mix_temp == Some(true) }
+    }
 }
 
 /// cli_command_line.cpp 496-563 keeps official settings and raw legacy
@@ -151,7 +261,7 @@ fn needs_a_step_of_its_own(key: &str) -> bool {
         key,
         "nozzle_volume_type" | "filament_map" | "filament_map_mode" | "filament_volume_map" | "filament_nozzle_map"
             | "extruder_nozzle_count" | "extruder_nozzle_volume_type" | "extruder_nozzle_diameter" | "extruder_nozzle_slot"
-            | "ams_nozzle_idx" | "filament_volume_type" | "filament_colour"
+            | "ams_nozzle_idx" | "filament_volume_type"
     )
     // Its own arm of the parser takes it, unless its gate is off.
     || key == "nozzle_diameter"
@@ -499,10 +609,12 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                 "process-preset" => part_b.presets.process = value()?.to_string_lossy().into_owned(),
                 "filament-preset" => part_b.presets.filaments.push(value()?.to_string_lossy().into_owned()),
                 "list-presets" => part_b.list_presets = true,
+                "user-presets" => part_b.user_presets.push(value()?.to_string_lossy().into_owned()),
                 "printer" => part_b.list_printer = value()?.to_string_lossy().into_owned(),
                 "machine" => part_b.machine_config = Some(value()?).filter(|path| !path.as_os_str().is_empty()),
                 "process" => part_b.process_config = Some(value()?).filter(|path| !path.as_os_str().is_empty()),
                 "filament" => part_b.filament_config = Some(value()?).filter(|path| !path.as_os_str().is_empty()),
+                _ if native && part_b.take(flag, inline, &mut value)? => {}
                 // end of part B
                 // cli_command_line.cpp 677-737: a print setting of the engine.
                 _ if setting_flags_enabled() && setting_of_flag(flag).is_some_and(|key| !needs_a_step_of_its_own(key)) => {
@@ -558,7 +670,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     if part_b.list_presets {
         return match slice_plate {
             Some(_) => Err(("Error: --list-presets lists this engine's presets and slices nothing; give it without --slice.".into(), CLI_INVALID_PARAMS)),
-            None => Ok(Request::ListPresets { printer: part_b.list_printer }),
+            None => Ok(Request::ListPresets { printer: part_b.list_printer, user_presets: part_b.user_presets }),
         };
     }
     if inputs.len() > 1

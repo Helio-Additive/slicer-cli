@@ -837,6 +837,7 @@ dependencies = [
  "libslic3r-bambu",
  "libslic3r-snapmaker",
  "serde_json",
+ "zip",
 ]
 
 [[package]]
@@ -848,6 +849,7 @@ dependencies = [
  "libslic3r",
  "libslic3r-bambu",
  "serde_json",
+ "zip",
 ]
 
 [[package]]
@@ -1430,6 +1432,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "walkdir",
+ "zip",
 ]
 
 [[package]]

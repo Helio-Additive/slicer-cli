@@ -32,6 +32,8 @@ pub struct ProjectLoad<'a> {
     pub printer_not_in_engine: &'a dyn Fn(&str) -> Option<String>,
     /// `--slice`
     pub slice_mode: bool,
+    /// `--allow-newer-file`
+    pub allow_newer_file: bool,
 }
 
 /// The settings the run starts from.
@@ -110,6 +112,58 @@ pub struct UnknownValue {
     pub said: String,
     /// The record's entry of it.
     pub item: Value,
+}
+
+/// 636-698 of `check_project_version`: a project for a printer this engine does not have is refused before anything is sliced.
+/// The printer is the one the file states.
+pub fn check_printer(file_settings: &Value, config: &DynamicPrintConfig, not_in_engine: &dyn Fn(&str) -> Option<String>) -> Result<(), ProjectRefusal> {
+    let stated = file_settings.get("printer_model").and_then(Value::as_str).unwrap_or_default();
+    let printer_model = if stated.is_empty() { printer_model_of(config) } else { stated.to_owned() };
+    match Some(printer_model).filter(|model| !model.is_empty()).and_then(|model| not_in_engine(&model)) {
+        Some(sentence) => Err(ProjectRefusal::new(crate::utils::CLI_3MF_NOT_SUPPORT_MACHINE_CHANGE, &sentence)),
+        None => Ok(()),
+    }
+}
+
+/// 699-747 of `check_project_version`, with cli_project_archive.cpp:158-193 `file_version_verdict`: a project of this engine's
+/// own kind, or one OrcaSlicer made, is refused where a newer version saved it; another is compared with the version of
+/// Bambu Studio the engine is built on, and only warned about.
+/// `own_kind`: the file is this engine's or OrcaSlicer's; `engine_version` and `base_version` are `SoftFever_VERSION` (or
+/// `Snapmaker_VERSION`) and `SLIC3R_VERSION` of the engine.
+pub fn check_project_version(
+    file_version: &Semver,
+    metadata: &BTreeMap<String, String>,
+    unknown_keys: &[String],
+    own_kind: bool,
+    engine_version: &str,
+    base_version: &str,
+) -> Result<(), ProjectRefusal> {
+    if file_version.maj() + Semver::min(file_version) <= 0 {
+        return Ok(());
+    }
+    let newer_than = |version: &str| Semver::parse(version).is_some_and(|engine| (engine.maj(), Semver::min(&engine)) < (file_version.maj(), Semver::min(file_version)));
+    let application = metadata.get("Application");
+    let file = format!("The file is version {file_version}{}", application.map_or(String::new(), |app| format!(" ({app})")));
+    if !own_kind {
+        if newer_than(base_version) {
+            super::emit_event(&json!({"event": "warning", "tag": "FileNewerThanEngineBase", "file_version": file_version.to_string(), "application": application,
+                "base_version": base_version, "unknown_keys": unknown_keys,
+                "message": format!("{file}, newer than the {base_version} Bambu base this engine is built on. It is sliced as it is; the setting(s) this engine has no definition for are ignored")}));
+        }
+        return Ok(());
+    }
+    if !newer_than(engine_version) {
+        return Ok(());
+    }
+    let detail = format!("{file}; this engine is {engine_version}. Pass --allow-newer-file to slice it anyway; the settings this engine does not know are then ignored.");
+    let sentence = format!("{} {detail}", super::cli_error_sentence(crate::utils::CLI_FILE_VERSION_NOT_SUPPORTED));
+    super::emit_event(&json!({"event": "config_refused", "tag": "FileVersionNewerThanEngine", "file_version": file_version.to_string(), "engine_version": engine_version, "message": sentence}));
+    Err(ProjectRefusal { said: sentence, ..ProjectRefusal::new(crate::utils::CLI_FILE_VERSION_NOT_SUPPORTED, &detail) })
+}
+
+fn printer_model_of(config: &DynamicPrintConfig) -> String {
+    use crate::config::ConfigOptionResolver;
+    config.option("printer_model").and_then(|opt| opt.single_value_any()?.downcast_ref::<String>().cloned()).unwrap_or_default()
 }
 
 /// src/cli_load_project_archive.cpp:752-794 `check_project_substitutions`: with `--slice`, a setting whose word this engine has

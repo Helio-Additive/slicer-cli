@@ -6691,7 +6691,7 @@ pub mod nlohmann_json {
     /// allow_exceptions = true, ignore_comments = false)`: `parser(...).parse(true, result)`): the strict
     /// flag on, so the input must be read to its end after the first value (parser.hpp:85-99: `if
     /// (strict && (get_token() != token_type::end_of_input))` a parse_error 101 "value").
-    pub(crate) fn parse_strict(data: &[u8]) -> Result<serde_json::Value, Error> {
+    pub fn parse_strict(data: &[u8]) -> Result<serde_json::Value, Error> {
         let mut p = Parser::new(data);
         let result = p.sax_parse_internal()?;
         // parser.hpp:92-99

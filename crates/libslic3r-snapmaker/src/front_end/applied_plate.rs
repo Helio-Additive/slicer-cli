@@ -37,7 +37,7 @@ pub fn check_applied_plate(plate: &AppliedPlate<'_>) -> Result<(), PlateRefusal>
 /// filaments are counted without its regions, so that a filament only a feature uses does not count and the prime tower goes;
 /// the second time it stays. The settings that the second time changed are told.
 fn report_second_apply(plate: &AppliedPlate<'_>) {
-    let AppliedPlate { loaded, config, model, plate_id } = *plate;
+    let AppliedPlate { loaded, config, model, plate_id, .. } = *plate;
     if config.int("timelapse_type") == TimelapseType::TlSmooth as i32 || used_filaments_before_regions(config, model).len() != 1 {
         return;
     }
@@ -167,9 +167,9 @@ fn desktop_used_filament_slots(plate: &AppliedPlate<'_>, objects: &[&ModelObject
 }
 
 /// cli_snapmaker.cpp:319-530 `desktop_pre_slice_blockers` (Plater.cpp:21704-21749): the code and the sentence of the refusal, or
-/// a warning. There is no flag that allows a mix of temperatures in this program.
+/// a warning.
 fn desktop_pre_slice_blockers(plate: &AppliedPlate<'_>) -> Result<Option<String>, (i32, String)> {
-    let AppliedPlate { loaded, config, model, plate_id } = *plate;
+    let AppliedPlate { loaded, config, model, plate_id, .. } = *plate;
     let filament_types = config.strings("filament_type");
     if filament_types.is_empty() {
         return Ok(None);
@@ -192,7 +192,7 @@ fn desktop_pre_slice_blockers(plate: &AppliedPlate<'_>) -> Result<Option<String>
     // `check_filament_temp_mixing` (Plater.cpp:22567-22722)
     let high_flags = config.booleans("filament_is_high_temperature");
     let (high, low): (Vec<usize>, Vec<usize>) = used.iter().partition(|&&slot| high_flags.get(slot).is_some_and(|&flag| flag != 0));
-    if !high.is_empty() && !low.is_empty() {
+    if !plate.allow_mix_temp && !high.is_empty() && !low.is_empty() {
         return Err((
             CLI_FILAMENTS_DIFFERENT_TEMP,
             format!(

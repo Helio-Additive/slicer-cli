@@ -657,11 +657,11 @@ fn load_project(input: &Path, plate_id: i32, slice_mode: bool, job: &CliJobSetti
         failed.settings_replaced_by_presets = loaded.replaced.clone();
         failed.replaced_values.file = loaded.replaced_file_values.clone();
         project.loaded = Some(loaded);
-        return Ok(project);
-    }
-    if crate::faithful_gate("PROJECT_UNKNOWN_SETTINGS_EVENT") {
+    } else if crate::faithful_gate("PROJECT_UNKNOWN_SETTINGS_EVENT") {
         engine_events::emit_config_substitutions(&project.substitutions, "3mf:project_settings.config");
     }
+    let model = &mut project.model;
+    project.replaced_places = job.replace_filaments.iter().map(|&(from, to)| replace_filament::replace_filament_on_model(model, from, to)).collect();
     Ok(project)
 }
 
@@ -696,6 +696,7 @@ fn load_settings_of_engine(
         as_saved: job.project_settings_as_saved,
         printer_not_in_engine: &|printer_model| job.printer_not_in_engine.and_then(|refusal| refusal(printer_model)),
         slice_mode,
+        allow_newer_file: job.allows.newer_file,
     })?;
     if loaded.over_presets {
         tower_positions_per_plate(&mut loaded.config, project.plates.len().max(1));
@@ -944,6 +945,16 @@ fn project_settings(
     }
     failed.settings_replaced_by_presets = replaced.clone();
     failed.replaced_values = super::ReplacedValues { file: replaced_file_values.clone(), ..Default::default() };
+    // src/cli_load_project_archive.cpp:636-747, for the engine without steps of its own. Gate PROJECT_VERSION_CHECK (`=0`: a
+    // project of a newer version, or for a printer the engine does not have, is sliced).
+    if project.loaded.is_none() && !call.checked && !call.later_plate && crate::faithful_gate("PROJECT_VERSION_CHECK") {
+        super::project_load::check_printer(&stated, &file, &|printer_model| job.printer_not_in_engine.and_then(|refusal| refusal(printer_model)))?;
+        if !job.allows.newer_file {
+            let version = crate::semver::slic3r_version();
+            super::project_load::check_project_version(&project.file_version, &Default::default(), &[], true, version, version)?;
+        }
+    }
+    replace_filament::refuse_undefined_filament(job.replace_filaments, &file, "the project has")?;
     let shipped = if project.loaded.is_none() { project_presets::shipped_presets_config(&file)? } else { None };
     // Another program's project says so before (`threemf_is_foreign_project`). Gate PROJECT_FLAT_CONFIG_EVENT (`=0`: not told).
     if shipped.is_none()
@@ -985,10 +996,11 @@ fn project_settings(
             value.extend(stated);
         }
     }
+    replace_filament::replace_in_settings(job.replace_filaments, &project.replaced_places, &mut value, !call.later_plate)?;
     if value.get(EXTRUSION_MODE).is_some() || !relative {
         value[EXTRUSION_MODE] = u8::from(relative).to_string().into();
     }
-    let unknown = if call.slice_mode && crate::faithful_gate("PROJECT_UNKNOWN_VALUES_REFUSED") { unknown_values(&project.substitutions) } else { Vec::new() };
+    let unknown = if call.slice_mode && !job.allows.substitution && crate::faithful_gate("PROJECT_UNKNOWN_VALUES_REFUSED") { unknown_values(&project.substitutions) } else { Vec::new() };
     // A load of every plate checks the settings of each (src/cli_load_slice_inputs.cpp:690-698).
     let every_plate = call.loaded_plate() == 0 && project.plates.len() > 1 && crate::faithful_gate("PROJECT_SETTINGS_OF_EVERY_PLATE_CHECKED");
     if every_plate && !call.checked {
@@ -1422,7 +1434,7 @@ fn slice_loaded_plate(
     };
     let full = with_bed_temperatures(settings.machine_rows.full_print_config(&settings.value));
     if let Some(check_applied_plate) = crate::engine::engine().check_applied_plate() {
-        check_applied_plate(&plate_checks::AppliedPlate { loaded: &settings.loaded, config: &full, model: Some(&plate), plate_id: call.plate_id })?;
+        check_applied_plate(&plate_checks::AppliedPlate { loaded: &settings.loaded, config: &full, model: Some(&plate), plate_id: call.plate_id, allow_mix_temp: job.allows.mix_temp })?;
     }
     // src/cli_plate_print.cpp:1588-1621: what Print::apply throws is reported as the slicing step's.
     let mut applied = super::process_catching_exception(|| {

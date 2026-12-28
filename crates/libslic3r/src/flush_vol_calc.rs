@@ -137,6 +137,12 @@ impl FlushVolCalculator {
             // FlushVolCalc.cpp:62
             return flush_volume as i32;
         }
+        // FlushVolCalc.cpp:98
+        Self::calc_flush_vol_hsv(src_r, src_g, src_b, dst_r, dst_g, dst_b) as i32
+    }
+
+    /// FlushVolCalc.cpp:63-98: the volume of the colours' distance alone, without a data set.
+    pub fn calc_flush_vol_hsv(src_r: u8, src_g: u8, src_b: u8, dst_r: u8, dst_g: u8, dst_b: u8) -> f32 {
         // FlushVolCalc.cpp:63-65
         let src_r_f: f32;
         let src_g_f: f32;
@@ -203,12 +209,23 @@ impl FlushVolCalculator {
         let hs_flush = 230.0 * hs_dist;
 
         // FlushVolCalc.cpp:95
-        flush_volume = calc_triangle_3rd_edge(hs_flush, lumi_flush, 120.0);
+        let mut flush_volume = calc_triangle_3rd_edge(hs_flush, lumi_flush, 120.0);
         // FlushVolCalc.cpp:96
         flush_volume = flush_volume.max(60.0);
+        flush_volume
+    }
 
-        // FlushVolCalc.cpp:98
-        flush_volume as i32
+    /// FlushVolCalc.cpp:101-141 (7aff212) `calc_flush_vol`: the measured purge volume of the two filament ids raises the
+    /// predicted one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn calc_flush_vol_of_filaments(
+        &self, src_filament_id: &str, dst_filament_id: &str, src_a: u8, src_r: u8, src_g: u8, src_b: u8, dst_a: u8, dst_r: u8, dst_g: u8, dst_b: u8,
+    ) -> i32 {
+        let predicted_purge = self.calc_flush_vol(src_a, src_r, src_g, src_b, dst_a, dst_r, dst_g, dst_b);
+        match crate::flush_vol_predictor::query_measured_purge_volume(src_filament_id, dst_filament_id) {
+            Some(measured_purge) => predicted_purge.max(measured_purge as i32).min(self.m_max_flush_vol),
+            None => predicted_purge,
+        }
     }
 
     // FlushVolCalc.cpp:101-128

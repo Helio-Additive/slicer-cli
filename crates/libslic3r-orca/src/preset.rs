@@ -314,6 +314,20 @@ pub struct Preset {
 }
 
 impl Preset {
+    /// A preset of settings that belong to no collection, as `is_compatible_with_printer(preset_config, preset_type,
+    /// printer_config, printer_name)` makes them (Preset.cpp:987-996).
+    pub fn of_config(name: &str, config: DynamicPrintConfig) -> Self {
+        Self {
+            name: name.to_owned(),
+            config,
+            filament_id: String::new(),
+            is_default: false,
+            is_system: false,
+            is_external: false,
+            is_project_embedded: false,
+        }
+    }
+
     /// `std::string& Preset::inherits()`
     pub fn inherits(&self) -> String {
         text(&self.config, "inherits")
@@ -401,6 +415,17 @@ impl PresetCollection {
             self.listed = Some(list);
         }
         Ok(self.listed.as_mut().expect("the list was made"))
+    }
+
+    /// The presets that are neither the engine's nor its default, in the order of the collection.
+    pub fn own_presets(&self) -> impl Iterator<Item = &Preset> {
+        self.presets.values().filter(|preset| !preset.is_system && !preset.is_default)
+    }
+
+    /// `Preset& PresetCollection::load_preset(path, name, config, select = false)`: a preset beside the engine's own.
+    pub fn load_preset(&mut self, preset: Preset) {
+        self.presets.insert(preset.name.clone(), preset);
+        self.listed = None;
     }
 
     /// Preset.cpp `bool PresetCollection::select_preset_by_name(name, force = true)` of a preset made visible.

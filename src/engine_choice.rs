@@ -113,7 +113,8 @@ fn takes_value(flag: &str) -> bool {
             | "sparse-infill-density" | "nozzle-diameter" | "infill" | "perimeters" | "nozzle" | "temp"
             | "bed-temp" | "gcode-timing"
             // part B
-            | "printer-preset" | "process-preset" | "filament-preset" | "printer"
+            | "printer-preset" | "process-preset" | "filament-preset" | "printer" | "machine" | "process" | "filament"
+            | "load-settings" | "load-filaments" | "uptodate-settings" | "uptodate-filaments" | "user-presets" | "replace-filament"
     )
 }
 

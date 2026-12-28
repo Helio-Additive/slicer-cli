@@ -280,7 +280,7 @@ fn rebased_on_system_presets(
 
 /// src/cli_project_load.cpp:50-69 `same_value_repeated`: two lists that hold one and the same value, whatever their
 /// lengths.
-fn same_value_repeated_options(a: Option<&dyn ConfigOption>, b: Option<&dyn ConfigOption>) -> bool {
+pub fn same_value_repeated_options(a: Option<&dyn ConfigOption>, b: Option<&dyn ConfigOption>) -> bool {
     let elements = |o: Option<&dyn ConfigOption>| o?.as_vector_base()?.vserialize().ok();
     let (Some(a), Some(b)) = (elements(a), elements(b)) else { return false };
     !a.is_empty() && !b.is_empty() && a.iter().chain(&b).all(|e| *e == a[0])
@@ -324,6 +324,11 @@ pub(super) fn file_variant_index(file: &DynamicPrintConfig, file_settings: &Valu
         .collect()
 }
 
+/// src/cli_project_load.cpp:159-166 `variant_index_lists`: the lists that index a configuration's per-variant values.
+pub fn variant_index_lists(config: &DynamicPrintConfig) -> BTreeMap<String, Vec<String>> {
+    VARIANT_INDEX.iter().filter_map(|key| Some((key.to_string(), config.option(key)?.as_vector_base()?.vserialize().ok()?))).collect()
+}
+
 /// The keys that index each preset type's per-variant lists (Preset::get_extruder_names_and_keysets, Preset.cpp
 /// 957-980) and filament_self_index.
 const VARIANT_INDEX: [&str; 6] = [
@@ -356,6 +361,14 @@ fn narrowed_file_value_printed(
     } else {
         return false;
     };
+    file_value_printed_by_variant(id_key, variant_key, stated, used, file_index, printed)
+}
+
+/// src/cli_project_load.cpp:100-143, the match of a setting whose values `variant_key` and `id_key` index.
+pub fn file_value_printed_by_variant(
+    id_key: &str, variant_key: &str, stated: &dyn ConfigOption, used: &dyn ConfigOption, file_index: &BTreeMap<String, Vec<String>>,
+    printed: &DynamicPrintConfig,
+) -> bool {
     let elements = |o: Option<&dyn ConfigOption>| o?.as_vector_base()?.vserialize().ok();
     let (Some(file_values), Some(used_values), Some(printed_variant_names)) =
         (elements(Some(stated)), elements(Some(used)), elements(printed.option(variant_key)))

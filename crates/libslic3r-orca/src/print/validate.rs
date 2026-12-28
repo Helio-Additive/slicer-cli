@@ -588,8 +588,7 @@ fn check_multi_filaments_compatibility(config: &DynamicPrintConfig, ids: &[u32])
 }
 
 /// Print.cpp:1849-1955 `StringObjectException Print::check_multi_filament_valid(const Print& print)`: whether several filaments
-/// can be printed together. `need_check_multi_filaments_compatibility()` is true until a command line's `allow_mix_temp` clears
-/// it, which this command line does not take.
+/// can be printed together.
 fn check_multi_filament_valid(print: &Print) -> StringObjectException {
     let config = print.config();
     let filaments: Vec<Vec<u32>> = if config.int("print_sequence") == PrintSequence::ByObject as i32 {
@@ -615,11 +614,15 @@ fn check_multi_filament_valid(print: &Print) -> StringObjectException {
                 return error_text("Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound.");
             }
             FilamentCompatibilityType::HighLowMixed => {
-                return error_text(
-                    "Selected nozzle temperatures are incompatible. Each filament's nozzle temperature must fall within the recommended nozzle \
-                     temperature range of the other filaments. Otherwise, nozzle clogging or printer damage may occur. If you still want to print, you \
-                     can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction.",
-                );
+                let incompatible = "Selected nozzle temperatures are incompatible. Each filament's nozzle temperature must fall within the recommended \
+                                    nozzle temperature range of the other filaments. Otherwise, nozzle clogging or printer damage may occur.";
+                if !super::need_check_multi_filaments_compatibility() {
+                    return StringObjectException { is_warning: true, ..error_text(incompatible) };
+                }
+                return error_text(&format!(
+                    "{incompatible} If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed \
+                     temperature restriction."
+                ));
             }
         }
     }
@@ -766,7 +769,10 @@ fn validate_print(print: &Print, warnings: Option<&mut Vec<StringObjectException
         let mut ret = check_multi_filament_valid(print);
         if !ret.string.is_empty() {
             ret.r#type = StringExceptionType::StringExceptFilamentsDifferentTemp;
-            return Ok(ret);
+            if !ret.is_warning {
+                return Ok(ret);
+            }
+            warnings.add_warning(ret);
         }
     }
 

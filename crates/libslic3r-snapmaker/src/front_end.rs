@@ -194,13 +194,14 @@ pub fn snapmaker_profiles_dir(exe_dir: &Path) -> Option<PathBuf> {
 /// cli_snapmaker.cpp:1299-1315 `snapmaker_resources_root`; the engine's source holds all of them for 2.4.1 only.
 pub fn snapmaker_resources_root(exe_dir: &Path) -> Option<PathBuf> {
     const PLACES: [&str; 4] = [
-        "../references/SnapmakerOrca/resources/info",
-        "../../references/SnapmakerOrca/resources/info",
-        "../resources/snapmaker/info",
-        "resources/snapmaker/info",
+        "../references/SnapmakerOrca/resources",
+        "../../references/SnapmakerOrca/resources",
+        "../resources/snapmaker",
+        "resources/snapmaker",
     ];
-    let info = first_directory(exe_dir, if crate::pin_e8f1aa0!("RESOURCES") { &PLACES[2..] } else { &PLACES });
-    info?.parent().map(Path::to_path_buf)
+    let places = if crate::pin_e8f1aa0!("RESOURCES") { &PLACES[2..] } else { &PLACES };
+    let root = places.iter().map(|place| exe_dir.join(place)).find(|root| root.join("info").is_dir())?;
+    std::fs::canonicalize(root).ok()
 }
 
 /// `Slic3r::resources_dir()` of the program that runs.

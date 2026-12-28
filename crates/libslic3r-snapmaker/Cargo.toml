@@ -10,6 +10,7 @@ publish = false
 libslic3r = { path = "../libslic3r" }
 libnoise-min = { path = "../libnoise-min" }
 serde_json = "1.0"
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 libslic3r-bambu = { path = "../libslic3r-bambu" }

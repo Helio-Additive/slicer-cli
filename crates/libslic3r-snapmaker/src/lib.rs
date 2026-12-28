@@ -129,6 +129,7 @@ pub mod fill_rectilinear;
 pub mod fill_tpms_d;
 pub mod fill_tpms_fk;
 pub mod flow;
+pub mod flush_vol_calc;
 pub mod front_end;
 pub mod fuzzy_skin;
 pub mod g_code;

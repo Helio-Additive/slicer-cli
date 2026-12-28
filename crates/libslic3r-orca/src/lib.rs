@@ -362,12 +362,13 @@ impl Engine for OrcaSlicer {
     fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
         // cli_preset_staging.cpp:205-215
         let places = [
-            "../references/OrcaSlicer/resources/info",
-            "../../references/OrcaSlicer/resources/info",
-            "../resources/orca/info",
-            "resources/orca/info",
+            "../references/OrcaSlicer/resources",
+            "../../references/OrcaSlicer/resources",
+            "../resources/orca",
+            "resources/orca",
         ];
-        ::libslic3r::model_arrange::first_directory(exe_dir, &places)?.parent().map(std::path::Path::to_path_buf)
+        let root = places.iter().map(|place| exe_dir.join(place)).find(|root| root.join("info").is_dir())?;
+        std::fs::canonicalize(root).ok()
     }
 
     fn desktop_bed_type(&self, printer: &::libslic3r::desktop_presets::PickedPrinter<'_>) -> (i32, String) {

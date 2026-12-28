@@ -136,18 +136,120 @@ pub(crate) fn settings_file_kind(file: &serde_json::Value, kind: &str) -> Option
 /// desktop_presets.cpp:356-370 `load_bundled_system_preset`: a preset of this engine with every parent applied, from
 /// `vendor`'s bundle when it names one, then from each.
 pub(crate) fn load_bundled_system_preset(root: &Path, kind: &str, name: &str, vendor: Option<&str>) -> Option<DynamicPrintConfig> {
-    let mut vendors: Vec<String> = fs::read_dir(root)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|file| file.extension().is_some_and(|s| s == "json"))
-        .filter_map(|file| Some(file.file_stem()?.to_str()?.to_owned()))
-        .collect();
-    vendors.sort();
+    let vendors = vendor_names(root);
     vendor.into_iter().chain(vendors.iter().map(String::as_str)).find_map(|vendor| {
         let vendor = Vendor::open(root, vendor, kind);
         flatten(&vendor.preset(name)?, Some(&vendor), 0)
     })
+}
+
+/// desktop_presets.cpp:372-389 `vendor_of_settings_file`: the bundle a settings file belongs to, when it sits in one.
+fn vendor_of_settings_file<'a>(root: &Path, kind: &str, file: &'a Path) -> Option<&'a str> {
+    let folder = file.parent()?;
+    let vendor = folder.parent()?.file_name()?.to_str()?;
+    (folder.file_name().is_some_and(|name| name == kind) && root.join(vendor).exists()).then_some(vendor)
+}
+
+/// desktop_presets.cpp:391-440 `apply_inherited_settings`, for a file that is read: the settings of the parent's whole chain
+/// with the file's own over them. `false` when this engine does not ship the parent.
+pub(crate) fn own_over_parents(
+    root: &Path, kind: &str, parent: &str, file: &Path, config: &mut DynamicPrintConfig,
+) -> libslic3r::config::CfgResult<bool> {
+    let Some(mut full) = load_bundled_system_preset(root, kind, parent, vendor_of_settings_file(root, kind, file)) else { return Ok(false) };
+    full.apply(config, true)?;
+    *config = full;
+    Ok(true)
+}
+
+/// The vendor bundles of a profiles tree, in name order, as the desktop loads them.
+fn vendor_names(root: &Path) -> Vec<String> {
+    let files = fs::read_dir(root).into_iter().flatten().flatten().map(|entry| entry.path());
+    let mut names: Vec<String> = files.filter(|file| file.extension().is_some_and(|e| e == "json")).filter_map(|file| Some(file.file_stem()?.to_str()?.to_owned())).collect();
+    names.sort();
+    names
+}
+
+/// desktop_presets.cpp:529-568 `desktop_printer_vendor`: the vendor whose machine list names the printer's preset.
+pub(crate) fn desktop_printer_vendor(root: &Path, printer_preset_name: &str) -> Option<String> {
+    let lists_it = |vendor: &String| Vendor::open(root, vendor, "machine").entries.iter().any(|entry| entry["name"].as_str() == Some(printer_preset_name));
+    vendor_names(root).into_iter().filter(|_| !printer_preset_name.is_empty()).find(lists_it)
+}
+
+/// desktop_presets.cpp:339-352 `preset_alias_of`: the name up to the first "@", right-trimmed.
+fn preset_alias_of(name: &str) -> &str {
+    name.split_once('@').map_or(name, |(alias, _)| alias.trim_end())
+}
+
+/// desktop_presets.cpp:177-207 `vendor_process_files`: the vendor's process presets, by name.
+fn vendor_process_files(root: &Path, vendor: &str) -> Vec<PathBuf> {
+    let folder = root.join(vendor);
+    let entries = Vendor::open(root, vendor, "process").entries;
+    let mut files: Vec<PathBuf> = entries.iter().map(|entry| Some(folder.join(entry["sub_path"].as_str()?))).collect::<Option<_>>().unwrap_or_default();
+    if files.is_empty() {
+        let mut folders = vec![folder.join("process")];
+        while let Some(folder) = folders.pop() {
+            for path in fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "json") {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| a.file_stem().cmp(&b.file_stem()));
+    files
+}
+
+fn compatible_printers_of(config: &DynamicPrintConfig) -> Vec<String> {
+    crate::cli_named_presets::strings(config, "compatible_printers")
+}
+
+/// desktop_presets.cpp:571-678 `desktop_printer_switch_process`: the process the desktop selects when the printer changes to
+/// one the current process does not suit, with its settings; `None` when it keeps the current one.
+pub(crate) fn desktop_printer_switch_process(
+    root: &Path, vendor: &str, printer_preset_name: &str, declared_default: &str, current_process: &DynamicPrintConfig,
+    current_compatible_printers: &[String], current_preset_name: &str,
+) -> Option<(String, DynamicPrintConfig)> {
+    use libslic3r::config::ConfigOptionResolver;
+    let mut suits = current_compatible_printers.to_vec();
+    if suits.is_empty() {
+        suits = load_bundled_system_preset(root, "process", current_preset_name, None).map(|parent| compatible_printers_of(&parent)).unwrap_or_default();
+    }
+    if printer_preset_name.is_empty() || suits.is_empty() || suits.iter().any(|name| name == printer_preset_name) {
+        return None;
+    }
+    // A preset of the current one's alias wins outright; else the printer's default name counts one, and the current layer
+    // height ten times. Ties keep the earlier name.
+    let layer_height = |config: &DynamicPrintConfig| config.option("layer_height")?.get_float().ok();
+    let current_alias = preset_alias_of(current_preset_name);
+    let current_layer_height = layer_height(current_process).unwrap_or(0.);
+    let mut best = None;
+    let mut best_quality = -1;
+    for file in vendor_process_files(root, vendor) {
+        let Some((_, meta)) = read_preset(&file) else { continue };
+        let stated = |key: &str| meta.get(key).map_or("", String::as_str);
+        let name = stated("name");
+        if name.is_empty() || stated("type") != "process" || stated("from") != "system" || stated("instantiation") == "false" {
+            continue;
+        }
+        let Some(config) = flatten(&file, None, 0) else { continue };
+        if !compatible_printers_of(&config).iter().any(|printer| printer == printer_preset_name) {
+            continue;
+        }
+        if !current_alias.is_empty() && preset_alias_of(name) == current_alias {
+            return Some((name.to_owned(), config));
+        }
+        let mut quality = i32::from(name == declared_default) + 2;
+        if current_layer_height > 0. && layer_height(&config).is_some_and(|height| (height - current_layer_height).abs() < 0.0005) {
+            quality *= 10;
+        }
+        if quality > best_quality {
+            best_quality = quality;
+            best = Some((name.to_owned(), config));
+        }
+    }
+    best
 }
 
 /// What the parents of a settings file give it (desktop_presets.hpp `InheritsResolution`).
@@ -168,10 +270,7 @@ pub(crate) fn apply_inherited_settings(root: Option<&Path>, file: &Path, kind: &
         let doc = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
         let kind = settings_file_kind(&doc, kind)?;
         let parent = meta.get("inherits").filter(|name| !name.is_empty())?.clone();
-        // `vendor_of_settings_file` (372-389)
-        let folder = file.parent()?;
-        let vendor = folder.parent().and_then(Path::file_name).and_then(|s| s.to_str());
-        let vendor = vendor.filter(|vendor| folder.file_name().is_some_and(|s| s == kind) && root.is_some_and(|root| root.join(vendor).exists()));
+        let vendor = root.and_then(|root| vendor_of_settings_file(root, kind, file));
         let Some(mut config) = root.and_then(|root| load_bundled_system_preset(root, kind, &parent, vendor)) else {
             return Some(Inherited::NotBundled { parent, kind, own });
         };

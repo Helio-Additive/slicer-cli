@@ -1,5 +1,7 @@
 //! PresetBundle.cpp: the engine's own presets and how a project's settings are laid over them.
 
+pub mod import_presets;
+
 use crate::config_access::ConfigAccess;
 use crate::mixed_filament::MixedFilamentManager;
 use crate::preset::{diff, normalize, remove_invalid_keys, string_mut, strings_mut, text, Preset, PresetCollection, Type};

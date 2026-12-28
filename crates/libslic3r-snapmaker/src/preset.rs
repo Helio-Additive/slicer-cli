@@ -350,6 +350,17 @@ impl PresetCollection {
         Ok(self.listed.as_mut().expect("the list was made"))
     }
 
+    /// The presets that are neither the engine's nor its default, in the order of the collection.
+    pub fn own_presets(&self) -> impl Iterator<Item = &Preset> {
+        self.presets.values().filter(|preset| !preset.is_system && !preset.is_default)
+    }
+
+    /// `Preset& PresetCollection::load_preset(path, name, config, select = false)`: a preset beside the engine's own.
+    pub fn load_preset(&mut self, preset: Preset) {
+        self.presets.insert(preset.name.clone(), preset);
+        self.listed = None;
+    }
+
     /// Preset.cpp `bool PresetCollection::select_preset_by_name(name, force = true)` of a preset made visible.
     pub fn select_preset_by_name(&mut self, name: &str) -> CfgResult<bool> {
         let found = self.find_preset_internal(name)?.is_some();
@@ -418,7 +429,7 @@ impl PresetCollection {
 
     /// Preset.cpp:2787-2811 `Preset* PresetCollection::find_preset2(const std::string& name, bool auto_match)`: the name of
     /// the preset it finds.
-    fn find_preset2(&mut self, name: &str, auto_match: bool) -> CfgResult<Option<String>> {
+    pub fn find_preset2(&mut self, name: &str, auto_match: bool) -> CfgResult<Option<String>> {
         if self.find_preset_internal(name)?.is_some() {
             return Ok(Some(name.to_owned()));
         }

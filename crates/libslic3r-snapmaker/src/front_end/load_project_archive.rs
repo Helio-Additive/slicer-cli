@@ -7,7 +7,7 @@ use crate::libslic3r_version::{snapmaker_version, SLIC3R_VERSION};
 use crate::mixed_filament::mixed_filament_manager_from_config;
 use crate::preset::{filament_options, text};
 use crate::preset_bundle::{PresetBundle, PROJECT_OPTIONS};
-use libslic3r::app_slice::project_load::{LoadedSettings, ProjectLoad, ProjectRefusal};
+use libslic3r::app_slice::project_load::{check_printer, check_project_version, LoadedSettings, ProjectLoad, ProjectRefusal};
 use libslic3r::app_slice::{cli_error_sentence, emit_event};
 use libslic3r::config::{
     CfgResult, ConfigBase, ConfigOption, ConfigOptionFloats, ConfigOptionInt, ConfigOptionResolver, ConfigOptionStrings,
@@ -15,7 +15,7 @@ use libslic3r::config::{
 };
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::semver::Semver;
-use libslic3r::utils::{CLI_3MF_NOT_SUPPORT_MACHINE_CHANGE, CLI_FILE_VERSION_NOT_SUPPORTED, CLI_INVALID_VALUES_IN_3MF, CLI_POSTPROCESS_NOT_SUPPORTED};
+use libslic3r::utils::{CLI_INVALID_VALUES_IN_3MF, CLI_POSTPROCESS_NOT_SUPPORTED};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
@@ -24,7 +24,7 @@ pub type RawValues = BTreeMap<String, String>;
 
 /// The rest of `read_3mf_archive` (132-191) and `load_project_archive` (1109-1360) once the file is read.
 pub fn load_project_settings(load: ProjectLoad<'_>) -> Result<LoadedSettings, ProjectRefusal> {
-    let ProjectLoad { input, file_settings, mut config, model, substitutions, file_version, metadata, own_application, as_saved, slice_mode, printer_not_in_engine } = load;
+    let ProjectLoad { input, file_settings, mut config, model, substitutions, file_version, metadata, own_application, as_saved, slice_mode, printer_not_in_engine, allow_newer_file } = load;
     warn_newer_project_schema(&config);
     // 153-167: another program's file is a project too where it names its printer.
     let is_project = own_application || !text(&config, "printer_settings_id").is_empty();
@@ -49,7 +49,9 @@ pub fn load_project_settings(load: ProjectLoad<'_>) -> Result<LoadedSettings, Pr
     normalize_project_support_filaments(&mut config, &[]);
     fix_out_of_range_filaments(model, &config);
     check_printer(file_settings, &config, printer_not_in_engine).map_err(with_replaced)?;
-    check_project_version(file_version, metadata, &substitutions.unrecogized_keys, snapmaker_engine_made(metadata), snapmaker_version(), SLIC3R_VERSION).map_err(with_replaced)?;
+    if !allow_newer_file {
+        check_project_version(file_version, metadata, &substitutions.unrecogized_keys, snapmaker_engine_made(metadata), snapmaker_version(), SLIC3R_VERSION).map_err(with_replaced)?;
+    }
     loaded.project_options = &PROJECT_OPTIONS;
     loaded.config = config;
     Ok(loaded)
@@ -458,49 +460,3 @@ fn fix_out_of_range_filaments(model: &mut libslic3r::model::Model, config: &Dyna
     }
 }
 
-/// 636-698 of `check_project_version`: a project for a printer this engine does not have is refused before anything is sliced.
-/// The printer is the one the file states.
-pub fn check_printer(file_settings: &Value, config: &DynamicPrintConfig, not_in_engine: &dyn Fn(&str) -> Option<String>) -> Result<(), ProjectRefusal> {
-    let stated = file_settings.get("printer_model").and_then(Value::as_str).unwrap_or_default();
-    let printer_model = if stated.is_empty() { text(config, "printer_model") } else { stated.to_owned() };
-    match Some(printer_model).filter(|model| !model.is_empty()).and_then(|model| not_in_engine(&model)) {
-        Some(sentence) => Err(ProjectRefusal::new(CLI_3MF_NOT_SUPPORT_MACHINE_CHANGE, &sentence)),
-        None => Ok(()),
-    }
-}
-
-/// 699-747 of `check_project_version`, with cli_project_archive.cpp:158-193 `file_version_verdict`: a project of this engine's
-/// own kind, or one OrcaSlicer made, is refused where a newer version saved it; another is compared with the version of
-/// Bambu Studio the engine is built on, and only warned about.
-/// `own_kind`: the file is this engine's or OrcaSlicer's; `engine_version` and `base_version` are `SoftFever_VERSION` (or
-/// `Snapmaker_VERSION`) and `SLIC3R_VERSION` of the engine.
-pub fn check_project_version(
-    file_version: &Semver,
-    metadata: &BTreeMap<String, String>,
-    unknown_keys: &[String],
-    own_kind: bool,
-    engine_version: &str,
-    base_version: &str,
-) -> Result<(), ProjectRefusal> {
-    if file_version.maj() + Semver::min(file_version) <= 0 {
-        return Ok(());
-    }
-    let newer_than = |version: &str| Semver::parse(version).is_some_and(|engine| (engine.maj(), Semver::min(&engine)) < (file_version.maj(), Semver::min(file_version)));
-    let application = metadata.get("Application");
-    let file = format!("The file is version {file_version}{}", application.map_or(String::new(), |app| format!(" ({app})")));
-    if !own_kind {
-        if newer_than(base_version) {
-            emit_event(&json!({"event": "warning", "tag": "FileNewerThanEngineBase", "file_version": file_version.to_string(), "application": application,
-                "base_version": base_version, "unknown_keys": unknown_keys,
-                "message": format!("{file}, newer than the {base_version} Bambu base this engine is built on. It is sliced as it is; the setting(s) this engine has no definition for are ignored")}));
-        }
-        return Ok(());
-    }
-    if !newer_than(engine_version) {
-        return Ok(());
-    }
-    let detail = format!("{file}; this engine is {engine_version}. Pass --allow-newer-file to slice it anyway; the settings this engine does not know are then ignored.");
-    let sentence = format!("{} {detail}", cli_error_sentence(CLI_FILE_VERSION_NOT_SUPPORTED));
-    emit_event(&json!({"event": "config_refused", "tag": "FileVersionNewerThanEngine", "file_version": file_version.to_string(), "engine_version": engine_version, "message": sentence}));
-    Err(ProjectRefusal { said: sentence, ..ProjectRefusal::new(CLI_FILE_VERSION_NOT_SUPPORTED, &detail) })
-}

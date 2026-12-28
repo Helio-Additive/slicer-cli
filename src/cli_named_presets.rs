@@ -7,6 +7,7 @@
 
 use crate::cli_command_line::PartBOptions;
 use crate::cli_json_config::{json_file_has_key, load_json_config};
+use crate::cli_user_presets::{import_user_presets, user_preset_canonical_names, user_presets_given, UserPresetReport};
 use crate::desktop_presets::Inherited;
 use crate::engine_choice;
 use libslic3r::app_slice::{emit_event, BaseSettings};
@@ -92,9 +93,24 @@ macro_rules! collection {
 }
 
 impl Bundle {
-    /// cli_named_presets.cpp:226-278 `load_system_presets`: the refusal's sentence when there are none. Its warnings go to
-    /// stderr where stdout is one JSON document.
-    pub fn load(document_mode: bool) -> Result<Self, String> {
+    /// cli_named_presets.cpp:226-278 `load_system_presets`, with the presets of `--user-presets` over them, or why there are
+    /// none. Its warnings go to stderr where stdout is one JSON document.
+    pub fn load(document_mode: bool) -> Result<(Self, UserPresetReport), Refused> {
+        let mut bundle = Self::load_shipped(document_mode).map_err(|e| (e, CLI_ENVIRONMENT_ERROR))?;
+        if !user_presets_given() {
+            return Ok((bundle, UserPresetReport::default()));
+        }
+        // The bundles that keep no staged tree still need the folder of the run.
+        let folder = if let Self::Bambu { .. } = bundle { None } else { Some(own_temp_dir()?) };
+        let data_dir = match (&bundle, &folder) {
+            (Self::Bambu { _staging: staging, .. }, _) => staging.path().to_owned(),
+            (_, folder) => folder.as_ref().expect("made above").path().to_owned(),
+        };
+        let report = import_user_presets(&mut bundle, &data_dir)?;
+        Ok((bundle, report))
+    }
+
+    fn load_shipped(document_mode: bool) -> Result<Self, String> {
         let Some(profiles) = this_engine_profiles_dir() else {
             return Err("No profiles tree was found beside this binary.".to_owned());
         };
@@ -190,6 +206,41 @@ impl Bundle {
         self.whole(kind, name)
     }
 
+    /// Whether `find_preset(name, false)` is a preset of the engine: its name is not free for a person's own.
+    pub fn shipped(&mut self, kind: Kind, name: &str) -> CfgResult<bool> {
+        Ok(match self {
+            Self::Bambu { bundle, .. } => collection!(bundle, kind).find_preset(name, false).is_some_and(|p| p.is_system || p.is_default),
+            Self::Orca(bundle) => collection!(bundle, kind).find_preset(name, false)?.is_some_and(|p| p.is_system || p.is_default),
+            Self::Snapmaker(bundle) => collection!(bundle, kind).find_preset(name, false)?.is_some_and(|p| p.is_system || p.is_default),
+        })
+    }
+
+    /// cli_user_presets.cpp:82-91 `loaded_user_preset`: the present name of a person's preset: the name itself, or on
+    /// OrcaSlicer a bundle's `_local/<bundle id>/<name>`.
+    pub fn loaded_user_preset(&mut self, kind: Kind, name: &str) -> Option<String> {
+        let in_bundle = format!("/{name}");
+        let is_it = |own: &str| (own == name || own.ends_with(&in_bundle)).then(|| own.to_owned());
+        match self {
+            Self::Bambu { bundle, .. } => collection!(bundle, kind).iter().filter(|p| !p.is_system && !p.is_default).find_map(|p| is_it(&p.name)),
+            Self::Orca(bundle) => collection!(bundle, kind).own_presets().find_map(|p| is_it(&p.name)),
+            Self::Snapmaker(bundle) => collection!(bundle, kind).own_presets().find_map(|p| is_it(&p.name)),
+        }
+    }
+
+    /// The engine's own import (`PresetBundle::import_presets`); a name already loaded is declined.
+    pub fn import_presets(&mut self, files: &[String], data_dir: &Path) {
+        let rule = ForwardCompatibilitySubstitutionRule::EnableSilent;
+        match self {
+            Self::Bambu { bundle, .. } => {
+                libslic3r::log_sink::set_data_dir(&data_dir.to_string_lossy());
+                bundle.import_presets(&mut files.to_vec(), &mut |_| 0, rule);
+                libslic3r::log_sink::set_data_dir("");
+            }
+            Self::Orca(bundle) => bundle.import_presets(files, rule, data_dir),
+            Self::Snapmaker(bundle) => bundle.import_presets(files, rule, data_dir),
+        }
+    }
+
     /// `preset->is_visible = true; collection.select_preset_by_name(name, true)`: whether it is the one edited then.
     pub fn select(&mut self, kind: Kind, name: &str) -> CfgResult<bool> {
         Ok(match self {
@@ -283,6 +334,12 @@ impl Bundle {
     }
 }
 
+/// cli_preset_staging.cpp `make_owned_temp_dir`
+fn own_temp_dir() -> Result<tempfile::TempDir, Refused> {
+    let folder = tempfile::Builder::new().prefix("slicer_cli_named-").tempdir();
+    folder.map_err(|e| (format!("Loading the system presets failed: {e}"), CLI_ENVIRONMENT_ERROR))
+}
+
 /// The app's name in the sentences: Snapmaker Orca is an OrcaSlicer build here (cli_named_presets.cpp:507-512).
 fn app_name() -> &'static str {
     if is_bambu() { "BambuStudio" } else { "OrcaSlicer" }
@@ -293,11 +350,16 @@ pub(crate) fn app_title() -> &'static str {
     if is_snapmaker() { "Snapmaker Orca" } else { app_name() }
 }
 
-fn is_bambu() -> bool {
+pub(crate) fn is_bambu() -> bool {
     engine_choice::current().name == "bambu"
 }
 
-fn is_snapmaker() -> bool {
+/// OrcaSlicer's own program: `ENGINE_ORCA` without `ENGINE_SNAPMAKER`.
+pub(crate) fn is_orca() -> bool {
+    engine_choice::current().name == "orca"
+}
+
+pub(crate) fn is_snapmaker() -> bool {
     engine_choice::current().name == "snapmaker"
 }
 
@@ -305,7 +367,7 @@ fn internal(e: ConfigurationError) -> Refused {
     (format!("Loading the system presets failed: {e}"), CLI_ENVIRONMENT_ERROR)
 }
 
-fn text(config: &DynamicPrintConfig, key: &str) -> String {
+pub(crate) fn text(config: &DynamicPrintConfig, key: &str) -> String {
     config.option(key).and_then(|opt| opt.single_value_any()?.downcast_ref::<String>().cloned()).unwrap_or_default()
 }
 
@@ -490,10 +552,11 @@ pub(crate) struct ResolvedPresets {
 /// cli_named_presets.cpp:870-1010 `resolve_named_presets`: selects the named presets, the printer first, then its process
 /// and filaments; one that is left out is the printer's own default, as when a printer is picked in the desktop app.
 pub(crate) fn resolve_named_presets(named: &mut NamedPresets) -> Result<ResolvedPresets, Refused> {
-    let mut bundle = Bundle::load(false).map_err(|e| (e, CLI_ENVIRONMENT_ERROR))?;
+    let (mut bundle, _) = Bundle::load(false).map_err(|(error, _)| (error, CLI_ENVIRONMENT_ERROR))?;
     let bundle = &mut bundle;
     if !is_bambu() {
         apply_preset_renames(bundle, named).map_err(internal)?;
+        user_preset_canonical_names(bundle, named).map_err(internal)?;
     }
     if named.printer.is_empty() {
         return Err(("--process-preset and --filament-preset need --printer-preset.".to_owned(), CLI_INVALID_PARAMS));
@@ -590,7 +653,7 @@ fn apply_named_preset_selection(
     let filaments = bundle.filament_presets().clone();
     // What the desktop app sets in the project when the printer is picked: the plate type and, on the Bambu Studio engine,
     // the nozzle statistics.
-    let (bed, why) = desktop_bed_type(printer);
+    let (bed, why) = desktop_bed_type(bundle, printer);
     bundle.project_config().set_deserialize_strict("curr_bed_type", &bed, false)?;
     if let Bundle::Bambu { bundle, .. } = bundle {
         // desktop_presets.cpp `apply_printer_pick`
@@ -617,10 +680,14 @@ fn apply_named_preset_selection(
 }
 
 /// desktop_presets.cpp `desktop_bed_type` of the printer selected: the plate's name and the reason of the choice.
-fn desktop_bed_type(printer: &str) -> (String, String) {
-    this_engine_profiles_dir()
-        .and_then(|profiles| crate::engine_cli::printer::desktop_plate_type_for_printer(&profiles, printer))
-        .unwrap_or_default()
+fn desktop_bed_type(bundle: &mut Bundle, printer: &str) -> (String, String) {
+    use crate::engine_cli::printer::{desktop_plate_type_for_own_printer, desktop_plate_type_for_printer};
+    let Some(profiles) = this_engine_profiles_dir() else { return Default::default() };
+    if bundle.loaded_user_preset(Kind::Printer, printer).as_deref() == Some(printer) {
+        let [model, parent, bed] = ["printer_model", "inherits", "default_bed_type"].map(|key| text(bundle.edited_config(Kind::Printer), key));
+        return desktop_plate_type_for_own_printer(&profiles, &model, &parent, &bed);
+    }
+    desktop_plate_type_for_printer(&profiles, printer).unwrap_or_default()
 }
 
 /// cli_snapmaker.cpp:906-918 `trim_named_filaments_for_switch`
@@ -682,18 +749,28 @@ pub(crate) fn run_list_presets(printer_name: &str) -> i32 {
     }});
     let code = match list_presets(printer_name, &mut out) {
         Ok(code) => code,
-        Err(error) => {
+        Err((error, code)) => {
             out["error"] = error.into();
-            CLI_ENVIRONMENT_ERROR
+            code
         }
     };
     println!("{out:#}");
     code
 }
 
-fn list_presets(printer_name: &str, out: &mut Value) -> Result<i32, String> {
-    let bundle = &mut Bundle::load(true)?;
-    let failed = |e: ConfigurationError| format!("Loading the system presets failed: {e}");
+fn list_presets(printer_name: &str, out: &mut Value) -> Result<i32, Refused> {
+    let (mut bundle, report) = Bundle::load(true)?;
+    let bundle = &mut bundle;
+    let failed = internal;
+    // `--user-presets`: what the import loaded, and the names a system preset kept.
+    if user_presets_given() {
+        out["user_presets"] = report.loaded.into();
+        for (key, presets) in [("user_preset_clashes", report.clashes), ("user_preset_duplicates", report.duplicates)] {
+            if !presets.is_empty() {
+                out[key] = presets.into();
+            }
+        }
+    }
     if printer_name.is_empty() {
         let printers = bundle.listed(Kind::Printer).map_err(failed)?.into_iter().map(|p| {
             let mut entry = json!({"name": p.name, "printer_model": p.printer_model});
@@ -711,6 +788,9 @@ fn list_presets(printer_name: &str, out: &mut Value) -> Result<i32, String> {
             out["renamed_from"] = old.into();
         }
     }
+    let mut named = NamedPresets { printer: printer_name, ..Default::default() };
+    user_preset_canonical_names(bundle, &mut named).map_err(failed)?;
+    let printer_name = named.printer;
     let printers = bundle.listed(Kind::Printer).map_err(failed)?;
     if !printers.iter().any(|p| p.name == printer_name) {
         out["error"] = format!("No printer preset named '{printer_name}'.").into();
@@ -731,12 +811,12 @@ fn list_presets(printer_name: &str, out: &mut Value) -> Result<i32, String> {
         default_replaced_note(Kind::Process, &process, &declared_process),
         default_replaced_note(Kind::Filament, &filament, declared_filaments.first().map_or("", String::as_str)),
     ];
-    let mut names = |kind| -> Result<Vec<String>, String> {
+    let mut names = |kind| -> Result<Vec<String>, Refused> {
         Ok(bundle.listed(kind).map_err(failed)?.into_iter().filter(|p| p.is_compatible).map(|p| p.name).collect())
     };
     out["processes"] = names(Kind::Process)?.into();
     out["filaments"] = names(Kind::Filament)?.into();
-    out["default_bed_type"] = desktop_bed_type(&printer_name).0.into();
+    out["default_bed_type"] = desktop_bed_type(bundle, &printer_name).0.into();
     out["printer"] = printer_name.into();
     out["default_process"] = process.into();
     out["default_filaments"] = if filament.is_empty() { json!([]) } else { json!([filament]) };
@@ -749,10 +829,16 @@ pub(crate) type ProfileFiles<'a> = [(&'static str, Option<&'a Path>); 4];
 
 /// cli_load_slice_inputs.cpp:272-332 `load_named_and_file_profiles`: the settings of the named presets, and those of the
 /// settings files over them.
-pub(crate) fn load_named_and_file_profiles(presets: Option<&ResolvedPresets>, files: &ProfileFiles, verbose: bool) -> anyhow::Result<BaseSettings> {
-    let mut base = BaseSettings { config: DynamicPrintConfig::new(), plate_chosen: presets.is_some(), nozzle_map_supplied: false };
+///
+/// `merges`: the settings files of `--load-settings` come over them, so that the engine's defaults are under them, as they
+/// are in the C++ for every run.
+pub(crate) fn load_named_and_file_profiles(
+    presets: Option<&ResolvedPresets>, files: &ProfileFiles, merges: bool, verbose: bool,
+) -> anyhow::Result<BaseSettings> {
+    let config = if merges { libslic3r::app_slice::set_default_config()? } else { DynamicPrintConfig::new() };
+    let mut base = BaseSettings { config, plate_chosen: presets.is_some(), nozzle_map_supplied: false, flags_changed: Default::default() };
     if let Some(presets) = presets {
-        base.config = presets.config.clone();
+        base.config.apply(&presets.config, true)?;
         // Before a settings file can replace the ids: it is no proof that they were picked from this engine's presets.
         libslic3r::app_slice::record_named_presets(
             text(&presets.config, "printer_settings_id"), text(&presets.config, "print_settings_id"),
