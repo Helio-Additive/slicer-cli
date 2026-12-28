@@ -2,9 +2,6 @@
 //!
 //! The G-code is processed per layer. Once a layer is collected, fan start / stop commands are edited and the print is
 //! modified to stretch over a minimum layer time.
-//!
-//! FIDELITY-NOTE: partial. The markers of a belt printer's first-layer band (CoolingBuffer.cpp:95-97, 558-561, 974-980,
-//! 1073-1080) are left out; a belt printer is refused before the export.
 
 use libslic3r_snapmaker::c_str::{atof, atoi};
 use libslic3r_snapmaker::config_access::ConfigAccess;
