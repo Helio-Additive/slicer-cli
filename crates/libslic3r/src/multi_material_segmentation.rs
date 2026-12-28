@@ -4766,7 +4766,14 @@ pub fn multi_material_segmentation_by_painting_tier1(
     for layer_idx in 0..num_layers {
         // cpp:2121 offset_ex(+10*SCALED_EPSILON) then cpp:2124 union_ex.
         let clib = crate::faithful_gate("MMSEG_CLIB");
-        let grown = if clib {
+        // MMSEG_OFFSET_PER_SURFACE (on unless =0): the C++ appends `offset_ex()` of one surface after another, so the
+        // polygons of the regions are united here for the first time. =0 grows all of them in one call, which unites them
+        // before and gives the islands in another order.
+        let per_surface = crate::faithful_gate("MMSEG_OFFSET_PER_SURFACE");
+        let grown = if clib && per_surface {
+            let delta = (10. * scaled_epsilon()) as f32;
+            layer_slices[layer_idx].iter().flat_map(|surface| crate::clipper_calls::offset_ex(surface, delta)).collect()
+        } else if clib {
             crate::clipper_utils::offset_expolygons_clib(
                 &layer_slices[layer_idx],
                 grow_mm,
@@ -4962,13 +4969,11 @@ pub fn multi_material_segmentation_by_painting_tier1(
     };
 
     // Per-layer bounding boxes. MultiMaterialSegmentation.cpp:2199-2204.
-    // Tier-1: the layer's regions ARE `input_expolygons`, so the extents come from
-    // `input_for_edge_grid` alone (the C++ `get_extents(layers[l]->regions())`
-    // merged with `get_extents(input_for_edge_grid...)`; region holes never move
-    // the bbox, so filled-vs-holed extents coincide).
     let mut layer_bboxes: Vec<BoundingBox> = Vec::with_capacity(num_layers);
     for layer_idx in 0..num_layers {
-        layer_bboxes.push(crate::ex_polygon::get_extents(&input_for_edge_grid[layer_idx]));
+        let mut bbox = crate::ex_polygon::get_extents(&layer_slices[layer_idx]);
+        bbox.merge(&crate::ex_polygon::get_extents(&input_for_edge_grid[layer_idx]));
+        layer_bboxes.push(bbox);
     }
 
     // Build one EdgeGrid per layer. MultiMaterialSegmentation.cpp:2206-2218.
