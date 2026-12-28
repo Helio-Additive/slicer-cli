@@ -5,7 +5,7 @@ A hand of that route holds three kinds of keys: `<setting>` is a setting of the 
 object, the part or the range the scope names, and `+<thing>` puts something into the project, its value saying
 which. A setting of a scope the project does not have is left out, so that the reduction may drop either.
 """
-import math, os, random, re, zipfile
+import json, math, os, random, re, struct, zipfile
 from xml.sax.saxutils import quoteattr
 
 HEADERS = {'bambu': 'BambuStudio', 'orca': 'OrcaSlicer', 'snapmaker': 'SnapmakerOrca'}
@@ -86,17 +86,52 @@ def placed(turn, scale, x, y, z):
     return f'{c} {s} 0 -{s} {c} 0 0 0 {scale:.9g} {x:.9g} {y:.9g} {z:.9g}'.replace('--', '')
 
 
+def of_stl(path):
+    """The mesh of a binary STL around the middle of its box: the points in the order they come, each once, and the triangles that have three."""
+    with open(path, 'rb') as f: data = f.read()
+    index, faces = {}, []
+    for n in range(struct.unpack_from('<I', data, 80)[0]):
+        v = struct.unpack_from('<9f', data, 96 + 50 * n); faces.append(tuple(index.setdefault(v[k:k + 3], len(index)) for k in (0, 3, 6)))
+    middle = [(min(p[k] for p in index) + max(p[k] for p in index)) / 2 for k in range(3)]
+    return [tuple(x - m for x, m in zip(p, middle)) for p in index], [t for t in faces if len(set(t)) == 3]
+
 class Project:
-    """A project the C++ program wrote, read once."""
-    def __init__(self, path):
-        with zipfile.ZipFile(path) as z: self.files = [(i.filename, z.read(i)) for i in z.infolist() if not i.filename.endswith(('.gcode', '.md5', '.png'))]
+    """A project the C++ program wrote: its files, and the mesh among them."""
+    VERTICES, TRIANGLES = '    <vertices>\n', '    <triangles>\n'
+
+    def __init__(self, files):
+        self.files = [(n, d) for n, d in files if not n.endswith(('.gcode', '.md5', '.png'))]
         self.mesh = next(n for n, _ in self.files if n.startswith('3D/Objects/'))
         text = dict(self.files)[self.mesh].decode()
         points = [tuple(map(float, p)) for p in re.findall(r'<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"', text)]
-        self.head, rest = text.split('    <triangles>\n', 1); body, self.tail = rest.split('    </triangles>\n', 1)
+        self.head, rest = text.split(self.TRIANGLES, 1); body, self.tail = rest.split('    </triangles>\n', 1)
         self.triangles = body.splitlines()
         corners = [tuple(map(int, t)) for t in re.findall(r'v1="(\d+)" v2="(\d+)" v3="(\d+)"', body)]
         self.middles = [tuple(sum(points[c][k] for c in t) / 3 for k in range(3)) for t in corners]
+
+    @classmethod
+    def read(cls, path):
+        with zipfile.ZipFile(path) as z: return cls([(i.filename, z.read(i)) for i in z.infolist()])
+
+    def without_mesh(self):
+        """The files as text, the mesh without its points and triangles: what `with_mesh` takes."""
+        empty = self.head.split(self.VERTICES)[0] + self.VERTICES + '    </vertices>\n' + self.TRIANGLES + '    </triangles>\n' + self.tail
+        return {n: empty if n == self.mesh else d.decode() for n, d in self.files}
+
+    @classmethod
+    def with_mesh(cls, texts, body):
+        points, faces = body
+        vertices = ''.join('     <vertex x="%.9g" y="%.9g" z="%.9g"/>\n' % p for p in points); triangles = ''.join('     <triangle v1="%d" v2="%d" v3="%d"/>\n' % t for t in faces)
+        fill = lambda t: t.replace(cls.VERTICES, cls.VERTICES + vertices, 1).replace(cls.TRIANGLES, cls.TRIANGLES + triangles, 1)
+        return cls([(n, (fill(t) if n.startswith('3D/Objects/') else t).encode()) for n, t in texts.items()])
+
+    def write(self, path, settings, hand):
+        """The project with `settings` over its own and the things and scopes of `hand`."""
+        own = json.loads(dict(self.files)['Metadata/project_settings.config']); own.update(settings)
+        def text_of(k, v): return ','.join([v] * len(own[k])) if isinstance(own.get(k), list) else v
+        with zipfile.ZipFile(path + '.new', 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as out:
+            for name, data in self.with_things(hand, json.dumps(own, indent=1).encode(), text_of): out.writestr(name, data)
+        os.replace(path + '.new', path)
 
     def with_things(self, hand, settings_json, text_of):
         """The files of the project of `hand`. `text_of` writes a value the way the engine writes it for an object."""

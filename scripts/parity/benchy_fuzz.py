@@ -264,12 +264,8 @@ class Fuzz:
         filament, the printer) for the route `presets`."""
         if self.a.route == 'parts':
             with self.lock:
-                if isinstance(self.project[base], str): self.project[base] = benchy_parts.Project(self.project[base])
-            project = self.project[base]; own = json.loads(dict(project.files)['Metadata/project_settings.config']); own.update(self.bundle(base, hand))
-            def text_of(k, v): return ','.join([v] * len(own[k])) if isinstance(own.get(k), list) else v
-            with zipfile.ZipFile(path + '.new', 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as out:
-                for name, data in project.with_things(hand, json.dumps(own, indent=1).encode(), text_of): out.writestr(name, data)
-            os.replace(path + '.new', path); return
+                if isinstance(self.project[base], str): self.project[base] = benchy_parts.Project.read(self.project[base])
+            self.project[base].write(path, self.bundle(base, hand), hand); return
         with zipfile.ZipFile(self.project[base]) as z, zipfile.ZipFile(path + '.new', 'w', zipfile.ZIP_DEFLATED) as out:
             for item in z.infolist():
                 data = z.read(item)
@@ -421,16 +417,26 @@ class Fuzz:
         whys = {(o['base'], json.dumps(o['why'], sort_keys=True)) for f in folders for o in map(json.loads, open(os.path.join(f, 'results.jsonl')))
                 if o.get('why') and self.bad(o['kind']) and o['base'] in self.base
                 and not any(k in UNSET_AT_ZERO and v.rstrip('%') == '0' for k, v in o['why'].items())}
+        parts, projects = self.a.route == 'parts', {}
+        if parts:  # the mesh is not exported: the projects of the answers have the one the test makes of the model
+            body = benchy_parts.of_stl(self.a.model)
+            for b in sorted({b for b, _ in whys}):
+                projects[b] = benchy_parts.Project.read(self.project[b]).without_mesh(); self.project[b] = benchy_parts.Project.with_mesh(projects[b], body)
+                own = json.loads(projects[b]['Metadata/project_settings.config'])
+                projects[b]['Metadata/project_settings.config'] = json.dumps({k: v for k, v in own.items() if k not in self.base[b]})
         def answer(n, base, hand):
-            folder = os.path.join(self.a.out, 'work', f'export-{n}'); c = self.cpp(base, hand, folder); shutil.rmtree(folder, ignore_errors=True); return c
+            folder = os.path.join(self.a.out, 'work', f'export-{n}'); c = self.slice('cpp', base, hand, folder) if parts else self.cpp(base, hand, folder)
+            shutil.rmtree(folder, ignore_errors=True); return c
         with concurrent.futures.ThreadPoolExecutor(self.a.jobs) as pool:
             answers = [(b, json.loads(w), pool.submit(answer, n, b, json.loads(w))) for n, (b, w) in enumerate(sorted(whys))]
             for base, hand, c in answers:
                 c, name = c.result(), f'{self.a.engine}: {base}'
                 if c['code'] == 'timeout' or c['code'] < 0: print(f'left out, the C++ gives no answer: {name} {hand}'); continue
-                bundle = self.bundle(base, hand); data['bases'][name] = {'engine': self.a.engine, 'settings': self.base[base]}
-                case = {'base': name, 'settings': {k: bundle[k] for k in sorted(hand)}, **{k: c[k] for k in ('code', 'text', 'lines', 'hash') if c.get(k) not in (None, '')}}
-                data['cases'] = [o for o in data['cases'] if (o['base'], o['settings']) != (name, case['settings'])] + [case]
+                bundle = self.bundle(base, hand); own = {k: v for k, v in hand.items() if k[0] == '+' or ':' in k}
+                if parts and data['bases'].get(name, {}).get('settings', self.base[base]) != self.base[base]: name += ' (project)'
+                data['bases'][name] = {**data['bases'].get(name, {}), 'engine': self.a.engine, 'settings': self.base[base], **({'project': projects[base]} if parts else {})}
+                case = {'base': name, 'settings': {k: bundle[k] for k in sorted(hand) if k not in own}, **({'parts': own} if parts else {}), **{k: c[k] for k in ('code', 'text', 'lines', 'hash') if c.get(k) not in (None, '')}}
+                data['cases'] = [o for o in data['cases'] if (o['base'], o['settings'], o.get('parts')) != (name, case['settings'], case.get('parts'))] + [case]
         with open(self.a.model, 'rb') as f: data['model'] = hashlib.sha256(f.read()).hexdigest()
         data['cases'].sort(key=lambda o: json.dumps(o, sort_keys=True))
         with open(path, 'wb') as f: f.write(gzip.compress(json.dumps(data, sort_keys=True).encode(), mtime=0))
