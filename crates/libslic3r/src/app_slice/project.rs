@@ -480,6 +480,7 @@ pub(super) fn sliced_objects(
                 object.center_offset().y as f64 * crate::libslic3r::scaling_factor(),
             );
             live.occlusion_volumes = Some((volumes.clone(), rows12(&trafo_centered)));
+            live.instance_trafo = Some(rows12(&model_object.instances[object.instances()[0].model_instance].get_matrix(false, false, false, false)));
             live.seam_facets = seam.clone();
             live.seam_painting = painting.clone();
             live.seam_modifiers = seam_modifiers.clone();

@@ -82,7 +82,17 @@ fn print_object_contour_z(this: &mut PrintObject) -> Result<()> {
 /// PrintObject.cpp:882-895: the mesh of the object where its first instance stands, with the bottom of the object as the ground.
 fn placed_mesh(this: &PrintObject) -> Option<IndexedMesh> {
     let (volumes, trafo_centered) = this.model_parts_and_trafo_centered()?;
-    let mut trans = trafo_centered;
+    // `inst->get_transformation()`: without the scale that makes up for the filaments' shrinkage, which the layers have.
+    let mut instance = trafo_centered;
+    if let Some(rows) = &this.instance_trafo {
+        for r in 0..3 {
+            for c in 0..3 {
+                instance[(r, c)] = rows[r * 3 + c];
+            }
+        }
+        instance[(2, 3)] = rows[11];
+    }
+    let mut trans = instance;
     trans[(2, 3)] = 0.0;
 
     let mut its = indexed_triangle_set { vertices: Vec::new(), indices: Vec::new() };
@@ -90,7 +100,7 @@ fn placed_mesh(this: &PrintObject) -> Option<IndexedMesh> {
     let mut min_z = f64::MAX;
     for (mesh, matrix) in &volumes {
         let first_vertex = its.vertices.len() as i32;
-        let m = eigen::transform_mul(&trafo_centered, matrix);
+        let m = eigen::transform_mul(&instance, matrix);
         let mut volume_min_z = f64::MAX;
         for vertex in mesh.vertices() {
             let v = eigen::Vec3d::new(vertex.x as f32 as f64, vertex.y as f32 as f64, vertex.z as f32 as f64);

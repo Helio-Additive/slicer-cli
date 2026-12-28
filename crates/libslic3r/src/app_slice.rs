@@ -4404,6 +4404,8 @@ struct DesktopPlacement {
     instance_xy: (f64, f64),
     /// `trafo_centered()` of an object that makes up for the filaments' shrinkage, which is no translation.
     compensated_trafo: Option<[f64; 12]>,
+    /// The instance's transformation without that scale (`PrintObject::instance_trafo`).
+    instance_trafo: Option<[f64; 12]>,
     /// The instance's transformation where the arrangement turned it. Only the plate made of a Model reads it.
     turned: Option<crate::geometry::geometry::Transformation>,
     /// What the check against the bed made of the instance.
@@ -4417,6 +4419,7 @@ impl DesktopPlacement {
         }
         let object = self.object_translation;
         let mut trafo_centered = [1., 0., 0., 0., 1., 0., 0., 0., 1., object[0], object[1], object[2]];
+        self.instance_trafo = Some(trafo_centered);
         shrinkage.apply(&mut trafo_centered);
         let t = compose12_rows(&self.volume_matrix(), &trafo_centered);
         self.trafo16 = [t[0], t[1], t[2], t[9], t[3], t[4], t[5], t[10], t[6], t[7], t[8], t[11], 0., 0., 0., 1.];
@@ -4432,6 +4435,7 @@ impl DesktopPlacement {
     fn place_object(self, print_object: &mut PrintObject) {
         print_object.paint_tb_trafo = Some(self.trafo16);
         print_object.slice_center_override = Some(self.center_mm);
+        print_object.instance_trafo = self.instance_trafo;
         match self.compensated_trafo {
             Some(trafo) => print_object.occlusion_volumes = Some((vec![(self.local_mesh.clone(), self.volume_matrix(), false)], trafo)),
             None => print_object.occlusion_place = Some((self.volume_offset, self.object_translation)),
@@ -4704,6 +4708,7 @@ fn desktop_place_stl_at(mesh: &TriangleMesh, instance_xy: (f64, f64)) -> Desktop
         object_translation: [-(co.0 as f64 * sf), -(co.1 as f64 * sf), inst_z],
         instance_xy,
         compensated_trafo: None,
+        instance_trafo: None,
         turned: None,
         print_volume_state: crate::model::ModelInstanceEPrintVolumeState::ModelInstancePvsInside,
     }
@@ -5224,6 +5229,7 @@ pub fn slice_3mf_to_gcode_for_cli(
     let mut paint_tb_trafo: Option<[f64; 16]> = None;
     let mut paint_tc: Option<[f64; 12]> = None;
     let mut paint_trafo_z: Option<f64> = None;
+    let mut instance_trafo: Option<[f64; 12]> = None;
     // R1025 (gate THREEMF_OBJECT_FRAME): the object's frame as the pin's importer leaves it, for the
     // painted and the unpainted path alike. bbs_3mf.cpp 5752-5753 adds each volume with
     // `modify_to_center_geometry`: ModelVolume::center_geometry_after_creation (Model.cpp 3513-3529)
@@ -5340,6 +5346,7 @@ pub fn slice_3mf_to_gcode_for_cli(
         }
         let mut dz = if placed_minz.is_finite() { -placed_minz } else { 0.0 };
         if let Some(shrinkage) = &shrinkage {
+            instance_trafo = Some(b0);
             shrinkage.apply(&mut b0);
             dz *= shrinkage.scale.z;
         }
@@ -5565,6 +5572,7 @@ pub fn slice_3mf_to_gcode_for_cli(
             print_object.seam_facets = Some(painted_seam(local, &seam_facets, &paint_segments[0].2, &tc_occlusion));
         }
         print_object.occlusion_volumes = Some((volumes, tc_occlusion));
+        print_object.instance_trafo = instance_trafo;
     }
     print_object.painted_submeshes_strict = painted_submeshes_strict;
     // Painted fuzzy skin, for an engine that splits the slices by it.
@@ -6466,6 +6474,7 @@ fn threemf_extra_print_object(
     }
     let mut dz = if placed_minz.is_finite() { -placed_minz } else { 0.0 };
     if let Some(shrinkage) = shrinkage {
+        print_object.instance_trafo = Some(b0);
         shrinkage.apply(&mut b0);
         dz *= shrinkage.scale.z;
         print_object.object_layers = shrinkage.object_layers(model_object_id);
