@@ -521,6 +521,14 @@ adds a case there (`--hand '{}'` the preset alone), with the answer of the C++ p
 python3 tests/rust-engine/model_settings.py target/release/slicer_cli-rust
 ```
 
+Runs of several objects with plate actions (`--clone-objects`, `--arrange`, `--rotate-y`, `--ensure-on-bed`, ...) are in
+`tests/rust-engine/model_scenes.py`. Its `--record` takes the C++ program and writes the program's answer; the events
+name warnings that need the `resources` of every engine beside `slicer_cli-rust`.
+
+```sh
+python3 tests/rust-engine/model_scenes.py target/release/slicer_cli-rust
+```
+
 ## Scores
 
 In-order matched lines (`seq_parity.py`) against this repository's `slicer_cli`

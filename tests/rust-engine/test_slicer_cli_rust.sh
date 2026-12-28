@@ -448,12 +448,16 @@ if [ "${PIN_7AFF212_VERSION:-1}" != 0 ]; then
 expect_exit run-limits 0 -- python3 "$ROOT/tests/rust-engine/run_limits.py" "$BIN"
 expect_exit command-line 0 -- python3 "$ROOT/tests/rust-engine/command_line.py" "$BIN"
 fi
-# Run files (--config run.json): the same runs as the command line that says the same, and what is refused.
+if [ "${PIN_7AFF212_VERSION:-1}" != 0 ]; then
 # The transforms, the arrangement, the assemble list, the calibrations and the layout commands, as the C++ programs do them.
 expect_exit model-steps 0 -- python3 "$ROOT/tests/rust-engine/model_steps.py" "$BIN"
+# Several objects at a time, copied, turned and arranged, that once gave other answers than the C++ programs.
+expect_exit model-scenes 0 -- python3 "$ROOT/tests/rust-engine/model_scenes.py" "$BIN"
+fi
 
 # Small models with the settings that once gave other G-code than the C++ programs.
 expect_exit model-settings 0 -- python3 "$ROOT/tests/rust-engine/model_settings.py" "$BIN"
+# Run files (--config run.json): the same runs as the command line that says the same, and what is refused.
 expect_exit run-config 0 -- python3 "$ROOT/tests/rust-engine/run_config.py" "$BIN"
 
 echo "Results: $PASS passed, $FAIL failed"
