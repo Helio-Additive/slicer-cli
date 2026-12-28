@@ -345,6 +345,12 @@ pub trait Engine: Send + Sync {
     /// OrcaSlicer), or each object's walls after its slices (Print.cpp:1920-1931).
     fn print_slices_objects_first(&self) -> bool;
 
+    /// Whether two print objects that share their layers (`is_print_object_the_same`, Print.cpp:2216-2269) need the same
+    /// `center_offset()` and the same layer height profile.
+    fn same_print_objects_have_one_place(&self) -> bool {
+        true
+    }
+
     /// The exception of `Flow::with_spacing()` (Flow.cpp) for a line narrower than its layer is high: `typeid(e).name()` and
     /// `what()`.
     fn with_spacing_exception(&self) -> (&'static str, &'static str);

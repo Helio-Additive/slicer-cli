@@ -412,6 +412,11 @@ impl Engine for SnapmakerOrca {
         false
     }
 
+    fn same_print_objects_have_one_place(&self) -> bool {
+        // Print.cpp, `is_print_object_the_same`: this engine compares neither.
+        false
+    }
+
     fn print_slices_objects_first(&self) -> bool {
         false
     }

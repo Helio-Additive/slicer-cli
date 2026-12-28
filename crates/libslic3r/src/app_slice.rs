@@ -647,7 +647,8 @@ fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStr
     use crate::config::{ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
     use crate::format::bbs_3mf::load_bbs_3mf;
 
-    let backup = tempfile::tempdir().context("Creating the 3MF model backup directory")?;
+    // src/cli_run_cleanup.cpp:173
+    let backup = tempfile::Builder::new().prefix("slicer_cli_load-").rand_bytes(8).tempdir().context("Creating the 3MF model backup directory")?;
     let mut model = crate::model::Model::new();
     model.set_backup_path(backup.path().to_str().context("3MF backup path is not UTF-8")?);
     let mut substitutions = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Enable);
@@ -2029,6 +2030,8 @@ pub fn slice_mode_files_for_cli(
             return Err(anyhow::Error::new(GcodePathConflictRefusal::new(&conflict, true, &print.tower_misfit)));
         }
     }
+    let exports = job.exports.filter(|exports| exports.keeps_plates());
+    print.keeps_exported_plate = exports.map(|exports| run_exports::KeepPlate { statistics: exports.wants_statistics() });
     match applied.as_mut() {
         // MODEL_FILES_GCODE_CLASS: the class `GCode` writes the plate.
         Some(applied) if crate::engine::engine().finishes_applied_print() => print.export_applied(applied, &gcode_path),
@@ -2046,6 +2049,11 @@ pub fn slice_mode_files_for_cli(
             failed.sliced(&plate);
             return Err(anyhow::Error::new(refusal));
         }
+    }
+    if let (Some(exports), Some(applied)) = (exports, &applied) {
+        // src/cli_plate_print.cpp 1333-1336: `record_plate_for_export`.
+        let config = print.full_print_config_from_raw_settings().context("the settings of the model files")?.clone();
+        run_exports::hand_over_plate(exports, &print, applied, &config, slice_plate, &gcode_path, (0., 0.), None)?;
     }
     // main.cpp 12238-12239: the plate is done.
     cli_emit_progress(ProgressPlate::ONE, None, 100, "Slicing finished");
@@ -2713,6 +2721,7 @@ fn cli_plate_scope_leave(
 /// `object_world_bbox`).
 fn cli_model_files_arranged_offsets(
     inputs: &[std::path::PathBuf], settings: &serde_json::Value, settings_json: &Path, loaded: Option<crate::model::Model>, allow_rotations: bool,
+    exports: Option<&dyn run_exports::RunExports>,
 ) -> Result<(Vec<ArrangedPlace>, Vec<serde_json::Value>, Vec<usize>, CliArrangedTower)> {
     let mut model = cli_model_files_loaded(inputs, settings_json, loaded)?;
     let mut config = crate::g_code::full_print_config_from_settings(settings);
@@ -2756,6 +2765,9 @@ fn cli_model_files_arranged_offsets(
     if crate::faithful_gate("MODEL_FILES_BED_CHECK") {
         let run = BedArrangement { rotate_flag_ok: cli_bed_fit::rotate_flag_eligible(&model), ..Default::default() };
         cli_plate_arrange::check_objects_inside_bed(&mut model, &config, &run)?;
+    }
+    if let Some(exports) = exports {
+        exports.model_arranged(&model);
     }
     let offsets = model
         .objects
@@ -2883,6 +2895,20 @@ fn cli_model_files_object_id(_n: usize, k: usize) -> usize {
     first + per_file * k
 }
 
+/// What the exports of a run of model files read ([`project::loaded_run`] is that of a project): one plate that holds every
+/// instance, with the settings before a plate's own steps.
+fn loaded_run_of_model_files<'a>(model: &'a crate::model::Model, settings: &serde_json::Value, legacy_gcode: LegacyGcode<'_>) -> Result<run_exports::LoadedRun<'a>> {
+    Ok(run_exports::LoadedRun {
+        model,
+        plates: &[],
+        presets: &[],
+        project: project::exported_settings(settings.clone(), legacy_gcode),
+        members: vec![None],
+        origins: vec![(0., 0.)],
+        loaded_like_desktop: false,
+    })
+}
+
 /// [`slice_stl_print`] for one or (with `arrange`, R1032, gate CLI_SEVERAL_MODEL_FILES, faithful from R1033) several model files.
 fn slice_stl_print_files(
     inputs: &[std::path::PathBuf], arrange: bool, settings_json: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
@@ -2974,6 +3000,9 @@ fn slice_stl_print_files(
     }
     if nozzle.is_none() {
         apply_installed_nozzle_diameters(&mut config, &mut settings_value)?;
+    }
+    if let (Some(exports), Some(model)) = (job.exports.filter(|_| arrange), &loaded_model) {
+        exports.run_loaded(loaded_run_of_model_files(model, &settings_value, legacy_gcode)?)?;
     }
     if map_gate {
         if supplied {
@@ -3070,7 +3099,7 @@ fn slice_stl_print_files(
     let mut desktop_place = if crate::faithful_gate("STL_DESKTOP_PLACE") {
         if arrange {
             let (offsets, objects, labels, tower) =
-                cli_model_files_arranged_offsets(inputs, arrange_settings.as_ref().unwrap_or(&settings_value), settings_json, loaded_model, job.allow_rotations)?;
+                cli_model_files_arranged_offsets(inputs, arrange_settings.as_ref().unwrap_or(&settings_value), settings_json, loaded_model, job.allow_rotations, job.exports)?;
             tower.apply(&mut print_config, &mut raw_settings_json, &mut config_block_settings_json);
             result_objects = objects;
             label_ids = labels;
@@ -3095,6 +3124,7 @@ fn slice_stl_print_files(
         }
         None
     };
+    let ids_of_load = crate::object_id::last_id();
     if let Some(place) = &desktop_place {
         info!(
             "Placed on the plate: instance shift ({}, {}) scaled, z {:.6}",
@@ -3342,6 +3372,8 @@ fn slice_stl_print_files(
             config
         };
         let full = with_bed_temperatures(machine_rows.full_print_config(&settings));
+        // The C++ slices the model it loaded: the ones made here of its placed objects take no ids from the print's.
+        crate::object_id::give_ids_back_to(ids_of_load);
         // src/cli_plate_print.cpp:1588-1621: what Print::apply throws is reported as the slicing step's.
         let mut applied = process_catching_exception(|| {
             anyhow::Ok(crate::support::tree_support_3d::assemble_faithful_print_with_variants(&plate, &full, &print_variant_index))

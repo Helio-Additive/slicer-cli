@@ -324,6 +324,8 @@ pub struct Print {
     /// For the objects of [`Print::set_sliced_objects`]: the print object of `Print::apply` each live object is an
     /// instance of. Empty for every other print.
     applied_objects: Vec<usize>,
+    /// `need_slicing_objects` of `Print::process()` (Print.cpp:2271-2290), by those print objects.
+    objects_sliced: Vec<bool>,
     /// What the slicing of those print objects told, for [`Print::process`] to tell.
     slicing_lines: Vec<Vec<crate::print_base::SlicingLine>>,
     /// Those objects' tool orderings (`m_tool_ordering` and `m_wipe_tower_data.tool_ordering`, or one per object of
@@ -918,6 +920,7 @@ impl Print {
             optimized_layer_tools: Vec::new(),
             by_object_layer_tools: Vec::new(),
             applied_objects: Vec::new(),
+            objects_sliced: Vec::new(),
             slicing_lines: Vec::new(),
             planned_tools: Vec::new(),
             planned_tower: None,
@@ -5764,19 +5767,25 @@ impl Print {
     /// `Print::apply` made, which the tool ordering asks for what the Model holds.
     pub(crate) fn process_applied(&mut self, applied: &mut faithful::Print) -> Result<()> {
         applied.m_step_warnings = self.step_warnings.clone();
+        self.objects_sliced = Vec::new();
+        for at in 0..applied.m_objects.len() {
+            let sliced = !(0..at).any(|k| self.objects_sliced[k] && applied.m_objects[at].is_the_same(&applied.m_objects[k], applied));
+            self.objects_sliced.push(sliced || !crate::faithful_gate("PROGRESS_OF_SHARED_OBJECTS"));
+        }
         self.process_steps(None, false, Some(applied))
     }
 
     /// The status callback for the steps of the objects. A `PrintObject` of the C++ tells its steps once for all its
     /// instances (`m_print->set_status`), and here each instance is a live object of its own: the lines of the others are
     /// left out while the flag, set for each live object from the list, is off. Gate PROGRESS_OF_PRINT_OBJECTS (`=0`:
-    /// every live object tells its steps).
+    /// every live object tells its steps). An object that takes over the layers of an equal one tells none either
+    /// (Print.cpp:2332-2440); gate PROGRESS_OF_SHARED_OBJECTS (`=0`: it does).
     #[allow(clippy::type_complexity)]
     fn status_of_print_objects(&self) -> (Option<Arc<dyn Fn(usize, &str) + Send + Sync>>, Arc<std::sync::atomic::AtomicBool>, Vec<bool>) {
         let telling = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let every = !crate::faithful_gate("PROGRESS_OF_PRINT_OBJECTS");
         let first = |at: usize| match self.applied_objects.get(at) {
-            Some(object) => !self.applied_objects[..at].contains(object),
+            Some(object) => !self.applied_objects[..at].contains(object) && self.objects_sliced.get(*object).copied().unwrap_or(true),
             None => true,
         };
         let tells = (0..self.objects.len()).map(|at| every || first(at)).collect();
@@ -13978,6 +13987,32 @@ pub mod faithful {
         /// Print.hpp:592
         pub fn config_apply_only(&mut self, other: &dyn ConfigBase, keys: &[String], ignore_nonexistent: bool) {
             let _ = self.m_config.apply_only(other, keys, ignore_nonexistent);
+        }
+        /// Print.cpp:2216-2269 (7aff212), `is_print_object_the_same` of `Print::process()`: the second of two such objects
+        /// is not sliced, it takes over the layers of the first.
+        pub fn is_the_same(&self, other: &PrintObject, print: &Print) -> bool {
+            let by_place = crate::engine::engine().same_print_objects_have_one_place();
+            if self.trafo() != other.trafo() || by_place && self.center_offset() != other.center_offset() {
+                return false;
+            }
+            let (one, two) = (self.model_object(print), other.model_object(print));
+            let place_of = |mesh: Option<&crate::triangle_mesh::model_mesh::ModelMesh>| mesh.map(std::ptr::from_ref);
+            let same = |a: &crate::model::ModelConfig, b: &crate::model::ModelConfig| a.keys() == b.keys() && a.get().base.equals(&b.get().base, None).unwrap_or(false);
+            one.volumes.len() == two.volumes.len()
+                && one.volumes.iter().zip(&two.volumes).all(|(a, b)| {
+                    a.type_() == b.type_()
+                        && place_of(a.mesh_ptr()) == place_of(b.mesh_ptr())
+                        && a.get_transformation() == b.get_transformation()
+                        && a.supported_facets.equals(&b.supported_facets)
+                        && a.fuzzy_skin_facets.equals(&b.fuzzy_skin_facets)
+                        && a.seam_facets.equals(&b.seam_facets)
+                        && a.mmu_segmentation_facets.equals(&b.mmu_segmentation_facets)
+                        && same(&a.config, &b.config)
+                })
+                && one.layer_config_ranges.len() == two.layer_config_ranges.len()
+                && one.layer_config_ranges.iter().zip(&two.layer_config_ranges).all(|(a, b)| a.0 == b.0 && same(a.1, b.1))
+                && (!by_place || one.layer_height_profile.get() == two.layer_height_profile.get())
+                && same(&one.config, &two.config)
         }
         /// Print.cpp:2073-2077 `void PrintObject::set_shared_object(PrintObject *object)`
         pub fn set_shared_object(&mut self, object: usize) {

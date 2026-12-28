@@ -1073,6 +1073,20 @@ fn project_settings(
     Ok(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, machine_rows, flat, replaced, replaced_file_values, file_variant_index, file_parent, loaded, fitted_tower, derived_filament_map })
 }
 
+/// The settings a run hands to its exports, from the merged ones.
+pub(super) fn exported_settings(mut value: serde_json::Value, legacy_gcode: LegacyGcode<'_>) -> DynamicPrintConfig {
+    // src/cli_slice_export.cpp:221-225: the slice reports the placeholders it replaces.
+    let quiet_legacy = if matches!(legacy_gcode, LegacyGcode::Preserve) { LegacyGcode::Preserve } else { LegacyGcode::Normalize };
+    quiet_legacy.apply(&mut value);
+    let mut settings = crate::print::full_print_config_from_settings(&value);
+    if crate::engine::engine().config_before_print_apply().is_none() {
+        // src/cli_load_slice_inputs.cpp:1130-1294 `normalize_toolchanger_vectors`, of the Bambu Studio build.
+        crate::g_code::front_end_pad_vectors_to_extruder_count(&mut settings.base, &value);
+        crate::g_code::front_end_clamp_master_extruder_id(&mut settings.base);
+    }
+    settings
+}
+
 /// What the exports of the run read: the project as it is loaded, and its settings before a plate's own (`run_settings.base`,
 /// src/cli_load_slice_inputs.cpp:1395-1477), which have the command line's over them.
 fn loaded_run<'a>(
@@ -1085,15 +1099,7 @@ fn loaded_run<'a>(
         settle_extruder_nozzle_stats(&mut config, &mut value, true)?;
     }
     apply_installed_nozzle_diameters(&mut config, &mut value)?;
-    // src/cli_slice_export.cpp:221-225: the slice reports the placeholders it replaces.
-    let quiet_legacy = if matches!(legacy_gcode, LegacyGcode::Preserve) { LegacyGcode::Preserve } else { LegacyGcode::Normalize };
-    quiet_legacy.apply(&mut value);
-    let mut settings = crate::print::full_print_config_from_settings(&value);
-    if crate::engine::engine().config_before_print_apply().is_none() {
-        // src/cli_load_slice_inputs.cpp:1130-1294 `normalize_toolchanger_vectors`, of the Bambu Studio build.
-        crate::g_code::front_end_pad_vectors_to_extruder_count(&mut settings.base, &value);
-        crate::g_code::front_end_clamp_master_extruder_id(&mut settings.base);
-    }
+    let settings = exported_settings(value, legacy_gcode);
     let layout = PlateLayout::of(project);
     let count = project.plates.len().max(1);
     let members = (0..count)
@@ -1394,7 +1400,9 @@ fn slice_loaded_plate(
         // src/cli_load_slice_inputs.cpp `finish_loaded_geometry`
         instance.use_loaded_id_for_label = true;
     }
-    let settings = project_settings(input, settings_file, &project, &plate, call, &embedded, legacy_gcode, &job, verbose, failed)?;
+    let settings = crate::object_id::with_ids_given_back(|| {
+        project_settings(input, settings_file, &project, &plate, call, &embedded, legacy_gcode, &job, verbose, failed)
+    })?;
     if nothing_on_plate {
         // src/cli_slice_plate.cpp:584-590 `check_slice_plate_objects`: a plate with none of the run's instances.
         eprintln!("No objects found in model");
@@ -1604,6 +1612,7 @@ fn slice_loaded_plate(
     }
     // The plate's check does not slice; the slice tells its steps up to the exception.
     if call.pre_check {
+        crate::object_id::give_ids_back_to(ids_of_apply);
         return Ok(None);
     }
     if let Some(error) = thrown {

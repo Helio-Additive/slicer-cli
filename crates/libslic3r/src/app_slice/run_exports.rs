@@ -6,7 +6,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::format::bbs_3mf::PlateDataPtrs;
+use crate::format::bbs_3mf::PlateData;
 use crate::gcode::g_code_processor::GCodeProcessorResult;
 use crate::geometry::{BoundingBox, Point};
 use crate::model::Model;
@@ -60,7 +60,7 @@ pub struct ExportedPlate {
 pub struct LoadedRun<'a> {
     pub model: &'a Model,
     /// The plates of the file; none for model files.
-    pub plates: &'a PlateDataPtrs,
+    pub plates: &'a [PlateData],
     /// The presets saved inside the project.
     pub presets: &'a [Preset],
     /// `RunSettings::base` with the command line's settings over it.
@@ -125,6 +125,10 @@ pub trait RunExports {
     /// The model and the settings are ready, nothing is written yet (src/cli_slice_run.cpp:455-464 `check_run_outputs`, then
     /// the actions given before `--slice`).
     fn run_loaded(&self, run: LoadedRun<'_>) -> Result<()>;
+
+    /// The model files stand where the arrangement of their plate put them. The C++ arranges the run's own model, which is
+    /// the one it exports.
+    fn model_arranged(&self, model: &Model);
 
     /// Whether the export of a plate keeps its [`ExportedPlate`].
     fn keeps_plates(&self) -> bool;

@@ -3644,6 +3644,15 @@ impl Model {
         self.base.id()
     }
 
+    /// A copy that stands for the model itself: it also keeps the numbers of the objects' files in an exported project
+    /// (`object_backup_id_map`), which a copy of the C++ class does not take over.
+    pub fn clone_with_backup_ids(&self) -> Self {
+        let mut copy = self.clone();
+        copy.object_backup_id_map = self.object_backup_id_map.clone();
+        copy.next_object_backup_id = self.next_object_backup_id;
+        copy
+    }
+
     /// Model.cpp:65-126 `assign_copy(const Model &rhs)`: the IDs copied.
     pub fn assign_copy(&mut self, rhs: &Model) -> &mut Self {
         self.base.copy_id(&rhs.base);

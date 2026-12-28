@@ -287,8 +287,8 @@ impl RunExports for Exports<'_> {
         if self.keeps_plates() {
             *self.kept.borrow_mut() = Some(KeptRun {
                 // The C++ exports the run's own model.
-                model: libslic3r::object_id::with_ids_given_back(|| run.model.clone()),
-                plates: run.plates.clone(),
+                model: libslic3r::object_id::with_ids_given_back(|| run.model.clone_with_backup_ids()),
+                plates: run.plates.to_vec(),
                 presets: run.presets.to_vec(),
                 project: run.project,
                 members: run.members,
@@ -296,6 +296,12 @@ impl RunExports for Exports<'_> {
             });
         }
         Ok(())
+    }
+
+    fn model_arranged(&self, model: &Model) {
+        if let Some(kept) = self.kept.borrow_mut().as_mut() {
+            kept.model = libslic3r::object_id::with_ids_given_back(|| model.clone_with_backup_ids());
+        }
     }
 
     fn keeps_plates(&self) -> bool {
