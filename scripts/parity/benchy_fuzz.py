@@ -242,6 +242,18 @@ class Fuzz:
         lines = {l.split(' ', 1)[1] for l in text.splitlines() if l.startswith('[[SLICER_EVENT]] ')}
         return sorted(json.dumps(e, sort_keys=True) for e in map(json.loads, lines) if e.get('event') != 'engine_log')
 
+    @staticmethod
+    def result_of(path, *paths):
+        """The entries of a result.json, one line each, without the times the programs took."""
+        def entries(at, x):
+            if isinstance(x, dict) and x: return [e for k in sorted(x) if k not in ('prepare_time', 'export_time', 'sliced_time') for e in entries(f'{at}.{k}', x[k])]
+            if isinstance(x, list) and x: return [e for i, y in enumerate(x) for e in entries(f'{at}[{i}]', y)]
+            return [f'{at} = {json.dumps(x)}']
+        if not os.path.exists(path): return ['no result.json']
+        with open(path, errors='replace') as f: text = f.read()
+        for one, name in paths: text = text.replace(one, name)
+        return entries('result', json.loads(text))
+
     def bundle(self, base, hand):
         b = dict(self.base[base])
         for k, v in hand.items():
@@ -289,6 +301,7 @@ class Fuzz:
         os.makedirs(folder, exist_ok=True)
         config, out = os.path.join(folder, 'settings.json'), os.path.join(folder, who + '.gcode')
         if os.path.exists(out): os.remove(out)
+        sliced = os.path.join(folder, 'out-' + who); shutil.rmtree(sliced, ignore_errors=True); os.makedirs(sliced)
         call = ['--config', config, '-o', out, self.a.model]
         if self.a.route == 'model':
             with open(config, 'w') as f: json.dump(self.bundle(base, hand), f, indent=1, sort_keys=True)
@@ -297,7 +310,8 @@ class Fuzz:
             call = self.flags(base, hand) + call
         else:
             project = os.path.join(folder, 'model.3mf'); self.write_project(project, base, hand)
-            call = (['--project-settings-as-saved'] if self.a.route in ('saved', 'parts') else []) + ['-o', out, project]
+            to = ['--slice', '1', '--outputdir', sliced] if self.a.result else ['-o', out]
+            call = (['--project-settings-as-saved'] if self.a.route in ('saved', 'parts') else []) + [*to, project]
         cmd = [self.a.cpp] if who == 'cpp' else [self.a.rust, '--engine', self.a.engine]
         tmp = os.path.join(folder, 'tmp-' + who); os.makedirs(tmp, exist_ok=True)
         env = dict(self.env[who], TMPDIR=tmp)
@@ -315,7 +329,11 @@ class Fuzz:
         except subprocess.TimeoutExpired: code, text = 'timeout', ''
         shutil.rmtree(tmp, ignore_errors=True)
         ans = {'code': code, 'text': text.replace(folder, ''), 'seconds': round(time.time() - t, 1)}
-        if self.a.events and code != 'timeout': ans['events'] = self.events(said + '\n' + complained, (out, 'out.gcode'), (tmp, ''), (folder, ''))
+        if self.a.events and code != 'timeout': ans['events'] = self.events(said + '\n' + complained, (out, 'out.gcode'), (sliced, 'out'), (tmp, ''), (folder, ''))
+        if self.a.result and code != 'timeout':
+            ans['events'] = ans.get('events', []) + self.result_of(os.path.join(sliced, 'result.json'), (sliced, 'out'), (folder, ''))
+            if os.path.exists(os.path.join(sliced, 'plate_1.gcode')): os.replace(os.path.join(sliced, 'plate_1.gcode'), out)
+        shutil.rmtree(sliced, ignore_errors=True)
         if code == 0 and os.path.exists(out):
             data = gcode_of(self.a.engine, out)
             ans['hash'] = hashlib.sha256(data).hexdigest(); ans['lines'] = data.count(b'\n')
@@ -324,10 +342,10 @@ class Fuzz:
 
     def cpp(self, base, hand, folder):
         name = hashlib.sha256((json.dumps(self.bundle(base, hand), sort_keys=True) + ('' if self.a.route == 'model' else self.a.route + (json.dumps(hand, sort_keys=True) if self.a.route == 'parts' else ' '.join(sorted(hand))))).encode()).hexdigest()[:24]
-        f = os.path.join(self.a.out, 'cpp', name + '.json')
+        f = os.path.join(self.a.out, 'cpp', name + ('-result' if self.a.result else '') + '.json')
         if os.path.exists(f):
             ans = json.load(open(f))
-            if not self.a.events or 'events' in ans or ans['code'] == 'timeout': return ans
+            if not (self.a.events or self.a.result) or 'events' in ans or ans['code'] == 'timeout': return ans
         ans = self.slice('cpp', base, hand, folder)
         with open(f + '.new', 'w') as g: json.dump(ans, g)
         os.replace(f + '.new', f); return ans
@@ -505,6 +523,7 @@ def main():
     p.add_argument('--fuzzy-skin', action='store_true', help='vary fuzzy skin too: only for programs that both take a fixed seed (--cpp-env, --rust-env)')
     p.add_argument('--missing', type=int, default=0, metavar='SIZE', help='instead of random hands (route `parts`: once on the object and once on a modifier): every value no job with identical G-code of the folder holds yet, once, in hands of SIZE')
     p.add_argument('--events', action='store_true', help='compare the events of the two programs too, but those of the engine\'s log')
+    p.add_argument('--result', action='store_true', help='routes with a project: slice with --slice 1 --outputdir and compare result.json too')
     p.add_argument('--keep', action='store_true', help='keep the G-code of the jobs that fail'); p.add_argument('--only', help='only the jobs of this name')
     p.add_argument('--again', action='store_true', help='the jobs that did not pass, once more'); p.add_argument('--every', action='store_true', help='all the jobs of the folder, once more')
     p.add_argument('--route', choices=['model', 'saved', 'presets', 'flags', 'parts'], default='', help='see above (default: model)'); p.add_argument('--report', action='store_true')
@@ -518,6 +537,7 @@ def main():
     if not (a.engine and a.cpp and a.rust): p.error('--engine, --cpp and --rust are needed')
     if not os.path.exists(a.model): p.error(f'no model {a.model}: --model names another copy')
     a.cpp, a.rust = os.path.abspath(a.cpp), os.path.abspath(a.rust)
+    if a.result and a.route not in ('saved', 'presets', 'parts'): p.error('--result is for the routes saved, presets and parts')
     os.makedirs(a.out, exist_ok=True)
     json.dump({k: getattr(a, k) for k in ('engine', 'cpp', 'rust', 'printer', 'base', 'cpp_env', 'rust_env', 'fuzzy_skin', 'route')}, open(saved, 'w'), indent=1)
     z = Fuzz(a); z.load(); had = results(a.out); bases = list(z.base)

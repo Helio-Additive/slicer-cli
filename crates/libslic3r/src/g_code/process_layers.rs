@@ -130,7 +130,16 @@ impl<'a> GCode<'a> {
         }
 
         if smoothing {
+            // GCode.cpp:3979-3993, of a print by layer only.
+            let told = by_layer && crate::faithful_gate("EXPORT_LAYER_STATUS");
+            let status = |percent, message| print.base.base.set_status(percent, message, crate::print_base::SlicingStatus::DEFAULT, -1);
+            if told {
+                status(85, "Smoothing z direction speed");
+            }
             smooth_calculator.smooth_layer_speed();
+            if told {
+                status(90, "Exporting G-code");
+            }
             // BBS: apply new feedrate of outwall and recalculate layer time
             for (layer_idx, (mut res, mut adjustments)) in kept.into_iter().enumerate() {
                 if layer_idx > 0 {
