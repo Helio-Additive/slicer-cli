@@ -195,6 +195,8 @@ pub struct Print {
     /// at the end of `_make_wipe_tower`): the tower's outer wall and brim per Z, in the tower's frame. `None` when the
     /// C++ tower driver did not run.
     pub fake_wipe_tower_outer_wall: Option<Vec<(f32, Vec<crate::geometry::Polyline>)>>,
+    /// The layers of the tower the conflict check looks at when there is no outer wall (OrcaSlicer's second tower).
+    pub fake_wipe_tower_paths: Option<Vec<Vec<crate::extrusion_entity::ExtrusionPath>>>,
     /// What the engine's tool ordering gives the brim. `None`: each object's first region says the filament of its brim.
     pub brim_filaments: Option<BrimFilaments>,
     /// R1046: `m_no_check` (Print.hpp, `set_no_check_flag`; main.cpp 11892-11894 `--no_check`), which skips the
@@ -843,6 +845,7 @@ impl Print {
             live_brim_model: None,
             conflict_result: None,
             fake_wipe_tower_outer_wall: None,
+            fake_wipe_tower_paths: None,
             brim_filaments: None,
             engine_wipe_tower: None,
             engine_skirt_brim: None,
@@ -6312,6 +6315,7 @@ impl Print {
                 );
                 crate::gcode::conflict_checker::true_extrusion_layers_from_wipe_tower(outer, pos)
             })
+            .or_else(|| self.fake_wipe_tower_paths.as_deref().map(crate::gcode::conflict_checker::extrusion_layers_from_fake_wipe_tower_paths))
         } else {
             None
         };

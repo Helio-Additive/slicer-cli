@@ -60,6 +60,7 @@ use std::sync::Arc;
 
 pub mod applied;
 mod compacted_tower;
+mod fake_wipe_tower;
 pub mod validate;
 pub(crate) mod wipe_tower;
 pub use libslic3r_snapmaker::print::EntityPlace;
@@ -72,17 +73,46 @@ pub const PS_GCODE_EXPORT: i32 = 2;
 /// `tlSmooth` (PrintConfig.hpp:249-252 `enum TimelapseType`)
 pub const TL_SMOOTH: i32 = 1;
 
+/// What the steps of `Print::process()` throw, by its type, which the event of the failed plate names.
+#[derive(Debug)]
+pub(crate) enum Thrown {
+    /// `Slic3r::SlicingError`
+    Slicing(String),
+    /// `Slic3r::RuntimeError`, as ToolOrdering.cpp (:112, :1713, :1949) throws.
+    Runtime(String),
+}
+
+impl From<String> for Thrown {
+    fn from(message: String) -> Self {
+        Self::Runtime(message)
+    }
+}
+
+impl From<&str> for Thrown {
+    fn from(message: &str) -> Self {
+        Self::Runtime(message.to_string())
+    }
+}
+
+impl From<Thrown> for libslic3r::Error {
+    fn from(thrown: Thrown) -> Self {
+        use libslic3r::app_slice::ExportSlicingError;
+        match thrown {
+            Thrown::Slicing(message) => Self::Process(ExportSlicingError { kind: ExportSlicingError::SLICING_ERROR, message }),
+            Thrown::Runtime(message) => Self::ProcessRuntime(libslic3r::exception::RuntimeError::new(message)),
+        }
+    }
+}
+
 /// Print.cpp:3692-3959, the step `psSkirtBrim` of `Print::process()`. The toolpaths are not simplified yet: the skirt goes
 /// around the supports as they were made.
 pub fn process_skirt_brim(live: &mut libslic3r::print::Print) -> libslic3r::Result<()> {
-    let step = || -> Result<_, String> {
+    let step = || -> Result<_, Thrown> {
         let mut print = Print::new(live, live.extruders_model().ok_or("the print has no model")?)?;
         print.process_skirt_brim()?;
         Ok(print.m_skirt_brim)
     };
-    // What ToolOrdering.cpp (:112, :1713, :1949) throws in the tool ordering that the skirt reads is a Slic3r::RuntimeError.
-    let step = step().map_err(|thrown| libslic3r::Error::ProcessRuntime(libslic3r::exception::RuntimeError::new(thrown)))?;
-    live.engine_skirt_brim = Some(Arc::new(step));
+    live.engine_skirt_brim = Some(Arc::new(step()?));
     Ok(())
 }
 
@@ -1171,7 +1201,7 @@ impl<'a> Print<'a> {
     }
 
     /// Print.cpp:3692-3959, the step `psSkirtBrim` of `Print::process()`.
-    fn process_skirt_brim(&mut self) -> Result<(), String> {
+    fn process_skirt_brim(&mut self) -> Result<(), Thrown> {
         self.m_skirt_brim = SkirtBrimStep { m_brim_map: vec![ExtrusionEntityCollection::new(); self.objects().len()], ..Default::default() };
 
         let step = self.m_wipe_tower.clone();
@@ -1220,7 +1250,7 @@ impl<'a> Print<'a> {
             // include brims when grouping and offsetting skirt loops.
             let has_shared_per_object_skirt = self._make_skirt()?;
             if self.is_by_object() && self.m_config.int("skirt_type") == SkirtType::StPerObject.to_int() && has_shared_per_object_skirt {
-                return Err("Per-object skirts cannot fit between the objects in By object print sequence.\n\nMove the objects farther apart, reduce brim/skirt size, switch Skirt type to Combined, or switch Print sequence to By layer.".to_string());
+                return Err(Thrown::Slicing("Per-object skirts cannot fit between the objects in By object print sequence.\n\nMove the objects farther apart, reduce brim/skirt size, switch Skirt type to Combined, or switch Print sequence to By layer.".to_string()));
             }
         }
 

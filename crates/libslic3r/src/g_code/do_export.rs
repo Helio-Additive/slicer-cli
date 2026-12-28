@@ -62,9 +62,6 @@ pub struct Exported {
     pub print_statistics: PrintStatistics,
     /// `Print::m_statistics_by_extruder_count`
     pub statistics_by_extruder_count: StatisticsByExtruderCount,
-    /// GCode.cpp 2199-2203 (pin 7aff212): the warning about sparse infill patterns that are noisy at high
-    /// acceleration (`PrintStateBase::SlicingInfillHighAccelNoise`), on a printer that handles hotends as extruders.
-    pub infill_high_accel_noise_warning: Option<String>,
 }
 
 /// GCode.cpp 2202 (pin 7aff212): the text of the warning `PrintStateBase::SlicingInfillHighAccelNoise`.
@@ -402,7 +399,6 @@ impl<'a> GCode<'a> {
             filament_printable: FilamentPrintableResult::default(),
             print_statistics: PrintStatistics::default(),
             statistics_by_extruder_count: StatisticsByExtruderCount::default(),
-            infill_high_accel_noise_warning: None,
         };
         self.m_has_high_accel_noise_infill = false;
         self._do_export(print, settings, tools, &object_info, &mut exported)?;
@@ -438,7 +434,13 @@ impl<'a> GCode<'a> {
         // GCode.cpp 2199-2203 (pin 7aff212). Printers that handle hotends as extruders vibrate and get noisy on these
         // sparse infill patterns at high acceleration.
         if self.m_has_high_accel_noise_infill && print.config().boolean("handle_hotend_as_extruder") {
-            exported.infill_high_accel_noise_warning = Some(INFILL_HIGH_ACCEL_NOISE.to_owned());
+            print.m_step_warnings.add(crate::print_base::StepWarning {
+                message: INFILL_HIGH_ACCEL_NOISE.to_owned(),
+                message_type: crate::print_base::SlicingNotificationType::SlicingInfillHighAccelNoise,
+                warning_level: crate::print_base::WarningLevel::NonCritical,
+                step: crate::print::PrintStep::GCodeExport as i32,
+                object: None,
+            });
         }
         Ok(exported)
     }

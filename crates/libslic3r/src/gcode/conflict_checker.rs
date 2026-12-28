@@ -837,6 +837,24 @@ pub fn get_all_layers_extrusion_paths_from_object(obj: &PrintObject) -> ObjectEx
     oe
 }
 
+/// OrcaSlicer's `FakeWipeTower::getTrueExtrusionLayersFromWipeTower` (Print.cpp 7259-7274 at 74449c7) for a tower without
+/// an outer wall: its fake paths, layer on layer.
+pub fn extrusion_layers_from_fake_wipe_tower_paths(fake_paths: &[Vec<ExtrusionPath>]) -> ExtrusionLayers {
+    let mut wtels = ExtrusionLayers { layers: Vec::new(), type_: ExtrusionLayersType::WipeTower };
+    let mut current_z = 0f32;
+    for layer_paths in fake_paths.iter().filter(|paths| !paths.is_empty()) {
+        let mut el = ExtrusionLayer::default();
+        let lh = layer_paths[0].height as f32;
+        el.height = lh;
+        el.bottom_z = current_z;
+        el.layer = std::ptr::null();
+        el.paths = layer_paths.clone();
+        wtels.layers.push(el);
+        current_z += lh;
+    }
+    wtels
+}
+
 /// R1046 GCODE_PATH_CONFLICT_CHECK: Print.cpp 5855-5888 `FakeWipeTower::getTrueExtrusionLayersFromWipeTower` on the
 /// live tower's outer wall (`outer_wall`, WipeTower::get_outer_wall: per Z the wall and brim polylines in the tower's
 /// frame) at `pos` (the fake tower's `pos`, `set_pos`: the plate's tower position plus the rib offset): one layer per
