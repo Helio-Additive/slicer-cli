@@ -1073,7 +1073,13 @@ impl<'a> GCode<'a> {
                         // Sequential (by-object) mode invokes process_layer once per object,
                         // so only brims of the objects printed in this pass may be consumed
                         // here; brims of later objects are emitted when their own pass starts.
-                        let printed_in_this_pass = layers.iter().any(|layer_to_print| layer_to_print.object_idx == object_idx);
+                        // `layer_to_print.object()` (GCode.cpp 6917-6920) is the object the layer was made for: the brim of
+                        // one that takes the layers of an equal object comes with its first extrusions, below.
+                        // SHARED_OBJECT_BRIM (on unless =0): =0 takes the object that is printed.
+                        let printed_in_this_pass = layers.iter().any(|layer_to_print| {
+                            let printed = layer_to_print.object_idx;
+                            object_idx == if libslic3r::faithful_gate("SHARED_OBJECT_BRIM") { print.live.object_of_layers(printed) } else { printed }
+                        });
                         // Each brim is owned by its object's first-layer wall extruder
                         // (object_extruder_map, 1-based). Emit a brim only in its owner's
                         // iteration so every brim is printed with its own filament; brims

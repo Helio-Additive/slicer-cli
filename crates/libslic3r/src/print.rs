@@ -5755,6 +5755,13 @@ impl Print {
         self.applied_objects.iter().position(|&object| object == sliced).filter(|&first| first != at)
     }
 
+    /// The object that `Layer::object()` names for the layers of the one at `at`: a print object that is the same as an earlier
+    /// one has that one's layers (`PrintObject::copy_layers_from_shared_object`), which go on naming it.
+    pub fn object_of_layers(&self, at: usize) -> usize {
+        let shared = self.applied_objects.get(at).and_then(|&object| self.shared_objects.get(object).copied().flatten());
+        shared.and_then(|base| self.applied_objects.iter().position(|&object| object == base)).unwrap_or(at)
+    }
+
     /// The status callback for the steps of the objects. A `PrintObject` of the C++ tells its steps once for all its
     /// instances (`m_print->set_status`), and here each instance is a live object of its own: the lines of the others are
     /// left out while the flag, set for each live object from the list, is off. Gate PROGRESS_OF_PRINT_OBJECTS (`=0`:
