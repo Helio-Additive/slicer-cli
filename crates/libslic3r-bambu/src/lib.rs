@@ -3,6 +3,7 @@
 //! Bambu Studio's source at the pin (`references/BambuStudio`). See README.md.
 
 pub mod libslic3r;
+pub mod cli_config_def;
 pub mod libslic3r_version;
 
 use ::libslic3r::config::{CfgResult, ConfigDef, ConfigOption, ConfigOptionDef};
@@ -168,6 +169,18 @@ impl Engine for BambuStudio {
 
     fn clipper_utils(&self) -> Option<&'static dyn ::libslic3r::clipper_utils::cpp::Clipper2Utils> {
         None
+    }
+
+    fn config_option_bool_reads_first_of_list(&self) -> bool {
+        false
+    }
+
+    fn config_option_points_refuse_volumes(&self) -> bool {
+        false
+    }
+
+    fn cli_config_defs(&self) -> ::libslic3r::cli_config_def::CliConfigDefs {
+        cli_config_def::cli_config_defs()
     }
 
     fn print_config_def(&self, _def: &mut PrintConfigDef) {
@@ -537,6 +550,10 @@ impl Engine for BambuStudio {
 
     fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<bool>> {
         None
+    }
+
+    fn warns_of_xy_compensation_with_fuzzy_paint(&self, _applies: bool) -> bool {
+        true
     }
 
     fn limit_region_config(&self, _config: &mut ::libslic3r::region_config::PrintRegionConfig) {

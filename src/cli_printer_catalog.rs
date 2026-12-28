@@ -16,6 +16,9 @@ pub struct EngineFit {
     pub other_catalog_found: bool,
     pub this_has: bool,
     pub other_has: bool,
+    /// The profiles of this engine and of the other one; not in C++, which asks for them again.
+    pub this_dir: Option<PathBuf>,
+    pub other_dir: Option<PathBuf>,
     pub third_app: String,
     pub third_binary: String,
     pub third_dir: Option<PathBuf>,
@@ -125,6 +128,7 @@ pub fn engine_fit_for(exe_dir: &Path, printer_model: &str) -> EngineFit {
     fit.other_catalog_found = !other_models.is_empty();
     fit.this_has = this_models.contains(printer_model);
     fit.other_has = other_models.contains(printer_model);
+    (fit.this_dir, fit.other_dir) = (this_dir, other_dir);
     fit
 }
 
@@ -132,4 +136,29 @@ pub fn engine_fit_for(exe_dir: &Path, printer_model: &str) -> EngineFit {
 pub fn engine_mismatch_sentence(fit: &EngineFit, printer_model: &str) -> String {
     let which = if fit.other_has { format!("use {} ({}).", fit.other_binary, fit.other_app) } else { "neither engine in this package has it.".to_owned() };
     format!("{} has no {printer_model} printer; {which}", fit.this_app)
+}
+
+/// src/cli_printer_catalog.cpp:135-157 `preset_printer_model`: the printer model of a printer preset of a profiles tree, by
+/// its own or its parents' `printer_model`; empty when the tree has no such preset.
+pub fn preset_printer_model(profiles_dir: Option<&Path>, name: &str) -> String {
+    let Some(vendors) = profiles_dir.filter(|_| !name.is_empty()).and_then(|dir| std::fs::read_dir(dir).ok()) else {
+        return String::new();
+    };
+    for vendor in vendors.flatten().map(|vendor| vendor.path()).filter(|path| path.is_dir()) {
+        let mut current = name.to_owned();
+        for _ in 0..16 {
+            let file = vendor.join("machine").join(format!("{current}.json"));
+            let Some(preset) = std::fs::read(file).ok().and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok()) else { break };
+            let text = |key: &str| preset.get(key).and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+            let model = text("printer_model");
+            if !model.is_empty() {
+                return model;
+            }
+            current = text("inherits");
+            if current.is_empty() {
+                break;
+            }
+        }
+    }
+    String::new()
 }

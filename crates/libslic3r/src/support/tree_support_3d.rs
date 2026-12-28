@@ -11190,6 +11190,7 @@ pub(crate) fn generate_live_tree_support_at(
     // the supports of the one before.
     po.m_support_layers.clear();
     let res = crate::engine::engine().print_object_generate_support_material(&mut po, k, print, &EngineSupportFillFactory::new(None));
+    let res = res.and_then(|()| crate::print_object::uncovered_overhangs::check_support_coverage(&po, print));
     if res.is_ok() {
         crate::stage_dump::pp_supports(po.support_layers());
     }

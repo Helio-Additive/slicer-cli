@@ -65,6 +65,7 @@ pub(super) fn told_of_plate() -> std::sync::MutexGuard<'static, Vec<Value>> {
 /// cli_engine_events.cpp:494-507 `emit_status_warning`, then the record of `add_unsupported_heights`.
 pub(super) fn emit_support_need(need: &SupportNeed) {
     let warning = support_need_warning(need);
+    super::cli_run_steps::pipe(super::cli_run_steps::PipeSay::Warning(warning["message"].as_str().unwrap_or_default()));
     told_of_plate().push(warning.clone());
     emit_event(&json!({"event": "warning", "tag": warning["tag"], "level": warning["level"], "message": warning["message"],
         "step": need.step, "scope": "object"}));
@@ -87,6 +88,7 @@ pub(super) fn is_kept(warning: &StepWarning) -> bool {
 
 /// cli_engine_events.cpp:494-507 `emit_status_warning`
 pub(super) fn emit_step_warning(warning: &StepWarning) {
+    super::cli_run_steps::pipe(super::cli_run_steps::PipeSay::Warning(&warning.message));
     if is_kept(warning) {
         told_of_plate().push(step_warning(warning));
     }

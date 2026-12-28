@@ -1140,6 +1140,17 @@ impl<'a> PaintedLineVisitor<'a> {
     }
 }
 
+/// `edge_grid_bbox.overlap(BoundingBox(Points{a, b}))` (MultiMaterialSegmentation.cpp 2522, 2778): `overlap` compares the
+/// corners and does not ask whether the box is defined, which the box of a line along an axis is not (BoundingBox.hpp 88-102).
+///
+/// Gate PAINTED_LINE_ALONG_AXIS (faithful). `=0`: such a line that ends outside the grid is left out.
+pub fn painted_line_box_overlaps(edge_grid_bbox: &BoundingBox, line_bbox: &BoundingBox) -> bool {
+    if crate::faithful_gate("PAINTED_LINE_ALONG_AXIS") {
+        return edge_grid_bbox.overlap(line_bbox);
+    }
+    edge_grid_bbox.intersects(line_bbox)
+}
+
 // ---------------------------------------------------------------------------
 // Painted-line thresholds (MultiMaterialSegmentation.cpp:587-589)
 // ---------------------------------------------------------------------------
@@ -5173,7 +5184,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
                 {
                     // BoundingBox(Points{a, b}).overlap(edge_grid_bbox) — cpp:2300.
                     let line_bbox = BoundingBox::from_points(&[line_to_test.a, line_to_test.b]);
-                    if !edge_grid_bbox.intersects(&line_bbox)
+                    if !painted_line_box_overlaps(&edge_grid_bbox, &line_bbox)
                         || !line_to_test.clip_with_bbox(&edge_grid_bbox)
                     {
                         continue;

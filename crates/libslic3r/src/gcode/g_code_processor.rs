@@ -2240,6 +2240,8 @@ pub struct MoveVertex {
     pub interpolation_points: Vec<[f32; 3]>,
     pub object_label_id: i32,
     pub print_z: f32,
+    /// `internal_only` of OrcaSlicer: a vertex added inside a move to show its acceleration.
+    pub internal_only: bool,
 }
 
 impl Default for MoveVertex {
@@ -2269,6 +2271,7 @@ impl Default for MoveVertex {
             interpolation_points: Vec::new(),
             object_label_id: -1,
             print_z: 0.0,
+            internal_only: false,
         }
     }
 }
@@ -7299,6 +7302,7 @@ impl GCodeProcessor {
             interpolation_points: self.m_interpolation_points.clone(),
             object_label_id: self.m_object_label_id,
             print_z: self.m_print_z,
+            internal_only: false,
         };
         self.m_result.moves.push(move_vertex);
 

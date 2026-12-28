@@ -1892,15 +1892,8 @@ impl<'a> FillFloatingConcentric<'a> {
         // FillFloatingConcentric.cpp:888
         let polygons: Polygons = crate::geometry::to_polygons_expoly(expolygon);
 
-        // FillFloatingConcentric.cpp:890-898
-        let min_nozzle_diameter: f64 = print_config.nozzle_diameter;
-        let mut input_params = WallToolPathsParams::default();
-        input_params.min_bead_width = (0.85 * min_nozzle_diameter) as f32;
-        input_params.min_feature_size = (0.25 * min_nozzle_diameter) as f32;
-        input_params.wall_transition_length = 0.4;
-        input_params.wall_transition_angle = 10.0;
-        input_params.wall_transition_filter_deviation = (0.25 * min_nozzle_diameter) as f32;
-        input_params.wall_distribution_count = 1;
+        // FillFloatingConcentric.cpp:890-902
+        let input_params = super::fill_concentric::wall_tool_paths_params(&params.flow, print_config, 0.4);
 
         // FFC probe (diagnostics only): twin of a probed override copy.
         let ffc = crate::probe_enabled("FFC");

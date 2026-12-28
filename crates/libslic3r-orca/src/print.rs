@@ -1771,7 +1771,10 @@ impl<'a> Print<'a> {
             first_layer_boxes,
             wipe_tower_corners: corners.first().copied().zip(corners.get(2).copied()),
             config: self.config().clone(),
-            statistics: None,
+            statistics: exported.result.mass_moves.take().map(|moves| {
+                let (object_masses, support_masses) = crate::g_code::mass_locator::object_masses(self, &moves);
+                crate::gcode::g_code_statistics::gcode_statistics_json(&exported.result, &object_masses, &support_masses)
+            }),
         }
     }
 

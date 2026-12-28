@@ -224,7 +224,8 @@ pub trait RunExports {
         false
     }
 
-    /// src/cli_plate_print.cpp, `export_plate_gcode` after the G-code is written.
+    /// src/cli_plate_print.cpp, `export_plate_gcode` after the G-code is written, of a run that keeps its plates or wants their
+    /// statistics. A [`super::PostSliceRefusal`] ends the plate.
     fn plate_written(&self, plate: WrittenPlate<'_>) -> Result<()>;
 
     /// src/cli_slice_run.cpp:298-354 `export_slice_mode_project`, once every plate is sliced and before result.json.

@@ -379,6 +379,13 @@ pub trait Engine: Send + Sync {
     /// `(x + y) + z`, and fuse the third product of a dot product (InnerProduct.h).
     fn eigen_3_3(&self) -> bool;
 
+    /// Whether `ConfigOptionBool::deserialize` (Config.hpp) takes the first value of a list, as OrcaSlicer's does.
+    fn config_option_bool_reads_first_of_list(&self) -> bool;
+
+    /// Whether `ConfigOptionPoints::deserialize` (Config.hpp) refuses the syntax of an exclusion volume (`|`, `;`, `..`), which
+    /// OrcaSlicer has an option of its own for.
+    fn config_option_points_refuse_volumes(&self) -> bool;
+
     /// The ClipperLib the engine's polygon operations run on (the head of its clipper.cpp).
     fn clipper_lib(&self) -> ClipperLib;
 
@@ -389,6 +396,10 @@ pub trait Engine: Send + Sync {
     /// `PrintConfigDef::PrintConfigDef()` (PrintConfig.cpp): the engine's table of settings. `def` holds
     /// Bambu Studio's; an engine whose table differs removes, changes and adds options.
     fn print_config_def(&self, def: &mut PrintConfigDef);
+
+    /// `cli_actions_config_def`, `cli_transform_config_def` and `cli_misc_config_def` (PrintConfig.cpp): the options of the
+    /// engine's command line that are no print settings.
+    fn cli_config_defs(&self) -> crate::cli_config_def::CliConfigDefs;
 
     /// PrintConfig.hpp, PRINT_CONFIG_CLASS_DEFINE: the engine's static configuration classes and their members.
     fn static_print_config_classes(&self) -> &'static [StaticPrintConfigClass];
@@ -726,6 +737,11 @@ pub trait Engine: Send + Sync {
     /// their painted fuzzy skin. `None`: the live slice of this crate does not read the painted fuzzy skin, Bambu Studio's. The
     /// result is whether the paint drops the XY size compensation of the object, as painted filaments do.
     fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<bool>>;
+
+    /// Whether an object with painted fuzzy skin and an XY size compensation gets the warning that the compensation is not used
+    /// (`PrintObject::slice_volumes()`, PrintObjectSlice.cpp). `applies` is the answer of `apply_fuzzy_skin_segmentation()`:
+    /// OrcaSlicer (1437) warns only where the paint moved something, the others always do.
+    fn warns_of_xy_compensation_with_fuzzy_paint(&self, applies: bool) -> bool;
 
     /// The limits at the end of `region_config_from_model_volume()` (PrintObject.cpp) for a region the live path makes without
     /// that function. Nothing for Bambu Studio, whose live path does not have them.
@@ -1573,6 +1589,12 @@ mod bambu_pin {
         fn eigen_3_3(&self) -> bool {
             false
         }
+        fn config_option_bool_reads_first_of_list(&self) -> bool {
+            false
+        }
+        fn config_option_points_refuse_volumes(&self) -> bool {
+            false
+        }
         fn clipper_lib(&self) -> super::ClipperLib {
             super::ClipperLib::V6_2_9 // src/clipper/clipper.cpp:4
         }
@@ -1580,6 +1602,9 @@ mod bambu_pin {
             None
         }
         fn print_config_def(&self, _def: &mut super::PrintConfigDef) {}
+        fn cli_config_defs(&self) -> crate::cli_config_def::CliConfigDefs {
+            crate::cli_config_def::CliConfigDefs { actions: super::ConfigDef::new(), transforms: super::ConfigDef::new(), misc: super::ConfigDef::new() }
+        }
         fn static_print_config_classes(&self) -> &'static [super::StaticPrintConfigClass] {
             if crate::pin_7aff212_gate("PIN_7AFF212_CONFIG") {
                 crate::print_config::config_def::static_print_config_classes_pin_7aff212()
@@ -1866,6 +1891,10 @@ mod bambu_pin {
 
         fn apply_fuzzy_skin_segmentation(&self) -> Option<fn(&mut crate::print_object::PrintObject) -> crate::Result<bool>> {
             None
+        }
+
+        fn warns_of_xy_compensation_with_fuzzy_paint(&self, _applies: bool) -> bool {
+            true
         }
 
         fn limit_region_config(&self, _config: &mut crate::region_config::PrintRegionConfig) {}
@@ -2276,8 +2305,8 @@ mod bambu_pin {
         ) -> Option<crate::app_slice::ArrangeTower> {
             None
         }
-        fn conflict_check_copies(&self) -> ConflictCheckCopies {
-            ConflictCheckCopies::AllOfSeveralObjects
+        fn conflict_check_copies(&self) -> crate::engine::ConflictCheckCopies {
+            crate::engine::ConflictCheckCopies::AllOfSeveralObjects
         }
         fn conflict_check_skips_own_layer_heights(&self) -> bool {
             false

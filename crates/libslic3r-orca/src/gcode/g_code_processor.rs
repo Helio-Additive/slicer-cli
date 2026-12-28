@@ -5,8 +5,8 @@
 //! ported whole. The plain types of the result are the shared crate's, whose `total_filament_changes` it uses.
 //!
 //! Partial. What only the preview reads is left out: the actual speed, travelled distance, acceleration, jerk and pressure
-//! advance of a move, and the statistics of the travels and of the loading times. So are
-//! the masses of the objects and the belt's origin of a belt printer.
+//! advance of a move, and the statistics of the loading times. So are the masses of the plate and of the bodies, and the belt's
+//! origin of a belt printer. The masses of the objects are kept for `--export-statistics` alone (`keep_object_masses`).
 //!
 //! Not here: the settings of Simplify3D's and SuperSlicer's G-code and the comments of the foreign slicers. `Producers` lists
 //! none of them, so the C++ never gets there either.
@@ -69,7 +69,7 @@ const MIN_EXTRUDERS_COUNT: usize = 5;
 const MAXIMUM_EXTRUDER_NUMBER: usize = 64;
 const DEFAULT_FILAMENT_DIAMETER: f32 = 1.75;
 const DEFAULT_FILAMENT_HRC: i32 = 0;
-const DEFAULT_FILAMENT_DENSITY: f32 = 1.245;
+pub(super) const DEFAULT_FILAMENT_DENSITY: f32 = 1.245;
 const DEFAULT_FILAMENT_COST: f32 = 29.99;
 const DEFAULT_FILAMENT_VITRIFICATION_TEMPERATURE: i32 = 0;
 
@@ -98,7 +98,7 @@ const E: usize = 3;
 const AXES: [Axis; 4] = [Axis::X, Axis::Y, Axis::Z, Axis::E];
 
 /// `ETimeMode::Normal` and `ETimeMode::Stealth` as places in an array.
-const NORMAL: usize = ETimeMode::Normal as usize;
+pub(super) const NORMAL: usize = ETimeMode::Normal as usize;
 const STEALTH: usize = ETimeMode::Stealth as usize;
 
 /// GCodeProcessor.hpp:278-298 `enum class ETags`
@@ -608,6 +608,56 @@ impl OptionsZCorrector {
     }
 }
 
+/// An extrusion of a part or of its supports as `add_object_mass` weighs it, to be located in the objects.
+pub struct MassMove {
+    /// The middle of the move at the height of the nozzle, in the frame of the stored moves.
+    pub point: [f64; 3],
+    pub support: bool,
+    pub layer: usize,
+    pub sum: MassSum,
+}
+
+/// GCodeProcessor.hpp:282-313 `struct Sum`, without the moments.
+#[derive(Clone, Copy, Default)]
+pub struct MassSum {
+    pub mass: f64,
+    pub volume: f64,
+}
+
+impl MassSum {
+    fn add(&mut self, other: &Self) {
+        self.mass += other.mass;
+        self.volume += other.volume;
+    }
+}
+
+/// GCodeProcessor.hpp:280-333 `struct ObjectMass`: the material extruded for one object instance. Its index among the instances
+/// of its model object, and what each layer adds.
+#[derive(Clone, Default)]
+pub struct ObjectMass {
+    pub name: String,
+    pub instance: i32,
+    pub printed_on_layer: Vec<MassSum>,
+}
+
+impl ObjectMass {
+    /// GCodeProcessor.cpp:7813-7820
+    pub fn add(&mut self, extrusion: &MassMove) {
+        if self.printed_on_layer.len() <= extrusion.layer {
+            self.printed_on_layer.resize(extrusion.layer + 1, MassSum::default());
+        }
+        self.printed_on_layer[extrusion.layer].add(&extrusion.sum);
+    }
+
+    /// `total()`, after `finalize_object_masses` (GCodeProcessor.cpp:7895-7908) has added each layer to the one above.
+    pub fn total(&self) -> MassSum {
+        self.printed_on_layer.iter().fold(MassSum::default(), |mut total, layer| {
+            total.add(layer);
+            total
+        })
+    }
+}
+
 /// GCodeProcessor.hpp:150-269 `struct GCodeProcessorResult`: the shared result and the members only this engine has.
 pub struct GCodeProcessorResult {
     pub shared: shared::GCodeProcessorResult,
@@ -627,6 +677,10 @@ pub struct GCodeProcessorResult {
     pub used_filaments_per_role: BTreeMap<ExtrusionRole, (f64, f64)>,
     /// The members `exclusion_volume_*`: the first move through a volume that a nozzle must not enter
     pub exclusion_volume_conflict: Option<ExclusionVolumePathHit>,
+    /// `print_statistics.total_travel_distance`
+    pub total_travel_distance: f32,
+    /// The extrusions of the objects, of a processor that keeps them.
+    pub mass_moves: Option<Vec<MassMove>>,
 }
 
 impl Deref for GCodeProcessorResult {
@@ -656,6 +710,8 @@ impl GCodeProcessorResult {
             roles_times: Default::default(),
             used_filaments_per_role: BTreeMap::new(),
             exclusion_volume_conflict: None,
+            total_travel_distance: 0.0,
+            mass_moves: None,
         }
     }
 
@@ -1476,6 +1532,18 @@ impl GCodeProcessor {
         self.m_preheat_steps = 1;
     }
 
+    /// GCodeProcessor.cpp:7345-7353
+    pub fn init_filament_maps_and_nozzle_type_when_import_only_gcode(&mut self) {
+        let extruders = libslic3r::triangle_selector::EnforcerBlockerType::extruder_max().0 as usize;
+        if self.m_filament_maps.is_empty() {
+            self.m_filament_maps = vec![1; extruders];
+        }
+        if self.m_result.nozzle_type.is_empty() {
+            // NozzleType::ntUndefine
+            self.m_result.nozzle_type = vec![0; extruders];
+        }
+    }
+
     /// GCodeProcessor.cpp:3918-3995: reads a G-code file with the settings it carries, as the stand-alone viewer does.
     pub fn process_file(&mut self, filename: &str) -> std::io::Result<()> {
         // pre-processing
@@ -1556,6 +1624,11 @@ impl GCodeProcessor {
     /// GCodeProcessor.hpp:1484-1486: which nozzle prints which filament, for the limits of the nozzle at work.
     pub fn initialize_from_context(&mut self, nozzle_group_result: Option<Arc<LayeredNozzleGroupResult>>) {
         self.m_nozzle_group_result = nozzle_group_result;
+    }
+
+    /// `set_mass_locator` (GCodeProcessor.hpp:1476-1481): the result keeps the extrusions of the objects.
+    pub fn keep_object_masses(&mut self) {
+        self.m_result.mass_moves = Some(Vec::new());
     }
 
     /// GCodeProcessor.cpp:4007-4013
@@ -1953,6 +2026,31 @@ impl GCodeProcessor {
         }
     }
 
+    /// GCodeProcessor.cpp:7837-7893 `add_object_mass`, up to the question which object the extrusion lies in.
+    fn add_object_mass(&mut self, volume: f32) {
+        // Skirt, prime tower and custom G-code belong to no object, and the brim to the plate alone.
+        use ExtrusionRole::{Brim, Custom, Mixed, Skirt, SupportMaterial, SupportMaterialInterface, SupportTransition, WipeTower};
+        let role = self.m_extrusion_role;
+        if self.m_result.mass_moves.is_none() || volume <= 0.0 || matches!(role, ExtrusionRole::None | Skirt | WipeTower | Custom | Mixed | Brim) {
+            return;
+        }
+        let filament_id = self.filament_id();
+        let density = self.m_result.filament_densities.get(filament_id).copied().filter(|density| *density > 0.0);
+        let mass = f64::from(volume) * f64::from(density.unwrap_or(DEFAULT_FILAMENT_DENSITY));
+        // In the frame of the stored moves, the bead's center half its height below the nozzle, from the move's start to its end.
+        let half_height = 0.5 * f64::from(self.m_height);
+        let extruder_offset = self.m_extruder_offsets[filament_id].map(f64::from);
+        let offset = [self.m_x_offset + extruder_offset[0], self.m_y_offset + extruder_offset[1], -f64::from(self.m_z_offset) - half_height + extruder_offset[2]];
+        let place = |position: &AxisCoords, axis: usize| position[axis] + offset[axis];
+        // At the nozzle's height, which the layers print at.
+        let mut point: [f64; 3] = std::array::from_fn(|axis| 0.5 * (place(&self.m_start_position, axis) + place(&self.m_end_position, axis)));
+        point[2] += half_height;
+        let support = matches!(role, SupportMaterial | SupportMaterialInterface | SupportTransition);
+        let layer = (self.m_layer_id as usize).max(1) - 1;
+        let extrusion = MassMove { point, support, layer, sum: MassSum { mass, volume: f64::from(volume) } };
+        self.m_result.mass_moves.get_or_insert_default().push(extrusion);
+    }
+
     /// GCodeProcessor.cpp:7910-7914
     fn set_extrusion_role(&mut self, role: ExtrusionRole) {
         self.process_role_cache();
@@ -2025,7 +2123,13 @@ impl GCodeProcessor {
                 result.move_roles.extend(tail_roles.by_ref().take(before));
                 let (Some(block_move), Some(role)) = (tail.next(), tail_roles.next()) else { break };
                 for position in block.positions.iter().flatten() {
-                    result.shared.moves.push(MoveVertex { time: [0.0; 2], position: *position, interpolation_points: Vec::new(), ..block_move.clone() });
+                    result.shared.moves.push(MoveVertex {
+                        time: [0.0; 2],
+                        position: *position,
+                        interpolation_points: Vec::new(),
+                        internal_only: true,
+                        ..block_move.clone()
+                    });
                     result.move_roles.push(role);
                 }
                 id_map.push((block.move_id, result.shared.moves.len()));

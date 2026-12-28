@@ -59,6 +59,7 @@ use std::sync::{
 
 mod bridge_over_infill;
 mod horizontal_shells;
+pub(crate) mod uncovered_overhangs;
 mod vertical_shells;
 pub(crate) mod zero_gap_contact;
 
@@ -383,6 +384,8 @@ pub struct PrintObject {
     /// The facets painted with fuzzy skin, in the frame of `painted_submeshes`. `None`: the object is not painted with it, or the
     /// engine's live slice does not read it (`Engine::apply_fuzzy_skin_segmentation`).
     pub fuzzy_skin_submesh: Option<crate::normal_utils::indexed_triangle_set>,
+    /// `fuzzy_painting_applies` of `PrintObject::slice_volumes()`: what the engine's `apply_fuzzy_skin_segmentation()` answered.
+    pub fuzzy_painting_applies: bool,
     /// `PrintObjectRegions::LayerRangeRegions::fuzzy_skin_painted_regions`: the region that prints the painted fuzzy skin of each
     /// region, (parent, region), by parent.
     pub fuzzy_skin_painted_regions: Vec<(usize, usize)>,
@@ -554,6 +557,7 @@ impl PrintObject {
             mm_negative_layer_slices: Vec::new(),
             paint_frame_offset: None,
             fuzzy_skin_submesh: None,
+            fuzzy_painting_applies: false,
             fuzzy_skin_painted_regions: Vec::new(),
             placed_instances: Vec::new(),
             print_object_id: None,
@@ -620,6 +624,7 @@ impl PrintObject {
             mm_negative_layer_slices: Vec::new(),
             paint_frame_offset: None,
             fuzzy_skin_submesh: None,
+            fuzzy_painting_applies: false,
             fuzzy_skin_painted_regions: Vec::new(),
             placed_instances: Vec::new(),
             print_object_id: None,
@@ -1396,6 +1401,7 @@ impl PrintObject {
                 fuzzy_painting_applies = apply_fuzzy_skin_segmentation(self)?;
             }
         }
+        self.fuzzy_painting_applies = fuzzy_painting_applies;
         if crate::probe_enabled("LSLPROBE") {
             // R804 per-layer lslices + per-region slice census (cpp twin: PrintObjectSlice.cpp).
             for (li, layer) in self.layers.iter().enumerate() {

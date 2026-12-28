@@ -22,7 +22,7 @@ use crate::gcode::pressure_equalizer::PressureEqualizer;
 use crate::gcode::small_area_infill_flow_compensator::SmallAreaInfillFlowCompensator;
 use crate::gcode::spiral_vase::SpiralVase;
 use crate::gcode::tool_ordering::{ToolOrdering, NO_EXTRUDER};
-use crate::print::{get_first_layer_bbox, object_config, region_config, Print, PrintInstance};
+use crate::print::{object_config, region_config, Print, PrintInstance};
 use crate::print_config::enums::{BedType, GCodeFlavor, PrintOrder};
 use crate::print_config::flow_variant::{get_config_idx, is_filament_flow_variant_option, ConfigFlowDomain, FlowValue};
 use libslic3r::bounding_box::BoundingBoxf;
@@ -1313,8 +1313,8 @@ impl<'a> GCode<'a> {
         self.set_placeholder("bed_mesh_algo", bed_mesh_algo);
         // get center without wipe tower
         let mut bbox_wo_wt = BoundingBoxf::new(); // bounding box without wipe tower
-        for instance in print.instances() {
-            let bbox = get_first_layer_bbox(instance);
+        for object_idx in 0..print.objects().len() {
+            let bbox = print.get_first_layer_bbox(object_idx);
             if bbox.defined {
                 bbox_wo_wt.merge_bb(&BoundingBoxf { min: unscale_point(bbox.min), max: unscale_point(bbox.max), defined: true });
             }

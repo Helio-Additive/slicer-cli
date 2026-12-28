@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use libslic3r::app_slice::run_exports::{ExportOutcome, LoadedRun, PlatePictures, RunExports, RunStopped, SliceDataFolders, WrittenPlate};
-use libslic3r::app_slice::{cli_error_sentence, emit_event};
-use libslic3r::config::{ConfigBase, ConfigOptionInts};
+use libslic3r::app_slice::{cli_error_sentence, emit_event, PostSliceRefusal};
+use libslic3r::config::{ConfigBase, ConfigOptionInts, ConfigOptionResolver, ConfigOptionType};
 use libslic3r::format::bbs_3mf::{store_bbs_3mf, PlateData, PlateDataPtrs, SaveStrategy, StoreParams};
 use libslic3r::gcode::thumbnail_data::PlateBBoxData;
 use libslic3r::model::Model;
@@ -18,17 +18,80 @@ use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::utils::CLI_INVALID_PARAMS;
 use serde_json::json;
 
-use crate::cli_command_line::{PartDOptions, SliceRequest};
-use crate::cli_model_actions::CLI_EXPORT_STL_ERROR;
+use crate::cli_command_line::SliceRequest;
+use crate::cli_model_actions::{StlExport, CLI_EXPORT_STL_ERROR};
+use crate::cli_options::CliOptions;
 use crate::cli_plate_report::{record_plate_for_export, PlateRecord};
 
 /// `CLI_EXPORT_3MF_ERROR` (Utils.hpp).
 const CLI_EXPORT_3MF_ERROR: i32 = -13;
+/// `CLI_EXPORT_STATISTICS_ERROR` (Utils.hpp of OrcaSlicer).
+const CLI_EXPORT_STATISTICS_ERROR: i32 = -25;
 
 /// `Slic3r::resources_dir()` as the front end points it (src/cli_preset_staging.cpp `configure_engine_resources`).
 pub(crate) fn resources_dir() -> PathBuf {
     let exe = std::env::current_exe().and_then(|exe| exe.canonicalize()).ok();
     exe.and_then(|exe| libslic3r::model_arrange::engine_resources_root(exe.parent()?)).unwrap_or_default()
+}
+
+/// What the command line asks the run to write beside its G-code and result.json, and what goes into it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PartDOptions {
+    /// `--export-3mf NAME`: the sliced project, written into `--outputdir`. An empty name is no name (cli_slice_run.cpp:302).
+    pub export_3mf: Option<String>,
+    /// `--no-plate-pictures`
+    pub no_plate_pictures: bool,
+    /// `--skip-useless-pick`, of the Bambu Studio engine only.
+    pub skip_useless_pick: bool,
+    /// `--makerlab-name`
+    pub makerlab_name: Option<String>,
+    /// `--makerlab-version`
+    pub makerlab_version: Option<String>,
+    /// `--metadata-name`
+    pub metadata_names: Vec<String>,
+    /// `--metadata-value`
+    pub metadata_values: Vec<String>,
+    /// `--export-stl` and `--export-stls`, in the order given.
+    pub stl_exports: Vec<StlExport>,
+    /// `--load-slicedata`
+    pub load_slicedata: Option<String>,
+    /// `--export-slicedata`
+    pub export_slicedata: Option<String>,
+    /// `--export-statistics`, of the OrcaSlicer engine only.
+    pub export_statistics: bool,
+}
+
+impl PartDOptions {
+    pub(crate) fn of(o: &CliOptions) -> Self {
+        let text = |key: &str| o.given_flag(key).then(|| o.cli.opt_string(key).clone());
+        // The actions run in the order of the command line, whatever a switch says (cli_run_steps.cpp:395-478), and every
+        // --export-stls reads the one folder the option holds.
+        let slice = o.actions.iter().position(|action| action == "slice");
+        let stl_exports = o.actions.iter().enumerate().filter(|(_, action)| matches!(action.as_str(), "export_stl" | "export_stls"));
+        Self {
+            export_3mf: Some(o.export_3mf.clone()).filter(|name| !name.is_empty()),
+            no_plate_pictures: o.no_plate_pictures,
+            skip_useless_pick: o.flag("skip_useless_pick", false),
+            makerlab_name: text("makerlab_name"),
+            makerlab_version: text("makerlab_version"),
+            metadata_names: o.cli.strings("metadata_name").to_vec(),
+            metadata_values: o.cli.strings("metadata_value").to_vec(),
+            stl_exports: stl_exports
+                .map(|(at, action)| {
+                    let names_folder = action == "export_stls";
+                    let dir = if names_folder { o.cli.opt_string("export_stls").clone() } else { String::new() };
+                    StlExport { dir, names_folder, after_slice: slice.is_some_and(|slice| at > slice) }
+                })
+                .collect(),
+            // A list of strings whose default is one string: the value given is that string (cli_run_steps.cpp:650-661).
+            load_slicedata: o.given_flag("load_slicedata").then(|| {
+                let one = o.cli.option("load_slicedata").filter(|option| option.r#type() == ConfigOptionType::CoString);
+                one.map_or_else(|| o.cli.strings("load_slicedata").first().cloned().unwrap_or_default(), |_| o.cli.opt_string("load_slicedata").clone())
+            }),
+            export_slicedata: text("export_slicedata"),
+            export_statistics: o.flag("export_statistics", false),
+        }
+    }
 }
 
 /// The run as it was loaded, kept for the export after its last plate.
@@ -400,6 +463,17 @@ impl RunExports for Exports<'_> {
     }
 
     fn plate_written(&self, plate: WrittenPlate<'_>) -> Result<()> {
+        // cli_plate_print.cpp:1311-1332: next to the G-code.
+        if let (true, Some(statistics)) = (self.wants_statistics(), &plate.exported.statistics) {
+            let path = plate.gcode_path.with_extension("statistics.json");
+            if std::fs::write(&path, statistics).is_err() {
+                let sentence = format!("Failed to write the G-code statistics to {}.", path.display());
+                return Err(PostSliceRefusal::new(CLI_EXPORT_STATISTICS_ERROR, sentence).into());
+            }
+        }
+        if !self.keeps_plates() {
+            return Ok(());
+        }
         self.written.borrow_mut().push(record_plate_for_export(plate, self.options.skip_useless_pick));
         Ok(())
     }

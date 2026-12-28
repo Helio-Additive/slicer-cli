@@ -106,25 +106,8 @@ impl<'a> FillConcentricInternal<'a> {
             // FillConcentricInternal.cpp:26
             let polygons: Polygons = to_polygons_expoly(expolygon);
 
-            // FillConcentricInternal.cpp:28
-            // double min_nozzle_diameter = *std::min_element(nozzle_diameter.values.begin(), ...);
-            // The Rust PrintConfig holds a single nozzle diameter, so the min over the
-            // (one-element) `values` is that value itself.
-            let min_nozzle_diameter: f64 = print_config.nozzle_diameter;
-            // FillConcentricInternal.cpp:29
-            let mut input_params = WallToolPathsParams::default();
-            // FillConcentricInternal.cpp:30
-            input_params.min_bead_width = (0.85 * min_nozzle_diameter) as f32;
-            // FillConcentricInternal.cpp:31
-            input_params.min_feature_size = (0.25 * min_nozzle_diameter) as f32;
-            // FillConcentricInternal.cpp:32
-            input_params.wall_transition_length = 0.4;
-            // FillConcentricInternal.cpp:33
-            input_params.wall_transition_angle = 10.0;
-            // FillConcentricInternal.cpp:34
-            input_params.wall_transition_filter_deviation = (0.25 * min_nozzle_diameter) as f32;
-            // FillConcentricInternal.cpp:35
-            input_params.wall_distribution_count = 1;
+            // FillConcentricInternal.cpp:28-38
+            let input_params = super::fill_concentric::wall_tool_paths_params(&params.flow, print_config, 0.4);
 
             // R721 — the ARWTP probe reads the INPUT before `polygons` is moved
             // into the constructor. Gated, so nothing is computed when off.

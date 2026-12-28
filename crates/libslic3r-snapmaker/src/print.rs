@@ -326,7 +326,7 @@ impl<'a> Print<'a> {
                     }
                 }
                 let name = self.instances_of(object_idx).first().map_or_else(String::new, |instance| instance.model_object.name.clone());
-                FirstLayerBox { id: object_idx, name, area, layer_height, bbox: self.object_first_layer_bbox(object_idx) }
+                FirstLayerBox { id: object_idx, name, area, layer_height, bbox: geometry_box(self.get_first_layer_bbox(object_idx)) }
             })
             .collect();
         let corners = if self.has_wipe_tower() { self.first_layer_wipe_tower_corners() } else { Vec::new() };
@@ -342,17 +342,6 @@ impl<'a> Print<'a> {
             config: self.config().clone(),
             statistics: None,
         }
-    }
-
-    /// Print.cpp:2351-2373 `PrintObject::get_first_layer_bbox`, the box alone.
-    fn object_first_layer_bbox(&self, object_idx: usize) -> libslic3r::geometry::BoundingBox {
-        use libslic3r::geometry::BoundingBox;
-        if self.object_has_brim(object_idx) {
-            return self.live.instance_brims.get(object_idx).map_or_else(BoundingBox::new, |brims| brims.first_layer_box);
-        }
-        self.instances_of(object_idx).first().map(get_first_layer_bbox).filter(|bbox| bbox.defined).map_or_else(BoundingBox::new, |bbox| {
-            BoundingBox::from_points_minmax(bbox.min, bbox.max)
-        })
     }
 
     pub fn tool_ordering(&self) -> &ToolOrdering {
@@ -401,6 +390,26 @@ impl<'a> Print<'a> {
 
     pub fn objects(&self) -> &'a [PrintObject] {
         self.live.objects()
+    }
+
+    /// Print.cpp:2351-2373 `BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std::string& name)`,
+    /// the box alone. The brim's box counts even where it holds nothing.
+    pub fn get_first_layer_bbox(&self, object_idx: usize) -> BoundingBox {
+        let mut bbox = BoundingBox::new();
+        if let (Some(layer), Some(instance)) = (self.objects()[object_idx].layers.first(), self.instances_of(object_idx).first()) {
+            // only work for object with single instance
+            for expoly in &layer.lslices {
+                let mut bb = BoundingBox::new_from_points_slice(&expoly.contour.points);
+                bb.translate(instance.shift.x as f64, instance.shift.y as f64);
+                bbox.merge_bb(&bb);
+            }
+        }
+        if self.object_has_brim(object_idx) && ::libslic3r::faithful_gate("FIRST_LAYER_BOX_WITH_BRIM") {
+            if let Some(brim_box) = self.live.instance_brims.get(object_idx).map(|brims| brims.first_layer_box) {
+                bbox = if brim_box.is_defined() { BoundingBox::new_from_points_slice(&[brim_box.min, brim_box.max]) } else { BoundingBox::new() };
+            }
+        }
+        bbox
     }
 
     /// `PrintObject::instances()` of the object at `object_idx`.
@@ -1070,19 +1079,10 @@ pub fn object_has_support_material(object: &PrintObject) -> bool {
     config.boolean("enable_support") || config.int("enforce_support_layers") > 0 || config.int("raft_layers") > 0
 }
 
-/// Print.cpp:2365-2388 `BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std::string& name)`,
-/// the box alone, for an object without a brim.
-pub fn get_first_layer_bbox(instance: &PrintInstance<'_>) -> BoundingBox {
-    let mut bbox = BoundingBox::new();
-    if let Some(layer) = instance.print_object.layers.first() {
-        // only work for object with single instance
-        for expoly in &layer.lslices {
-            let mut bb = BoundingBox::new_from_points_slice(&expoly.contour.points);
-            bb.translate(instance.shift.x as f64, instance.shift.y as f64);
-            bbox.merge_bb(&bb);
-        }
-    }
-    bbox
+/// The box in the type the exported project is written with.
+fn geometry_box(bbox: BoundingBox) -> libslic3r::geometry::BoundingBox {
+    use libslic3r::geometry::BoundingBox;
+    if bbox.defined { BoundingBox::from_points_minmax(bbox.min, bbox.max) } else { BoundingBox::new() }
 }
 
 /// libslic3r.h:64 `SCALED_RESOLUTION`: `RESOLUTION / SCALING_FACTOR` with `RESOLUTION = 0.0125`.

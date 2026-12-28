@@ -668,6 +668,10 @@ impl<'a> GCode<'a> {
         }
 
         let mut processor = init_gcode_processor(print);
+        // GCode.cpp:3442 `set_mass_locator`
+        if print.live.keeps_exported_plate.is_some_and(|keeps| keeps.statistics) {
+            processor.keep_object_masses();
+        }
         let mut file = GCodeOutputStream::default();
         this._do_export(&mut file)?;
         processor.process_buffer(&file.text);
