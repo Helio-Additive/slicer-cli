@@ -165,7 +165,6 @@ fn preset_files_in(folder: &str) -> Vec<String> {
     files
 }
 
-/// cli_user_presets.cpp:200-239 `collect_files`: the files of the inputs, in the order given.
 /// cli_user_presets.cpp:249-263 `user_preset_files`: the inputs and the preset files in those that are folders.
 pub(crate) fn user_preset_files(inputs: &[String]) -> Vec<String> {
     let mut files = Vec::new();
@@ -179,6 +178,12 @@ pub(crate) fn user_preset_files(inputs: &[String]) -> Vec<String> {
     files
 }
 
+/// The same of the inputs of the run (line 265).
+pub(crate) fn user_preset_files_of_run() -> Vec<String> {
+    user_preset_files(inputs())
+}
+
+/// cli_user_presets.cpp:200-239 `collect_files`: the files of the inputs, in the order given.
 fn collect_files() -> Result<Vec<String>, Refused> {
     let mut files = Vec::new();
     for input in inputs() {

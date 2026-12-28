@@ -60,6 +60,7 @@ def calls(printer, process, filaments, profiles):
         "named-without-printer": (cube, ["--process-preset", process] + SLICE),
         "user-preset": (cube, ["--user-presets", "mine.json", "--printer-preset", "Mine"] + SLICE),
         "user-preset-no-parent": (cube, ["--user-presets", "orphan.json", "--printer-preset", "Orphan"] + SLICE),
+        "user-preset-is-result-json": (cube, ["--user-presets", "result.json", "--printer-preset", "No such printer", "--slice", "1", "--outputdir", "."]),
         # Settings files.
         "one-file-each": (cube, ["--machine", machine_file, "--process", process_file, "--filament", filament_files[0]] + SLICE),
         "merged": (cube, files + ["--load-filaments", ";".join(filament_files)] + SLICE),
@@ -67,6 +68,7 @@ def calls(printer, process, filaments, profiles):
         "merged-wrong-kind": (cube, ["--load-settings", filament_files[0]] + SLICE),
         "merged-missing": (cube, ["--load-settings", "nowhere.json"] + SLICE),
         # The filaments of the objects.
+        "infill-of-its-own": (cube, two + ["--sparse-infill-filament", "2"] + SLICE),
         "ids": (twice, two + ["--load-filament-ids", "1,2"] + SLICE),
         "ids-out-of-range": (twice, two + ["--load-filament-ids", "1,3"] + SLICE),
         "replace": (cube, two + ["--replace-filament", "1:2"] + SLICE),
@@ -116,8 +118,8 @@ def write_inputs(folder, engine, printer):
             new.writestr(name, data)
     if engine == "snapmaker":
         two_filaments(source, os.path.join(folder, "two.3mf"))
-    for name, parent in (("Mine", printer), ("Orphan", "No such printer")):
-        with open(os.path.join(folder, name.lower() + ".json"), "w") as out:
+    for file, name, parent in (("mine", "Mine", printer), ("result", "Mine", printer), ("orphan", "Orphan", "No such printer")):
+        with open(os.path.join(folder, file + ".json"), "w") as out:
             json.dump({"type": "machine", "from": "User", "name": name, "inherits": parent, "version": "2.0.0.0",
                        "instantiation": "true", "printer_settings_id": name, "retraction_length": ["1.1"]}, out)
 

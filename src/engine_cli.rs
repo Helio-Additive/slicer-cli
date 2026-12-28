@@ -330,12 +330,13 @@ fn geometry_only_3mf_check(request: &SliceRequest) -> Result<(), (String, i32)> 
 /// part B: cli_startup.cpp 53-62 `refuse_run`: a refusal before anything loads. With `--slice` it leaves result.json and the
 /// code, without it exit 1.
 fn refuse_run(request: &SliceRequest, (sentence, code): (String, i32)) -> (String, i32) {
-    let Some(slice_plate) = request.slice_plate else { return (format!("Error: {sentence}"), 1) };
+    eprintln!("Error: {sentence}");
+    let Some(slice_plate) = request.slice_plate else { return (String::new(), 1) };
     use libslic3r::app_slice::{cli_error_sentence, write_result_json};
     let outdir = slice_mode_outdir(request);
     let _ = std::fs::create_dir_all(&outdir);
     let _ = write_result_json(&outdir, code, slice_plate, &format!("{} {sentence}", cli_error_sentence(code)), &[], 0, 0);
-    (format!("Error: {sentence}"), code)
+    (String::new(), code)
 }
 
 /// cli_load_slice_inputs.cpp 96-130 and cli_load_project_archive.cpp 168-176: a model file the engine's program does not load,
