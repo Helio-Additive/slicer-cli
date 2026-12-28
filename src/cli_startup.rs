@@ -46,6 +46,7 @@ pub(crate) fn refuse_unported(o: &CliOptions, sentence: &str) -> i32 {
 
 /// Lines 99-212 `parse_startup_options`: the engine's resources on stderr, the parse and its refusal, `--help`.
 pub(crate) fn parse_startup_options(args: &[String]) -> Result<(CliOptions, ModeArgs), i32> {
+    crate::cli_run_cleanup::sweep_stale_staging_folders();
     let (mut o, mut m) = (CliOptions::default(), ModeArgs::default());
     let parsed = parse_command_line(&argv0(), args, &mut o, &mut m);
     // The line comes before what the parse says. --layout-plan owns stderr as JSON documents and has none.
@@ -122,6 +123,11 @@ pub(crate) fn run_information_commands(o: &CliOptions, m: &ModeArgs) -> Result<(
         return Err(crate::cli_list_flags::run_list_flags());
     }
     Ok(())
+}
+
+/// main.cpp 80-81: what every slice says first.
+pub(crate) fn announce() {
+    println!("libslic3r_standalone - Standalone slicing tool\nBased on BambuStudio libslic3r\n");
 }
 
 /// cli_run_steps.cpp 479-494 `plate_loop_switches`, for the engine crate.

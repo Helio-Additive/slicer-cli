@@ -23,7 +23,7 @@ use crate::cli_flag_support::{foreign_flag_refusal, official_flag_refusal, setti
 use crate::cli_options::{CliOptions, ModeArgs};
 use crate::engine_choice::{self, EngineChoice, ENGINES};
 use libslic3r::cli_config_def::{cli_config_defs, DynamicPrintAndCliConfig};
-use libslic3r::config::{ConfigBase, ConfigOption, ConfigOptionDef, ConfigOptionType};
+use libslic3r::config::{ConfigBase, ConfigOptionDef, ConfigOptionType};
 use libslic3r::print_config::config_def::print_config_def;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;

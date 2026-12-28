@@ -646,6 +646,7 @@ impl std::ops::Deref for Loaded<'_> {
 fn load_project(input: &Path, plate_id: i32, slice_mode: bool, job: &CliJobSettings<'_>, failed: &mut FailedPlate) -> Result<ImportedProject> {
     info!("Loading 3MF...");
     let mut project = load_bbs_plate_and_config(input, plate_id)?;
+    super::cli_run_steps::pipe_before_plates(false);
     failed.unknown_settings = project.substitutions.unrecogized_keys.clone();
     if let Some(load_project_settings) = crate::engine::engine().load_project_settings() {
         let loaded = load_settings_of_engine(input, &mut project, slice_mode, job, load_project_settings).inspect_err(|error| {
@@ -684,14 +685,9 @@ fn load_settings_of_engine(
             "opt_key": converted.key, "old_value": converted.old_value, "new_value": converted.new_value, "message": converted.message}));
     }
     engine_events::emit_config_substitutions(&project.substitutions, "3mf:project_settings.config");
-    let states_a_printer = config.option("printer_settings_id").and_then(|id| id.serialize().ok()).is_some_and(|id| !id.is_empty());
     let metadata = read_zip_member(input, "3D/3dmodel.model").map(|xml| model_metadata(&String::from_utf8_lossy(&xml))).unwrap_or_default();
     let application = metadata.get("Application").map_or("", String::as_str);
     let own_application = crate::engine::engine().project_reader().applications.iter().any(|prefix| application.starts_with(prefix));
-    // src/cli_load_project_archive.cpp:150-190: another fork's project is one here too.
-    if own_application || states_a_printer {
-        super::cli_run_steps::normative_check(&config, slice_mode)?;
-    }
     let mut loaded = load_project_settings(ProjectLoad {
         input: input_text,
         file_settings: &file_settings,
@@ -1393,6 +1389,7 @@ fn slice_loaded_plate(
         }
         tower_misfit = cli_plate_arrange::check_objects_inside_bed(&mut plate, &config, &arrangement)?;
     }
+    super::cli_run_steps::pipe_before_plates(true);
     super::cli_run_steps::check_triangle_limit(&plate, call.plate_id.max(1))?;
     // src/cli_plate_print.cpp:322-334, with `--slice` and without it.
     if let Some(moved) = settings.fitted_tower.as_ref().and_then(|tower| tower.moved.as_ref()) {
@@ -1532,11 +1529,17 @@ fn slice_loaded_plate(
     print.set_model(plate.clone());
     print.set_extruders_model(plate);
     print.tower_misfit = tower_misfit;
+    if !call.pre_check {
+        super::cli_run_steps::pipe_plate(call.plate_id, call.progress.map_or(1, |plate| plate.count));
+    }
     match call.progress.filter(|_| !call.pre_check) {
         // src/cli_plate_print.cpp:577-608 `install_plate_progress`
-        Some(plate) => print.set_status_callback(move |percent, message| cli_emit_progress(plate, None, percent as i32, message)),
-        None if !call.pre_check && super::cli_run_steps::switches().progress => {
-            print.set_status_callback(|percent, message| cli_emit_progress(ProgressPlate::NONE, None, percent as i32, message));
+        Some(plate) => print.set_status_callback(move |percent, message| {
+            super::cli_run_steps::pipe(super::cli_run_steps::PipeSay::Step(percent as i32, message));
+            cli_emit_progress(plate, None, percent as i32, message);
+        }),
+        None if !call.pre_check && (super::cli_run_steps::switches().progress || super::cli_run_steps::is_piped()) => {
+            print.set_status_callback(super::cli_say_progress_of_output);
         }
         None => print.set_status_callback(|percent, message| info!("Progress: {percent}% - {message}")),
     }
@@ -1626,6 +1629,7 @@ fn slice_loaded_plate(
     }
     if let Some(plate) = call.progress {
         cli_emit_progress(plate, None, 100, "Slicing finished");
+        super::cli_run_steps::pipe(super::cli_run_steps::PipeSay::Step(100, "Slicing finished"));
     }
     Ok(Some(report))
 }

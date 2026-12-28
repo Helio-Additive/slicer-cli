@@ -253,6 +253,10 @@ impl Engine for OrcaSlicer {
         Some(&clipper_utils::OrcaClipperUtils)
     }
 
+    fn config_option_bool_reads_first_of_list(&self) -> bool {
+        true
+    }
+
     fn config_option_points_refuse_volumes(&self) -> bool {
         true
     }

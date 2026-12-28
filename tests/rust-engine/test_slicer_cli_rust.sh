@@ -57,7 +57,7 @@ done
 expect_exit engine-bambu 0 -- "$BIN" --engine bambu --config "$DATA/cube_arachne_settings.json" -o "$TMP/engine.gcode" "$ROOT/tests/rust-engine/fixtures/Cube_25.6.stl"
 
 expect_exit stl-needs-config 254 -- "$BIN" "$ROOT/tests/rust-engine/fixtures/Cube_25.6.stl"
-expect_exit step-is-refused 254 -- "$BIN" "$ROOT/README.md"
+expect_exit no-model-file-refused 1 -- "$BIN" "$ROOT/README.md"
 
 # A slice of each input kind.
 check_gcode() {
@@ -443,6 +443,10 @@ expect_exit setting-flags 0 -- python3 "$ROOT/tests/rust-engine/setting_flags.py
 expect_exit prime-tower-misfit 0 -- python3 "$ROOT/tests/rust-engine/prime_tower_misfit.py" "$BIN"
 fi
 
+# What the program lists, how it helps and what it refuses, for each engine, against its C++ program.
+if [ "${PIN_7AFF212_VERSION:-1}" != 0 ]; then
+expect_exit command-line 0 -- python3 "$ROOT/tests/rust-engine/command_line.py" "$BIN"
+fi
 # Run files (--config run.json): the same runs as the command line that says the same, and what is refused.
 expect_exit run-config 0 -- python3 "$ROOT/tests/rust-engine/run_config.py" "$BIN"
 

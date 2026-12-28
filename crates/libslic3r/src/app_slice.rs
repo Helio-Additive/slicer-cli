@@ -647,7 +647,7 @@ fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStr
     use crate::config::{ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
     use crate::format::bbs_3mf::load_bbs_3mf;
 
-    let backup = tempfile::tempdir().context("Creating the 3MF model backup directory")?;
+    let backup = tempfile::Builder::new().prefix("slicer_cli_load-").tempdir().context("Creating the 3MF model backup directory")?;
     let mut model = crate::model::Model::new();
     model.set_backup_path(backup.path().to_str().context("3MF backup path is not UTF-8")?);
     let mut substitutions = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Enable);
@@ -2065,6 +2065,7 @@ pub fn slice_mode_files_for_cli(
     }
     // main.cpp 12238-12239: the plate is done.
     cli_emit_progress(ProgressPlate::ONE, None, 100, "Slicing finished");
+    cli_run_steps::pipe(cli_run_steps::PipeSay::Step(100, "Slicing finished"));
     let sliced_time_ms = slice_started.elapsed().as_millis() as i64;
     plate.plate_id = 1;
     plate.sliced_time_ms = sliced_time_ms;
@@ -2489,6 +2490,14 @@ fn cli_emit_progress(plate: ProgressPlate, total: Option<i32>, plate_percent: i3
         "tag": "SliceProgress"}));
 }
 
+/// src/cli_plate_print.cpp:577-608: a status of a call without `--slice`, to the pipe and as an event with `--progress`.
+fn cli_say_progress_of_output(percent: usize, message: &str) {
+    cli_run_steps::pipe(cli_run_steps::PipeSay::Step(percent as i32, message));
+    if cli_run_steps::switches().progress {
+        cli_emit_progress(ProgressPlate::NONE, None, percent as i32, message);
+    }
+}
+
 /// src/cli_slice_run.cpp:500-503: the last record of a call without `--slice`, once its G-code is written.
 pub fn emit_all_done() {
     if cli_run_steps::switches().progress {
@@ -2499,7 +2508,7 @@ pub fn emit_all_done() {
 /// src/cli_plate_print.cpp:1340-1351: `--strict` on the call without `--slice`, once its G-code is written.
 pub(super) fn check_strict_output(print: &Print) -> Result<()> {
     cli_run_steps::strict_refusal(print.no_check).map_or(Ok(()), |refusal| {
-        Err(anyhow::Error::new(PostSliceRefusal { code: crate::utils::CLI_SLICING_ERROR, detail: refusal.detail, without_the_code: false }))
+        Err(anyhow::Error::new(plate_checks::PlateRefusal { code: refusal.code, ..plate_checks::PlateRefusal::error(refusal.error_string()) }))
     })
 }
 
@@ -2947,6 +2956,7 @@ fn slice_stl_print_files(
     let json_config_pin = crate::faithful_gate("CLI_JSON_CONFIG_PIN");
     // The files as the command line loads them, with what it says about them.
     let loaded_model = if json_config_pin { Some(cli_model_files_model(inputs)?) } else { None };
+    cli_run_steps::pipe_before_plates(false);
 
     info!("Loading STL...");
     let mut mesh = load_stl(input).with_context(|| format!("Failed to load STL: {:?}", input))?;
@@ -3351,14 +3361,16 @@ fn slice_stl_print_files(
     }
     // FRAME_PAIR export origin (= the slice center applied above).
     print.gcode_origin = frame_origin;
+    cli_run_steps::pipe_plate(1, 1);
     if arrange && crate::faithful_gate("STATUS_LINES_PIN") {
         // R1035 (gate STATUS_LINES_PIN): the slice mode reports the engine's status lines (main.cpp 11842-11865: `emit_progress(outcome,
         // status.percent, status.text)` for a percent >= 0; the one plate of model files).
         print.set_status_callback(|percent, message| {
+            cli_run_steps::pipe(cli_run_steps::PipeSay::Step(percent as i32, message));
             cli_emit_progress(ProgressPlate::ONE, None, percent as i32, message);
         });
-    } else if !arrange && cli_run_steps::switches().progress {
-        print.set_status_callback(|percent, message| cli_emit_progress(ProgressPlate::NONE, None, percent as i32, message));
+    } else if !arrange && (cli_run_steps::switches().progress || cli_run_steps::is_piped()) {
+        print.set_status_callback(cli_say_progress_of_output);
     } else {
         print.set_status_callback(|percent, message| {
             info!("Progress: {}% - {}", percent, message);

@@ -329,14 +329,44 @@ fn geometry_only_3mf_check(request: &SliceRequest) -> Result<(), (String, i32)> 
     Err((String::new(), CLI_INVALID_PARAMS))
 }
 
+/// cli_load_slice_inputs.cpp 96-130 and cli_load_project_archive.cpp 168-176: a model file the engine's program does not load,
+/// or a 3MF that is no archive.
+fn unloadable_input(request: &SliceRequest) -> Result<(), (String, i32)> {
+    use crate::cli_file_info::{loadable_model_kinds, model_file_kind};
+    use libslic3r::app_slice::{classify_3mf, cli_error_sentence, emit_event, write_result_json, ThreeMfKind};
+    use libslic3r::utils::CLI_DATA_FILE_ERROR;
+    let kinds = loadable_model_kinds().join(", ");
+    let kind = |file: &Path| model_file_kind(&file.to_string_lossy());
+    let first = request.input.display().to_string();
+    let (event, sentence, detail) = if kind(&request.input).is_none() {
+        (None, format!("Unsupported file format. This engine loads: {kinds}"), String::new())
+    } else if classify_3mf(&request.input) == ThreeMfKind::Unreadable {
+        let message = "Failed to load 3MF file";
+        (Some(("ThreeMfLoadFailed", message.to_owned())), message.to_owned(), String::new())
+    } else if let Some(other) = request.more_inputs.iter().find(|file| kind(file).is_none()) {
+        let why = format!("{} is not a model file this engine reads (it reads {kinds})", other.display());
+        (Some(("ModelLoadFailed", why.clone())), format!("Error: {why}"), why)
+    } else {
+        return Ok(());
+    };
+    if request.slice_plate.is_some() {
+        emit_event(&serde_json::json!({"event": "progress", "message": "Prepare slicing", "percent": 3, "plate_count": 1, "plate_id": 0, "plate_index": 1,
+            "plate_percent": 0, "tag": "SliceProgress"}));
+    }
+    if let Some((tag, message)) = event {
+        emit_event(&serde_json::json!({"event": "load_error", "tag": tag, "path": first, "message": message}));
+    }
+    let Some(plate) = request.slice_plate else { return Err((sentence, 1)) };
+    let error = format!("{} {detail}", cli_error_sentence(CLI_DATA_FILE_ERROR));
+    let _ = write_result_json(&slice_mode_outdir(request), CLI_DATA_FILE_ERROR, plate.max(1), error.trim_end(), &[], 0, 0);
+    Err((format!("{sentence}\nError: {}", error.trim_end()), CLI_DATA_FILE_ERROR))
+}
+
 fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     if request.slice_plate.is_some() {
         slice_mode_checks(request)?;
     }
-    // The loader says it of an STL that is not there (cli_load_slice_inputs.cpp 99-105).
-    if !request.input.is_file() && extension(&request.input) != "stl" {
-        return Err((format!("The model file {} was not found.", request.input.display()), CLI_FILE_NOTFOUND));
-    }
+    unloadable_input(request)?;
     geometry_only_3mf_check(request)?;
     if let Some(parent) = request.output.parent() {
         if !parent.as_os_str().is_empty() {
@@ -491,6 +521,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                         if e.chain().any(|e| {
                             matches!(e.downcast_ref(), Some(libslic3r::Error::Process(_)))
                                 || e.is::<libslic3r::app_slice::PostSliceRefusal>()
+                                || e.is::<libslic3r::app_slice::plate_checks::PlateRefusal>()
                                 || e.is::<libslic3r::app_slice::ValidationRefusal>()
                         }) =>
                     {
@@ -672,6 +703,10 @@ fn unported_refusal(o: &CliOptions) -> Option<String> {
     if let Some(refusal) = o.flags.iter().find_map(refused) {
         return Some(refusal);
     }
+    // A file the C++ program does not load either has its own refusal ([`unloadable_input`]).
+    if o.input_files.iter().any(|file| crate::cli_file_info::model_file_kind(file).is_none()) {
+        return None;
+    }
     let of_kind = |kind: &str| o.input_files.iter().filter(|file| extension(Path::new(file)) == kind).count();
     let files = o.input_files.len();
     let only_stl = of_kind("stl") == files;
@@ -712,7 +747,6 @@ fn run_with_engine(args: &[String], engine: &crate::engine_choice::EngineChoice)
             eprintln!("  Engine resources: {}\n{}", engine_resources_line(), refusal("--gcode-timing"));
             return Err(CLI_INVALID_PARAMS);
         }
-        unfinished()?;
         return Ok(crate::cli_gcode_timing::run(args).into());
     }
     let (o, m) = startup::parse_startup_options(args)?;
@@ -724,8 +758,15 @@ fn run_with_engine(args: &[String], engine: &crate::engine_choice::EngineChoice)
     }
     startup::check_slice_input(&o)?;
     startup::set_plate_loop_switches(&o);
+    startup::announce();
+    if o.given_flag("pipe") && !o.cli.opt_string("pipe").is_empty() {
+        crate::cli_pipe::start_of_run(o.cli.opt_string("pipe"));
+    }
     unfinished()?;
-    match slice(&SliceRequest::of(&o)) {
+    let request = SliceRequest::of(&o);
+    let sliced = slice(&request);
+    crate::cli_pipe::end_of_run(sliced.is_ok(), if o.slice_mode && o.slice_plate == 0 { slice_mode_plate_count(&request) } else { 1 });
+    match sliced {
         Ok(()) => {
             if !o.slice_mode {
                 libslic3r::app_slice::emit_all_done();

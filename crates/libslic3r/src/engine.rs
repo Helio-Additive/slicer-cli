@@ -237,6 +237,9 @@ pub trait Engine: Send + Sync {
     /// `(x + y) + z`, and fuse the third product of a dot product (InnerProduct.h).
     fn eigen_3_3(&self) -> bool;
 
+    /// Whether `ConfigOptionBool::deserialize` (Config.hpp) takes the first value of a list, as OrcaSlicer's does.
+    fn config_option_bool_reads_first_of_list(&self) -> bool;
+
     /// Whether `ConfigOptionPoints::deserialize` (Config.hpp) refuses the syntax of an exclusion volume (`|`, `;`, `..`), which
     /// OrcaSlicer has an option of its own for.
     fn config_option_points_refuse_volumes(&self) -> bool;
@@ -1414,6 +1417,9 @@ mod bambu_pin {
             false // Point.hpp:179
         }
         fn eigen_3_3(&self) -> bool {
+            false
+        }
+        fn config_option_bool_reads_first_of_list(&self) -> bool {
             false
         }
         fn config_option_points_refuse_volumes(&self) -> bool {

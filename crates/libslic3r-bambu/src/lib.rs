@@ -171,6 +171,10 @@ impl Engine for BambuStudio {
         None
     }
 
+    fn config_option_bool_reads_first_of_list(&self) -> bool {
+        false
+    }
+
     fn config_option_points_refuse_volumes(&self) -> bool {
         false
     }

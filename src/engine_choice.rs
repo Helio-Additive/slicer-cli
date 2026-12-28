@@ -18,6 +18,8 @@ pub struct EngineChoice {
     pub app: &'static str,
     /// The C++ program built from the same source pin.
     pub cpp_program: &'static str,
+    /// The source pin of the port, as `ENGINE_COMMIT` of the C++ build (CMakeLists.txt 1228).
+    pub revision: &'static str,
     /// Whether the port follows this engine's slicing yet. A run with one that does not is refused.
     pub slices: bool,
 }
@@ -29,6 +31,7 @@ pub static ENGINES: [EngineChoice; 3] = [
         engine: &libslic3r_bambu::ENGINE,
         app: "BambuStudio",
         cpp_program: "slicer_cli",
+        revision: "7aff212",
         slices: true,
     },
     EngineChoice {
@@ -36,6 +39,7 @@ pub static ENGINES: [EngineChoice; 3] = [
         engine: &libslic3r_orca::ENGINE,
         app: "OrcaSlicer",
         cpp_program: "slicer_cli-orcaslicer",
+        revision: "74449c7",
         slices: false,
     },
     EngineChoice {
@@ -43,6 +47,7 @@ pub static ENGINES: [EngineChoice; 3] = [
         engine: &libslic3r_snapmaker::ENGINE,
         app: "Snapmaker Orca",
         cpp_program: "slicer_cli-snapmaker",
+        revision: "4e2cec3",
         slices: false,
     },
 ];

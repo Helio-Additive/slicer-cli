@@ -1,10 +1,11 @@
 //! src/cli_run_steps.cpp: the switches a run sets for each of its plates, and the checks they ask for.
 
+use super::plate_checks::PlateRefusal;
 use super::{PostSliceRefusal, ProjectRefusal, SliceModePlate};
 use crate::config::{ConfigOptionResolver, ConfigOptionStrings};
 use crate::model::{Model, ModelInstanceEPrintVolumeState};
 use crate::print_config::config_def::DynamicPrintConfig;
-use crate::utils::{CLI_INVALID_PARAMS, CLI_POSTPROCESS_NOT_SUPPORTED, CLI_SLICING_ERROR, CLI_SLICING_TIME_EXCEEDS_LIMIT, CLI_TRIANGLE_COUNT_EXCEEDS_LIMIT};
+use crate::utils::{CLI_POSTPROCESS_NOT_SUPPORTED, CLI_SLICING_ERROR, CLI_SLICING_TIME_EXCEEDS_LIMIT, CLI_TRIANGLE_COUNT_EXCEEDS_LIMIT};
 use std::sync::OnceLock;
 
 /// src/cli_run_steps.hpp:79-87 `struct PlateLoopSwitches`, those of its switches that are here.
@@ -37,7 +38,7 @@ pub(super) fn switches() -> PlateLoopSwitches {
 
 /// Lines 496-520 `normative_check`, where src/cli_load_project_archive.cpp:177-190 asks for it: a project of a Bambu-made app
 /// that names scripts to run on its G-code.
-pub(super) fn normative_check(file_config: &DynamicPrintConfig, slice_mode: bool) -> Result<(), ProjectRefusal> {
+pub fn normative_check(file_config: &DynamicPrintConfig, slice_mode: bool) -> Result<(), ProjectRefusal> {
     let given = switches().normative_check;
     if !given.unwrap_or(slice_mode) {
         return Ok(());
@@ -53,7 +54,7 @@ pub(super) fn normative_check(file_config: &DynamicPrintConfig, slice_mode: bool
 }
 
 /// Lines 614-653 `check_triangle_limit`: every instance inside the bed counts the triangles of its parts.
-pub(super) fn check_triangle_limit(model: &Model, plate_id: i32) -> Result<(), PostSliceRefusal> {
+pub(super) fn check_triangle_limit(model: &Model, plate_id: i32) -> Result<(), PlateRefusal> {
     let limit = switches().max_triangle_count;
     if limit == 0 {
         return Ok(());
@@ -68,20 +69,18 @@ pub(super) fn check_triangle_limit(model: &Model, plate_id: i32) -> Result<(), P
     if count as i64 <= i64::from(limit) {
         return Ok(());
     }
-    Err(PostSliceRefusal::new(
-        CLI_TRIANGLE_COUNT_EXCEEDS_LIMIT,
-        format!(
-            "Plate {plate_id} has {count} triangles, more than the mtcpp limit of {limit}. Raise mtcpp (--mtcpp) to {count} or more, reduce the \
-             triangles (--simplify, or --simplify-triangles for a chosen count), or split the plate."
-        ),
-    ))
+    let sentence = format!(
+        "Plate {plate_id} has {count} triangles, more than the mtcpp limit of {limit}. Raise mtcpp (--mtcpp) to {count} or more, reduce the \
+         triangles (--simplify, or --simplify-triangles for a chosen count), or split the plate."
+    );
+    Err(PlateRefusal { code: CLI_TRIANGLE_COUNT_EXCEEDS_LIMIT, ..PlateRefusal::error(sentence) })
 }
 
 /// src/cli_plate_print.cpp:616-623 `configure_plate_checks`: `--no-check` skips the check behind the only warning `--strict`
 /// acts on.
-pub(super) fn check_strict(no_check: Option<bool>) -> Result<(), PostSliceRefusal> {
+pub(super) fn check_strict(no_check: Option<bool>) -> Result<(), PlateRefusal> {
     if switches().strict && no_check == Some(true) {
-        return Err(PostSliceRefusal::new(CLI_INVALID_PARAMS, "--strict cannot be combined with --no-check".into()));
+        return Err(PlateRefusal::error("--strict cannot be combined with --no-check".into()));
     }
     Ok(())
 }
@@ -110,4 +109,57 @@ pub(super) fn slicing_time_refusal(plate: &mut SliceModePlate, plate_id: i32, sl
     plate.sliced_time_ms = sliced_time_ms;
     plate.warning_message = format!("plate {plate_id}'s slice time {sliced_time_ms} exceeds the limit {limit}, return error.");
     Some(PostSliceRefusal::new(CLI_SLICING_TIME_EXCEEDS_LIMIT, String::new()))
+}
+
+/// What a run says to its progress pipe (`pipe_update`, `pipe_set_plate_info` of src/cli_pipe.cpp).
+#[derive(Clone, Copy, Debug)]
+pub enum PipeSay<'a> {
+    /// A step of the progress.
+    Step(i32, &'a str),
+    /// A warning of the slicing.
+    Warning(&'a str),
+    /// The plate now sliced, from 1 (0 after the plates), and how many the run slices.
+    Plate(i32, i32),
+}
+
+/// The front end's writer.
+type PipeWriter = Box<dyn Fn(PipeSay<'_>) + Send + Sync>;
+static PIPE: OnceLock<PipeWriter> = OnceLock::new();
+
+/// Sends what this process's run says to `writer`: `--pipe`.
+pub fn set_pipe(writer: PipeWriter) {
+    let _ = PIPE.set(writer);
+}
+
+/// `pipe_started()`
+pub(super) fn is_piped() -> bool {
+    PIPE.get().is_some()
+}
+
+/// To the pipe, when there is one.
+pub fn pipe(say: PipeSay<'_>) {
+    if let Some(writer) = PIPE.get() {
+        writer(say);
+    }
+}
+
+/// src/cli_plate_print.cpp:53-65 `pipe_files_loaded`, `pipe_prepare_slicing`: each once for a run, 2 once the files are loaded
+/// and 3 before the plates.
+pub(super) fn pipe_before_plates(prepared: bool) {
+    use std::sync::Once;
+    static LOADED: Once = Once::new();
+    static PREPARED: Once = Once::new();
+    LOADED.call_once(|| pipe(PipeSay::Step(2, "Loading files finished")));
+    if prepared {
+        PREPARED.call_once(|| pipe(PipeSay::Step(3, "Prepare slicing")));
+    }
+}
+
+/// src/cli_plate_print.cpp:565-574 `install_plate_progress`: the plate begins.
+pub(super) fn pipe_plate(plate_id: i32, count: i32) {
+    if is_piped() {
+        pipe_before_plates(true);
+        pipe(PipeSay::Plate(plate_id.max(1), count.max(1)));
+        pipe(PipeSay::Step(4, "Slicing begins"));
+    }
 }

@@ -15,11 +15,18 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// cli_model_load.cpp 47-64 `kinds()`: the model files the engine's program reads, by their extension.
-fn model_file_kind(path: &str) -> Option<&'static str> {
-    let bambu = engine_choice::current().is_bambu();
-    let kinds: &[&str] = if bambu { &["stl", "obj", "amf", "3mf", "step", "stp", "glb", "gltf", "fbx"] } else { &["stl", "obj", "amf", "3mf", "step", "stp", "svg"] };
+pub(crate) fn loadable_model_kinds() -> &'static [&'static str] {
+    if engine_choice::current().is_bambu() {
+        &["stl", "obj", "amf", "3mf", "step", "stp", "glb", "gltf", "fbx"]
+    } else {
+        &["stl", "obj", "amf", "3mf", "step", "stp", "svg"]
+    }
+}
+
+/// `is_loadable_model_file`: the kind of a file the engine's program reads, by its extension.
+pub(crate) fn model_file_kind(path: &str) -> Option<&'static str> {
     let path = path.to_ascii_lowercase();
-    kinds.iter().copied().find(|kind| path.strip_suffix(kind).is_some_and(|rest| rest.ends_with('.')))
+    loadable_model_kinds().iter().copied().find(|kind| path.strip_suffix(kind).is_some_and(|rest| rest.ends_with('.')))
 }
 
 /// Whether the port has a reader for the kind: STEP (OpenCascade), glTF and FBX (Assimp) and SVG models have none.
@@ -145,7 +152,7 @@ fn file_info(path: &str, printer_preset: &str) -> Result<(Value, i32), String> {
     };
     match file.metadata() {
         Ok(_) => {}
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return failed(out, CLI_FILE_NOTFOUND, ""),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return failed(out, CLI_FILE_NOTFOUND, ""),
         Err(e) => {
             // The system's own words, without the number std adds.
             let words = e.to_string();

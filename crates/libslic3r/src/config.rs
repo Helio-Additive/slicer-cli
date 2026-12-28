@@ -4604,6 +4604,8 @@ impl ConfigOption for ConfigOptionBool {
     }
     /// Config.hpp:1866-1878
     fn deserialize(&mut self, str: &str, _append: bool) -> CfgResult<bool> {
+        let of_list = || str.split(',').next().unwrap_or_default().trim_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
+        let str = if crate::engine::engine().config_option_bool_reads_first_of_list() { of_list() } else { str };
         if str == "1" {
             self.value = true;
             return Ok(true);
