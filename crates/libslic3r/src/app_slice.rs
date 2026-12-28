@@ -196,6 +196,8 @@ struct ImportedProject {
     /// What the engine changed or left out while it read the file's settings (`archive.config_subst`); its
     /// `unrecogized_keys` are the settings the engine has no definition for (src/cli_load_project_archive.cpp:141-144).
     substitutions: crate::config::ConfigSubstitutionContext,
+    /// The folder the loader put the pictures and the G-code of the plates in; it goes with its last holder.
+    files: std::sync::Arc<tempfile::TempDir>,
     /// The settings an engine with steps of its own made of the file's.
     loaded: Option<project_load::LoadedSettings>,
 }
@@ -665,7 +667,7 @@ fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStr
     model.set_backup_path("detach");
     // src/cli_load_project_archive.cpp:141-144: a project line without a key is not a setting.
     substitutions.unrecogized_keys.retain(|key| !key.is_empty());
-    Ok(ImportedProject { model, config, plates, presets, file_version, substitutions, loaded: None })
+    Ok(ImportedProject { model, config, plates, presets, file_version, substitutions, files: backup.into(), loaded: None })
 }
 
 /// Slice a model file to G-code using a BambuStudio `project_settings.config` JSON.
@@ -2983,6 +2985,7 @@ fn loaded_run_of_model_files<'a>(model: &'a crate::model::Model, settings: &serd
         project: project::exported_settings(settings.clone(), LegacyGcode::Preserve),
         members: vec![None],
         origins: vec![(0., 0.)],
+        files: None,
         printer_changed: false,
         loaded_like_desktop: false,
         to_be_arranged: true,
@@ -3184,6 +3187,13 @@ fn slice_stl_print_files(
     if let Some(model) = loaded_model.as_ref().filter(|_| !arrange) {
         cli_run_steps::check_triangle_limit(model, 1)?;
         cli_run_steps::check_strict(no_check)?;
+    }
+    if let (Some(exports), Some(model), false) = (job.exports.filter(|exports| exports.keeps_model()), &loaded_model, arrange) {
+        crate::object_id::with_ids_given_back(|| {
+            let mut placed = model.clone_with_backup_ids();
+            cli_model_files_desktop_cells(&mut placed, &settings_value);
+            exports.model_placed(&placed);
+        });
     }
     let mut desktop_place = if crate::faithful_gate("STL_DESKTOP_PLACE") {
         if arrange {

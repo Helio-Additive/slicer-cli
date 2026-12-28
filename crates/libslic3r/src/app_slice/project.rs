@@ -1156,6 +1156,7 @@ fn loaded_run<'a>(
         project: settings,
         members,
         origins: (0..count).map(|index| layout.grid_origin(index)).collect(),
+        files: Some(project.files.clone()),
         printer_changed: printer_change,
         loaded_like_desktop,
         to_be_arranged: false,

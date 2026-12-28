@@ -222,8 +222,8 @@ impl Drawer {
         let Some(gl) = context.enter() else { return thumbnails };
         gl.bind_vertex_array(self.vertex_array.as_ref());
         for size in sizes {
-            // round to ints
-            let (width, height) = (size.x.round() as i64 as u32, size.y.round() as i64 as u32);
+            // round to ints, `lrint`
+            let (width, height) = (size.x.round_ties_even() as i64 as u32, size.y.round_ties_even() as i64 as u32);
             let picture = Picture { width, height, plate_index, view: ViewAngleType::Iso, for_picking: false, ban_light: false };
             let thumbnail_data = self.render_thumbnail_framebuffer(&gl, picture);
             if thumbnail_data.is_valid() {

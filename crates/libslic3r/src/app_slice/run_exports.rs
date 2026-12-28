@@ -3,6 +3,7 @@
 //! front end's (`src/cli_slice_export.rs`, `src/cli_plate_report.rs`).
 
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::Result;
 use serde_json::json;
@@ -74,6 +75,8 @@ pub struct LoadedRun<'a> {
     pub members: Vec<Option<Vec<(usize, usize)>>>,
     /// The origin of each plate in the project's scene.
     pub origins: Vec<(f64, f64)>,
+    /// The folder of the files the plates name.
+    pub files: Option<Arc<tempfile::TempDir>>,
     /// `SettingsMerge::printer_changed`: the run slices for another printer than the project was saved for.
     pub printer_changed: bool,
     /// `project_loaded_like_desktop`
@@ -209,6 +212,14 @@ pub trait RunExports {
     /// The model files stand where the arrangement of their plate put them. The C++ arranges the run's own model, which is
     /// the one it exports.
     fn model_arranged(&self, model: &Model) -> Result<()>;
+
+    /// Whether a model of the run is held here, for what is written after a plate.
+    fn keeps_model(&self) -> bool {
+        false
+    }
+
+    /// src/cli_slice_plate.cpp:220-225: the model files stand where they are placed on load, of a run that arranges nothing.
+    fn model_placed(&self, _model: &Model) {}
 
     /// `model_actions_only` (src/cli_run_steps.cpp:430-432): nothing is sliced, the actions on the model are the whole run.
     /// [`RunExports::run_loaded`] or [`RunExports::model_arranged`] ends it with a [`RunStopped`].

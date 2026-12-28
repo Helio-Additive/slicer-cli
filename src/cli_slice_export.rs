@@ -5,6 +5,7 @@ mod run_outputs;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::Result;
 use libslic3r::app_slice::run_exports::{ExportOutcome, LoadedRun, PlatePictures, RunExports, RunStopped, SliceDataFolders, WrittenPlate};
@@ -103,6 +104,8 @@ struct KeptRun {
     presets: Vec<Preset>,
     project: DynamicPrintConfig,
     origins: Vec<(f64, f64)>,
+    /// Kept for the pictures the project came with.
+    files: Option<Arc<tempfile::TempDir>>,
     printer_changed: bool,
     members: Vec<Option<Vec<(usize, usize)>>>,
     loaded_like_desktop: bool,
@@ -226,7 +229,7 @@ impl<'a> Exports<'a> {
         }
         let engine = crate::engine_choice::current().name;
         let geometry_input = !self.input_is_3mf();
-        let KeptRun { mut model, plates: file_plates, mut presets, project: mut config, origins, printer_changed, members, loaded_like_desktop } = run;
+        let KeptRun { mut model, plates: file_plates, mut presets, project: mut config, origins, files: _files, printer_changed, members, loaded_like_desktop } = run;
 
         // The export stages the project's files in a folder of its own.
         let backup = tempfile::Builder::new().prefix("slicer_cli_export-").tempdir().map_err(|e| e.to_string())?;
@@ -475,6 +478,7 @@ impl RunExports for Exports<'_> {
                 presets: run.presets.to_vec(),
                 project: run.project,
                 origins: run.origins,
+                files: run.files,
                 printer_changed: run.printer_changed,
                 members: run.members,
                 loaded_like_desktop: run.loaded_like_desktop,
@@ -487,10 +491,18 @@ impl RunExports for Exports<'_> {
     }
 
     fn model_arranged(&self, model: &Model) -> Result<()> {
+        self.model_placed(model);
+        self.start_actions(model)
+    }
+
+    fn keeps_model(&self) -> bool {
+        self.kept.borrow().is_some()
+    }
+
+    fn model_placed(&self, model: &Model) {
         if let Some(kept) = self.kept.borrow_mut().as_mut() {
             kept.model = libslic3r::object_id::with_ids_given_back(|| model.clone_with_backup_ids());
         }
-        self.start_actions(model)
     }
 
     fn actions_only(&self) -> bool {
