@@ -1013,7 +1013,7 @@ impl<'a> GCode<'a> {
                     has_insert_wrapping_detection_gcode = true;
                 }
                 self.m_placeholder_parser.set("has_wipe_tower_this_layer", false);
-                gcode += &self.set_extruder(extruder_id, print_z, false);
+                gcode += &self.set_extruder(extruder_id, print_z, false)?;
             }
 
             // let analyzer tag generator aware of a role type change
@@ -1450,7 +1450,7 @@ impl<'a> GCode<'a> {
         self.m_nominal_z = default_sub_z;
         self.m_writer.set_avoid_z_descent_travel(true);
 
-        *gcode += &self.set_extruder(extruder_id, default_sub_z, false);
+        *gcode += &self.set_extruder(extruder_id, default_sub_z, false)?;
 
         for instance_to_print in instances {
             // --- Shared instance preamble ---

@@ -512,8 +512,12 @@ pub fn get_bed_excluded_area(cfg: &DynamicPrintConfig) -> Polygons {
         .collect()
 }
 
-/// PrintConfig.cpp:14375-14385 `Polygon get_bed_shape_with_excluded_area(const PrintConfig& cfg, bool use_share)`.
+/// PrintConfig.cpp:14375-14385 `Polygon get_bed_shape_with_excluded_area(const PrintConfig& cfg, bool use_share)`. Gate
+/// `BED_EXCLUDED_AREA_OUTLINE`; off, the area is read as Bambu Studio reads it, as rectangles of four points each.
 pub fn get_bed_shape_with_excluded_area(cfg: &DynamicPrintConfig, use_share: bool) -> Polygon {
+    if !libslic3r::faithful_gate("BED_EXCLUDED_AREA_OUTLINE") {
+        return libslic3r::print_config::config_def::get_bed_shape_with_excluded_area(cfg, use_share);
+    }
     let mut bed_poly = Polygon::new();
     bed_poly.points = get_bed_shape(cfg, use_share);
     let exclude_polys = get_bed_excluded_area(cfg);

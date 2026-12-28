@@ -442,7 +442,7 @@ impl<'a> GCode<'a> {
 
         self.m_avoid_crossing_perimeters.use_external_mp(true);
         let previous = if skirt_done.len() == 1 { 0.0 } else { skirt_done[skirt_done.len() - 2] };
-        let layer_skirt_flow = print.skirt_flow()?.with_height((skirt_done[skirt_done.len() - 1] - previous) as f32 as f64).map_err(|e| e.to_string())?;
+        let layer_skirt_flow = print.skirt_flow()?.with_height((skirt_done[skirt_done.len() - 1] - previous) as f32 as f64)?;
         let mm3_per_mm = layer_skirt_flow.mm3_per_mm().map_err(|e| format!("{e:?}"))?;
         // Decide where to start looping:
         // - If it's the first layer or if we do NOT want a single-wall skirt/draft shield, start from loops.first (all loops).

@@ -389,7 +389,7 @@ impl<'a> GCode<'a> {
                 if !emitted.insert((ltp_idx, instance.id)) {
                     continue;
                 }
-                *gcode += &self.set_extruder_if_other(brim_filament, print_z);
+                *gcode += &self.set_extruder_if_other(brim_filament, print_z)?;
                 *gcode += &self.generate_belt_object_brim(instance, ltp.object_layer)?;
             }
         }
@@ -398,9 +398,9 @@ impl<'a> GCode<'a> {
     }
 
     /// `set_extruder` when the filament is not the one that prints.
-    fn set_extruder_if_other(&mut self, extruder_id: u32, print_z: f64) -> String {
+    fn set_extruder_if_other(&mut self, extruder_id: u32, print_z: f64) -> ExportResult<String> {
         if self.m_writer.filament().is_some_and(|filament| filament.id() == extruder_id) {
-            return String::new();
+            return Ok(String::new());
         }
         self.set_extruder(extruder_id, print_z, false, -1, false)
     }
@@ -450,7 +450,7 @@ impl<'a> GCode<'a> {
         height: f64,
     ) -> ExportResult<String> {
         let print_config = self.print.config();
-        let mut gcode = self.set_extruder_if_other(extruder_id, print_z);
+        let mut gcode = self.set_extruder_if_other(extruder_id, print_z)?;
 
         // An apron band is a real printed layer: it is counted in m_layer_count, it advances
         // m_layer_index through change_layer(), and the G-code viewer needs its Z/height tags.
@@ -481,7 +481,7 @@ impl<'a> GCode<'a> {
 
         // Objects sharing this apron Z may use different brim filaments; print each in its own tool.
         for &brim_extruder in &layer_tools.extruders {
-            gcode += &self.set_extruder_if_other(brim_extruder, print_z);
+            gcode += &self.set_extruder_if_other(brim_extruder, print_z)?;
             gcode += &self.emit_belt_brim_bands(layers, single_object_instance_idx, brim_extruder)?;
         }
         Ok(gcode)

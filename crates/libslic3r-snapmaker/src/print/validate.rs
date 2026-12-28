@@ -98,16 +98,14 @@ fn plate_index(print: &Print) -> usize {
     usize::try_from(print.m_model.curr_plate_index).unwrap_or(0)
 }
 
-/// PrintConfig.cpp:9471-9484 `Polygons get_bed_excluded_area(const PrintConfig& cfg)`, moved to the plate.
+/// `get_bed_excluded_area(print_config)`, moved to the plate.
 fn bed_excluded_area(print: &Print) -> Vec<Polygon> {
-    let mut exclude_poly = Polygon::default();
-    for pt in print.config().points("bed_exclude_area") {
-        exclude_poly.points.push(Point::new(scale_(pt.x).round() as i64, scale_(pt.y).round() as i64));
-    }
-    exclude_poly.make_counter_clockwise();
+    let mut exclude_polys = crate::print_config::bed_exclude::get_bed_excluded_area(print.config());
     let print_origin = print.get_plate_origin();
-    exclude_poly.translate(Point::new(scale_(print_origin[0]).round() as i64, scale_(print_origin[1]).round() as i64));
-    vec![exclude_poly]
+    for exclude_poly in &mut exclude_polys {
+        exclude_poly.translate(Point::new(scale_(print_origin[0]).round() as i64, scale_(print_origin[1]).round() as i64));
+    }
+    exclude_polys
 }
 
 /// Adds a sentence about the object to the exception, which names the object while it is the only one.

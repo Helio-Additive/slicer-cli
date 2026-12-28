@@ -30,6 +30,18 @@ pub fn scaled_epsilon() -> f64 {
     EPSILON / scaling_factor()
 }
 
+/// The macro `scale_(mm)` (libslic3r.h:81) where its double is what the C++ goes on with: `mm / SCALING_FACTOR`, not
+/// rounded. In Bambu Studio `scale_(0.5)` is 49999.99999999999, so a line of exactly 0.5 mm is longer than it. Gate
+/// `SCALE_MACRO_DOUBLE`; off, the number is a whole one.
+pub fn scale_macro(mm: f64) -> f64 {
+    static GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *GATE.get_or_init(|| crate::faithful_gate("SCALE_MACRO_DOUBLE")) {
+        mm / scaling_factor()
+    } else {
+        scale(mm) as f64
+    }
+}
+
 /// `std::sort(v.begin(), v.end(), less)` of libc++ over elements that are no plain values: the positions are sorted, then
 /// the elements are put in that order.
 pub fn std_sort<T>(v: &mut Vec<T>, mut less: impl FnMut(&T, &T) -> bool) {

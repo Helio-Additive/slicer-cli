@@ -16,6 +16,7 @@ use libslic3r::aabb_tree_lines::LinesDistancer;
 use libslic3r::arc_fitter::EMovePathType;
 use libslic3r::circle::ArcDirection;
 use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionFloat, ConfigOptionInt, ConfigOptionString, DynamicConfig};
+use libslic3r::faithful_gate;
 use libslic3r::extrusion_entity::{
     is_bridge, is_infill, is_perimeter, is_support, is_top_surface, ExtrusionEntity, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionLoop, ExtrusionLoopRole,
     ExtrusionMultiPath, ExtrusionPath, ExtrusionPathSloped, ExtrusionRole,
@@ -510,6 +511,11 @@ impl<'a> GCode<'a> {
         let mut fake_path_wipe = ExtrusionPath::from_polyline_and(Polyline::from_points(vec![pt, current_point]), &paths[0]);
         fake_path_wipe.set_force_no_extrusion(true);
         fake_path_wipe.mm3_per_mm = 0.0;
+        // `ExtrusionPath(const Polyline3 &polyline, const ExtrusionPath &rhs)` (ExtrusionEntity.hpp:214) takes
+        // `z_contoured` from the first path, and a contoured path writes its E word (GCode.cpp:10137).
+        if paths[0].polyline.has_heights() && faithful_gate("Z_CONTOURED_WIPE") {
+            fake_path_wipe.polyline.heights = vec![0; 2];
+        }
         self.extrude_path(fake_path_wipe, "move inwards before retraction/seam", speed)
     }
 

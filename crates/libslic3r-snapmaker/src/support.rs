@@ -25,7 +25,7 @@ pub fn generate_support_material(this: &mut pf::PrintObject, idx: usize, print: 
     if is_tree(SupportType::from_int(this.config().int("support_type"))) {
         // TreeSupport tree_support(*this, m_slicing_params); tree_support.generate();
         let support_params = SupportParameters::new(this, print).map_err(Error::Flow)?;
-        let bed = libslic3r::support::tree_support_3d::get_bed_shape_with_excluded_area(print.full_print_config(), false);
+        let bed = crate::print_config::bed_exclude::get_bed_shape_with_excluded_area(print.full_print_config());
         let organic = tree_support_3d::OrganicTreeSupport3D { idx, fill_factory, throw_on_cancel: &|| {} };
         let params = support_params.clone();
         let mut ts = tree_support::tree_support_new(this, print, support_params, &bed);
@@ -53,7 +53,7 @@ pub fn generate_support_material(this: &mut pf::PrintObject, idx: usize, print: 
 pub fn is_support_necessary(this: &mut pf::PrintObject, print: &pf::Print) -> Result<Option<SupportNeed>> {
     let cantilevel_dist_thresh = 6. / libslic3r::libslic3r::scaling_factor();
     let support_params = SupportParameters::new(this, print).map_err(Error::Flow)?;
-    let bed = libslic3r::support::tree_support_3d::get_bed_shape_with_excluded_area(print.full_print_config(), false);
+    let bed = crate::print_config::bed_exclude::get_bed_shape_with_excluded_area(print.full_print_config());
     let object = this.model_object(print).name.clone();
     let tops: Vec<f64> = this.m_layers.iter().map(|layer| layer.print_z).collect();
     let mut ts = tree_support::tree_support_new(this, print, support_params, &bed);

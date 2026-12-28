@@ -1137,7 +1137,7 @@ impl<'a> GCode<'a> {
             // Set initial extruder only after custom start G-code.
             // Ugly hack: Do not set the initial extruder if the extruder is primed using the MMU priming towers at the edge
             // of the print bed.
-            file.write(&self.set_extruder(initial_extruder_id, 0.0, false, -1, false));
+            file.write(&self.set_extruder(initial_extruder_id, 0.0, false, -1, false)?);
             // IMEX parallel modes only: emit PA for all secondary active tools.
             file.write(&self.imex_pressure_advance(initial_extruder_id));
         }
@@ -1635,7 +1635,7 @@ impl<'a> GCode<'a> {
                 initial_non_support_extruder_id as usize,
                 self.get_filament_config_index(initial_non_support_id),
                 non_support_extruder,
-            );
+            )?;
             self.set_placeholder("outer_wall_volumetric_speed", outer_wall_volumetric_speed as f64);
             self.set_placeholder("has_tpu_in_first_layer", has_tpu_in_first_layer);
         }
@@ -1878,7 +1878,7 @@ impl<'a> GCode<'a> {
             if self.m_enable_exclude_object && config.boolean("support_object_skip_flush") {
                 self.m_filament_instances_code = self._encode_label_ids_to_base64(&[instance.get_labeled_id()])?;
             }
-            file.write(&self.set_extruder(initial_extruder_id, config.float("initial_layer_print_height"), true, -1, false));
+            file.write(&self.set_extruder(initial_extruder_id, config.float("initial_layer_print_height"), true, -1, false)?);
             prime_extruder = true;
         } else {
             file.write(&self.retract_default());

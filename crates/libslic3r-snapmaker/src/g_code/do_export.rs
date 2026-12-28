@@ -1209,10 +1209,10 @@ impl<'a> GCode<'a> {
                 outer_wall_line_width = if default_line_width == 0.0 { nozzle_diameter as f32 } else { default_line_width };
             }
             let outer_wall_flow =
-                Flow::new(outer_wall_line_width as f64, self.m_config.float("layer_height") as f32 as f64, nozzle_diameter as f32 as f64).map_err(|e| e.to_string())?;
+                Flow::new(outer_wall_line_width as f64, self.m_config.float("layer_height") as f32 as f64, nozzle_diameter as f32 as f64)?;
             let process_idx = get_config_idx(&self.m_config, ConfigFlowDomain::Process, initial_non_support_extruder_id);
             let outer_wall_speed = print.default_region_config().float_at("outer_wall_speed", process_idx) as f32;
-            let mut outer_wall_volumetric_speed = (outer_wall_speed as f64 * outer_wall_flow.mm3_per_mm().map_err(|e| e.to_string())?) as f32;
+            let mut outer_wall_volumetric_speed = (outer_wall_speed as f64 * outer_wall_flow.mm3_per_mm()?) as f32;
             if outer_wall_volumetric_speed > filament_max_volumetric_speed {
                 outer_wall_volumetric_speed = filament_max_volumetric_speed;
             }

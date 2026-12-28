@@ -273,7 +273,7 @@ impl<'w> WipeTowerIntegration<'w> {
                 let old_filament_config_idx = if has_old { gcodegen.get_filament_config_index(old_filament_id) } else { 0 };
                 let new_filament_config_idx = gcodegen.get_filament_config_index(new_filament_id);
                 let outer_wall_volumetric_speed =
-                    gcodegen.outer_wall_volumetric_speed(new_filament_id, gcodegen.get_extruder_id(new_id as u32) as i32, new_filament_config_idx);
+                    gcodegen.outer_wall_volumetric_speed(new_filament_id, gcodegen.get_extruder_id(new_id as u32) as i32, new_filament_config_idx)?;
                 config.set_float("outer_wall_volumetric_speed", outer_wall_volumetric_speed as f64);
                 let old_retract_length = if has_old { full_config.float_at("retraction_length", old_filament_config_idx) as f32 } else { 0.0 };
                 let new_retract_length = full_config.float_at("retraction_length", new_filament_config_idx) as f32;
@@ -824,7 +824,7 @@ pub(super) fn set_flush_lengths(config: &mut DynamicConfig, purge_volume: f32, p
 impl GCode<'_> {
     /// GCode.cpp:531-553 `get_outer_wall_volumetric_speed(m_config, *m_print, filament_id, extruder_id,
     /// filament_config_idx)`
-    pub(super) fn outer_wall_volumetric_speed(&self, filament_id: i32, extruder_id: i32, filament_config_idx: usize) -> f32 {
+    pub(super) fn outer_wall_volumetric_speed(&self, filament_id: i32, extruder_id: i32, filament_config_idx: usize) -> crate::flow::FlowResult<f32> {
         let print = self.print();
         get_outer_wall_volumetric_speed_of_print(
             self.config(),

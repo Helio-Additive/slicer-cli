@@ -33,17 +33,17 @@ pub const SMOOTH_SPEED_STEP: f64 = 10.0;
 // GCode.cpp:89 — static const double not_split_length = scale_(1.0);
 #[inline]
 pub fn not_split_length() -> f64 {
-    crate::libslic3r::scale(1.0) as f64
+    crate::libslic3r::scale_macro(1.0)
 }
 // GCode.cpp:90 — static const double max_step_length = scale_(1.0); // cut path if the path too long
 #[inline]
 pub fn max_step_length() -> f64 {
-    crate::libslic3r::scale(1.0) as f64 // cut path if the path too long
+    crate::libslic3r::scale_macro(1.0) // cut path if the path too long
 }
 // GCode.cpp:91 — static const double min_step_length = scale_(0.4); // cut step
 #[inline]
 pub fn min_step_length() -> f64 {
-    crate::libslic3r::scale(0.4) as f64 // cut step
+    crate::libslic3r::scale_macro(0.4) // cut step
 }
 
 // GCode.cpp:218
@@ -12016,7 +12016,7 @@ pub fn get_outer_wall_volumetric_speed(
     extruder_id: i32,
     filament_config_idx: usize,
 ) -> f32 {
-    get_outer_wall_volumetric_speed_of_print(config, config, config, config, filament_id, extruder_id, filament_config_idx)
+    get_outer_wall_volumetric_speed_of_print(config, config, config, config, filament_id, extruder_id, filament_config_idx).unwrap_or(0.0)
 }
 
 /// [`get_outer_wall_volumetric_speed`] with the configurations it reads apart: `print.config()`,
@@ -12029,7 +12029,7 @@ pub fn get_outer_wall_volumetric_speed_of_print(
     filament_id: i32,
     extruder_id: i32,
     filament_config_idx: usize,
-) -> f32 {
+) -> crate::flow::FlowResult<f32> {
     use crate::config::ConfigOptionFloat;
     let filament_max_volumetric_speed =
         pp_get_at(&pp_floats(config, "filament_max_volumetric_speed"), filament_config_idx) as f32;
@@ -12057,14 +12057,14 @@ pub fn get_outer_wall_volumetric_speed_of_print(
     }
     let layer_height = pp_float(config, "layer_height").unwrap_or(0.0);
     let mm3_per_mm = crate::flow::Flow::new(outer_wall_line_width as f64, layer_height, nozzle_diameter as f64)
-        .and_then(|f| f.mm3_per_mm())
-        .unwrap_or(0.0);
+        .and_then(|f| f.mm3_per_mm());
+    let mm3_per_mm = if crate::faithful_gate("OUTER_WALL_FLOW_THROWS") { mm3_per_mm? } else { mm3_per_mm.unwrap_or(0.0) };
     let outer_wall_speed = pp_get_at(&pp_floats(default_region_config, "outer_wall_speed"), extruder_id.max(0) as usize) as f32;
     let mut outer_wall_volumetric_speed = (outer_wall_speed as f64 * mm3_per_mm) as f32;
     if outer_wall_volumetric_speed > filament_max_volumetric_speed {
         outer_wall_volumetric_speed = filament_max_volumetric_speed;
     }
-    outer_wall_volumetric_speed
+    Ok(outer_wall_volumetric_speed)
 }
 
 /// `ConfigOptionVector<T>::get_at` (Config.hpp): the value at `i`, or the first one past the end.

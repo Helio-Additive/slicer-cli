@@ -676,7 +676,7 @@ impl<'a> GCode<'a> {
         }
 
         // Set initial extruder only after custom start G-code.
-        let gcode = self.set_extruder(initial_extruder_id, 0., false);
+        let gcode = self.set_extruder(initial_extruder_id, 0., false)?;
         self.file_write(&gcode);
         // BBS: set that indicates objs with brim
         self.m_objsWithBrim.extend(print.m_brimMap.iter().filter(|(_, brim)| !brim.entities.is_empty()).map(|(&object, _)| object));
@@ -1079,7 +1079,7 @@ impl<'a> GCode<'a> {
             non_support as i32,
             self.get_extruder_id(non_support) as i32,
             self.get_filament_config_index(non_support as i32),
-        );
+        )?;
         config.set_float("outer_wall_volumetric_speed", outer_wall_volumetric_speed as f64);
         let types = m_config.strings("filament_type");
         config.set_bool(
@@ -1415,7 +1415,7 @@ impl<'a> GCode<'a> {
             if self.m_enable_label_object && print.config().boolean("support_object_skip_flush") {
                 self.m_filament_instances_code = self._encode_label_ids_to_base64(&[labeled_id(print, at)])?;
             }
-            let gcode = self.set_extruder(filament, initial_layer_print_height, true);
+            let gcode = self.set_extruder(filament, initial_layer_print_height, true)?;
             self.file_write(&gcode);
         } else {
             let gcode = self.retract(false, false, LiftType::SpiralLift, false, false);

@@ -3,7 +3,7 @@
 use super::nozzle_placeholders::{
     get_nozzle_diameters_by_nozzle_id, get_nozzle_volume_types_by_nozzle_id, hotend_id_for_gcode_placeholder, nozzle_id_for_gcode_placeholder,
 };
-use super::{unscale_point, ETags, GCode};
+use super::{unscale_point, ETags, ExportResult, GCode};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use crate::extruder::{cpp_max, cpp_min};
 use crate::g_code_writer::{gcode_flavor, GCodeFormatter, GCodeWriter, LiftType};
@@ -21,7 +21,7 @@ use libslic3r::config::{
     ConfigBase, ConfigEnum, ConfigOptionBool, ConfigOptionBools, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts, ConfigOptionString,
     ConfigOptionStrings, DynamicConfig,
 };
-use libslic3r::flow::Flow;
+use libslic3r::flow::{Flow, FlowResult};
 use libslic3r::extrusion_entity::{is_perimeter, ExtrusionRole};
 use libslic3r::g_code_reader::GCodeReader;
 use libslic3r::g_code_writer::ostream_double;
@@ -779,7 +779,7 @@ impl<'a> GCode<'a> {
     /// GCode.cpp:760-775 `get_outer_wall_volumetric_speed`: set volumetric speed of outer wall ,ignore per obejct & region
     /// ,just use default setting. filament_variant_idx selects the per-variant column of filament_max_volumetric_speed
     /// (equals filament_id unless a per-layer nozzle grouping expanded the filament arrays).
-    pub(super) fn get_outer_wall_volumetric_speed(&self, filament_id: usize, filament_variant_idx: usize, extruder_id: usize) -> f32 {
+    pub(super) fn get_outer_wall_volumetric_speed(&self, filament_id: usize, filament_variant_idx: usize, extruder_id: usize) -> FlowResult<f32> {
         let config = &self.m_config;
         let region_config = self.print.default_region_config();
         let filament_max_volumetric_speed = config.float_at("filament_max_volumetric_speed", filament_variant_idx) as f32;
@@ -790,15 +790,14 @@ impl<'a> GCode<'a> {
             outer_wall_line_width = if default_line_width == 0.0 { filament_diameter as f32 } else { default_line_width };
         }
         let outer_wall_flow = Flow::new(outer_wall_line_width as f64, config.float("layer_height") as f32 as f64, config.float_at("nozzle_diameter", extruder_id) as f32 as f64)
-            .and_then(|flow| flow.mm3_per_mm())
-            .unwrap_or_else(|e| panic!("the flow of the outer wall: {e}"));
+            .and_then(|flow| flow.mm3_per_mm())?;
         let outer_wall_speed = region_config.float_at("outer_wall_speed", extruder_id) as f32;
         let outer_wall_volumetric_speed = (outer_wall_speed as f64 * outer_wall_flow) as f32;
-        if outer_wall_volumetric_speed > filament_max_volumetric_speed {
+        Ok(if outer_wall_volumetric_speed > filament_max_volumetric_speed {
             filament_max_volumetric_speed
         } else {
             outer_wall_volumetric_speed
-        }
+        })
     }
 
     /// GCode.cpp:1093-1100 `wrap_custom_gcode_for_fan_mover`: FanMover consumes these markers (and drops them) to avoid
@@ -896,10 +895,10 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:11024-11519. `toolchange_temp_override` is -1 and `defer_temp_wait` false by default (GCode.hpp).
-    pub fn set_extruder(&mut self, new_filament_id: u32, print_z: f64, by_object: bool, toolchange_temp_override: i32, defer_temp_wait: bool) -> String {
+    pub fn set_extruder(&mut self, new_filament_id: u32, print_z: f64, by_object: bool, toolchange_temp_override: i32, defer_temp_wait: bool) -> ExportResult<String> {
         let new_extruder_id = self.get_extruder_id(new_filament_id) as i32;
         if !self.m_writer.need_toolchange(new_filament_id) {
-            return String::new();
+            return Ok(String::new());
         }
         let idx = new_filament_id as usize;
         let position_before_toolchange = self.capture_toolchange_position();
@@ -952,7 +951,7 @@ impl<'a> GCode<'a> {
             // In IMEX parallel modes each carriage needs an explicit tool address.
             gcode += &self.set_filament_pressure_advance(new_filament_id);
             self.synchronize_toolchange_position(position_before_toolchange, &gcode);
-            return gcode;
+            return Ok(gcode);
         }
 
         // BBS. Should be placed before retract.
@@ -1087,7 +1086,7 @@ impl<'a> GCode<'a> {
         let new_filament_e_feedrate = self.filament_e_feedrate(new_fi, filament_area);
 
         // set volumetric speed of outer wall ,ignore per obejct,just use default setting
-        let outer_wall_volumetric_speed = self.get_outer_wall_volumetric_speed(idx, new_fi, new_extruder_id as usize);
+        let outer_wall_volumetric_speed = self.get_outer_wall_volumetric_speed(idx, new_fi, new_extruder_id as usize)?;
         let wipe_avoid_pos_x = 110.0;
         let layer_index = self.m_layer_index;
         let old_nozzle_id = nozzle_id_for_gcode_placeholder(self.print, old_filament_id, old_extruder_id, layer_index);
@@ -1240,7 +1239,7 @@ impl<'a> GCode<'a> {
         self.m_last_pos_defined = false;
         self.synchronize_toolchange_position(position_before_toolchange, &gcode);
 
-        gcode
+        Ok(gcode)
     }
 
     /// GCode.cpp:11521-11532, addressed to the carriage `imex_pem_tool_for` gives: -1 outside IMEX parallel modes.

@@ -76,7 +76,7 @@ impl<'a> GCode<'a> {
         self.m_sub_layer_height = default_sub_h;
         self.m_nominal_z = default_sub_z;
 
-        *gcode += &self.set_extruder(grp.components_0based[slot.sub_idx], default_sub_z, false, -1, false);
+        *gcode += &self.set_extruder(grp.components_0based[slot.sub_idx], default_sub_z, false, -1, false)?;
 
         for instance_to_print in slot.instances {
             // --- Shared instance preamble (mirrors Orca's main instance loop) ---

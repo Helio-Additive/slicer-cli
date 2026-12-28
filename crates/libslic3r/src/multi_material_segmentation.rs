@@ -1460,7 +1460,7 @@ pub fn colorize_line(
         let line_1 = &mut final_lines[line_idx - 1];
 
         if line_0.color == line_2.color && line_0.color != line_1.color {
-            if line_1.line.length() <= scale_(0.2) as f64 {
+            if line_1.line.length() <= crate::libslic3r::scale_macro(0.2) {
                 line_1.color = line_0.color;
             }
         }
@@ -1484,7 +1484,7 @@ pub fn colorize_line(
     // MultiMaterialSegmentation.cpp:792-796
     if final_lines.len() > 1
         && final_lines[0].color != final_lines[1].color
-        && final_lines[0].line.length() <= scale_(0.2) as f64
+        && final_lines[0].line.length() <= crate::libslic3r::scale_macro(0.2)
     {
         final_lines[1].line.a = final_lines[0].line.a;
         final_lines.remove(0);
@@ -1494,7 +1494,7 @@ pub fn colorize_line(
     if final_lines.len() > 1 {
         let n = final_lines.len();
         if final_lines[n - 1].color != final_lines[n - 2].color
-            && final_lines[n - 1].line.length() <= scale_(0.2) as f64
+            && final_lines[n - 1].line.length() <= crate::libslic3r::scale_macro(0.2)
         {
             let last_b = final_lines[n - 1].line.b;
             final_lines[n - 2].line.b = last_b;
@@ -1514,7 +1514,7 @@ pub fn filter_colorized_polygon(mut new_lines: ColoredLines) -> ColoredLines {
         let line_1 = &mut new_lines[line_idx - 1];
 
         if line_0.color == line_2.color && line_0.color != line_1.color && line_0.color >= 1 {
-            if line_1.line.length() <= scale_(0.5) as f64 {
+            if line_1.line.length() <= crate::libslic3r::scale_macro(0.5) {
                 line_1.color = line_0.color;
             }
         }
@@ -1534,7 +1534,7 @@ pub fn filter_colorized_polygon(mut new_lines: ColoredLines) -> ColoredLines {
         {
             let line_1_len = new_lines[line_idx - 2].line.length();
             let line_2_len = new_lines[line_idx - 1].line.length();
-            if (line_1_len + line_2_len) <= scale_(0.5) as f64 {
+            if (line_1_len + line_2_len) <= crate::libslic3r::scale_macro(0.5) {
                 new_lines[line_idx - 2].color = line_0.color;
                 new_lines[line_idx - 1].color = line_0.color;
             }
@@ -1570,7 +1570,7 @@ pub fn filter_colorized_polygon(mut new_lines: ColoredLines) -> ColoredLines {
             let seg0l = segment_length(&segments[curr_idx], &new_lines);
             let seg1l = segment_length(&segments[next_idx], &new_lines);
 
-            if color0 != color1 && seg0l >= scale_(0.1) as f64 && seg1l <= scale_(0.2) as f64 {
+            if color0 != color1 && seg0l >= crate::libslic3r::scale_macro(0.1) && seg1l <= crate::libslic3r::scale_macro(0.2) {
                 let mut seg_start_idx = segments[next_idx].0;
                 while seg_start_idx != segments[next_idx].1 {
                     new_lines[seg_start_idx].color = color0;
@@ -1596,7 +1596,7 @@ pub fn filter_colorized_polygon(mut new_lines: ColoredLines) -> ColoredLines {
             let color1 = new_lines[segments[next_idx].0].color;
             let seg1l = segment_length(&segments[next_idx], &new_lines);
 
-            if color0 >= 1 && color0 != color1 && seg1l <= scale_(0.2) as f64 {
+            if color0 >= 1 && color0 != color1 && seg1l <= crate::libslic3r::scale_macro(0.2) {
                 let mut seg_start_idx = segments[next_idx].0;
                 while seg_start_idx != segments[next_idx].1 {
                     new_lines[seg_start_idx].color = color0;
@@ -1625,7 +1625,7 @@ pub fn filter_colorized_polygon(mut new_lines: ColoredLines) -> ColoredLines {
             if color0 > 0
                 && color0 == color2
                 && color0 != color1
-                && segment_length(&segments[next_idx], &new_lines) <= scale_(0.5) as f64
+                && segment_length(&segments[next_idx], &new_lines) <= crate::libslic3r::scale_macro(0.5)
             {
                 let mut seg_start_idx = segments[next_next_idx].0;
                 while seg_start_idx != segments[next_next_idx].1 {

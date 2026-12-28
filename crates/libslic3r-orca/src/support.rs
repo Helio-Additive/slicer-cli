@@ -15,7 +15,7 @@ use libslic3r::libslic3r::EPSILON;
 use libslic3r::print::faithful as pf;
 use libslic3r::support::support_material::material::{PrintObjectSupportMaterial, SupportFloor};
 use libslic3r::support::support_need::SupportNeed;
-use libslic3r::support::tree_support_3d::get_bed_shape_with_excluded_area;
+use crate::print_config::bed_exclude::get_bed_shape_with_excluded_area;
 use libslic3r::{Error, Result};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::print_object::PaintedSupports;
