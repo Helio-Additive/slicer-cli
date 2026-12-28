@@ -347,18 +347,20 @@ fn slice_error(error: crate::print_object_slice::PrintObjectSliceError) -> anyho
 /// The print objects of the loaded Model, sliced (PrintObjectSlice.cpp:1098-1200 `PrintObject::slice`), with the
 /// configs of their regions. A print object of several instances gives one live object per instance, or one for all of them to
 /// an engine that finishes the live print itself (`Engine::finishes_applied_print`).
+/// What `Print::process()` throws in the slicing of an object comes with the objects, that one and those after it without layers:
+/// `Print::validate()` is asked before and may refuse the plate first.
 pub(super) fn sliced_objects(
     print: &mut pf::Print, print_config: &PrintConfig, object_config: &PrintObjectConfig, region_config: &PrintRegionConfig, filaments: usize,
     told: &ToldSlicing,
-) -> Result<Vec<SlicedObject>> {
+) -> Result<(Vec<SlicedObject>, Option<anyhow::Error>)> {
     let mut out = Vec::new();
+    let mut thrown: Option<anyhow::Error> = None;
     let status_callback = print.base.base.m_status_callback.clone();
     told.listen(print);
     let shell_layers = |key: &str| print.m_default_region_config.option(key).and_then(|o| o.get_int().ok());
     let default_shell_layers = shell_layers("bottom_shell_layers").zip(shell_layers("top_shell_layers"));
     for k in 0..print.m_objects.len() {
         let mut object = print.m_objects.remove(k);
-        told.start_object();
         let regions: Vec<PrintRegionConfig> = object
             .all_regions()
             .iter()
@@ -375,23 +377,37 @@ pub(super) fn sliced_objects(
         let mut sliced = PrintObject::new();
         sliced.config = config.clone();
         sliced.num_total_filaments = filaments;
-        if crate::engine::engine().make_slices_compensated().is_some() {
-            slice_with_steps_of_engine(print, &mut object, &mut sliced, live_regions, print_config)?;
-        } else {
-            let mut cores = ProjectSliceCores {
-                regions: Arc::new(crate::print_object::PrintObjectRegions::with_regions(live_regions)),
-                config: config.clone(),
-                error: None,
-            };
-            let result = object.slice(print, &mut cores);
-            if let Some(error) = cores.error {
-                return Err(error.into());
+        if thrown.is_none() {
+            told.start_object();
+            let slicing = super::process_catching_exception(|| {
+                if crate::engine::engine().make_slices_compensated().is_some() {
+                    return slice_with_steps_of_engine(print, &mut object, &mut sliced, live_regions, print_config);
+                }
+                let mut cores = ProjectSliceCores {
+                    regions: Arc::new(crate::print_object::PrintObjectRegions::with_regions(live_regions)),
+                    config: config.clone(),
+                    error: None,
+                };
+                let result = object.slice(print, &mut cores);
+                match cores.error {
+                    Some(error) => Err(error.into()),
+                    None => result.map_err(slice_error),
+                }
+            });
+            match slicing {
+                Err(error) if is_thrown_by_process(&error) => thrown = Some(error),
+                slicing => slicing?,
             }
-            result.map_err(slice_error)?;
+        }
+        if thrown.is_some() {
+            object.m_layers.clear();
+            if !object.m_slicing_params.valid {
+                object.m_slicing_params = object.compute_slicing_parameters(print, print.single_diameter_layering_nozzle());
+            }
         }
 
         let refines = crate::engine::engine().refines_zero_gap_contacts();
-        let zero_gap_supports = if refines { zero_gap_supports(&object, print)? } else { None };
+        let zero_gap_supports = if refines && thrown.is_none() { zero_gap_supports(&object, print)? } else { None };
         let conformal_modifier_islands = Arc::new(conformal_modifier_islands(&object, print));
         let mut layers = std::mem::take(&mut object.m_layers);
         // SLICED_OBJECT_FIRST_LAYER_ID (faithful): Fill.cpp 701, 914 `f->layer_id = this->id() -
@@ -478,7 +494,7 @@ pub(super) fn sliced_objects(
         print.m_objects.insert(k, object);
     }
     print.base.base.m_status_callback = status_callback;
-    Ok(out)
+    Ok((out, thrown))
 }
 
 /// What the slicing of each print object told (cli_plate_print.cpp:577-612, the callback of the front end). The port slices the
@@ -1511,16 +1527,11 @@ fn slice_loaded_plate(
         crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
     }
     let told = ToldSlicing::default();
-    let sliced =
-        super::process_catching_exception(|| sliced_objects(&mut applied, print.config(), &object_config, &region_config, filaments, &told));
-    if sliced.as_ref().is_err_and(super::is_thrown_by_process) {
-        // The plate's check does not slice; the slice tells its steps up to the exception.
-        if call.pre_check {
-            return Ok(None);
-        }
-        print.tell_failed_slicing(told.take());
-    }
-    print.set_sliced_objects(sliced?, told.take());
+    let (sliced, thrown) = super::process_catching_exception(|| {
+        sliced_objects(&mut applied, print.config(), &object_config, &region_config, filaments, &told)
+    })?;
+    let slicing_lines = told.take();
+    print.set_sliced_objects(sliced, if thrown.is_none() { slicing_lines.clone() } else { Vec::new() });
 
     if let Some(event) = clearance_event.as_deref() {
         engine_events::write_record(event);
@@ -1532,8 +1543,13 @@ fn slice_loaded_plate(
     if let Some(no_check) = job.no_check {
         print.no_check = no_check;
     }
+    // The plate's check does not slice; the slice tells its steps up to the exception.
     if call.pre_check {
         return Ok(None);
+    }
+    if let Some(error) = thrown {
+        print.tell_failed_slicing(slicing_lines);
+        return Err(error);
     }
     info!("Running Print::process() pipeline...");
     super::process_catching_exception(|| print.process_applied(&mut applied)).context("Failed to process print")?;

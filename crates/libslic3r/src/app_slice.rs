@@ -3332,13 +3332,11 @@ fn slice_stl_print_files(
             crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
         }
         let told = project::ToldSlicing::default();
-        let sliced = process_catching_exception(|| {
+        let (sliced, thrown) = process_catching_exception(|| {
             project::sliced_objects(&mut applied, print.config(), &more_object_config, &region_config, filaments, &told)
-        });
-        if sliced.as_ref().is_err_and(is_thrown_by_process) {
-            print.tell_failed_slicing(told.take());
-        }
-        print.set_sliced_objects(sliced?, told.take());
+        })?;
+        let slicing_lines = told.take();
+        print.set_sliced_objects(sliced, if thrown.is_none() { slicing_lines.clone() } else { Vec::new() });
         if let Some(event) = clearance_event.as_deref() {
             engine_events::write_record(event);
         }
@@ -3348,6 +3346,10 @@ fn slice_stl_print_files(
         }
         if let Some(no_check) = no_check {
             print.no_check = no_check;
+        }
+        if let Some(error) = thrown {
+            print.tell_failed_slicing(slicing_lines);
+            return Err(error);
         }
         info!("Running Print::process() pipeline...");
         let started = std::time::Instant::now();
