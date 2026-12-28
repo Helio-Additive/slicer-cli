@@ -10242,7 +10242,14 @@ pub mod faithful {
                     let region = region.borrow();
                     let region_config = region.config();
 
-                    let entity_list: [&Vec<ExtrusionEntityType>; 3] = [&layerm.fills.entities, &layerm.thin_fills.entities, &layerm.perimeters.entities];
+                    // The walls of an island are one collection of `perimeters` (PerimeterGenerator.cpp:1340-1342,
+                    // 1837-1838). With an outer and an inner wall its role is mixed, and the loop below leaves it out.
+                    let perimeters = if crate::faithful_gate("PRINT_TIME_ISLAND_WALLS") {
+                        layerm.perimeter_island_collections()
+                    } else {
+                        layerm.perimeters.clone()
+                    };
+                    let entity_list: [&Vec<ExtrusionEntityType>; 3] = [&layerm.fills.entities, &layerm.thin_fills.entities, &perimeters.entities];
                     for eidx in 0..extruder_num {
                         for entities in entity_list.iter() {
                             for entity in entities.iter() {
