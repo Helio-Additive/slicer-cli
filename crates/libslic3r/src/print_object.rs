@@ -766,6 +766,22 @@ impl PrintObject {
         (self.state & step_bit) != 0
     }
 
+    /// PrintObject.cpp `PrintObject::copy_layers_from_shared_object()`: the layers of `base` as they are now, which stand
+    /// for the same pointers of the C++. False, and nothing changes, when the objects are not sliced at the same heights.
+    pub(crate) fn copy_layers_from_shared_object(&mut self, base: &Self) -> bool {
+        let same = |(a, b): (&Layer, &Layer)| a.print_z == b.print_z && a.height == b.height && a.regions().len() == b.regions().len();
+        if self.layers.len() != base.layers.len() || !self.layers.iter().zip(&base.layers).all(same) {
+            return false;
+        }
+        self.layers.clone_from(&base.layers);
+        self.state = base.state;
+        self.typed_slices = base.typed_slices;
+        self.l0_efc_done_in_slice = base.l0_efc_done_in_slice;
+        self.lightning_infill_outlines.clone_from(&base.lightning_infill_outlines);
+        self.adaptive_fill_octrees.clone_from(&base.adaptive_fill_octrees);
+        true
+    }
+
     /// Mark step as done
     /// PrintObject.cpp:50
     pub fn set_step_done(&mut self, step: PrintObjectStep) {

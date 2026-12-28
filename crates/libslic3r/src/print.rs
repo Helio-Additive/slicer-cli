@@ -5977,7 +5977,15 @@ impl Print {
                     tell_slicing(at);
                 }
             }
-            for (at, obj) in self.objects.iter_mut().enumerate() {
+            // An instance, and a print object that is the same as an earlier one, has the layers of that one in the C++
+            // (Print.cpp 2528-2530 `copy_layers_from_shared_object`): what is drawn at random, as fuzzy skin, is the same
+            // in both and is drawn once. SHARED_OBJECT_LAYERS (on unless =0): =0 makes the walls and the infill of each.
+            let shares: Vec<Option<usize>> = (0..self.objects.len())
+                .map(|at| self.shares_extrusions_with(at).filter(|&base| base < at && crate::faithful_gate("SHARED_OBJECT_LAYERS")))
+                .collect();
+            for at in 0..self.objects.len() {
+                let (earlier, rest) = self.objects.split_at_mut(at);
+                let obj = &mut rest[0];
                 telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
                 // if (need_slicing_objects.count(obj) != 0) {
                 //     obj->set_auto_circle_compenstaion_params(auto_contour_holes_compensation_params);
@@ -5994,7 +6002,9 @@ impl Print {
                 }
                 status_of_object(15, "Generating walls");
                 phase!("perimeters(+slice)", {
-                    obj.make_perimeters()?;
+                    if !shares[at].is_some_and(|base| obj.copy_layers_from_shared_object(&earlier[base])) {
+                        obj.make_perimeters()?;
+                    }
                     crate::stage_dump::pp_perimeters(obj.layers());
                 crate::stage_dump::pp_perimeter_detail(obj.layers());
                 });
@@ -6012,7 +6022,9 @@ impl Print {
             // TODO: Port timing
 
             // Print.cpp:1939-1949
-            for (at, obj) in self.objects.iter_mut().enumerate() {
+            for at in 0..self.objects.len() {
+                let (earlier, rest) = self.objects.split_at_mut(at);
+                let obj = &mut rest[0];
                 telling.store(tells[at], std::sync::atomic::Ordering::Relaxed);
                 // if (need_slicing_objects.count(obj) != 0) {
                 //     obj->infill();
@@ -6029,7 +6041,9 @@ impl Print {
                     status(35, "Generating infill toolpath");
                 }
                 phase!("infill", {
-                    obj.infill()?;
+                    if !shares[at].is_some_and(|base| obj.copy_layers_from_shared_object(&earlier[base])) {
+                        obj.infill()?;
+                    }
                     crate::stage_dump::pp_infill(obj.layers());
                 });
             }
