@@ -16818,6 +16818,8 @@ pub mod gcode_class {
         pub m_last_pos: Point,
         pub m_last_pos_defined: bool,
         pub m_last_scarf_seam_flag: bool,
+        /// The fills of the print that `extrude_infill()` has turned around.
+        pub m_reversed: crate::shortest_path::ReversedEntities,
         pub m_scarf_seam_start: bool,
         pub m_spiral_vase: Option<crate::gcode::spiral_vase::SpiralVase>,
         // Heights (print_z) at which the skirt has already been extruded.
@@ -16948,6 +16950,7 @@ pub mod gcode_class {
                 m_last_pos: Point::new(0, 0),
                 m_last_pos_defined: false,
                 m_last_scarf_seam_flag: false,
+                m_reversed: Default::default(),
                 m_scarf_seam_start: false,
                 m_spiral_vase: None,
                 m_skirt_done: Vec::new(),

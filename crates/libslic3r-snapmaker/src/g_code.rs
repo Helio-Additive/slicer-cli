@@ -260,6 +260,8 @@ pub struct GCode<'a> {
     m_next_wipe_x: f32,
     m_next_wipe_y: f32,
     m_last_pos: Point,
+    /// The fills and supports of the print that `extrude_infill()` and `extrude_support()` have turned around.
+    m_reversed: libslic3r::shortest_path::ReversedEntities,
     m_last_pos_defined: bool,
     m_cooling_buffer: Option<CoolingBuffer>,
     m_spiral_vase: Option<SpiralVase>,
@@ -344,6 +346,7 @@ impl<'a> GCode<'a> {
             m_next_wipe_x: 0.0,
             m_next_wipe_y: 0.0,
             m_last_pos: Point::new(0, 0),
+            m_reversed: Default::default(),
             m_last_pos_defined: false,
             m_cooling_buffer: None,
             m_spiral_vase: None,

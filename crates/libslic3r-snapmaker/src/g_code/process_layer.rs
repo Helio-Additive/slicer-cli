@@ -984,6 +984,8 @@ impl<'a> GCode<'a> {
         } else if self.has_local_z_passes(layers) {
             gcode += "; local-z perimeter phase-b disabled for this layer (wiping overrides active)\n";
         }
+        // The cut extrusions of the Local-Z passes live as long as this layer: what is turned around of them is forgotten below.
+        let reversed_before_local_z = (!local_z_passes.base.is_empty()).then(|| self.m_reversed.clone());
         let mut by_extruder = ByExtruder::new();
 
         for (layer_to_print_idx, layer_to_print) in layers.iter().enumerate() {
@@ -1299,6 +1301,9 @@ impl<'a> GCode<'a> {
 
         result.gcode = gcode;
         result.cooling_buffer_flush = object_layer.is_some() || raft_layer || last_layer;
+        if let Some(reversed) = reversed_before_local_z {
+            self.m_reversed = reversed;
+        }
         Ok(result)
     }
 }

@@ -20,7 +20,7 @@ use libslic3r::extrusion_entity::{
 use libslic3r::g_code_writer::format_g;
 use libslic3r::geometry::{Line, Point, Polyline, Vec2d, Vec3d};
 use libslic3r::libslic3r::{lerp, scaling_factor};
-use libslic3r::shortest_path::chain_and_reorder_extrusion_entities;
+use libslic3r::shortest_path::{ChainedEntity, ReversedEntities};
 use libslic3r::libslic3r::EPSILON;
 use std::f64::consts::PI;
 
@@ -545,14 +545,14 @@ impl<'a> GCode<'a> {
         let mut gcode = String::new();
         let extrusion_name = if ironing { "ironing" } else { "infill" };
         for (region_id, region) in by_region.iter().enumerate() {
-            let mut extrusions: Vec<ExtrusionEntityType> =
-                region.infills.iter().filter(|ee| (entity_role(ee) == ExtrusionRole::Ironing) == ironing).map(|&ee| ee.clone()).collect();
+            let extrusions: Vec<&ExtrusionEntityType> =
+                region.infills.iter().copied().filter(|ee| (entity_role(ee) == ExtrusionRole::Ironing) == ironing).collect();
             if extrusions.is_empty() {
                 continue;
             }
             self.m_config.apply(region_config(self.print.get_print_region(region_id)), false);
-            chain_and_reorder_extrusion_entities(&mut extrusions, Some(&self.m_last_pos));
-            for fill in &extrusions {
+            let extrusions = extrusions.into_iter().map(|ee| (ReversedEntities::key(ee), ee.clone()));
+            for ChainedEntity { entity: fill, .. } in &self.m_reversed.chain_and_reorder(extrusions, false, &self.m_last_pos) {
                 if let ExtrusionEntityType::Collection(eec) = fill {
                     for ee in &eec.chained_path_from_self(&self.m_last_pos, ExtrusionRole::Mixed).entities {
                         gcode += &self.extrude_entity(ee, extrusion_name, -1.0, &[])?;
@@ -567,25 +567,39 @@ impl<'a> GCode<'a> {
 
     /// GCode.cpp:7773-7828
     pub(super) fn extrude_support(&mut self, support_fills: &ExtrusionEntityCollection, support_extrusion_role: ExtrusionRole) -> ExportResult<String> {
+        self.extrude_support_of(support_fills, support_extrusion_role, None)
+    }
+
+    /// `extrude_support()` of a collection of the print, or of the one `parent` holds.
+    fn extrude_support_of(
+        &mut self,
+        support_fills: &ExtrusionEntityCollection,
+        support_extrusion_role: ExtrusionRole,
+        parent: Option<&ChainedEntity>,
+    ) -> ExportResult<String> {
         let mut gcode = String::new();
-        let mut extrusions: Vec<ExtrusionEntityType> = support_fills
+        let extrusions: Vec<(u64, ExtrusionEntityType)> = support_fills
             .entities
             .iter()
-            .filter(|ee| {
+            .enumerate()
+            .filter(|(_, ee)| {
                 let role = entity_role(ee);
                 role == support_extrusion_role
                     || (role == ExtrusionRole::SupportTransition && support_extrusion_role == ExtrusionRole::SupportMaterial)
                     || (support_extrusion_role == ExtrusionRole::Mixed && role != ExtrusionRole::Ironing)
             })
-            .cloned()
+            .map(|(index, ee)| {
+                let key = parent.map_or_else(|| ReversedEntities::key(ee), |parent| ReversedEntities::key_within(parent, index, support_fills.entities.len()));
+                (key, ee.clone())
+            })
             .collect();
         if extrusions.is_empty() {
             return Ok(gcode);
         }
 
-        chain_and_reorder_extrusion_entities(&mut extrusions, Some(&self.m_last_pos));
-
-        for ee in &extrusions {
+        let within_reversed = parent.is_some_and(|parent| parent.reversed);
+        for chained in &self.m_reversed.chain_and_reorder(extrusions.into_iter(), within_reversed, &self.m_last_pos) {
+            let ee = &chained.entity;
             let label = match entity_role(ee) {
                 ExtrusionRole::SupportMaterial => "support material",
                 ExtrusionRole::SupportMaterialInterface => "support material interface",
@@ -598,7 +612,7 @@ impl<'a> GCode<'a> {
                 ExtrusionEntityType::Path(path) => self.extrude_path(path.clone(), label, speed)?,
                 ExtrusionEntityType::MultiPath(multipath) => self.extrude_multi_path(multipath, label, speed)?,
                 ExtrusionEntityType::Loop(extrusion_loop) => self.extrude_loop(extrusion_loop.clone(), label, speed, &[], None)?,
-                ExtrusionEntityType::Collection(collection) => self.extrude_support(collection, support_extrusion_role)?,
+                ExtrusionEntityType::Collection(collection) => self.extrude_support_of(collection, support_extrusion_role, Some(chained))?,
             };
         }
         Ok(gcode)

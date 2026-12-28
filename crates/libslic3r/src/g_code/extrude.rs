@@ -17,7 +17,7 @@ use crate::gcode::g_code_processor::{reserved_tag, ETags};
 use crate::geometry::{Line, Point, Polyline, Vec2d, Vec3d};
 use crate::libslic3r::{cpp_min, lerp, scaled_epsilon, scaling_factor, EPSILON};
 use crate::print_config::enums::{OverhangFanThreshold, SeamScarfType, SupportType, WallSequence};
-use crate::shortest_path::chain_and_reorder_extrusion_entities;
+use crate::shortest_path::{chain_and_reorder_extrusion_entities, ChainedEntity, ReversedEntities};
 
 /// `scale_(val)`: a double.
 fn scale_(val: f64) -> f64 {
@@ -404,7 +404,7 @@ impl<'a> GCode<'a> {
         let mut gcode = String::new();
         let extrusion_name = if ironing { "ironing" } else { "infill" };
         for (region_id, region) in by_region.iter().enumerate() {
-            let mut extrusions: Vec<ExtrusionEntityType> = Vec::new();
+            let mut extrusions: Vec<(u64, ExtrusionEntityType)> = Vec::new();
             for ee in &region.infills {
                 let role = match ee {
                     ExtrusionEntityRef::Entity(entity) => entity_role(entity),
@@ -412,8 +412,10 @@ impl<'a> GCode<'a> {
                 };
                 if (role == ExtrusionRole::Ironing) == ironing {
                     extrusions.push(match ee {
-                        ExtrusionEntityRef::Entity(entity) => (*entity).clone(),
-                        ExtrusionEntityRef::Collection(collection) => ExtrusionEntityType::Collection(Box::new((*collection).clone())),
+                        ExtrusionEntityRef::Entity(entity) => (ReversedEntities::key(*entity), (*entity).clone()),
+                        ExtrusionEntityRef::Collection(collection) => {
+                            (ReversedEntities::key(*collection), ExtrusionEntityType::Collection(Box::new((*collection).clone())))
+                        }
                     });
                 }
             }
@@ -421,8 +423,7 @@ impl<'a> GCode<'a> {
                 continue;
             }
             self.apply_region_config(region_id);
-            chain_and_reorder_extrusion_entities(&mut extrusions, Some(&self.m_last_pos));
-            for fill in &extrusions {
+            for ChainedEntity { entity: fill, .. } in &self.m_reversed.chain_and_reorder(extrusions.into_iter(), false, &self.m_last_pos) {
                 if let ExtrusionEntityType::Collection(eec) = fill {
                     for ee in &eec.chained_path_from_self(&self.m_last_pos, ExtrusionRole::Mixed).entities {
                         gcode += &self.extrude_entity(ee, extrusion_name, -1.)?;

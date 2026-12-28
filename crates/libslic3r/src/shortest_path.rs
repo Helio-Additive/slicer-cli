@@ -1622,6 +1622,73 @@ pub fn chain_and_reorder_extrusion_entities(
     reorder_extrusion_entities(entities, &chain);
 }
 
+/// Which extrusions of the print the export has turned around.
+///
+/// `chain_and_reorder_extrusion_entities()` gets pointers from `GCode::extrude_infill()` and `GCode::extrude_support()` and
+/// reverses the print's own extrusions, so the next copy of the object starts from the turned ones. The print is not changed
+/// here: this remembers the turned extrusions by their address, or by [`Self::key_within`] for those of a collection.
+#[derive(Debug, Clone, Default)]
+pub struct ReversedEntities(std::collections::HashSet<u64>);
+
+/// An extrusion as [`ReversedEntities::chain_and_reorder`] leaves it.
+pub struct ChainedEntity {
+    pub entity: ExtrusionEntityType,
+    pub key: u64,
+    /// Whether it is turned around compared with the one of the print.
+    pub reversed: bool,
+}
+
+impl ReversedEntities {
+    /// The key of an extrusion of the print.
+    pub fn key<T>(entity: &T) -> u64 {
+        entity as *const T as u64
+    }
+
+    /// The key of extrusion `index` of the collection `parent`, which has `len` of them in the order it has now.
+    pub fn key_within(parent: &ChainedEntity, index: usize, len: usize) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        (parent.key, if parent.reversed { len - 1 - index } else { index }).hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// `chain_and_reorder_extrusion_entities()` of the extrusions with their keys. `within_reversed` is whether they are the
+    /// extrusions of a collection that is turned around.
+    /// INFILL_REVERSED_IN_PLACE (on unless =0): =0 starts every copy from the extrusions as they were sliced.
+    pub fn chain_and_reorder(
+        &mut self,
+        entities: impl Iterator<Item = (u64, ExtrusionEntityType)>,
+        within_reversed: bool,
+        start_near: &Point,
+    ) -> Vec<ChainedEntity> {
+        let engine = crate::engine::engine();
+        let (keys, entities): (Vec<u64>, Vec<ExtrusionEntityType>) = entities
+            .filter(|(_, entity)| engine.extrusion_entity_has_endpoints(entity))
+            .map(|(key, mut entity)| {
+                if self.0.contains(&key) {
+                    entity_reverse(&mut entity);
+                }
+                (key, entity)
+            })
+            .unzip();
+        let chain = chain_extrusion_entities(&entities, Some(start_near));
+        if crate::faithful_gate("INFILL_REVERSED_IN_PLACE") {
+            for &(idx, _) in chain.iter().filter(|(_, reversed)| *reversed) {
+                if !self.0.remove(&keys[idx]) {
+                    self.0.insert(keys[idx]);
+                }
+            }
+        }
+        let mut entities = entities;
+        reorder_extrusion_entities(&mut entities, &chain);
+        entities
+            .into_iter()
+            .zip(&chain)
+            .map(|(entity, &(idx, _))| ChainedEntity { entity, key: keys[idx], reversed: self.0.contains(&keys[idx]) != within_reversed })
+            .collect()
+    }
+}
+
 /// Which entities Bambu Studio's `chain_and_reorder_extrusion_entities()` keeps (ShortestPath.cpp:1033-1035).
 pub fn extrusion_entity_has_endpoints_bambu(entity: &ExtrusionEntityType) -> bool {
     match entity {
