@@ -1028,7 +1028,7 @@ impl AutoOrienter {
     /// through eigen-min (fused differences), the norms and the Eigen expressions of the moments unfused, the float
     /// normalization and dot through eigen-min (R1043).
     pub fn add_principal_axes(&mut self, its: &crate::normal_utils::indexed_triangle_set) {
-        use eigen_min::core::dot::{dot3f, normalized3f};
+        use crate::geometry::geometry::eigen::{vec3f_dot as dot3f, vec3f_normalized as normalized3f};
         use eigen_min::eigenvalues::self_adjoint_eigen_solver::{ComputationInfo, SelfAdjointEigenSolver3};
         use eigen_min::geometry::ortho_methods::cross3;
         let mut total_area = 0.0f64;
@@ -1107,7 +1107,7 @@ impl AutoOrienter {
         its: &crate::normal_utils::indexed_triangle_set,
         hull: &crate::normal_utils::indexed_triangle_set,
     ) {
-        use eigen_min::core::dot::dot3f;
+        use crate::geometry::geometry::eigen::vec3f_dot as dot3f;
         let o = [orientation.x, orientation.y, orientation.z];
         let proj = |its: &crate::normal_utils::indexed_triangle_set, i: usize, k: usize| -> f32 {
             let v = its.vertices[its.indices[i][k] as usize];
@@ -1250,7 +1250,7 @@ impl AutoOrienter {
     /// overhang faces' normals projected on XY (unit, scaled by the area), their sum normalized; snapped to -X when
     /// close. `num_faces` is the member `areas`' size, as in the pin (R1044).
     pub fn find_cooling_direction(&self, euler_angles: crate::geometry::geometry::Vec3d, areas_in: &DVector<f32>, mesh: &crate::model::ModelMesh) -> crate::geometry::geometry::Vec3d {
-        use eigen_min::core::dot::normalized3f;
+        use crate::geometry::geometry::eigen::vec3f_normalized as normalized3f;
         let num_faces = self.areas.len();
         let area_thres = 0.0f32;
         let left_direction = [-1.0f32, 0.0, 0.0];
@@ -1580,7 +1580,7 @@ impl AutoOrienter {
         self.areas_cooling = first_cost.areas_cooling.clone();
         // Orient.cpp:166-178 — `abs` of a float is the float overload; `x.dot(n1)` a Vec3f dot (the third product
         // fused); EPSILON a double, so the comparisons are in double.
-        use eigen_min::core::dot::dot3f;
+        use crate::geometry::geometry::eigen::vec3f_dot as dot3f;
         let dot_n1 = |v: &Vec3f| dot3f(&[v.x, v.y, v.z], &[n1.x, n1.y, n1.z]);
         let first_unprint = first_cost.unprintability;
         let first_key = first.key;
@@ -1719,7 +1719,7 @@ fn cooling_mesh_copy(euler_angles: crate::geometry::geometry::Vec3d, mesh: &crat
 /// sum, `tmp += a * b`), the first maximum, and the sum along the machine's direction (dot > 0.999). None when the
 /// best is within 1 of the machine's (the pin then keeps the machine's direction, or does not rotate).
 fn best_cooling_direction(face_normals: &[Vec3f], num_faces: usize, weight: impl Fn(usize) -> f32, machine: [f32; 3]) -> Option<[f32; 3]> {
-    use eigen_min::core::dot::dot3f;
+    use crate::geometry::geometry::eigen::vec3f_dot as dot3f;
     let sample_nums = 180usize;
     let mut best_direction = [0.0f32; 3];
     let mut overhang_projected_max = 0.0f32;
@@ -1757,7 +1757,7 @@ fn best_cooling_direction(face_normals: &[Vec3f], num_faces: usize, weight: impl
 /// directions, and the mesh rotated about Z (rotation_from_two_vectors from the best to the machine's direction)
 /// unless the best is within 1 of the machine's (R1044).
 pub fn orient_for_cooling(mesh: &mut crate::model::ModelMesh, fan_dir: FanDirection) {
-    use eigen_min::core::dot::dot3f;
+    use crate::geometry::geometry::eigen::vec3f_dot as dot3f;
     use eigen_min::geometry::ortho_methods::cross3;
     let machine_cool_dir: [f32; 3] = match fan_dir {
         FanDirection::FdUndefine => [0.0, 0.0, 0.0],

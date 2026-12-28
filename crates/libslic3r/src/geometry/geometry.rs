@@ -2605,10 +2605,52 @@ pub mod eigen {
         *v = normalized3(v);
     }
 
-    /// `a.dot(b)` of two `Vec3d` (eigen-min core/dot.rs).
+    /// `a.dot(b)` of two `Vec3d` ([`vec3d_dot`]).
     #[inline]
     pub fn dot3(a: &Vec3d, b: &Vec3d) -> f64 {
-        em_dot::dot3(&v3(a), &v3(b))
+        vec3d_dot(&v3(a), &v3(b))
+    }
+
+    /// EIGEN_3_3_DOT (faithful): `Vec3d::dot` and `Vec3f::dot` of the engine built with Eigen 3.3
+    /// ([`crate::engine::Engine::eigen_3_3`]), read from the disassembly of its build. `=0`: those of Eigen 5 for every
+    /// engine, which moved a ray that starts in the plane of a face to the other side of it.
+    #[inline]
+    fn eigen_3_3_dot() -> bool {
+        static GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        crate::engine::eigen_3_3() && *GATE.get_or_init(|| crate::faithful_gate("EIGEN_3_3_DOT"))
+    }
+
+    /// `Vec3d::dot`: Eigen 5 fuses the third product into the sum of the first two (eigen-min core/dot.rs), Eigen 3.3
+    /// adds it, `(x + y) + z`.
+    #[inline]
+    pub fn vec3d_dot(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+        if eigen_3_3_dot() {
+            return (a[0] * b[0] + a[1] * b[1]) + a[2] * b[2];
+        }
+        em_dot::dot3(a, b)
+    }
+
+    /// `Vec3f::dot`: Eigen 5 as [`vec3d_dot`], Eigen 3.3 `x + (y + z)`.
+    #[inline]
+    pub fn vec3f_dot(a: &[f32; 3], b: &[f32; 3]) -> f32 {
+        if eigen_3_3_dot() {
+            return a[0] * b[0] + (a[1] * b[1] + a[2] * b[2]);
+        }
+        em_dot::dot3f(a, b)
+    }
+
+    /// `Vec3f::normalized()`: the squares are added as in [`vec3f_dot`], unfused with either Eigen.
+    #[inline]
+    pub fn vec3f_normalized(v: &[f32; 3]) -> [f32; 3] {
+        if eigen_3_3_dot() {
+            let z = v[0] * v[0] + (v[1] * v[1] + v[2] * v[2]);
+            if z > 0.0 {
+                let l = z.sqrt();
+                return [v[0] / l, v[1] / l, v[2] / l];
+            }
+            return *v;
+        }
+        em_dot::normalized3f(v)
     }
 
     /// `a.cross(b)` (eigen-min geometry/ortho_methods.rs).

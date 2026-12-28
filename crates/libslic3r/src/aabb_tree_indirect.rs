@@ -701,9 +701,8 @@ fn cross_product(a: &Point3F, b: &Point3F) -> Point3F {
 /// Dot product of two 3D vectors
 /// AABBTreeIndirect.hpp:324 (inline)
 fn dot_product(a: &Point3F, b: &Point3F) -> f64 {
-    // `Vec3d::dot` as `fma(a.z, b.z, a.x * b.x + a.y * b.y)` (the order found
-    // for `Vec3f`, R880).
-    a.z.mul_add(b.z, a.x * b.x + a.y * b.y)
+    // `Vec3d::dot` in the order of the engine's Eigen
+    crate::geometry::geometry::eigen::vec3d_dot(&[a.x, a.y, a.z], &[b.x, b.y, b.z])
 }
 
 // ---------------------------------------------------------------------------
@@ -1813,10 +1812,10 @@ pub fn build_aabb_tree_over_indexed_triangle_set_f(vertices: &[Vec3f], faces: &[
     out
 }
 
-/// `Vec3f::dot`, `fma(a.z, b.z, a.x * b.x + a.y * b.y)` (R880)
+/// `Vec3f::dot` in the order of the engine's Eigen
 #[inline]
 fn dot_f(a: &Vec3f, b: &Vec3f) -> f32 {
-    a.z.mul_add(b.z, a.x * b.x + a.y * b.y)
+    crate::geometry::geometry::eigen::vec3f_dot(&[a.x, a.y, a.z], &[b.x, b.y, b.z])
 }
 
 /// AABBTreeIndirect.hpp:473-521 `closest_point_to_triangle` with `Vector = Vec3f`

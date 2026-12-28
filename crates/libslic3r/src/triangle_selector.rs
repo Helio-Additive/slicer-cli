@@ -1228,10 +1228,10 @@ fn eigen_fp() -> bool {
     crate::faithful_gate("TS_EIGEN_FP")
 }
 
-/// `Vec3f::dot` as the C++ build evaluates it (R880)
+/// `Vec3f::dot` as the C++ build evaluates it (R880), in the order of the engine's Eigen
 #[inline]
 fn eigen_dot_f32(a: &Vec3f, b: &Vec3f) -> f32 {
-    a.z.mul_add(b.z, a.x * b.x + a.y * b.y)
+    crate::geometry::geometry::eigen::vec3f_dot(&[a.x, a.y, a.z], &[b.x, b.y, b.z])
 }
 
 // TriangleSelector.cpp:224-243
