@@ -18,6 +18,19 @@ pub struct AppliedRegion {
     pub config: std::sync::Arc<crate::print_config::config_def::DynamicPrintConfig>,
     /// PerimeterGenerator.cpp:268-276 `is_enable_overhang_speed()`, for an engine whose print has the settings it reads.
     pub enables_overhang_speed: Option<bool>,
+    /// Print.cpp:3615-3618 `Print::get_process_config_idx()` of the filaments, and of one past the last. Empty for an engine
+    /// whose layers read the applied config themselves.
+    pub process_config_idx: Vec<usize>,
+    /// Fill.cpp:356-361: the filament's `filament_bridge_speed`, where the floating vertical shells of the region print at it.
+    pub floating_shell_bridge_speed: Option<f64>,
+}
+
+impl AppliedRegion {
+    /// `config.<key>.get_at(get_process_config_idx(filament_id))`
+    fn speed(&self, key: &str, filament_id: u32) -> Option<f64> {
+        let index = self.process_config_idx.get(filament_id as usize).or(self.process_config_idx.last())?;
+        crate::config::ConfigOptionResolver::option(&*self.config, key).is_some().then(|| crate::gcode::wipe_tower::get_at(&crate::gcode::wipe_tower::cfg_floats(&self.config, key), *index))
+    }
 }
 
 impl fmt::Debug for AppliedRegion {
@@ -654,6 +667,14 @@ impl PrintRegionConfig {
     pub fn is_hollow(&self) -> bool {
         // PrintConfig.hpp:965
         self.fill_density == 0.0
+    }
+}
+
+impl PrintRegionConfig {
+    /// `<key>.get_at(get_process_config_idx(filament_id))` of the region; `typed` where the config was not made from an applied
+    /// region.
+    pub fn speed_at(&self, key: &str, filament_id: u32, typed: CoordF) -> CoordF {
+        self.applied.as_ref().and_then(|region| region.speed(key, filament_id)).unwrap_or(typed)
     }
 }
 

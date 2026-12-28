@@ -835,33 +835,33 @@ fn group_fills_lower(
                 if !params.bridge {
                     // Fill.cpp:332-333
                     if params.extrusion_role == ExtrusionRole::InternalInfill {
-                        params.sparse_infill_speed = region_config.infill_speed as f32;
+                        params.sparse_infill_speed = region_config.speed_at("sparse_infill_speed", params.extruder, region_config.infill_speed) as f32;
                     // Fill.cpp:334-335
                     } else if params.extrusion_role == ExtrusionRole::TopSolidInfill {
-                        params.top_surface_speed = region_config.top_solid_infill_speed as f32;
+                        params.top_surface_speed = region_config.speed_at("top_surface_speed", params.extruder, region_config.top_solid_infill_speed) as f32;
                     // Fill.cpp:336-337
                     } else if params.extrusion_role == ExtrusionRole::SolidInfill {
-                        params.solid_infill_speed = region_config.solid_infill_speed as f32;
+                        params.solid_infill_speed = region_config.speed_at("internal_solid_infill_speed", params.extruder, region_config.solid_infill_speed) as f32;
                     // Fill.cpp:338-347
                     } else if params.extrusion_role == ExtrusionRole::FloatingVerticalShell {
-                        // Fill.cpp:339 — int filament_id = sparse_infill_filament - 1;
-                        // (only feeds the get_at index, which collapses here)
-                        let _filament_id = region_config.sparse_infill_filament as i32 - 1;
                         // Fill.cpp:340-341 — layerm.layer()->object()->print()->config()
                         // (layerm.layer() == layer)
                         let print_config = object.print().config();
-                        let use_filament_bridge_speed =
-                            print_config.filament_enable_overhang_speed;
+                        let applied = region_config.applied.as_ref().filter(|region| !region.process_config_idx.is_empty());
+                        let filament_bridge_speed = match applied {
+                            Some(region) => region.floating_shell_bridge_speed,
+                            None => print_config.filament_enable_overhang_speed.then_some(print_config.filament_bridge_speed),
+                        };
                         // Fill.cpp:343-346
-                        if use_filament_bridge_speed {
-                            params.solid_infill_speed = print_config.filament_bridge_speed as f32;
+                        if let Some(speed) = filament_bridge_speed {
+                            params.solid_infill_speed = speed as f32;
                         } else {
-                            params.solid_infill_speed = region_config.bridge_speed as f32;
+                            params.solid_infill_speed = region_config.speed_at("bridge_speed", params.extruder, region_config.bridge_speed) as f32;
                         }
                     }
                 } else if keys_of_pin && params.extrusion_role == ExtrusionRole::BridgeInfill {
                     // Fill.cpp:365-367 (7aff212)
-                    params.bridge_speed = region_config.bridge_speed as f32;
+                    params.bridge_speed = region_config.speed_at("bridge_speed", params.extruder, region_config.bridge_speed) as f32;
                 }
                 // Calculate flow spacing for infill pattern generation.
                 // Fill.cpp:277-294

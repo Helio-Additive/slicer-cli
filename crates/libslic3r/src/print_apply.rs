@@ -1463,18 +1463,11 @@ pub fn verify_update_print_object_regions(
     }
 
     // Verify and / or update PrintRegions produced by fuzzy skin painting.
-    let disabled_fuzzy = crate::print_config::enums::FuzzySkinType::Disabled_fuzzy as i32;
-    let all_fuzzy = crate::print_config::enums::FuzzySkinType::All as i32;
     for layer_range in &print_object_regions.layer_ranges {
         for region in &layer_range.fuzzy_skin_painted_regions {
             let parent_print_region = region.parent_print_object_region(layer_range).expect("parent region");
             let mut cfg = parent_print_region.borrow().config().clone();
-            let v = cfg.option("fuzzy_skin").and_then(|o| o.get_int().ok()).unwrap_or(0);
-            if v != disabled_fuzzy {
-                if let Ok(Some(o)) = cfg.option_mut("fuzzy_skin", false) {
-                    let _ = o.set_int(all_fuzzy);
-                }
-            }
+            fuzzy_skin_of_paint(&mut cfg);
             if !update_region(region.region.as_ref().unwrap(), cfg, callback_invalidate) {
                 return false;
             }
@@ -1671,6 +1664,16 @@ const KEYS_EXTRUDERS: [&str; 3] = ["sparse_infill_filament", "solid_infill_filam
 /// (`DynamicConfig::opt<ConfigOptionInt>`).
 fn opt_config_int(config: &DynamicPrintConfig, key: &str) -> Option<i32> {
     config.option(key).and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionInt>()).map(|o| o.value)
+}
+
+/// `if (cfg.fuzzy_skin.value != FuzzySkinType::Disabled_fuzzy) cfg.fuzzy_skin.value = FuzzySkinType::All;` (PrintApply.cpp), by
+/// the names of the values: OrcaSlicer's enum has `Hole` before `All`.
+fn fuzzy_skin_of_paint(config: &mut DynamicPrintConfig) {
+    if let Ok(Some(option)) = config.option_mut("fuzzy_skin", false) {
+        if option.serialize().map_or(true, |name| name != "disabled_fuzzy") {
+            let _ = option.deserialize("all", false);
+        }
+    }
 }
 
 /// PrintObject.cpp:3644-3678 `static void apply_to_print_region_config(PrintRegionConfig &out, const
@@ -2275,16 +2278,6 @@ pub fn generate_print_object_regions(
     }
 
     if has_painted_fuzzy_skin {
-        let disabled_fuzzy = crate::print_config::enums::FuzzySkinType::Disabled_fuzzy as i32;
-        let all_fuzzy = crate::print_config::enums::FuzzySkinType::All as i32;
-        let fuzzy_all = |cfg: &mut PrintRegionConfig| {
-            let v = cfg.option("fuzzy_skin").and_then(|o| o.get_int().ok()).unwrap_or(0);
-            if v != disabled_fuzzy {
-                if let Ok(Some(o)) = cfg.option_mut("fuzzy_skin", false) {
-                    let _ = o.set_int(all_fuzzy);
-                }
-            }
-        };
         for ilr in 0..out.layer_ranges.len() {
             // FuzzySkinPaintedRegion can override different parts of the Layer than PaintedRegions,
             // so FuzzySkinPaintedRegion has to point to both VolumeRegion and PaintedRegion.
@@ -2296,7 +2289,7 @@ pub fn generate_print_object_regions(
                 };
                 if is_part_or_modifier {
                     let mut cfg = parent_region.as_ref().unwrap().borrow().config().clone();
-                    fuzzy_all(&mut cfg);
+                    fuzzy_skin_of_paint(&mut cfg);
                     let region = get_create_region(&mut out.all_regions, cfg, ObjectID::default_invalid());
                     out.layer_ranges[ilr].fuzzy_skin_painted_regions.push(FuzzySkinPaintedRegion {
                         parent_type: FuzzySkinParentType::VolumeRegion,
@@ -2309,7 +2302,7 @@ pub fn generate_print_object_regions(
             for parent_painted_regions_id in 0..out.layer_ranges[ilr].painted_regions.len() {
                 let parent_region = out.layer_ranges[ilr].painted_regions[parent_painted_regions_id].region.clone();
                 let mut cfg = parent_region.as_ref().unwrap().borrow().config().clone();
-                fuzzy_all(&mut cfg);
+                fuzzy_skin_of_paint(&mut cfg);
                 let region = get_create_region(&mut out.all_regions, cfg, ObjectID::default_invalid());
                 out.layer_ranges[ilr].fuzzy_skin_painted_regions.push(FuzzySkinPaintedRegion {
                     parent_type: FuzzySkinParentType::PaintedRegion,

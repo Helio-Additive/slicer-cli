@@ -279,12 +279,28 @@ fn live_region_config(native: &DynamicPrintConfig, print: &pf::Print, base: &Pri
     if crate::faithful_gate("REGION_OWN_SETTINGS") {
         let known = ["override_process_overhang_speed", "filament_enable_overhang_speed", "filament_volume_map", "extruder_type", "printer_extruder_variant"];
         let reads = native.has("enable_overhang_speed") && known.iter().all(|key| print.config().has(key));
+        // Gate REGION_SPEED_OF_NOZZLE (`=0`: one speed for all the nozzles, a list of a part's own is not read).
+        let speeds = reads && crate::faithful_gate("REGION_SPEED_OF_NOZZLE");
+        let filaments = crate::gcode::wipe_tower::cfg_ints(print.config(), "filament_map").len() as u32;
         live.applied = Some(crate::region_config::AppliedRegion {
             config: Arc::new(native.clone()),
             enables_overhang_speed: reads.then(|| crate::perimeter_generator::is_enable_overhang_speed(print, native)),
+            process_config_idx: if speeds { (0..=filaments).map(|id| print.get_process_config_idx(id)).collect() } else { Vec::new() },
+            floating_shell_bridge_speed: if speeds { floating_shell_bridge_speed(print, native) } else { None },
         });
     }
     Ok(live)
+}
+
+/// Fill.cpp:356-361 for the region `config`: the filament's bridge speed, None where the region's own is taken.
+fn floating_shell_bridge_speed(print: &pf::Print, config: &DynamicPrintConfig) -> Option<f64> {
+    use crate::gcode::wipe_tower::{cfg_bools, cfg_floats, get_at};
+    if !["filament_enable_overhang_speed", "filament_bridge_speed"].iter().all(|key| print.config().has(key)) {
+        return None;
+    }
+    let filament_id = (config.option("sparse_infill_filament")?.get_int().ok()? - 1) as u32;
+    let use_filament_bridge_speed = get_at(&cfg_bools(print.config(), "filament_enable_overhang_speed"), print.get_filament_config_idx(filament_id));
+    use_filament_bridge_speed.then(|| get_at(&cfg_floats(print.config(), "filament_bridge_speed"), print.get_process_config_idx(filament_id)))
 }
 
 /// The live form of an object's config (PrintObject.cpp:3627-3639 `object_config_from_model_object`).

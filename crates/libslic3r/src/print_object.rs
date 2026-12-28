@@ -9406,7 +9406,7 @@ pub mod faithful {
         let filament_extruders = crate::gcode::wipe_tower::cfg_floats(&print_config, "filament_diameter").len();
         object_config = crate::print_apply::object_config_from_model_object(&object_config, model_object, filament_extruders, &mut variant_index);
 
-        let has_brim = cfg_int(&object_config, "brim_type") != BrimType::BtNoBrim as i32 && cfg_float(&object_config, "brim_width") > 0.;
+        let has_brim = object_config.opt_serialize("brim_type").map_or(true, |name| name != "no_brim") && cfg_float(&object_config, "brim_width") > 0.;
         let mut object_extruders: Vec<u32> = Vec::new();
         for model_volume in &model_object.volumes {
             if model_volume.is_model_part() {

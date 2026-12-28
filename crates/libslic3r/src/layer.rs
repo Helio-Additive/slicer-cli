@@ -1348,7 +1348,7 @@ impl LayerRegion {
             // PerimeterGenerator.cpp:1275-1276
             brim_outer_only: object_config.brim_type == crate::print_config::BrimType::OuterOnly && object_config.brim_width > 0.,
             // PerimeterGenerator.cpp:895 `config->gap_infill_speed`
-            gap_infill_speed: config.gap_fill_speed,
+            gap_infill_speed: config.speed_at("gap_infill_speed", (config.wall_filament as u32).saturating_sub(1), config.gap_fill_speed),
             // PerimeterGenerator.cpp:1378 `config->filter_out_gap_fill`
             filter_out_gap_fill: config.filter_out_gap_fill,
             // LayerRegion.cpp:153-156, 168
@@ -2654,7 +2654,7 @@ impl Layer {
     //
     // Porting notes (Rust PrintRegionConfig field-name mapping):
     //   wall_loops           -> perimeters
-    //   inner_wall_speed     -> perimeter_speed (C++ per-extruder .get_at(get_process_config_idx(wall_filament)); Rust scalar)
+    //   inner_wall_speed     -> perimeter_speed (per nozzle: `PrintRegionConfig::speed_at`)
     //   outer_wall_speed     -> external_perimeter_speed (same per-extruder note)
     //   gap_infill_speed     -> gap_fill_speed (same per-extruder note)
     //   detect_overhang_wall -> overhangs
@@ -2667,6 +2667,8 @@ impl Layer {
         config: &PrintRegionConfig,
         other_config: &PrintRegionConfig,
     ) -> bool {
+        // `<key>.get_at(get_process_config_idx(config.wall_filament))`: the pin does not subtract one from the filament.
+        let speed = |config: &PrintRegionConfig, key: &str, typed: f64| config.speed_at(key, config.wall_filament as u32, typed);
         // Layer.cpp:175
         config.wall_filament == other_config.wall_filament
             // Layer.cpp:176
@@ -2674,14 +2676,15 @@ impl Layer {
             // Layer.cpp:177
             && config.wall_sequence == other_config.wall_sequence
             // Layer.cpp:178
-            && config.perimeter_speed == other_config.perimeter_speed
+            && speed(config, "inner_wall_speed", config.perimeter_speed) == speed(other_config, "inner_wall_speed", other_config.perimeter_speed)
             // Layer.cpp:179
-            && config.external_perimeter_speed == other_config.external_perimeter_speed
+            && speed(config, "outer_wall_speed", config.external_perimeter_speed) == speed(other_config, "outer_wall_speed", other_config.external_perimeter_speed)
             // Layer.cpp:180
-            && config.gap_fill_speed == other_config.gap_fill_speed
+            && speed(config, "gap_infill_speed", config.gap_fill_speed) == speed(other_config, "gap_infill_speed", other_config.gap_fill_speed)
             // Layer.cpp:181 `bridge_speed.get_at(get_process_config_idx(wall_filament))`: regions with
             // different bridge speeds are not merged (gate LAYER_COMPATIBLE_BRIDGE_SPEED; off = R927).
-            && (!crate::faithful_gate("LAYER_COMPATIBLE_BRIDGE_SPEED") || config.bridge_speed == other_config.bridge_speed)
+            && (!crate::faithful_gate("LAYER_COMPATIBLE_BRIDGE_SPEED") 
+                || speed(config, "bridge_speed", config.bridge_speed) == speed(other_config, "bridge_speed", other_config.bridge_speed))
             // Layer.cpp:182
             && config.overhangs == other_config.overhangs
             // Layer.cpp:183
