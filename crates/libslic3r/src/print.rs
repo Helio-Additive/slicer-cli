@@ -248,6 +248,8 @@ pub struct Print {
     /// statistics of `--export-statistics` where they are asked for too.
     pub keeps_exported_plate: Option<crate::app_slice::run_exports::KeepPlate>,
     exported_plate: std::sync::Mutex<Option<crate::app_slice::run_exports::ExportedPlate>>,
+    /// What the `thumbnail_cb` of `export_gcode` draws, for the G-code of a printer that is not a Bambu Lab one.
+    pub gcode_thumbnails: Vec<crate::gcode::thumbnail_data::ThumbnailData>,
     /// The extrusions the export has turned around: the slicing data written after it has them so.
     pub reversed_by_export: std::sync::Mutex<crate::shortest_path::ReversedEntities>,
 
@@ -902,6 +904,7 @@ impl Print {
             export_timelapse_warning_code: std::sync::Mutex::new(None),
             reversed_by_export: Default::default(),
             keeps_exported_plate: None,
+            gcode_thumbnails: Vec::new(),
             exported_plate: std::sync::Mutex::new(None),
             live_brim_islands_area: Vec::new(),
             live_skirt_convex_hull: Vec::new(),

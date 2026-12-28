@@ -16274,7 +16274,7 @@ pub mod gcode_class {
 
     /// `boost::beast::detail::base64::encode` (boost/beast/core/detail/base64.ipp): the standard
     /// alphabet, `=` padding.
-    fn base64_encode(src: &[u8]) -> String {
+    pub(crate) fn base64_encode(src: &[u8]) -> String {
         const TAB: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut out = String::with_capacity(4 * src.len().div_ceil(3));
         let mut i = 0;
@@ -16906,6 +16906,8 @@ pub mod gcode_class {
         pub m_objsWithBrim: std::collections::BTreeSet<usize>,
         /// `std::set<ObjectID> m_objSupportsWithBrim`: indicates the objs' supports with brim
         pub m_objSupportsWithBrim: std::collections::BTreeSet<usize>,
+        /// What `thumbnail_cb` of `_do_export` draws: the pictures of the plate for a printer that shows them.
+        pub m_thumbnails: Vec<crate::gcode::thumbnail_data::ThumbnailData>,
     }
 
     impl<'a> Default for GCode<'a> {
@@ -17004,6 +17006,7 @@ pub mod gcode_class {
                 m_last_obj_copy: None,
                 m_objsWithBrim: Default::default(),
                 m_objSupportsWithBrim: Default::default(),
+                m_thumbnails: Vec::new(),
             }
         }
 

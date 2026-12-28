@@ -1156,6 +1156,7 @@ fn loaded_run<'a>(
         project: settings,
         members,
         origins: (0..count).map(|index| layout.grid_origin(index)).collect(),
+        printer_changed: printer_change,
         loaded_like_desktop,
         to_be_arranged: false,
     })
@@ -1681,6 +1682,7 @@ fn slice_loaded_plate(
             return Err(anyhow::Error::new(GcodePathConflictRefusal::new(&conflict, false, &print.tower_misfit)));
         }
     }
+    super::run_exports::draw_gcode_thumbnails(job.exports, &mut print, &applied);
     info!("Exporting G-code...");
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent).with_context(|| format!("Failed to create output directory {parent:?}"))?;

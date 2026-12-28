@@ -334,6 +334,55 @@ impl Default for MZ_Archive {
 
 // miniz_extension.cpp:159  } // namespace Slic3r
 
+/// miniz.c 2102-2179 `tdefl_write_image_to_png_file_in_memory_ex` of an RGBA image. `level` is the C++ one as a `mz_uint`:
+/// `MZ_DEFAULT_COMPRESSION` (-1) is the highest. `flip` writes the last row first.
+pub fn tdefl_write_image_to_png_file_in_memory_ex(image: &[u8], w: usize, h: usize, level: u32, flip: bool) -> Option<Vec<u8>> {
+    use miniz_oxide::deflate::core::{compress_to_output, deflate_flags::TDEFL_WRITE_ZLIB_HEADER, CompressorOxide, TDEFLFlush, TDEFLStatus};
+    const TDEFL_PNG_NUM_PROBES: [u32; 11] = [0, 1, 6, 32, 16, 32, 128, 256, 512, 768, 1500];
+    const HEADER: usize = 41;
+    let bpl = w * 4;
+    if bpl == 0 || image.len() < bpl * h {
+        return None;
+    }
+    let mut png = vec![0u8; HEADER];
+    // compress image data
+    let mut comp = CompressorOxide::new(TDEFL_PNG_NUM_PROBES[level.min(10) as usize] | TDEFL_WRITE_ZLIB_HEADER);
+    let mut put = |bytes: &[u8], flush| {
+        let written = |out: &[u8]| {
+            png.extend_from_slice(out);
+            true
+        };
+        compress_to_output(&mut comp, bytes, flush, written).0
+    };
+    for y in 0..h {
+        let row = if flip { h - 1 - y } else { y } * bpl;
+        put(&[0], TDEFLFlush::None);
+        put(&image[row..row + bpl], TDEFLFlush::None);
+    }
+    if put(&[], TDEFLFlush::Finish) != TDEFLStatus::Done {
+        return None;
+    }
+    // miniz_oxide states the compression level in the stream's second byte, miniz.c always 0x01 (1250-1254).
+    png[HEADER..HEADER + 2].copy_from_slice(&[0x78, 0x01]);
+    // write real header
+    let len = ((png.len() - HEADER) as u32).to_be_bytes();
+    let (w, h) = ((w as u32).to_be_bytes(), (h as u32).to_be_bytes());
+    png[..16].copy_from_slice(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR");
+    png[16..29].copy_from_slice(&[0, 0, w[2], w[3], 0, 0, h[2], h[3], 8, 6, 0, 0, 0]);
+    png[33..37].copy_from_slice(&len);
+    png[37..41].copy_from_slice(b"IDAT");
+    let mut crc = flate2::Crc::new();
+    crc.update(&png[12..29]);
+    let head = crc.sum().to_be_bytes();
+    png[29..33].copy_from_slice(&head);
+    // write footer (IDAT CRC-32, followed by IEND chunk)
+    crc.reset();
+    crc.update(&png[37..]);
+    png.extend_from_slice(&crc.sum().to_be_bytes());
+    png.extend_from_slice(b"\0\0\0\0IEND\xae\x42\x60\x82");
+    Some(png)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

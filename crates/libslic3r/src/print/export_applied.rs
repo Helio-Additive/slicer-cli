@@ -229,6 +229,7 @@ impl super::Print {
         let [origin_x, origin_y, _] = applied.get_plate_origin();
         let mut gcode = GCode::new();
         gcode.m_seam_placers = &seam_placers;
+        gcode.m_thumbnails = std::mem::take(&mut self.gcode_thumbnails);
         gcode.set_gcode_offset(origin_x, origin_y);
         // The lines of the layers are the print's (GCode.cpp 3888, 4033 `print.set_status(80, ...)`).
         if let Some(status) = self.status_callback.clone() {

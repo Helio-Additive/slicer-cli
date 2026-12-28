@@ -207,7 +207,9 @@ pub(crate) fn record_plate_for_export(plate: WrittenPlate<'_>, skip_useless_pick
         bb.min = libslic3r::geometry::Vec2d::new(min.x as f64 * scale - origin.0, min.y as f64 * scale - origin.1);
         bb.max = libslic3r::geometry::Vec2d::new(max.x as f64 * scale - origin.0, max.y as f64 * scale - origin.1);
         bb.defined = min.x < max.x && min.y < max.y;
-        add(BBoxData { id: (plate_id - 1).max(0) + 1000, name: "wipe_tower".to_owned(), ..Default::default() }, bb);
+        // The C++ sets neither the area nor the layer height of this box: they hold what the last object's left in their place.
+        let (area, layer_height) = exported.first_layer_boxes.last().map_or((0.0, 0.0), |of| (of.area * (scale * scale) as f32, of.layer_height));
+        add(BBoxData { id: (plate_id - 1).max(0) + 1000, name: "wipe_tower".to_owned(), area, layer_height, bbox: Vec::new() }, bb);
     }
     bbox.bbox_all = vec![bbox_all.min.x, bbox_all.min.y, bbox_all.max.x, bbox_all.max.y];
     for info in &pd.slice_filaments_info {

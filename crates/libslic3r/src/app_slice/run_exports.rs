@@ -8,7 +8,10 @@ use anyhow::Result;
 use serde_json::json;
 
 use crate::format::bbs_3mf::PlateData;
+use crate::config::ConfigOptionResolver;
+use crate::config_access::ConfigAccess;
 use crate::gcode::g_code_processor::GCodeProcessorResult;
+use crate::gcode::thumbnail_data::{ThumbnailData, Vec2ds};
 use crate::geometry::{BoundingBox, Point};
 use crate::model::Model;
 use crate::print::cached_data::{load_cached_data, LoadedSlicing};
@@ -71,6 +74,8 @@ pub struct LoadedRun<'a> {
     pub members: Vec<Option<Vec<(usize, usize)>>>,
     /// The origin of each plate in the project's scene.
     pub origins: Vec<(f64, f64)>,
+    /// `SettingsMerge::printer_changed`: the run slices for another printer than the project was saved for.
+    pub printer_changed: bool,
     /// `project_loaded_like_desktop`
     pub loaded_like_desktop: bool,
     /// The objects are not at their places yet: [`RunExports::model_arranged`] follows.
@@ -219,6 +224,12 @@ pub trait RunExports {
         SliceDataFolders::default()
     }
 
+    /// `gcode_thumbnail_callback` (src/cli_plate_pictures.cpp:113-136) and what the callback draws of the plate at
+    /// `plate_index`: a picture of each size for the G-code of a printer that is not a Bambu Lab one.
+    fn gcode_thumbnails(&self, _sizes: &Vec2ds, _plate_index: usize) -> Vec<ThumbnailData> {
+        Vec::new()
+    }
+
     /// Whether it states the statistics of `--export-statistics`.
     fn wants_statistics(&self) -> bool {
         false
@@ -230,6 +241,16 @@ pub trait RunExports {
 
     /// src/cli_slice_run.cpp:298-354 `export_slice_mode_project`, once every plate is sliced and before result.json.
     fn run_sliced(&self) -> ExportOutcome;
+}
+
+/// src/cli_plate_print.cpp:1236-1264: the thumbnails the G-code of the plate gets, drawn before it is written.
+pub(super) fn draw_gcode_thumbnails(exports: Option<&dyn RunExports>, print: &mut crate::print::Print, applied: &crate::print::faithful::Print) {
+    let config = applied.full_print_config();
+    // The two engines without the setting pass no callback (OrcaSlicer.cpp 7214, Snapmaker_Orca.cpp 5189).
+    let Some(exports) = exports.filter(|_| !applied.is_BBL_Printer() && config.has("thumbnail_size")) else { return };
+    let sizes = config.points("thumbnail_size").to_vec();
+    let plate_index = usize::try_from(applied.base.base.get_plate_index()).unwrap_or(0);
+    print.gcode_thumbnails = exports.gcode_thumbnails(&sizes, plate_index);
 }
 
 /// Hands a plate whose G-code is written to the exports of the run.

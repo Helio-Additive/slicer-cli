@@ -1,0 +1,9 @@
+[package]
+name = "gl-offscreen"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "An OpenGL context without a window to see, and the few OpenGL calls the plate pictures need, behind a safe interface"
+
+[dependencies]
+libloading = "0.8.9"

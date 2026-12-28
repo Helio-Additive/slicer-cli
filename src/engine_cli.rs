@@ -744,10 +744,6 @@ fn unported_refusal(o: &CliOptions) -> Option<String> {
     if let Some(refusal) = o.flags.iter().find_map(refused) {
         return Some(refusal);
     }
-    if !o.export_3mf.is_empty() && !o.no_plate_pictures {
-        let program = crate::engine_choice::current().cpp_program;
-        return Some(format!("{PROGRAM} draws no plate pictures yet: give --no-plate-pictures with --export-3mf, or use {program} for a project with pictures."));
-    }
     // A file the C++ program does not load either has its own refusal ([`unloadable_input`]).
     if o.input_files.iter().any(|file| crate::cli_file_info::model_file_kind(file).is_none()) {
         return None;

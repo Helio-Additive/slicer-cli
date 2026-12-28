@@ -9604,21 +9604,11 @@ impl _BBS_3MF_Exporter {
         true
     }
 
-    /// `tdefl_write_image_to_png_file_in_memory_ex(pixels, w, h, 4, &size, level, 1)`: an RGBA
+    /// `tdefl_write_image_to_png_file_in_memory_ex(pixels, w, h, 4, &size, MZ_DEFAULT_COMPRESSION, 1)`: an RGBA
     /// PNG of the rows bottom up.
-    ///
-    /// FIDELITY-NOTE: the PNG is encoded by `png_read_write::encode_png` (flate2), not by tdefl:
-    /// the same image, other compressed bytes.
     fn write_image_to_png_in_memory(pixels: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
-        let row = width * 4;
-        if pixels.len() < row * height {
-            return None;
-        }
-        let mut flipped: Vec<u8> = Vec::with_capacity(row * height);
-        for y in (0..height).rev() {
-            flipped.extend_from_slice(&pixels[y * row..(y + 1) * row]);
-        }
-        crate::png_read_write::encode_png(width, height, crate::png_read_write::PNG_COLOR_TYPE_RGB_ALPHA, &flipped)
+        const MZ_DEFAULT_COMPRESSION: i32 = -1;
+        crate::miniz_extension::tdefl_write_image_to_png_file_in_memory_ex(pixels, width, height, MZ_DEFAULT_COMPRESSION as u32, true)
     }
 
     /// bbs_3mf.cpp:7360-7424
@@ -11928,10 +11918,10 @@ pub fn layer_filament_lines(stream: &mut String, plate_data: &PlateData) {
         return;
     }
     stream.push_str(&format!("    <{LAYER_FILAMENT_LISTS_TAG}>\n"));
-    // FIDELITY-NOTE: the C++ iterates an unordered_map (its own hash order); the port writes the lists ordered by their
-    // filament sequence.
+    // FIDELITY-NOTE: the C++ iterates an unordered_map, whose newest entry stands first as long as no two share a bucket; the
+    // entries were made in the order of the layers (GCode.cpp 3721-3726).
     let mut entries: Vec<(&Vec<u32>, &Vec<(i32, i32)>)> = plate_data.layer_filaments.iter().collect();
-    entries.sort_by(|a, b| a.0.cmp(b.0));
+    entries.sort_by_key(|(_, ranges)| std::cmp::Reverse(ranges.first().map(|range| range.0)));
     for (sequence, ranges) in entries {
         let mut key_stream = String::new();
         add_vector(&mut key_stream, sequence);

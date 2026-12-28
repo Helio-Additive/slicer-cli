@@ -11,7 +11,7 @@ use libslic3r::app_slice::run_exports::{ExportOutcome, LoadedRun, PlatePictures,
 use libslic3r::app_slice::{cli_error_sentence, emit_event, PostSliceRefusal};
 use libslic3r::config::{ConfigBase, ConfigOptionInts, ConfigOptionResolver, ConfigOptionType};
 use libslic3r::format::bbs_3mf::{store_bbs_3mf, PlateData, PlateDataPtrs, SaveStrategy, StoreParams};
-use libslic3r::gcode::thumbnail_data::PlateBBoxData;
+use libslic3r::gcode::thumbnail_data::{PlateBBoxData, ThumbnailData, Vec2ds};
 use libslic3r::model::Model;
 use libslic3r::preset::Preset;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
@@ -21,7 +21,9 @@ use serde_json::json;
 use crate::cli_command_line::SliceRequest;
 use crate::cli_model_actions::{StlExport, CLI_EXPORT_STL_ERROR};
 use crate::cli_options::CliOptions;
+use crate::cli_plate_pictures::{draw_export_pictures, ExportPictures, ExportedPlates, GcodeThumbnails};
 use crate::cli_plate_report::{record_plate_for_export, PlateRecord};
+use crate::plate_pictures::Renderer;
 
 /// `CLI_EXPORT_3MF_ERROR` (Utils.hpp).
 const CLI_EXPORT_3MF_ERROR: i32 = -13;
@@ -100,6 +102,8 @@ struct KeptRun {
     plates: PlateDataPtrs,
     presets: Vec<Preset>,
     project: DynamicPrintConfig,
+    origins: Vec<(f64, f64)>,
+    printer_changed: bool,
     members: Vec<Option<Vec<(usize, usize)>>>,
     loaded_like_desktop: bool,
 }
@@ -116,6 +120,7 @@ pub(crate) struct Exports<'a> {
     given_settings: BTreeSet<String>,
     kept: RefCell<Option<KeptRun>>,
     written: RefCell<Vec<PlateRecord>>,
+    thumbnails: RefCell<GcodeThumbnails>,
     checked: Cell<bool>,
 }
 
@@ -129,7 +134,7 @@ impl<'a> Exports<'a> {
             None => Vec::new(),
         };
         let outdir = request.outputdir.clone().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or_else(|| PathBuf::from("."));
-        Self { request, options, outdir, plates, given_settings, kept: RefCell::default(), written: RefCell::default(), checked: Cell::new(false) }
+        Self { request, options, outdir, plates, given_settings, kept: RefCell::default(), written: RefCell::default(), thumbnails: RefCell::default(), checked: Cell::new(false) }
     }
 
     fn input_is_3mf(&self) -> bool {
@@ -159,6 +164,11 @@ impl<'a> Exports<'a> {
             return Err(RunStopped { code: 0, result: None }.into());
         }
         Ok(())
+    }
+
+    /// `gcode_thumbnail_callback` (src/cli_plate_pictures.cpp:117), but for the printer.
+    fn draws_gcode_thumbnails(&self) -> bool {
+        !self.options.no_plate_pictures && Renderer::current().draws_gcode_thumbnails()
     }
 
     /// cli_run_steps.cpp:434-480 `run_model_actions` of the actions before or after `--slice`. The error is the sentence.
@@ -216,7 +226,7 @@ impl<'a> Exports<'a> {
         }
         let engine = crate::engine_choice::current().name;
         let geometry_input = !self.input_is_3mf();
-        let KeptRun { mut model, plates: file_plates, mut presets, project: mut config, members, loaded_like_desktop } = run;
+        let KeptRun { mut model, plates: file_plates, mut presets, project: mut config, origins, printer_changed, members, loaded_like_desktop } = run;
 
         // The export stages the project's files in a folder of its own.
         let backup = tempfile::Builder::new().prefix("slicer_cli_export-").tempdir().map_err(|e| e.to_string())?;
@@ -267,9 +277,10 @@ impl<'a> Exports<'a> {
             if files.iter().all(|file| file.is_empty()) {
                 continue;
             }
-            // A picture that no longer shows the plate is left out: this file does not hold the other plates' objects.
+            // A picture that no longer shows the plate is left out: the plates stand on another printer's bed, or this file does
+            // not hold the plate's objects.
             let slice_plate = self.request.slice_plate.unwrap_or(0);
-            if slice_plate > 0 && k as i32 != slice_plate - 1 {
+            if printer_changed || (slice_plate > 0 && k as i32 != slice_plate - 1) {
                 plate.thumbnail_file.clear();
                 plate.no_light_thumbnail_file.clear();
                 plate.top_file.clear();
@@ -286,7 +297,6 @@ impl<'a> Exports<'a> {
             config.erase("bed_temperature");
             config.erase("bed_temperature_initial_layer");
         }
-        let plates_without_pictures: Vec<i32> = plates.iter().filter(|plate| !keeps_main_picture(plate)).map(|plate| plate.plate_index + 1).collect();
         for preset in &mut presets {
             preset.is_project_embedded = true;
         }
@@ -299,6 +309,9 @@ impl<'a> Exports<'a> {
         store.id_bboxes = id_bboxes;
         store.strategy = SaveStrategy::Silence | SaveStrategy::WithGcode | SaveStrategy::SplitModel | SaveStrategy::UseLoadedId | SaveStrategy::ShareMesh;
         store.export_plate_idx = self.request.slice_plate.unwrap_or(0) - 1;
+        let drawn = if self.options.no_plate_pictures { ExportPictures::default() } else { self.draw_pictures(&mut store, &origins, &outcomes, place_of) };
+        let without = store.plate_data_list.iter().filter(|plate| !keeps_main_picture(plate));
+        let plates_without_pictures: Vec<i32> = without.map(|plate| plate.plate_index + 1).collect();
         let stored = store_bbs_3mf(&mut store);
         if let Some(model) = store.model.as_mut() {
             model.set_backup_path("detach");
@@ -306,17 +319,36 @@ impl<'a> Exports<'a> {
         if !stored.map_err(|e| e.0)? {
             return Err(format!("Writing {path} failed."));
         }
-        *pictures = Some(PlatePictures { plates_without_pictures: plates_without_pictures.clone(), ..Default::default() });
+        *pictures = Some(PlatePictures { plates_without_pictures: plates_without_pictures.clone(), plates_with_drawn_pictures: drawn.drawn.clone() });
         emit_event(&json!({"event": "exported_3mf", "tag": "SlicedProjectWritten", "path": path, "message": format!("Wrote the sliced project {path}")}));
-        self.say_pictures(&path, pictures_dropped, pictures_kept, &plates_without_pictures);
+        say_drawn_pictures(&path, &drawn, &plates_without_pictures);
+        self.say_pictures(&path, pictures_dropped, pictures_kept, &drawn, &plates_without_pictures);
         Ok(())
     }
 
-    /// cli_slice_export.cpp:361-416: what the project's pictures are.
-    fn say_pictures(&self, path: &str, dropped: bool, kept: bool, without: &[i32]) {
+    /// cli_slice_export.cpp:322-347: the pictures a plate this run sliced still lacks. Its objects are the printable instances
+    /// listed on it (`PartPlate::printable_instance_size`, BambuStudio.cpp 8052-8056).
+    fn draw_pictures(&self, store: &mut StoreParams, origins: &[(f64, f64)], outcomes: &[PlateRecord], place_of: impl Fn(i32) -> Option<usize>) -> ExportPictures {
+        let count = store.plate_data_list.len();
+        let mut sliced = vec![false; count];
+        for at in outcomes.iter().filter_map(|of| place_of(of.plate_id)) {
+            sliced[at] = true;
+        }
+        let printable = |&&(object, instance): &&(i32, i32)| {
+            let object = store.model.as_ref().and_then(|model| model.objects.get(usize::try_from(object).ok()?));
+            object.zip(usize::try_from(instance).ok()).and_then(|(object, instance)| object.instances.get(instance)).is_some_and(|instance| instance.printable)
+        };
+        let object_counts: Vec<usize> = store.plate_data_list.iter().map(|plate| plate.objects_and_instances.iter().filter(printable).count()).collect();
+        let of = ExportedPlates { origins, sliced: &sliced, object_counts: &object_counts, skip_useless_pick: self.options.skip_useless_pick };
+        draw_export_pictures(store, &of)
+    }
+
+    /// cli_slice_export.cpp:380-418: which pictures the project kept, and why a plate has none.
+    fn say_pictures(&self, path: &str, dropped: bool, kept: bool, drawn: &ExportPictures, without: &[i32]) {
         let why_none = match () {
             () if without.is_empty() => "",
             () if self.options.no_plate_pictures => ": --no-plate-pictures turned the drawing off",
+            () if !drawn.not_drawn.is_empty() => ": OpenGL could not start (see PlatePicturesNotDrawn)",
             () => ": a picture is drawn only for a plate this run slices",
         };
         let add_own = if without.is_empty() {
@@ -353,6 +385,22 @@ impl<'a> Exports<'a> {
             model.md_value.clone_from(&self.options.metadata_values);
         }
     }
+}
+
+/// cli_slice_export.cpp:365-379: the pictures drawn, or why none could be.
+fn say_drawn_pictures(path: &str, pictures: &ExportPictures, without: &[i32]) {
+    if !pictures.not_drawn.is_empty() {
+        emit_event(&json!({"event": "export_note", "tag": "PlatePicturesNotDrawn", "path": path, "reason": pictures.not_drawn,
+            "plates_without_pictures": without, "message": format!("The project's plate pictures could not be drawn: {}", pictures.not_drawn)}));
+    }
+    let of_plates = match pictures.drawn[..] {
+        [] => return,
+        [_] => " of plate ",
+        _ => "s of plates ",
+    };
+    emit_event(&json!({"event": "export_note", "tag": "PlatePicturesDrawn", "path": path, "plates": pictures.drawn, "renderer": pictures.renderer,
+        "seconds": pictures.seconds, "plates_without_pictures": without,
+        "message": format!("Drew the picture{of_plates}{}, as the official command line draws them", numbers(&pictures.drawn))}));
 }
 
 /// "1, 2 and 3"
@@ -419,13 +467,15 @@ impl RunExports for Exports<'_> {
                 crate::engine_choice::current().cpp_program
             );
         }
-        if self.keeps_plates() || self.options.stl_exports.iter().any(|export| export.after_slice) {
+        if self.keeps_plates() || self.draws_gcode_thumbnails() || self.options.stl_exports.iter().any(|export| export.after_slice) {
             *self.kept.borrow_mut() = Some(KeptRun {
                 // The C++ exports the run's own model.
                 model: libslic3r::object_id::with_ids_given_back(|| run.model.clone_with_backup_ids()),
                 plates: run.plates.to_vec(),
                 presets: run.presets.to_vec(),
                 project: run.project,
+                origins: run.origins,
+                printer_changed: run.printer_changed,
                 members: run.members,
                 loaded_like_desktop: run.loaded_like_desktop,
             });
@@ -452,6 +502,18 @@ impl RunExports for Exports<'_> {
             load: Self::slicedata_dir(&self.options.load_slicedata, plate_id),
             export: Self::slicedata_dir(&self.options.export_slicedata, plate_id),
         }
+    }
+
+    fn gcode_thumbnails(&self, sizes: &Vec2ds, plate_index: usize) -> Vec<ThumbnailData> {
+        let kept = self.kept.borrow();
+        let Some(run) = kept.as_ref().filter(|_| self.draws_gcode_thumbnails()) else { return Vec::new() };
+        // The places of the plates in the scene, up to this one.
+        let origins = &run.origins[..run.origins.len().min(plate_index + 1)];
+        self.thumbnails.borrow_mut().draw(&run.model, &run.project, origins, sizes, plate_index).unwrap_or_else(|why| {
+            emit_event(&json!({"event": "export_note", "tag": "GcodeThumbnailNotDrawn", "reason": why,
+                "message": format!("The G-code has no thumbnail: {why}")}));
+            Vec::new()
+        })
     }
 
     fn wants_statistics(&self) -> bool {

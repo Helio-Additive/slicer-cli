@@ -2064,6 +2064,9 @@ pub fn slice_mode_files_for_cli(
     }
     let exports = job.exports.filter(|exports| (exports.keeps_plates() || exports.wants_statistics()));
     print.keeps_exported_plate = exports.map(|exports| run_exports::KeepPlate { statistics: exports.wants_statistics() });
+    if let Some(applied) = &applied {
+        run_exports::draw_gcode_thumbnails(job.exports, &mut print, applied);
+    }
     match applied.as_mut() {
         // MODEL_FILES_GCODE_CLASS: the class `GCode` writes the plate.
         Some(applied) if crate::engine::engine().finishes_applied_print() => print.export_applied(applied, &gcode_path),
@@ -2148,6 +2151,9 @@ fn slice_files_to_gcode_for_cli(
             .with_context(|| format!("Failed to create output directory {:?}", parent))?;
     }
     let __t_exp = std::time::Instant::now();
+    if let Some(applied) = &applied {
+        run_exports::draw_gcode_thumbnails(job.exports, &mut print, applied);
+    }
     match applied.as_mut() {
         // MODEL_FILES_GCODE_CLASS: the class `GCode` writes the plate.
         Some(applied) if crate::engine::engine().finishes_applied_print() => print.export_applied(applied, output),
@@ -2977,6 +2983,7 @@ fn loaded_run_of_model_files<'a>(model: &'a crate::model::Model, settings: &serd
         project: project::exported_settings(settings.clone(), LegacyGcode::Preserve),
         members: vec![None],
         origins: vec![(0., 0.)],
+        printer_changed: false,
         loaded_like_desktop: false,
         to_be_arranged: true,
     })
