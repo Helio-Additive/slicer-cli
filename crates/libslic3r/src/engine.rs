@@ -1141,6 +1141,10 @@ pub trait Engine: Send + Sync {
     /// of their own (`is_print_object_the_same` in Print.cpp).
     fn shared_objects_have_same_layer_heights(&self) -> bool;
 
+    /// Whether the lowest and the highest point of an object are those of all the vertices of its first instance
+    /// (`ModelObject::update_min_max_z()` in Model.cpp of OrcaSlicer), not those of the convex hulls of every instance.
+    fn object_heights_of_every_vertex(&self) -> bool;
+
     /// Whether the STL reader takes a file for binary whose size is the header, the facet count and one record per facet,
     /// though none of the 128 bytes after its header is above 127 (admesh/stlinit.cpp 81-93 `stl_open_count_facets` in Bambu
     /// Studio, 78-90 in OrcaSlicer). Without it such a file is read as text.
@@ -2275,6 +2279,9 @@ mod bambu_pin {
         }
         fn shared_objects_have_same_layer_heights(&self) -> bool {
             true
+        }
+        fn object_heights_of_every_vertex(&self) -> bool {
+            false
         }
         fn stl_binary_by_facet_count(&self) -> bool {
             crate::pin_7aff212_gate("PIN_7AFF212_STL_BINARY")

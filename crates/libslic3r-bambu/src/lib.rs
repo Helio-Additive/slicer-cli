@@ -1096,6 +1096,10 @@ impl Engine for BambuStudio {
         // Print.cpp 2220-2262
         true
     }
+    fn object_heights_of_every_vertex(&self) -> bool {
+        // Model.cpp 3009-3035
+        false
+    }
 
     fn tree_support_coverage_is_checked(&self) -> bool {
         // PrintObject.cpp 6230 `warn_uncovered_overhangs`

@@ -208,6 +208,13 @@ impl super::Print {
         let [origin_x, origin_y, _] = applied.get_plate_origin();
         let mut gcode = GCode::new();
         gcode.m_seam_placers = &seam_placers;
+        // Print.cpp 2528-2530: an object that is the same as another has the layers of that one.
+        let fills = |object: usize| applied.m_objects[object].m_layers.iter().flat_map(crate::layer::Layer::infill_entities);
+        for (object, base) in applied.shared_objects().into_iter().enumerate() {
+            if let Some(base) = base {
+                gcode.m_reversed.share_layers(fills(object), fills(base));
+            }
+        }
         gcode.set_gcode_offset(origin_x, origin_y);
         // The lines of the layers are the print's (GCode.cpp 3888, 4033 `print.set_status(80, ...)`).
         if let Some(status) = self.status_callback.clone() {

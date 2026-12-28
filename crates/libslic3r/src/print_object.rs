@@ -743,6 +743,12 @@ impl PrintObject {
         self.mesh.as_ref()
     }
 
+    /// The infill and the supports of every layer: what the export chains, and turns around where it is.
+    pub fn exported_extrusions(&self) -> impl Iterator<Item = &crate::extrusion_entity::ExtrusionEntityType> {
+        let supports = self.support_layers.iter().filter_map(|layer| layer.support_fills.as_ref()).flat_map(|fills| &fills.entities);
+        self.layers.iter().flat_map(Layer::infill_entities).chain(supports)
+    }
+
     /// Get reference to layers
     pub fn layers(&self) -> &[Layer] {
         &self.layers

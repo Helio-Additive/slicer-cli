@@ -326,8 +326,8 @@ pub struct Print {
     /// For the objects of [`Print::set_sliced_objects`]: the print object of `Print::apply` each live object is an
     /// instance of. Empty for every other print.
     applied_objects: Vec<usize>,
-    /// Which of those print objects take the layers of an earlier one (`PrintObject::get_shared_object`).
-    shared_objects: Vec<bool>,
+    /// The earlier one each of those print objects takes the layers of (`PrintObject::get_shared_object`).
+    shared_objects: Vec<Option<usize>>,
     /// What the slicing of those print objects told, for [`Print::process`] to tell.
     slicing_lines: Vec<Vec<crate::print_base::SlicingLine>>,
     /// Those objects' tool orderings (`m_tool_ordering` and `m_wipe_tower_data.tool_ordering`, or one per object of
@@ -5747,6 +5747,14 @@ impl Print {
         self.process_steps(None, false, Some(applied))
     }
 
+    /// The object whose extrusions the C++ has in the object at `at` of [`Print::objects`] too: the first one of the same print
+    /// object, or of the one that print object takes its layers from (`PrintObject::get_shared_object`).
+    pub fn shares_extrusions_with(&self, at: usize) -> Option<usize> {
+        let object = *self.applied_objects.get(at)?;
+        let sliced = self.shared_objects.get(object).copied().flatten().unwrap_or(object);
+        self.applied_objects.iter().position(|&object| object == sliced).filter(|&first| first != at)
+    }
+
     /// The status callback for the steps of the objects. A `PrintObject` of the C++ tells its steps once for all its
     /// instances (`m_print->set_status`), and here each instance is a live object of its own: the lines of the others are
     /// left out while the flag, set for each live object from the list, is off. Gate PROGRESS_OF_PRINT_OBJECTS (`=0`:
@@ -5758,7 +5766,7 @@ impl Print {
         let telling = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let every = !crate::faithful_gate("PROGRESS_OF_PRINT_OBJECTS");
         let first = |at: usize| match self.applied_objects.get(at) {
-            Some(object) => !self.applied_objects[..at].contains(object) && !self.shared_objects.get(*object).is_some_and(|shared| *shared),
+            Some(object) => !self.applied_objects[..at].contains(object) && !self.shared_objects.get(*object).is_some_and(Option::is_some),
             None => true,
         };
         let tells = (0..self.objects.len()).map(|at| every || first(at)).collect();
@@ -14821,19 +14829,20 @@ pub mod faithful {
                 && same_settings(&model_obj1.config, &model_obj2.config)
         }
 
-        /// Print.cpp 2271-2290: which print objects are the same as an earlier one that is sliced. None on a belt printer
-        /// (Print.cpp 3442-3444 of OrcaSlicer).
-        pub(crate) fn shared_objects(&self) -> Vec<bool> {
+        /// Print.cpp 2271-2290: the earlier object that is sliced and that a print object is the same as. None on a belt
+        /// printer (Print.cpp 3442-3444 of OrcaSlicer).
+        pub(crate) fn shared_objects(&self) -> Vec<Option<usize>> {
             if crate::engine::engine().belt(self.config()).is_some() {
-                return vec![false; self.m_objects.len()];
+                return vec![None; self.m_objects.len()];
             }
-            let mut need_slicing_objects: Vec<&PrintObject> = Vec::new();
+            let mut need_slicing_objects: Vec<usize> = Vec::new();
             self.m_objects
                 .iter()
-                .map(|object| {
-                    let shared = need_slicing_objects.iter().any(|slicing| self.is_print_object_the_same(object, slicing));
-                    if !shared {
-                        need_slicing_objects.push(object);
+                .enumerate()
+                .map(|(at, object)| {
+                    let shared = need_slicing_objects.iter().copied().find(|&slicing| self.is_print_object_the_same(object, &self.m_objects[slicing]));
+                    if shared.is_none() {
+                        need_slicing_objects.push(at);
                     }
                     shared
                 })

@@ -3444,7 +3444,8 @@ fn slice_stl_print_files(
             loaded: &crate::print::full_print_config_from_settings(arrange_settings.as_ref().unwrap_or(&settings_value)),
             config: &crate::print::full_print_config_from_settings(&settings_value),
             model: live_brim_model.as_ref(),
-            plate_id,
+            // `per_plate_load ? plates[i] : 0` (cli_slice_run.cpp 223): model files have no plate to load.
+            plate_id: if arrange { 0 } else { job.plate_id },
         })?;
     }
     // R1052 SEVERAL_FILES_CLEARANCE_HULLS: several model files printed by object also get slicer_cli's

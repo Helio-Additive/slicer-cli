@@ -1249,6 +1249,10 @@ impl Engine for OrcaSlicer {
         // Print.cpp 3384-3435
         true
     }
+    fn object_heights_of_every_vertex(&self) -> bool {
+        // Model.cpp 1644-1672
+        true
+    }
 
     fn tree_support_coverage_is_checked(&self) -> bool {
         // PrintObject.cpp has no such check

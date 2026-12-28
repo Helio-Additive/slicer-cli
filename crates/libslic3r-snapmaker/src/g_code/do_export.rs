@@ -509,6 +509,12 @@ impl<'a> GCode<'a> {
     /// rewrite the file at the end. Here the text is kept.
     pub fn do_export(print: &'a Print<'a>) -> ExportResult<Exported> {
         let mut this = GCode::new(print)?;
+        // Print.cpp 2609-2612: an object that is the same as another has the layers of that one.
+        for (at, object) in print.live.objects().iter().enumerate() {
+            if let Some(base) = print.live.shares_extrusions_with(at).map(|base| &print.live.objects()[base]) {
+                this.m_reversed.share_layers(object.exported_extrusions(), base.exported_extrusions());
+            }
+        }
         this.refuse_what_is_not_ported()?;
         set_full_gcode_comment(print.config().boolean("gcode_comments"));
 

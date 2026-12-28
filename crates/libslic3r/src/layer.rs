@@ -2619,6 +2619,11 @@ impl Layer {
         self.regions.get_mut(idx)
     }
 
+    /// The extrusions of the infill of every region, which the export chains.
+    pub fn infill_entities(&self) -> impl Iterator<Item = &crate::extrusion_entity::ExtrusionEntityType> {
+        self.regions().iter().flat_map(|region| region.fills.entities.iter().chain(&region.thin_fills.entities))
+    }
+
     /// Get all regions
     /// Layer.hpp:221
     pub fn regions(&self) -> &[LayerRegion] {

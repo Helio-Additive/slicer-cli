@@ -4596,7 +4596,7 @@ impl Model {
                 return false;
             }
 
-            let zmin_this = obj.get_min_z();
+            let zmin_this = obj.min_z();
             if zmin == f64::MAX {
                 zmin = zmin_this;
             } else if (zmin - zmin_this).abs() > EPSILON {
@@ -5673,6 +5673,11 @@ impl ModelObjectInstanceBoxes for ModelObject {
     }
 }
 
+/// OBJECT_HEIGHTS_OF_EVERY_VERTEX (on unless =0): =0 takes the heights of an object from the hulls for every engine.
+fn object_heights_of_every_vertex() -> bool {
+    crate::engine::engine().object_heights_of_every_vertex() && crate::faithful_gate("OBJECT_HEIGHTS_OF_EVERY_VERTEX")
+}
+
 /// Model.hpp:790 `FacetsAnnotation::get_facets`'s per-type overload under the C++ name (the inherent
 /// `get_facets` is the one of a single type, Model.hpp:788). Called as
 /// `<ModelFacetsAnnotation as FacetsAnnotationGetFacetsPerType>::get_facets(annotation, mesh, facets_per_type)`.
@@ -6514,19 +6519,19 @@ impl ModelObject {
 
         if allow_negative_z {
             if self.parts_count() == 1 {
-                let min_z = self.get_min_z();
-                let max_z = self.get_max_z();
+                let min_z = self.min_z();
+                let max_z = self.max_z();
                 if min_z >= SINKING_Z_THRESHOLD as f64 || max_z < 0.0 {
                     z_offset = -min_z;
                 }
             } else {
-                let max_z = self.get_max_z();
+                let max_z = self.max_z();
                 if max_z < SINKING_MIN_Z_THRESHOLD {
                     z_offset = SINKING_MIN_Z_THRESHOLD - max_z;
                 }
             }
         } else {
-            z_offset = -self.get_min_z();
+            z_offset = -self.min_z();
         }
 
         if z_offset != 0.0 {
@@ -7459,6 +7464,40 @@ impl ModelObject {
         }
 
         self.invalidate_bounding_box();
+    }
+
+    /// The lowest point of the object: `get_min_z()` in Bambu Studio, `min_z()` in OrcaSlicer and Snapmaker Orca (Model.cpp
+    /// 1632-1672 of OrcaSlicer), which looks at every vertex of the first instance alone.
+    pub fn min_z(&self) -> f64 {
+        if object_heights_of_every_vertex() { self.min_max_z().0 } else { self.get_min_z() }
+    }
+
+    /// The highest point of the object, as [`Self::min_z`].
+    pub fn max_z(&self) -> f64 {
+        if object_heights_of_every_vertex() { self.min_max_z().1 } else { self.get_max_z() }
+    }
+
+    /// Model.cpp 1644-1672 of OrcaSlicer `ModelObject::update_min_max_z()`; what it keeps is computed again here.
+    fn min_max_z(&self) -> (f64, f64) {
+        // An object without an instance keeps the box it was made with.
+        let Some(instance) = self.instances.first() else { return (0.0, 0.0) };
+        let mat_instance = instance.get_transformation().matrix();
+        let (mut global_min_z, mut global_max_z) = (f64::MAX, -f64::MAX);
+        for v in self.volumes.iter().filter(|v| v.is_model_part()) {
+            let m = eigen_mul_affine(&mat_instance, &v.matrix());
+            let linear = linear_of(&m);
+            let row_z = [linear[(2, 0)], linear[(2, 1)], linear[(2, 2)]];
+            let shift_z = eigen_transform_point(&m, &Vec3d::zeros()).z;
+            let (mut this_min_z, mut this_max_z) = (f64::MAX, -f64::MAX);
+            for p in &v.mesh().its.vertices {
+                let z = crate::geometry::geometry::eigen::vec3d_dot(&row_z, &[p.x as f64, p.y as f64, p.z as f64]);
+                this_min_z = std_min(this_min_z, z);
+                this_max_z = std_max(this_max_z, z);
+            }
+            global_min_z = std_min(global_min_z, this_min_z + shift_z);
+            global_max_z = std_max(global_max_z, this_max_z + shift_z);
+        }
+        (global_min_z, global_max_z)
     }
 
     /// Model.cpp:2995-3006

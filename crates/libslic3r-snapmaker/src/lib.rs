@@ -1291,6 +1291,10 @@ impl Engine for SnapmakerOrca {
         // Print.cpp 2417-2458: neither is compared
         false
     }
+    fn object_heights_of_every_vertex(&self) -> bool {
+        // Model.cpp 1645-1673
+        true
+    }
 
     fn tree_support_coverage_is_checked(&self) -> bool {
         // PrintObject.cpp has no such check
