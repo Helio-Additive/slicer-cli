@@ -9,6 +9,8 @@ pub(crate) fn native_tokens() -> bool {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Request {
     Help,
+    /// `--list-presets`, with the printer of `--printer`.
+    ListPresets { printer: String },
     Slice(SliceRequest),
 }
 
@@ -34,6 +36,21 @@ pub struct SliceRequest {
     pub allow_rotations: bool,
     /// `--project-settings-as-saved` (cli_command_line.cpp 120).
     pub project_settings_as_saved: bool,
+    pub part_b: PartBOptions,
+}
+
+/// part B: where the settings of a run come from (cli_options.hpp `CliOptions`).
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub struct PartBOptions {
+    /// `--printer-preset`, `--process-preset`, `--filament-preset`
+    pub(crate) presets: crate::cli_named_presets::NamedPresets,
+    /// `--list-presets`, and `--printer` with it
+    pub(crate) list_presets: bool,
+    pub(crate) list_printer: String,
+    /// `--machine`, `--process`, `--filament`: settings files of one kind
+    pub(crate) machine_config: Option<PathBuf>,
+    pub(crate) process_config: Option<PathBuf>,
+    pub(crate) filament_config: Option<PathBuf>,
 }
 
 /// cli_command_line.cpp 496-563 keeps official settings and raw legacy
@@ -300,6 +317,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     let mut no_check: Option<bool> = None;
     let mut allow_rotations = false;
     let mut project_settings_as_saved = false;
+    let mut part_b = PartBOptions::default();
     let mut parse_options = true;
     let multiple_models = || {
         (
@@ -476,6 +494,16 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                 "no-normalize-legacy-gcode" if libslic3r::faithful_gate("CLI_LEGACY_GCODE") => {
                     normalize_legacy_gcode = false;
                 }
+                // part B
+                "printer-preset" => part_b.presets.printer = value()?.to_string_lossy().into_owned(),
+                "process-preset" => part_b.presets.process = value()?.to_string_lossy().into_owned(),
+                "filament-preset" => part_b.presets.filaments.push(value()?.to_string_lossy().into_owned()),
+                "list-presets" => part_b.list_presets = true,
+                "printer" => part_b.list_printer = value()?.to_string_lossy().into_owned(),
+                "machine" => part_b.machine_config = Some(value()?).filter(|path| !path.as_os_str().is_empty()),
+                "process" => part_b.process_config = Some(value()?).filter(|path| !path.as_os_str().is_empty()),
+                "filament" => part_b.filament_config = Some(value()?).filter(|path| !path.as_os_str().is_empty()),
+                // end of part B
                 // cli_command_line.cpp 677-737: a print setting of the engine.
                 _ if setting_flags_enabled() && setting_of_flag(flag).is_some_and(|key| !needs_a_step_of_its_own(key)) => {
                     use libslic3r::config::ConfigOptionType::{CoBool, CoBools};
@@ -526,6 +554,13 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     if help {
         return Ok(Request::Help);
     }
+    // part B: cli_startup.cpp 256-281, before the input is looked at.
+    if part_b.list_presets {
+        return match slice_plate {
+            Some(_) => Err(("Error: --list-presets lists this engine's presets and slices nothing; give it without --slice.".into(), CLI_INVALID_PARAMS)),
+            None => Ok(Request::ListPresets { printer: part_b.list_printer }),
+        };
+    }
     if inputs.len() > 1
         && slice_plate.is_none()
         && !(several_model_files_output_enabled()
@@ -561,6 +596,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
         no_check,
         allow_rotations,
         project_settings_as_saved,
+        part_b,
     }))
 }
 

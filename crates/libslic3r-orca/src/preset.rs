@@ -10,6 +10,7 @@ use libslic3r::config::{CfgResult, ConfigBase, ConfigOptionInt, ConfigOptionReso
 use libslic3r::placeholder_parser::PlaceholderParser;
 use libslic3r::print_config::config_def::{print_config_def, static_print_config_defaults, DynamicPrintConfig};
 use libslic3r_snapmaker::config_access::ConfigAccess;
+use libslic3r_snapmaker::preset_list::{self, ListedPreset};
 use libslic3r_snapmaker::preset::{diff, generic_of_library, profile_print_params_same, string_mut, strings_mut, text, Type};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -318,6 +319,11 @@ impl Preset {
         text(&self.config, "inherits")
     }
 
+    /// What the lists ask of the printer or process that is edited.
+    pub fn for_lists(&self) -> preset_list::EditedPreset<'_> {
+        preset_list::EditedPreset { name: &self.name, is_system: self.is_system, config: &self.config }
+    }
+
     /// Preset.hpp `Preset::compatible_printers_condition()`, `Preset::compatible_prints_condition()`
     pub fn condition(&self, key: &str) -> String {
         text(&self.config, key)
@@ -356,7 +362,14 @@ pub struct PresetCollection {
     edited_preset: Preset,
     /// `m_idx_selected`; `None` is the default preset.
     selected: Option<String>,
+    /// What the lists of presets show, with the compatibility as it was last updated.
+    listed: Option<Vec<ListedPreset>>,
 }
+
+/// Preset.hpp:1023-1029 `filament_preset_less`: generic filaments come first.
+pub(crate) const GENERIC_FIRST: bool = true;
+/// Preset.cpp `update_library_profile_excluded_from`: whether a filament of the library supersedes another of it.
+const LIBRARY_SUPERSEDES: bool = true;
 
 impl PresetCollection {
     /// Preset.cpp:1766-1776 with the settings PresetBundle.cpp:697-745 adds to the default preset of a kind.
@@ -375,7 +388,28 @@ impl PresetCollection {
             is_external: false,
             is_project_embedded: false,
         };
-        Ok(Self { r#type, system, presets: BTreeMap::new(), edited_preset: default_preset.clone(), default_preset, selected: None })
+        Ok(Self { r#type, system, presets: BTreeMap::new(), edited_preset: default_preset.clone(), default_preset, selected: None, listed: None })
+    }
+
+    /// The presets a person can pick, in the order of the collection: the engine's own and those of the person.
+    pub fn list(&mut self) -> CfgResult<&mut Vec<ListedPreset>> {
+        if self.listed.is_none() {
+            let mut list = self.system.list(self.r#type);
+            list.extend(self.presets.values().filter(|preset| !preset.is_system).map(|preset| ListedPreset::of_config(&preset.name, preset.is_system, &preset.config)));
+            preset_list::sort(&mut list, GENERIC_FIRST && self.r#type == Type::Filament);
+            preset_list::update_library_profile_excluded_from(&mut list, LIBRARY_SUPERSEDES);
+            self.listed = Some(list);
+        }
+        Ok(self.listed.as_mut().expect("the list was made"))
+    }
+
+    /// Preset.cpp `bool PresetCollection::select_preset_by_name(name, force = true)` of a preset made visible.
+    pub fn select_preset_by_name(&mut self, name: &str) -> CfgResult<bool> {
+        let found = self.find_preset_internal(name)?.is_some();
+        if found {
+            self.select_preset(name);
+        }
+        Ok(found)
     }
 
     pub fn default_preset(&self) -> &Preset {
@@ -423,6 +457,11 @@ impl PresetCollection {
             Some(renamed) => self.find_preset_internal(&renamed),
             None => Ok(None),
         }
+    }
+
+    /// Preset.cpp `get_preset_name_renamed`
+    pub fn get_preset_name_renamed(&self, old_name: &str) -> Option<String> {
+        self.system.renamed(self.r#type, old_name)
     }
 
     /// A preset of this name, or the one that had it before.

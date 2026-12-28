@@ -9,7 +9,7 @@ use std::{
 };
 
 /// cli_named_presets.cpp `this_engine_profiles_dir`: the profiles of the engine that slices.
-pub(super) fn profiles_dir() -> Option<PathBuf> {
+pub(crate) fn profiles_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     libslic3r::engine::engine().engine_profiles_dir(exe.parent()?)
 }
@@ -247,7 +247,7 @@ fn preset_text(vendor: &VendorBundle, name: &str, key: &str) -> Option<(String, 
 /// main.cpp 6231-6253 (desktop_plate_type_for_printer) with desktop_presets.cpp
 /// 26-36 (curr_printer_model) and 435-500 (desktop_bed_type). None when this engine
 /// ships no listed printer preset of that name.
-fn desktop_plate_type_for_printer(profiles: &Path, printer_name: &str) -> Option<(String, String)> {
+pub(crate) fn desktop_plate_type_for_printer(profiles: &Path, printer_name: &str) -> Option<(String, String)> {
     if printer_name.is_empty() {
         return None;
     }

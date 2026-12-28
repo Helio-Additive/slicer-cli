@@ -102,7 +102,7 @@ pub(super) fn shipped_presets_config(config: &DynamicPrintConfig) -> Result<Opti
 }
 
 /// The settings `config` holds, in the form of a settings file.
-pub(super) fn settings_of_config(config: &DynamicPrintConfig) -> Value {
+pub fn settings_of_config(config: &DynamicPrintConfig) -> Value {
     let mut settings = serde_json::Map::new();
     for key in config.keys() {
         let Some(option) = config.option(&key) else { continue };
@@ -140,9 +140,9 @@ pub(super) enum DesktopLoad {
 }
 
 /// The staged copy of the profiles as `<data_dir>/system`, which the bundle's own entry point reads.
-fn stage_system_presets() -> Result<Option<tempfile::TempDir>> {
+pub fn stage_system_presets(prefix: &str) -> Result<Option<tempfile::TempDir>> {
     let Some(profiles) = profiles_dir() else { return Ok(None) };
-    let staging = tempfile::Builder::new().prefix("slicer_cli_project-").tempdir().context("Creating the staging directory")?;
+    let staging = tempfile::Builder::new().prefix(prefix).tempdir().context("Creating the staging directory")?;
     let system = staging.path().join("system");
     std::fs::create_dir_all(&system)?;
     for entry in std::fs::read_dir(&profiles)? {
@@ -195,7 +195,7 @@ fn doubles(config: &DynamicPrintConfig, key: &str) -> Option<Vec<f64>> {
 pub(super) fn load_desktop_project_presets(
     input: &Path, config: &DynamicPrintConfig, file_settings: &Value, embedded: &[Preset], file_version: crate::semver::Semver,
 ) -> Result<DesktopLoad> {
-    let Some(staging) = stage_system_presets()? else {
+    let Some(staging) = stage_system_presets("slicer_cli_project-")? else {
         return Ok(DesktopLoad::Skipped("No profiles tree was found beside this binary.".into()));
     };
     crate::log_sink::set_data_dir(staging.path().to_str().context("The staging path is not UTF-8")?);

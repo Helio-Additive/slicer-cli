@@ -169,7 +169,7 @@ mod plate_filament_map;
 mod project;
 pub mod project_load;
 mod project_presets;
-pub use project_presets::preset_resolution_failed_event;
+pub use project_presets::{preset_resolution_failed_event, settings_of_config, stage_system_presets};
 mod project_slice;
 pub use cli_model_load::{classify_3mf, other_app_project, ThreeMfKind};
 pub use cli_project_archive::{count_3mf_plates, read_zip_member};
@@ -180,6 +180,7 @@ pub mod plate_checks;
 pub mod plate_report;
 pub mod validation_refusal;
 mod settings_file;
+pub use settings_file::{settings_config, BaseSettings};
 pub use engine_events::emit_event;
 pub use plate_filament_map::ManualMapRefusal;
 
@@ -945,6 +946,10 @@ pub struct CliJobSettings<'a> {
     /// The refusal of a project saved for a printer this engine does not have, from its `printer_model`
     /// (cli_load_project_archive.cpp:636-698 `check_project_version`, cli_printer_catalog.cpp).
     pub printer_not_in_engine: Option<&'a dyn Fn(&str) -> Option<String>>,
+    /// The settings of a model file's job as the command line puts them together from named presets and settings files
+    /// (cli_load_slice_inputs.cpp `load_named_and_file_profiles`, `merge_slice_settings`), asked for once the model files
+    /// are loaded. With it no settings file is read here.
+    pub base_settings: Option<&'a dyn Fn() -> Result<BaseSettings>>,
 }
 
 impl CliJobSettings<'_> {
@@ -1230,7 +1235,7 @@ pub fn slice_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_to_gcode_with_job_settings(input, settings_json, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, printer_not_in_engine: None })
+        CliJobSettings { overrides, nozzle, ..Default::default() })
 }
 
 pub fn slice_to_gcode_with_job_settings(
@@ -2918,8 +2923,11 @@ fn slice_stl_print_files(
     info!("Loading BambuStudio settings from {:?}", settings_json);
     // CLI_JSON_CONFIG_PIN (faithful): the file as cli_json_config.cpp reads it, and the records of the model files and
     // of the settings file in every run, not in the slice mode alone. `=0`: the file's values as they stand.
-    let mut settings_value: serde_json::Value = if json_config_pin {
-        match settings_file::read_json_config(settings_json, true) {
+    let base = job.base_settings.map(|settings| settings()).transpose()?;
+    let mut settings_value: serde_json::Value = if let Some(base) = &base {
+        base.settings.clone()
+    } else if json_config_pin {
+        match settings_file::read_json_config(settings_json, "bundle", true) {
             Some(file) => settings_file::load_json_config(settings_json, file, true),
             None => serde_json::Value::Object(Default::default()),
         }
@@ -2945,7 +2953,7 @@ fn slice_stl_print_files(
         }
     }
     if crate::faithful_gate("EXPORT_EXTRUSION_MODE") {
-        if let Some(value) = settings_value.get(EXTRUSION_MODE) {
+        if let Some(value) = settings_value.get(EXTRUSION_MODE).filter(|_| base.is_none()) {
             let relative = external_extrusion_mode(settings_json, value).unwrap_or(true);
             settings_value[EXTRUSION_MODE] = u8::from(relative).to_string().into();
         }
@@ -2955,10 +2963,12 @@ fn slice_stl_print_files(
     }
     // main.cpp:9438-9593: the check of the settings' values before anything slices (FRONT_END_CONFIG_VALIDATE_PIN).
     let map_gate = crate::engine::engine().front_end_maps_filaments_to_nozzles() && crate::faithful_gate("EXPLICIT_NOZZLE_MAPPING");
-    let supplied = map_gate && read_external_nozzle_map(&mut settings_value);
-    let file_states_plate = settings_value.get("curr_bed_type").is_some();
-    let parent = job.apply_file_parent(Some(settings_json), &mut settings_value)?;
-    if json_config_pin && parent.is_none() {
+    let (supplied, file_states_plate) = match &base {
+        Some(base) => (map_gate && base.nozzle_map_supplied, base.plate_chosen),
+        None => (map_gate && read_external_nozzle_map(&mut settings_value), settings_value.get("curr_bed_type").is_some()),
+    };
+    let parent = job.apply_file_parent(Some(settings_json).filter(|_| base.is_none()), &mut settings_value)?;
+    if json_config_pin && parent.is_none() && base.is_none() {
         // cli_named_presets.cpp:104-107: the name comes into the settings with the parent's values, and not without them.
         if let Some(map) = settings_value.as_object_mut() {
             map.remove("inherits");
@@ -4565,7 +4575,7 @@ pub fn slice_3mf_to_gcode_with_cli_overrides(
     nozzle: Option<&NozzleOverride<'_>>,
 ) -> Result<()> {
     slice_3mf_to_gcode_with_job_settings(input, settings_override, output, legacy_gcode,
-        CliJobSettings { overrides, nozzle, load_parent: None, printer_plate: None, no_check: None, allow_rotations: false, project_settings_as_saved: false, printer_not_in_engine: None })
+        CliJobSettings { overrides, nozzle, ..Default::default() })
 }
 
 pub fn slice_3mf_to_gcode_with_job_settings(

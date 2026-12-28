@@ -11,7 +11,7 @@
 //! (libslic3r `Utils.hpp`, `CLI_*`), as the process exit status; a job
 //! `Print::validate()` refuses exits 1, as `slicer_cli` does (main.cpp:11635-11636).
 
-mod printer;
+pub(crate) mod printer;
 
 pub use crate::cli_command_line::{parse, refusal, Request, SliceRequest};
 use std::path::Path;
@@ -302,6 +302,7 @@ fn slice_mode_plate_count(request: &SliceRequest) -> i32 {
 fn geometry_only_3mf_check(request: &SliceRequest) -> Result<(), (String, i32)> {
     use libslic3r::app_slice::{classify_3mf, cli_error_sentence, write_result_json, ThreeMfKind};
     if request.config.is_some()
+        || request.part_b.presets.any()
         || !libslic3r::faithful_gate("CLI_GEOMETRY_ONLY_3MF_REFUSAL")
         || classify_3mf(&request.input) != ThreeMfKind::GeometryOnly
     {
@@ -351,7 +352,28 @@ fn geometry_only_3mf_check(request: &SliceRequest) -> Result<(), (String, i32)> 
     Err((String::new(), CLI_INVALID_PARAMS))
 }
 
+/// part B: cli_startup.cpp 53-62 `refuse_run`: a refusal before anything loads. With `--slice` it leaves result.json and the
+/// code, without it exit 1.
+fn refuse_run(request: &SliceRequest, (sentence, code): (String, i32)) -> (String, i32) {
+    let Some(slice_plate) = request.slice_plate else { return (format!("Error: {sentence}"), 1) };
+    use libslic3r::app_slice::{cli_error_sentence, write_result_json};
+    let outdir = slice_mode_outdir(request);
+    let _ = std::fs::create_dir_all(&outdir);
+    let _ = write_result_json(&outdir, code, slice_plate, &format!("{} {sentence}", cli_error_sentence(code)), &[], 0, 0);
+    (format!("Error: {sentence}"), code)
+}
+
 fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
+    // part B: cli_startup.cpp 417-445. A project takes the presets as a printer switch, which is not ported.
+    let named = &request.part_b.presets;
+    if named.any() && libslic3r::app_slice::classify_3mf(&request.input) == libslic3r::app_slice::ThreeMfKind::Project {
+        let flag = if named.printer.is_empty() { "--process-preset and --filament-preset" } else { "--printer-preset" };
+        return Err(refuse_run(request, (
+            format!("{PROGRAM} does not move a project 3MF to presets by name yet ({flag}); use {}.", crate::engine_choice::current().cpp_program),
+            CLI_INVALID_PARAMS,
+        )));
+    }
+    let presets = crate::cli_named_presets::resolve_for_run(&request.part_b).map_err(|refused| refuse_run(request, refused))?;
     if request.slice_plate.is_some() {
         slice_mode_checks(request)?;
     }
@@ -390,16 +412,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     // main.cpp 9554–9568 applies the file's bundled parent before the
     // physical check. A flat settings file does not require a catalogue.
     let file_inherits = libslic3r::faithful_gate("CLI_FILE_INHERITS");
-    let load_parent = |path: &std::path::Path, doc: &serde_json::Value| {
-        let name = doc.get("inherits")?.as_str()?;
-        if name.is_empty() { return None; }
-        if file_inherits && doc.get("from").is_some_and(|v| !v.is_string()) { return None; }
-        let settings = crate::desktop_presets::inherited_settings(&printer::profiles_dir()?, path)?;
-        if file_inherits && request.verbose {
-            println!("Applied {name}, the preset {} inherits", path.display());
-        }
-        Some(settings)
-    };
+    let load_parent = |path: &std::path::Path, doc: &serde_json::Value| crate::cli_named_presets::inherited_settings_of_file(path, "bundle", doc, request.verbose);
     let nozzle = request.geometry.overrides.get("nozzle_diameter").map(|raw| libslic3r::app_slice::NozzleOverride {
         given: raw.as_str(), inherited: None, check_variant: &printer::check_nozzle_variant, rejected: &reject_nozzle,
     });
@@ -461,6 +474,15 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             "printer_model": printer_model, "engine": fit.this_binary, "fits": fits, "message": sentence}));
         Some(sentence)
     };
+    // part B
+    let own = &request.part_b;
+    let files = [
+        ("bundle", request.config.as_deref()), ("machine", own.machine_config.as_deref()), ("process", own.process_config.as_deref()),
+        ("filament", own.filament_config.as_deref()),
+    ];
+    // `--config` alone is the one file the job reads itself.
+    let composed = presets.is_some() || files[1..].iter().any(|(_, path)| path.is_some()) || request.config.is_none();
+    let base_settings = || crate::cli_named_presets::load_named_and_file_profiles(presets.as_ref(), &files, request.verbose);
     let job = libslic3r::app_slice::CliJobSettings {
         overrides,
         nozzle: nozzle.as_ref(),
@@ -470,29 +492,12 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         allow_rotations: request.allow_rotations,
         project_settings_as_saved: request.project_settings_as_saved,
         printer_not_in_engine: Some(&printer_not_in_engine),
+        base_settings: composed.then_some(&base_settings),
     };
     let failed = engine_failure;
     match extension(&request.input).as_str() {
         "stl" => {
-            // An STL that is not there: slicer_cli has its settings by the time its loader refuses the file
-            // (cli_load_slice_inputs.cpp 99-105), so the file comes before the settings this program asks for.
-            if request.config.is_none() && !request.input.is_file() {
-                let refusal = libslic3r::app_slice::ModelLoadRefusal {
-                    path: request.input.to_string_lossy().into_owned(),
-                    detail: None,
-                    code: libslic3r::utils::CLI_DATA_FILE_ERROR,
-                };
-                return Err((refusal.to_string(), 1));
-            }
-            let config = request.config.as_deref().ok_or_else(|| {
-                (
-                    format!(
-                        "An STL carries no settings, and {PROGRAM} does not load presets: give \
-                         --config FILE (a settings bundle, JSON), or slice it with slicer_cli."
-                    ),
-                    CLI_INVALID_PARAMS,
-                )
-            })?;
+            let config = request.config.as_deref().unwrap_or(Path::new(""));
             if request.slice_plate.is_some() {
                 // R1032 (gate CLI_SEVERAL_MODEL_FILES): the model files arranged and sliced together.
                 let mut inputs = vec![request.input.clone()];
@@ -734,6 +739,8 @@ pub fn run(args: &[String]) -> u8 {
             print_usage();
             return exit_status(CLI_SUCCESS);
         }
+        // cli_startup.cpp 278-281: it lists the presets and slices nothing, so it needs no engine that slices.
+        Request::ListPresets { printer } => return exit_status(crate::cli_named_presets::run_list_presets(&printer)),
         Request::Slice(request) => request,
     };
     if let Err((sentence, code)) = engine.unfinished() {
@@ -811,6 +818,7 @@ mod tests {
                 no_check: None,
                 allow_rotations: false,
                 project_settings_as_saved: false,
+                part_b: Default::default(),
             }))
         );
     }

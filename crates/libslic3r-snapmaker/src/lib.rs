@@ -154,6 +154,7 @@ pub mod perimeter_generator_extra;
 pub mod placeholder_parser;
 pub mod preset;
 pub mod preset_bundle;
+pub mod preset_list;
 pub mod print;
 pub mod print_apply;
 pub mod print_config;

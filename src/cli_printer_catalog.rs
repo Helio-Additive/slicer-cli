@@ -128,6 +128,28 @@ pub fn engine_fit_for(exe_dir: &Path, printer_model: &str) -> EngineFit {
     fit
 }
 
+/// src/cli_printer_catalog.cpp:132-157 `preset_printer_model`: the printer_model of a printer preset in a profiles tree:
+/// <vendor>/machine/<name>.json, following "inherits" to the file that states it. Empty when the tree has no such preset.
+pub fn preset_printer_model(profiles_dir: &Path, name: &str) -> String {
+    for vendor in std::fs::read_dir(profiles_dir).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.is_dir()) {
+        let mut current = name.to_owned();
+        for _ in 0..16 {
+            if current.is_empty() {
+                break;
+            }
+            let Ok(bytes) = std::fs::read(vendor.join("machine").join(format!("{current}.json"))) else { break };
+            let Ok(preset) = serde_json::from_slice::<serde_json::Value>(&bytes) else { break };
+            let text = |key: &str| preset.get(key).and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+            let model = text("printer_model");
+            if !model.is_empty() {
+                return model;
+            }
+            current = text("inherits");
+        }
+    }
+    String::new()
+}
+
 /// src/cli_printer_catalog.cpp:209-219 `engine_mismatch_sentence`
 pub fn engine_mismatch_sentence(fit: &EngineFit, printer_model: &str) -> String {
     let which = if fit.other_has { format!("use {} ({}).", fit.other_binary, fit.other_app) } else { "neither engine in this package has it.".to_owned() };

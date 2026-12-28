@@ -925,7 +925,7 @@ impl PresetBundle {
     }
 
     /// `nozzle_inventory.select_printer(printers)`
-    fn nozzle_select_printer(&mut self) -> CfgResult<()> {
+    pub fn nozzle_select_printer(&mut self) -> CfgResult<()> {
         let selection = printer_selection(&self.printers);
         self.nozzle_call(|inv| inv.select_printer(&selection))
     }

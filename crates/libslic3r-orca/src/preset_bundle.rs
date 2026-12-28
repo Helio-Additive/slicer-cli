@@ -14,6 +14,7 @@ use libslic3r::print_config::{get_extruder_ams_count, save_extruder_ams_count_to
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::preset::{diff, string_mut, strings_mut, text, Type};
 use libslic3r_snapmaker::preset_bundle::read_json;
+use libslic3r_snapmaker::preset_list::{self, ListedPreset, StatedPresets};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -30,6 +31,9 @@ pub const PROJECT_OPTIONS: [&str; 25] = [
 
 /// `ignore_settings_list`
 const IGNORE_SETTINGS_LIST: [&str; 4] = ["inherits", "print_settings_id", "filament_settings_id", "printer_settings_id"];
+
+/// Preset.cpp:947-955: a filament of the library is not for a printer whose parent it is excluded from either.
+const PARENT_EXCLUDES: bool = true;
 
 /// `PresetBundle::ORCA_FILAMENT_LIBRARY`
 const ORCA_FILAMENT_LIBRARY: &str = "OrcaFilamentLibrary";
@@ -99,6 +103,34 @@ impl SystemPresets {
             vendors.push(VendorProfile { name: name.to_owned(), files: files.into_iter().collect() });
         }
         Ok(Self { dir: dir.to_owned(), vendors, renamed: [const { OnceCell::new() }; 3] })
+    }
+
+    /// Every preset of a kind that is no parent of others alone, in the order of the collection.
+    pub fn list(&self, r#type: Type) -> Vec<ListedPreset> {
+        let stated = |r#type: Type| {
+            let files = self.vendors.iter().flat_map(move |vendor| {
+                let file = move |(name, file): (&String, &String)| (vendor.name.clone(), name.clone(), self.dir.join(&vendor.name).join(file));
+                vendor.files[&r#type].iter().map(file)
+            });
+            StatedPresets::read(files)
+        };
+        // The printers and processes a filament or a process names, to follow the renamed ones.
+        let targets = [(Type::Print, Type::Filament), (Type::Printer, Type::Printer)].map(|(target, first)| {
+            (r#type != Type::Printer && (first == Type::Printer || first == r#type)).then(|| stated(target))
+        });
+        // PresetBundle.cpp:8924-8936 `normalize_compatible_field`
+        let present_name = |target: Type, name: &str| {
+            let Some(presets) = &targets[usize::from(target == Type::Printer)] else { return name.to_owned() };
+            let mut present = name.to_owned();
+            while !present.is_empty() && !presets.instantiated(&present) {
+                match self.renamed(target, &present) {
+                    Some(renamed) => present = renamed,
+                    None => return name.to_owned(),
+                }
+            }
+            present
+        };
+        stated(r#type).list(r#type, crate::preset::GENERIC_FIRST, &present_name)
     }
 
     /// The vendor that lists a name.
@@ -581,7 +613,7 @@ impl PresetBundle {
         self.update_multi_material_filament_presets()?;
         // The call above does not resize the colour and map arrays, which must match filament_presets.
         if self.filament_presets.len() > self.project_config.strings("filament_colour").len() {
-            self.set_num_filaments(self.filament_presets.len())?;
+            self.set_num_filaments(self.filament_presets.len(), "")?;
         }
         Ok(())
     }
@@ -600,9 +632,24 @@ impl PresetBundle {
         }
     }
 
-    /// PresetBundle.cpp:4533-4584 `void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)` without a new colour,
-    /// where the presets are that many already.
-    fn set_num_filaments(&mut self, n: usize) -> CfgResult<()> {
+    /// PresetBundle.cpp `void PresetBundle::update_compatible(PresetSelectCompatibleType::Never)`: which processes suit the
+    /// printer, and which filaments the printer and the process.
+    pub fn update_compatible(&mut self) -> CfgResult<()> {
+        let printer = self.printers.get_edited_preset().for_lists();
+        preset_list::update_compatible(self.prints.list()?, printer, None, PARENT_EXCLUDES);
+        preset_list::update_compatible(self.filaments.list()?, printer, Some(self.prints.get_edited_preset().for_lists()), PARENT_EXCLUDES);
+        Ok(())
+    }
+
+    pub fn project_config_mut(&mut self) -> &mut DynamicPrintConfig {
+        &mut self.project_config
+    }
+
+    /// PresetBundle.cpp:4533-4584 `void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)` without mixed
+    /// filaments among those before; an empty `new_color` is none.
+    pub fn set_num_filaments(&mut self, n: usize, new_color: &str) -> CfgResult<()> {
+        let last = self.filament_presets.last().cloned().unwrap_or_default();
+        self.filament_presets.resize(n, last);
         let project_config = &mut self.project_config;
         let old_slot_count = project_config.strings("filament_colour").len();
         let colours = strings_mut(project_config, "filament_colour")?;
@@ -618,12 +665,17 @@ impl PresetBundle {
             project_config.set_key_value(key, Box::new(ConfigOptionInts::from_values(values)));
         }
         resize_mixed_filament_metadata(project_config, old_slot_count, n)?;
+        if !new_color.is_empty() {
+            for (key, value) in [("filament_colour", new_color), ("filament_multi_colour", new_color), ("filament_colour_type", "1")] {
+                strings_mut(project_config, key)?.iter_mut().skip(old_slot_count).for_each(|slot| *slot = value.to_owned());
+            }
+        }
         self.update_multi_material_filament_presets()
     }
 
     /// PresetBundle.cpp:8844-8918 `void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filament_id)` with no
     /// filament to delete.
-    fn update_multi_material_filament_presets(&mut self) -> CfgResult<()> {
+    pub fn update_multi_material_filament_presets(&mut self) -> CfgResult<()> {
         let min_filaments = self.min_filament_count();
         if let Some(last) = self.filament_presets.last().filter(|_| min_filaments > self.filament_presets.len()).cloned() {
             // Append the rest of filament presets.

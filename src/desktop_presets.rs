@@ -117,12 +117,27 @@ fn flatten(file: &Path, vendor: Option<&Vendor>, depth: u32) -> Option<DynamicPr
     Some(base)
 }
 
-pub(crate) fn inherited_settings(root: &Path, file: &Path) -> Option<DynamicPrintConfig> {
-    let (own, meta) = read_preset(file)?;
-    let kind = meta.get("type")?.as_str();
-    if !matches!(kind, "machine" | "process" | "filament") {
-        return None;
+/// cli_named_presets.cpp:69-87 `settings_file_kind`: the file's own "type", else the kind of the flag it came with, else for
+/// `--config` the kind of the one preset id it holds.
+pub(crate) fn settings_file_kind(file: &serde_json::Value, kind: &str) -> Option<&'static str> {
+    let known = |kind: &str| ["machine", "process", "filament"].into_iter().find(|known| *known == kind);
+    if let Some(stated) = file.get("type").and_then(|value| value.as_str()).and_then(known) {
+        return Some(stated);
     }
+    if kind != "bundle" {
+        return known(kind);
+    }
+    let ids = [("printer_settings_id", "machine"), ("print_settings_id", "process"), ("filament_settings_id", "filament")];
+    let mut found = ids.into_iter().filter(|(key, _)| file.get(key).is_some());
+    let first = found.next()?.1;
+    found.next().is_none().then_some(first)
+}
+
+/// `kind`: the flag's word for the file (bundle, machine, process, filament).
+pub(crate) fn inherited_settings(root: &Path, file: &Path, kind: &str) -> Option<DynamicPrintConfig> {
+    let (own, meta) = read_preset(file)?;
+    let doc = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+    let kind = settings_file_kind(&doc, kind)?;
     let parent = meta.get("inherits").filter(|name| !name.is_empty())?;
     let folder = file.parent()?;
     let preferred = folder
@@ -173,7 +188,7 @@ mod tests {
         for row in include_str!("../tests/rust-engine/data/desktop_presets/inherited.jsonl").lines() {
             let case: serde_json::Value = serde_json::from_str(row).unwrap();
             fs::write(&file, serde_json::to_vec(&case["file"]).unwrap()).unwrap();
-            let config = inherited_settings(&profiles, &file);
+            let config = inherited_settings(&profiles, &file, "bundle");
             assert_eq!(config.is_some(), case["resolved"].as_bool().unwrap(), "{}", case["file"]);
             let Some(config) = config else { continue; };
             for key in ["inherits", "nozzle_diameter", "printer_model", "printer_variant",

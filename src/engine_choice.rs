@@ -112,6 +112,8 @@ fn takes_value(flag: &str) -> bool {
         "config" | "o" | "output" | "input" | "outputdir" | "slice" | "layer-height" | "wall-loops"
             | "sparse-infill-density" | "nozzle-diameter" | "infill" | "perimeters" | "nozzle" | "temp"
             | "bed-temp" | "gcode-timing"
+            // part B
+            | "printer-preset" | "process-preset" | "filament-preset" | "printer"
     )
 }
 
