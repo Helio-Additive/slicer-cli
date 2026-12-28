@@ -645,8 +645,8 @@ impl Engine for BambuStudio {
     }
 
     /// BuildVolume.hpp:59 at 56a57d0: the constructor takes the extruders' areas and heights.
-    fn front_end_prime_tower_box(&self, model: &::libslic3r::model::Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<::libslic3r::app_slice::PrimeTowerBox> {
-        ::libslic3r::app_slice::bambu_prime_tower_box(model, config, plate_index)
+    fn front_end_prime_tower_box(&self, model: &::libslic3r::model::Model, config: &DynamicPrintConfig, plate_index: usize, bed: &::libslic3r::app_slice::TowerBed) -> Option<::libslic3r::app_slice::PrimeTowerBox> {
+        ::libslic3r::app_slice::bambu_prime_tower_box(model, config, plate_index, bed)
     }
 
     fn front_end_checks_extruder_areas(&self) -> bool {

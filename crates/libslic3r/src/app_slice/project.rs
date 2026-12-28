@@ -9,6 +9,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use log::info;
 
+use super::cli_load_slice_inputs::{merged_flags, settle_project_settings, PlacedPlate};
 use super::project_load::{model_metadata, tower_positions_per_plate, unknown_values, LoadedSettings, ProjectLoad};
 use super::project_presets;
 use super::project_slice::{rows16, ProjectSliceCores};
@@ -29,11 +30,24 @@ pub(super) struct PlateLayout<'a> {
     config: &'a DynamicPrintConfig,
     file_version: &'a crate::semver::Semver,
     count: usize,
+    /// The plates as the run moved them to another printer's bed.
+    placed: Option<&'a [PlacedPlate]>,
 }
 
 impl<'a> PlateLayout<'a> {
     pub(super) fn of(project: &'a ImportedProject) -> Self {
-        PlateLayout { config: project.loaded.as_ref().map_or(&project.config, |loaded| &loaded.config), file_version: &project.file_version, count: project.plates.len() }
+        let config = project.loaded.as_ref().map_or(&project.config, |loaded| &loaded.config);
+        PlateLayout { placed: project.placed.as_deref(), ..Self::of_settings(config, &project.file_version, project.plates.len()) }
+    }
+
+    /// The project's plates where its file has them.
+    pub(super) fn of_file(project: &'a ImportedProject) -> Self {
+        PlateLayout { placed: None, ..Self::of(project) }
+    }
+
+    /// The grid of `count` plates on the bed of `config`.
+    pub(super) fn of_settings(config: &'a DynamicPrintConfig, file_version: &'a crate::semver::Semver, count: usize) -> Self {
+        PlateLayout { config, file_version, count, placed: None }
     }
 
     fn printable_area(&self) -> Vec<(f64, f64)> {
@@ -65,6 +79,9 @@ impl<'a> PlateLayout<'a> {
 
     /// cli_plate_plan.cpp `plate_grid_origin`: PartPlateList's grid with LOGICAL_PART_PLATE_GAP 1/5.
     pub(super) fn grid_origin(&self, index: usize) -> (f64, f64) {
+        if let Some(plate) = self.placed.and_then(|placed| placed.get(index)) {
+            return plate.origin;
+        }
         let Some(size) = self.logical_size().filter(|size| index > 0 && self.count > 1 && size.0 > 0. && size.1 > 0.) else {
             return (0., 0.);
         };
@@ -93,10 +110,12 @@ impl<'a> PlateLayout<'a> {
 
     /// The instances of plate `index`, as (object, instance): those its settings file names by their identify id,
     /// and of the others those whose box meets this plate first. A project of one plate has them all on it.
-    fn members(&self, model: &Model, plates: &[PlateData], index: usize) -> Vec<(usize, usize)> {
-        let all = || model.objects.iter().enumerate().flat_map(|(oi, object)| (0..object.instances.len()).map(move |ii| (oi, ii)));
+    pub(super) fn members(&self, model: &Model, plates: &[PlateData], index: usize) -> Vec<(usize, usize)> {
+        if let Some(plate) = self.placed.and_then(|placed| placed.get(index)) {
+            return plate.members.clone();
+        }
         if plates.len() <= 1 {
-            return all().collect();
+            return self.all_instances(model);
         }
         let plate_of = |(oi, ii): (usize, usize)| -> Option<usize> {
             let object = &model.objects[oi];
@@ -109,7 +128,11 @@ impl<'a> PlateLayout<'a> {
                 (0..plates.len()).find(|&k| self.scene_box(k).intersects(&bbox))
             })
         };
-        all().filter(|&at| plate_of(at) == Some(index)).collect()
+        self.all_instances(model).into_iter().filter(|&at| plate_of(at) == Some(index)).collect()
+    }
+
+    pub(super) fn all_instances(&self, model: &Model) -> Vec<(usize, usize)> {
+        model.objects.iter().enumerate().flat_map(|(oi, object)| (0..object.instances.len()).map(move |ii| (oi, ii))).collect()
     }
 
     /// The Model with plate `index`'s instances only, each moved by minus the plate's origin, and the objects left
@@ -125,7 +148,7 @@ impl<'a> PlateLayout<'a> {
     }
 
     /// src/cli_plate_scope.cpp:7-39 `PlateScope::PlateScope`: `members` are the plate's instances, `None` for all.
-    fn scope(&self, model: &Model, members: Option<Vec<(usize, usize)>>, index: usize) -> Model {
+    pub(super) fn scope(&self, model: &Model, members: Option<Vec<(usize, usize)>>, index: usize) -> Model {
         let origin = self.grid_origin(index);
         let mut scoped = model.clone();
         for (oi, object) in scoped.objects.iter_mut().enumerate() {
@@ -600,13 +623,15 @@ struct PlateCall {
     pre_check: bool,
     /// The settings of every plate were checked when the run loaded the file.
     checked: bool,
+    /// `--slice N`: the run slices one plate, by its number.
+    named: bool,
     /// The plate's place among those the run slices, for its progress; none is said without `--slice`.
     progress: Option<ProgressPlate>,
 }
 
 impl PlateCall {
     /// The call without a plate.
-    const WHOLE: Self = Self { plate_id: 0, slice_mode: false, whole_file: false, later_plate: false, pre_check: false, checked: false, progress: None };
+    const WHOLE: Self = Self { plate_id: 0, slice_mode: false, whole_file: false, later_plate: false, pre_check: false, checked: false, named: false, progress: None };
 
     /// `std::max(0, plate_id - 1)`: the plate's place in the file's list.
     fn index(self) -> usize {
@@ -643,7 +668,8 @@ impl std::ops::Deref for Loaded<'_> {
 /// the engine left out of the file's settings said once (src/cli_load_project_archive.cpp:141-144).
 ///
 /// `failed` gets what result.json says of a plate that fails from here on (`PlateOutcome`).
-fn load_project(input: &Path, plate_id: i32, slice_mode: bool, job: &CliJobSettings<'_>, failed: &mut FailedPlate) -> Result<ImportedProject> {
+fn load_project(input: &Path, call: PlateCall, job: &CliJobSettings<'_>, failed: &mut FailedPlate) -> Result<ImportedProject> {
+    let (plate_id, slice_mode) = (call.loaded_plate(), call.slice_mode);
     info!("Loading 3MF...");
     let mut project = load_bbs_plate_and_config(input, plate_id)?;
     failed.unknown_settings = project.substitutions.unrecogized_keys.clone();
@@ -662,7 +688,28 @@ fn load_project(input: &Path, plate_id: i32, slice_mode: bool, job: &CliJobSetti
     }
     let model = &mut project.model;
     project.replaced_places = job.replace_filaments.iter().map(|&(from, to)| replace_filament::replace_filament_on_model(model, from, to)).collect();
+    if let Some(steps) = job.project_settings.filter(|_| !project.model.objects.is_empty()) {
+        let embedded = embedded_settings(input)?.context("The 3MF has no project settings")?;
+        let plate = plate_of_call(&project, call);
+        let (loaded, _) = project_settings_as_loaded(input, &project, &plate, call, &embedded, job, failed)?;
+        project.as_loaded = Some(settle_project_settings(&mut project, loaded, plate_id, call.named, job, steps, failed)?);
+    }
     Ok(project)
+}
+
+/// The objects a call slices, in the plate's own frame.
+fn plate_of_call(project: &ImportedProject, call: PlateCall) -> Model {
+    let layout = PlateLayout::of(project);
+    // src/cli_load_project_archive.cpp:858-888: a plate loaded alone has every instance of the model; with every plate loaded, each
+    // has its members.
+    let mut scoped = if call.loaded_plate() > 0 {
+        layout.scoped_whole(&project.model, call.index())
+    } else {
+        layout.scoped(&project.model, &project.plates, call.index())
+    };
+    // src/cli_plate_print.cpp:197: the plate whose custom G-code per layer the print reads (Print.cpp 517-518).
+    scoped.curr_plate_index = call.index() as i32;
+    threemf_model_for_print(&scoped)
 }
 
 /// src/cli_load_project_archive.cpp:128-151 and the engine's own steps on the project's settings after them.
@@ -882,13 +929,32 @@ fn check_project_filaments(file: &DynamicPrintConfig, file_settings: &serde_json
     Ok(())
 }
 
-/// The steps of the front end on the project's settings, in its order: the flags, the nozzle stats, the plate's
-/// filament map (src/cli_plate_settings.cpp), the legacy placeholders, and what Print::apply does first.
-fn project_settings(
-    input: &Path, settings_file: Option<&Path>, project: &ImportedProject, plate: &Model, call: PlateCall, embedded: &str, legacy_gcode: LegacyGcode<'_>, job: &CliJobSettings<'_>,
-    verbose: bool, failed: &mut FailedPlate,
-) -> Result<ProjectSettings> {
-    let plate_index = call.index();
+/// The settings of a run over a project before its flags: the project's own as this engine loads them, and what the presets and
+/// the settings files of the command line put over them.
+#[derive(Clone)]
+pub(super) struct AsLoaded {
+    pub(super) value: serde_json::Value,
+    /// The settings lie over the command line's own defaults ([`ProjectSettings::flat`]).
+    pub(super) flat: bool,
+    pub(super) replaced: Vec<String>,
+    pub(super) replaced_file_values: std::collections::BTreeMap<String, Vec<String>>,
+    file_variant_index: std::collections::BTreeMap<String, Vec<String>>,
+    file_parent: Option<String>,
+    /// A settings file states a nozzle for each filament.
+    pub(super) nozzle_map_supplied: bool,
+    /// The settings file is another printer's.
+    printer_change: bool,
+    /// The flags that putting the files together changed (`BaseSettings::flags_changed`).
+    pub(super) flags_changed: std::collections::BTreeMap<String, Option<String>>,
+    /// The project had this many extruders before the run moved it to another printer.
+    pub(super) extruders_before_move: Option<usize>,
+}
+
+/// src/cli_load_project_archive.cpp:1160-1360: the project's settings over this engine's presets, before any file or flag of the
+/// command line.
+fn project_settings_as_loaded(
+    input: &Path, project: &ImportedProject, plate: &Model, call: PlateCall, embedded: &str, job: &CliJobSettings<'_>, failed: &mut FailedPlate,
+) -> Result<(AsLoaded, DynamicPrintConfig)> {
     let mut value: serde_json::Value = serde_json::from_str(embedded.trim_start_matches('\u{feff}')).context("Failed to parse 3MF settings JSON")?;
     // src/cli_load_project_archive.cpp:1250-1346: over the presets this engine ships, as the desktop app loads a project.
     let mut file = match &project.loaded {
@@ -951,7 +1017,8 @@ fn project_settings(
         super::project_load::check_printer(&stated, &file, &|printer_model| job.printer_not_in_engine.and_then(|refusal| refusal(printer_model)))?;
         if !job.allows.newer_file {
             let version = crate::semver::slic3r_version();
-            super::project_load::check_project_version(&project.file_version, &Default::default(), &[], true, version, version)?;
+            let metadata = read_zip_member(input, "3D/3dmodel.model").map(|xml| model_metadata(&String::from_utf8_lossy(&xml))).unwrap_or_default();
+            super::project_load::check_project_version(&project.file_version, &metadata, &[], true, version, version)?;
         }
     }
     replace_filament::refuse_undefined_filament(job.replace_filaments, &file, "the project has")?;
@@ -974,16 +1041,33 @@ fn project_settings(
     if let Some(shipped) = shipped {
         project_presets::add_settings_of_shipped_presets(&mut value, &file, &shipped);
     }
+    let loaded = AsLoaded {
+        value,
+        flat,
+        replaced,
+        replaced_file_values,
+        file_variant_index,
+        file_parent: None,
+        nozzle_map_supplied: false,
+        printer_change: false,
+        flags_changed: Default::default(),
+        extruders_before_move: None,
+    };
+    Ok((loaded, file))
+}
+
+/// `--config` over the project's settings (src/cli_load_slice_inputs.cpp:272-332), and `--replace-filament` after it.
+fn settings_file_over_project(
+    settings_file: Option<&Path>, project: &ImportedProject, file: &DynamicPrintConfig, call: PlateCall, job: &CliJobSettings<'_>, loaded: &mut AsLoaded,
+) -> Result<()> {
+    let value = &mut loaded.value;
     let mut relative = file.option(EXTRUSION_MODE).map(|o| o.get_bool()).transpose()?.unwrap_or(true);
-    let mut supplied_nozzle_map = false;
-    let mut printer_change = false;
-    let mut file_parent = None;
     if let Some(path) = settings_file {
         let mut stated = settings_of_file(path, job, !call.later_plate)?;
-        file_parent = stated.parent.take();
-        printer_change = stated.machine_name.as_deref().is_some_and(|name| !name.is_empty() && name != config_text(&file, "printer_settings_id"));
+        loaded.file_parent = stated.parent.take();
+        loaded.printer_change = stated.machine_name.as_deref().is_some_and(|name| !name.is_empty() && name != config_text(file, "printer_settings_id"));
         relative = stated.relative_extrusion.unwrap_or(relative);
-        supplied_nozzle_map = stated.nozzle_map;
+        loaded.nozzle_map_supplied = stated.nozzle_map;
         if project.loaded.is_some() {
             // The file's settings as the engine reads them, like the project's.
             let read = crate::print::full_print_config_from_settings(&stated.settings);
@@ -996,10 +1080,31 @@ fn project_settings(
             value.extend(stated);
         }
     }
-    replace_filament::replace_in_settings(job.replace_filaments, &project.replaced_places, &mut value, !call.later_plate)?;
+    replace_filament::replace_in_settings(job.replace_filaments, &project.replaced_places, value, !call.later_plate)?;
     if value.get(EXTRUSION_MODE).is_some() || !relative {
         value[EXTRUSION_MODE] = u8::from(relative).to_string().into();
     }
+    Ok(())
+}
+
+/// The steps of the front end on the project's settings, in its order: the flags, the nozzle stats, the plate's
+/// filament map (src/cli_plate_settings.cpp), the legacy placeholders, and what Print::apply does first.
+fn project_settings(
+    input: &Path, settings_file: Option<&Path>, project: &ImportedProject, plate: &Model, call: PlateCall, embedded: &str, legacy_gcode: LegacyGcode<'_>, job: &CliJobSettings<'_>,
+    verbose: bool, failed: &mut FailedPlate,
+) -> Result<ProjectSettings> {
+    let plate_index = call.index();
+    let loaded = match &project.as_loaded {
+        Some(loaded) => loaded.clone(),
+        None => {
+            let (mut loaded, file) = project_settings_as_loaded(input, project, plate, call, embedded, job, failed)?;
+            settings_file_over_project(settings_file, project, &file, call, job, &mut loaded)?;
+            loaded
+        }
+    };
+    failed.settings_replaced_by_presets.clone_from(&loaded.replaced);
+    failed.replaced_values = super::ReplacedValues { file: loaded.replaced_file_values.clone(), ..Default::default() };
+    let AsLoaded { mut value, flat, replaced, replaced_file_values, file_variant_index, file_parent, nozzle_map_supplied, printer_change, extruders_before_move, .. } = loaded;
     let unknown = if call.slice_mode && !job.allows.substitution && crate::faithful_gate("PROJECT_UNKNOWN_VALUES_REFUSED") { unknown_values(&project.substitutions) } else { Vec::new() };
     // A load of every plate checks the settings of each (src/cli_load_slice_inputs.cpp:690-698).
     let every_plate = call.loaded_plate() == 0 && project.plates.len() > 1 && crate::faithful_gate("PROJECT_SETTINGS_OF_EVERY_PLATE_CHECKED");
@@ -1011,6 +1116,11 @@ fn project_settings(
             checked_job_config_of_plate(&mut value, quiet.as_ref(), None, Some((&unknown, plate_id)))?;
         }
     }
+    // The settings of a run that loaded several plates have no plate's own.
+    let of_run = match job.downward_printers {
+        Some(_) if call.loaded_plate() == 0 && project.plates.len() > 1 => Some(checked_job_config_of_plate(&mut value.clone(), job.overrides, None, None)?),
+        _ => None,
+    };
     // src/cli_plate_settings.cpp:508-517: the named plate's own settings over the project's and the settings files';
     // the flags come over them below (BambuStudio.cpp 6902-6904).
     let plate_settings_event = cli_plate_scope::apply_plate_own_settings(&mut value, &project.plates, call.plate_id);
@@ -1023,20 +1133,32 @@ fn project_settings(
     }
     let check = (!every_plate && !call.checked).then_some((&unknown[..], call.plate_id));
     let mut config = checked_job_config_of_plate(&mut value, job.overrides, None, check)?;
-    if !printer_change {
+    // A run with settings files of its own settled them over the whole project ([`settle_project_settings`]).
+    if !printer_change && project.as_loaded.is_none() {
         settle_extruder_nozzle_stats(&mut config, &mut value, true)?;
     }
     apply_installed_nozzle_diameters(&mut config, &mut value)?;
     if let Some(data) = project.plates.get(plate_index).filter(|_| crate::engine::engine().front_end_maps_filaments_to_nozzles()) {
+        // src/cli_plate_settings.cpp:256-287: a move to a printer with one extruder, from one with another number of them, clears
+        // the plate's own maps.
+        let nozzles = config.option("nozzle_diameter").and_then(|opt| opt.as_vector_base()).map_or(0, |nozzles| nozzles.size());
+        let without_maps = extruders_before_move.filter(|&before| nozzles == 1 && before != nozzles).map(|_| plate_filament_map::without_maps(data, &mut config));
+        let data = without_maps.as_ref().unwrap_or(data);
         let manual = plate_filament_map::apply_plate_filament_map(data, &mut config)?;
         let count = crate::g_code::front_end_project_filament_count(&config);
         crate::g_code::front_end_align_per_filament_maps(&mut config, count);
-        plate_filament_map::finish_nozzle_mapping(&mut config, supplied_nozzle_map, manual, verbose)?;
+        plate_filament_map::finish_nozzle_mapping(&mut config, nozzle_map_supplied, manual, verbose)?;
         plate_filament_map::publish_maps(&config, &mut value)?;
         plate_filament_map::check_plate_extruders(&config, plate, data.plate_index)?;
     }
     if let Some(event) = plate_settings_event {
         emit_slicer_event(&event);
+    }
+    if let Some(load) = job.downward_printers {
+        // src/cli_slice_plate.cpp:767-769. `project_facts` describes the file.
+        let mut file = DynamicPrintConfig::full_print_config();
+        file.apply(&project.config, true)?;
+        super::cli_check_downward::check_downward_printers(input, project, call.loaded_plate(), of_run.as_ref().unwrap_or(&config), &file, load)?;
     }
     check_gcode_placeholders(&value)?;
     legacy_gcode.apply(&mut value);
@@ -1077,7 +1199,7 @@ fn project_settings(
 }
 
 /// src/cli_plate_print.cpp:312-315: the plate's own print sequence, unless it is that of the project.
-fn plate_prints_by_object(plate: &PlateData) -> Option<bool> {
+pub(super) fn plate_prints_by_object(plate: &PlateData) -> Option<bool> {
     use crate::print_config::PrintSequence;
     let own = plate.config.option("print_sequence")?.get_int().ok()?;
     (own != PrintSequence::ByDefault as i32).then_some(own == PrintSequence::ByObject as i32)
@@ -1140,7 +1262,7 @@ pub fn slice_mode_project_for_cli(
     let gcode_path_of = |plate_id: i32| outputdir.join(format!("plate_{plate_id}.gcode"));
     let call_of = |k: usize| {
         let progress = ProgressPlate { plate_id: plates[k], index: k as i32 + 1, count: plates.len() as i32 };
-        PlateCall { plate_id: plates[k], slice_mode: true, whole_file, later_plate: whole_file && k > 0, pre_check: false, checked: false, progress: says_progress.then_some(progress) }
+        PlateCall { plate_id: plates[k], slice_mode: true, whole_file, later_plate: whole_file && k > 0, pre_check: false, checked: false, named: slice_plate > 0, progress: says_progress.then_some(progress) }
     };
     let mut failed = FailedPlate::default();
     let mut kept: Option<ImportedProject> = None;
@@ -1150,7 +1272,7 @@ pub fn slice_mode_project_for_cli(
         for (k, &plate_id) in plates.iter().enumerate() {
             // What the load says, and what it refuses, is not held.
             if kept.is_none() {
-                match load_project(input, 0, true, &job, &mut failed) {
+                match load_project(input, call_of(k), &job, &mut failed) {
                     Ok(project) => kept = Some(project),
                     Err(error) => return Err(SliceModeFailure { plate_id, error, sliced, prepare_time_ms: prepare_time(&[]), failed }),
                 }
@@ -1166,6 +1288,7 @@ pub fn slice_mode_project_for_cli(
             let of_load = |record: &String| {
                 k == 0
                     && (record.contains("\"source\":\"profile:bundle:")
+                        || ["SystemPresetFileMissing", "PrinterNozzleCountTooSmall"].iter().any(|tag| record.contains(tag))
                         || project.loaded.is_none() && ["ProjectRebasedOnSystemPresets", "ProjectPresetRebaseSkipped", "FlatThreeMfConfigFallback"].iter().any(|tag| record.contains(tag)))
             };
             match result {
@@ -1199,7 +1322,7 @@ pub fn slice_mode_project_for_cli(
         let result = if whole_file {
             let loaded = match kept.take() {
                 Some(project) => Ok(project),
-                None => load_project(input, 0, true, &job, &mut failed),
+                None => load_project(input, call_of(k), &job, &mut failed),
             };
             loaded.and_then(|project| {
                 let project = kept.insert(project);
@@ -1301,7 +1424,7 @@ fn slice_project_plate(
 ) -> Result<Option<SliceModePlate>> {
     // The settings are asked for first: a file without them is refused before it is loaded.
     embedded_settings(input)?.context("The 3MF has no project settings")?;
-    let project = load_project(input, call.loaded_plate(), call.slice_mode, &job, failed)?;
+    let project = load_project(input, call, &job, failed)?;
     slice_loaded_plate(input, settings_file, Loaded::Own(Box::new(project)), call, output, legacy_gcode, job, verbose, failed)
 }
 
@@ -1333,6 +1456,11 @@ fn slice_loaded_plate(
 ) -> Result<Option<SliceModePlate>> {
     let plate_index = call.index();
     plate_report::told_of_plate().clear();
+    // The flags as putting the settings files together left them.
+    let merged = project.as_loaded.as_ref().and_then(|loaded| merged_flags(job.overrides, &loaded.flags_changed));
+    let merged = merged.as_ref().zip(job.overrides);
+    let merged = merged.map(|(values, given)| SliceOverrides { values, fill_density: given.fill_density, report_rejections: given.report_rejections });
+    let job = CliJobSettings { overrides: merged.as_ref().or(job.overrides), ..job };
     let embedded = embedded_settings(input)?.context("The 3MF has no project settings")?;
     // src/cli_load_project_archive.cpp:141-144: what the engine left out of the file's settings.
     let unknown_settings = project.substitutions.unrecogized_keys.clone();
@@ -1343,17 +1471,7 @@ fn slice_loaded_plate(
     }
     let layout = PlateLayout::of(&project);
     let origin = if call.plate_id > 0 { layout.grid_origin(plate_index) } else { (0., 0.) };
-    // src/cli_load_project_archive.cpp:858-888: a plate loaded alone has every instance of the model; with every
-    // plate loaded, each has its members.
-    let mut scoped = if call.loaded_plate() > 0 {
-        layout.scoped_whole(&project.model, plate_index)
-    } else {
-        layout.scoped(&project.model, &project.plates, plate_index)
-    };
-    // src/cli_plate_print.cpp:197: the plate whose custom G-code per layer the print reads (Print.cpp 517-518).
-    scoped.curr_plate_index = plate_index as i32;
-    let mut plate = threemf_model_for_print(&scoped);
-    drop(scoped);
+    let mut plate = plate_of_call(&project, call);
     let nothing_on_plate = call.slice_mode && call.whole_file && plate.objects.is_empty() && crate::faithful_gate("CLI_PROJECT_PLATES_PRE_CHECK");
     for instance in plate.objects.iter_mut().flat_map(|object| object.instances.iter_mut()) {
         // src/cli_load_slice_inputs.cpp `finish_loaded_geometry`

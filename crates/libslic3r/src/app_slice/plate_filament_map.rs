@@ -7,7 +7,7 @@ pub(super) fn apply_plate_filament_map(
     plate: &crate::format::bbs_3mf::PlateData,
     config: &mut DynamicPrintConfig,
 ) -> Result<bool> {
-    use crate::config::{ConfigBase, ConfigOptionEnum, ConfigOptionInts, ConfigOptionResolver};
+    use crate::config::{ConfigOptionEnum, ConfigOptionInts, ConfigOptionResolver};
     use crate::print_config::enums::FilamentMapMode::*;
     let mut mode = crate::print_config::enums::FilamentMapMode::from_i32(
         crate::gcode::wipe_tower::cfg_enum(config, "filament_map_mode"),
@@ -53,6 +53,25 @@ pub(super) fn apply_plate_filament_map(
         );
     }
     Ok(explicit_plate)
+}
+
+/// src/cli_plate_settings.cpp:262-286 (PartPlate::on_extruder_count_changed and reset_default_filament_map_mode, PartPlate.cpp
+/// 4358-4384): the plate on a printer with one extruder, every filament on it.
+pub(super) fn without_maps(plate: &crate::format::bbs_3mf::PlateData, config: &mut DynamicPrintConfig) -> crate::format::bbs_3mf::PlateData {
+    use crate::config::{ConfigBase, ConfigOptionEnum, ConfigOptionInts};
+    use crate::print_config::enums::FilamentMapMode;
+    let mut plate = plate.clone();
+    plate.filament_maps.clear();
+    for key in ["filament_map", "filament_nozzle_map", "filament_volume_map"] {
+        plate.config.base.erase(key);
+    }
+    let rack = crate::print_config::config_def::is_single_ext_multi_nozzle(&*config);
+    let mode = if rack { FilamentMapMode::FmmAutoForMatch } else { FilamentMapMode::FmmAutoForFlush };
+    plate.config.set_key_value("filament_map_mode", Box::new(ConfigOptionEnum::with_value(mode)));
+    if let Some(map) = config.opt::<ConfigOptionInts>("filament_map").map(|map| map.values.len()) {
+        config.set_key_value("filament_map", Box::new(ConfigOptionInts::from_values(vec![1; map])));
+    }
+    plate
 }
 
 pub(super) fn publish_maps(config: &DynamicPrintConfig, settings: &mut serde_json::Value) -> Result<()> {

@@ -7,7 +7,7 @@ use crate::gcode::wipe_tower_estimate::{
     estimate_wipe_tower_first_layer_outline, estimate_wipe_tower_footprint, nearest_clear_wipe_tower_anchor, resolve_wipe_tower_type, WipeTowerFootprint,
 };
 use crate::print_config::enums::{BrimType, WipeTowerWallType};
-use libslic3r::app_slice::{box_of_bed_and_objects, ArrangeTower, PrimeTowerBox};
+use libslic3r::app_slice::{ArrangeTower, PrimeTowerBox, TowerBed};
 use libslic3r::bounding_box::{BoundingBox, BoundingBoxf, BoundingBoxf3};
 use libslic3r::config::{ostream_double, CfgResult, ConfigBase, ConfigEnum, ConfigOptionFloats, ConfigOptionResolver};
 use libslic3r::engine::FittedTower;
@@ -112,7 +112,7 @@ pub fn arrange_tower(
 
 /// cli_plate_arrange.cpp:239-278, in `downward_plate_bbox` (check_plate_wipe_tower, OrcaSlicer.cpp:4560-4621): the tower of the
 /// plate with its brim on the sides only. A belt printer has none.
-pub fn prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<PrimeTowerBox> {
+pub fn prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: usize, bed: &TowerBed) -> Option<PrimeTowerBox> {
     if config.boolean("belt_printer") {
         return None;
     }
@@ -120,13 +120,13 @@ pub fn prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: 
     if filaments.len() <= 1 {
         return None;
     }
-    let footprint = plate_tower_footprint(model, config, filaments.into_iter().collect(), &box_of_bed_and_objects(config, model), &[]);
+    let footprint = plate_tower_footprint(model, config, filaments.into_iter().collect(), &bed.plate_box, &bed.exclude_boxes);
     let (wipe_x, wipe_y) = (config.float_at("wipe_tower_x", plate_index) as f32, config.float_at("wipe_tower_y", plate_index) as f32);
     let brim_width = footprint.brim_width as f32;
     Some(PrimeTowerBox {
-        size: Vec2d::new(
-            wipe_x as f64 + footprint.width + brim_width as f64 - (wipe_x - brim_width) as f64,
-            wipe_y as f64 + footprint.depth - wipe_y as f64,
+        bbox: BoundingBoxf3::new_from_points(
+            Vec3d::new((wipe_x - brim_width) as f64, wipe_y as f64, 0.),
+            Vec3d::new(wipe_x as f64 + footprint.width + brim_width as f64, wipe_y as f64 + footprint.depth, 0.),
         ),
         rib_wall: config.int("wipe_tower_wall_type") == WipeTowerWallType::WtwRib.to_int(),
         volume_setting: "prime_volume",

@@ -1,5 +1,6 @@
 //! src/cli_plate_arrange.cpp and src/cli_filament_map.cpp: the plate's bed check before its slice.
 
+use super::cli_load_slice_inputs::{PrinterShape, ProjectMerge};
 use super::{cli_bed_fit, cli_bed_size_text, cli_mm_text, emit_slicer_event, BedArrangement, DynamicPrintConfig, PostSliceRefusal};
 use crate::bounding_box::{BoundingBoxf, BoundingBoxf3};
 use crate::build_volume::{BuildVolume, ObjectState};
@@ -27,14 +28,35 @@ fn object_size_text(bbox: &BoundingBoxf3) -> String {
 /// The prime tower of a plate as the engine's front end estimates it (cli_plate_arrange.cpp `downward_plate_bbox`), for the
 /// objects of the plate wherever they stand.
 pub struct PrimeTowerBox {
-    /// Width and depth, with the brim where the engine counts it.
-    pub size: Vec2d,
+    /// Where the tower stands on the plate, with the brim where the engine counts it.
+    pub bbox: BoundingBoxf3,
     /// A rib wall sizes the tower by its volume alone.
     pub rib_wall: bool,
     /// The setting that states the volume of a filament change.
     pub volume_setting: &'static str,
     /// Whether the engine prints it without a check of the toolpaths against the bed after the slice.
     pub told_after_slice: bool,
+}
+
+/// The bed a tower is estimated on.
+pub struct TowerBed {
+    pub plate_box: BoundingBoxf3,
+    pub exclude_boxes: Vec<BoundingBoxf>,
+    /// The extruders of the machine whose tower is estimated and whether its hotends count as extruders; `None` for the printer of the
+    /// settings.
+    pub target: Option<(i32, bool)>,
+}
+
+impl TowerBed {
+    /// The bed of the printer: an object off it does not count.
+    fn of_printer(config: &DynamicPrintConfig) -> Self {
+        Self { plate_box: bed_box(config), exclude_boxes: super::cli_arrange_exclude_boxes(config), target: None }
+    }
+
+    /// The bed grown to hold every object, wherever it stands.
+    fn of_every_object(config: &DynamicPrintConfig, model: &Model) -> Self {
+        Self { plate_box: box_of_bed_and_objects(config, model), exclude_boxes: Vec::new(), target: None }
+    }
 }
 
 /// cli_result_json.hpp:41-42 `tower_misfit` and `tower_exceeds_bed`: why the prime tower of the plate cannot fit its bed, its size
@@ -53,39 +75,162 @@ impl PrimeTowerMisfit {
     }
 }
 
-/// The part of `downward_plate_bbox` that the engines share: the box of the objects, `None` where the plate prints no tower.
-fn objects_beside_a_tower(model: &Model, config: &DynamicPrintConfig) -> Option<BoundingBoxf3> {
-    let placed = |key: &str| config.option(key).and_then(|opt| opt.as_vector_base()).is_some_and(|values| values.size() > 0);
-    if !placed("wipe_tower_x") || !placed("wipe_tower_y") || !config.option("enable_prime_tower").is_some_and(|opt| opt.get_bool().unwrap_or(false)) {
-        return None;
-    }
-    let printable = model.objects.iter().flat_map(|object| &object.instances).filter(|instance| instance.printable).count();
-    let by_object = config.option("print_sequence").and_then(|opt| opt.get_int().ok()) == Some(crate::print_config::PrintSequence::ByObject as i32);
-    if printable == 0 || by_object && printable > 1 {
-        return None;
-    }
+/// The box of the plate's objects, wherever they stand.
+fn objects_box(model: &Model) -> BoundingBoxf3 {
     let mut objects_box = BoundingBoxf3::new();
     for object in &model.objects {
         objects_box.merge_bb(&object_world_bbox(object));
     }
-    Some(objects_box)
+    objects_box
+}
+
+/// The part of `downward_plate_bbox` that the engines share: whether the plate can print a tower. `by_object`: the plate's own
+/// print sequence.
+fn plate_may_have_a_tower(model: &Model, config: &DynamicPrintConfig, by_object: bool) -> bool {
+    let placed = |key: &str| config.option(key).and_then(|opt| opt.as_vector_base()).is_some_and(|values| values.size() > 0);
+    if !placed("wipe_tower_x") || !placed("wipe_tower_y") || !config.option("enable_prime_tower").is_some_and(|opt| opt.get_bool().unwrap_or(false)) {
+        return false;
+    }
+    let printable = model.objects.iter().flat_map(|object| &object.instances).filter(|instance| instance.printable).count();
+    printable > 0 && !(by_object && printable > 1)
+}
+
+/// Whether the settings print the objects one by one.
+pub(super) fn prints_by_object(config: &DynamicPrintConfig) -> bool {
+    config.option("print_sequence").and_then(|opt| opt.get_int().ok()) == Some(crate::print_config::PrintSequence::ByObject as i32)
+}
+
+/// The box of the plate's objects with its prime tower, and whether it has one (cli_plate_arrange.cpp:200-335
+/// `downward_plate_bbox`). `target`: as in [`TowerBed::target`].
+///
+/// FIDELITY-NOTE: a smooth timelapse with `--enable-timelapse`, which gives one filament a tower too, is not looked at.
+pub(super) fn downward_plate_bbox(model: &Model, config: &DynamicPrintConfig, plate_index: usize, by_object: bool, target: Option<(i32, bool)>) -> (BoundingBoxf3, bool) {
+    let mut bbox = objects_box(model);
+    if !plate_may_have_a_tower(model, config, by_object) {
+        return (bbox, false);
+    }
+    let bed = TowerBed { target, ..TowerBed::of_printer(config) };
+    let tower = crate::engine::engine().front_end_prime_tower_box(model, config, plate_index, &bed);
+    let Some(tower) = tower else { return (bbox, false) };
+    // A box of two points on one height is defined only when merged.
+    bbox.merge_point(tower.bbox.min);
+    bbox.merge_point(tower.bbox.max);
+    (bbox, true)
+}
+
+/// src/cli_plate_arrange.cpp:440-472 `new_bed_shrink`: 0 the same bed (or no bed known), 1 a larger one, 2 a smaller one or another
+/// exclusion area.
+fn new_bed_shrink(old: &PrinterShape, new: &PrinterShape) -> i32 {
+    let known = |old: i32, new: i32| if old > 0 { old } else { new };
+    let (width, depth, height) = (known(old.width, new.width), known(old.depth, new.depth), known(old.height, new.height));
+    if width <= 0 || depth <= 0 || height <= 0 {
+        return 0;
+    }
+    if width > new.width || depth > new.depth || height > new.height {
+        2
+    } else if width < new.width || depth < new.depth {
+        1
+    } else if !new.exclude_area.is_empty() && new.exclude_area != old.exclude_area {
+        2
+    } else {
+        0
+    }
+}
+
+/// src/cli_plate_arrange.cpp:474-600 `move_to_new_bed`: a project moved onto a printer with another bed (translate_models,
+/// BambuStudio.cpp 4497-4644; OrcaSlicer.cpp 3885-3980). On a larger bed the plate keeps its place around the bed's centre; on a
+/// smaller one, or where only the exclusion area differs, the objects and the tower are centred on it, or on the area both nozzles
+/// reach. `model` holds the plate's objects in the plate's own frame. Returns `shrink_to_new_bed` and the offset.
+///
+/// Bambu Studio, whose front end also puts the towers of a project inside the plate, moves only on a change of printer.
+pub(super) fn move_to_new_bed(
+    model: &Model, config: &DynamicPrintConfig, merge: &ProjectMerge, printer_changed: bool, plate_index: usize, by_object: bool,
+) -> (i32, Vec2d) {
+    let still = Vec2d::new(0., 0.);
+    if super::cli_arrange_points(config, "printable_area").len() < 4 {
+        return (0, still);
+    }
+    let bambu = crate::engine::engine().front_end_puts_towers_inside_plate();
+    let (old, new) = (&merge.project_printer, (merge.shape_of)(config));
+    let shrink = new_bed_shrink(old, &new);
+    if if bambu { !printer_changed } else { shrink == 0 } {
+        return (shrink, still);
+    }
+    // The area every nozzle reaches (BambuStudio.cpp 4250-4277; OrcaSlicer.cpp 3662-3689): a box of whole numbers.
+    let (mut shared_center, mut shared_size) = ((0i64, 0i64), (0i64, 0i64));
+    let areas = config.option("extruder_printable_area").and_then(|o| o.as_any().downcast_ref::<ConfigOptionPointsGroups>());
+    let heights = config.option("extruder_printable_height").and_then(|o| o.as_any().downcast_ref::<ConfigOptionFloatsNullable>());
+    if let (Some(areas), Some(heights)) = (areas, heights) {
+        if !areas.values.is_empty() && areas.values.len() == heights.values.len() {
+            let (mut min, mut max) = ((0i64, 0i64), (new.width as i64, new.depth as i64));
+            for shape in &areas.values {
+                // `Point(double, double)`: std::lrint in Bambu Studio's Point.hpp, std::round in OrcaSlicer's.
+                let whole = |v: f64| if bambu { v.round_ties_even() } else { v.round() } as i64;
+                let xs = || shape.iter().map(|p| whole(p.x));
+                let ys = || shape.iter().map(|p| whole(p.y));
+                min = (min.0.max(xs().min().unwrap_or(0)), min.1.max(ys().min().unwrap_or(0)));
+                max = (max.0.min(xs().max().unwrap_or(0)), max.1.min(ys().max().unwrap_or(0)));
+            }
+            shared_size = (max.0 - min.0, max.1 - min.1);
+            shared_center = ((min.0 + max.0) / 2, (min.1 + max.1) / 2);
+        }
+    }
+    let (width, depth) = (new.width as f64, new.depth as f64);
+    let exclude = match &new.exclude_area[..] {
+        [first, _, third, _, ..] => Vec2d::new(third.x - first.x, third.y - first.y),
+        _ => still,
+    };
+    let (bbox, has_wipe_tower) = downward_plate_bbox(model, config, plate_index, by_object, None);
+    let (size, center) = (bbox.size(), bbox.center());
+    let offset = match shrink {
+        1 => {
+            let old_size = |old: i32, new: i32| if old > 0 { old } else { new } as f64;
+            Vec2d::new(width / 2. - old_size(old.width, new.width) / 2., depth / 2. - old_size(old.depth, new.depth) / 2.)
+        }
+        2 => {
+            const DOWNWARD_CHECK_MARGIN: i32 = 10; // BambuStudio.hpp 20
+            let place = |shared: i64, bed: f64, exclude: f64, size: f64| {
+                let middle = (bed + exclude) / 2.;
+                if shared != 0 {
+                    shared as f64
+                } else if exclude > 0. && size > bed - exclude {
+                    bed / 2.
+                } else if exclude > 0. && bambu && size <= bed - exclude - DOWNWARD_CHECK_MARGIN as f64 {
+                    middle - (DOWNWARD_CHECK_MARGIN / 2) as f64
+                } else {
+                    middle
+                }
+            };
+            Vec2d::new(place(shared_center.0, width, exclude.x, size.x) - center.x, place(shared_center.1, depth, exclude.y, size.y) - center.y)
+        }
+        // The same bed: a plate whose objects and tower fit the shared area is centred on it (BambuStudio.cpp 4584-4620).
+        _ if bambu && shared_center.0 != 0 && shared_size.0 > 0 && shared_size.1 > 0 && has_wipe_tower
+            && size.x <= shared_size.0 as f64
+            && size.y <= shared_size.1 as f64 =>
+        {
+            Vec2d::new(shared_center.0 as f64 - center.x, shared_center.1 as f64 - center.y)
+        }
+        _ => still,
+    };
+    (shrink, offset)
+}
+
+/// The printable area up to the printable height.
+fn bed_box(config: &DynamicPrintConfig) -> BoundingBoxf3 {
+    let bed = BoundingBoxf::new_from_points_slice(&super::cli_arrange_points(config, "printable_area"));
+    let height = config.option("printable_height").and_then(|opt| opt.get_float().ok()).unwrap_or(0.);
+    BoundingBoxf3::new_from_points(Vec3d::new(bed.min.x, bed.min.y, 0.), Vec3d::new(bed.max.x, bed.max.y, height))
 }
 
 /// The bed a tower is measured on: the printable area, grown to hold every object, wherever it stands.
 pub fn box_of_bed_and_objects(config: &DynamicPrintConfig, model: &Model) -> BoundingBoxf3 {
-    let mut objects_box = BoundingBoxf3::new();
-    for object in &model.objects {
-        objects_box.merge_bb(&object_world_bbox(object));
-    }
-    let bed = BoundingBoxf::new_from_points_slice(&super::cli_arrange_points(config, "printable_area"));
-    let height = config.option("printable_height").and_then(|opt| opt.get_float().ok()).unwrap_or(0.);
-    let mut plate_box = BoundingBoxf3::new_from_points(Vec3d::new(bed.min.x, bed.min.y, 0.), Vec3d::new(bed.max.x, bed.max.y, height));
-    plate_box.merge_bb(&objects_box.inflated(1.));
+    let mut plate_box = bed_box(config);
+    plate_box.merge_bb(&objects_box(model).inflated(1.));
     plate_box
 }
 
 /// `downward_plate_bbox` of Bambu Studio's build, from the filaments on (cli_plate_arrange.cpp:239-318).
-pub fn bambu_prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<PrimeTowerBox> {
+pub fn bambu_prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: usize, bed: &TowerBed) -> Option<PrimeTowerBox> {
     let filaments = super::arrange_plate_extruders_of_plate(model, config, plate_index).len() as i32;
     if filaments <= 1 {
         return None;
@@ -101,7 +246,15 @@ pub fn bambu_prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_i
     }
     let volumes = super::cli_arrange_floats(super::cli_arrange_opt(config, "filament_prime_volume"));
     let volume = if volumes.is_empty() { 0. } else { crate::utils::get_max_element(&volumes) };
-    let extruder_count = config.option("nozzle_diameter").and_then(|opt| opt.as_vector_base()).map_or(1, |nozzles| nozzles.size().max(1) as i32);
+    let mut extruder_count = config.option("nozzle_diameter").and_then(|opt| opt.as_vector_base()).map_or(1, |nozzles| nozzles.size().max(1) as i32);
+    let mut of_target = None;
+    if let Some((extruders, hotend_as_extruder)) = bed.target {
+        extruder_count = extruders;
+        let mut config = config.clone();
+        config.set_key_value("handle_hotend_as_extruder", Box::new(crate::config::ConfigOptionBool::with_value(hotend_as_extruder)));
+        of_target = Some(config);
+    }
+    let config = of_target.as_ref().unwrap_or(config);
     let tower = super::cli_arrange_estimate_wipe_tower_size(
         model,
         config,
@@ -110,14 +263,16 @@ pub fn bambu_prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_i
         extruder_count,
         filaments,
         boolean("enable_wrapping_detection").unwrap_or(false),
-        &box_of_bed_and_objects(config, model),
-        &[],
+        &bed.plate_box,
+        &bed.exclude_boxes,
         true,
         &[],
     );
-    let extent = |place: f32, size: f64| place as f64 + size + brim_width as f64 - (place - brim_width) as f64;
     Some(PrimeTowerBox {
-        size: Vec2d::new(extent(wipe_x, tower.x), extent(wipe_y, tower.y)),
+        bbox: BoundingBoxf3::new_from_points(
+            Vec3d::new((wipe_x - brim_width) as f64, (wipe_y - brim_width) as f64, 0.),
+            Vec3d::new(wipe_x as f64 + tower.x + brim_width as f64, wipe_y as f64 + tower.y + brim_width as f64, 0.),
+        ),
         rib_wall: boolean("prime_tower_rib_wall").unwrap_or(true),
         volume_setting: "filament_prime_volume",
         told_after_slice: false,
@@ -168,10 +323,15 @@ pub(super) fn prime_tower_misfit(model: &Model, config: &DynamicPrintConfig, pla
     if area.len() < 3 || !crate::faithful_gate("PRIME_TOWER_MISFIT") {
         return none;
     }
-    let Some(objects_box) = objects_beside_a_tower(model, config) else { return none };
-    let Some(tower_box) = crate::engine::engine().front_end_prime_tower_box(model, config, plate_index) else { return none };
+    if !plate_may_have_a_tower(model, config, prints_by_object(config)) {
+        return none;
+    }
+    let objects_box = objects_box(model);
+    let bed = TowerBed::of_every_object(config, model);
+    let Some(tower_box) = crate::engine::engine().front_end_prime_tower_box(model, config, plate_index, &bed) else { return none };
     let bed = BoundingBoxf::new_from_points_slice(&area).size();
-    let mut tower = tower_box.size;
+    let tower = tower_box.bbox.size();
+    let mut tower = Vec2d::new(tower.x, tower.y);
     let objects = objects_box.size();
     // The engines print the tower turned by this angle; the estimate above leaves it out.
     let angle = config.option("wipe_tower_rotation_angle").and_then(|opt| opt.get_float().ok()).unwrap_or(0.);

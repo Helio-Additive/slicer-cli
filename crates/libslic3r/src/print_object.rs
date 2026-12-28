@@ -10127,7 +10127,9 @@ pub mod faithful {
 
                 let mut idx_for_filament = 0usize;
                 for idx in 0..filament_self_idx.len() {
-                    if filament_self_idx[idx] - 1 == filament_idx && *extruder_variant == filament_variant_list[idx] {
+                    // FIDELITY-NOTE: a filament named by its settings file alone leaves fewer variants than owners, and the C++
+                    // compares with what lies behind the list; here such an entry matches nothing.
+                    if filament_self_idx[idx] - 1 == filament_idx && filament_variant_list.get(idx) == Some(extruder_variant) {
                         idx_for_filament = idx;
                         break;
                     }

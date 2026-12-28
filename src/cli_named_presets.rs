@@ -739,6 +739,82 @@ pub(crate) fn resolve_for_run(options: &PartBOptions) -> Result<Option<ResolvedP
     })
 }
 
+/// cli_named_presets.cpp:444-471 `write_named_preset_file`: a named preset as a settings file the merge reads: its settings with
+/// every parent applied, and the keys that make it a preset of its kind.
+fn write_named_preset_file(dir: &Path, preset: &WholePreset, kind: Kind, stem: &str) -> Result<String, Refused> {
+    let path = dir.join(format!("{stem}.json")).to_string_lossy().into_owned();
+    let written = || -> anyhow::Result<()> {
+        // A user preset is written as one ("User"), its parents already applied.
+        preset.config.save_to_json(&path, &preset.name, if preset.is_system { "system" } else { "User" }, &preset.version)?;
+        let mut doc: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        doc["type"] = match kind {
+            Kind::Printer => "machine",
+            _ => kind.word(),
+        }
+        .into();
+        doc["instantiation"] = "true".into();
+        if let Kind::Filament = kind {
+            doc["filament_id"] = preset.filament_id.clone().into();
+        }
+        std::fs::write(&path, format!("{doc:#}\n"))?;
+        Ok(())
+    };
+    written().map_err(|e| (format!("Writing the settings file for preset '{}' failed: {e}", preset.name), CLI_ENVIRONMENT_ERROR))?;
+    Ok(path)
+}
+
+/// cli_named_presets.cpp:473-545 `stage_named_presets_for_project`: `--printer-preset`, with `--process-preset` and
+/// `--filament-preset`, on a project 3MF: the desktop app's printer switch. The presets named are written out in full into `dir`
+/// and given to the merge that `--load-settings` runs.
+fn stage_named_presets_for_project(named: &mut NamedPresets, dir: &Path, merge: &mut crate::cli_load_settings::MergeFlags) -> Result<(), Refused> {
+    if named.printer.is_empty() {
+        return Err(("--process-preset and --filament-preset need --printer-preset.".to_owned(), CLI_INVALID_PARAMS));
+    }
+    let (mut bundle, _) = Bundle::load(false)?;
+    let bundle = &mut bundle;
+    if !is_bambu() {
+        apply_preset_renames(bundle, named).map_err(internal)?;
+        user_preset_canonical_names(bundle, named).map_err(internal)?;
+    }
+    let mut stage = |kind: Kind, name: &str, stem: &str| {
+        find_named_preset(bundle, kind, name, false)?;
+        let preset = bundle.whole(kind, name).map_err(internal)?;
+        let preset = preset.ok_or_else(|| (format!("{} preset '{name}' could not be read", kind.word()), CLI_CONFIG_FILE_ERROR))?;
+        write_named_preset_file(dir, &preset, kind, stem)
+    };
+    merge.load_settings.push(stage(Kind::Printer, &named.printer, "machine")?);
+    // The process is named only when it is given: with none the merge takes the one the desktop selects for the new printer, or
+    // keeps the project's while that printer is one it suits.
+    if !named.process.is_empty() {
+        merge.load_settings.push(stage(Kind::Process, &named.process, "process")?);
+    }
+    for (i, name) in named.filaments.iter().enumerate() {
+        merge.load_filaments.push(stage(Kind::Filament, name, &format!("filament{}", i + 1))?);
+    }
+    merge.preset_switch = true;
+    emit_event(&json!({"event": "presets_resolved", "tag": "ProjectPrinterSwitch", "printer": named.printer, "process": named.process,
+        "filaments": named.filaments,
+        "message": format!("The project moves to printer '{}' by name, as the desktop app's printer list does; its presets are read from this \
+                            engine's own profiles, every parent applied", named.printer)}));
+    Ok(())
+}
+
+/// cli_startup.cpp:417-445: the presets named on the command line for a project, staged as settings files for the merge. The
+/// folder holds them for the run.
+pub(crate) fn stage_for_project(options: &PartBOptions, merge: &mut crate::cli_load_settings::MergeFlags) -> Result<Option<tempfile::TempDir>, Refused> {
+    let mut named = options.presets.clone();
+    if !named.any() {
+        return Ok(None);
+    }
+    let staged = tempfile::Builder::new().prefix("slicer_cli_preset-").tempdir().map_err(|e| (e.to_string(), CLI_ENVIRONMENT_ERROR)).and_then(|dir| {
+        stage_named_presets_for_project(&mut named, dir.path(), merge)?;
+        Ok(dir)
+    });
+    staged.map(Some).inspect_err(|(error, _)| {
+        emit_event(&json!({"event": "preset_error", "tag": "NamedPresetRefused", "message": error}));
+    })
+}
+
 /// cli_named_presets.cpp:1166-1274 `run_list_presets`: `--list-presets [--printer NAME]`, one JSON document on stdout.
 /// Returns the exit code.
 pub(crate) fn run_list_presets(printer_name: &str) -> i32 {
@@ -845,6 +921,16 @@ pub(crate) fn load_named_and_file_profiles(
             strings(&presets.config, "filament_settings_id"),
         );
     }
+    load_profile_files(files, &mut base, verbose)?;
+    if libslic3r::probe_enabled("DUMP_BASE_SETTINGS") {
+        eprintln!("{}", serde_json::to_string_pretty(&base.settings()?).unwrap_or_default());
+    }
+    Ok(base)
+}
+
+/// The files `--config`, `--machine`, `--process` and `--filament` over the settings loaded so far, each with the presets it
+/// inherits.
+pub(crate) fn load_profile_files(files: &ProfileFiles, base: &mut BaseSettings, verbose: bool) -> anyhow::Result<()> {
     for &(kind, path) in files {
         let Some(path) = path else { continue };
         base.plate_chosen |= json_file_has_key(Some(path), "curr_bed_type");
@@ -859,10 +945,7 @@ pub(crate) fn load_named_and_file_profiles(
         eprintln!("Warning: Failed to load {kind} config");
         libslic3r::app_slice::add_failure_reason(format!("The {kind} file {} could not be read, so its settings were not used.", path.display()));
     }
-    if libslic3r::probe_enabled("DUMP_BASE_SETTINGS") {
-        eprintln!("{}", serde_json::to_string_pretty(&base.settings()?).unwrap_or_default());
-    }
-    Ok(base)
+    Ok(())
 }
 
 /// cli_named_presets.cpp:89-150 `apply_file_inherits`

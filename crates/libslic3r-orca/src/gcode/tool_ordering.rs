@@ -508,6 +508,14 @@ pub fn get_flush_volumes_matrix(fv_matrix: &[f64], extruder_id: usize, nozzle_nu
     fv_matrix
 }
 
+/// The rows of one nozzle's flushing volumes, `filaments` values each.
+///
+/// FIDELITY-NOTE: a matrix saved for fewer nozzles than the printer has makes the C++ read past the end of the block, whatever
+/// the memory holds there. Those volumes are 0 here.
+pub fn flush_volumes_rows(block: &[f32], filaments: usize) -> Vec<Vec<f32>> {
+    (0..filaments).map(|i| (0..filaments).map(|j| block.get(i * filaments + j).copied().unwrap_or(0.)).collect()).collect()
+}
+
 /// FilamentGroup.cpp:617-626
 pub fn collect_sorted_used_filaments(layer_filaments: &[Vec<u32>]) -> Vec<u32> {
     let mut used_filaments: Vec<u32> = layer_filaments.iter().flatten().copied().collect();
@@ -1460,7 +1468,7 @@ impl ToolOrdering {
         for nozzle_id in 0..nozzle_nums {
             let wipe_volumes = if (print_config.boolean("purge_in_prime_tower") && print_config.boolean("single_extruder_multi_material")) || print.wipe_tower_type_is_type1() {
                 let flush_matrix: Vec<f32> = get_flush_volumes_matrix(print_config.floats("flush_volumes_matrix"), nozzle_id, nozzle_nums).iter().map(|&v| v as f32).collect();
-                (0..number_of_extruders).map(|i| flush_matrix[i * number_of_extruders..(i + 1) * number_of_extruders].to_vec()).collect()
+                flush_volumes_rows(&flush_matrix, number_of_extruders)
             } else {
                 // populate wipe_volumes with prime_volume
                 vec![vec![print_config.float("prime_volume") as f32; number_of_extruders]; number_of_extruders]

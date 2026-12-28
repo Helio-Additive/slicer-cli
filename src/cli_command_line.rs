@@ -61,6 +61,22 @@ pub struct PartBOptions {
     pub(crate) allow_substitution: bool,
     /// `--replace-filament`, each filament and the one in its place
     pub(crate) replace_filaments: Vec<(i32, i32)>,
+    /// `--downward-check` and `--downward-settings`
+    pub(crate) downward_check: Option<bool>,
+    pub(crate) downward_settings: Vec<String>,
+}
+
+/// cli_flag_support.cpp:62-75: the flags of Snapmaker Orca's own command line that this build refuses, with the reason.
+fn refused_in_snapmaker(flag: &str) -> Option<&'static str> {
+    crate::cli_named_presets::is_snapmaker().then_some(())?;
+    match flag {
+        "downward-check" => Some(
+            "Snapmaker Orca defines downward_check as an action that takes a list of machine files, so the on/off check has no value to read; \
+             this build cannot run the downward check. Drop the flag to slice",
+        ),
+        "downward-settings" => Some("it names the printers for --downward-check, which this build cannot run. Drop the flag to slice"),
+        _ => None,
+    }
 }
 
 impl PartBOptions {
@@ -72,12 +88,17 @@ impl PartBOptions {
         use libslic3r::config::{ConfigOption, ConfigOptionStrings};
         let app = crate::engine_choice::current().app;
         let merge = &mut self.merge;
+        if let Some(reason) = refused_in_snapmaker(flag) {
+            value()?;
+            return Err((format!("Error: --{flag} is a flag of Snapmaker Orca's own command line that slicer-cli does not support: {reason}"), 1));
+        }
         // A list of files, each separated from the next by a semicolon; a repeated flag adds to it.
         let list = match flag {
             "load-settings" => Some(&mut merge.load_settings),
             "load-filaments" => Some(&mut merge.load_filaments),
             "uptodate-settings" => Some(&mut merge.uptodate_settings),
             "uptodate-filaments" => Some(&mut merge.uptodate_filaments),
+            "downward-settings" => Some(&mut self.downward_settings),
             _ => None,
         };
         if let Some(list) = list {
@@ -88,7 +109,7 @@ impl PartBOptions {
                 return Err((format!("Error: --{flag}: '{text}' is not a value {app} takes for this flag"), 1));
             }
             list.extend(files.values);
-            merge.given_lists = true;
+            merge.given_lists |= flag != "downward-settings";
             return Ok(true);
         }
         let switch = match flag {
@@ -105,6 +126,7 @@ impl PartBOptions {
             }
             "switch-process" => &mut merge.switch_process,
             "allow-newer-file" => &mut self.allow_newer_file,
+            "downward-check" => &mut self.downward_check,
             // cli_command_line.cpp:505-517: a flag of slicer-cli in the Snapmaker Orca build, whose engine has no such setting.
             "allow-mix-temp" if crate::cli_named_presets::is_snapmaker() && !matches!(inline, None | Some("0" | "1")) => {
                 let value = inline.unwrap_or_default();

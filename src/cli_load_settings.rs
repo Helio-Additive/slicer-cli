@@ -9,7 +9,7 @@
 use crate::cli_named_presets::{is_bambu, is_orca, is_snapmaker, strings, text};
 use crate::cli_nozzle_diameter::{atof, default_filament_nozzle_diameter, filament_preset_nozzle_diameter, filament_supported_diameters};
 use crate::desktop_presets::{desktop_printer_switch_process, desktop_printer_vendor, load_bundled_system_preset, own_over_parents};
-use libslic3r::app_slice::emit_event;
+use libslic3r::app_slice::{emit_event, PrinterShape, ProjectMerge};
 use libslic3r::config::{
     escape_strings_cstyle, nlohmann_json, unescape_strings_cstyle, CfgResult, ConfigBase, ConfigOption, ConfigOptionBool, ConfigOptionResolver,
     ConfigOptionString, ConfigOptionStrings, ConfigurationError, ForwardCompatibilitySubstitutionRule,
@@ -24,6 +24,8 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+mod downward;
+pub(crate) use downward::load_downward_printers;
 mod flush_volumes;
 use flush_volumes::merge_filament_colours_and_flush_volumes;
 
@@ -548,6 +550,7 @@ pub(crate) struct ProjectFacts {
     pub old_printable_depth: i32,
     pub old_printable_height: i32,
     pub filament_count: usize,
+    pub current_printer_model: String,
 }
 
 impl ProjectFacts {
@@ -561,6 +564,7 @@ impl ProjectFacts {
         let mut f = Self::of_model_files();
         f.is_bbl_3mf = true;
         f.current_printer_name = text(config, "printer_settings_id");
+        f.current_printer_model = text(config, "printer_model");
         f.current_process_name = text(config, "print_settings_id");
         f.current_filaments_name = strings(config, "filament_settings_id");
         if let Some(nozzles) = vals::<f64>(config, "nozzle_diameter") {
@@ -626,6 +630,22 @@ fn printable_size(config: &DynamicPrintConfig) -> (i32, i32) {
     ((area[2].x - area[0].x) as i32, (area[2].y - area[0].y) as i32)
 }
 
+/// The `old_*` of `ProjectFacts` (cli_load_settings.cpp:715-740), of any settings.
+fn printer_shape(config: &DynamicPrintConfig) -> PrinterShape {
+    let (width, depth) = printable_size(config);
+    let exclude = config.option("bed_exclude_area").and_then(|opt| opt.as_any().downcast_ref::<libslic3r::config::ConfigOptionPoints>());
+    let clearance = |key: &str| float_value(config, key).unwrap_or(0.) as f32;
+    let (radius, to_rod) =
+        if is_bambu() { ("extruder_clearance_max_radius", clearance("extruder_clearance_dist_to_rod")) } else { ("extruder_clearance_radius", 0.) };
+    PrinterShape {
+        width,
+        depth,
+        height: float_value(config, "printable_height").unwrap_or(0.) as i32,
+        exclude_area: exclude.map(|area| area.values.clone()).unwrap_or_default(),
+        clearances: [clearance("extruder_clearance_height_to_rod"), clearance("extruder_clearance_height_to_lid"), clearance(radius), to_rod],
+    }
+}
+
 /// What result.json's "process_switch" reports of `--switch-process` (cli_load_settings.hpp, CLIUtils.hpp 45-66).
 #[derive(Clone, Default)]
 pub(crate) struct ProcessSwitch {
@@ -666,6 +686,8 @@ pub(crate) struct SettingsMerge {
     pub process_switch: ProcessSwitch,
     /// `--old-to-new-filament-map`: the presets of the new filament list, with their names and ids.
     pub remap_new_filaments: Vec<(DynamicPrintConfig, String, String)>,
+    pub new_printer_name: String,
+    pub new_printer_system_name: String,
 }
 
 /// `LoadedSettingsPresets`: the machine and process of `--load-settings`.
@@ -1415,6 +1437,9 @@ fn switch_process(
 /// cli_load_settings.cpp:1560-1604 `apply_project_printer_switch`: the "(auto)" process the project carries after a printer
 /// change (B 3049-3095; O 2585-2632). Not after `--switch-process` replaced the process.
 fn apply_project_printer_switch(compatibility: &PrinterCompatibility, facts: &ProjectFacts, config: &mut DynamicPrintConfig) {
+    if is_bambu() {
+        libslic3r::app_slice::record_upward_machines(compatibility.upward_compatible_printers.clone());
+    }
     if facts.is_bbl_3mf && compatibility.machine_switch && !compatibility.process_switched {
         set_text(config, "print_settings_id", &format!("{}(auto)", facts.current_process_name));
     }
@@ -2194,6 +2219,8 @@ pub(crate) fn merge_loaded_settings(
     out.new_extruder_count = merged.new_extruder_count;
     out.new_printer_variant_count = merged.new_printer_variant_count;
     out.new_printer_extruder_variants = merged.new_printer_extruder_variants;
+    out.new_printer_name.clone_from(&presets.new_printer_name);
+    out.new_printer_system_name.clone_from(&presets.new_printer_system_name);
     let names: Vec<&String> = filaments.loaded.iter().map(|filament| &filament.name).collect();
     let changed = if out.machine_switch { format!(" (printer changed to {})", presets.new_printer_name) } else { String::new() };
     emit_event(&json!({"event": "config_normalized", "tag": "SettingsFilesMerged", "printer": presets.new_printer_name,
@@ -2247,25 +2274,121 @@ pub(crate) struct MergeJob<'a> {
     pub files: &'a crate::cli_named_presets::ProfileFiles<'a>,
 }
 
+/// cli_load_settings.cpp:3195-3250 `update_object_configs_after_switch`: the settings of the objects, their parts and height ranges
+/// follow the extruder variants of the printer the project moved to.
+fn update_object_configs_after_switch(
+    facts: &ProjectFacts, merge: &SettingsMerge, print_config: &DynamicPrintConfig, model: &mut libslic3r::model::Model,
+) -> CfgResult<()> {
+    // Snapmaker Orca has no variant tables to remap by.
+    if !merge.machine_switch || is_snapmaker() {
+        return Ok(());
+    }
+    let (from, to) = (&merge.current_print_extruder_variants, &merge.new_printer_extruder_variants);
+    let variant_index: &[i32] = if is_bambu() { &merge.process_switch.variant_index } else { &[] };
+    let changed = if merge.process_switched {
+        variant_index.len() != from.len() || variant_index.iter().enumerate().any(|(i, &index)| index != i as i32)
+    } else {
+        facts.current_extruder_count != merge.new_extruder_count || from.len() != merge.new_printer_variant_count
+    };
+    if !changed {
+        return Ok(());
+    }
+    let keys = with_variant::print();
+    let update = |config: &mut libslic3r::model::ModelConfig| -> CfgResult<()> {
+        if config.empty() {
+            return Ok(());
+        }
+        let mut own = config.get().clone();
+        own.update_values_from_multi_to_multi_2(from, to, print_config, &keys, variant_index)?;
+        config.assign_config_data(&own);
+        Ok(())
+    };
+    for object in &mut model.objects {
+        update(&mut object.config)?;
+        for volume in object.volumes.iter_mut().filter(|volume| volume.is_model_part() || volume.is_modifier()) {
+            update(&mut volume.config)?;
+        }
+        for range in object.layer_config_ranges.values_mut() {
+            update(range)?;
+        }
+    }
+    Ok(())
+}
+
+/// cli_load_slice_inputs.cpp:412-456: what became of the settings the project's maker changed.
+fn report_maker_settings(merge: &SettingsMerge, config: &DynamicPrintConfig) {
+    let (kept, not_kept) = (&merge.maker_settings_kept, &merge.maker_settings_not_kept);
+    if kept.is_empty() && not_kept.is_empty() {
+        return;
+    }
+    let mut message = Vec::new();
+    if !kept.is_empty() {
+        message.push(format!("The process settings the project's maker changed stay over the new process: {}.", kept.join(", ")));
+    }
+    if !not_kept.is_empty() {
+        message.push(format!("Not kept, the new printer or the process given decides them: {}.", not_kept.join(", ")));
+    }
+    // Each setting not kept, with the maker's value and the value the run has now.
+    let values: BTreeMap<&String, Value> = not_kept
+        .iter()
+        .map(|key| (key, json!({"maker": merge.maker_values_not_kept.get(key), "now": if config.has(key) { config.opt_serialize(key).ok() } else { None }})))
+        .collect();
+    emit_event(&json!({"event": "presets_resolved", "tag": "MakerSettingsKept", "kept": kept, "not_kept": not_kept, "not_kept_values": values,
+        "message": message.join(" ")}));
+}
+
+/// The steps of a run over a project (`ProjectSettingsSteps`): its settings files and the merge, on the project's settings as
+/// loaded. `file` is what the project states.
+pub(crate) fn project_settings_steps(
+    job: Option<&MergeJob>, base: &mut libslic3r::app_slice::BaseSettings, file: &DynamicPrintConfig, model: &mut libslic3r::model::Model,
+) -> anyhow::Result<ProjectMerge> {
+    let facts = ProjectFacts::read(file)?;
+    let merge = match job {
+        Some(job) => merge_settings(job, base, &facts, Some(model))?,
+        None => SettingsMerge::default(),
+    };
+    let value_of = |key: &String| (key.clone(), merge.maker_values_not_kept.get(key).cloned());
+    Ok(ProjectMerge {
+        machine_switch: merge.machine_switch,
+        printer_changed: merge.printer_changed,
+        new_printer_name: merge.new_printer_name.clone(),
+        new_printer_system_name: merge.new_printer_system_name.clone(),
+        project_extruder_count: facts.current_extruder_count,
+        current_printer_name: facts.current_printer_name,
+        current_printer_system_name: facts.current_printer_system_name,
+        current_printer_model: facts.current_printer_model,
+        maker_settings_not_kept: merge.maker_settings_not_kept.iter().map(value_of).collect(),
+        project_printer: printer_shape(file),
+        shape_of: printer_shape,
+    })
+}
+
 /// cli_load_slice_inputs.cpp:334-464 `merge_slice_settings`, for model files.
 pub(crate) fn merge_slice_settings(job: &MergeJob, base: &mut libslic3r::app_slice::BaseSettings) -> anyhow::Result<()> {
+    merge_settings(job, base, &ProjectFacts::of_model_files(), None).map(|_| ())
+}
+
+/// `merge_slice_settings`, for the model files or the project of the run. `model` is the project's.
+fn merge_settings(
+    job: &MergeJob, base: &mut libslic3r::app_slice::BaseSettings, facts: &ProjectFacts, model: Option<&mut libslic3r::model::Model>,
+) -> anyhow::Result<SettingsMerge> {
     let mut extra = DynamicPrintConfig::new();
     for (key, text) in job.given {
         extra.set_deserialize_strict(key, text, false)?;
     }
     if !job.flags.wants_settings_merge(&extra) {
-        return Ok(());
+        return Ok(SettingsMerge::default());
     }
     let mut merge = SettingsMerge {
         project_has_filament_colour: job.named_presets
+            || model.is_some()
             || job.files.iter().any(|(_, path)| crate::cli_json_config::json_file_has_key(*path, "filament_colour")),
         ..Default::default()
     };
     let given = extra.clone();
     let profiles_dir = crate::cli_named_presets::this_engine_profiles_dir().unwrap_or_default();
     let config = &mut base.config;
-    let merged =
-        merge_loaded_settings(job.flags, &ProjectFacts::of_model_files(), &profiles_dir, config, &mut extra, &mut merge);
+    let merged = merge_loaded_settings(job.flags, facts, &profiles_dir, config, &mut extra, &mut merge);
     if let Err(StepError { code, message }) = merged {
         emit_event(&json!({"event": "config_refused", "tag": "SettingsFilesRefused", "message": message}));
         return Err(libslic3r::app_slice::plate_checks::PlateRefusal { text: format!("Error: {message}"), sentence: message, code }.into());
@@ -2280,6 +2403,10 @@ pub(crate) fn merge_slice_settings(job: &MergeJob, base: &mut libslic3r::app_sli
             colours.push("#FFFFFF".to_owned());
         }
     }
+    if let Some(model) = model {
+        update_object_configs_after_switch(facts, &merge, config, model)?;
+        report_maker_settings(&merge, config);
+    }
     if disable_tower_after_mapping(job.flags, &merge, config, &extra)? {
         emit_event(&json!({"event": "config_normalized", "tag": "PrimeTowerOffOneFilament",
             "message": "Every filament slot holds the same filament: the prime tower is off"}));
@@ -2291,5 +2418,5 @@ pub(crate) fn merge_slice_settings(job: &MergeJob, base: &mut libslic3r::app_sli
             base.flags_changed.insert(key, now);
         }
     }
-    Ok(())
+    Ok(merge)
 }

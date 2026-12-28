@@ -675,7 +675,7 @@ pub trait Engine: Send + Sync {
 
     /// The prime tower of a plate with two filaments and more as the front end estimates it for its refusals
     /// (cli_plate_arrange.cpp `downward_plate_bbox`). `None`: the plate prints none.
-    fn front_end_prime_tower_box(&self, model: &crate::model::Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<crate::app_slice::PrimeTowerBox>;
+    fn front_end_prime_tower_box(&self, model: &crate::model::Model, config: &DynamicPrintConfig, plate_index: usize, bed: &crate::app_slice::TowerBed) -> Option<crate::app_slice::PrimeTowerBox>;
 
     /// Whether the plate's bed check reads each extruder's own area (`extruder_printable_area` and
     /// `extruder_printable_height`; cli_plate_arrange.cpp `check_objects_inside_bed`, cli_filament_map.cpp
@@ -1784,8 +1784,8 @@ mod bambu_pin {
         fn front_end_puts_towers_inside_plate(&self) -> bool {
             true
         }
-        fn front_end_prime_tower_box(&self, model: &crate::model::Model, config: &crate::print_config::config_def::DynamicPrintConfig, plate_index: usize) -> Option<crate::app_slice::PrimeTowerBox> {
-            crate::app_slice::bambu_prime_tower_box(model, config, plate_index)
+        fn front_end_prime_tower_box(&self, model: &crate::model::Model, config: &crate::print_config::config_def::DynamicPrintConfig, plate_index: usize, bed: &crate::app_slice::TowerBed) -> Option<crate::app_slice::PrimeTowerBox> {
+            crate::app_slice::bambu_prime_tower_box(model, config, plate_index, bed)
         }
         fn front_end_checks_extruder_areas(&self) -> bool {
             true

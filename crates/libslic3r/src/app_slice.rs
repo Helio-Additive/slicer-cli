@@ -159,10 +159,15 @@ fn common_model_wall_loops(model: &crate::model::Model, config: &DynamicPrintCon
 
 
 mod cli_bed_fit;
+mod cli_check_downward;
+pub use cli_check_downward::{record_upward_machines, DownwardPrinters, DownwardTarget, LoadDownwardPrinters};
+mod cli_load_slice_inputs;
+pub use cli_load_slice_inputs::{PrinterShape, ProjectMerge, ProjectSettingsSteps};
 mod cli_model_load;
+mod cli_nozzle_options;
 pub mod cli_failure_reason;
 mod cli_plate_arrange;
-pub use cli_plate_arrange::{bambu_prime_tower_box, box_of_bed_and_objects, PrimeTowerBox, PrimeTowerMisfit};
+pub use cli_plate_arrange::{bambu_prime_tower_box, box_of_bed_and_objects, PrimeTowerBox, PrimeTowerMisfit, TowerBed};
 mod cli_plate_scope;
 mod cli_project_archive;
 mod plate_filament_map;
@@ -203,6 +208,10 @@ struct ImportedProject {
     loaded: Option<project_load::LoadedSettings>,
     /// The places of the model each `--replace-filament` changed.
     replaced_places: Vec<i32>,
+    /// The settings of the run over it, where the command line has files of its own for them.
+    as_loaded: Option<project::AsLoaded>,
+    /// The plates on the bed of the printer the run moved it to.
+    placed: Option<Vec<cli_load_slice_inputs::PlacedPlate>>,
 }
 
 /// bbs_3mf.cpp:2263-2331. The importer decides whether to read embedded
@@ -694,7 +703,7 @@ fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStr
     model.set_backup_path("detach");
     // src/cli_load_project_archive.cpp:141-144: a project line without a key is not a setting.
     substitutions.unrecogized_keys.retain(|key| !key.is_empty());
-    Ok(ImportedProject { model, config, plates, presets, file_version, substitutions, loaded: None, replaced_places: Vec::new() })
+    Ok(ImportedProject { model, config, plates, presets, file_version, substitutions, loaded: None, replaced_places: Vec::new(), as_loaded: None, placed: None })
 }
 
 /// Slice a model file to G-code using a BambuStudio `project_settings.config` JSON.
@@ -985,7 +994,11 @@ pub struct CliJobSettings<'a> {
     /// (cli_load_slice_inputs.cpp `load_named_and_file_profiles`, `merge_slice_settings`), asked for once the model files
     /// are loaded. With it no settings file is read here.
     pub base_settings: Option<&'a dyn Fn() -> Result<BaseSettings>>,
+    /// The same for a project 3MF, over the project's own settings. With it no settings file is read here.
+    pub project_settings: Option<ProjectSettingsSteps<'a>>,
     pub allows: Allows,
+    /// `--downward-check`: the printers every plate of the project is checked for.
+    pub downward_printers: Option<LoadDownwardPrinters<'a>>,
     /// `--replace-filament`, each filament and the one in its place.
     pub replace_filaments: &'a [(i32, i32)],
 }
@@ -1092,6 +1105,14 @@ fn apply_installed_nozzle_diameters(config: &mut DynamicPrintConfig, settings: &
 /// project_facts.current_nozzle_volume_type (cli_load_settings.cpp 552-555) is
 /// the config's own nozzle_volume_type; an STL has no project facts.
 fn settle_extruder_nozzle_stats(config: &mut DynamicPrintConfig, settings: &mut serde_json::Value, project: bool) -> Result<()> {
+    settle_extruder_nozzle_stats_of_move(config, settings, project, Default::default())
+}
+
+/// [`settle_extruder_nozzle_stats`] for a run that may have moved a project to another printer
+/// (src/cli_load_slice_inputs.cpp:1005-1125).
+fn settle_extruder_nozzle_stats_of_move(
+    config: &mut DynamicPrintConfig, settings: &mut serde_json::Value, project: bool, moved: cli_load_slice_inputs::NozzlesOfMove<'_>,
+) -> Result<()> {
     // `initialize_extruder_nozzle_stats` (cli_load_slice_inputs.cpp:917-1078) is Bambu Studio's alone.
     if !crate::engine::engine().front_end_maps_filaments_to_nozzles() {
         return Ok(());
@@ -1107,7 +1128,20 @@ fn settle_extruder_nozzle_stats(config: &mut DynamicPrintConfig, settings: &mut 
         .filter(|values| values.iter().any(|s| !s.is_empty()));
     let ints = |config: &DynamicPrintConfig, key: &str| config.option(key)
         .and_then(|o| o.vector_values_any()?.downcast_ref::<Vec<i32>>().cloned());
-    let carried = strings(config, "extruder_nozzle_stats_new").or_else(|| strings(config, "extruder_nozzle_stats"));
+    let carried = strings(config, "extruder_nozzle_stats_new")
+        .or_else(|| strings(config, "extruder_nozzle_stats"))
+        .filter(|_| !moved.machine_switch && !moved.printer_changed);
+    let state = |settings: &mut serde_json::Value, config: &DynamicPrintConfig, keys: &[&str]| {
+        for &key in keys {
+            if let Some(elems) = config.option(key).and_then(|o| o.as_vector_base()).and_then(|v| v.vserialize().ok()) {
+                settings[key] = elems.into();
+            }
+        }
+    };
+    const PER_SLOT: [&str; 4] = ["extruder_nozzle_count", "extruder_nozzle_volume_type", "extruder_nozzle_diameter", "extruder_nozzle_slot"];
+    let printer_variant = |config: &DynamicPrintConfig| {
+        config.option("printer_variant").and_then(|o| o.single_value_any()?.downcast_ref::<String>().cloned()).unwrap_or_default()
+    };
     let Some(max_nozzle_count) = ints(config, "extruder_max_nozzle_count").filter(|v| !v.is_empty()) else { return Ok(()); };
     let Some(new_extruder_count) = config.option("nozzle_diameter").and_then(|o| o.as_vector_base()).map(|v| v.size()) else {
         return Ok(());
@@ -1137,19 +1171,48 @@ fn settle_extruder_nozzle_stats(config: &mut DynamicPrintConfig, settings: &mut 
                 first = false;
             }
         }
+        // BambuStudio.cpp 5001-5012 at 7aff212: after a printer change none of the old printer's layout is left.
+        if moved.machine_switch && !moved.per_slot_given && !crate::print_config::config_def::multi_nozzle_diameter_mode_enabled(&*config) {
+            let full_stat = build_extruder_full_stat_from_nozzle_stat(&stats, &max_nozzle_count, &printer_variant(config));
+            sync_per_slot_nozzle_options_from_full_stat(config, &full_stat)?;
+            let saved = crate::print_config::config_def::save_extruder_nozzle_stats_to_string(&stats.get_raw_stat());
+            for key in ["extruder_nozzle_stats", "extruder_nozzle_stats_new"] {
+                config.set_key_value(key, Box::new(ConfigOptionStrings::from_values(saved.clone())));
+                settings[key] = saved.clone().into();
+            }
+            state(settings, config, &PER_SLOT);
+        }
     }
     // BambuStudio.cpp 3804-3825: the flow type per extruder (main.cpp 10128-10137).
     let mut new_nozzle_volume_type: Vec<NozzleVolumeType> = Vec::new();
     if opt_nvt.len() >= new_extruder_count {
         new_nozzle_volume_type.extend(opt_nvt[..new_extruder_count].iter().map(|&v| NozzleVolumeType::from_i32(v)));
     } else {
-        if project {
+        if project && !moved.machine_switch && !moved.printer_changed {
             new_nozzle_volume_type.extend(opt_nvt.iter().map(|&v| NozzleVolumeType::from_i32(v)));
         }
         new_nozzle_volume_type.resize(new_extruder_count, NozzleVolumeType::NvtStandard);
     }
     let support_multi_nozzle = max_nozzle_count.iter().any(|&v| v > 1);
-    if !(new_extruder_count > 1 || support_multi_nozzle) {
+    let several = new_extruder_count > 1 || support_multi_nozzle;
+    // src/cli_load_slice_inputs.cpp:1081-1096, 1115-1122.
+    let fitted = moved.renamed && cli_nozzle_options::fit_project_nozzles_to_printer(config, moved.project_printer_model)?;
+    if fitted {
+        state(settings, config, &PER_SLOT);
+        emit_event(&serde_json::json!({"event": "config_normalized", "tag": "ProjectNozzlesFitToPrinter", "message": if several {
+            "The project's nozzles do not suit the new printer (another model, or another diameter); those extruders take the printer's default \
+             nozzles, as the app does"
+        } else {
+            "The project's nozzles do not suit the new printer (another model, or another diameter); it takes the printer's default nozzle, as \
+             the app does"
+        }}));
+    }
+    if !several {
+        if fitted {
+            let saved = crate::print_config::config_def::save_extruder_nozzle_stats_to_string(&stats.get_raw_stat());
+            config.set_key_value("extruder_nozzle_stats", Box::new(ConfigOptionStrings::from_values(saved.clone())));
+            settings["extruder_nozzle_stats"] = saved.into();
+        }
         return Ok(());
     }
     let derived = !per_slot_nozzle_options_consistent(config);
@@ -1163,10 +1226,7 @@ fn settle_extruder_nozzle_stats(config: &mut DynamicPrintConfig, settings: &mut 
                 stats.set_extruder_nozzle_count(eid as i32, nvt, count, true);
             }
         }
-        let variant = config.option("printer_variant")
-            .and_then(|o| o.single_value_any()?.downcast_ref::<String>().cloned())
-            .unwrap_or_default();
-        let full_stat = build_extruder_full_stat_from_nozzle_stat(&stats, &max_nozzle_count, &variant);
+        let full_stat = build_extruder_full_stat_from_nozzle_stat(&stats, &max_nozzle_count, &printer_variant(config));
         sync_per_slot_nozzle_options_from_full_stat(config, &full_stat)?;
     }
     // BambuStudio.cpp 7191: re-serialised every time.
@@ -1174,11 +1234,7 @@ fn settle_extruder_nozzle_stats(config: &mut DynamicPrintConfig, settings: &mut 
     config.set_key_value("extruder_nozzle_stats", Box::new(ConfigOptionStrings::from_values(saved.clone())));
     settings["extruder_nozzle_stats"] = saved.into();
     if derived {
-        for key in ["extruder_nozzle_count", "extruder_nozzle_volume_type", "extruder_nozzle_diameter", "extruder_nozzle_slot"] {
-            if let Some(elems) = config.option(key).and_then(|o| o.as_vector_base()).and_then(|v| v.vserialize().ok()) {
-                settings[key] = elems.into();
-            }
-        }
+        state(settings, config, &PER_SLOT);
     }
     Ok(())
 }
@@ -1931,11 +1987,7 @@ pub fn write_result_json_of_run(
             plates.iter().flat_map(|p| p.replaced_values.of(&p.settings_replaced_by_presets)).chain(of_failed).collect();
         j.insert("settings_replaced_values".into(), values.into_iter().map(ReplacedValues::json).collect());
     }
-    // src/cli_result_json.cpp:400-409 (the front end for 7aff212; BambuStudio.cpp 8491-8496). The two other notes belong
-    // to --downward-check, which this program does not take.
-    if plates.iter().any(|p| p.uses_tpu285) && crate::faithful_gate("PIN_7AFF212_CLI") {
-        j.insert("upward_compatibility_taint".into(), json!(["TPU285Filament"]));
-    }
+    cli_check_downward::state_compatible_machines(&mut j, plates.iter().any(|p| p.uses_tpu285) && crate::faithful_gate("PIN_7AFF212_CLI"));
     let mut sliced = Vec::new();
     for p in plates {
         let mut plate = Map::new();
@@ -2999,16 +3051,7 @@ fn slice_stl_print_files(
     // of the settings file in every run, not in the slice mode alone. `=0`: the file's values as they stand.
     let base = job.base_settings.map(|settings| settings()).transpose()?;
     // The flags as the merge of the settings files left them.
-    let merged_flags = overrides.zip(base.as_ref()).filter(|(_, base)| !base.flags_changed.is_empty()).map(|(given, base)| {
-        let mut values = given.values.clone();
-        for (key, value) in &base.flags_changed {
-            match value {
-                Some(value) => values.insert(key.clone(), value.clone()),
-                None => values.remove(key),
-            };
-        }
-        values
-    });
+    let merged_flags = base.as_ref().and_then(|base| cli_load_slice_inputs::merged_flags(overrides, &base.flags_changed));
     let merged_overrides = merged_flags
         .as_ref()
         .zip(overrides)
@@ -3071,6 +3114,9 @@ fn slice_stl_print_files(
     }
     if nozzle.is_none() {
         apply_installed_nozzle_diameters(&mut config, &mut settings_value)?;
+    }
+    if job.downward_printers.is_some() {
+        return Err(cli_check_downward::no_plates());
     }
     if map_gate {
         if supplied {

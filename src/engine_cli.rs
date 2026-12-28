@@ -364,28 +364,27 @@ fn refuse_run(request: &SliceRequest, (sentence, code): (String, i32)) -> (Strin
 }
 
 fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
-    // part B: cli_startup.cpp 417-445. A project takes the presets as a printer switch, which is not ported.
-    let named = &request.part_b.presets;
-    if named.any() && libslic3r::app_slice::classify_3mf(&request.input) == libslic3r::app_slice::ThreeMfKind::Project {
-        let flag = if named.printer.is_empty() { "--process-preset and --filament-preset" } else { "--printer-preset" };
-        return Err(refuse_run(request, (
-            format!("{PROGRAM} does not move a project 3MF to presets by name yet ({flag}); use {}.", crate::engine_choice::current().cpp_program),
-            CLI_INVALID_PARAMS,
-        )));
-    }
+    // part B
     let own = &request.part_b;
     if own.merge.switch_process == Some(true) {
         crate::cli_load_settings::record_process_switch(&Default::default(), false);
     }
+    let project_input = libslic3r::app_slice::classify_3mf(&request.input) == libslic3r::app_slice::ThreeMfKind::Project;
     let given = &request.geometry.extra_config;
-    let merges = own.merge.given_lists || own.merge.uptodate.is_some() || own.merge.load_defaultfila.is_some() || given.contains_key("filament_colour");
-    if merges && extension(&request.input) == "3mf" {
+    let given_merges = own.merge.given_lists || own.merge.uptodate.is_some() || own.merge.load_defaultfila.is_some() || given.contains_key("filament_colour");
+    if given_merges && !project_input && extension(&request.input) == "3mf" {
         return Err(refuse_run(request, (
             format!(
-                "{PROGRAM} does not merge settings files or --filament-colour into a 3MF yet (--load-settings, --load-filaments, \
-                 --load-defaultfila, --uptodate, --uptodate-settings, --uptodate-filaments); use {}.",
+                "{PROGRAM} does not merge settings files or --filament-colour for a 3MF that holds geometry only yet (--load-settings, \
+                 --load-filaments, --load-defaultfila, --uptodate, --uptodate-settings, --uptodate-filaments); use {}.",
                 crate::engine_choice::current().cpp_program
             ),
+            CLI_INVALID_PARAMS,
+        )));
+    }
+    if !own.replace_filaments.is_empty() && !project_input {
+        return Err(refuse_run(request, (
+            format!("{PROGRAM} takes --replace-filament for a project 3MF only yet; use {}.", crate::engine_choice::current().cpp_program),
             CLI_INVALID_PARAMS,
         )));
     }
@@ -396,7 +395,14 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     crate::cli_user_presets::set_user_preset_inputs(&own.user_presets);
     crate::cli_user_presets::check_user_presets().map_err(|refused| refuse_run(request, refused))?;
     crate::cli_user_presets::refuse_unknown_parents(&files).map_err(|refused| refuse_run(request, refused))?;
-    let presets = crate::cli_named_presets::resolve_for_run(&request.part_b).map_err(|refused| refuse_run(request, refused))?;
+    // cli_startup.cpp 417-445: a project takes the presets as a printer switch, through the merge of the settings files.
+    let mut merge = own.merge.clone();
+    let (presets, _staged) = if project_input {
+        (None, crate::cli_named_presets::stage_for_project(own, &mut merge).map_err(|refused| refuse_run(request, refused))?)
+    } else {
+        (crate::cli_named_presets::resolve_for_run(own).map_err(|refused| refuse_run(request, refused))?, None)
+    };
+    let merges = given_merges || merge.preset_switch;
     if request.slice_plate.is_some() {
         slice_mode_checks(request)?;
     }
@@ -503,11 +509,19 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     let base_settings = || {
         let mut base = crate::cli_named_presets::load_named_and_file_profiles(presets.as_ref(), &files, merges, request.verbose)?;
         if merges {
-            let job = crate::cli_load_settings::MergeJob { flags: &own.merge, given, named_presets: presets.is_some(), files: &files };
+            let job = crate::cli_load_settings::MergeJob { flags: &merge, given, named_presets: presets.is_some(), files: &files };
             crate::cli_load_settings::merge_slice_settings(&job, &mut base)?;
         }
         Ok(base)
     };
+    // Over a project, `--config` alone stays the one file the job reads itself.
+    let over_project = merges || files[1..].iter().any(|(_, path)| path.is_some());
+    let project_settings = |base: &mut libslic3r::app_slice::BaseSettings, file: &_, model: &mut _| {
+        crate::cli_named_presets::load_profile_files(&files, base, request.verbose)?;
+        let job = merges.then_some(crate::cli_load_settings::MergeJob { flags: &merge, given, named_presets: false, files: &files });
+        crate::cli_load_settings::project_settings_steps(job.as_ref(), base, file, model)
+    };
+    let downward_printers = |file: &_| crate::cli_load_settings::load_downward_printers(&own.downward_settings, file);
     let job = libslic3r::app_slice::CliJobSettings {
         overrides,
         nozzle: nozzle.as_ref(),
@@ -518,7 +532,9 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         project_settings_as_saved: request.project_settings_as_saved,
         printer_not_in_engine: Some(&printer_not_in_engine),
         base_settings: composed.then_some(&base_settings),
+        project_settings: (project_input && over_project).then_some(&project_settings),
         allows: own.allows(),
+        downward_printers: (own.downward_check == Some(true)).then_some(&downward_printers),
         replace_filaments: &own.replace_filaments,
     };
     let failed = engine_failure;

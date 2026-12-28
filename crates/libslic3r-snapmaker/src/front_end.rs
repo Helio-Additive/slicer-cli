@@ -468,9 +468,9 @@ pub fn prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: 
     let rib_width = rib_width.and_then(|opt| opt.get_float().ok()).unwrap_or(0.);
     let tower = snapmaker_wipe_tower_footprint(config, config.float("prime_tower_width"), config.float("prime_volume"), filaments, layer_height, rib_width);
     Some(PrimeTowerBox {
-        size: Vec2d::new(
-            wipe_x as f64 + tower.x + brim_width as f64 - (wipe_x - brim_width) as f64,
-            wipe_y as f64 + tower.y - wipe_y as f64,
+        bbox: BoundingBoxf3::new_from_points(
+            Vec3d::new((wipe_x - brim_width) as f64, wipe_y as f64, 0.),
+            Vec3d::new(wipe_x as f64 + tower.x + brim_width as f64, wipe_y as f64 + tower.y, 0.),
         ),
         rib_wall: config.option("wipe_tower_wall_type").is_some() && config.int("wipe_tower_wall_type") == WipeTowerWallType::WtwRib.to_int(),
         volume_setting: "prime_volume",
