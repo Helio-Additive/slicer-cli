@@ -3,6 +3,7 @@
 #include "cli_json_config.hpp"
 #include "cli_named_presets.hpp"
 #include "layout_plan.hpp"
+#include "cli_model_load.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/Arrange.hpp"
 
@@ -191,7 +192,7 @@ int run_layout_command(const std::string& layout_json_file, const char* argv0) {
         std::string stl_path = obj.value("stl", "");
         if (stl_path.empty()) continue;
         try {
-            Model m = Model::read_from_file(stl_path);
+            Model m = slicer_cli::load_layout_model(stl_path);
             for (ModelObject* mo : m.objects) {
                 ModelObject* new_obj = model.add_object(*mo);
                 if (new_obj->instances.empty())
