@@ -1380,9 +1380,12 @@ fn slice_loaded_plate(
             }
         }
         tower_misfit = cli_plate_arrange::check_objects_inside_bed(&mut plate, &config, &arrangement)?;
-        if let Some(moved) = settings.fitted_tower.as_ref().and_then(|tower| tower.moved.as_ref()) {
-            super::engine_events::emit_event(moved);
-        }
+    }
+    // src/cli_plate_print.cpp:322-334, with `--slice` and without it.
+    if let Some(moved) = settings.fitted_tower.as_ref().and_then(|tower| tower.moved.as_ref()) {
+        super::engine_events::emit_event(moved);
+    }
+    if call.slice_mode {
         plate_objects_of_result = plate_objects(&plate, &scene_boxes, origin);
         use crate::model::ModelInstanceEPrintVolumeState::ModelInstancePvsFullyOutside;
         // An object's first instance gives its hull and its center their frame, on the plate or not. Gate
