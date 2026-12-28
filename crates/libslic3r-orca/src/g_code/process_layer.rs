@@ -1,6 +1,7 @@
 //! GCode.cpp:5650-6050 and 6140-8266: one layer of the print, its extrusions grouped by extruder, object and island.
 //!
-//! FIDELITY-NOTE: partial. Left out of `process_layer` are the calibration prints (6796-6935), which no setting asks for.
+//! FIDELITY-NOTE: partial. Left out of `process_layer` are the calibration prints the command line has no name for (6833-6847
+//! and 6857-6935: speeds, input shaping and cornering).
 
 mod mixed_sub_layers;
 
@@ -25,6 +26,7 @@ use crate::pellet_single_path::is_single_path;
 use crate::print::{layer_object_config, object_config, region_config, Print, PrintInstance};
 use crate::print_config::enums::{BedExcludeVolumeMode, GCodeFlavor, PowerLossRecoveryMode, PrintOrder, SkirtType};
 use crate::g_code_writer::LiftType;
+use libslic3r::calib::CalibMode;
 use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionFloat, ConfigOptionInt, DynamicConfig};
 use libslic3r::custom_g_code::{Item, Type as CustomGCodeType};
 use libslic3r::extrusion_entity::{ExtrusionEntity, ExtrusionEntityCollection, ExtrusionEntityType, ExtrusionLoop, ExtrusionRole};
@@ -619,6 +621,7 @@ impl<'a> GCode<'a> {
             && num_object_instances <= G_MAX_LABEL_OBJECT
             && num_object_instances > 1
             && !layer_object_label_ids.is_empty()
+            && self.calib_mode() == CalibMode::None
         {
             let ids: Vec<usize> = layer_object_label_ids.iter().copied().collect();
             let oss = ids.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
@@ -1355,6 +1358,8 @@ impl<'a> GCode<'a> {
 
         // BBS: set layer time fan speed after layer change gcode
         gcode += ";_SET_FAN_SPEED_CHANGING_LAYER\n";
+
+        gcode += &self.calibration_layer_gcode(print_z, layer_object_idx);
 
         self.first_and_second_layer_settings(&mut gcode, first_layer, object_layer, layer_tools.extruders[0]);
 

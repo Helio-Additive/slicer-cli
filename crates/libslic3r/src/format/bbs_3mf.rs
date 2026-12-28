@@ -6702,8 +6702,13 @@ impl _BBS_3MF_Importer {
         let path = bbs_get_attribute_value_string(attributes, PPATH_ATTR);
         let transform = bbs_get_transform_from_3mf_specs_string(&bbs_get_attribute_value_string(attributes, TRANSFORM_ATTR));
         let printable = bbs_get_attribute_value_bool(attributes, PRINTABLE_ATTR);
+        // 4584-4586 (7aff212)
+        let mut uuid = bbs_get_attribute_value_string(attributes, PUUID_ATTR);
+        if uuid.is_empty() {
+            uuid = bbs_get_attribute_value_string(attributes, PUUID_LOWER_ATTR);
+        }
 
-        !self.m_load_model || self._create_object_instance(model, &path, object_id, &transform, printable, 1)
+        !self.m_load_model || self._create_object_instance(model, &path, object_id, &transform, printable, &uuid, 1)
     }
 
     /// bbs_3mf.cpp:4540-4544
@@ -6860,6 +6865,7 @@ impl _BBS_3MF_Importer {
         object_id: i32,
         transform: &Transform3d,
         printable: bool,
+        instance_uuid: &str,
         recur_counter: u32,
     ) -> bool {
         const MAX_RECURSIONS: u32 = 10;
@@ -6890,6 +6896,7 @@ impl _BBS_3MF_Importer {
 
                 let instance = model.objects[object_index as usize].add_instance();
                 instance.printable = printable;
+                instance.uuid = instance_uuid.to_owned();
                 let instance_idx = model.objects[object_index as usize].instances.len() - 1;
 
                 self.m_instances.push(ImporterInstance { object_idx: object_index as usize, instance_idx, transform: *transform });
@@ -6906,6 +6913,7 @@ impl _BBS_3MF_Importer {
                 //add instance
                 let instance = model.objects[object_second as usize].add_instance();
                 instance.printable = printable;
+                instance.uuid = instance_uuid.to_owned();
                 let instance_idx = model.objects[object_second as usize].instances.len() - 1;
 
                 self.m_instances.push(ImporterInstance { object_idx: object_second as usize, instance_idx, transform: *transform });

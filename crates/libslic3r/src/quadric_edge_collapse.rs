@@ -47,20 +47,29 @@ impl Vec3d {
     }
     #[inline]
     fn cross(&self, o: &Vec3d) -> Vec3d {
+        // OrthoMethods.h: each coordinate is one C++ expression, which clang fuses.
         Vec3d::new(
-            self.y * o.z - self.z * o.y,
-            self.z * o.x - self.x * o.z,
-            self.x * o.y - self.y * o.x,
+            self.y.mul_add(o.z, -(self.z * o.y)),
+            self.z.mul_add(o.x, -(self.x * o.z)),
+            self.x.mul_add(o.y, -(self.y * o.x)),
         )
     }
     #[inline]
     fn dot(&self, o: &Vec3d) -> f64 {
-        self.x * o.x + self.y * o.y + self.z * o.z
+        if crate::engine::eigen_3_3() {
+            self.x * o.x + self.y * o.y + self.z * o.z
+        } else {
+            eigen_min::core::dot::dot3(&[self.x, self.y, self.z], &[o.x, o.y, o.z])
+        }
     }
     #[inline]
     fn normalize(&mut self) {
-        // Eigen `normalize()` divides by the L2 norm.
-        let n = (self.x * self.x + self.y * self.y + self.z * self.z).sqrt();
+        // Eigen `normalize()` divides by the L2 norm of a vector that is not zero.
+        let z = self.x * self.x + self.y * self.y + self.z * self.z;
+        if !(z > 0.0) {
+            return;
+        }
+        let n = z.sqrt();
         self.x /= n;
         self.y /= n;
         self.z /= n;
@@ -113,19 +122,32 @@ impl Vec3f {
     }
     #[inline]
     fn dot(&self, o: &Vec3f) -> f32 {
-        self.x * o.x + self.y * o.y + self.z * o.z
+        if crate::engine::eigen_3_3() {
+            // Redux.h of 3.3.7: no packets, the sum split in the middle.
+            self.x * o.x + (self.y * o.y + self.z * o.z)
+        } else {
+            eigen_min::core::dot::dot3f(&[self.x, self.y, self.z], &[o.x, o.y, o.z])
+        }
     }
     #[inline]
     fn cross(&self, o: &Vec3f) -> Vec3f {
         Vec3f::new(
-            self.y * o.z - self.z * o.y,
-            self.z * o.x - self.x * o.z,
-            self.x * o.y - self.y * o.x,
+            self.y.mul_add(o.z, -(self.z * o.y)),
+            self.z.mul_add(o.x, -(self.x * o.z)),
+            self.x.mul_add(o.y, -(self.y * o.x)),
         )
     }
     #[inline]
     fn normalize(&mut self) {
-        let n = (self.x * self.x + self.y * self.y + self.z * self.z).sqrt();
+        let z = if crate::engine::eigen_3_3() {
+            self.x * self.x + (self.y * self.y + self.z * self.z)
+        } else {
+            (self.x * self.x + self.y * self.y) + self.z * self.z
+        };
+        if !(z > 0.0) {
+            return;
+        }
+        let n = z.sqrt();
         self.x /= n;
         self.y /= n;
         self.z /= n;
@@ -224,10 +246,12 @@ mod quadric_edge_collapse {
         ) -> f64 {
             let m = &self.m;
             // QuadricEdgeCollapse.cpp:39-41
-            let det = m[a11] * m[a22] * m[a33] + m[a13] * m[a21] * m[a32] + m[a12] * m[a23] * m[a31]
-                - m[a13] * m[a22] * m[a31]
-                - m[a11] * m[a23] * m[a32]
-                - m[a12] * m[a21] * m[a33];
+            // One C++ expression, whose sums clang fuses from the left.
+            let det = (m[a11] * m[a22]).mul_add(m[a33], m[a13] * m[a21] * m[a32]);
+            let det = (m[a12] * m[a23]).mul_add(m[a31], det);
+            let det = (-(m[a13] * m[a22])).mul_add(m[a31], det);
+            let det = (-(m[a11] * m[a23])).mul_add(m[a32], det);
+            let det = (-(m[a12] * m[a21])).mul_add(m[a33], det);
             // QuadricEdgeCollapse.cpp:43
             det
         }
@@ -383,6 +407,44 @@ mod quadric_edge_collapse {
     // using CopyEdgeInfos = std::vector<CopyEdgeInfo>;  QuadricEdgeCollapse.cpp:106
     pub type CopyEdgeInfos = Vec<CopyEdgeInfo>;
 
+    /// QuadricEdgeCollapse.cpp 655-725 `breaks_link_condition` (Bambu Studio): collapsing the edge (vi0, vi1) keeps the mesh
+    /// manifold only when the two vertices share no more than the two vertices opposite the edge.
+    pub fn breaks_link_condition(
+        vi0: u32, vi1: u32, v_info0: &VertexInfo, v_info1: &VertexInfo, e_infos: &EdgeInfos, its: &TriangleMesh, ring0: &mut Vec<u32>,
+    ) -> bool {
+        let neighbours = |v_info: &VertexInfo, but: u32, ring: &mut Vec<u32>| {
+            ring.clear();
+            for e_info in &e_infos[v_info.start as usize..(v_info.start + v_info.count) as usize] {
+                let t = its.indices()[e_info.t_index as usize];
+                ring.extend((1..=2).map(|k| t.indices[(e_info.edge as usize + k) % 3]).filter(|v| *v != but));
+            }
+        };
+        neighbours(v_info0, vi1, ring0);
+        ring0.sort_unstable();
+        // A neighbour reached through a single triangle marks a boundary edge. An interior edge between two boundary vertices
+        // is not collapsed: that would pinch the boundary.
+        let on_boundary = |ring: &[u32]| ring.chunk_by(|a, b| a == b).any(|same| same.len() == 1);
+        if on_boundary(ring0) {
+            let mut ring1 = Vec::with_capacity(2 * v_info1.count as usize);
+            neighbours(v_info1, vi0, &mut ring1);
+            ring1.sort_unstable();
+            if on_boundary(&ring1) {
+                return true;
+            }
+        }
+        ring0.dedup();
+        // The distinct neighbours of vi1 that vi0 has too.
+        let mut ring1 = Vec::with_capacity(2 * v_info1.count as usize);
+        neighbours(v_info1, vi0, &mut ring1);
+        let mut shared: Vec<u32> = Vec::new();
+        for v in ring1 {
+            if ring0.binary_search(&v).is_ok() && !shared.contains(&v) {
+                shared.push(v);
+            }
+        }
+        shared.len() > 2
+    }
+
     // constants --> may be move to config
     // QuadricEdgeCollapse.cpp:145-155
     // const uint32_t check_cancel_period = 16; // how many edge to reduce before call throw_on_cancel
@@ -512,16 +574,15 @@ mod quadric_edge_collapse {
         let y = vertex.y();
         let z = vertex.z();
         // QuadricEdgeCollapse.cpp:427-429
-        q.at(0) * x * x
-            + 2.0 * q.at(1) * x * y
-            + 2.0 * q.at(2) * x * z
-            + 2.0 * q.at(3) * x
-            + q.at(4) * y * y
-            + 2.0 * q.at(5) * y * z
-            + 2.0 * q.at(6) * y
-            + q.at(7) * z * z
-            + 2.0 * q.at(8) * z
-            + q.at(9)
+        // One C++ expression, whose sums clang fuses from the left.
+        let e = (q.at(0) * x).mul_add(x, 2.0 * q.at(1) * x * y);
+        let e = (2.0 * q.at(2) * x).mul_add(z, e);
+        let e = (2.0 * q.at(3)).mul_add(x, e);
+        let e = (q.at(4) * y).mul_add(y, e);
+        let e = (2.0 * q.at(5) * y).mul_add(z, e);
+        let e = (2.0 * q.at(6)).mul_add(y, e);
+        let e = (q.at(7) * z).mul_add(z, e);
+        (2.0 * q.at(8)).mul_add(z, e) + q.at(9)
     }
 
     // QuadricEdgeCollapse.cpp:432-438
@@ -1234,14 +1295,10 @@ mod quadric_edge_collapse {
             // const CopyEdgeInfo &c_info = infos[i - 1];  QuadricEdgeCollapse.cpp:815
             let c_info = infos[i - 1];
             // for (uint32_t ei = c_info.start + c_info.count - 1; ei >= c_info.start; --ei)  QuadricEdgeCollapse.cpp:816
-            let mut ei = c_info.start + c_info.count - 1;
-            loop {
+            // A vertex left without triangles has a count of 0: nothing to copy.
+            for ei in (c_info.start..c_info.start + c_info.count).rev() {
                 // e_infos[ei + c_info.move] = e_infos[ei]; // copy  QuadricEdgeCollapse.cpp:817
                 e_infos[(ei + c_info.move_) as usize] = e_infos[ei as usize];
-                if ei == c_info.start {
-                    break;
-                }
-                ei -= 1;
             }
         }
 
@@ -1407,6 +1464,8 @@ pub fn its_quadric_edge_collapse(
     let mut changed_triangle_indices: Vec<u32> =
         Vec::with_capacity(2 * MAX_TRIANGLE_COUNT_FOR_ONE_VERTEX);
 
+    let keeps_link_condition = crate::engine::engine().simplify_keeps_link_condition();
+    let mut link_ring: Vec<u32> = Vec::with_capacity(2 * MAX_TRIANGLE_COUNT_FOR_ONE_VERTEX);
     // uint32_t actual_triangle_count = its.indices.size();  QuadricEdgeCollapse.cpp:206
     let mut actual_triangle_count: u32 = its.indices().len() as u32;
     // uint32_t count_triangle_to_reduce = actual_triangle_count - triangle_count;  QuadricEdgeCollapse.cpp:207
@@ -1511,6 +1570,7 @@ pub fn its_quadric_edge_collapse(
         if ti1_opt.is_none()
             || degenerate(vi0, ti0, ti1, &v_info1, &e_infos, its)
             || degenerate(vi1, ti0, ti1, &v_info0, &e_infos, its)
+            || (keeps_link_condition && breaks_link_condition(vi0, vi1, &v_info0, &v_info1, &e_infos, its, &mut link_ring))
             || create_no_volume(vi0, vi1, ti0, ti1, &v_info0, &v_info1, &e_infos, its)
             || is_flipped(&new_vertex0, ti0, ti1, &v_info0, &t_infos, &e_infos, its)
             || is_flipped(&new_vertex0, ti0, ti1, &v_info1, &t_infos, &e_infos, its)

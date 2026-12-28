@@ -15,13 +15,20 @@ pub struct BeltKinematics {
     base: CartesianKinematics,
     m_back_transform: BeltBackTransform,
     m_machine_frame: MachineFrameTransform,
+    /// The points are on the belt already: the slicing rotation is not undone.
+    m_world_coordinates: bool,
 }
 
 impl MachineKinematics for BeltKinematics {
     /// BeltKinematics.cpp:17-22
     fn to_machine(&self, p: Vec3d) -> Vec3d {
-        let back = self.m_back_transform.apply(geometry::Vec3d::new(p.x, p.y, p.z));
-        let base = self.base.to_machine(Vec3d::new(back.x, back.y, back.z));
+        let back = if self.m_world_coordinates {
+            p
+        } else {
+            let back = self.m_back_transform.apply(geometry::Vec3d::new(p.x, p.y, p.z));
+            Vec3d::new(back.x, back.y, back.z)
+        };
+        let base = self.base.to_machine(back);
         let machine = self.m_machine_frame.apply(geometry::Vec3d::new(base.x, base.y, base.z));
         Vec3d::new(machine.x, machine.y, machine.z)
     }
@@ -51,10 +58,11 @@ impl MachineKinematics for BeltKinematics {
 
 /// BeltKinematics.cpp:24-27: install a belt machine frame on a GCodeWriter. Any axis remap and build volume already configured on
 /// the writer are carried over.
-pub fn install_belt_kinematics<C: ConfigAccess + ?Sized>(writer: &mut GCodeWriter, config: &C) {
+pub fn install_belt_kinematics<C: ConfigAccess + ?Sized>(writer: &mut GCodeWriter, config: &C, world_coordinates: bool) {
     writer.set_kinematics(Box::new(BeltKinematics {
         base: CartesianKinematics::default(),
         m_back_transform: BeltBackTransform::new(config),
         m_machine_frame: MachineFrameTransform::new(config),
+        m_world_coordinates: world_coordinates,
     }));
 }

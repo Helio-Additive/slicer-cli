@@ -17,7 +17,7 @@ use crate::calib::CalibMode;
 use crate::config::{ConfigOption, ConfigOptionPoints, DynamicConfig};
 use crate::config_access::ConfigAccess;
 use crate::extrusion_entity::ExtrusionRole;
-use crate::g_code_writer::{ostream_double, GCodeWriter, LiftType};
+use crate::g_code_writer::{format_g, ostream_double, GCodeWriter, LiftType};
 use crate::gcode::g_code_editor::GCodeEditor;
 use crate::gcode::g_code_processor::{
     get_gcode_last_filament, reserved_tag, ETags, FilamentPrintableResult, GCodeProcessorResult, TimeProcessContext,
@@ -693,17 +693,19 @@ impl<'a> GCode<'a> {
         self.m_writer.set_first_layer_travel_acceleration(&accelerations(&self.m_config, "initial_layer_travel_acceleration"));
 
         // OrcaSlicer: calib
-        if self.calib_mode(print) == CalibMode::PALine {
-            return Err("The pressure advance line calibration is not written by this export yet.".into());
-        }
-        // BBS: open spaghetti detector
-        if print.is_BBL_Printer() {
+        let calibrates_pa_line = self.calib_mode(print) == CalibMode::PALine;
+        if calibrates_pa_line {
+            self.print_pressure_advance_lines(print, initial_extruder_id)?;
+        } else if print.is_BBL_Printer() {
+            // BBS: open spaghetti detector
             self.file_write("M981 S1 P20000 ;open spaghetti detector\n");
         }
 
         // The filament the last printed object started with, which the statistics keep.
         let mut last_initial_extruder_id = initial_extruder_id;
         match tools {
+            // The lines are the whole print (GCode.cpp:3340-3389).
+            _ if calibrates_pa_line => {}
             PlannedTools::ByObject { print_instance_order, object_tool_ordering, .. } => {
                 self.print_objects_one_by_one(print, &print_instance_order, &object_tool_ordering, &mut last_initial_extruder_id, exported)?;
             }
@@ -772,6 +774,60 @@ impl<'a> GCode<'a> {
                 self.file_write(&GCodeWriter::set_exhaust_fan(speed, true));
             }
         }
+        Ok(())
+    }
+
+    /// GCode.cpp:3340-3389: the pressure advance line test, which the engine draws itself in place of the objects.
+    fn print_pressure_advance_lines(&mut self, print: &Print, initial_extruder_id: u32) -> ExportResult<()> {
+        use crate::calib::CalibPressureAdvanceLine;
+        let failed = |e: crate::Error| -> Thrown { e.to_string().into() };
+        let (height_layer, test_line_width) = {
+            let pa_test = CalibPressureAdvanceLine::new(self).map_err(failed)?;
+            (pa_test.height_layer(), pa_test.line_width())
+        };
+        let (layer_height, line_width) = (height_layer as f32, test_line_width as f32);
+        let mut gcode = String::from("; PA_LINE_CALIBRATION_START\n");
+        gcode += &format!(";{}\n", reserved_tag(ETags::LayerChange));
+        gcode += &format!("; Z_HEIGHT: {}\n", format_g(f64::from(layer_height), 6));
+        gcode += &format!(";{}{}\n", reserved_tag(ETags::Height), format_g(f64::from(layer_height), 6));
+        gcode += &format!(";{}{}\n", reserved_tag(ETags::Width), format_g(f64::from(line_width), 6));
+        self.m_last_layer_z = layer_height;
+        self.m_max_layer_z = self.m_max_layer_z.max(self.m_last_layer_z);
+        self.m_last_height = layer_height;
+        self.m_last_width = line_width;
+
+        let outer_wall_acceleration = self.nozzle_float("outer_wall_acceleration");
+        if self.nozzle_float("default_acceleration") > 0. && outer_wall_acceleration > 0. {
+            self.m_writer.set_acceleration((outer_wall_acceleration + 0.5).floor() as u32);
+        }
+        if self.m_config.float("default_jerk") > 0. && !self.is_bbl_printer() {
+            gcode += &self.m_writer.set_jerk_xy(self.m_config.float("outer_wall_jerk"));
+        }
+
+        let filament_id = self.m_writer.filament().map_or(0, |filament| filament.id());
+        let bowden = self.is_bbl_printer() && {
+            let ext_id = self.m_config.int_at("filament_map", filament_id as usize) - 1;
+            let types = self.m_config.ints("extruder_type");
+            usize::try_from(ext_id).ok().and_then(|id| types.get(id)) == Some(&(crate::extruder::ExtruderType::EtBowden as i32))
+        };
+        let filament_max_volumetric_speed = self.m_config.float_at("filament_max_volumetric_speed", initial_extruder_id as usize);
+        let pattern_line = crate::flow::Flow::new(test_line_width, 0.2, self.m_config.float_at("nozzle_diameter", 0)).map_err(|e| failed(e.into()))?;
+        let outer_wall_speed =
+            print.default_region_config().float_at("outer_wall_speed", self.get_nozzle_config_index(filament_id as i32) as usize);
+        let by_volume = filament_max_volumetric_speed / pattern_line.mm3_per_mm().map_err(|e| failed(e.into()))?;
+        let fast_speed = if by_volume < outer_wall_speed { by_volume } else { outer_wall_speed }; // std::min
+        let slow_speed = fast_speed / 4.;
+        let Some(params) = print.m_calib_params.clone() else { return Ok(()) };
+        let count = ((params.end - params.start) / params.step).ceil().round() as i32 + 1;
+        let mut pa_test = CalibPressureAdvanceLine::new(self).map_err(failed)?;
+        if bowden {
+            pa_test.base.set_bbl_bowden_mode();
+        }
+        pa_test.set_speed(fast_speed, slow_speed);
+        *pa_test.draw_numbers() = params.print_numbers;
+        gcode += &pa_test.generate_test(params.start, params.step, count).map_err(failed)?;
+        gcode += "; PA_LINE_CALIBRATION_END\n";
+        self.file_write(&gcode);
         Ok(())
     }
 
@@ -1086,6 +1142,9 @@ impl<'a> GCode<'a> {
             "has_tpu_in_first_layer",
             first_layer_filaments.iter().any(|&id| types.get(id as usize).is_some_and(|t| t == "TPU")),
         );
+        if self.calib_mode(print) == CalibMode::PALine {
+            config.set_bool("scan_first_layer", false);
+        }
 
         // hold chamber temp for flat print
         let area_sum = self.first_layer_area(print, start.has_wipe_tower);
@@ -1113,12 +1172,23 @@ impl<'a> GCode<'a> {
         // therefore it does NOT encompass the initial purge line.
         // It does NOT encompass MMU/MMU2 starting (wipe) areas.
         let hull = &print.m_first_layer_convex_hull;
-        let points: Vec<Vec2d> = hull.points.iter().map(|p| Vec2d::new(unscale(p.x), unscale(p.y))).collect();
+        // GCode.cpp:3010-3026: the lines of the pressure advance test may lie anywhere on the bed.
+        let whole_bed = self.calib_mode(print) == CalibMode::PALine;
+        let points: Vec<Vec2d> = if whole_bed {
+            print.config().points("printable_area").iter().map(|p| Vec2d::new(p.x, p.y)).collect()
+        } else {
+            hull.points.iter().map(|p| Vec2d::new(unscale(p.x), unscale(p.y))).collect()
+        };
         config.set_key_value("first_layer_print_convex_hull", Box::new(ConfigOptionPoints::from_values(points)));
-        let bbox = self.first_layer_projection(print);
-        config.set_floats("first_layer_print_min", vec![bbox.min.x - plate_offset.x, bbox.min.y - plate_offset.y]);
-        config.set_floats("first_layer_print_max", vec![bbox.max.x - plate_offset.x, bbox.max.y - plate_offset.y]);
-        config.set_floats("first_layer_print_size", vec![bbox.max.x - bbox.min.x, bbox.max.y - bbox.min.y]);
+        let (min, max, from) = if whole_bed {
+            ((bed.min.x, bed.min.y), (bed.max.x, bed.max.y), Vec2d::new(0., 0.))
+        } else {
+            let bbox = self.first_layer_projection(print);
+            ((bbox.min.x, bbox.min.y), (bbox.max.x, bbox.max.y), plate_offset)
+        };
+        config.set_floats("first_layer_print_min", vec![min.0 - from.x, min.1 - from.y]);
+        config.set_floats("first_layer_print_max", vec![max.0 - from.x, max.1 - from.y]);
+        config.set_floats("first_layer_print_size", vec![max.0 - min.0, max.1 - min.1]);
 
         // BBS:deal with head wrap detect
         // use first layer convex_hull union with each object's bbox to check whether in head detect zone
@@ -1565,8 +1635,17 @@ impl<'a> GCode<'a> {
         }
 
         let print = self.print();
-        result.filament_change_sequence.clone_from(&self.m_filament_change_sequence);
-        result.nozzle_change_sequence.clone_from(&self.m_nozzle_change_sequence);
+        if self.m_filament_change_sequence.is_empty() && self.calib_mode(print) == CalibMode::PALine {
+            // GCode.cpp:3744-3750: PA line calibration writes its own G-code without normal toolchange flow.
+            let filament = self.m_writer.filament().map_or(0, |filament| filament.id());
+            result.filament_change_sequence = vec![filament as _];
+            if let Some(group_result) = print.get_layered_nozzle_group_result() {
+                result.nozzle_change_sequence = vec![group_result.get_nozzle_id(filament as i32, 0) as _];
+            }
+        } else {
+            result.filament_change_sequence.clone_from(&self.m_filament_change_sequence);
+            result.nozzle_change_sequence.clone_from(&self.m_nozzle_change_sequence);
+        }
         result.used_mixed_filaments = print.get_slice_used_mixed_filaments().clone();
         result.directly_used_filaments = print.get_slice_directly_used_filaments().clone();
 

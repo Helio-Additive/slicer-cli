@@ -1133,8 +1133,6 @@ impl<'a> GCode<'a> {
     }
 
     /// GCode.cpp:9347-10375. `uncut_line_lengths` belongs to a path that was cut at the bands above a belt.
-    ///
-    /// FIDELITY-NOTE: partial. Left out is `m_config.apply(m_calib_config)`, the settings of a calibration print.
     fn _extrude_piece(
         &mut self,
         path: &ExtrusionPath,
@@ -1200,6 +1198,9 @@ impl<'a> GCode<'a> {
 
         // compensate retraction
         gcode += &self.unretract(0.0);
+        if !self.m_calib_config.empty() {
+            self.m_config.apply(&self.m_calib_config, false).map_err(|e| e.to_string())?;
+        }
 
         // Orca: optimize for Klipper, set acceleration and jerk in one command
         let (acceleration_i, jerk) = self.acceleration_and_jerk(role, path_on_first_layer);
@@ -1334,7 +1335,8 @@ impl<'a> GCode<'a> {
         // skip re-issuing the PA change tag.
         // TODO: Explore forcing evaluation of PA if a role change is happening mid extrusion.
         let adaptive_pa = self.filament_bool("adaptive_pressure_advance") && self.filament_bool("enable_pressure_advance");
-        let evaluate_adaptive_pa = adaptive_pa && (!self.m_multi_flow_segment_path_pa_set || role_change);
+        let is_pa_calib = crate::calib::is_pa_calib(self.calib_mode());
+        let evaluate_adaptive_pa = !is_pa_calib && adaptive_pa && (!self.m_multi_flow_segment_path_pa_set || role_change);
         // Orca: End of dynamic PA trigger flag segment
 
         // Orca: process custom gcode for extrusion role change

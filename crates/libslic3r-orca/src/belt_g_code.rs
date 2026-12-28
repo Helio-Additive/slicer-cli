@@ -13,7 +13,7 @@ impl GCode<'_> {
     /// BeltGCode.cpp:13-19
     pub(crate) fn init_belt_writer(&mut self) {
         // Axis remap and build volume max are set after this; the kinematics take them over, so the order does not matter.
-        install_belt_kinematics(&mut self.m_writer, self.print.config());
+        install_belt_kinematics(&mut self.m_writer, self.print.config(), false);
         self.m_writer.set_force_normal_lift(true);
     }
 

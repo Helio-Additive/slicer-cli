@@ -106,6 +106,7 @@ pub mod aabb_tree_lines;
 pub mod arrange;
 pub mod brim;
 pub mod c_str;
+pub mod calib;
 pub mod cli_config_def;
 pub mod clipper_utils;
 pub mod config;
@@ -896,6 +897,22 @@ impl Engine for SnapmakerOrca {
         (18, 25)
     }
 
+    fn texture_displacement_layers(&self) -> usize {
+        0
+    }
+
+    fn orient_rules(&self) -> ::libslic3r::orient::OrientRules {
+        ::libslic3r::orient::OrientRules::DEFAULT_PARAMS
+    }
+
+    fn simplify_keeps_link_condition(&self) -> bool {
+        false
+    }
+
+    fn refusal_names_allow_rotations(&self) -> bool {
+        false
+    }
+
     fn belt(&self, _print_config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn ::libslic3r::engine::Belt> {
         None
     }
@@ -1175,6 +1192,30 @@ impl Engine for SnapmakerOrca {
         arrange::update_params_and_items(config, &arrange::get_bed_shape(config), selected, unselected, params)
     }
 
+    fn get_arrange_polys(&self, model: &::libslic3r::model::Model, instances: &mut Vec<(usize, usize)>) -> ::libslic3r::arrange::ArrangePolygons {
+        arrange::get_arrange_polys(model, instances, print::volume_extruders, false)
+    }
+
+    fn arrange_update_params(&self, params: &mut ::libslic3r::arrange::ArrangeParams, config: &::libslic3r::print_config::config_def::DynamicPrintConfig, _selected: &::libslic3r::arrange::ArrangePolygons) {
+        arrange::update_arrange_params(params, arrange::get_real_skirt_dist(config));
+    }
+
+    fn arrange_update_selected_items(&self, selected: &mut ::libslic3r::arrange::ArrangePolygons, config: &::libslic3r::print_config::config_def::DynamicPrintConfig, params: &mut ::libslic3r::arrange::ArrangeParams) {
+        arrange::update_selected_items_inflation(selected, &arrange::get_bed_shape(config), params);
+    }
+
+    fn arrange_update_unselected_items(&self, unselected: &mut ::libslic3r::arrange::ArrangePolygons, _config: &::libslic3r::print_config::config_def::DynamicPrintConfig, params: &::libslic3r::arrange::ArrangeParams) {
+        arrange::update_unselected_items_inflation(unselected, params, params.cleareance_radius, (params.bed_shrink_x, params.bed_shrink_y));
+    }
+
+    fn arrange_shrunk_bed(&self, config: &::libslic3r::print_config::config_def::DynamicPrintConfig, params: &::libslic3r::arrange::ArrangeParams) -> ::libslic3r::geometry::Points {
+        arrange::get_shrink_bedpts(&arrange::get_bed_shape(config), params)
+    }
+
+    fn arrange_tells_packed_items(&self) -> bool {
+        true
+    }
+
     fn arrange_bed_shrink(&self, is_seq_print: bool) -> f32 {
         arrange::bed_shrink(is_seq_print)
     }
@@ -1201,6 +1242,41 @@ impl Engine for SnapmakerOrca {
         Some(front_end::arrange_tower(model, config, sliced_filaments, plate_box, exclude_boxes))
     }
 
+    fn front_end_project_towers(
+        &self, job: &::libslic3r::app_slice::cli_plate_plan::ProjectTowers<'_>, config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig,
+    ) -> Option<Vec<(usize, ::libslic3r::app_slice::cli_plate_plan::PlacedTower)>> {
+        Some(front_end::project_towers(job, config))
+    }
+
+    fn front_end_assemble_tower(
+        &self, global_model: &::libslic3r::model::Model, config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig, plate_index: usize,
+        filaments: usize, plate_size: (i32, i32),
+    ) -> Option<::libslic3r::app_slice::cli_plate_plan::PlacedTower> {
+        Some(front_end::assemble_tower(global_model, config, plate_index, filaments, plate_size))
+    }
+
+    /// Model.cpp:3365-3367
+    fn obj_vertex_colors_leave_unpainted(&self, corners: [i32; 3], first_extruder_id: Option<u8>) -> bool {
+        corners.iter().all(|&filament| first_extruder_id.is_some_and(|first| filament == i32::from(first)))
+    }
+
+    /// Model.cpp:3455
+    fn obj_face_color_leaves_unpainted(&self, filament_id: i32, first_extruder_id: Option<u8>) -> bool {
+        first_extruder_id.is_some_and(|first| filament_id == i32::from(first))
+    }
+
+    fn front_end_assemble_tower_inside_plate(
+        &self, model: &::libslic3r::model::Model, config: &mut ::libslic3r::print_config::config_def::DynamicPrintConfig, plate_index: usize,
+    ) -> bool {
+        front_end::assemble_tower_inside_plate(model, config, plate_index);
+        true
+    }
+
+    fn front_end_keeps_empty_plates_between(&self) -> bool {
+        // PartPlate.cpp 6018-6037 of OrcaSlicer, the same here
+        true
+    }
+
     fn conflict_check_copies(&self) -> ::libslic3r::engine::ConflictCheckCopies {
         // ConflictChecker.cpp `find_inter_of_lines_in_diff_objs`: `obj->instances().front().shift`
         ::libslic3r::engine::ConflictCheckCopies::First
@@ -1209,6 +1285,11 @@ impl Engine for SnapmakerOrca {
     fn conflict_check_skips_own_layer_heights(&self) -> bool {
         // Print.cpp 2735-2743
         true
+    }
+
+    fn shared_objects_have_same_layer_heights(&self) -> bool {
+        // Print.cpp 2417-2458: neither is compared
+        false
     }
 
     fn tree_support_coverage_is_checked(&self) -> bool {

@@ -5,7 +5,7 @@ use crate::extruder::{Extruder, SharedExtrusion};
 use crate::gcode::g_code_processor::{reserved_tag, ETags};
 use crate::print_config::enums::GCodeFlavor;
 use crate::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
-use libslic3r::config::{ConfigBase, ConfigEnum};
+use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionFloats};
 use libslic3r::g_code_writer::{format_g, ostream_double, GCodeG1Formatter, GCodeG2G3Formatter};
 use libslic3r::geometry::{Vec2d, Vec3d};
 use libslic3r::libslic3r::EPSILON;
@@ -150,6 +150,16 @@ impl GCodeWriter {
     /// GCodeWriter.cpp:19-22
     pub fn supports_separate_travel_acceleration(flavor: GCodeFlavor) -> bool {
         matches!(flavor, GCodeFlavor::GcfRepetier | GCodeFlavor::GcfMarlinFirmware | GCodeFlavor::GcfRepRapFirmware)
+    }
+
+    /// `writer().config.apply(_cfg)` of the retraction tower (GCode.cpp:5504-5508): the extruders read the length through the
+    /// configuration of the writer.
+    pub(crate) fn set_retraction_length(&mut self, length: f64) {
+        let config = Arc::make_mut(&mut self.config);
+        config.set_key_value("retraction_length", Box::new(ConfigOptionFloats::from_values(vec![length])));
+        for extruder in &mut self.m_extruders {
+            extruder.set_config(self.config.clone());
+        }
     }
 
     pub fn extruder(&self) -> Option<&Extruder> {

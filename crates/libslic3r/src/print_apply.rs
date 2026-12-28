@@ -1959,13 +1959,13 @@ fn static_config_lower(lhs: &DynamicPrintConfig, rhs: &DynamicPrintConfig) -> bo
 /// The filaments (from 1) a model object is painted with, as `Print::apply()` of OrcaSlicer and Snapmaker Orca collects them
 /// into `painting_extruders` (PrintApply.cpp:1843-1872 of Snapmaker Orca): none in a print of one filament.
 pub fn painting_extruders_of(model_object: &ModelObject, num_extruders: usize, config: &DynamicPrintConfig) -> Vec<u32> {
-    let num_total_filaments = crate::engine::engine().num_total_filaments(num_extruders, config);
+    let highest = crate::engine::engine().highest_painted_filament(num_extruders, config);
     let mut painting_extruders = Vec::new();
     if num_extruders > 1 {
         for volume in model_object.volumes.iter().filter(|volume| !volume.mmu_segmentation_facets.is_empty()) {
             let mut its_per_type = Vec::new();
             volume.mmu_segmentation_facets.get_facets_per_type(volume.mesh(), &mut its_per_type);
-            let used = (1..its_per_type.len()).filter(|&state| state <= num_total_filaments && !its_per_type[state].indices.is_empty());
+            let used = (1..its_per_type.len()).filter(|&state| state <= highest && !its_per_type[state].indices.is_empty());
             painting_extruders.extend(used.map(|state| state as u32));
         }
     }

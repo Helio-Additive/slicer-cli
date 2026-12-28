@@ -558,6 +558,12 @@ pub trait Engine: Send + Sync {
     /// name. `num_extruders` is the number of loaded ones; mixed filaments come after them where `config` defines some.
     fn num_total_filaments(&self, num_extruders: usize, config: &crate::print_config::config_def::DynamicPrintConfig) -> usize;
 
+    /// `Print::apply()` (PrintApply.cpp): the highest painted filament an object gets a region for. OrcaSlicer has no limit (2163-2172):
+    /// paint of a filament the job does not have gives a region too.
+    fn highest_painted_filament(&self, num_extruders: usize, config: &crate::print_config::config_def::DynamicPrintConfig) -> usize {
+        self.num_total_filaments(num_extruders, config)
+    }
+
     /// `_BBS_3MF_Importer::_load_model_from_file()` (bbs_3mf.cpp): the highest filament an object of a project may name, from
     /// the settings of the project. An object that names a higher one prints with the default filament.
     fn max_filament_id_of_project(&self, project: &crate::print_config::config_def::DynamicPrintConfig) -> i32;
@@ -754,6 +760,20 @@ pub trait Engine: Send + Sync {
     /// each file takes: its reader's model, object and volume with their settings and painted facets, and the copies of them.
     /// Measured on 1, 2, 3, 4, 6 and 8 files (`; model label id`, and the ids of the objects in result.json).
     fn ids_of_a_model_file(&self) -> (usize, usize);
+
+    /// The painted facets of a part's texture displacement (`TEXTURE_DISPLACEMENT_MAX_LAYERS`, Model.hpp), which take an id each.
+    fn texture_displacement_layers(&self) -> usize;
+
+    /// What Auto Orient weighs and prints (Orient.cpp / Orient.hpp).
+    fn orient_rules(&self) -> crate::orient::OrientRules;
+
+    /// Whether the mesh simplification leaves out a collapse that breaks the link condition (`breaks_link_condition`,
+    /// QuadricEdgeCollapse.cpp).
+    fn simplify_keeps_link_condition(&self) -> bool;
+
+    /// Whether the refusal of a plate without an object inside names `--allow-rotations` after an arrangement without rotations
+    /// (cli_plate_arrange.cpp:177-181).
+    fn refusal_names_allow_rotations(&self) -> bool;
 
     /// The belt printer of these settings (OrcaSlicer's `belt_printer`): it slices in a frame turned by the tilt of its belt.
     fn belt(&self, print_config: &crate::print_config::config_def::DynamicPrintConfig) -> Option<&'static dyn Belt>;
@@ -1013,6 +1033,47 @@ pub trait Engine: Send + Sync {
         unselected: &mut crate::arrange::ArrangePolygons, params: &mut crate::arrange::ArrangeParams,
     ) -> crate::geometry::Points;
 
+    /// `get_arrange_polys(model, instances)` (ModelArrange.cpp), with the places of the instances in the model.
+    fn get_arrange_polys(&self, model: &crate::model::Model, instances: &mut Vec<(usize, usize)>) -> crate::arrange::ArrangePolygons {
+        crate::model_arrange::get_arrange_polys(model, instances)
+    }
+
+    /// `update_arrange_params(params, config, selected)` (Arrange.cpp)
+    fn arrange_update_params(
+        &self, params: &mut crate::arrange::ArrangeParams, config: &crate::print_config::config_def::DynamicPrintConfig,
+        selected: &crate::arrange::ArrangePolygons,
+    ) {
+        crate::arrange::update_arrange_params(params, config, selected);
+    }
+
+    /// `update_selected_items_inflation(selected, config, params)` (Arrange.cpp)
+    fn arrange_update_selected_items(
+        &self, selected: &mut crate::arrange::ArrangePolygons, config: &crate::print_config::config_def::DynamicPrintConfig,
+        params: &mut crate::arrange::ArrangeParams,
+    ) {
+        crate::arrange::update_selected_items_inflation(selected, config, params);
+    }
+
+    /// `update_unselected_items_inflation(unselected, config, params)` (Arrange.cpp)
+    fn arrange_update_unselected_items(
+        &self, unselected: &mut crate::arrange::ArrangePolygons, config: &crate::print_config::config_def::DynamicPrintConfig,
+        params: &crate::arrange::ArrangeParams,
+    ) {
+        crate::arrange::update_unselected_items_inflation(unselected, config, params);
+    }
+
+    /// `get_shrink_bedpts(config, params)` (Arrange.cpp)
+    fn arrange_shrunk_bed(
+        &self, config: &crate::print_config::config_def::DynamicPrintConfig, params: &crate::arrange::ArrangeParams,
+    ) -> crate::geometry::Points {
+        crate::arrange::get_shrink_bedpts(config, params)
+    }
+
+    /// Whether `ArrangeParams::progressind`, unless it is set, writes each packed item to stdout (Arrange.hpp).
+    fn arrange_tells_packed_items(&self) -> bool {
+        false
+    }
+
     /// How far the bed shrinks before anything else is said: `ArrangeParams::bed_shrink_x`, `bed_shrink_y`, and
     /// `BED_SHRINK_SEQ_PRINT` for a print by object (Arrange.hpp).
     fn arrange_bed_shrink(&self, is_seq_print: bool) -> f32;
@@ -1037,6 +1098,37 @@ pub trait Engine: Send + Sync {
         sliced_filaments: usize, plate_box: &crate::bounding_box::BoundingBoxf3, exclude_boxes: &[crate::bounding_box::BoundingBoxf],
     ) -> Option<crate::app_slice::ArrangeTower>;
 
+    /// The prime towers of an arrangement over every plate of a project (cli_plate_plan.cpp `arrange_project_polygons`), by bed; their
+    /// places go into `config`. `None`: the shared front end works them out as Bambu Studio's.
+    fn front_end_project_towers(
+        &self, job: &crate::app_slice::cli_plate_plan::ProjectTowers<'_>, config: &mut crate::print_config::config_def::DynamicPrintConfig,
+    ) -> Option<Vec<(usize, crate::app_slice::cli_plate_plan::PlacedTower)>>;
+
+    /// The prime tower that a plate of `--load-assemble-list` keeps clear of when the run arranges it (cli_plate_arrange.cpp
+    /// `arrange_assemble_plate`): from the default corner, for the filaments of the plate's objects, over every object of the list
+    /// (`global_model`). Its place goes into `config`. `None`: the shared front end works it out as Bambu Studio's.
+    fn front_end_assemble_tower(
+        &self, global_model: &crate::model::Model, config: &mut crate::print_config::config_def::DynamicPrintConfig, plate_index: usize,
+        filaments: usize, plate_size: (i32, i32),
+    ) -> Option<crate::app_slice::cli_plate_plan::PlacedTower>;
+
+    /// Whether a face of an OBJ whose corners have these filaments stays unpainted (Model.cpp `obj_import_vertex_color_deal`):
+    /// it is of the volume's own filament.
+    fn obj_vertex_colors_leave_unpainted(&self, corners: [i32; 3], first_extruder_id: Option<u8>) -> bool;
+
+    /// The same of a face with one filament (Model.cpp `obj_import_face_color_deal`).
+    fn obj_face_color_leaves_unpainted(&self, filament_id: i32, first_extruder_id: Option<u8>) -> bool;
+
+    /// The tower of such a plate whose objects keep the places of the list, put inside the plate (cli_plate_arrange.cpp
+    /// `assemble_tower_inside_plate`). False: the shared front end does it as Bambu Studio's.
+    fn front_end_assemble_tower_inside_plate(
+        &self, model: &crate::model::Model, config: &mut crate::print_config::config_def::DynamicPrintConfig, plate_index: usize,
+    ) -> bool;
+
+    /// Whether an empty plate before the last one with a printable object stays after such an arrangement
+    /// (`PartPlateList::rebuild_plates_after_arrangement`, PartPlate.cpp).
+    fn front_end_keeps_empty_plates_between(&self) -> bool;
+
     /// Which copies of the objects the check for toolpaths that cross compares
     /// (`ConflictChecker::find_inter_of_lines_in_diff_objs`, ConflictChecker.cpp).
     fn conflict_check_copies(&self) -> ConflictCheckCopies;
@@ -1044,6 +1136,10 @@ pub trait Engine: Send + Sync {
     /// Whether that check is left out when an object of the plate has layer heights of its own (Print.cpp 2735-2743 of
     /// Snapmaker Orca).
     fn conflict_check_skips_own_layer_heights(&self) -> bool;
+
+    /// Whether two objects share their layers only when they also have the same place of the layers and the same layer heights
+    /// of their own (`is_print_object_the_same` in Print.cpp).
+    fn shared_objects_have_same_layer_heights(&self) -> bool;
 
     /// Whether the STL reader takes a file for binary whose size is the header, the facet count and one record per facet,
     /// though none of the 128 bytes after its header is above 127 (admesh/stlinit.cpp 81-93 `stl_open_count_facets` in Bambu
@@ -1314,7 +1410,7 @@ mod bambu_version;
 
 #[cfg(feature = "bambu-pin-engine")]
 mod bambu_pin {
-    use super::bambu_version;
+    use super::{bambu_version, ConflictCheckCopies};
 
     pub struct BambuPin;
 
@@ -1865,6 +1961,18 @@ mod bambu_pin {
         fn print_object_infill(&self, this: &mut crate::print_object::PrintObject) -> crate::Result<()> {
             this.infill_bambu()
         }
+        fn texture_displacement_layers(&self) -> usize {
+            0
+        }
+        fn orient_rules(&self) -> crate::orient::OrientRules {
+            crate::orient::OrientRules::AREA_PARAMS
+        }
+        fn simplify_keeps_link_condition(&self) -> bool {
+            true
+        }
+        fn refusal_names_allow_rotations(&self) -> bool {
+            false
+        }
         fn ids_of_a_model_file(&self) -> (usize, usize) {
             (18, 25)
         }
@@ -2134,11 +2242,39 @@ mod bambu_pin {
         ) -> Option<crate::app_slice::ArrangeTower> {
             None
         }
-        fn conflict_check_copies(&self) -> crate::engine::ConflictCheckCopies {
-            crate::engine::ConflictCheckCopies::AllOfSeveralObjects
+        fn front_end_project_towers(
+            &self, _job: &crate::app_slice::cli_plate_plan::ProjectTowers<'_>, _config: &mut crate::print_config::config_def::DynamicPrintConfig,
+        ) -> Option<Vec<(usize, crate::app_slice::cli_plate_plan::PlacedTower)>> {
+            None
+        }
+        fn front_end_assemble_tower(
+            &self, _global_model: &crate::model::Model, _config: &mut crate::print_config::config_def::DynamicPrintConfig, _plate_index: usize,
+            _filaments: usize, _plate_size: (i32, i32),
+        ) -> Option<crate::app_slice::cli_plate_plan::PlacedTower> {
+            None
+        }
+        fn obj_vertex_colors_leave_unpainted(&self, corners: [i32; 3], _first_extruder_id: Option<u8>) -> bool {
+            corners.iter().all(|&filament| filament <= 1)
+        }
+        fn obj_face_color_leaves_unpainted(&self, filament_id: i32, _first_extruder_id: Option<u8>) -> bool {
+            filament_id < 1
+        }
+        fn front_end_assemble_tower_inside_plate(
+            &self, _model: &crate::model::Model, _config: &mut crate::print_config::config_def::DynamicPrintConfig, _plate_index: usize,
+        ) -> bool {
+            false
+        }
+        fn front_end_keeps_empty_plates_between(&self) -> bool {
+            false
+        }
+        fn conflict_check_copies(&self) -> ConflictCheckCopies {
+            ConflictCheckCopies::AllOfSeveralObjects
         }
         fn conflict_check_skips_own_layer_heights(&self) -> bool {
             false
+        }
+        fn shared_objects_have_same_layer_heights(&self) -> bool {
+            true
         }
         fn stl_binary_by_facet_count(&self) -> bool {
             crate::pin_7aff212_gate("PIN_7AFF212_STL_BINARY")

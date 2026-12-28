@@ -163,6 +163,20 @@ A plate of model files names the nozzle of each filament in result.json, as
 a project's does (`src/cli_plate_report.cpp` 152-183;
 `CLI_MODEL_FILES_NOZZLE_MAPS=0` leaves it out, as before).
 
+What a run does with its models and plates before it slices works as in the C++ program of each engine
+(`src/cli_run_steps.rs`, `src/cli_slice_plate.rs`, `cli_plate_plan.rs` and `cli_plate_arrange.rs` in
+`crates/libslic3r/src/app_slice/`): the transforms (`--scale`, `--rotate*`, `--convert-unit`, `--ensure-on-bed`,
+`--assemble`, `--orient`, OrcaSlicer's `--ground-*`), `--arrange` and its switches, `--repetitions`,
+`--clone-objects`, `--skip-objects`, `--plate`, the `--simplify*` flags, model files after a project,
+`--load-assemble-list`, `--import-positions`, `--load-custom-gcodes`, the `--calib-*` flags, `--layout`,
+`--layout-plan` and `layout capabilities`. `CLI_MODEL_STEP_FLAGS=0` refuses them by name as before. Not there yet:
+
+- STEP, SVG (OpenCascade) and glTF, FBX (Assimp) files, which need those libraries, and OrcaSlicer's `--repair`
+  (`MeshRepair.cpp`);
+- `--layout` without a bed on OrcaSlicer and Snapmaker Orca, where the nester of the port is 32-bit.
+
+`tests/rust-engine/model_steps.py` compares them with recorded answers of the three C++ programs.
+
 The files follow today's `slicer_cli` in what its front end adds to the
 engine's G-code: the header states the filament volume in cm³
 (`src/cli_plate_report.cpp` 237-279, `CLI_FILAMENT_VOLUME_CM3=0`), and the
