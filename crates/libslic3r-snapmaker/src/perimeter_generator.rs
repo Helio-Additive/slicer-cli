@@ -654,7 +654,7 @@ impl<'a> PerimeterGenerator<'a> {
         // BBS: to be checked
         let smaller_width =
             SCALING_FACTOR * (-(0.5 * SMALLER_EXT_INSET_OVERLAP_TOLERANCE)).mul_add(ext_perimeter_spacing as f64, ext_perimeter_width as f64);
-        self.smaller_ext_perimeter_flow = self.ext_perimeter_flow.with_width(smaller_width as f32 as f64).expect("Flow::with_width()");
+        self.smaller_ext_perimeter_flow = self.ext_perimeter_flow.with_width_or_throw(smaller_width as f32 as f64);
         self.m_ext_mm3_per_mm_smaller_width = mm3_per_mm(&self.smaller_ext_perimeter_flow);
 
         // prepare grown lower layer slices for overhang detection

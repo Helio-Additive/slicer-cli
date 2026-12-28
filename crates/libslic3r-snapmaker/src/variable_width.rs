@@ -112,7 +112,7 @@ fn are_near_duplicate_closed_gap_fill_loops(lhs: &ThickPolyline, rhs: &ThickPoly
 /// `path.mm3_per_mm = new_flow.mm3_per_mm(); path.width = new_flow.width(); path.height = new_flow.height();` with
 /// `new_flow = flow.with_width(unscale<float>(w) + flow.height() * float(1. - 0.25 * PI))`.
 fn set_flow_of_width(path: &mut ExtrusionPath, flow: &Flow, w: f64) {
-    let new_flow = flow.with_width(spacing_to_width_scaled(w, flow.height())).expect("Flow::with_width()");
+    let new_flow = flow.with_width_or_throw(spacing_to_width_scaled(w, flow.height()));
     set_flow(path, &new_flow);
 }
 

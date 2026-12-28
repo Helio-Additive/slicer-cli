@@ -209,8 +209,7 @@ pub fn thick_polyline_to_multi_path(
         let new_flow: Flow = if role == ExtrusionRole::OverhangPerimeter && flow.is_bridge() {
             flow.clone()
         } else {
-            flow.with_width(spacing_to_width_scaled(w, flow.height()))
-                .unwrap_or_else(|_| flow.clone())
+            flow_of_spacing(flow, w)
         };
         // VariableWidth.cpp:67
         if path.polyline.points.is_empty() {
@@ -404,9 +403,7 @@ pub fn thick_polyline_to_extrusion_paths_2(
                 if length > scaled_epsilon() {
                     // VariableWidth.cpp:135-136
                     let w: f64 = sum / length;
-                    let new_flow: Flow = flow
-                        .with_width(spacing_to_width_scaled(w, flow.height()))
-                        .unwrap_or_else(|_| flow.clone());
+                    let new_flow: Flow = flow_of_spacing(flow, w);
                     // VariableWidth.cpp:137-139
                     path.mm3_per_mm = new_flow.mm3_per_mm().unwrap_or(0.0);
                     path.width = new_flow.width();
@@ -516,9 +513,7 @@ pub fn thick_polyline_to_extrusion_paths_2(
         if length > scaled_epsilon() {
             // VariableWidth.cpp:202-203
             let w: f64 = sum / length;
-            let new_flow: Flow = flow
-                .with_width(spacing_to_width_scaled(w, flow.height()))
-                .unwrap_or_else(|_| flow.clone());
+            let new_flow: Flow = flow_of_spacing(flow, w);
             // VariableWidth.cpp:204-206
             path.mm3_per_mm = new_flow.mm3_per_mm().unwrap_or(0.0);
             path.width = new_flow.width();
@@ -609,6 +604,18 @@ pub fn spacing_to_width(w_unscaled: f64, height: f64) -> f64 {
 #[inline]
 pub fn unscale_float(v: f64) -> f32 {
     (v as f32) * (crate::libslic3r::scaling_factor() as f32)
+}
+
+/// `flow.with_width(unscale<float>(w) + flow.height() * float(1. - 0.25 * PI))`. A line without a width has no such flow,
+/// and the C++ gives the slice up with `FlowErrorNegativeSpacing`; before the gate `ZERO_WIDTH_THROWS` the line got the
+/// flow it came with.
+fn flow_of_spacing(flow: &Flow, w: f64) -> Flow {
+    let width = spacing_to_width_scaled(w, flow.height());
+    if crate::faithful_gate("ZERO_WIDTH_THROWS") {
+        flow.with_width_or_throw(width)
+    } else {
+        flow.with_width(width).unwrap_or_else(|_| flow.clone())
+    }
 }
 
 /// `unscale<float>(w) + flow.height() * float(1. - 0.25 * PI)` for a scaled

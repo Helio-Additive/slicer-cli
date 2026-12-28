@@ -513,6 +513,12 @@ impl Flow {
         self.mm3_per_mm().unwrap_or_else(|error| std::panic::panic_any(error))
     }
 
+    /// `with_width()` for a caller without a result of its own: `throw FlowErrorNegativeSpacing()` (Flow.cpp, a width of
+    /// zero between the round ends), which `app_slice::process_catching_exception` catches.
+    pub fn with_width_or_throw(&self, width: f64) -> Self {
+        self.with_width(width).unwrap_or_else(|error| std::panic::panic_any(error))
+    }
+
     // === Elephant Foot Compensation ===
 
     /// Get the spacing for elephant foot compensation detection.
