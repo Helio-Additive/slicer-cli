@@ -72,9 +72,12 @@ int run_info(const std::string& argv0, const std::string& path, const std::strin
     }
     // Any other model file: read with the slice path's loader.
     if (!is_3mf && !input_is_stl(path) && kind != "unknown") {
-        const bool loaded = slicer_cli::model_file_has_objects(path);
+        std::string error;
+        const bool loaded = slicer_cli::model_file_has_objects(path, error);
         if (!loaded) {
             out["error"] = cli_error_sentence(CLI_DATA_FILE_ERROR) + " " + path + " is not a readable " + kind + " file.";
+            if ((kind == "gltf" || kind == "glb") && !error.empty())
+                out["error"] = out["error"].get<std::string>() + " " + error;
             std::cout << out.dump(2, ' ', false, json::error_handler_t::replace) << std::endl;
             return CLI_DATA_FILE_ERROR;
         }

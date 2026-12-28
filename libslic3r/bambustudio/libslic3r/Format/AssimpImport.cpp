@@ -12,7 +12,9 @@
 #include <assimp/scene.h>
 
 #include <boost/algorithm/string/predicate.hpp>
-#include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
+#include <nlohmann/json.hpp>
+#include <stdexcept>
 
 #include <array>
 #include <cstdint>
@@ -238,6 +240,34 @@ void collect_materials(const aiScene& scene, TexturedMesh& out)
     }
 }
 
+void require_embedded_resources(const std::string& resolved, bool glb)
+{
+    // Reject sidecars before the model can reach export. Assimp may omit
+    // unused images from the scene, so check the input's URI declarations.
+    boost::nowide::ifstream file(resolved, std::ios::binary);
+    // GLB 2.0 starts with a 12-byte header and an 8-byte JSON chunk header.
+    if (glb)
+        file.seekg(20);
+    nlohmann::json document;
+    try {
+        file >> document;
+    } catch (const nlohmann::json::exception&) {
+        // Leave format errors to the engine.
+        return;
+    }
+    for (const char* key : {"buffers", "images"}) {
+        const auto entries = document.find(key);
+        if (entries == document.end())
+            continue;
+        for (const auto& entry : *entries) {
+            const auto uri = entry.find("uri");
+            if (uri != entry.end() && uri->is_string() &&
+                !boost::algorithm::istarts_with(uri->get_ref<const std::string&>(), "data:"))
+                throw std::runtime_error("Embed external buffers and textures in the glTF or GLB file.");
+        }
+    }
+}
+
 std::string scene_failure_summary(const std::string& path, const char* assimp_error)
 {
     std::ostringstream ss;
@@ -259,7 +289,10 @@ bool load_assimp_textured_model(const std::string& path, TexturedMesh& out, std:
     const unsigned int flags = assimp_import_flags(path);
     configure_importer(importer, path, flags);
 
-    const aiScene* scene = importer.ReadFile(input->path(), flags);
+    if (is_gltf_path(path))
+        require_embedded_resources(input->path(), boost::algorithm::iends_with(path, ".glb"));
+
+    const aiScene* scene = importer.ReadFile(path, flags);
     if (!scene || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) || !scene->mRootNode) {
         const std::string message = scene_failure_summary(path, importer.GetErrorString());
         BOOST_LOG_TRIVIAL(error) << "AssimpImport: " << message;

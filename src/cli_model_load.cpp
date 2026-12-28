@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <stdexcept>
 #include <string_view>
 #include <set>
 #include <nlohmann/json.hpp>
@@ -279,6 +280,15 @@ bool is_loadable_model_file(const std::string& path) {
             return true;
     }
     return false;
+}
+
+Slic3r::Model load_layout_model(const std::string& path) {
+    // OrcaSlicer's Model::read_from_file also dispatches formats outside
+    // the CLI catalog to its own Assimp importer.
+    if (!is_loadable_model_file(path))
+        throw std::runtime_error("Unsupported layout model " + path +
+                                 ". Use one of these formats: " + loadable_model_extensions() + ".");
+    return Slic3r::Model::read_from_file(path);
 }
 
 std::string loadable_model_extensions() {
@@ -891,7 +901,7 @@ nlohmann::json model_file_facts(const std::string& path) {
     return out;
 }
 
-bool model_file_has_objects(const std::string& path) {
+bool model_file_has_objects(const std::string& path, std::string& error) {
     // The STEP loader's progress indicator prints "Progress: N%" lines to
     // std::cout (StepProgressIncdicator::Show, BambuStudio STEP.hpp 100-102
     // at 02.08.02.61, OrcaSlicer STEP.hpp 80-82 at 2.4.2): they go to stderr.
@@ -906,6 +916,9 @@ bool model_file_has_objects(const std::string& path) {
                                             0.003, 0.5, false)
             : Slic3r::Model::read_from_file(path, nullptr, nullptr, Slic3r::LoadStrategy::LoadModel);
         return !m.objects.empty();
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
     } catch (...) {
         return false;
     }

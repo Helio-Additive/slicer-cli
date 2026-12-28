@@ -11,7 +11,7 @@ namespace slicer_cli {
 // ReadFile is valid afterwards, including for existence and equality checks.
 class SingleFileIO final : public Assimp::IOSystem {
 public:
-    explicit SingleFileIO(const std::string& input) {
+    explicit SingleFileIO(const std::string& input) : name_(input) {
         std::error_code error;
         auto file = std::filesystem::canonical(std::filesystem::u8path(input), error);
         if (!error && std::filesystem::is_regular_file(file, error))
@@ -39,8 +39,9 @@ public:
     bool DeleteFile(const std::string&) override { return false; }
 
 private:
-    bool matches(const char* file) const { return file && !path_.empty() && path_ == file; }
+    bool matches(const char* file) const { return file && !path_.empty() && name_ == file; }
 
+    std::string name_;
     std::string path_;
     Assimp::DefaultIOSystem io_;
 };

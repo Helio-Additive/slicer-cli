@@ -987,46 +987,6 @@ assert d["return_code"] == -2 and "would overwrite the input file" in d["error_s
 assert hashlib.md5(open(sys.argv[2], "rb").read()).hexdigest() == open(sys.argv[2] + ".md5").read().strip(), "colors.mtl changed"
 ' $d/out/result.json $m || { show $n; fail "$e: $n: the export onto $m was not refused, or the .mtl changed"; }
     done
-    # Assimp accepts the embedded buffer and declines the same buffer stored separately.
-    if [ $e = bambu ]; then
-        mkdir -p esc-$e/gl/out
-        py '
-import json, struct, sys
-v = [(x, y, z) for x in (0, 20) for y in (0, 20) for z in (0, 20)]
-f = [(0,2,3),(0,3,1),(4,5,7),(4,7,6),(0,1,5),(0,5,4),(2,6,7),(2,7,3),(0,4,6),(0,6,2),(1,3,7),(1,7,5)]
-pos = b"".join(struct.pack("<3f", *p) for p in v)
-idx = b"".join(struct.pack("<3H", *reversed(t)) for t in f)
-open(sys.argv[2], "wb").write(pos + idx)
-json.dump({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
-           "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
-           "buffers": [{"uri": "mesh.bin", "byteLength": len(pos) + len(idx)}],
-           "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(pos)},
-                           {"buffer": 0, "byteOffset": len(pos), "byteLength": len(idx)}],
-           "accessors": [{"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3",
-                          "min": [0, 0, 0], "max": [20, 20, 20]},
-                         {"bufferView": 1, "componentType": 5123, "count": 36, "type": "SCALAR"}]},
-          open(sys.argv[1], "w"))
-print(__import__("hashlib").md5(pos + idx).hexdigest())
-' esc-$e/gl/cube.gltf esc-$e/gl/mesh.bin > esc-$e/gl/mesh.bin.md5
-        py '
-import base64, json, sys
-model = json.load(open(sys.argv[1]))
-model["buffers"][0]["uri"] = "data:application/octet-stream;base64," + base64.b64encode(open(sys.argv[2], "rb").read()).decode()
-json.dump(model, open(sys.argv[3], "w"))
-' esc-$e/gl/cube.gltf esc-$e/gl/mesh.bin esc-$e/gl/embedded.gltf
-        run embedded-$e "$bin" esc-$e/gl/embedded.gltf --info --outputdir embedded-$e/out
-        [ "$(rc embedded-$e)" = 0 ] || { show embedded-$e; fail "$e: embedded glTF did not load"; }
-        run external-$e "$bin" esc-$e/gl/cube.gltf --info --outputdir external-$e/out
-        [ "$(rc external-$e)" != 0 ] || fail "$e: glTF loaded with an external buffer"
-        run escbin-$e "$bin" esc-$e/gl/cube.gltf --slice 1 --printer-preset "$A1M" --outputdir esc-$e/gl/out --export-3mf ../mesh.bin
-        [ "$(rc escbin-$e)" != 0 ] || fail "$e: --export-3mf onto the glTF's buffer was accepted"
-        py '
-import hashlib, json, sys
-d = json.load(open(sys.argv[1]))
-assert d["return_code"] == -6 and "cube.gltf" in d["error_string"], d
-assert hashlib.md5(open(sys.argv[2], "rb").read()).hexdigest() == open(sys.argv[2] + ".md5").read().strip(), "mesh.bin changed"
-' esc-$e/gl/out/result.json esc-$e/gl/mesh.bin || { show escbin-$e; fail "$e: the export onto the glTF's buffer was not refused, or the buffer changed"; }
-    fi
     # Names that are no input still write as the official writes them,
     # whatever their extension.
     for x in x.3MF out.gcode; do

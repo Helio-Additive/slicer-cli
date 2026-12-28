@@ -30,11 +30,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     using namespace Slic3r;
     Workspace work;
     const auto file = work.dir / "input.3mf";
-    fs::ofstream stream(file, std::ios::binary);
-    stream.exceptions(std::ios::failbit | std::ios::badbit);
-    stream.write(reinterpret_cast<const char*>(data), size);
-    stream.close();
-
     Model model;
     model.set_backup_path("detach");
     model.set_backup_path(work.dir.string());
@@ -47,6 +42,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     Semver version;
     const auto strategy = LoadStrategy::LoadModel | LoadStrategy::LoadConfig | LoadStrategy::AddDefaultInstances;
     try {
+        fs::ofstream stream(file, std::ios::binary);
+        stream.exceptions(std::ios::failbit | std::ios::badbit);
+        stream.write(reinterpret_cast<const char*>(data), size);
+        stream.close();
+
         // Same signatures and load strategy as cli_check_downward.cpp.
 #if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
         bool is_orca = false;
@@ -57,7 +57,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                      &is_bbl, &version, nullptr, strategy, nullptr, 0);
 #endif
     } catch (const std::exception&) {
-        // The loader also reports invalid archives by exception.
+        // Staging failures and invalid archives may both throw.
     }
     release_PlateData_list(plates);
     for (auto* preset : presets)

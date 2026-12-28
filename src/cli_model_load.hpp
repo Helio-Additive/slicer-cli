@@ -55,6 +55,9 @@ OtherAppMixedFilaments other_app_mixed_filaments(const CliOptions& o, const Slic
 /// A model file kind slicer-cli can load on this engine.
 bool is_loadable_model_file(const std::string& path);
 
+/// Both layout commands accept the same formats as the slice command.
+Slic3r::Model load_layout_model(const std::string& path);
+
 /// The model extensions this engine loads, for messages ("stl, obj, ...").
 std::string loadable_model_extensions();
 
@@ -86,7 +89,7 @@ ModelLoadResult load_geometry_files(const CliOptions& o, const std::vector<std::
 /// True when the model file at `path` (not a project 3MF) reads with at
 /// least one object, as --engine-info checks it. Nothing the loader prints
 /// reaches stdout, which holds --engine-info's JSON only.
-bool model_file_has_objects(const std::string& path);
+bool model_file_has_objects(const std::string& path, std::string& error);
 
 /// What the official command lines print about an object for --info
 /// (ModelObject::print_info, Model.cpp 3148-3190 at 56a57d0, 2564-2603 at

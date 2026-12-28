@@ -229,6 +229,11 @@ mkdir -p build-bambu/io-test
 (cd build-bambu/io-test && ../test_assimp_io)
 ```
 
+Run `python3 tests/test_model_imports.py` with the three packaged executable
+paths to check layout imports, linked GLB files on Unix and export refusals.
+On Linux, run `python3 tests/test_hardening.py --packaged` with those paths
+after extracting the archive to check the final ELF headers.
+
 ### Fuzz the 3MF loader
 
 Use a separate build tree with Clang, libFuzzer and AddressSanitizer. On macOS,
@@ -250,6 +255,9 @@ cp tests/fixtures/calib_base.3mf build-fuzz/corpus/
 The option instruments the engine and its bundled libraries. Only
 `fuzz_bbs_3mf` links the libFuzzer main function. Each input gets a fresh
 temporary directory and model. Omit `-runs=100` for a continuous run.
+Until the miniz callback leak is fixed, use both `ASAN_OPTIONS=detect_leaks=0`
+and `-detect_leaks=0` for continuous runs. The sanitizer build omits
+`_FORTIFY_SOURCE=2` so AddressSanitizer can intercept libc calls.
 Pass a single file instead of the corpus directory to replay it.
 
 ## The override layer
