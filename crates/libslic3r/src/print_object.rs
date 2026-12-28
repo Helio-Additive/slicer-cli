@@ -59,6 +59,7 @@ use std::sync::{
 
 mod bridge_over_infill;
 mod horizontal_shells;
+pub(crate) mod uncovered_overhangs;
 mod vertical_shells;
 pub(crate) mod zero_gap_contact;
 
