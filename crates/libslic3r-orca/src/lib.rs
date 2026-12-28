@@ -1088,6 +1088,16 @@ impl Engine for OrcaSlicer {
         libslic3r_snapmaker::shared_settings::shared_settings(config)
     }
 
+    fn conflict_check_compares_copies(&self) -> bool {
+        // ConflictChecker.cpp 235-290
+        true
+    }
+
+    fn conflict_check_skips_own_layer_heights(&self) -> bool {
+        // Print.cpp 4029: the condition is commented out
+        false
+    }
+
     fn tree_support_coverage_is_checked(&self) -> bool {
         // PrintObject.cpp has no such check
         false

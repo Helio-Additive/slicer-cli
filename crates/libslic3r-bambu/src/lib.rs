@@ -971,6 +971,16 @@ impl Engine for BambuStudio {
         Vec::new()
     }
 
+    fn conflict_check_compares_copies(&self) -> bool {
+        // ConflictChecker.cpp `find_inter_of_lines_in_diff_objs`: `obj->instances().front().shift`
+        false
+    }
+
+    fn conflict_check_skips_own_layer_heights(&self) -> bool {
+        // Print.cpp 2802: the condition is commented out
+        false
+    }
+
     fn tree_support_coverage_is_checked(&self) -> bool {
         // PrintObject.cpp 6230 `warn_uncovered_overhangs`
         true

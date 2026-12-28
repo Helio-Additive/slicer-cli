@@ -6319,7 +6319,12 @@ impl Print {
         } else {
             None
         };
-        if crate::faithful_gate("GCODE_PATH_CONFLICT_CHECK") && !self.no_check && (self.objects.len() > 1 || tower_layers.is_some()) {
+        let own_layer_heights = |o: &PrintObject| {
+            let model = self.live_brim_model.as_ref().unwrap_or(&self.model);
+            model.objects.get(o.model_object_id).is_some_and(|object| !object.layer_height_profile.get().is_empty())
+        };
+        let left_out = self.no_check || (crate::engine::engine().conflict_check_skips_own_layer_heights() && self.objects.iter().any(own_layer_heights));
+        if crate::faithful_gate("GCODE_PATH_CONFLICT_CHECK") && !left_out {
             let sf = crate::libslic3r::scaling_factor();
             let shift_of = |o: &PrintObject| -> crate::geometry::Point {
                 let (cx, cy) = o.slice_center_offset;
@@ -6343,8 +6348,19 @@ impl Print {
                     .unwrap_or_default()
             };
             let names: Vec<String> = self.objects.iter().map(|o| name_of(o)).collect();
-            let objs: Vec<(&PrintObject, crate::geometry::Point, &str)> =
-                self.objects.iter().zip(names.iter()).map(|(o, n)| (o, shift_of(o), n.as_str())).collect();
+            // A copy is a live object of its own, or a placed instance of one. Gate CONFLICT_CHECK_COPIES (faithful): the copies
+            // are compared where the engine compares them. `=0`: the live objects are.
+            let by_engine = crate::faithful_gate("CONFLICT_CHECK_COPIES");
+            let copies = by_engine && crate::engine::engine().conflict_check_compares_copies();
+            let first_copy = |at: usize| self.applied_objects.get(at).is_none_or(|object| !self.applied_objects[..at].contains(object));
+            let mut objs: Vec<(&PrintObject, crate::geometry::Point, &str)> = Vec::new();
+            for (at, (o, name)) in self.objects.iter().zip(&names).enumerate() {
+                if copies && !o.placed_instances.is_empty() {
+                    objs.extend(o.placed_instances.iter().map(|placed| (o, crate::geometry::Point::new(placed.shift.0, placed.shift.1), name.as_str())));
+                } else if !by_engine || copies || first_copy(at) {
+                    objs.push((o, shift_of(o), name.as_str()));
+                }
+            }
             let found =
                 crate::gcode::conflict_checker::ConflictChecker::find_inter_of_lines_in_diff_objs_shifted(&objs, tower_layers);
             if let Some(c) = &found {

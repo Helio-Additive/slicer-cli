@@ -31,6 +31,7 @@ THINGS = {
     '+range': list(RANGES), '+paint_supports': [f'{w}:{c}' for w in WHERE for c in ('4', '8', '04083')], '+paint_seam': [f'{w}:{c}' for w in WHERE for c in ('4', '8')],
     '+paint_fuzzy_skin': [f'{w}:4' for w in WHERE], '+profile': ['fine', 'waves'], '+stop': ['pause', 'gcode', 'both'], '+ears': ['two', 'four'],
     '+copy': ['0', '30', '90'], '+turn': ['15', '45', '90'], '+scale': ['0.6', '1.1'], '+other': ['box', 'cylinder'],
+    '+near': ['20', '7'],
 }
 PROFILES = {'fine': '0;0.2;0.2;0.2;4;0.1;14;0.12;30;0.28;48;0.2', 'waves': '0;0.2;0.2;0.2;6;0.28;12;0.1;18;0.28;24;0.1;36;0.24;48;0.16'}
 STOPS = {'pause': [(10, 1, 'look')], 'gcode': [(6.2, 4, 'M117 here')], 'both': [(5, 1, ''), (12.4, 4, 'G4 P1')]}
@@ -60,6 +61,7 @@ def spread(name, hand, own, filaments):
     if filaments > 1:
         for scope in sorted(scopes):
             if rng.random() < .4: out[scope + ':extruder'] = str(rng.randint(1, filaments))
+    if '+near' in things and '+other' not in things: things.setdefault('+copy', rng.choice(THINGS['+copy']))
     out.update(things); return out
 
 
@@ -147,7 +149,7 @@ class Project:
                     if inside(*middle): triangles[i] = triangles[i].replace('/>', f' {attribute}="{code}"/>')
         added = ''.join(mesh(body, n) for n, _, body in bodies) + (mesh(other, 21) if other else '')
         model = self.head + '    <triangles>\n' + '\n'.join(triangles) + '\n    </triangles>\n' + self.tail.replace(' </resources>', added + ' </resources>', 1)
-        scale, turn = float(have.get('scale', 1)), float(have.get('turn', 0))
+        scale, turn, near = float(have.get('scale', 1)), float(have.get('turn', 0)), have.get('near')
         for name, data in self.files:
             if name == self.mesh: data = model.encode()
             elif name == 'Metadata/project_settings.config': data = settings_json
@@ -158,8 +160,8 @@ class Project:
                 if other: text = text.replace(' </resources>', f'  <object id="20" p:UUID="{uuid(20)}" type="model">\n   <components>\n{part(21)}   </components>\n  </object>\n </resources>', 1)
                 item = re.search(r' *<item objectid="2"[^>]*transform="1 0 0 0 1 0 0 0 1 (\S+) (\S+) (\S+)"[^>]*/>\n', text); x, y, z = map(float, item.groups())
                 items = f'  <item objectid="2" p:UUID="{uuid(30)}" transform="{placed(turn, scale, x, y, z * scale)}" printable="1"/>\n'
-                if 'copy' in have: items += f'  <item objectid="2" p:UUID="{uuid(31)}" transform="{placed(float(have["copy"]), 1, x, y - 42, z)}" printable="1"/>\n'
-                if other: items += f'  <item objectid="20" p:UUID="{uuid(32)}" transform="{placed(0, 1, x, y + 38, 8)}" printable="1"/>\n'
+                if 'copy' in have: items += f'  <item objectid="2" p:UUID="{uuid(31)}" transform="{placed(float(have["copy"]), 1, x, y - float(near or 42), z)}" printable="1"/>\n'
+                if other: items += f'  <item objectid="20" p:UUID="{uuid(32)}" transform="{placed(0, 1, x, y + float(near or 38), 8)}" printable="1"/>\n'
                 data = text.replace(item.group(0), items).encode()
             elif name == 'Metadata/model_settings.config':
                 text = data.decode()

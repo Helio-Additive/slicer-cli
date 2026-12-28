@@ -969,6 +969,15 @@ pub trait Engine: Send + Sync {
     /// PrintObject.cpp 6230 of Bambu Studio). The front end of the others says that nobody does (cli_plate_report.cpp 252-283).
     fn tree_support_coverage_is_checked(&self) -> bool;
 
+    /// Whether the check for toolpaths that cross compares the copies of an object with each other
+    /// (`ConflictChecker::find_inter_of_lines_in_diff_objs`, ConflictChecker.cpp 235-290 of OrcaSlicer). The others compare
+    /// the first copy of every print object.
+    fn conflict_check_compares_copies(&self) -> bool;
+
+    /// Whether that check is left out when an object of the plate has layer heights of its own (Print.cpp 2735-2743 of
+    /// Snapmaker Orca).
+    fn conflict_check_skips_own_layer_heights(&self) -> bool;
+
     /// Whether the STL reader takes a file for binary whose size is the header, the facet count and one record per facet,
     /// though none of the 128 bytes after its header is above 127 (admesh/stlinit.cpp 81-93 `stl_open_count_facets` in Bambu
     /// Studio, 78-90 in OrcaSlicer). Without it such a file is read as text.
@@ -2002,6 +2011,12 @@ mod bambu_pin {
         }
         fn tree_support_coverage_is_checked(&self) -> bool {
             true
+        }
+        fn conflict_check_compares_copies(&self) -> bool {
+            false
+        }
+        fn conflict_check_skips_own_layer_heights(&self) -> bool {
+            false
         }
         fn stl_binary_by_facet_count(&self) -> bool {
             crate::pin_7aff212_gate("PIN_7AFF212_STL_BINARY")

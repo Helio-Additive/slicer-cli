@@ -991,10 +991,11 @@ impl ConflictChecker {
             conflict_queue.emplace_back_bucket(wtels, tower_ptr, offset);
         }
         // ConflictChecker.cpp:242-246
-        for (obj, shift, _) in objs {
+        for item in objs {
+            let (obj, shift, _) = item;
             // ConflictChecker.cpp:243 `auto layers = getAllLayersExtrusionPathsFromObject(obj);`
             let layers = get_all_layers_extrusion_paths_from_object(obj);
-            let obj_ptr = *obj as *const PrintObject as *const ();
+            let obj_ptr = item as *const (&PrintObject, Point, &str) as *const ();
             // ConflictChecker.cpp:244-245
             conflict_queue.emplace_back_bucket(layers.perimeters, obj_ptr, *shift);
             conflict_queue.emplace_back_bucket(layers.support, obj_ptr, *shift);
@@ -1032,7 +1033,7 @@ impl ConflictChecker {
         let conflict_print_z = conflict[0].1;
         let name_of = |ptr: *const ()| -> String {
             objs.iter()
-                .find(|(obj, _, _)| std::ptr::eq(*obj as *const PrintObject as *const (), ptr))
+                .find(|item| std::ptr::eq(*item as *const (&PrintObject, Point, &str) as *const (), ptr))
                 .map(|(_, _, name)| name.to_string())
                 .unwrap_or_default()
         };
