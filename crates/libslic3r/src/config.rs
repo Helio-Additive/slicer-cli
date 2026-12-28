@@ -4175,6 +4175,9 @@ impl ConfigOption for ConfigOptionPoints {
     }
     /// Config.hpp:1569-1588
     fn deserialize(&mut self, str: &str, append: bool) -> CfgResult<bool> {
+        if crate::engine::engine().config_option_points_refuse_volumes() && (str.contains(['|', ';']) || str.contains("..")) {
+            return Ok(false);
+        }
         if !append {
             self.values.clear();
         }

@@ -443,5 +443,8 @@ expect_exit setting-flags 0 -- python3 "$ROOT/tests/rust-engine/setting_flags.py
 expect_exit prime-tower-misfit 0 -- python3 "$ROOT/tests/rust-engine/prime_tower_misfit.py" "$BIN"
 fi
 
+# Run files (--config run.json): the same runs as the command line that says the same, and what is refused.
+expect_exit run-config 0 -- python3 "$ROOT/tests/rust-engine/run_config.py" "$BIN"
+
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -29,15 +29,15 @@ pub struct ParseRefusal {
 }
 
 /// One of slicer-cli's own flags (lines 73-78 `LegacyFlag`).
-struct OwnFlagDef {
-    name: &'static str,
+pub(crate) struct OwnFlagDef {
+    pub name: &'static str,
     /// What `--help` calls its value; empty for a flag without one.
     value: &'static str,
-    help: &'static str,
+    pub help: &'static str,
 }
 
 impl OwnFlagDef {
-    fn takes_value(&self) -> bool {
+    pub fn takes_value(&self) -> bool {
         !self.value.is_empty()
     }
 }
@@ -95,11 +95,11 @@ const OWN_FLAGS: &[OwnFlagDef] = &[
 const ALLOW_MIX_TEMP: OwnFlagDef =
     OwnFlagDef { name: "allow-mix-temp", value: "", help: "Slice a plate whose filaments mix high and low temperature materials" };
 
-fn own_flag_defs() -> impl Iterator<Item = &'static OwnFlagDef> {
+pub(crate) fn own_flag_defs() -> impl Iterator<Item = &'static OwnFlagDef> {
     OWN_FLAGS.iter().chain(engine_choice::current().is_snapmaker().then_some(&ALLOW_MIX_TEMP))
 }
 
-fn find_own_flag(name: &str) -> Option<&'static OwnFlagDef> {
+pub(crate) fn find_own_flag(name: &str) -> Option<&'static OwnFlagDef> {
     own_flag_defs().find(|flag| flag.name == name)
 }
 
@@ -124,7 +124,7 @@ fn official_names() -> &'static BTreeMap<String, String> {
 }
 
 /// The key and the definition of an official flag.
-fn official(name: &str) -> Option<(&'static str, &'static ConfigOptionDef)> {
+pub(crate) fn official(name: &str) -> Option<(&'static str, &'static ConfigOptionDef)> {
     let key = official_names().get(name)?;
     Some((key, &DynamicPrintAndCliConfig::def().options[key]))
 }
@@ -133,11 +133,13 @@ fn is_yes_or_no(def: &ConfigOptionDef) -> bool {
     matches!(def.r#type, ConfigOptionType::CoBool | ConfigOptionType::CoBools)
 }
 
-/// `--engine NAME`, the one flag the C++ programs do not have: `engine_choice::chosen` read it before this parse.
+/// `--engine NAME`, a flag the C++ programs do not have: `engine_choice::chosen` read it before this parse.
 const ENGINE_FLAG: &str = "engine";
+/// `--config-schema`, the other one: the schema of the run files (`run_config.rs`).
+const CONFIG_SCHEMA_FLAG: &str = "config-schema";
 
 /// Whether the word after the flag is its value, when none is given with `=`.
-fn takes_value(name: &str) -> bool {
+pub(crate) fn takes_value(name: &str) -> bool {
     match official(name) {
         Some((_, def)) => !is_yes_or_no(def),
         None => name == ENGINE_FLAG || find_own_flag(name).is_some_and(OwnFlagDef::takes_value),
@@ -182,7 +184,7 @@ fn comma_items(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Lines 217-240: why a value did not take, in words a user can act on.
-fn bad_value_sentence(flag: &str, def: &ConfigOptionDef, value: &str) -> String {
+pub(crate) fn bad_value_sentence(flag: &str, def: &ConfigOptionDef, value: &str) -> String {
     use ConfigOptionType::*;
     let takes = if !def.enum_values.is_empty() {
         format!("; use one of: {}", def.enum_values.join(", "))
@@ -243,7 +245,7 @@ fn store_official(cfg: &mut DynamicPrintAndCliConfig, key: &str, value: &str, or
     cfg.set_deserialize_nothrow(key, value, &mut context, append)
 }
 
-fn refuse(message: String) -> ParseRefusal {
+pub(crate) fn refuse(message: String) -> ParseRefusal {
     ParseRefusal { code: CLI_INVALID_PARAMS, message, with_usage: false }
 }
 
@@ -368,7 +370,7 @@ fn read_refusal_output_options(args: &[String], o: &mut CliOptions) {
 }
 
 /// Lines 499-671 `apply_legacy_flag`: one of slicer-cli's own flags. `inline` is the value after `=`.
-fn apply_own_flag(
+pub(crate) fn apply_own_flag(
     o: &mut CliOptions, m: &mut ModeArgs, positional: &mut Vec<String>, name: &str, value: &str, inline: Option<&str>,
 ) -> Result<(), ParseRefusal> {
     let text = value.to_owned();
@@ -473,6 +475,30 @@ fn apply_own_flag(
     Ok(())
 }
 
+/// Lines 700-752: an official flag with its value, from the command line or from a run file.
+pub(crate) fn take_official(o: &mut CliOptions, order: &mut Vec<String>, name: &str, value: &str) -> Result<(), ParseRefusal> {
+    let (key, def) = official(name).expect("the caller asked for the name");
+    let why = official_flag_refusal(key);
+    if !why.is_empty() {
+        return Err(refuse(why));
+    }
+    if matches!(key, "slice" | "arrange") && parse_int_text(value).is_none() {
+        return Err(refuse_number(&format!("--{name}"), value, true));
+    }
+    // An enum value the engine's map knows and does not list as a choice is no value for the setting itself; the
+    // filament map mode "Auto For Quality" is one that the engine's list leaves out.
+    let listed = |o: &CliOptions| {
+        def.r#type != ConfigOptionType::CoEnum || def.enum_values.is_empty() || {
+            let stored = o.cli.option(key).and_then(|option| option.serialize().ok()).unwrap_or_default();
+            key == "filament_map_mode" && stored == "Auto For Quality" || def.has_enum_value(&stored)
+        }
+    };
+    if !store_official(&mut o.cli, key, value, order).unwrap_or(false) || !listed(o) {
+        return Err(refuse(bad_value_sentence(name, def, value)));
+    }
+    Ok(())
+}
+
 /// Lines 673-781: the walk over the words.
 fn parse_option_tokens(
     args: &[String], o: &mut CliOptions, m: &mut ModeArgs, order: &mut Vec<String>, positional: &mut Vec<String>,
@@ -492,36 +518,24 @@ fn parse_option_tokens(
             parse_options = false;
             continue;
         }
-        let known = official(name);
         let value = if inline.is_none() && takes_value(name) {
             words.next().ok_or_else(|| refuse(format!("--{name} needs a value")))?
         } else {
             inline.unwrap_or_default()
         };
-        // 1. An official flag of this engine.
-        if let Some((key, def)) = known {
-            let why = official_flag_refusal(key);
-            if !why.is_empty() {
-                return Err(refuse(why));
-            }
-            if matches!(key, "slice" | "arrange") && parse_int_text(value).is_none() {
-                return Err(refuse_number(&format!("--{name}"), value, true));
-            }
-            // An enum value the engine's map knows and does not list as a choice is no value for the setting itself; the
-            // filament map mode "Auto For Quality" is one that the engine's list leaves out.
-            let listed = |o: &CliOptions| {
-                def.r#type != ConfigOptionType::CoEnum || def.enum_values.is_empty() || {
-                    let stored = o.cli.option(key).and_then(|option| option.serialize().ok()).unwrap_or_default();
-                    key == "filament_map_mode" && stored == "Auto For Quality" || def.has_enum_value(&stored)
-                }
-            };
-            if !store_official(&mut o.cli, key, value, order).unwrap_or(false) || !listed(o) {
-                return Err(refuse(bad_value_sentence(name, def, value)));
-            }
+        if official(name).is_some() {
+            // 1. An official flag of this engine.
+            take_official(o, order, name, value)?;
         } else if name == ENGINE_FLAG {
             continue;
+        } else if name == CONFIG_SCHEMA_FLAG {
+            m.config_schema = true;
+            continue;
         } else if find_own_flag(name).is_some() {
-            // 2. slicer-cli's own flag.
+            // 2. slicer-cli's own flag. A run file is no settings bundle: its flags are in `o` already.
+            if name == "config" && o.run_file.as_deref() == Some(value) {
+                continue;
+            }
             apply_own_flag(o, m, positional, name, value, inline)?;
         } else {
             // 3. Known names that are no flags of this engine's program: say which.
@@ -553,7 +567,8 @@ fn finish_parsed_options(o: &mut CliOptions, m: &mut ModeArgs, order: &[String],
     let validity = o.cli.validate(true).map_err(thrown)?;
     if !validity.is_empty() {
         let findings: Vec<String> = validity.iter().map(|(key, why)| format!("{key}: {why}")).collect();
-        return Err(refuse(format!("Params in command line error: {}", findings.join("; "))));
+        let keys: Vec<&str> = validity.keys().map(String::as_str).collect();
+        return Err(refuse(o.with_places(format!("Params in command line error: {}", findings.join("; ")), &keys)));
     }
     // ... then every option of the command line is there, at its default.
     o.cli.create_cli_defaults().map_err(thrown)?;
@@ -574,7 +589,9 @@ fn finish_parsed_options(o: &mut CliOptions, m: &mut ModeArgs, order: &[String],
     }
     let why = extra_config_refusal(&o.extra_config);
     if !why.is_empty() {
-        return Err(refuse(why));
+        let keys = ConfigBase::keys(&o.extra_config);
+        let refused: Vec<&str> = keys.iter().map(String::as_str).filter(|key| !crate::cli_flag_support::setting_flag_refusal(key).is_empty()).take(1).collect();
+        return Err(refuse(o.with_places(why, &refused)));
     }
 
     // The official flags slicer-cli keeps in its own fields.
@@ -584,7 +601,8 @@ fn finish_parsed_options(o: &mut CliOptions, m: &mut ModeArgs, order: &[String],
     if o.slice_mode {
         o.slice_plate = o.cli.opt_int("slice");
         if o.slice_plate < 0 {
-            return Err(ParseRefusal { with_usage: true, ..refuse("--slice expects 0 (every plate) or a plate number".into()) });
+            let sentence = o.with_places("--slice expects 0 (every plate) or a plate number".into(), &["slice"]);
+            return Err(ParseRefusal { with_usage: true, ..refuse(sentence) });
         }
     }
     // Only what was given: some definitions carry a default value that means nothing until the flag is used.
@@ -605,7 +623,7 @@ fn finish_parsed_options(o: &mut CliOptions, m: &mut ModeArgs, order: &[String],
     }
     // metadata_name and metadata_value pair up.
     if o.cli.strings("metadata_name").len() != o.cli.strings("metadata_value").len() {
-        return Err(refuse("--metadata-name and --metadata-value must come in pairs".into()));
+        return Err(refuse(o.with_places("--metadata-name and --metadata-value must come in pairs".into(), &["metadata_name", "metadata_value"])));
     }
     Ok(())
 }
@@ -616,7 +634,12 @@ pub fn parse_command_line(argv0: &str, args: &[String], o: &mut CliOptions, m: &
     o.argv0 = argv0.to_owned();
     let (mut order, mut positional) = (Vec::new(), Vec::new());
     read_refusal_output_options(args, o);
+    // Not in C++: the flags of a run file (`--config run.json`) that the command line does not give itself.
+    let inputs = crate::run_config::take_run_file(args, o, m, &mut order)?;
     parse_option_tokens(args, o, m, &mut order, &mut positional)?;
+    if positional.is_empty() {
+        positional = inputs;
+    }
     finish_parsed_options(o, m, &order, positional)
 }
 
@@ -734,6 +757,12 @@ pub fn help(prog: &str) -> String {
         "--engine bambu|orca|snapmaker",
         "The engine to slice as, and whose flags these are (default: bambu). orca and snapmaker are refused until the port slices as they do.",
     );
+    help_row(
+        &mut out,
+        "--config RUN_FILE",
+        "A JSON file that sets a whole run: the engine, the input files, any of these flags and any print setting. It names its schema in \"$schema\"; a flag given on the command line wins over it.",
+    );
+    help_row(&mut out, "--config-schema", "The JSON Schema of the run files of this engine, on stdout.");
     let settings = &libslic3r::print_config::config_def::print_config_def().options;
     let waiting: Vec<String> = settings.keys().map(|key| key.replace('_', "-")).filter(|name| not_carried_out(name).is_some()).map(|name| dash(&name)).collect();
     if !waiting.is_empty() {

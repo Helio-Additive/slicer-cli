@@ -338,6 +338,10 @@ impl Engine for SnapmakerOrca {
         None
     }
 
+    fn config_option_points_refuse_volumes(&self) -> bool {
+        false
+    }
+
     fn cli_config_defs(&self) -> ::libslic3r::cli_config_def::CliConfigDefs {
         cli_config_def::cli_config_defs()
     }

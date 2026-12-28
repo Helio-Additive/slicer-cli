@@ -76,9 +76,18 @@ pub(crate) fn parse_startup_options(args: &[String]) -> Result<(CliOptions, Mode
 
 /// Lines 214-221 `configure_command_logging`.
 pub(crate) fn configure_command_logging(o: &CliOptions) {
-    if o.verbose {
-        let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).try_init();
-    }
+    // --debug N: the engine's log level.
+    let level = match o.given_flag("debug").then(|| o.cli.opt_int("debug")) {
+        Some(..=0) => "off",
+        Some(1) => "error",
+        Some(2) => "warn",
+        Some(3) => "info",
+        Some(4) => "debug",
+        Some(_) => "trace",
+        None if o.verbose => "info",
+        None => return,
+    };
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(level)).try_init();
 }
 
 /// Lines 262-307 `run_information_commands`: the commands that print one JSON document and slice nothing. With `--slice` they
@@ -89,6 +98,7 @@ pub(crate) fn run_information_commands(o: &CliOptions, m: &ModeArgs) -> Result<(
         (m.list_presets, "--list-presets lists this engine's presets"),
         (m.list_settings, "--list-settings lists this engine's settings"),
         (m.list_flags, "--list-flags lists this program's flags"),
+        (m.config_schema, "--config-schema prints the schema of the run files"),
     ];
     if let Some((_, what)) = commands.iter().find(|(asked, _)| *asked && o.slice_mode) {
         return Err(refuse_run(o, CLI_INVALID_PARAMS, &format!("{what} and slices nothing; give it without --slice.")));
@@ -100,6 +110,11 @@ pub(crate) fn run_information_commands(o: &CliOptions, m: &ModeArgs) -> Result<(
     if m.list_presets {
         return Ok(());
     }
+    // Not in C++.
+    if m.config_schema {
+        println!("{}", libslic3r::app_slice::json_dump_indented(&crate::run_config::schema(), 2));
+        return Err(CLI_SUCCESS);
+    }
     if m.list_settings {
         return Err(crate::cli_list_settings::run_list_settings());
     }
@@ -107,6 +122,20 @@ pub(crate) fn run_information_commands(o: &CliOptions, m: &ModeArgs) -> Result<(
         return Err(crate::cli_list_flags::run_list_flags());
     }
     Ok(())
+}
+
+/// cli_run_steps.cpp 479-494 `plate_loop_switches`, for the engine crate.
+pub(crate) fn set_plate_loop_switches(o: &CliOptions) {
+    let number = |key: &str| if o.given_flag(key) { o.cli.opt_int(key) } else { 0 };
+    // Seconds for Bambu Studio; the Orca engines' command lines compare milliseconds with the value as given.
+    let unit = if crate::engine_choice::current().is_bambu() { 1000 } else { 1 };
+    libslic3r::app_slice::cli_run_steps::set_plate_loop_switches(libslic3r::app_slice::cli_run_steps::PlateLoopSwitches {
+        max_triangle_count: number("mtcpp"),
+        max_slicing_time_ms: i64::from(number("mstpp")) * unit,
+        strict: o.flag("strict", false),
+        normative_check: o.given_flag("normative_check").then(|| o.cli.opt_bool("normative_check")),
+        progress: o.progress || o.slice_mode,
+    });
 }
 
 /// Lines 500-541 `check_slice_input`: a slice needs a model file.

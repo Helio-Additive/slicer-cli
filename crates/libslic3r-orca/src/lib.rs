@@ -253,6 +253,10 @@ impl Engine for OrcaSlicer {
         Some(&clipper_utils::OrcaClipperUtils)
     }
 
+    fn config_option_points_refuse_volumes(&self) -> bool {
+        true
+    }
+
     fn cli_config_defs(&self) -> ::libslic3r::cli_config_def::CliConfigDefs {
         cli_config_def::cli_config_defs()
     }

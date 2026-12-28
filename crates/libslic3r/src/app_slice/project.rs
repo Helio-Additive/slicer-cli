@@ -662,6 +662,9 @@ fn load_project(input: &Path, plate_id: i32, slice_mode: bool, job: &CliJobSetti
     if crate::faithful_gate("PROJECT_UNKNOWN_SETTINGS_EVENT") {
         engine_events::emit_config_substitutions(&project.substitutions, "3mf:project_settings.config");
     }
+    if super::other_app_project(input).is_empty() {
+        super::cli_run_steps::normative_check(&project.config, slice_mode)?;
+    }
     Ok(project)
 }
 
@@ -681,9 +684,14 @@ fn load_settings_of_engine(
             "opt_key": converted.key, "old_value": converted.old_value, "new_value": converted.new_value, "message": converted.message}));
     }
     engine_events::emit_config_substitutions(&project.substitutions, "3mf:project_settings.config");
+    let states_a_printer = config.option("printer_settings_id").and_then(|id| id.serialize().ok()).is_some_and(|id| !id.is_empty());
     let metadata = read_zip_member(input, "3D/3dmodel.model").map(|xml| model_metadata(&String::from_utf8_lossy(&xml))).unwrap_or_default();
     let application = metadata.get("Application").map_or("", String::as_str);
     let own_application = crate::engine::engine().project_reader().applications.iter().any(|prefix| application.starts_with(prefix));
+    // src/cli_load_project_archive.cpp:150-190: another fork's project is one here too.
+    if own_application || states_a_printer {
+        super::cli_run_steps::normative_check(&config, slice_mode)?;
+    }
     let mut loaded = load_project_settings(ProjectLoad {
         input: input_text,
         file_settings: &file_settings,
@@ -1205,6 +1213,7 @@ pub fn slice_mode_project_for_cli(
                 sliced.push(plate);
             }
             Err(error) => {
+                sliced.extend(failed.over_time.take().map(|plate| *plate));
                 let prepare_time_ms = prepare_time(&sliced);
                 return Err(SliceModeFailure { plate_id, error, sliced, prepare_time_ms, failed });
             }
@@ -1320,6 +1329,7 @@ fn slice_loaded_plate(
     job: CliJobSettings<'_>, verbose: bool, failed: &mut FailedPlate,
 ) -> Result<Option<SliceModePlate>> {
     let plate_index = call.index();
+    let plate_started = std::time::Instant::now();
     plate_report::told_of_plate().clear();
     let embedded = embedded_settings(input)?.context("The 3MF has no project settings")?;
     // src/cli_load_project_archive.cpp:141-144: what the engine left out of the file's settings.
@@ -1383,6 +1393,7 @@ fn slice_loaded_plate(
         }
         tower_misfit = cli_plate_arrange::check_objects_inside_bed(&mut plate, &config, &arrangement)?;
     }
+    super::cli_run_steps::check_triangle_limit(&plate, call.plate_id.max(1))?;
     // src/cli_plate_print.cpp:322-334, with `--slice` and without it.
     if let Some(moved) = settings.fitted_tower.as_ref().and_then(|tower| tower.moved.as_ref()) {
         super::engine_events::emit_event(moved);
@@ -1421,6 +1432,7 @@ fn slice_loaded_plate(
         config
     };
     let full = with_bed_temperatures(settings.machine_rows.full_print_config(&settings.value));
+    super::cli_run_steps::check_strict(job.no_check)?;
     if let Some(check_applied_plate) = crate::engine::engine().check_applied_plate() {
         check_applied_plate(&plate_checks::AppliedPlate { loaded: &settings.loaded, config: &full, model: Some(&plate), plate_id: call.plate_id })?;
     }
@@ -1523,6 +1535,9 @@ fn slice_loaded_plate(
     match call.progress.filter(|_| !call.pre_check) {
         // src/cli_plate_print.cpp:577-608 `install_plate_progress`
         Some(plate) => print.set_status_callback(move |percent, message| cli_emit_progress(plate, None, percent as i32, message)),
+        None if !call.pre_check && super::cli_run_steps::switches().progress => {
+            print.set_status_callback(|percent, message| cli_emit_progress(ProgressPlate::NONE, None, percent as i32, message));
+        }
         None => print.set_status_callback(|percent, message| info!("Progress: {percent}% - {message}")),
     }
     // cli_plate_print.cpp 573-590: the warning of an object that needs supports, with where.
@@ -1580,10 +1595,28 @@ fn slice_loaded_plate(
     cli_emit_filament_map_limited(&print);
     info!("Output written to: {output:?}");
     if !call.slice_mode {
+        super::check_strict_output(&print)?;
         return Ok(None);
     }
     let mut report = SliceModePlate::default();
     record_plate_statistics(&print, &mut report);
+    if crate::engine::engine().plate_report_names_nozzles() {
+        let filament_maps = print.export_filament_maps().unwrap_or_else(|| applied.get_filament_maps());
+        record_plate_nozzle_maps(&full, filament_maps, applied.get_filament_nozzle_maps(), &mut report);
+    }
+    report.triangle_count = plate_objects_of_result.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
+    report.objects.clone_from(&plate_objects_of_result);
+    report.unknown_settings = unknown_settings;
+    report.settings_replaced_by_presets = settings_replaced;
+    report.replaced_values = replaced_values;
+    let sliced_time_ms = plate_started.elapsed().as_millis() as i64;
+    if let Some(refusal) = super::cli_run_steps::slicing_time_refusal(&mut report, call.plate_id, sliced_time_ms) {
+        report.plate_id = call.plate_id;
+        report.gcode_path = output.to_string_lossy().into_owned();
+        failed.sliced(&report);
+        failed.over_time = Some(Box::new(report));
+        return Err(anyhow::Error::new(refusal));
+    }
     if slice_mode_checks {
         // src/cli_plate_print.cpp:1311: the checks after the export end the plate; its G-code stays written.
         if let Some(refusal) = post_slice_checks(&print, &plate_objects_of_result, &mut report, call.plate_id) {
@@ -1594,14 +1627,5 @@ fn slice_loaded_plate(
     if let Some(plate) = call.progress {
         cli_emit_progress(plate, None, 100, "Slicing finished");
     }
-    if crate::engine::engine().plate_report_names_nozzles() {
-        let filament_maps = print.export_filament_maps().unwrap_or_else(|| applied.get_filament_maps());
-        record_plate_nozzle_maps(&full, filament_maps, applied.get_filament_nozzle_maps(), &mut report);
-    }
-    report.triangle_count = plate_objects_of_result.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
-    report.objects = plate_objects_of_result;
-    report.unknown_settings = unknown_settings;
-    report.settings_replaced_by_presets = settings_replaced;
-    report.replaced_values = replaced_values;
     Ok(Some(report))
 }

@@ -496,7 +496,8 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                     {
                         let stopped = stopped_plate(e);
                         of_plate.error_reason = stopped.error_reason;
-                        let _ = libslic3r::app_slice::write_result_json_of_run(&outdir, stopped.code, 1, &stopped.error_string, &of_plate, &[], 0, 0);
+                        let listed: Vec<_> = of_plate.over_time.take().map(|plate| *plate).into_iter().collect();
+                        let _ = libslic3r::app_slice::write_result_json_of_run(&outdir, stopped.code, 1, &stopped.error_string, &of_plate, &listed, 0, 0);
                         Err((stopped.sentence, stopped.code))
                     }
                     Err(e) => {
@@ -640,10 +641,35 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
     }
 }
 
+/// Every field the words of a command line fill, as text by its name, or the sentence of the refusal: for the tests that compare
+/// a run file with the command line that says the same.
+pub fn options_state(args: &[String]) -> Result<std::collections::BTreeMap<String, String>, String> {
+    use libslic3r::config::{ConfigBase, ConfigOptionResolver};
+    let (mut o, mut m) = (CliOptions::default(), ModeArgs::default());
+    parse_command_line(PROGRAM, args, &mut o, &mut m).map_err(|refusal| refusal.message)?;
+    let mut state = std::collections::BTreeMap::new();
+    for (name, config) in [("cli", &*o.cli), ("extra_config", &*o.extra_config)] {
+        for key in ConfigBase::keys(config) {
+            let value = config.option(&key).and_then(|option| option.serialize().ok());
+            state.insert(format!("{name}.{key}"), format!("{value:?}"));
+        }
+    }
+    let texts = [&o.input_file, &o.output_file, &o.machine_config, &o.filament_config, &o.process_config, &o.bundle_config, &o.outputdir, &o.printer_preset, &o.process_preset, &o.export_3mf];
+    state.insert("texts".into(), format!("{texts:?}"));
+    let switches = [o.verbose, o.normalize_legacy_gcode, o.project_settings_as_saved, o.no_plate_pictures, o.slice_mode, o.slice_given, o.progress, o.allow_newer_file, o.allow_mix_temp, o.allow_substitution, o.preset_switch];
+    state.insert("switches".into(), format!("{switches:?}"));
+    state.insert("numbers".into(), format!("{:?}", [o.plate_id, o.slice_plate, o.arrange]));
+    let lists = (&o.input_files, &o.overrides, &o.actions, &o.transforms, &o.given, &o.filament_presets, &o.user_presets, &o.replace_filaments);
+    state.insert("lists".into(), format!("{lists:?}"));
+    state.insert("others".into(), format!("{:?} {m:?}", o.simplify));
+    Ok(state)
+}
+
 /// What the Rust program does not carry out of a command line the C++ program takes: the first flag nothing carries out,
 /// then the model files it does not read so far.
 fn unported_refusal(o: &CliOptions) -> Option<String> {
-    if let Some(refusal) = o.flags.iter().find_map(|name| crate::cli_flag_support::not_carried_out(name)) {
+    let refused = |name: &String| Some(o.with_places(crate::cli_flag_support::not_carried_out(name)?, &[&name.replace('-', "_")]));
+    if let Some(refusal) = o.flags.iter().find_map(refused) {
         return Some(refusal);
     }
     let of_kind = |kind: &str| o.input_files.iter().filter(|file| extension(Path::new(file)) == kind).count();
@@ -697,9 +723,15 @@ fn run_with_engine(args: &[String], engine: &crate::engine_choice::EngineChoice)
         return Err(startup::refuse_unported(&o, &sentence));
     }
     startup::check_slice_input(&o)?;
+    startup::set_plate_loop_switches(&o);
     unfinished()?;
     match slice(&SliceRequest::of(&o)) {
-        Ok(()) => Ok(CLI_SUCCESS),
+        Ok(()) => {
+            if !o.slice_mode {
+                libslic3r::app_slice::emit_all_done();
+            }
+            Ok(CLI_SUCCESS)
+        }
         Err((sentence, code)) => {
             // An empty sentence: the refusal has written its own lines (the slice mode's).
             if !sentence.is_empty() {

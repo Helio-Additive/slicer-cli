@@ -51,6 +51,10 @@ pub struct CliOptions {
     /// Not in C++: every flag of the command line by its name without dashes, in order, the official and slicer-cli's own.
     /// `cli_flag_support::not_carried_out` is asked with these.
     pub flags: Vec<String>,
+    /// Not in C++: the run file `--config` names, as it is written there.
+    pub run_file: Option<String>,
+    /// Not in C++: where the run file gives a flag, by the flag's name with underscores: `run.json: /options/slice`.
+    pub places: BTreeMap<String, String>,
 
     /// `--slice` with a number.
     pub slice_mode: bool,
@@ -128,6 +132,8 @@ impl Default for CliOptions {
             transforms: Vec::new(),
             given: BTreeSet::new(),
             flags: Vec::new(),
+            run_file: None,
+            places: BTreeMap::new(),
             slice_mode: false,
             slice_given: false,
             slice_plate: 0,
@@ -161,6 +167,16 @@ impl CliOptions {
             self.cli.opt_bool(key)
         } else {
             fallback
+        }
+    }
+
+    /// A refusal's sentence, with where the run file gives the flags it is about.
+    pub fn with_places(&self, sentence: String, keys: &[&str]) -> String {
+        let places: Vec<&str> = keys.iter().filter_map(|key| self.places.get(*key)).map(String::as_str).collect();
+        if places.is_empty() {
+            sentence
+        } else {
+            format!("{sentence} ({})", places.join(", "))
         }
     }
 
@@ -228,6 +244,8 @@ pub struct ModeArgs {
     pub list_printer: String,
     /// `--help`
     pub help: bool,
+    /// Not in C++: `--config-schema`
+    pub config_schema: bool,
     /// The calibration flags.
     pub calib: CalibOptions,
 }

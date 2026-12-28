@@ -237,6 +237,10 @@ pub trait Engine: Send + Sync {
     /// `(x + y) + z`, and fuse the third product of a dot product (InnerProduct.h).
     fn eigen_3_3(&self) -> bool;
 
+    /// Whether `ConfigOptionPoints::deserialize` (Config.hpp) refuses the syntax of an exclusion volume (`|`, `;`, `..`), which
+    /// OrcaSlicer has an option of its own for.
+    fn config_option_points_refuse_volumes(&self) -> bool;
+
     /// The ClipperLib the engine's polygon operations run on (the head of its clipper.cpp).
     fn clipper_lib(&self) -> ClipperLib;
 
@@ -1410,6 +1414,9 @@ mod bambu_pin {
             false // Point.hpp:179
         }
         fn eigen_3_3(&self) -> bool {
+            false
+        }
+        fn config_option_points_refuse_volumes(&self) -> bool {
             false
         }
         fn clipper_lib(&self) -> super::ClipperLib {

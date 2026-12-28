@@ -24,3 +24,4 @@ mod desktop_presets;
 pub mod engine_choice;
 pub mod engine_cli;
 pub mod parity;
+pub mod run_config;

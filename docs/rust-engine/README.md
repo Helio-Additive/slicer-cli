@@ -50,6 +50,24 @@ OrcaSlicer, 706 of Snapmaker Orca) and the static configuration classes line by 
 
 ## The command line
 
+`src/cli_command_line.rs` reads every flag of the three engines into one `CliOptions` (`src/cli_options.rs`), with the
+sentences of the C++ program of the engine chosen. The engines' own options of the command line are
+`crates/libslic3r-<engine>/src/cli_config_def.rs`, written from their `PrintConfig.cpp` by `scripts/parity/cli_options.py`;
+run it again after a pin moves. A flag nothing carries out yet is in one list, `NOT_CARRIED_OUT` in
+`src/cli_flag_support.rs`, and is refused by name. To add a flag, carry it out and take its name out of the list: the parser,
+`--help`, `--list-flags` and the run files need no change.
+
+A run file (`--config run.json`, `src/run_config.rs`) fills the same `CliOptions` through the same functions; the format is in
+[docs/cli-reference.md](../cli-reference.md#run-files). Its schemas in `schemas/run-config.<engine>.schema.json` are written by the
+program, and a test says when they are old:
+
+```sh
+for e in bambu orca snapmaker; do slicer_cli-rust --engine $e --config-schema > schemas/run-config.$e.schema.json; done
+```
+
+`tests/run_config_<engine>.rs` gives every flag and every setting from words and from a file and compares what the parser made of
+them (28,500 values), and checks each file with a JSON Schema validator; `tests/rust-engine/run_config.py` compares whole runs.
+
 The root CLI accepts the native single- and double-dash spellings of its
 supported flags. Use `--` before a model name that starts with a dash.
 It also accepts the desktop compatibility flag `--single-instance`.

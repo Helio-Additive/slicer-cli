@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 /// Lines 14-39 `default_is_writable`: whether the engine's own writer can give this option's default. It writes an enum
 /// through the map the option carries, which some of the engines' defaults do not have.
-fn default_is_writable(def: &ConfigOptionDef) -> bool {
+pub(crate) fn default_is_writable(def: &ConfigOptionDef) -> bool {
     let Some(option) = &def.default_value else { return false };
     let any = option.as_any();
     let map = if let Some(one) = any.downcast_ref::<ConfigOptionEnumGeneric>() {

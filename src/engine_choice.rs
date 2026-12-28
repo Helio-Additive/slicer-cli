@@ -105,6 +105,9 @@ pub fn current() -> &'static EngineChoice {
 pub fn chosen(args: &[String]) -> Result<&'static EngineChoice, (String, i32)> {
     use crate::cli_command_line::{split_option, takes_value_in_every_engine};
     let mut engine = &ENGINES[0];
+    if let Some(of_run_file) = crate::run_config::engine_of_run_file(args).map_err(|refusal| (format!("Error: {}", refusal.message), 1))? {
+        engine = of_run_file;
+    }
     if !args.iter().any(|word| split_option(word).is_some_and(|(flag, _)| flag == "engine")) {
         return Ok(engine);
     }
