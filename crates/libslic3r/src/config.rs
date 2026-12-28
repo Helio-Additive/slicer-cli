@@ -586,10 +586,13 @@ fn ostream_int(v: i32) -> String {
 
 /// Result of `strtod`: the value, the number of bytes consumed (0: no conversion) and
 /// whether `errno` was set to `ERANGE`.
-pub(crate) struct Strtod {
-    pub(crate) value: f64,
-    pub(crate) consumed: usize,
-    pub(crate) erange: bool,
+pub struct Strtod {
+    /// The number.
+    pub value: f64,
+    /// How many bytes were read, 0 for no number.
+    pub consumed: usize,
+    /// `errno` is `ERANGE`.
+    pub erange: bool,
 }
 
 fn hex_digit_value(c: u8) -> Option<u32> {
@@ -646,7 +649,7 @@ fn nan_payload(seq: &[u8]) -> u64 {
 /// C `strtod` of the BSD libc (gdtoa) in the C locale, over the bytes of `s` (the end of the
 /// slice is the terminating NUL). Leading white space, a sign, then one of: `inf`/`infinity`,
 /// `nan` with an optional `(n-char-sequence)`, a hexadecimal float, a decimal float.
-pub(crate) fn strtod_c(s: &[u8]) -> Strtod {
+pub fn strtod_c(s: &[u8]) -> Strtod {
     let n = s.len();
     let mut i = 0usize;
     while i < n && is_space_byte(s[i]) {

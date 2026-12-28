@@ -248,6 +248,10 @@ pub trait Engine: Send + Sync {
     /// Bambu Studio's; an engine whose table differs removes, changes and adds options.
     fn print_config_def(&self, def: &mut PrintConfigDef);
 
+    /// `cli_actions_config_def`, `cli_transform_config_def` and `cli_misc_config_def` (PrintConfig.cpp): the options of the
+    /// engine's command line that are no print settings.
+    fn cli_config_defs(&self) -> crate::cli_config_def::CliConfigDefs;
+
     /// PrintConfig.hpp, PRINT_CONFIG_CLASS_DEFINE: the engine's static configuration classes and their members.
     fn static_print_config_classes(&self) -> &'static [StaticPrintConfigClass];
 
@@ -1415,6 +1419,9 @@ mod bambu_pin {
             None
         }
         fn print_config_def(&self, _def: &mut super::PrintConfigDef) {}
+        fn cli_config_defs(&self) -> crate::cli_config_def::CliConfigDefs {
+            crate::cli_config_def::CliConfigDefs { actions: super::ConfigDef::new(), transforms: super::ConfigDef::new(), misc: super::ConfigDef::new() }
+        }
         fn static_print_config_classes(&self) -> &'static [super::StaticPrintConfigClass] {
             if crate::pin_7aff212_gate("PIN_7AFF212_CONFIG") {
                 crate::print_config::config_def::static_print_config_classes_pin_7aff212()

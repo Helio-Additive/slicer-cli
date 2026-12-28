@@ -172,7 +172,7 @@ mod project_presets;
 pub use project_presets::preset_resolution_failed_event;
 mod project_slice;
 pub use cli_model_load::{classify_3mf, other_app_project, ThreeMfKind};
-pub use cli_project_archive::{count_3mf_plates, read_zip_member};
+pub use cli_project_archive::{count_3mf_plates, read_zip_member, zip_member_unpacks};
 pub use project::{slice_mode_project_for_cli, SliceModeFailure};
 pub use project_load::ProjectRefusal;
 pub mod engine_events;
@@ -1314,6 +1314,8 @@ pub fn cli_error_sentence(code: i32) -> &'static str {
     }
 }
 
+pub use nlohmann_to_chars::{dump as json_dump, dump_indented as json_dump_indented};
+
 /// R1034: nlohmann json's `detail::to_chars` for a double (nlohmann/detail/conversions/to_chars.hpp of the pin's
 /// vendored nlohmann, `dtoa_impl::grisu2` and `format_buffer`), how slicer_cli's result.json prints a number:
 /// Grisu2's digits (not always the shortest, e.g. 183.10916137695313 where the shortest is ...312), fixed
@@ -1630,6 +1632,18 @@ mod nlohmann_to_chars {
     pub fn dump(value: &serde_json::Value) -> String {
         let mut text = Vec::new();
         let mut ser = serde_json::Serializer::with_formatter(&mut text, NlohmannFormatter { inner: serde_json::ser::CompactFormatter });
+        match serde::Serialize::serialize(value, &mut ser) {
+            Ok(()) => String::from_utf8_lossy(&text).into_owned(),
+            Err(_) => value.to_string(),
+        }
+    }
+
+    /// nlohmann's `dump(indent, ' ', false, error_handler_t::replace)`.
+    pub fn dump_indented(value: &serde_json::Value, indent: usize) -> String {
+        let spaces = " ".repeat(indent);
+        let mut text = Vec::new();
+        let formatter = NlohmannFormatter { inner: serde_json::ser::PrettyFormatter::with_indent(spaces.as_bytes()) };
+        let mut ser = serde_json::Serializer::with_formatter(&mut text, formatter);
         match serde::Serialize::serialize(value, &mut ser) {
             Ok(()) => String::from_utf8_lossy(&text).into_owned(),
             Err(_) => value.to_string(),

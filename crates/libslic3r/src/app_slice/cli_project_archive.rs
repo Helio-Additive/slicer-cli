@@ -24,6 +24,16 @@ pub fn read_zip_member(archive: &Path, member: &str) -> Option<Vec<u8>> {
     Some(content)
 }
 
+/// src/cli_project_archive.cpp:47-68 `zip_member_readable`: whether a member unpacks with a matching checksum, whatever its
+/// size.
+pub fn zip_member_unpacks(archive: &Path, member: &str) -> bool {
+    let Some(mut zip) = std::fs::File::open(archive).ok().and_then(|file| zip::ZipArchive::new(file).ok()) else { return false };
+    let index = (0..zip.len()).find(|&index| {
+        zip.by_index_raw(index).is_ok_and(|entry| entry.name().replace('\\', "/").eq_ignore_ascii_case(member))
+    });
+    index.is_some_and(|index| zip.by_index(index).is_ok_and(|mut entry| std::io::copy(&mut entry, &mut std::io::sink()).is_ok()))
+}
+
 /// src/cli_project_archive.cpp:73-94 `count_3mf_plates`: the plates a project declares, one `<plate>` element
 /// each in `Metadata/model_settings.config` (what `load_bbs_3mf` builds its PlateData list from); 0 when the file
 /// declares none.

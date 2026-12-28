@@ -14,6 +14,7 @@ pub mod belt_slice_strategy;
 pub mod belt_transform;
 pub mod arrange;
 pub mod brim;
+pub mod cli_config_def;
 pub mod clipper_utils;
 pub mod clipper_z_utils;
 pub mod config;
@@ -250,6 +251,10 @@ impl Engine for OrcaSlicer {
     /// ClipperUtils.cpp on Clipper2.
     fn clipper_utils(&self) -> Option<&'static dyn ::libslic3r::clipper_utils::cpp::Clipper2Utils> {
         Some(&clipper_utils::OrcaClipperUtils)
+    }
+
+    fn cli_config_defs(&self) -> ::libslic3r::cli_config_def::CliConfigDefs {
+        cli_config_def::cli_config_defs()
     }
 
     fn print_config_def(&self, def: &mut PrintConfigDef) {
