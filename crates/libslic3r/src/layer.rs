@@ -2495,6 +2495,14 @@ impl Layer {
     /// Layer.hpp:205
     pub fn set_id(&mut self, id: usize) {
         self.id = id;
+        // LAYER_ID_OF_REGIONS (faithful): a region of the C++ asks its layer (`m_layer->id()`, LayerRegion.cpp 28), so
+        // its number moves with the layer's. `=0`: the regions keep the number they were made with, so the first layer
+        // left after empty bottom layers were removed (PrintObjectSlice.cpp 1046-1053) had the walls of a later one.
+        if crate::faithful_gate("LAYER_ID_OF_REGIONS") {
+            for region in &mut self.regions {
+                region.set_layer_id(id);
+            }
+        }
     }
 
     /// R1031: record the id of the object's first layer (`object()->get_layer(0)->id()`), set by the raft lift.
