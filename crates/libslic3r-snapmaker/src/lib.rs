@@ -104,6 +104,7 @@ pub fn pin_e8f1aa0_gate(gate: &'static str) -> bool {
 
 pub mod aabb_tree_lines;
 pub mod arrange;
+pub mod bbs_3mf;
 pub mod brim;
 pub mod c_str;
 pub mod clipper_utils;
@@ -730,6 +731,7 @@ impl Engine for SnapmakerOrca {
     /// Format/bbs_3mf.cpp 3827-3837, 1813-1824, 1897-1903, 4243-4305, 2763-2775, 3706, 4849.
     fn project_reader(&self) -> &'static ::libslic3r::engine::ProjectReader {
         const READER: ::libslic3r::engine::ProjectReader = ::libslic3r::engine::ProjectReader {
+            cover_thumbnail_schemas: &["http://schemas.bambulab.com/", "http://schemas.snapmaker.com/"],
             applications: &["BambuStudio-", "Snapmaker_Orca-"],
             version_metadata: None,
             settings_of_every_file: true,
@@ -739,9 +741,17 @@ impl Engine for SnapmakerOrca {
             layer_heights_format_version: true,
             fuzzy_skin_attributes: &["paint_fuzzy_skin", "paint_fuzzy"],
             centers_text_parts: true,
+            text_configurations: true,
+            auto_drop: false,
+            cad_recipe: false,
+            merged_groups: true,
             own_plate_setting: None,
         };
         &READER
+    }
+
+    fn project_writer(&self) -> &'static ::libslic3r::engine::ProjectWriter {
+        &bbs_3mf::PROJECT_WRITER
     }
 
     /// Off (`SNAPMAKER_PROJECT_LOAD=0`), a project is loaded as Bambu Studio's are.
@@ -878,6 +888,11 @@ impl Engine for SnapmakerOrca {
     /// PrintObject.cpp:545-572.
     fn print_object_infill(&self, this: &mut ::libslic3r::print_object::PrintObject) -> ::libslic3r::Result<()> {
         fill::print_object_infill(this)
+    }
+
+    /// Model.cpp:460-491: none, the project's first.
+    fn extruder_of_a_new_object(&self) -> i32 {
+        0
     }
 
     fn ids_of_a_model_file(&self) -> (usize, usize) {

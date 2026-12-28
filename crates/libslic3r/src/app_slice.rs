@@ -169,7 +169,7 @@ mod plate_filament_map;
 mod project;
 pub mod project_load;
 mod project_presets;
-pub use project_presets::{preset_resolution_failed_event, record_changed_settings};
+pub use project_presets::{list_changed_over_presets, preset_resolution_failed_event, record_changed_settings};
 mod project_slice;
 pub use cli_model_load::{classify_3mf, other_app_project, ThreeMfKind};
 pub use cli_project_archive::{count_3mf_plates, read_zip_member};
@@ -1247,6 +1247,20 @@ pub fn slice_to_gcode_for_cli(
     input: &Path, settings_json: &Path, output: &Path, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool,
 ) -> Result<()> {
     slice_files_to_gcode_for_cli(&[input.to_path_buf()], false, settings_json, output, legacy_gcode, job, verbose)
+}
+
+/// The run of model files whose actions are the whole of it (src/cli_run_steps.cpp:430-432 `model_actions_only`): they are
+/// loaded and arranged as `--slice` arranges them, and the exports of `job` end the run. `None`: a run without settings.
+pub fn run_model_file_actions(inputs: &[std::path::PathBuf], settings_json: Option<&Path>, legacy_gcode: LegacyGcode<'_>, job: CliJobSettings<'_>, verbose: bool) -> Result<()> {
+    if let Some(settings_json) = settings_json {
+        return slice_stl_print_files(inputs, true, settings_json, legacy_gcode, job, verbose).map(|_| ());
+    }
+    let settings = serde_json::json!({});
+    let model = cli_model_files_model(inputs)?;
+    if let Some(exports) = job.exports {
+        exports.run_loaded(loaded_run_of_model_files(&model, &settings, legacy_gcode)?)?;
+    }
+    cli_model_files_arranged_offsets(inputs, &settings, Path::new(""), Some(model), job.allow_rotations, job.exports).map(|_| ())
 }
 
 /// R1050 CLI_SEVERAL_MODEL_FILES_OUTPUT (faithful): several model files sliced together to `output` (`-o`, no
@@ -2341,10 +2355,9 @@ fn cli_model_files_desktop_cells(model: &mut crate::model::Model, settings: &ser
     }
 }
 
-/// Whether the port's counter gives the ids of the engine's program: a file takes as many here as in Bambu Studio, and more in
-/// OrcaSlicer.
+/// Whether the port's counter gives the ids of the engine's program: the load makes the objects that its load makes.
 fn counts_ids_of_model_files() -> bool {
-    crate::faithful_gate("CLI_MODEL_LOAD_PIN") && crate::engine::engine().ids_of_a_model_file() == (18, 25)
+    crate::faithful_gate("CLI_MODEL_LOAD_PIN")
 }
 
 /// The label id of the instance of model file `k` of `n`, whose object is `object`.
@@ -2760,14 +2773,14 @@ fn cli_model_files_arranged_offsets(
     } else {
         cli_model_files_desktop_cells(&mut model, settings);
     }
+    if let Some(exports) = exports {
+        exports.model_arranged(&model)?;
+    }
     // src/cli_slice_plate.cpp:638-650 `check_slice_plate_objects`: the parts against the edge of the bed, which the arrangement
     // does not keep on a round one. Gate MODEL_FILES_BED_CHECK (`=0`: they are not checked).
     if crate::faithful_gate("MODEL_FILES_BED_CHECK") {
         let run = BedArrangement { rotate_flag_ok: cli_bed_fit::rotate_flag_eligible(&model), ..Default::default() };
         cli_plate_arrange::check_objects_inside_bed(&mut model, &config, &run)?;
-    }
-    if let Some(exports) = exports {
-        exports.model_arranged(&model);
     }
     let offsets = model
         .objects
@@ -2906,6 +2919,7 @@ fn loaded_run_of_model_files<'a>(model: &'a crate::model::Model, settings: &serd
         members: vec![None],
         origins: vec![(0., 0.)],
         loaded_like_desktop: false,
+        to_be_arranged: true,
     })
 }
 
@@ -3022,11 +3036,14 @@ fn slice_stl_print_files(
         // STL.cpp:36-39, Model.cpp:605-621,3416-3466. get_extruders uses
         // the unpainted facets of the part to include the default extruder.
         // No convex hull is needed to read filament assignments.
-        let mut model = Model::new();
-        let object = model.add_object_new();
-        let mut part = ModelVolume::new_shared(ModelMesh::from_triangle_mesh(&mesh).into(), ModelVolumeType::ModelPart);
-        part.set_model_object(Some(object.id()));
-        object.volumes.push(part);
+        let model = crate::object_id::with_ids_given_back(|| {
+            let mut model = Model::new();
+            let object = model.add_object_new();
+            let mut part = ModelVolume::new_shared(ModelMesh::from_triangle_mesh(&mesh).into(), ModelVolumeType::ModelPart);
+            part.set_model_object(Some(object.id()));
+            object.volumes.push(part);
+            model
+        });
         apply_model_scarf_flag(&mut settings_value, &normalized_model_config(config)?, &model);
     }
     if crate::engine::engine().front_end_disables_unused_prime_tower() && crate::faithful_gate("CLI_PRIME_TOWER_WITHOUT_MULTI_MATERIAL") {
@@ -8620,7 +8637,8 @@ fn settings_before_print_apply(
     };
     let loaded = crate::print::full_print_config_from_settings(settings);
     let mut config = loaded.clone();
-    let applied = config_before_print_apply(&mut config, job).map_err(anyhow::Error::msg)?;
+    // Models made on the way take no ids: the C++ makes none here.
+    let applied = crate::object_id::with_ids_given_back(|| config_before_print_apply(&mut config, job)).map_err(anyhow::Error::msg)?;
     write_changed_settings(settings, &loaded, &config);
     if let Some(map) = settings.as_object_mut() {
         map.retain(|key, _| config.optptr(key).is_some() || loaded.optptr(key).is_none());

@@ -1298,7 +1298,7 @@ impl ModelFacetsAnnotation {
 
 /// Model.hpp:870-899 `struct TextInfo`, the members Model.cpp reads.
 ///
-/// FIDELITY-NOTE: `m_rr` (RaycastResult, the GUI's raycast of the text placement) is not carried.
+/// `m_rr` (RaycastResult, the GUI's raycast of the text placement) is carried without its mouse position, which no file states.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextInfo {
     pub m_font_name: String,
@@ -1315,6 +1315,10 @@ pub struct TextInfo {
     pub m_keep_horizontal: bool,
     pub m_surface_type: i32,
     pub m_text: String,
+    /// Model.hpp:867-869, 897 `RaycastResult m_rr`: `mesh_id`, `hit` and `normal`
+    pub m_rr_mesh_id: i32,
+    pub m_rr_hit: [f32; 3],
+    pub m_rr_normal: [f32; 3],
     /// Model.hpp:898
     pub text_configuration: crate::text_configuration::TextConfiguration,
 }
@@ -1336,6 +1340,9 @@ impl Default for TextInfo {
             m_keep_horizontal: false,
             m_surface_type: 1,
             m_text: String::new(),
+            m_rr_mesh_id: -1,
+            m_rr_hit: [0.0; 3],
+            m_rr_normal: [0.0; 3],
             text_configuration: crate::text_configuration::TextConfiguration::default(),
         }
     }
@@ -1497,8 +1504,13 @@ pub struct ModelVolume {
     /// Model.hpp:1018 — list of exterior faces
     pub exterior_facets: ModelFacetsAnnotation,
     /// Model.hpp:1023 `std::optional<EmbossShape> emboss_shape`: set only when the volume is an
-    /// embossed shape. FIDELITY-NOTE: only whether it is set is kept (`is_svg()`).
-    pub emboss_shape: Option<()>,
+    /// embossed shape. Shared by the copies of the volume, which never change it.
+    pub emboss_shape: Option<Arc<crate::emboss_shape::EmbossShape>>,
+    /// OrcaSlicer's and Snapmaker Orca's `std::optional<TextConfiguration> text_configuration` (Model.hpp): the text a volume
+    /// was embossed from, kept for the project the run writes.
+    pub text_configuration: Option<Arc<crate::text_configuration::TextConfiguration>>,
+    /// Snapmaker Orca's Model.hpp:1082-1084 `ObjectID m_merged_group_id`: the parts "Assemble" merged from one object, 0 for none.
+    pub merged_group_id: usize,
     /// Model.hpp:1217
     m_mesh: Option<Arc<ModelMesh>>,
     /// Model.hpp:1219
@@ -1539,6 +1551,17 @@ pub struct ModelVolume {
 }
 
 impl ModelVolume {
+    /// The painted facets of a part besides the four every engine has: `exterior_facets`, or OrcaSlicer's masks of a texture
+    /// displacement, which have no field here. They take `ids` ids.
+    fn facets_of_the_engine(ids: usize) -> ModelFacetsAnnotation {
+        if ids == 0 {
+            return ModelFacetsAnnotation::new_invalid();
+        }
+        let facets = ModelFacetsAnnotation::new();
+        crate::object_id::take_ids(ids - 1);
+        facets
+    }
+
     /// The members every constructor starts from, the IDs allocated in the C++ declaration order:
     /// the volume, `config`, `supported_facets`, `seam_facets`, `mmu_segmentation_facets`,
     /// `fuzzy_skin_facets`, `exterior_facets`.
@@ -1549,7 +1572,7 @@ impl ModelVolume {
         let seam_facets = ModelFacetsAnnotation::new();
         let mmu_segmentation_facets = ModelFacetsAnnotation::new();
         let fuzzy_skin_facets = ModelFacetsAnnotation::new();
-        let exterior_facets = ModelFacetsAnnotation::new();
+        let exterior_facets = Self::facets_of_the_engine(crate::engine::engine().ids_of_a_part().new);
         Self {
             base,
             name: String::new(),
@@ -1564,6 +1587,8 @@ impl ModelVolume {
             mmuseg_ts: Cell::new(0),
             exterior_facets,
             emboss_shape: None,
+            text_configuration: None,
+            merged_group_id: 0,
             m_mesh: mesh,
             m_type: type_,
             m_material_id: String::new(),
@@ -1613,7 +1638,7 @@ impl ModelVolume {
     /// FIDELITY-NOTE: `set_material_id(other.material_id())` registers the material in the
     /// parent's model; the caller with the model does that (`Model::add_material`).
     pub fn new_copy_of(other: &ModelVolume) -> Self {
-        let exterior_facets = ModelFacetsAnnotation::new();
+        let exterior_facets = Self::facets_of_the_engine(crate::engine::engine().ids_of_a_part().copy);
         Self {
             base: other.base,
             name: other.name.clone(),
@@ -1627,7 +1652,9 @@ impl ModelVolume {
             mmuseg_extruders: std::cell::RefCell::new(Vec::new()),
             mmuseg_ts: Cell::new(0),
             exterior_facets,
-            emboss_shape: other.emboss_shape,
+            emboss_shape: other.emboss_shape.clone(),
+            text_configuration: other.text_configuration.clone(),
+            merged_group_id: other.merged_group_id,
             m_mesh: other.m_mesh.clone(),
             m_type: other.m_type,
             m_material_id: other.m_material_id.clone(),
@@ -1659,7 +1686,7 @@ impl ModelVolume {
         let seam_facets = ModelFacetsAnnotation::new();
         let mmu_segmentation_facets = ModelFacetsAnnotation::new();
         let fuzzy_skin_facets = ModelFacetsAnnotation::new();
-        let exterior_facets = ModelFacetsAnnotation::new();
+        let exterior_facets = Self::facets_of_the_engine(crate::engine::engine().ids_of_a_part().new);
         let facets = mesh.facets_count();
         let mut v = Self {
             base,
@@ -1674,7 +1701,9 @@ impl ModelVolume {
             mmuseg_extruders: std::cell::RefCell::new(Vec::new()),
             mmuseg_ts: Cell::new(0),
             exterior_facets,
-            emboss_shape: other.emboss_shape,
+            emboss_shape: other.emboss_shape.clone(),
+            text_configuration: other.text_configuration.clone(),
+            merged_group_id: other.merged_group_id,
             m_mesh: Some(Arc::new(mesh)),
             m_type: other.m_type,
             m_material_id: other.m_material_id.clone(),
@@ -1854,6 +1883,7 @@ impl ModelVolume {
         self.fuzzy_skin_facets.set_new_unique_id();
         self.seam_facets.set_new_unique_id();
         self.mmu_segmentation_facets.set_new_unique_id();
+        crate::object_id::take_ids(crate::engine::engine().ids_of_a_part().renew);
     }
 
     /// Model.hpp:1176
@@ -2591,6 +2621,7 @@ impl ModelVolume {
         self.fuzzy_skin_facets.set_new_unique_id();
         self.seam_facets.set_new_unique_id();
         self.mmu_segmentation_facets.set_new_unique_id();
+        crate::object_id::take_ids(crate::engine::engine().ids_of_a_part().renew);
     }
 
     /// Model.cpp:3865-3874 `rotate(double angle, Axis axis)`
@@ -3489,6 +3520,10 @@ pub struct Model {
     pub curr_plate_index: i32,
     /// Model.hpp:1790
     pub plates_custom_gcodes: BTreeMap<i32, crate::custom_g_code::Info>,
+    /// OrcaSlicer's Model.hpp:1730 `std::string cad_recipe`: the recipe of its CAD parts, kept as the file states it.
+    pub cad_recipe: Vec<u8>,
+    /// OrcaSlicer: a volume of the project states texture displacement layers, which the reader does not read yet.
+    pub states_texture_displacement: bool,
     /// Model.hpp:1951-1954
     backup_path: String,
     need_backup: bool,
@@ -3545,6 +3580,8 @@ impl Default for Model {
             md_value: Vec::new(),
             curr_plate_index: 0,
             plates_custom_gcodes: BTreeMap::new(),
+            cad_recipe: Vec::new(),
+            states_texture_displacement: false,
             backup_path: String::new(),
             need_backup: false,
             object_backup_id_map: BTreeMap::new(),
@@ -3617,6 +3654,8 @@ impl Clone for Model {
             md_value: Vec::new(),
             curr_plate_index: 0,
             plates_custom_gcodes: BTreeMap::new(),
+            cad_recipe: Vec::new(),
+            states_texture_displacement: false,
             backup_path: String::new(),
             need_backup: false,
             object_backup_id_map: BTreeMap::new(),
@@ -3695,6 +3734,8 @@ impl Model {
         self.md_value = rhs.md_value.clone();
 
         self.step_import_path = rhs.step_import_path.clone();
+        self.cad_recipe = rhs.cad_recipe.clone();
+        self.states_texture_displacement = rhs.states_texture_displacement;
         self.m_assembly_tree_data = rhs.m_assembly_tree_data.clone();
         self.m_assembly_tree_json_str = rhs.m_assembly_tree_json_str.clone();
         self.m_assembly_steps_tree_data = rhs.m_assembly_steps_tree_data.clone();
@@ -4300,7 +4341,8 @@ impl Model {
         new_object.volumes.last_mut().unwrap().source.volume_idx = new_object.volumes.len() as i32 - 1 + volume_idx;
         // BBS: set default extruder id to 1
         if !new_object.config.has("extruder") || new_object.config.extruder() == 0 {
-            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(1)));
+            let extruder = crate::engine::engine().extruder_of_a_new_object();
+            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(extruder)));
         }
         new_object.invalidate_bounding_box();
         new_object
@@ -4314,7 +4356,8 @@ impl Model {
         new_object.set_model(Some(self.id()));
         // BBS: set default extruder id to 1
         if !new_object.config.has("extruder") || new_object.config.extruder() == 0 {
-            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(1)));
+            let extruder = crate::engine::engine().extruder_of_a_new_object();
+            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(extruder)));
         }
         self.objects.push(new_object);
         if self.need_backup {
@@ -5478,6 +5521,8 @@ pub struct ModelObject {
     pub config: ModelConfigObject,
     /// Model.hpp:369 — whether or not this object is printable.
     pub printable: bool,
+    /// OrcaSlicer's Model.hpp:405: off for an object that keeps its height above the bed.
+    pub auto_drop: bool,
     base: ObjectBase,
     /// Model.hpp:353
     pub module_name: String,
@@ -5913,6 +5958,7 @@ impl ModelObject {
             instances: Vec::new(),
             config,
             printable: true,
+            auto_drop: true,
             base,
             module_name: String::new(),
             input_file: String::new(),
@@ -6458,8 +6504,11 @@ impl ModelObject {
         self.origin_translation += shift;
     }
 
-    /// Model.cpp:1883-1905
+    /// Model.cpp:1883-1905, and OrcaSlicer's Model.cpp:1898-1899 (no reader of another engine clears `auto_drop`)
     pub fn ensure_on_bed(&mut self, allow_negative_z: bool) {
+        if !self.auto_drop {
+            return;
+        }
         let mut z_offset = 0.0;
 
         if allow_negative_z {

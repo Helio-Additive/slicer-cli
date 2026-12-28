@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use libslic3r::app_slice::run_exports::{ExportOutcome, LoadedRun, PlatePictures, RunExports, RunStopped, WrittenPlate};
-use libslic3r::app_slice::{cli_error_sentence, emit_event};
+use libslic3r::app_slice::{cli_error_sentence, emit_event, write_result_json};
 use libslic3r::config::{ConfigBase, ConfigOptionInts};
 use libslic3r::format::bbs_3mf::{store_bbs_3mf, PlateData, PlateDataPtrs, SaveStrategy, StoreParams};
 use libslic3r::gcode::thumbnail_data::PlateBBoxData;
@@ -18,6 +18,7 @@ use libslic3r::print_config::config_def::DynamicPrintConfig;
 use serde_json::json;
 
 use crate::cli_command_line::{PartDOptions, SliceRequest};
+use crate::cli_model_actions::CLI_EXPORT_STL_ERROR;
 use crate::cli_plate_report::{record_plate_for_export, PlateRecord};
 
 /// `CLI_EXPORT_3MF_ERROR` (Utils.hpp).
@@ -76,10 +77,57 @@ impl<'a> Exports<'a> {
         self.request.input.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"))
     }
 
+    /// cli_slice_plate.cpp:605-632: the check of every output, then the actions given before `--slice`. Without `--slice` they
+    /// are the whole run.
+    fn start_actions(&self, model: &Model) -> Result<()> {
+        self.check_run_outputs(model).map_err(|code| RunStopped { code })?;
+        self.run_stl_exports(model, false).map_err(|sentence| RunStopped { code: self.action_failed(&sentence) })?;
+        if self.actions_only() {
+            return Err(RunStopped { code: 0 }.into());
+        }
+        Ok(())
+    }
+
+    /// cli_run_steps.cpp:434-480 `run_model_actions` of the actions before or after `--slice`. The error is the sentence.
+    fn run_stl_exports(&self, model: &Model, after_slice: bool) -> Result<(), String> {
+        let mut exports = self.options.stl_exports.iter().filter(|export| export.after_slice == after_slice).peekable();
+        if exports.peek().is_none() {
+            return Ok(());
+        }
+        let mut model = libslic3r::object_id::with_ids_given_back(|| model.clone_with_backup_ids());
+        exports.try_for_each(|export| export.run(&mut model, &self.outputdir()))
+    }
+
+    /// `outdir / name` of boost::filesystem: a name that is a whole path itself stands behind the folder too.
+    fn in_outdir(&self, name: &str) -> PathBuf {
+        if Path::new(name).is_absolute() {
+            let mut joined = self.outdir.clone().into_os_string();
+            joined.push(name);
+            return joined.into();
+        }
+        self.outdir.join(name)
+    }
+
+    /// `o.outputdir` as the command line has it.
+    fn outputdir(&self) -> String {
+        self.request.outputdir.as_ref().map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+
+    /// cli_slice_run.cpp:356-383: an action before the slice failed, no plate is sliced.
+    fn action_failed(&self, sentence: &str) -> i32 {
+        eprintln!("Error: {sentence}");
+        if !self.actions_only() {
+            let error_string = format!("{} {sentence}", cli_error_sentence(CLI_EXPORT_STL_ERROR));
+            let _ = write_result_json(&self.outdir, CLI_EXPORT_STL_ERROR, 0, &error_string, &[], 0, 0);
+            eprintln!("Error: {error_string}");
+        }
+        CLI_EXPORT_STL_ERROR
+    }
+
     /// cli_slice_run.cpp:313-343, and cli_slice_export.cpp:90-418 `export_sliced_3mf`. The error is the sentence behind the
     /// code's own.
     fn export_sliced_3mf(&self, name: &str, pictures: &mut Option<PlatePictures>) -> Result<(), String> {
-        let path = self.outdir.join(name).to_string_lossy().into_owned();
+        let path = self.in_outdir(name).to_string_lossy().into_owned();
         let Some(run) = self.kept.borrow_mut().take() else { return Err("Nothing was sliced to export.".to_owned()) };
         let outcomes = self.written.take();
         if outcomes.is_empty() {
@@ -122,7 +170,7 @@ impl<'a> Exports<'a> {
         // The settings this run changed, listed as the desktop lists them when it saves (desktop_presets.hpp).
         let presets_only = self.request.config.is_none() && (loaded_like_desktop || geometry_input);
         let given = presets_only.then_some(&self.given_settings);
-        let writer = libslic3r::engine::engine().project_writer().ok_or("This engine's project writer is not ported yet.")?;
+        let writer = libslic3r::engine::engine().project_writer();
         if let Err(unavailable) = (writer.record_changed_settings)(&path, &mut config, &presets, given) {
             emit_event(&json!({"event": "export_note", "tag": "ChangedSettingsNotListed", "path": path, "reason": unavailable,
                 "message": format!("The project does not list the settings this run changed: {unavailable}")}));
@@ -158,7 +206,6 @@ impl<'a> Exports<'a> {
             config.erase("bed_temperature_initial_layer");
         }
         let plates_without_pictures: Vec<i32> = plates.iter().filter(|plate| !keeps_main_picture(plate)).map(|plate| plate.plate_index + 1).collect();
-        *pictures = Some(PlatePictures { plates_without_pictures: plates_without_pictures.clone(), ..Default::default() });
         for preset in &mut presets {
             preset.is_project_embedded = true;
         }
@@ -178,6 +225,7 @@ impl<'a> Exports<'a> {
         if !stored.map_err(|e| e.0)? {
             return Err(format!("Writing {path} failed."));
         }
+        *pictures = Some(PlatePictures { plates_without_pictures: plates_without_pictures.clone(), ..Default::default() });
         emit_event(&json!({"event": "exported_3mf", "tag": "SlicedProjectWritten", "path": path, "message": format!("Wrote the sliced project {path}")}));
         self.say_pictures(&path, pictures_dropped, pictures_kept, &plates_without_pictures);
         Ok(())
@@ -283,8 +331,14 @@ impl RunExports for Exports<'_> {
         if self.checked.replace(true) {
             return Ok(());
         }
-        self.check_run_outputs(run.model).map_err(|code| RunStopped { code })?;
-        if self.keeps_plates() {
+        if self.keeps_plates() && run.model.states_texture_displacement {
+            anyhow::bail!(
+                "--export-3mf: a part of this project has a painted surface texture, which slicer_cli-rust does not write back into a \
+                 project file; export the project with {}, or slice it without --export-3mf",
+                crate::engine_choice::current().cpp_program
+            );
+        }
+        if self.keeps_plates() || self.options.stl_exports.iter().any(|export| export.after_slice) {
             *self.kept.borrow_mut() = Some(KeptRun {
                 // The C++ exports the run's own model.
                 model: libslic3r::object_id::with_ids_given_back(|| run.model.clone_with_backup_ids()),
@@ -295,13 +349,21 @@ impl RunExports for Exports<'_> {
                 loaded_like_desktop: run.loaded_like_desktop,
             });
         }
-        Ok(())
+        if run.to_be_arranged {
+            return Ok(());
+        }
+        self.start_actions(run.model)
     }
 
-    fn model_arranged(&self, model: &Model) {
+    fn model_arranged(&self, model: &Model) -> Result<()> {
         if let Some(kept) = self.kept.borrow_mut().as_mut() {
             kept.model = libslic3r::object_id::with_ids_given_back(|| model.clone_with_backup_ids());
         }
+        self.start_actions(model)
+    }
+
+    fn actions_only(&self) -> bool {
+        self.request.slice_plate.is_none()
     }
 
     fn keeps_plates(&self) -> bool {
@@ -314,6 +376,13 @@ impl RunExports for Exports<'_> {
     }
 
     fn run_sliced(&self) -> ExportOutcome {
+        // cli_plate_print.cpp:1382-1388: the actions behind `--slice`, once the last plate has sliced.
+        let done = self.kept.borrow().as_ref().map_or(Ok(()), |kept| self.run_stl_exports(&kept.model, true));
+        if let Err(sentence) = done {
+            eprintln!("Error: {sentence}");
+            let error_string = format!("{} {sentence}", cli_error_sentence(CLI_EXPORT_STL_ERROR));
+            return ExportOutcome { code: CLI_EXPORT_STL_ERROR, error_string, ..Default::default() };
+        }
         let Some(name) = &self.options.export_3mf else { return ExportOutcome::default() };
         let started = std::time::Instant::now();
         let mut pictures = None;

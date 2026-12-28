@@ -481,7 +481,6 @@ pub fn record_changed_settings(path: &str, project: &mut DynamicPrintConfig, emb
 }
 
 fn list_changed_settings(path: &str, project: &mut DynamicPrintConfig, embedded: &[Preset], given: Option<&BTreeSet<String>>) -> Result<()> {
-    const LIST: &str = "different_settings_to_system";
     let mut bundle = PresetBundle::new();
     let mut app_config = crate::app_config::AppConfig::new();
     bundle.load_presets(&mut app_config, ForwardCompatibilitySubstitutionRule::EnableSilent, &PresetPreferences::default())?;
@@ -493,6 +492,21 @@ fn list_changed_settings(path: &str, project: &mut DynamicPrintConfig, embedded:
     if printer.is_empty() || process.is_empty() || bundle.printers.find_preset(&printer, false).is_none() || bundle.prints.find_preset(&process, false).is_none() {
         return Ok(());
     }
+    list_changed_over_presets(project, given, |copy| {
+        let version = crate::semver::Semver::parse(crate::semver::slic3r_version()).unwrap_or_default();
+        bundle.load_config_model(path, copy, version)?;
+        Ok(bundle.full_config(false, None, None)?)
+    })
+}
+
+/// src/desktop_presets.cpp:812-845, what is the same with every engine's bundle: `over_presets` loads the settings it is given
+/// over the presets they name and gives the whole configuration of them.
+pub fn list_changed_over_presets(
+    project: &mut DynamicPrintConfig,
+    given: Option<&BTreeSet<String>>,
+    over_presets: impl FnOnce(DynamicPrintConfig) -> Result<DynamicPrintConfig>,
+) -> Result<()> {
+    const LIST: &str = "different_settings_to_system";
     let strings = |config: &DynamicPrintConfig, key: &str| {
         config.option(key).and_then(|option| option.as_any().downcast_ref::<ConfigOptionStrings>()).map(|list| list.values.clone())
     };
@@ -502,9 +516,7 @@ fn list_changed_settings(path: &str, project: &mut DynamicPrintConfig, embedded:
     let mut copy = project.clone();
     let every_key = crate::config::escape_strings_cstyle(&ConfigBase::keys(&copy));
     copy.set_key_value(LIST, Box::new(ConfigOptionStrings::from_values(vec![every_key; slots])));
-    let version = crate::semver::Semver::parse(crate::semver::slic3r_version()).unwrap_or_default();
-    bundle.load_config_model(path, copy, version)?;
-    let mut changed = strings(&bundle.full_config(false, None, None)?, LIST).unwrap_or_default();
+    let mut changed = strings(&over_presets(copy)?, LIST).unwrap_or_default();
     changed.resize(slots, String::new());
     let mut listed = strings(project, LIST).unwrap_or_default();
     listed.resize(slots, String::new());

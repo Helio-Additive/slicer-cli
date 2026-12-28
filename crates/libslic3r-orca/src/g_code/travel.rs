@@ -118,7 +118,7 @@ pub(super) fn custom_gcode_changes_tool(custom_gcode: &str, tch_prefix: &str, ne
 }
 
 /// GCode.cpp:5063-5076. Orca: Klipper can't parse object names with spaces and other spetical characters
-pub(super) fn sanitize_instance_name(name: &str) -> String {
+pub(crate) fn sanitize_instance_name(name: &str) -> String {
     const SPECIAL: &str = " !@#$%^&*()=+[]{};:\",'";
     // Replace sequences of non-word characters with an underscore
     let mut result = String::with_capacity(name.len());

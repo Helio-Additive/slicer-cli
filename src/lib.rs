@@ -12,6 +12,8 @@
 
 mod cli_command_line;
 mod cli_gcode_timing;
+#[path = "cli_run_steps/model_actions.rs"]
+mod cli_model_actions;
 mod cli_plate_report;
 mod cli_printer_catalog;
 mod cli_slice_export;

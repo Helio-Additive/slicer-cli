@@ -39,6 +39,7 @@ pub struct SliceRequest {
 }
 
 // part D: the flags of the files a run writes (cli_options.hpp, cli_command_line.cpp).
+pub use crate::cli_model_actions::StlExport;
 
 /// What the command line asks the run to write beside its G-code and result.json, and what goes into it.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -52,24 +53,27 @@ pub struct PartDOptions {
     pub makerlab_version: Option<String>,
     pub metadata_names: Vec<String>,
     pub metadata_values: Vec<String>,
+    /// `--export-stl` and `--export-stls`, in the order given.
+    pub stl_exports: Vec<StlExport>,
 }
 
 impl PartDOptions {
     /// Whether the run writes a file beside its G-code and result.json.
     pub fn writes_files(&self) -> bool {
-        self.export_3mf.is_some()
+        self.export_3mf.is_some() || !self.stl_exports.is_empty()
     }
 
     fn takes(flag: &str) -> bool {
         matches!(
             flag,
             "export-3mf" | "no-plate-pictures" | "skip-useless-pick" | "makerlab-name" | "makerlab-version" | "metadata-name" | "metadata-value"
+                | "export-stl" | "export-stls"
         )
     }
 
     /// One flag (cli_command_line.cpp `parse_option_tokens`). `value` reads the word behind it.
     fn store(
-        &mut self, flag: &str, inline: Option<&str>, value: &mut dyn FnMut() -> Result<PathBuf, (String, i32)>,
+        &mut self, flag: &str, inline: Option<&str>, after_slice: bool, value: &mut dyn FnMut() -> Result<PathBuf, (String, i32)>,
     ) -> Result<(), (String, i32)> {
         let engine = crate::engine_choice::current();
         let mut text = || value().map(|word| word.to_string_lossy().into_owned());
@@ -79,6 +83,11 @@ impl PartDOptions {
                 return Err((format!("Error: --{flag}: '{text}' is not a value {} takes for this flag", engine.app), 1));
             }
             Ok(())
+        };
+        let switch = |inline: Option<&str>| match inline {
+            None | Some("" | "1") => Ok(true),
+            Some("0") => Ok(false),
+            Some(other) => Err((format!("Error: --{flag}: '{other}' is not a value {} takes for this flag; it takes 1 or 0", engine.app), 1)),
         };
         match flag {
             // An empty name is no name (cli_slice_run.cpp 302).
@@ -94,14 +103,17 @@ impl PartDOptions {
                     1,
                 ));
             }
-            "skip-useless-pick" => {
-                self.skip_useless_pick = match inline {
-                    None | Some("" | "1") => true,
-                    Some("0") => false,
-                    Some(other) => {
-                        return Err((format!("Error: --{flag}: '{other}' is not a value {} takes for this flag; it takes 1 or 0", engine.app), 1))
-                    }
-                }
+            "skip-useless-pick" => self.skip_useless_pick = switch(inline)?,
+            // The actions run in the order of the command line, whatever the switch says (cli_run_steps.cpp:440-478).
+            "export-stl" => {
+                switch(inline)?;
+                self.stl_exports.push(StlExport { dir: String::new(), names_folder: false, after_slice });
+            }
+            "export-stls" => {
+                // The option holds the last folder given, and every one of its actions reads it.
+                let dir = text()?;
+                self.stl_exports.push(StlExport { dir: String::new(), names_folder: true, after_slice });
+                self.stl_exports.iter_mut().filter(|export| export.names_folder).for_each(|export| export.dir.clone_from(&dir));
             }
             "makerlab-name" => self.makerlab_name = Some(text()?),
             "makerlab-version" => self.makerlab_version = Some(text()?),
@@ -120,11 +132,8 @@ impl PartDOptions {
             if !slice_mode {
                 return Err(("Error: --export-3mf needs --slice".into(), 1));
             }
-            // Not ported yet: the pictures, and what the other two engines write differently.
+            // Not ported yet: the pictures.
             let engine = crate::engine_choice::current();
-            if libslic3r::engine::engine().project_writer().is_none() {
-                return Err((refusal("--export-3mf"), CLI_INVALID_PARAMS));
-            }
             if !self.no_plate_pictures {
                 return Err((
                     format!(
@@ -577,7 +586,7 @@ pub fn parse(args: &[String]) -> Result<Request, (String, i32)> {
                         format!("Error: --{flag} expects an integer, got '{text}'\n"), 1,
                     ))?);
                 }
-                _ if native && PartDOptions::takes(flag) => part_d.store(flag, inline, &mut value)?,
+                _ if native && PartDOptions::takes(flag) => part_d.store(flag, inline, slice_plate.is_some(), &mut value)?,
                 // cli_command_line.cpp 572, cli_options.hpp 29.
                 "no-normalize-legacy-gcode" if libslic3r::faithful_gate("CLI_LEGACY_GCODE") => {
                     normalize_legacy_gcode = false;

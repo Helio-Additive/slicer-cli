@@ -731,7 +731,52 @@ impl<'a> GCode<'a> {
         // Orca: label_object_enabled reflects whether objects are labeled in the g-code (EXCLUDE_OBJECT /
         // M486), which is driven by exclude_object for every printer
         let label_object_enabled = this.m_enable_exclude_object;
-        Ok(Exported { gcode, result: processor.into_result(), print_statistics: this.m_print_statistics, label_object_enabled, filament_printable })
+        let mut result = processor.into_result();
+        // Print.cpp:4101
+        this.export_layer_filaments(&mut result);
+        Ok(Exported { gcode, result, print_statistics: this.m_print_statistics, label_object_enabled, filament_printable })
+    }
+
+    /// GCode.cpp:4993-5066 `void GCode::export_layer_filaments(GCodeProcessorResult* result)`: export info requested for
+    /// filament change.
+    fn export_layer_filaments(&self, result: &mut GCodeProcessorResult) {
+        let filament_map = self.m_config.ints("filament_map"); // 1 based
+        let extruder_of = |filament: u32| filament_map.get(filament as usize).filter(|&&extruder| extruder > 0).map(|&extruder| extruder - 1);
+        let mut prev_filament = vec![-1; self.m_config.floats("nozzle_diameter").len()];
+        for (idx, sorted_filaments) in self.m_sorted_layer_filaments.iter().enumerate() {
+            for &filament in sorted_filaments {
+                let Some(prev) = extruder_of(filament).and_then(|extruder| prev_filament.get_mut(extruder as usize)) else { continue };
+                if *prev != -1 && filament as i32 != *prev {
+                    *result.filament_change_count_map.entry((*prev, filament as i32)).or_insert(0) += 1;
+                }
+                *prev = filament as i32;
+            }
+
+            // now we do not need sorted data, so we sort the filaments in id order
+            let mut layer_filaments = sorted_filaments.clone();
+            layer_filaments.sort_unstable();
+            let idx = idx as i32;
+            let ranges = result.layer_filaments.entry(layer_filaments).or_default();
+            match ranges.last_mut() {
+                // if layer id is sequential, expand the range
+                Some(range) if range.1 == idx - 1 => range.1 = idx,
+                _ => ranges.push((idx, idx)),
+            }
+        }
+
+        result.filament_change_sequence.clear();
+        result.nozzle_change_sequence.clear();
+        let mut prev_sequence = None;
+        for &filament in self.m_sorted_layer_filaments.iter().flatten() {
+            let nozzle = extruder_of(filament).unwrap_or(0);
+            if prev_sequence != Some((nozzle, filament)) {
+                result.nozzle_change_sequence.push(nozzle as u32);
+                result.filament_change_sequence.push(filament);
+                prev_sequence = Some((nozzle, filament));
+            }
+        }
+
+        result.optimal_assignment = filament_map.iter().map(|&nozzle| if nozzle > 0 { nozzle - 1 } else { 0 }).collect();
     }
 
     /// GCode.cpp:3057-3075
@@ -1210,6 +1255,8 @@ impl<'a> GCode<'a> {
                     },
                     file,
                 )?;
+                // save sorted filament sequences
+                self.m_sorted_layer_filaments.extend(tool_ordering.layer_tools().iter().map(|lt| lt.extruders.clone()));
                 self.disable_power_loss_recovery(file);
                 finished_objects += 1;
                 // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
@@ -1247,6 +1294,8 @@ impl<'a> GCode<'a> {
                 },
                 file,
             )?;
+            // save sorted filament sequences
+            self.m_sorted_layer_filaments.extend(tool_ordering.layer_tools().iter().map(|lt| lt.extruders.clone()));
             self.disable_power_loss_recovery(file);
             if self.m_wipe_tower.is_some() {
                 // Purge the extruder, pull out the active filament.

@@ -1001,8 +1001,19 @@ fn project_settings(
             checked_job_config_of_plate(&mut value, quiet.as_ref(), None, Some((&unknown, plate_id)))?;
         }
     }
-    if let Some(exports) = job.exports.filter(|_| call.slice_mode && !call.later_plate) {
-        exports.run_loaded(loaded_run(project, &value, printer_change, rebased_on_presets, call, job, legacy_gcode)?)?;
+    let mut run_loaded = match job.exports.filter(|exports| (call.slice_mode || exports.actions_only()) && !call.later_plate) {
+        Some(exports) => Some((exports, loaded_run(project, &value, printer_change, rebased_on_presets, call, job, legacy_gcode)?)),
+        None => None,
+    };
+    if call.pre_check {
+        // A run of several plates is prepared before the check pass (src/cli_slice_run.cpp:157-191): what the exports say then
+        // is not held, and stands behind what the load said.
+        if let Some((exports, run)) = run_loaded.take() {
+            let (of_load, held) = engine_events::take_held_events().into_iter().partition::<Vec<_>, _>(|record| is_said_by_load(record, project));
+            of_load.iter().for_each(|record| engine_events::write_record(record));
+            exports.run_loaded(run)?;
+            engine_events::hold_events_behind(held);
+        }
     }
     // src/cli_plate_settings.cpp:508-517: the named plate's own settings over the project's and the settings files';
     // the flags come over them below (BambuStudio.cpp 6902-6904).
@@ -1034,6 +1045,10 @@ fn project_settings(
     }
     if let Some(event) = plate_settings_event {
         emit_slicer_event(&event);
+    }
+    // src/cli_slice_plate.cpp:584-592: with the settings of the plate applied.
+    if let Some((exports, run)) = run_loaded {
+        exports.run_loaded(run)?;
     }
     check_gcode_placeholders(&value)?;
     legacy_gcode.apply(&mut value);
@@ -1117,6 +1132,7 @@ fn loaded_run<'a>(
         members,
         origins: (0..count).map(|index| layout.grid_origin(index)).collect(),
         loaded_like_desktop,
+        to_be_arranged: false,
     })
 }
 
@@ -1205,13 +1221,7 @@ pub fn slice_mode_project_for_cli(
             let result = slice_loaded_plate(input, settings_file, Loaded::Kept(project), call, &gcode_path_of(plate_id), legacy_gcode, job, verbose, &mut failed);
             let held = engine_events::take_held_events();
             let is_noted = |record: &String| record.contains("\"tag\":\"InvalidValuesNoted\"");
-            // The load over the presets of an engine without steps of its own is said by the first plate.
-            // So is the reading of the settings file.
-            let of_load = |record: &String| {
-                k == 0
-                    && (record.contains("\"source\":\"profile:bundle:")
-                        || project.loaded.is_none() && ["ProjectRebasedOnSystemPresets", "ProjectPresetRebaseSkipped", "FlatThreeMfConfigFallback"].iter().any(|tag| record.contains(tag)))
-            };
+            let of_load = |record: &String| k == 0 && is_said_by_load(record, project);
             match result {
                 Ok(_) => {
                     held.iter().filter(|record| of_load(record)).for_each(|record| engine_events::write_record(record));
@@ -1670,4 +1680,11 @@ fn slice_loaded_plate(
     report.settings_replaced_by_presets = settings_replaced;
     report.replaced_values = replaced_values;
     Ok(Some(report))
+}
+
+/// A held record of the first plate that the C++ says while it loads: the load over the presets of an engine without steps of
+/// its own, and the reading of the settings file.
+fn is_said_by_load(record: &str, project: &ImportedProject) -> bool {
+    record.contains("\"source\":\"profile:bundle:")
+        || project.loaded.is_none() && ["ProjectRebasedOnSystemPresets", "ProjectPresetRebaseSkipped", "FlatThreeMfConfigFallback"].iter().any(|tag| record.contains(tag))
 }

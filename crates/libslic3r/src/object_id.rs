@@ -67,6 +67,11 @@ pub fn last_id() -> usize {
     S_LAST_ID.load(Ordering::SeqCst)
 }
 
+/// Takes the next `count` ids for objects of the C++ that have no counterpart here.
+pub fn take_ids(count: usize) {
+    S_LAST_ID.fetch_add(count, Ordering::SeqCst);
+}
+
 /// Gives back every id after `last`, a [`last_id`] of before: the next object has the one after it.
 pub fn give_ids_back_to(last: usize) {
     S_LAST_ID.store(last, Ordering::SeqCst);

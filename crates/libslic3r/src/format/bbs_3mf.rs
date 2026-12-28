@@ -57,6 +57,8 @@ pub const TOP_FILE_FORMAT: &str = "Metadata/top_%1%.png";
 pub const PICK_FILE_FORMAT: &str = "Metadata/pick_%1%.png";
 //pub const PATTERN_FILE_FORMAT: &str = "Metadata/plate_%1%_pattern_layer_0.png"; // bbs_3mf.hpp:30 (commented out)
 pub const PATTERN_CONFIG_FILE_FORMAT: &str = "Metadata/plate_%1%.json";
+/// OrcaSlicer's bbs_3mf.hpp:37
+pub const STATISTICS_FILE_FORMAT: &str = "Metadata/plate_%1%.statistics.json";
 pub const EMBEDDED_PRINT_FILE_FORMAT: &str = "Metadata/process_settings_%1%.config";
 pub const EMBEDDED_FILAMENT_FILE_FORMAT: &str = "Metadata/filament_settings_%1%.config";
 pub const EMBEDDED_PRINTER_FILE_FORMAT: &str = "Metadata/machine_settings_%1%.config";
@@ -963,6 +965,16 @@ pub const BBS_VALID_OBJECT_TYPES: [&str; 2] = ["model", "other"];
 pub const BBS_INVALID_OBJECT_TYPES: [&str; 3] = ["solidsupport", "support", "surface"];
 
 // The constants of bbs_3mf.cpp at the pin that the earlier port of this file predates.
+pub const CHAR_ROTATION_ATTR: &str = "char_rotation"; // bbs_3mf.cpp:429
+
+// The constants only OrcaSlicer's or Snapmaker Orca's bbs_3mf.cpp has.
+pub const TEXT_TAG: &str = "slic3rpe:text"; // OrcaSlicer's bbs_3mf.cpp:451
+pub const AUTO_DROP_ATTR: &str = "auto_drop"; // OrcaSlicer's bbs_3mf.cpp:353
+pub const TEXTURE_DISPLACEMENT_KEY: &str = "texture_displacement"; // OrcaSlicer's bbs_3mf.cpp:364
+pub const ORCA_CAD_RECIPE_FILE: &str = "Metadata/orca_cad.bin"; // OrcaSlicer's bbs_3mf.cpp:236
+pub const LEGACY_CAD_RECIPE_FILE: &str = "Metadata/SnapOrca_cad.bin"; // OrcaSlicer's bbs_3mf.cpp:239
+pub const MERGED_GROUP_ID_KEY: &str = "merged_group_id"; // Snapmaker Orca's bbs_3mf.cpp:354
+
 pub const ASSEMBLY_TREE_FILE: &str = "Metadata/assembly_tree.json"; // bbs_3mf.cpp:175
 pub const ASSEMBLY_STEP_JSON_FILE: &str = "Metadata/assembly_step.json"; // bbs_3mf.cpp:176
 pub const ASSEMBLY_MODEL_FILE: &str = "Metadata/assembly_model.json"; // bbs_3mf.cpp:177
@@ -2457,12 +2469,12 @@ fn stream_float(v: f32, precision: usize) -> String {
 }
 
 /// `std::ostream << std::fixed << std::setprecision(p) << v`
-fn stream_fixed(v: f64, precision: usize) -> String {
+pub fn stream_fixed(v: f64, precision: usize) -> String {
     format!("{:.*}", precision, v)
 }
 
 /// `std::ostream << std::boolalpha << b`
-fn stream_boolalpha(b: bool) -> &'static str {
+pub fn stream_boolalpha(b: bool) -> &'static str {
     if b {
         "true"
     } else {
@@ -2539,7 +2551,7 @@ fn iends_with(s: &str, suffix: &str) -> bool {
 }
 
 /// Eigen `isApprox` of two 4x4 matrices: `(a - b).norm() <= prec * min(a.norm(), b.norm())`.
-fn transform_is_approx(a: &Transform3d, b: &Transform3d, prec: f64) -> bool {
+pub(crate) fn transform_is_approx(a: &Transform3d, b: &Transform3d, prec: f64) -> bool {
     (a - b).norm() <= prec * a.norm().min(b.norm())
 }
 
@@ -3165,6 +3177,8 @@ struct VolumeMetadata {
     part_type: ModelVolumeType,
     text_info: crate::model::TextInfo,
     shape_configuration: Option<crate::emboss_shape::EmbossShape>,
+    /// OrcaSlicer's bbs_3mf.cpp:969
+    text_configuration: Option<crate::text_configuration::TextConfiguration>,
 }
 
 impl VolumeMetadata {
@@ -3179,6 +3193,7 @@ impl VolumeMetadata {
             part_type: type_,
             text_info: crate::model::TextInfo::default(),
             shape_configuration: None,
+            text_configuration: None,
         }
     }
 
@@ -3193,6 +3208,7 @@ impl VolumeMetadata {
             part_type: type_,
             text_info: crate::model::TextInfo::default(),
             shape_configuration: None,
+            text_configuration: None,
         }
     }
 }
@@ -3202,6 +3218,8 @@ impl VolumeMetadata {
 struct ObjectMetadata {
     metadata: Vec<Metadata>,
     volumes: Vec<VolumeMetadata>,
+    /// OrcaSlicer's bbs_3mf.cpp:992
+    auto_drop: Option<bool>,
 }
 
 /// bbs_3mf.cpp:1248-1256 `struct CutObjectInfo::Connector`
@@ -3872,6 +3890,10 @@ pub struct _BBS_3MF_Importer {
     m_layer_heights_profiles_keyed_by_object_id: bool,
     m_layer_config_ranges: BTreeMap<i32, crate::model::TLayerConfigRanges>,
     m_brim_ear_points: BTreeMap<i32, Vec<crate::brim_ears_point::BrimPoint>>,
+    /// OrcaSlicer's bbs_3mf.cpp:1212: object ids with a build item auto_drop="0" (2.4.x layout)
+    m_items_auto_drop_off: std::collections::BTreeSet<i32>,
+    /// A volume states OrcaSlicer's texture displacement layers.
+    m_states_texture_displacement: bool,
     m_path_to_emboss_shape_files: BTreeMap<String, String>,
     m_curr_metadata_name: String,
     m_curr_characters: String,
@@ -3963,6 +3985,8 @@ impl _BBS_3MF_Importer {
             m_layer_heights_profiles_keyed_by_object_id: false,
             m_layer_config_ranges: BTreeMap::new(),
             m_brim_ear_points: BTreeMap::new(),
+            m_items_auto_drop_off: Default::default(),
+            m_states_texture_displacement: false,
             m_path_to_emboss_shape_files: BTreeMap::new(),
             m_curr_metadata_name: String::new(),
             m_curr_characters: String::new(),
@@ -4083,6 +4107,8 @@ impl _BBS_3MF_Importer {
         self.m_layer_heights_profiles_keyed_by_object_id = false;
         self.m_layer_config_ranges.clear();
         self.m_brim_ear_points.clear();
+        self.m_items_auto_drop_off.clear();
+        self.m_states_texture_displacement = false;
         self.m_curr_metadata_name.clear();
         self.m_curr_characters.clear();
         //BBS: plater data init
@@ -4612,6 +4638,19 @@ impl _BBS_3MF_Importer {
                 if !dont_load_config && iequals(&name, BBS_PROJECT_CONFIG_FILE) {
                     // extract slic3r print config file
                     self._extract_project_config_from_archive(&mut archive, &stat, config, config_substitutions, model);
+                } else if reader.cad_recipe && (iequals(&name, ORCA_CAD_RECIPE_FILE) || iequals(&name, LEGACY_CAD_RECIPE_FILE)) {
+                    // OrcaSlicer's bbs_3mf.cpp:2047-2062. Restore the editable CAD recipe (optional; absent in non-CAD projects).
+                    // The current name wins over the legacy one whichever the archive lists first, and the size the archive
+                    // claims is capped before it is allocated.
+                    const MAX_CAD_RECIPE: u64 = 1 << 30; // 1 GiB
+                    let legacy = iequals(&name, LEGACY_CAD_RECIPE_FILE);
+                    if stat.m_uncomp_size > MAX_CAD_RECIPE {
+                        log::error!("3MF: CAD recipe of {} bytes exceeds the limit; not loaded", stat.m_uncomp_size);
+                    } else if stat.m_uncomp_size > 0 && !(legacy && !model.cad_recipe.is_empty()) {
+                        if let Some(buf) = mz_zip_reader_extract_to_mem(&mut archive, stat.m_file_index) {
+                            model.cad_recipe = buf;
+                        }
+                    }
                 } else if iequals(&name, CUT_INFORMATION_FILE) {
                     // extract object cut info
                     self._extract_cut_information_from_archive(&mut archive, &stat, config_substitutions)?;
@@ -4801,6 +4840,14 @@ impl _BBS_3MF_Importer {
 
             let mut volumes: Vec<VolumeMetadata> = Vec::new();
             let volumes_ref: Vec<VolumeMetadata>;
+
+            // OrcaSlicer's bbs_3mf.cpp:2264-2289. 2.4.x stored auto_drop on build items, shared by all instances of an object;
+            // any "off" wins
+            if crate::engine::engine().project_reader().auto_drop && crate::faithful_gate("ORCA_AUTO_DROP") {
+                let stated = self.m_objects_metadata.get(&object_first.1).and_then(|metadata| metadata.auto_drop);
+                model.objects[model_object_idx].auto_drop = stated.unwrap_or(!self.m_items_auto_drop_off.contains(&object_first.1));
+            }
+            model.states_texture_displacement |= self.m_states_texture_displacement;
 
             if let Some(obj_metadata) = self.m_objects_metadata.get(&object_first.1) {
                 // config data has been found, this model was saved using slic3r pe
@@ -5873,9 +5920,8 @@ impl _BBS_3MF_Importer {
         // store for case svg is loaded before volume
         self.m_path_to_emboss_shape_files.insert(filename.to_string(), file);
 
-        // find embossed volume, for case svg is loaded after volume
-        // FIDELITY-NOTE: `ModelVolume::emboss_shape` of the crate keeps whether the shape is set,
-        // not the shape; the svg data stays with the importer (`m_path_to_emboss_shape_files`).
+        // find embossed volume, for case svg is loaded after volume: `_generate_volumes_new` asks
+        // `m_path_to_emboss_shape_files` when it sets the shape of a volume.
     }
 
     /// bbs_3mf.cpp:3718-3767
@@ -6268,6 +6314,8 @@ impl _BBS_3MF_Importer {
             };
         } else if TEXT_INFO_TAG == name {
             res = self._handle_start_text_info_item(attributes);
+        } else if TEXT_TAG == name && crate::engine::engine().project_reader().text_configurations {
+            res = self._handle_start_text_configuration(attributes);
         } else if OLD_SHAPE_TAG == name {
             res = self._handle_start_shape_configuration(attributes);
         } else if SHAPE_TAG == name {
@@ -6705,6 +6753,10 @@ impl _BBS_3MF_Importer {
         let path = bbs_get_attribute_value_string(attributes, PPATH_ATTR);
         let transform = bbs_get_transform_from_3mf_specs_string(&bbs_get_attribute_value_string(attributes, TRANSFORM_ATTR));
         let printable = bbs_get_attribute_value_bool(attributes, PRINTABLE_ATTR);
+        // OrcaSlicer's bbs_3mf.cpp:4132-4133
+        if bbs_get_attribute_value_charptr(attributes, AUTO_DROP_ATTR).is_some_and(|auto_drop| atoi(auto_drop) == 0) {
+            self.m_items_auto_drop_off.insert(object_id);
+        }
 
         !self.m_load_model || self._create_object_instance(model, &path, object_id, &transform, printable, 1)
     }
@@ -6811,6 +6863,28 @@ impl _BBS_3MF_Importer {
             self.model_info.metadata_items.insert(name, xml_unescape(&chars));
         }
 
+        true
+    }
+
+    /// OrcaSlicer's bbs_3mf.cpp:4299-4322, Snapmaker Orca's 3948-3971
+    fn _handle_start_text_configuration(&mut self, attributes: &[(String, String)]) -> bool {
+        let Some(object) = self.m_objects_metadata.get_mut(&self.m_curr_config.object_id) else {
+            self.add_error("Can not assign volume mesh to a valid object");
+            return false;
+        };
+        let Some(volume) = object.volumes.last_mut() else {
+            self.add_error("Can not assign mesh to a valid volume");
+            return false;
+        };
+        volume.text_configuration = Some(read_text_configuration(attributes));
+
+        // Is 3mf version with shapes?
+        if volume.shape_configuration.is_some() {
+            return true;
+        }
+
+        // Back compatibility for 3mf version without shapes
+        volume.shape_configuration = Some(read_old_text_shape(attributes));
         true
     }
 
@@ -6956,7 +7030,9 @@ impl _BBS_3MF_Importer {
         // Added because of github #3435, currently not used by PrusaSlicer
         // int instances_count_id = bbs_get_attribute_value_int(attributes, num_attributes, INSTANCESCOUNT_ATTR);
 
-        self.m_objects_metadata.insert(object_id, ObjectMetadata::default());
+        // OrcaSlicer's bbs_3mf.cpp:4501-4504
+        let auto_drop = bbs_get_attribute_value_charptr(attributes, AUTO_DROP_ATTR).map(|_| bbs_get_attribute_value_bool(attributes, AUTO_DROP_ATTR));
+        self.m_objects_metadata.insert(object_id, ObjectMetadata { auto_drop, ..Default::default() });
         self.m_curr_config.object_id = object_id;
         true
     }
@@ -7074,6 +7150,7 @@ impl _BBS_3MF_Importer {
                 object.metadata.push(Metadata::new(&key, &value));
             } else if (volume_id as usize) < object.volumes.len() {
                 object.volumes[volume_id as usize].metadata.push(Metadata::new(&key, &value));
+                self.m_states_texture_displacement |= key == TEXTURE_DISPLACEMENT_KEY;
             }
         } else {
             //plater
@@ -7578,6 +7655,11 @@ impl _BBS_3MF_Importer {
                 text_info.text_configuration.style.prop.line_gap = Some(line_gap);
             }
         }
+        // FontProp::char_rotation in degrees. Missing attribute (older files) means no rotation (5524-5526).
+        let char_rotation = bbs_get_attribute_value_float(attributes, CHAR_ROTATION_ATTR);
+        if char_rotation != 0.0 {
+            text_info.text_configuration.style.prop.char_rotation = Some(char_rotation);
+        }
         // FontProp::align, same names as EmbossStyleManager. Missing attribute keeps the default center.
         {
             let h = bbs_get_attribute_value_string(attributes, HORIZONTAL_ALIGN_ATTR);
@@ -7625,17 +7707,14 @@ impl _BBS_3MF_Importer {
             convert_text_type(is_surface_text, is_keep_horizontal, &mut text_info.m_surface_type);
         }
 
-        // FIDELITY-NOTE: `TextInfo::m_rr` (the raycast result: hit mesh, position and normal) is not
-        // carried by the crate's TextInfo; HIT_MESH_ATTR, HIT_POSITION_ATTR and HIT_NORMAL_ATTR are
-        // read and dropped.
-        let _hit_mesh = bbs_get_attribute_value_int(attributes, HIT_MESH_ATTR);
+        text_info.m_rr_mesh_id = bbs_get_attribute_value_int(attributes, HIT_MESH_ATTR);
         let hit_pos = bbs_get_attribute_value_string(attributes, HIT_POSITION_ATTR);
         if !hit_pos.is_empty() {
-            let _ = get_vec3_from_string(&hit_pos);
+            text_info.m_rr_hit = get_vec3_from_string(&hit_pos).into();
         }
         let hit_normal = bbs_get_attribute_value_string(attributes, HIT_NORMAL_ATTR);
         if !hit_normal.is_empty() {
-            let _ = get_vec3_from_string(&hit_normal);
+            text_info.m_rr_normal = get_vec3_from_string(&hit_normal).into();
         }
 
         volume.text_info = text_info;
@@ -7683,6 +7762,7 @@ impl _BBS_3MF_Importer {
     fn _handle_start_relationship(&mut self, attributes: &[(String, String)]) -> bool {
         let path = bbs_get_attribute_value_string(attributes, TARGET_ATTR);
         let type_ = bbs_get_attribute_value_string(attributes, RELS_TYPE_ATTR);
+        let own = crate::engine::engine().project_reader().cover_thumbnail_schemas.iter().any(|schema| type_.starts_with(schema));
         if type_.starts_with("http://schemas.microsoft.com/3dmanufacturing/") && type_.ends_with("3dmodel") {
             if self.m_start_part_path.is_empty() {
                 self.m_start_part_path = path;
@@ -7693,9 +7773,9 @@ impl _BBS_3MF_Importer {
             if path.ends_with(".png") {
                 self.m_thumbnail_path = path;
             }
-        } else if type_.starts_with("http://schemas.bambulab.com/") && type_.ends_with("cover-thumbnail-middle") {
+        } else if own && type_.ends_with("cover-thumbnail-middle") {
             self.m_thumbnail_middle = path;
-        } else if type_.starts_with("http://schemas.bambulab.com/") && type_.ends_with("cover-thumbnail-small") {
+        } else if own && type_.ends_with("cover-thumbnail-small") {
             self.m_thumbnail_small = path;
         }
         true
@@ -7924,10 +8004,15 @@ impl _BBS_3MF_Importer {
             }
 
             volume.set_type(volume_data.part_type);
-            if volume_data.shape_configuration.is_some() {
-                // FIDELITY-NOTE: the crate's ModelVolume keeps whether the emboss shape is set.
-                volume.emboss_shape = Some(());
+            if let Some(shape) = &volume_data.shape_configuration {
+                let mut shape = shape.clone();
+                // the svg file may be loaded after the volume (3693-3716)
+                if let Some(svg) = shape.svg_file.as_mut().filter(|svg| svg.file_data.is_none()) {
+                    svg.file_data = self.m_path_to_emboss_shape_files.get(&svg.path_in_3mf).cloned();
+                }
+                volume.emboss_shape = Some(std::sync::Arc::new(shape));
             }
+            volume.text_configuration = volume_data.text_configuration.clone().map(std::sync::Arc::new);
             if !volume_data.text_info.m_text.is_empty() {
                 volume.set_text_info(volume_data.text_info.clone());
             }
@@ -7959,6 +8044,9 @@ impl _BBS_3MF_Importer {
                     volume.source.is_converted_from_inches = metadata.value == "1";
                 } else if metadata.key == SOURCE_IN_METERS {
                     volume.source.is_converted_from_meters = metadata.value == "1";
+                } else if metadata.key == MERGED_GROUP_ID_KEY && crate::engine::engine().project_reader().merged_groups {
+                    // Snapmaker Orca's bbs_3mf.cpp:4940, 5092
+                    volume.merged_group_id = atoi(&metadata.value) as usize;
                 } else if metadata.key == PART_GUID_KEY {
                     volume.set_part_guid(&metadata.value);
                 } else if metadata.key == ASSEMBLY_SRC_GUID_KEY {
@@ -8141,6 +8229,9 @@ impl _BBS_3MF_Importer {
                     volume.source.is_converted_from_inches = metadata.value == "1";
                 } else if metadata.key == SOURCE_IN_METERS {
                     volume.source.is_converted_from_meters = metadata.value == "1";
+                } else if metadata.key == MERGED_GROUP_ID_KEY && crate::engine::engine().project_reader().merged_groups {
+                    // Snapmaker Orca's bbs_3mf.cpp:4940, 5092
+                    volume.merged_group_id = atoi(&metadata.value) as usize;
                 } else if metadata.key == PART_GUID_KEY {
                     volume.set_part_guid(&metadata.value);
                 } else if metadata.key == ASSEMBLY_SRC_GUID_KEY {
@@ -8469,6 +8560,213 @@ fn read_emboss_shape(attributes: &[(String, String)]) -> Option<crate::emboss_sh
     Some(es)
 }
 
+/// OrcaSlicer's bbs_3mf.cpp:9991-10031 `read_horizontal_align`, `read_vertical_align`: the name of an alignment, the index
+/// that PrusaSlicer 2.6.1 stored for it, or the middle where neither is stated.
+fn read_align<T: Copy>(text: &str, names: [(&str, T); 3], center: T) -> T {
+    if text.len() == 1 {
+        if let Ok(index) = text.parse::<usize>() {
+            return names.get(index).map_or(center, |name| name.1);
+        }
+    }
+    names.iter().find(|name| name.0 == text).map_or(center, |name| name.1)
+}
+
+/// OrcaSlicer's bbs_3mf.cpp:9922-9932 `type_to_name`, `horizontal_align_to_name`, `vertical_align_to_name`
+const TEXT_STYLE_TYPES: [(crate::text_configuration::EmbossStyleType, &str); 4] = [
+    (crate::text_configuration::EmbossStyleType::FilePath, "file_name"),
+    (crate::text_configuration::EmbossStyleType::WxWinFontDescr, "wxFontDescriptor_Windows"),
+    (crate::text_configuration::EmbossStyleType::WxLinFontDescr, "wxFontDescriptor_Linux"),
+    (crate::text_configuration::EmbossStyleType::WxMacFontDescr, "wxFontDescriptor_MacOsX"),
+];
+
+/// OrcaSlicer's bbs_3mf.cpp:10035-10083 `TextConfigurationSerialization::read`
+fn read_text_configuration(attributes: &[(String, String)]) -> crate::text_configuration::TextConfiguration {
+    use crate::text_configuration::{EmbossStyle, EmbossStyleType, FontProp, HorizontalAlign, TextConfiguration, VerticalAlign};
+    let text = |key: &str| bbs_get_attribute_value_string(attributes, key);
+    let stated_text = |key: &str| Some(text(key)).filter(|value| !value.is_empty());
+    let stated_int = |key: &str| Some(bbs_get_attribute_value_int(attributes, key)).filter(|&value| value != 0);
+    let stated_float = |key: &str| Some(bbs_get_attribute_value_float(attributes, key)).filter(|value| value.abs() > f32::EPSILON);
+    let mut fp = FontProp::default();
+    fp.char_gap = stated_int(CHAR_GAP_ATTR);
+    fp.line_gap = stated_int(LINE_GAP_ATTR);
+    fp.boldness = stated_float(BOLDNESS_ATTR);
+    fp.skew = stated_float(SKEW_ATTR);
+    fp.per_glyph = bbs_get_attribute_value_int(attributes, PER_GLYPH_ATTR) == 1;
+    fp.align = (
+        read_align(
+            &text(HORIZONTAL_ALIGN_ATTR),
+            [("left", HorizontalAlign::Left), ("center", HorizontalAlign::Center), ("right", HorizontalAlign::Right)],
+            HorizontalAlign::Center,
+        ),
+        read_align(
+            &text(VERTICAL_ALIGN_ATTR),
+            [("top", VerticalAlign::Top), ("middle", VerticalAlign::Center), ("bottom", VerticalAlign::Bottom)],
+            VerticalAlign::Center,
+        ),
+    );
+    fp.collection_number = stated_int(COLLECTION_NUMBER_ATTR).filter(|&number| number > 0).map(|number| number as u32);
+    fp.size_in_mm = bbs_get_attribute_value_float(attributes, LINE_HEIGHT_ATTR);
+    fp.family = stated_text(FONT_FAMILY_ATTR);
+    fp.face_name = stated_text(FONT_FACE_NAME_ATTR);
+    fp.style = stated_text(FONT_STYLE_ATTR);
+    fp.weight = stated_text(FONT_WEIGHT_ATTR);
+
+    let type_name = text(FONT_DESCRIPTOR_TYPE_ATTR);
+    let r#type = TEXT_STYLE_TYPES.iter().find(|known| known.1 == type_name).map_or(EmbossStyleType::Undefined, |known| known.0);
+    TextConfiguration { style: EmbossStyle { name: text(STYLE_NAME_ATTR), path: text(FONT_DESCRIPTOR_ATTR), r#type, prop: fp }, text: text(TEXT_DATA_ATTR) }
+}
+
+/// OrcaSlicer's bbs_3mf.cpp:10085-10104 `TextConfigurationSerialization::read_old`
+fn read_old_text_shape(attributes: &[(String, String)]) -> crate::emboss_shape::EmbossShape {
+    let mut es = crate::emboss_shape::EmbossShape::default();
+    let fix_tr_mat_str = bbs_get_attribute_value_string(attributes, TRANSFORM_ATTR);
+    if !fix_tr_mat_str.is_empty() {
+        let fix = bbs_get_transform_from_3mf_specs_string(&fix_tr_mat_str);
+        es.fix_3mf_tr = Some(crate::geometry::Transform3D { matrix: <[f64; 16]>::try_from(fix.as_slice()).unwrap() });
+    }
+    es.projection.use_surface = bbs_get_attribute_value_int(attributes, USE_SURFACE_ATTR) == 1;
+    es.projection.depth = bbs_get_attribute_value_float(attributes, DEPTH_ATTR) as f64;
+    es
+}
+
+/// OrcaSlicer's bbs_3mf.cpp:9945-9987, Snapmaker Orca's `TextConfigurationSerialization::to_xml`. The stream's precision is that
+/// of the model settings (`max_digits10` of double).
+fn text_configuration_to_xml(stream: &mut String, tc: &crate::text_configuration::TextConfiguration) {
+    use crate::text_configuration::{HorizontalAlign, VerticalAlign};
+    use crate::utils::xml_escape_double_quotes_attribute_value as escaped;
+    let float = |v: f32| stream_float(v, DOUBLE_MAX_DIGITS10);
+    let mut attribute = |key: &str, value: &str| stream.push_str(&format!("{key}=\"{value}\" "));
+    // font item
+    let style = &tc.style;
+    let style_type = TEXT_STYLE_TYPES.iter().find(|known| known.0 == style.r#type).map_or("undefined", |known| known.1);
+    attribute(&format!("   <{TEXT_TAG} {TEXT_DATA_ATTR}"), &escaped(&tc.text));
+    attribute(STYLE_NAME_ATTR, &escaped(&style.name));
+    attribute(FONT_DESCRIPTOR_ATTR, &escaped(&style.path));
+    attribute(FONT_DESCRIPTOR_TYPE_ATTR, style_type);
+
+    // font property
+    let fp = &style.prop;
+    if let Some(char_gap) = fp.char_gap {
+        attribute(CHAR_GAP_ATTR, &char_gap.to_string());
+    }
+    if let Some(line_gap) = fp.line_gap {
+        attribute(LINE_GAP_ATTR, &line_gap.to_string());
+    }
+    attribute(LINE_HEIGHT_ATTR, &float(fp.size_in_mm));
+    if let Some(boldness) = fp.boldness {
+        attribute(BOLDNESS_ATTR, &float(boldness));
+    }
+    if let Some(skew) = fp.skew {
+        attribute(SKEW_ATTR, &float(skew));
+    }
+    if fp.per_glyph {
+        attribute(PER_GLYPH_ATTR, "1");
+    }
+    let horizontal = match fp.align.0 {
+        HorizontalAlign::Left => "left",
+        HorizontalAlign::Center => "center",
+        HorizontalAlign::Right => "right",
+    };
+    let vertical = match fp.align.1 {
+        VerticalAlign::Top => "top",
+        VerticalAlign::Center => "middle",
+        VerticalAlign::Bottom => "bottom",
+    };
+    attribute(HORIZONTAL_ALIGN_ATTR, horizontal);
+    attribute(VERTICAL_ALIGN_ATTR, vertical);
+    if let Some(collection_number) = fp.collection_number {
+        attribute(COLLECTION_NUMBER_ATTR, &collection_number.to_string());
+    }
+    // font descriptor
+    for (key, value) in [(FONT_FAMILY_ATTR, &fp.family), (FONT_FACE_NAME_ATTR, &fp.face_name), (FONT_STYLE_ATTR, &fp.style), (FONT_WEIGHT_ATTR, &fp.weight)] {
+        if let Some(value) = value {
+            attribute(key, value);
+        }
+    }
+
+    stream.push_str("/>\n"); // end TEXT_TAG
+}
+
+/// bbs_3mf.cpp:10327-10361 `Transform3d create_fix(const std::optional<Transform3d> &prev, const ModelVolume &volume)`: the
+/// transformation is stored apart from the mesh, so the fix is the move to the middle of the mesh.
+fn create_fix(prev: Option<&crate::geometry::Transform3D>, volume: &ModelVolume) -> Transform3d {
+    let vertices = &volume.mesh().its.vertices;
+    let mut fix_trmat = Transform3d::identity();
+    if let Some(first) = vertices.first() {
+        for (i, first) in [first.x as f64, first.y as f64, first.z as f64].into_iter().enumerate() {
+            let (mut min, mut max) = (first, first);
+            for v in vertices {
+                let value = [v.x, v.y, v.z][i] as f64;
+                if min > value {
+                    min = value;
+                }
+                if max < value {
+                    max = value;
+                }
+            }
+            fix_trmat[(i, 3)] = (max + min) / 2.0;
+        }
+    }
+    let Some(prev) = prev else { return fix_trmat };
+    let prev = Transform3d::from_column_slice(&prev.matrix);
+
+    // check whether fix somehow differ previous
+    if transform_is_approx(&fix_trmat, &Transform3d::identity(), 1e-5) {
+        return prev;
+    }
+
+    crate::model::eigen_mul_affine(&prev, &fix_trmat)
+}
+
+/// bbs_3mf.cpp:10363-10420 `void to_xml(std::stringstream &stream, const EmbossShape &es, const ModelVolume &volume,
+/// mz_zip_archive &archive, bool export_full_path)`, with the svg file it was made from as a member of the archive. The
+/// stream's precision is that of the model settings (`max_digits10` of double).
+fn emboss_shape_to_xml(
+    stream: &mut String, es: &crate::emboss_shape::EmbossShape, volume: &ModelVolume, archive: &mut MzZipWriter, export_full_path: bool,
+    writer: &crate::engine::ProjectWriter,
+) {
+    use crate::utils::{xml_escape, xml_escape_double_quotes_attribute_value};
+    stream.push_str(writer.emboss_shape_element);
+    stream.push(' ');
+    // Without a path in the archive: EmbossedText OR unwanted store .svg file into .3mf (protection of copyRight)
+    if let Some(svg) = es.svg_file.as_ref().filter(|svg| !svg.path_in_3mf.is_empty()) {
+        if !svg.path.is_empty() {
+            let input_file = if writer.source_paths_as_stated {
+                svg.path.clone()
+            } else if export_full_path {
+                xml_escape(&svg.path, false)
+            } else {
+                xml_escape(&get_dealed_platform_path(&svg.path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(), false)
+            };
+            stream.push_str(&format!("{SVG_FILE_PATH_ATTR}=\"{}\" ", xml_escape_double_quotes_attribute_value(&input_file)));
+        }
+        stream.push_str(&format!("{SVG_FILE_PATH_IN_3MF_ATTR}=\"{}\" ", xml_escape_double_quotes_attribute_value(&svg.path_in_3mf)));
+
+        let file_data = svg.file_data.clone().map(String::into_bytes).or_else(|| if svg.path.is_empty() { None } else { std::fs::read(&svg.path).ok() });
+        if !file_data.is_some_and(|data| mz_zip_writer_add_mem(archive, &svg.path_in_3mf, &data, false)) {
+            log::warn!("Can't write svg file defiden embossed shape into 3mf");
+        }
+    }
+
+    let double = |v: f64| stream_double(v, DOUBLE_MAX_DIGITS10);
+    stream.push_str(&format!("{SHAPE_SCALE_ATTR}=\"{}\" ", double(es.scale)));
+
+    if !es.final_shape.is_healed {
+        stream.push_str(&format!("{UNHEALED_ATTR}=\"1\" "));
+    }
+
+    // projection
+    stream.push_str(&format!("{DEPTH_ATTR}=\"{}\" ", double(es.projection.depth)));
+    if es.projection.use_surface {
+        stream.push_str(&format!("{USE_SURFACE_ATTR}=\"1\" "));
+    }
+
+    // FIX of baked transformation
+    let fix = create_fix(es.fix_3mf_tr.as_ref(), volume);
+    let values: Vec<String> = (0..4).flat_map(|c| (0..3).map(move |r| (r, c))).map(|at| double(fix[at])).collect();
+    stream.push_str(&format!("{TRANSFORM_ATTR}=\"{}\" />\n", values.join(" "))); // end SHAPE_TAG
+}
+
 /// `CutConnectorType(int)` (Model.hpp:248-255, 0..=Undef).
 fn cut_connector_type_from_int(t: i32) -> crate::model::CutConnectorType {
     use crate::model::CutConnectorType;
@@ -8592,6 +8890,8 @@ pub struct _BBS_3MF_Exporter {
     m_share_mesh: bool,
     // stamp qualified_assembly into assembly_step.json
     m_qualified_assembly: bool,
+    /// What this engine's exporter does its own way.
+    m_writer: &'static crate::engine::ProjectWriter,
     m_thumbnail_middle: String,
     m_thumbnail_small: String,
     /// `std::map<void const *, std::pair<ObjectData*, ModelVolume const *>> m_shared_meshes`:
@@ -8624,6 +8924,7 @@ impl _BBS_3MF_Exporter {
             m_use_loaded_id: false,
             m_share_mesh: false,
             m_qualified_assembly: false,
+            m_writer: crate::engine::engine().project_writer(),
             m_thumbnail_middle: PRINTER_THUMBNAIL_MIDDLE_FILE.to_string(),
             m_thumbnail_small: PRINTER_THUMBNAIL_SMALL_FILE.to_string(),
             m_shared_meshes: BTreeMap::new(),
@@ -8725,7 +9026,7 @@ impl _BBS_3MF_Exporter {
         self.m_production_ext = true;
         self.m_from_backup_save = true;
 
-        let filename = format!("3D/Objects/object_{}.model", obj_id);
+        let filename = (self.m_writer.object_file_name)(&model.objects[object_idx].name, obj_id);
         let filepath = format!("{}/{}", temp_path, filename);
         let filepath_tmp = format!("{}.tmp", filepath);
         let _ = std::fs::remove_file(&filepath_tmp);
@@ -8840,6 +9141,11 @@ impl _BBS_3MF_Exporter {
         log::info!("before add thumbnails, count {}", thumbnail_data.len());
         log::info!("top&&pick thumbnails, count {}", top_thumbnail_data.len());
 
+        // OrcaSlicer's bbs_3mf.cpp: the pictures of the plate the relationships refer to
+        let rels_plate_idx = export_plate_idx.max(0) as usize;
+        let mut rels_thumbnail_written = !self.m_writer.refers_to_written_pictures_only;
+        let mut rels_small_thumbnail_written = rels_thumbnail_written;
+
         //BBS: add thumbnail for each plate
         if !self.m_skip_static {
             let mut thumbnail_status = vec![false; plate_data_list.len()];
@@ -8883,6 +9189,11 @@ impl _BBS_3MF_Exporter {
 
                     log::info!("add thumbnail {}'s data into 3mf", index + 1);
                     thumbnail_status[index] = true;
+                    if index == rels_plate_idx {
+                        // `_add_thumbnail_file_to_archive` writes the small one too
+                        rels_thumbnail_written = true;
+                        rels_small_thumbnail_written = true;
+                    }
                 }
             }
 
@@ -8893,7 +9204,11 @@ impl _BBS_3MF_Exporter {
                     }
 
                     log::info!("add no light thumbnail {}'s data into 3mf", index + 1);
-                    no_light_thumbnail_status[index] = true;
+                    if self.m_writer.no_light_picture_counts_as_main {
+                        thumbnail_status[index] = true;
+                    } else {
+                        no_light_thumbnail_status[index] = true;
+                    }
                 }
             }
             // Adds the file Metadata/top_i.png and Metadata/pick_i.png
@@ -8926,6 +9241,9 @@ impl _BBS_3MF_Exporter {
                     if !self._add_file_to_archive(&mut archive, &dst_in_3mf, &plate_data.thumbnail_file) {
                         log::error!("add thumbnail {} from file {} failed\n", i + 1, plate_data.thumbnail_file);
                         return Ok(false);
+                    }
+                    if i == rels_plate_idx {
+                        rels_thumbnail_written = true;
                     }
                 }
 
@@ -9019,7 +9337,13 @@ impl _BBS_3MF_Exporter {
             // Adds layer height profile file ("Metadata/Slic3r_PE_layer_heights_profile.txt").
             // All layer height profiles of all ModelObjects are stored here, indexed by 1 based index of the ModelObject in Model.
             // The index differes from the index of an object ID of an object instance of a 3MF file!
-            if !self._add_layer_height_profile_file_to_archive(&mut archive, model) {
+            if !self._add_layer_height_profile_file_to_archive(&mut archive, model, &objects_data) {
+                return Ok(false);
+            }
+
+            // OrcaSlicer's bbs_3mf.cpp:6704, 7990-8002 `_add_cad_recipe_file_to_archive` (no reader of another engine reads one)
+            if !model.cad_recipe.is_empty() && !mz_zip_writer_add_mem(&mut archive, ORCA_CAD_RECIPE_FILE, &model.cad_recipe, false) {
+                self.add_error("Unable to add CAD recipe file to archive");
                 return Ok(false);
             }
 
@@ -9118,12 +9442,23 @@ impl _BBS_3MF_Exporter {
             return Ok(false);
         }
 
+        // OrcaSlicer's bbs_3mf.cpp:9075-9092: the statistics of the plates' G-code (no other engine makes any)
+        if !self.m_skip_static && self.m_save_gcode {
+            for plate_data in plate_data_list.iter().filter(|plate_data| !plate_data.statistics.is_empty()) {
+                let statistics_in_3mf = STATISTICS_FILE_FORMAT.replace("%1%", &(plate_data.plate_index + 1).to_string());
+                if !mz_zip_writer_add_mem(&mut archive, &statistics_in_3mf, plate_data.statistics.as_bytes(), false) {
+                    self.add_error("Unable to add statistics file to archive");
+                    return Ok(false);
+                }
+            }
+        }
+
         // Adds slic3r model config file ("Metadata/Slic3r_PE_model.config").
         // This file contains all the attributes of all ModelObjects and their ModelVolumes (names, parameter overrides).
         // As there is just a single Indexed Triangle Set data stored per ModelObject, offsets of volumes into their respective Indexed Triangle Set data
         // is stored here as well.
         let (save_gcode, use_loaded_id) = (self.m_save_gcode, self.m_use_loaded_id);
-        if !self._add_model_config_file_to_archive(&mut archive, model, plate_data_list, &objects_data, export_plate_idx, save_gcode, use_loaded_id) {
+        if !self._add_model_config_file_to_archive(&mut archive, model, plate_data_list, &objects_data, config, export_plate_idx, save_gcode, use_loaded_id) {
             log::error!("_add_model_config_file_to_archive failed\n");
             return Ok(false);
         }
@@ -9154,20 +9489,22 @@ impl _BBS_3MF_Exporter {
             return Ok(false);
         }
 
-        if !self._add_filament_sequence_file_to_archive(&mut archive, plate_data_list) {
+        if self.m_writer.writes_filament_sequence && !self._add_filament_sequence_file_to_archive(&mut archive, plate_data_list) {
             log::error!("_add_filament_sequence_file_to_archive failed\n");
             return Ok(false);
         }
 
-        if !self._add_assembly_tree_file_to_archive(&mut archive, model) {
+        // The assembly view's files are Bambu Studio's alone.
+        let assembly = self.m_writer.bambu_object_data;
+        if assembly && !self._add_assembly_tree_file_to_archive(&mut archive, model) {
             log::error!("_add_assembly_tree_file_to_archive failed\n");
             return Ok(false);
         }
-        if !self._add_assembly_stpes_json_file_to_archive(&mut archive, model) {
+        if assembly && !self._add_assembly_stpes_json_file_to_archive(&mut archive, model) {
             log::error!("_add_assembly_stpes_json_file_to_archive failed\n");
             return Ok(false);
         }
-        if !self._add_assembly_model_file_to_archive(&mut archive, model) {
+        if assembly && !self._add_assembly_model_file_to_archive(&mut archive, model) {
             log::error!("_add_assembly_model_file_to_archive failed\n");
             return Ok(false);
         }
@@ -9200,7 +9537,7 @@ impl _BBS_3MF_Exporter {
         // Adds relationships file ("_rels/.rels").
         // The content of this file is the same for each BambuStudio 3mf.
         // The relationshis file contains a reference to the geometry file "3D/3dmodel.model", the name was chosen to be compatible with CURA.
-        if !self._add_relationships_file_to_archive(&mut archive, "", &[], &[], temp_data.clone(), export_plate_idx) {
+        if !self._add_relationships_file_to_archive(&mut archive, "", &[], &[], temp_data.clone(), export_plate_idx, rels_thumbnail_written, rels_small_thumbnail_written) {
             log::error!("_add_relationships_file_to_archive failed\n");
             return Ok(false);
         }
@@ -9254,6 +9591,7 @@ impl _BBS_3MF_Exporter {
         stream.push_str(" <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\n");
         stream.push_str(" <Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/>\n");
         stream.push_str(" <Default Extension=\"png\" ContentType=\"image/png\"/>\n");
+        stream.push_str(self.m_writer.other_content_types);
         stream.push_str(" <Default Extension=\"gcode\" ContentType=\"text/x.gcode\"/>\n");
         stream.push_str("</Types>");
 
@@ -9392,8 +9730,11 @@ impl _BBS_3MF_Exporter {
         types: &[&str],
         data: PackingTemporaryData,
         export_plate_idx: i32,
+        plate_thumbnail_written: bool,
+        plate_small_thumbnail_written: bool,
     ) -> bool {
         use crate::utils::xml_escape;
+        let [middle, small] = self.m_writer.cover_thumbnail_types;
         let mut stream = String::new();
         stream.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         stream.push_str("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n");
@@ -9405,7 +9746,9 @@ impl _BBS_3MF_Exporter {
 
             if export_plate_idx < 0 {
                 //use cover image if have
-                if data._3mf_thumbnail.is_empty() {
+                // OrcaSlicer: only reference the plate thumbnail if it was written
+                if data._3mf_thumbnail.is_empty() && !plate_thumbnail_written {
+                } else if data._3mf_thumbnail.is_empty() {
                     stream.push_str(" <Relationship Target=\"/Metadata/plate_1.png\" Id=\"rel-2\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail\"/>\n");
                 } else {
                     stream.push_str(&format!(
@@ -9414,24 +9757,26 @@ impl _BBS_3MF_Exporter {
                     ));
                 }
 
-                if data._3mf_printer_thumbnail_middle.is_empty() {
-                    stream.push_str(" <Relationship Target=\"/Metadata/plate_1.png\" Id=\"rel-4\" Type=\"http://schemas.bambulab.com/package/2021/cover-thumbnail-middle\"/>\n");
+                if data._3mf_printer_thumbnail_middle.is_empty() && !plate_thumbnail_written {
+                } else if data._3mf_printer_thumbnail_middle.is_empty() {
+                    stream.push_str(&format!(" <Relationship Target=\"/Metadata/plate_1.png\" Id=\"rel-4\" Type=\"{middle}\"/>\n"));
                 } else {
                     stream.push_str(&format!(
-                        " <Relationship Target=\"/{}\" Id=\"rel-4\" Type=\"http://schemas.bambulab.com/package/2021/cover-thumbnail-middle\"/>\n",
+                        " <Relationship Target=\"/{}\" Id=\"rel-4\" Type=\"{middle}\"/>\n",
                         xml_escape(&data._3mf_printer_thumbnail_middle, false)
                     ));
                 }
 
-                if data._3mf_printer_thumbnail_small.is_empty() {
-                    stream.push_str("<Relationship Target=\"/Metadata/plate_1_small.png\" Id=\"rel-5\" Type=\"http://schemas.bambulab.com/package/2021/cover-thumbnail-small\"/>\n");
+                if data._3mf_printer_thumbnail_small.is_empty() && !plate_small_thumbnail_written {
+                } else if data._3mf_printer_thumbnail_small.is_empty() {
+                    stream.push_str(&format!("<Relationship Target=\"/Metadata/plate_1_small.png\" Id=\"rel-5\" Type=\"{small}\"/>\n"));
                 } else {
                     stream.push_str(&format!(
-                        " <Relationship Target=\"/{}\" Id=\"rel-5\" Type=\"http://schemas.bambulab.com/package/2021/cover-thumbnail-small\"/>\n",
+                        " <Relationship Target=\"/{}\" Id=\"rel-5\" Type=\"{small}\"/>\n",
                         xml_escape(&data._3mf_printer_thumbnail_small, false)
                     ));
                 }
-            } else {
+            } else if plate_thumbnail_written {
                 //always use plate thumbnails
                 let thumbnail_file_str = format!("Metadata/plate_{}.png", export_plate_idx + 1);
                 stream.push_str(&format!(
@@ -9441,15 +9786,17 @@ impl _BBS_3MF_Exporter {
 
                 let thumbnail_file_str = format!("Metadata/plate_{}.png", export_plate_idx + 1);
                 stream.push_str(&format!(
-                    " <Relationship Target=\"/{}\" Id=\"rel-4\" Type=\"http://schemas.bambulab.com/package/2021/cover-thumbnail-middle\"/>\n",
+                    " <Relationship Target=\"/{}\" Id=\"rel-4\" Type=\"{middle}\"/>\n",
                     xml_escape(&thumbnail_file_str, false)
                 ));
 
-                let thumbnail_file_str = format!("Metadata/plate_{}_small.png", export_plate_idx + 1);
-                stream.push_str(&format!(
-                    " <Relationship Target=\"/{}\" Id=\"rel-5\" Type=\"http://schemas.bambulab.com/package/2021/cover-thumbnail-small\"/>\n",
-                    xml_escape(&thumbnail_file_str, false)
-                ));
+                if plate_small_thumbnail_written {
+                    let thumbnail_file_str = format!("Metadata/plate_{}_small.png", export_plate_idx + 1);
+                    stream.push_str(&format!(
+                        " <Relationship Target=\"/{}\" Id=\"rel-5\" Type=\"{small}\"/>\n",
+                        xml_escape(&thumbnail_file_str, false)
+                    ));
+                }
             }
         } else if targets.is_empty() {
             return false;
@@ -9504,8 +9851,8 @@ impl _BBS_3MF_Exporter {
             reset_stream(&mut stream);
             stream.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
             stream.push_str(&format!(
-                "<{} unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" xmlns:BambuStudio=\"http://schemas.bambulab.com/package/2021\"",
-                MODEL_TAG
+                "<{} unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\"{}",
+                MODEL_TAG, self.m_writer.own_namespace
             ));
             if self.m_production_ext {
                 stream.push_str(" xmlns:p=\"http://schemas.microsoft.com/3dmanufacturing/production/2015/06\" requiredextensions=\"p\"");
@@ -9559,18 +9906,22 @@ impl _BBS_3MF_Exporter {
                 if let Some(mi) = &model.model_info {
                     metadata_item_map = mi.metadata_items.clone();
                 }
+                // Snapmaker Orca's bbs_3mf.cpp:6631-6640
+                metadata_item_map.retain(|key, _| !self.m_writer.drops_metadata_of.iter().any(|prefix| key.starts_with(prefix)));
 
                 metadata_item_map.insert(BBL_MODEL_NAME_TAG.to_string(), xml_escape(&name, false));
                 metadata_item_map.insert(BBL_ORIGIN_TAG.to_string(), xml_escape(&origin, false));
                 metadata_item_map.insert(BBL_DESIGNER_TAG.to_string(), xml_escape(&user_name, false));
-                metadata_item_map.insert(BBL_DESIGNER_USER_ID_TAG.to_string(), user_id.clone());
+                metadata_item_map.insert(BBL_DESIGNER_USER_ID_TAG.to_string(), if self.m_writer.private_metadata { String::new() } else { user_id.clone() });
                 metadata_item_map.insert(BBL_DESIGNER_COVER_FILE_TAG.to_string(), xml_escape(&design_cover, false));
                 metadata_item_map.insert(BBL_DESCRIPTION_TAG.to_string(), xml_escape(&description, false));
                 metadata_item_map.insert(BBL_COPYRIGHT_NORMATIVE_TAG.to_string(), xml_escape(&copyright, false));
                 metadata_item_map.insert(BBL_LICENSE_TAG.to_string(), xml_escape(&license, false));
-                metadata_item_map.insert(BBL_PROFILE_TITLE_TAG.to_string(), xml_escape(&profile_title, false));
-                metadata_item_map.insert(BBL_PROFILE_COVER_TAG.to_string(), xml_escape(&profile_cover, false));
-                metadata_item_map.insert(BBL_PROFILE_DESCRIPTION_TAG.to_string(), xml_escape(&profile_description, false));
+                if !self.m_writer.private_metadata {
+                    metadata_item_map.insert(BBL_PROFILE_TITLE_TAG.to_string(), xml_escape(&profile_title, false));
+                    metadata_item_map.insert(BBL_PROFILE_COVER_TAG.to_string(), xml_escape(&profile_cover, false));
+                    metadata_item_map.insert(BBL_PROFILE_DESCRIPTION_TAG.to_string(), xml_escape(&profile_description, false));
+                }
 
                 /* save model info */
                 if !model_id.is_empty() {
@@ -9580,12 +9931,13 @@ impl _BBS_3MF_Exporter {
 
                 let date = crate::time::utc_timestamp(crate::time::get_current_time_utc());
                 // keep only the date part of the string
-                let date = date[..date.len().min(10)].to_string();
+                // OrcaSlicer: PRIVACY: do not store creation & modification date in 3mf
+                let date = if self.m_writer.private_metadata { String::new() } else { date[..date.len().min(10)].to_string() };
                 metadata_item_map.insert(BBL_CREATION_DATE_TAG.to_string(), date.clone());
                 metadata_item_map.insert(BBL_MODIFICATION_TAG.to_string(), date);
-                metadata_item_map.insert(BBL_APPLICATION_TAG.to_string(), format!("{}-{}", crate::utils::slic3r_app_key(), crate::engine::engine().app_version()));
+                metadata_item_map.insert(BBL_APPLICATION_TAG.to_string(), (self.m_writer.application)());
             }
-            metadata_item_map.insert(BBS_3MF_VERSION.to_string(), VERSION_BBS_3MF.to_string());
+            metadata_item_map.insert(self.m_writer.version_key.to_string(), VERSION_BBS_3MF.to_string());
 
             if !model.mk_name.is_empty() {
                 metadata_item_map.insert(BBL_MAKERLAB_TAG.to_string(), xml_escape(&model.mk_name, false));
@@ -9597,7 +9949,7 @@ impl _BBS_3MF_Exporter {
             }
 
             /*for ml*/
-            if model.mk_name.is_empty() && !model.makerlab_name.is_empty() {
+            if !self.m_writer.private_metadata && model.mk_name.is_empty() && !model.makerlab_name.is_empty() {
                 metadata_item_map.insert(BBL_MAKERLAB_NAME.to_string(), model.makerlab_name.clone());
                 metadata_item_map.insert(BBL_MAKERLAB_REGION.to_string(), model.makerlab_region.clone());
                 metadata_item_map.insert(BBL_MAKERLAB_ID.to_string(), model.makerlab_id.clone());
@@ -9614,6 +9966,10 @@ impl _BBS_3MF_Exporter {
             for (k, v) in &metadata_item_map {
                 log::info!("bbs_3mf: save key= {}, value = {}", k, v);
                 stream.push_str(&format!(" <{} name=\"{}\">{}</{}>\n", METADATA_TAG, k, xml_escape(v, false), METADATA_TAG));
+                // OrcaSlicer's bbs_3mf.cpp:7315-7322
+                if let Some((key, version)) = self.m_writer.version_after_application.filter(|_| k == BBL_APPLICATION_TAG) {
+                    stream.push_str(&format!(" <{METADATA_TAG} name=\"{key}\">{}</{METADATA_TAG}>\n", xml_escape(version, false)));
+                }
             }
 
             stream.push_str(&format!(" <{}>\n", RESOURCES_TAG));
@@ -9663,7 +10019,7 @@ impl _BBS_3MF_Exporter {
                 object_key = obj_idx;
 
                 if self.m_split_model {
-                    let filename = format!("3D/Objects/object_{}.model", backup_id);
+                    let filename = (self.m_writer.object_file_name)(&model.objects[obj_idx].name, backup_id);
                     objects_data.get_mut(&object_key).unwrap().sub_path = format!("/{}", filename);
                     object_paths.push(filename);
                 }
@@ -9786,6 +10142,8 @@ impl _BBS_3MF_Exporter {
             &["http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"],
             PackingTemporaryData::new(),
             -1,
+            false,
+            false,
         );
 
         if !self.m_from_backup_save {
@@ -9915,7 +10273,7 @@ impl _BBS_3MF_Exporter {
                 return false;
             }
 
-            let type_ = if volume.type_() == ModelVolumeType::ModelPart { "model" } else { "other" };
+            let type_ = if !self.m_writer.bambu_object_data || volume.type_() == ModelVolumeType::ModelPart { "model" } else { "other" };
 
             output_buffer.push_str("  <");
             output_buffer.push_str(OBJECT_TAG);
@@ -9989,12 +10347,13 @@ impl _BBS_3MF_Exporter {
                 }
 
                 let custom_fuzzy_skin_string = volume.fuzzy_skin_facets.get_triangle_as_string(i as i32);
-                if !custom_fuzzy_skin_string.is_empty() {
-                    output_buffer.push(' ');
-                    output_buffer.push_str(CUSTOM_FUZZY_SKIN_ATTR);
-                    output_buffer.push_str("=\"");
-                    output_buffer.push_str(&custom_fuzzy_skin_string);
-                    output_buffer.push('"');
+                let write_fuzzy_skin = |output_buffer: &mut String| {
+                    if !custom_fuzzy_skin_string.is_empty() {
+                        output_buffer.push_str(&format!(" {CUSTOM_FUZZY_SKIN_ATTR}=\"{custom_fuzzy_skin_string}\""));
+                    }
+                };
+                if self.m_writer.bambu_object_data {
+                    write_fuzzy_skin(&mut output_buffer);
                 }
 
                 let custom_seam_data_string = volume.seam_facets.get_triangle_as_string(i as i32);
@@ -10013,6 +10372,10 @@ impl _BBS_3MF_Exporter {
                     output_buffer.push_str("=\"");
                     output_buffer.push_str(&mmu_painting_data_string);
                     output_buffer.push('"');
+                }
+                // OrcaSlicer's bbs_3mf.cpp:7800-7808 and Snapmaker Orca's write it last
+                if !self.m_writer.bambu_object_data {
+                    write_fuzzy_skin(&mut output_buffer);
                 }
 
                 // BBS — FIDELITY-NOTE: `its.properties` (FaceProperty) is not carried by the crate's
@@ -10085,12 +10448,15 @@ impl _BBS_3MF_Exporter {
     }
 
     /// bbs_3mf.cpp:8249-8282
-    fn _add_layer_height_profile_file_to_archive(&mut self, archive: &mut MzZipWriter, model: &Model) -> bool {
+    fn _add_layer_height_profile_file_to_archive(&mut self, archive: &mut MzZipWriter, model: &Model, objects_data: &ObjectToObjectDataMap) -> bool {
         let mut out = String::new();
 
-        let mut count: u32 = 0;
-        for object in &model.objects {
-            count += 1;
+        for (index, object) in model.objects.iter().enumerate() {
+            let mut count = index as i32 + 1;
+            // Snapmaker Orca's bbs_3mf.cpp:7312-7318: by the 3MF object id that the build item references
+            if self.m_writer.layer_heights_by_object_id {
+                count = objects_data.get(&index).map_or(count, |data| data.object_id);
+            }
             let layer_height_profile = object.layer_height_profile.get();
             if layer_height_profile.len() >= 4 && layer_height_profile.len() % 2 == 0 {
                 out.push_str(&format!("object_id={}|", count));
@@ -10108,6 +10474,10 @@ impl _BBS_3MF_Exporter {
             }
         }
 
+        if !out.is_empty() && self.m_writer.layer_heights_by_object_id {
+            // Snapmaker Orca's bbs_3mf.cpp:7332-7334
+            out.insert_str(0, "layer_heights_profile_format_version=2\n");
+        }
         if !out.is_empty() && !mz_zip_writer_add_mem(archive, BBS_LAYER_HEIGHTS_PROFILE_FILE, out.as_bytes(), false) {
             self.add_error("Unable to add layer heights profile file to archive");
             log::error!("Unable to add layer heights profile file to archive\n");
@@ -10186,14 +10556,16 @@ impl _BBS_3MF_Exporter {
                 // Store the layer height profile as a single space separated list.
                 for (i, p) in brim_points.iter().enumerate() {
                     out.push_str(&format!(
-                        "{}{:.6} {:.6} {:.6} {:.6} {}",
+                        "{}{:.6} {:.6} {:.6} {:.6}",
                         if i == 0 { "" } else { " " },
                         p.pos[0] as f64,
                         p.pos[1] as f64,
                         p.pos[2] as f64,
-                        p.head_front_radius as f64,
-                        p.volume_idx
+                        p.head_front_radius as f64
                     ));
+                    if self.m_writer.bambu_object_data {
+                        out.push_str(&format!(" {}", p.volume_idx));
+                    }
                 }
                 out.push('\n');
             }
@@ -10240,8 +10612,10 @@ impl _BBS_3MF_Exporter {
         let temp_path = model.get_backup_path();
         let temp_file = format!("{}/{}", temp_path, "_temp_1.config");
         let mut export_config = config.clone();
-        crate::print_config::config_def::split_nozzle_stats_for_export(&mut export_config);
-        let _ = export_config.save_to_json(&temp_file, "project_settings", "project", crate::engine::engine().app_version());
+        if self.m_writer.bambu_object_data {
+            crate::print_config::config_def::split_nozzle_stats_for_export(&mut export_config);
+        }
+        let _ = export_config.save_to_json(&temp_file, "project_settings", "project", (self.m_writer.settings_version)());
         self._add_file_to_archive(archive, BBS_PROJECT_CONFIG_FILE, &temp_file)
     }
 
@@ -10258,7 +10632,15 @@ impl _BBS_3MF_Exporter {
         for preset in project_presets.iter_mut() {
             preset.file = format!("{}/{}", temp_path, "_temp_1.config");
             let version = preset.version.to_string();
-            let _ = preset.config.save_to_json(&preset.file, &preset.name, "project", &version);
+            if self.m_writer.names_embedded_presets_as_the_file {
+                // Write the name without the suffix that the 3mf load added. A copy keeps the caller's preset unchanged.
+                let name = preset.name_for_3mf().clone();
+                let mut config = preset.config.clone();
+                set_settings_id(&mut config, preset.r#type, &name);
+                let _ = config.save_to_json(&preset.file, &name, "project", &version);
+            } else {
+                let _ = preset.config.save_to_json(&preset.file, &preset.name, "project", &version);
+            }
 
             let dest_file;
             if preset.r#type == crate::preset::Type::TypePrint {
@@ -10289,11 +10671,12 @@ impl _BBS_3MF_Exporter {
         model: &Model,
         plate_data_list: &PlateDataPtrs,
         objects_data: &ObjectToObjectDataMap,
+        project_config: Option<&DynamicPrintConfig>,
         export_plate_idx: i32,
         save_gcode: bool,
         use_loaded_id: bool,
     ) -> bool {
-        use crate::print_config::enums::{BedType, FilamentMapMode, PrintSequence};
+        use crate::print_config::enums::{BedType, PrintSequence};
         use crate::utils::xml_escape;
 
         // Store mesh transformation in full precision, as the volumes are stored transformed and they need to be transformed back
@@ -10307,7 +10690,12 @@ impl _BBS_3MF_Exporter {
             for (_, object_data) in objects_data {
                 let obj = &model.objects[object_data.object];
                 // Output of instances count added because of github #3435, currently not used by PrusaSlicer
-                stream.push_str(&format!("  <{} {}=\"{}\">\n", OBJECT_TAG, ID_ATTR, object_data.object_id));
+                stream.push_str(&format!("  <{} {}=\"{}\"", OBJECT_TAG, ID_ATTR, object_data.object_id));
+                if self.m_writer.states_auto_drop {
+                    // OrcaSlicer's bbs_3mf.cpp:8321-8322
+                    stream.push_str(&format!(" {AUTO_DROP_ATTR}=\"{}\"", stream_bool(obj.auto_drop)));
+                }
+                stream.push_str(">\n");
 
                 // stores object's name
                 if !obj.name.is_empty() {
@@ -10338,7 +10726,9 @@ impl _BBS_3MF_Exporter {
                     ));
                 }
 
-                stream.push_str(&format!("    <{} {}=\"{}\"/>\n", METADATA_TAG, MESH_STAT_FACE_COUNT, obj.facets_count()));
+                if self.m_writer.bambu_object_data {
+                    stream.push_str(&format!("    <{} {}=\"{}\"/>\n", METADATA_TAG, MESH_STAT_FACE_COUNT, obj.facets_count()));
+                }
 
                 for (vi, volume) in obj.volumes.iter().enumerate() {
                     let it = match object_data.volumes_object_id.get(&vi) {
@@ -10347,7 +10737,7 @@ impl _BBS_3MF_Exporter {
                     };
                     // stores volume's stable cross-model part GUID (assembly view independent model).
                     // Assign one to every model part now so the identity persists across reloads.
-                    if volume.is_model_part() {
+                    if self.m_writer.bambu_object_data && volume.is_model_part() {
                         volume.ensure_part_guid(false);
                     }
 
@@ -10362,7 +10752,7 @@ impl _BBS_3MF_Exporter {
                     // Older slicers must recognize the base type even when they ignore seam metadata (OrcaSlicer's bbs_3mf.cpp 8351-8356).
                     let stored_type = if volume.is_precise_seam() { ModelVolumeType::ParameterModifier } else { volume.type_() };
                     stream.push_str(&format!("{}=\"{}\"", SUBTYPE_ATTR, ModelVolume::type_to_string(stored_type)));
-                    if !volume.part_guid().is_empty() {
+                    if self.m_writer.bambu_object_data && !volume.part_guid().is_empty() {
                         stream.push_str(&format!(" {}=\"{}\"", PART_GUID_KEY, xml_escape(&volume.part_guid(), false)));
                     }
                     stream.push_str(">\n");
@@ -10398,7 +10788,11 @@ impl _BBS_3MF_Exporter {
 
                     // stores volume's source data
                     {
-                        let file_path = get_dealed_platform_path(&volume.source.input_file);
+                        let file_path = if self.m_writer.source_paths_as_stated {
+                            std::path::PathBuf::from(&volume.source.input_file)
+                        } else {
+                            get_dealed_platform_path(&volume.source.input_file)
+                        };
                         let input_file = xml_escape(
                             &if self.m_fullpath_sources {
                                 volume.source.input_file.clone()
@@ -10441,34 +10835,44 @@ impl _BBS_3MF_Exporter {
                         }
                     }
 
+                    // stores the merge group id (Snapmaker Orca's bbs_3mf.cpp:7692-7695; no reader of another engine reads one)
+                    if volume.merged_group_id != 0 {
+                        stream.push_str(&format!("      <{METADATA_TAG} {KEY_ATTR}=\"{MERGED_GROUP_ID_KEY}\" {VALUE_ATTR}=\"{}\"/>\n", volume.merged_group_id));
+                    }
+
                     // stores volume's config data
                     for key in volume.config.keys() {
                         use crate::config::ConfigBase;
                         // Seam settings are inactive but must survive changing the helper back into a part/modifier.
                         let dormant = if volume.is_precise_seam() { PRECISE_SEAM_CONFIG_PREFIX } else { "" };
-                        stream.push_str(&format!(
-                            "      <{} {}=\"{dormant}{}\" {}=\"{}\"/>\n",
-                            METADATA_TAG,
-                            KEY_ATTR,
-                            key,
-                            VALUE_ATTR,
-                            volume.config.get().opt_serialize(&key).unwrap_or_default()
-                        ));
+                        let mut value = volume.config.get().opt_serialize(&key).unwrap_or_default();
+                        if self.m_writer.escapes_part_settings {
+                            // OrcaSlicer's bbs_3mf.cpp:8410-8411
+                            value = crate::utils::xml_escape_double_quotes_attribute_value(&value);
+                        }
+                        stream.push_str(&format!("      <{METADATA_TAG} {KEY_ATTR}=\"{dormant}{key}\" {VALUE_ATTR}=\"{value}\"/>\n"));
                     }
 
-                    // bbs_3mf.cpp:8722-8724 `to_xml(stream, *es, *volume, archive, m_fullpath_sources)`
-                    // FIDELITY-NOTE: the crate's ModelVolume keeps whether an emboss shape is set, not
-                    // the shape, so no BambuStudioShape element is written.
+                    // bbs_3mf.cpp:8722-8724
+                    if let Some(es) = &volume.emboss_shape {
+                        emboss_shape_to_xml(&mut stream, es, volume, archive, self.m_fullpath_sources, self.m_writer);
+                    }
+
+                    if let Some(tc) = &volume.text_configuration {
+                        text_configuration_to_xml(&mut stream, tc);
+                    }
 
                     let text_info = volume.get_text_info();
-                    if !text_info.m_text.is_empty() {
+                    if self.m_writer.bambu_object_data && !text_info.m_text.is_empty() {
                         _add_text_info_to_archive(&mut stream, text_info);
                     }
 
                     // stores mesh's statistics
                     let stats = volume.mesh().stats().repaired_errors;
                     stream.push_str(&format!("      <{} ", MESH_STAT_TAG));
-                    stream.push_str(&format!("{}=\"{}\" ", MESH_STAT_FACE_COUNT, volume.mesh().facets_count()));
+                    if self.m_writer.bambu_object_data {
+                        stream.push_str(&format!("{}=\"{}\" ", MESH_STAT_FACE_COUNT, volume.mesh().facets_count()));
+                    }
                     stream.push_str(&format!("{}=\"{}\" ", MESH_STAT_EDGES_FIXED, stats.edges_fixed));
                     stream.push_str(&format!("{}=\"{}\" ", MESH_STAT_DEGENERATED_FACETS, stats.degenerate_facets));
                     stream.push_str(&format!("{}=\"{}\" ", MESH_STAT_FACETS_REMOVED, stats.facets_removed));
@@ -10588,42 +10992,7 @@ impl _BBS_3MF_Exporter {
                     ));
                 }
 
-                //filament map related
-                let filament_map_mode_opt = plate_data.config.option("filament_map_mode");
-                let filament_map_mode_names = crate::config::ConfigOptionEnum::<FilamentMapMode>::get_enum_names();
-                if let Some(opt) = filament_map_mode_opt {
-                    let v = opt.get_int().unwrap_or(0);
-                    if v >= 0 && filament_map_mode_names.len() > v as usize {
-                        stream.push_str(&format!(
-                            "    <{} {}=\"{}\" {}=\"{}\"/>\n",
-                            METADATA_TAG,
-                            KEY_ATTR,
-                            FILAMENT_MAP_MODE_ATTR,
-                            VALUE_ATTR,
-                            filament_map_mode_names[v as usize]
-                        ));
-                    }
-                }
-
-                // filament map override global settings only when group mode overrides the global settings
-                if filament_map_mode_opt.is_some() {
-                    if let Some(values) = ints("filament_map") {
-                        stream.push_str(&format!("    <{} {}=\"{}\" {}=\"{}\"/>\n", METADATA_TAG, KEY_ATTR, FILAMENT_MAP_ATTR, VALUE_ATTR, join_space(&values)));
-                    }
-                }
-
-                if filament_map_mode_opt.is_some() {
-                    if let Some(values) = ints("filament_volume_map") {
-                        stream.push_str(&format!(
-                            "    <{} {}=\"{}\" {}=\"{}\"/>\n",
-                            METADATA_TAG,
-                            KEY_ATTR,
-                            FILAMENT_VOL_MAP_ATTR,
-                            VALUE_ATTR,
-                            join_space(&values)
-                        ));
-                    }
-                }
+                (self.m_writer.filament_map_lines)(&mut stream, &plate_data.config, project_config);
             }
 
             if save_gcode {
@@ -10700,7 +11069,7 @@ impl _BBS_3MF_Exporter {
                             let inst = &model.objects[o].instances[inst_id as usize];
                             if use_loaded_id && inst.loaded_id > 0 {
                                 identify_id = inst.loaded_id as i32;
-                                if identify_id as u32 & 0xFF00_0000 != 0 {
+                                if self.m_writer.bambu_object_data && identify_id as u32 & 0xFF00_0000 != 0 {
                                     log::info!("identify_id {}, too big, limit the high bits to 0\n", identify_id);
                                     identify_id &= 0x00FF_FFFF;
                                 }
@@ -10728,9 +11097,11 @@ impl _BBS_3MF_Exporter {
                 archive,
                 BBS_MODEL_CONFIG_RELS_FILE,
                 &gcode_paths,
-                &["http://schemas.bambulab.com/package/2021/gcode"],
+                &[self.m_writer.gcode_type],
                 PackingTemporaryData::new(),
                 export_plate_idx,
+                false,
+                false,
             );
         }
 
@@ -10740,7 +11111,8 @@ impl _BBS_3MF_Exporter {
             for (_, object_data) in objects_data {
                 let obj = &model.objects[object_data.object];
                 for instance_idx in 0..obj.instances.len() {
-                    if obj.instances[instance_idx].is_assemble_initialized() {
+                    let instance = &obj.instances[instance_idx];
+                    if instance.is_assemble_initialized() && (self.m_writer.may_store_assembly)(&instance.get_assemble_transformation().matrix(), &instance.get_offset_to_assembly()) {
                         stream.push_str(&format!("   <{} {}=\"{}\" ", ASSEMBLE_ITEM_TAG, OBJECT_ID_ATTR, object_data.object_id));
                         stream.push_str(&format!("{}=\"{}\" {}=\"", INSTANCEID_ATTR, instance_idx, TRANSFORM_ATTR));
                         let assemble_trans = obj.instances[instance_idx].get_assemble_transformation().matrix();
@@ -10768,7 +11140,7 @@ impl _BBS_3MF_Exporter {
                 }
                 // BBS: per-volume assemble transformation. Stored as additional <assemble_item>
                 for (volume_idx, mv) in obj.volumes.iter().enumerate() {
-                    if !mv.is_assemble_initialized() {
+                    if !self.m_writer.bambu_object_data || !mv.is_assemble_initialized() {
                         continue;
                     }
                     stream.push_str(&format!("   <{} {}=\"{}\" ", ASSEMBLE_ITEM_TAG, OBJECT_ID_ATTR, object_data.object_id));
@@ -10807,6 +11179,9 @@ impl _BBS_3MF_Exporter {
         let mut object_cnt: u32 = 0;
         for object in &model.objects {
             object_cnt += 1;
+            if !self.m_writer.bambu_object_data && !object.is_cut() {
+                continue;
+            }
             let obj_tree = tree.add("objects.object", "");
 
             obj_tree.put("<xmlattr>.id", &object_cnt.to_string());
@@ -10824,8 +11199,10 @@ impl _BBS_3MF_Exporter {
                     let connectors_tree = obj_tree.add("connectors.connector", "");
                     connectors_tree.put("<xmlattr>.volume_id", &volume_idx.to_string());
                     connectors_tree.put("<xmlattr>.type", &(volume.cut_info.connector_type as i32).to_string());
-                    connectors_tree.put("<xmlattr>.radius", &ptree_float(volume.cut_info.radius));
-                    connectors_tree.put("<xmlattr>.height", &ptree_float(volume.cut_info.height));
+                    if self.m_writer.bambu_object_data {
+                        connectors_tree.put("<xmlattr>.radius", &ptree_float(volume.cut_info.radius));
+                        connectors_tree.put("<xmlattr>.height", &ptree_float(volume.cut_info.height));
+                    }
                     connectors_tree.put("<xmlattr>.r_tolerance", &ptree_float(volume.cut_info.radius_tolerance));
                     connectors_tree.put("<xmlattr>.h_tolerance", &ptree_float(volume.cut_info.height_tolerance));
                 }
@@ -10869,6 +11246,11 @@ impl _BBS_3MF_Exporter {
         use crate::print_config::config_def::{get_ams_load_times, get_ams_time_types, get_ams_type_name, get_ams_unload_times, multi_nozzle_diameter_mode_enabled};
         use crate::utils::xml_escape;
 
+        if let Some(slice_info) = self.m_writer.slice_info {
+            let stream = slice_info(&SliceInfoParams { model, plate_data_list, config, use_loaded_id: self.m_use_loaded_id })?;
+            return Ok(self._add_slice_info_to_archive(archive, &stream));
+        }
+
         // Store mesh transformation in full precision, as the volumes are stored transformed and they need to be transformed back
         // when loaded as accurately as possible.
         // `std::fixed << std::setprecision(2)`: every floating point value is written with two decimals
@@ -10898,17 +11280,7 @@ impl _BBS_3MF_Exporter {
             //plate index
             stream.push_str(&format!("    <{} {}=\"{}\" {}=\"{}\"/>\n", METADATA_TAG, KEY_ATTR, PLATE_IDX_ATTR, VALUE_ATTR, plate_data.plate_index + 1));
 
-            let mut timelapse_type = match config.opt_enum::<crate::print_config::enums::TimelapseType>("timelapse_type") {
-                Ok(t) => t as i32,
-                // the C++ dereferences a missing option
-                Err(e) => return Err(Bbs3mfException(e.to_string())),
-            };
-            for w in &plate_data.warnings {
-                if w.msg == NOT_GENERATE_TIMELAPSE {
-                    timelapse_type = -1;
-                    break;
-                }
-            }
+            let timelapse_type = plate_timelapse_type(plate_data, config)?;
 
             let mut extruder_types: Vec<i32> = Vec::new();
             if let Some(opt) = config.option("extruder_type").and_then(|o| o.as_any().downcast_ref::<crate::config::ConfigOptionEnumsGeneric>()) {
@@ -10933,14 +11305,21 @@ impl _BBS_3MF_Exporter {
             if let Some(opt) = nozzle_diameter_option {
                 nozzle_diameters_str = opt.serialize().unwrap_or_default();
             }
-            // slice_filaments_info is ascending by slot and already carries each used filament's nozzle diameter.
-            if multi_nozzle_diameter_mode_enabled(config) && nozzle_diameter_option.is_some() && !plate_data.slice_filaments_info.is_empty() {
-                let diameter = plate_data.slice_filaments_info[0].nozzle_diameter;
-                if diameter > 0.0 {
-                    nozzle_diameters_str = crate::config::ConfigOptionFloatsNullable::with_size(nozzle_diameter_option.unwrap().values.len(), diameter)
-                        .serialize()
-                        .unwrap_or_default();
+            // In multi-diameter mode the config's nozzle_diameter is only the slicing baseline. Several extruders: each one the
+            // slice used reports the diameter of its used nozzle, another one keeps the baseline. One extruder: it reports the
+            // diameter of its first filament, which slice_filaments_info lists ascending by slot (9177-9199).
+            if let Some(option) = nozzle_diameter_option.filter(|_| multi_nozzle_diameter_mode_enabled(config)) {
+                let mut diameters = crate::config::ConfigOptionFloatsNullable::from_values(option.values.clone());
+                if diameters.values.len() > 1 {
+                    for nozzle in plate_data.nozzle_group_result.iter().flat_map(|result| result.get_used_nozzles_in_extruder(-1)) {
+                        if let Some(diameter) = usize::try_from(nozzle.extruder_id).ok().and_then(|extruder| diameters.values.get_mut(extruder)) {
+                            *diameter = atof(&nozzle.diameter);
+                        }
+                    }
+                } else if let Some(first) = plate_data.slice_filaments_info.first().filter(|first| first.nozzle_diameter > 0.0) {
+                    diameters.values.fill(first.nozzle_diameter);
                 }
+                nozzle_diameters_str = diameters.serialize().unwrap_or_default();
             }
 
             stream.push_str(&format!("    <{} {}=\"{}\" {}=\"{}\"/>\n", METADATA_TAG, KEY_ATTR, PRINTER_MODEL_ID_ATTR, VALUE_ATTR, plate_data.printer_model_id));
@@ -11110,30 +11489,8 @@ impl _BBS_3MF_Exporter {
                 ));
             }
 
-            // Mixed (virtual) filaments used by this plate. These are resolved to physical
-            // components before g-code statistics, so they are not present in the <filament>
-            // list above and are recorded separately here.
-            for it in &plate_data.mixed_filaments_info {
-                stream.push_str(&format!(
-                    "    <{} {}=\"{}\" {}=\"{}\" {}=\"{}\" {}=\"{}\"/>\n",
-                    MIXED_FILAMENT_TAG,
-                    FILAMENT_ID_TAG,
-                    it.id,
-                    FILAMENT_TYPE_TAG,
-                    it.type_,
-                    FILAMENT_COLOR_TAG,
-                    it.color,
-                    MIXED_FILAMENT_COMPONENTS_TAG,
-                    it.components
-                ));
-            }
-
-            for it in &plate_data.warnings {
-                stream.push_str(&format!(
-                    "    <{} msg=\"{}\" level=\"{}\" error_code =\"{}\"  />\n",
-                    SLICE_WARNING_TAG, it.msg, it.level, it.error_code
-                ));
-            }
+            mixed_filament_lines(&mut stream, plate_data);
+            slice_warning_lines(&mut stream, plate_data);
 
             if let Some(g) = &plate_data.nozzle_group_result {
                 // 获取使用的所有逻辑喷嘴
@@ -11182,35 +11539,7 @@ impl _BBS_3MF_Exporter {
                 }
             }
 
-            if !plate_data.layer_filaments.is_empty() {
-                stream.push_str(&format!("    <{}>\n", LAYER_FILAMENT_LISTS_TAG));
-                // FIDELITY-NOTE: the C++ iterates an unordered_map (its own hash order); the port
-                // writes the lists ordered by their filament sequence.
-                let mut entries: Vec<(&Vec<u32>, &Vec<(i32, i32)>)> = plate_data.layer_filaments.iter().collect();
-                entries.sort_by(|a, b| a.0.cmp(b.0));
-                for (sequence, ranges) in entries {
-                    // key
-                    let mut key_stream = String::new();
-                    add_vector(&mut key_stream, sequence);
-
-                    // value
-                    let mut value_stream = String::new();
-                    for (i, r) in ranges.iter().enumerate() {
-                        value_stream.push_str(&r.0.to_string());
-                        value_stream.push(' ');
-                        value_stream.push_str(&r.1.to_string());
-                        if i != ranges.len() - 1 {
-                            value_stream.push(',');
-                        }
-                    }
-
-                    stream.push_str(&format!(
-                        "      <{} filament_list=\"{}\" layer_ranges=\"{}\" />\n",
-                        LAYER_FILAMENT_LIST_TAG, key_stream, value_stream
-                    ));
-                }
-                stream.push_str(&format!("    </{}>\n", LAYER_FILAMENT_LISTS_TAG));
-            }
+            layer_filament_lines(&mut stream, plate_data);
 
             if !plate_data.pause_printing.is_empty() {
                 stream.push_str(&format!("    <{}>\n", PAUSE_LIST_TAG));
@@ -11235,13 +11564,17 @@ impl _BBS_3MF_Exporter {
         }
         stream.push_str(&format!("</{}>\n", CONFIG_TAG));
 
+        Ok(self._add_slice_info_to_archive(archive, &stream))
+    }
+
+    fn _add_slice_info_to_archive(&mut self, archive: &mut MzZipWriter, stream: &str) -> bool {
         if !mz_zip_writer_add_mem(archive, SLICE_INFO_CONFIG_FILE, stream.as_bytes(), false) {
             self.add_error("Unable to add model config file to archive");
             log::error!("store  slice-info to 3mf,  length {}, failed\n", stream.len());
-            return Ok(false);
+            return false;
         }
 
-        Ok(true)
+        true
     }
 
     /// bbs_3mf.cpp:9317-9379
@@ -11498,6 +11831,141 @@ impl _BBS_3MF_Exporter {
     }
 }
 
+/// `Preset.cpp` (Bambu Studio 7aff212) `void set_settings_id(DynamicPrintConfig &config, Preset::Type type, const std::string &name)`
+fn set_settings_id(config: &mut DynamicPrintConfig, r#type: crate::preset::Type, name: &str) {
+    use crate::config::{ConfigBase, ConfigOptionString, ConfigOptionStrings};
+    match r#type {
+        crate::preset::Type::TypePrint => {
+            config.set_key_value("print_settings_id", Box::new(ConfigOptionString::with_value(name.to_string())));
+        }
+        crate::preset::Type::TypeFilament => {
+            config.set_key_value("filament_settings_id", Box::new(ConfigOptionStrings::from_values(vec![name.to_string()])));
+        }
+        crate::preset::Type::TypePrinter => {
+            config.set_key_value("printer_settings_id", Box::new(ConfigOptionString::with_value(name.to_string())));
+        }
+        _ => {}
+    }
+}
+
+/// What an engine's own slice information is made of ([`crate::engine::ProjectWriter::slice_info`]).
+pub struct SliceInfoParams<'a> {
+    pub model: &'a Model,
+    pub plate_data_list: &'a PlateDataPtrs,
+    pub config: &'a DynamicPrintConfig,
+    pub use_loaded_id: bool,
+}
+
+impl<'a> SliceInfoParams<'a> {
+    /// The instances of a plate that the model has, each with the place of its object and the id it is written with.
+    pub fn instances_of(&self, plate_data: &PlateData) -> Vec<(i32, &'a crate::model::ModelObject, i32)> {
+        let model: &'a Model = self.model;
+        let mut instances = Vec::new();
+        for &(obj_id, inst_id) in &plate_data.objects_and_instances {
+            let Some(object) = usize::try_from(obj_id).ok().and_then(|at| model.objects.get(at)) else {
+                log::warn!("invalid object id {obj_id}\n");
+                continue;
+            };
+            let Some(instance) = usize::try_from(inst_id).ok().and_then(|at| object.instances.get(at)) else {
+                log::warn!("invalid instance id {inst_id}\n");
+                continue;
+            };
+            let loaded = self.use_loaded_id && instance.loaded_id > 0;
+            instances.push((obj_id, object, if loaded { instance.loaded_id as i32 } else { instance.id().id as i32 }));
+        }
+        instances
+    }
+}
+
+/// The start of the slice information: the header with its items.
+pub fn slice_header_lines(stream: &mut String, items: &[(&str, &str)]) {
+    stream.push_str(&format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<{CONFIG_TAG}>\n  <{SLICE_HEADER_TAG}>\n"));
+    for (key, value) in items {
+        stream.push_str(&format!("    <{SLICE_HEADER_ITEM_TAG} {KEY_ATTR}=\"{key}\" {VALUE_ATTR}=\"{value}\"/>\n"));
+    }
+    stream.push_str(&format!("  </{SLICE_HEADER_TAG}>\n"));
+}
+
+/// The time-lapse type a plate states: -1 where the slicing warned that it makes none.
+pub fn plate_timelapse_type(plate_data: &PlateData, config: &DynamicPrintConfig) -> Result<i32, Bbs3mfException> {
+    // the C++ dereferences a missing option
+    let timelapse_type = config.opt_enum::<crate::print_config::enums::TimelapseType>("timelapse_type").map_err(|e| Bbs3mfException(e.to_string()))?;
+    let none = plate_data.warnings.iter().any(|warning| warning.msg == NOT_GENERATE_TIMELAPSE);
+    Ok(if none { -1 } else { timelapse_type as i32 })
+}
+
+/// An object of a plate in the slice information.
+pub fn slice_object_line(stream: &mut String, plate_data: &PlateData, identify_id: i32, name: &str) {
+    let skipped = plate_data.skipped_objects.iter().any(|&s| s as i64 == identify_id as i64);
+    stream.push_str(&format!(
+        "    <{OBJECT_TAG} {IDENTIFYID_ATTR}=\"{identify_id}\" {NAME_ATTR}=\"{}\" {SKIPPED_ATTR}=\"{}\" />\n",
+        crate::utils::xml_escape(name, false),
+        stream_boolalpha(skipped)
+    ));
+}
+
+/// Mixed (virtual) filaments used by this plate. These are resolved to physical components before g-code statistics, so they are
+/// not present in the `<filament>` list and are recorded separately.
+pub fn mixed_filament_lines(stream: &mut String, plate_data: &PlateData) {
+    for it in &plate_data.mixed_filaments_info {
+        stream.push_str(&format!(
+            "    <{MIXED_FILAMENT_TAG} {FILAMENT_ID_TAG}=\"{}\" {FILAMENT_TYPE_TAG}=\"{}\" {FILAMENT_COLOR_TAG}=\"{}\" {MIXED_FILAMENT_COMPONENTS_TAG}=\"{}\"/>\n",
+            it.id, it.type_, it.color, it.components
+        ));
+    }
+}
+
+/// What the slicing warned of.
+pub fn slice_warning_lines(stream: &mut String, plate_data: &PlateData) {
+    for it in &plate_data.warnings {
+        stream.push_str(&format!("    <{SLICE_WARNING_TAG} msg=\"{}\" level=\"{}\" error_code =\"{}\"  />\n", it.msg, it.level, it.error_code));
+    }
+}
+
+/// The filaments of the layers.
+pub fn layer_filament_lines(stream: &mut String, plate_data: &PlateData) {
+    if plate_data.layer_filaments.is_empty() {
+        return;
+    }
+    stream.push_str(&format!("    <{LAYER_FILAMENT_LISTS_TAG}>\n"));
+    // FIDELITY-NOTE: the C++ iterates an unordered_map (its own hash order); the port writes the lists ordered by their
+    // filament sequence.
+    let mut entries: Vec<(&Vec<u32>, &Vec<(i32, i32)>)> = plate_data.layer_filaments.iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(b.0));
+    for (sequence, ranges) in entries {
+        let mut key_stream = String::new();
+        add_vector(&mut key_stream, sequence);
+        let ranges = ranges.iter().map(|(first, last)| format!("{first} {last}")).collect::<Vec<_>>().join(",");
+        stream.push_str(&format!("      <{LAYER_FILAMENT_LIST_TAG} filament_list=\"{key_stream}\" layer_ranges=\"{ranges}\" />\n"));
+    }
+    stream.push_str(&format!("    </{LAYER_FILAMENT_LISTS_TAG}>\n"));
+}
+
+/// `<metadata key=".." value=".."/>` of a plate or of its slice.
+pub fn plate_metadata_line(stream: &mut String, key: &str, value: impl std::fmt::Display) {
+    stream.push_str(&format!("    <{METADATA_TAG} {KEY_ATTR}=\"{key}\" {VALUE_ATTR}=\"{value}\"/>\n"));
+}
+
+/// bbs_3mf.cpp, `_add_model_config_file_to_archive`: the filament map of a plate.
+pub fn filament_map_lines(stream: &mut String, plate_config: &DynamicPrintConfig, _project_config: Option<&DynamicPrintConfig>) {
+    use crate::config::{ConfigOption, ConfigOptionInts, ConfigOptionResolver};
+    //filament map related
+    let Some(mode) = plate_config.option("filament_map_mode") else { return };
+    let filament_map_mode_names = crate::config::ConfigOptionEnum::<crate::print_config::enums::FilamentMapMode>::get_enum_names();
+    if let Some(name) = usize::try_from(mode.get_int().unwrap_or(0)).ok().and_then(|mode| filament_map_mode_names.get(mode)) {
+        plate_metadata_line(stream, FILAMENT_MAP_MODE_ATTR, name);
+    }
+
+    // filament map override global settings only when group mode overrides the global settings
+    for (key, attribute) in [("filament_map", FILAMENT_MAP_ATTR), ("filament_volume_map", FILAMENT_VOL_MAP_ATTR)] {
+        if let Some(map) = plate_config.option(key).and_then(|option| option.as_any().downcast_ref::<ConfigOptionInts>()) {
+            let mut values = String::new();
+            add_vector(&mut values, &map.values);
+            plate_metadata_line(stream, attribute, values);
+        }
+    }
+}
+
 /// `std::clamp(v, lo, hi)`: `v < lo ? lo : hi < v ? hi : v`. bbs_3mf.cpp:7398-7401 calls it as
 /// `std::clamp(0, r / sw / sh, 255)`, which gives the average of the bytes (never above 255).
 fn std_clamp(v: i32, lo: i32, hi: i32) -> i32 {
@@ -11535,6 +12003,9 @@ fn _add_text_info_to_archive(stream: &mut String, text_info: &crate::model::Text
     if let Some(line_gap) = text_info.text_configuration.style.prop.line_gap {
         stream.push_str(&format!("{}=\"{}\" ", LINE_GAP_ATTR, line_gap));
     }
+    if let Some(char_rotation) = text_info.text_configuration.style.prop.char_rotation.filter(|rotation| *rotation != 0.0) {
+        stream.push_str(&format!("{}=\"{}\" ", CHAR_ROTATION_ATTR, stream_float(char_rotation, p)));
+    }
     {
         let h = text_info.text_configuration.style.prop.align.0;
         let mut h_name = "center";
@@ -11564,17 +12035,13 @@ fn _add_text_info_to_archive(stream: &mut String, text_info: &crate::model::Text
         stream.push_str(&format!("{}=\"{}\" ", SURFACE_TYPE, text_info.m_surface_type));
     }
 
-    // FIDELITY-NOTE: `TextInfo::m_rr` is not carried (see the reader): the raycast result is
-    // written as its defaults (mesh -1, zero vectors).
-    stream.push_str(&format!("{}=\"{}\" ", HIT_MESH_ATTR, -1));
+    stream.push_str(&format!("{}=\"{}\" ", HIT_MESH_ATTR, text_info.m_rr_mesh_id));
 
-    stream.push_str(&format!("{}=\"", HIT_POSITION_ATTR));
-    add_vec3(stream, &Vec3f::zeros());
-    stream.push_str("\" ");
-
-    stream.push_str(&format!("{}=\"", HIT_NORMAL_ATTR));
-    add_vec3(stream, &Vec3f::zeros());
-    stream.push_str("\" ");
+    // `add_vec3`, in the precision of this stream
+    for (attribute, vec) in [(HIT_POSITION_ATTR, text_info.m_rr_hit), (HIT_NORMAL_ATTR, text_info.m_rr_normal)] {
+        let values = vec.map(|value| stream_float(value, p));
+        stream.push_str(&format!("{attribute}=\"{}\" ", values.join(" ")));
+    }
 
     stream.push_str("/>\n");
 }

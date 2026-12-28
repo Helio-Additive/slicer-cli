@@ -71,6 +71,8 @@ pub struct LoadedRun<'a> {
     pub origins: Vec<(f64, f64)>,
     /// `project_loaded_like_desktop`
     pub loaded_like_desktop: bool,
+    /// The objects are not at their places yet: [`RunExports::model_arranged`] follows.
+    pub to_be_arranged: bool,
 }
 
 /// The front end stopped the run and has said why, on stderr and in result.json.
@@ -128,7 +130,13 @@ pub trait RunExports {
 
     /// The model files stand where the arrangement of their plate put them. The C++ arranges the run's own model, which is
     /// the one it exports.
-    fn model_arranged(&self, model: &Model);
+    fn model_arranged(&self, model: &Model) -> Result<()>;
+
+    /// `model_actions_only` (src/cli_run_steps.cpp:430-432): nothing is sliced, the actions on the model are the whole run.
+    /// [`RunExports::run_loaded`] or [`RunExports::model_arranged`] ends it with a [`RunStopped`].
+    fn actions_only(&self) -> bool {
+        false
+    }
 
     /// Whether the export of a plate keeps its [`ExportedPlate`].
     fn keeps_plates(&self) -> bool;

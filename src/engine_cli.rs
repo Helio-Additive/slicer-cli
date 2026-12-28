@@ -474,7 +474,18 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         printer_not_in_engine: Some(&printer_not_in_engine),
         exports: exports.as_ref().map(|exports| exports as &dyn libslic3r::app_slice::run_exports::RunExports),
     };
-    let failed = engine_failure;
+    let failed = |e: anyhow::Error| match e.downcast_ref::<libslic3r::app_slice::run_exports::RunStopped>() {
+        Some(stopped) => (String::new(), stopped.code),
+        None => engine_failure(e),
+    };
+    let actions_only = request.slice_plate.is_none() && !request.part_d.stl_exports.is_empty();
+    // A run of actions on the model ends with code 0 where they are done, and with 1 where one is refused
+    // (src/cli_slice_plate.cpp:584-592).
+    let ended = |stopped: (String, i32)| match stopped {
+        (sentence, 0) if sentence.is_empty() => Ok(()),
+        (sentence, _) if sentence.is_empty() && actions_only => Err((sentence, 1)),
+        stopped => Err(stopped),
+    };
     match extension(&request.input).as_str() {
         "stl" => {
             // An STL that is not there: slicer_cli has its settings by the time its loader refuses the file
@@ -486,6 +497,13 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                     code: libslic3r::utils::CLI_DATA_FILE_ERROR,
                 };
                 return Err((refusal.to_string(), 1));
+            }
+            if actions_only {
+                let mut inputs = vec![request.input.clone()];
+                inputs.extend(request.more_inputs.iter().cloned());
+                return libslic3r::app_slice::run_model_file_actions(&inputs, request.config.as_deref(), legacy_gcode, job, request.verbose)
+                    .map_err(failed)
+                    .or_else(ended);
             }
             let config = request.config.as_deref().ok_or_else(|| {
                 (
@@ -605,6 +623,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             request.verbose,
         )
         .map_err(failed)
+        .or_else(ended)
         }
         other => Err((
             format!(

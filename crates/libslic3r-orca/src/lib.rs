@@ -7,6 +7,7 @@
 //! Bambu Studio does everywhere else, so `slicer_cli-rust --engine orca` refuses to slice.
 
 pub mod adaptive_infill_field;
+pub mod bbs_3mf;
 pub mod belt_brim;
 pub mod belt_g_code;
 pub mod belt_purge;
@@ -665,16 +666,24 @@ impl Engine for OrcaSlicer {
     /// (4184-4188) is not read yet.
     fn project_reader(&self) -> &'static ::libslic3r::engine::ProjectReader {
         const READER: ::libslic3r::engine::ProjectReader = ::libslic3r::engine::ProjectReader {
+            cover_thumbnail_schemas: &["http://schemas.bambulab.com/"],
             applications: &["BambuStudio-", "OrcaSlicer-"],
             // bbs_3mf.cpp:199 `ORCASLICER_TAG`
             version_metadata: Some("OrcaSlicer"),
             settings_of_every_file: true,
             other_layers_end_below_int_max: false,
             centers_text_parts: true,
+            text_configurations: true,
+            auto_drop: true,
+            cad_recipe: true,
             own_plate_setting: Some(front_end::load_project_archive::own_plate_setting),
             ..::libslic3r::engine::ProjectReader::BAMBU_STUDIO
         };
         &READER
+    }
+
+    fn project_writer(&self) -> &'static ::libslic3r::engine::ProjectWriter {
+        &bbs_3mf::PROJECT_WRITER
     }
 
     fn load_project_settings(&self) -> Option<::libslic3r::engine::LoadProjectSettings> {
@@ -820,6 +829,11 @@ impl Engine for OrcaSlicer {
     /// An object, a part and their settings of OrcaSlicer have more members with an id of their own than Bambu Studio's.
     fn ids_of_a_model_file(&self) -> (usize, usize) {
         (25, 40)
+    }
+
+    /// Model.hpp:905-935, 1143-1153, 1256-1267: no exterior facets, and the eight masks of a texture displacement.
+    fn ids_of_a_part(&self) -> ::libslic3r::engine::IdsOfAPart {
+        ::libslic3r::engine::IdsOfAPart { new: 8, copy: 0, renew: 8 }
     }
 
     /// PrintObjectSlice.cpp:56-81.

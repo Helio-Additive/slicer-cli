@@ -577,8 +577,8 @@ impl Engine for BambuStudio {
         &::libslic3r::engine::ProjectReader::BAMBU_STUDIO
     }
 
-    fn project_writer(&self) -> Option<&'static ::libslic3r::engine::ProjectWriter> {
-        Some(&::libslic3r::engine::ProjectWriter::BAMBU_STUDIO)
+    fn project_writer(&self) -> &'static ::libslic3r::engine::ProjectWriter {
+        &::libslic3r::engine::ProjectWriter::BAMBU_STUDIO
     }
 
     fn load_project_settings(&self) -> Option<::libslic3r::engine::LoadProjectSettings> {
