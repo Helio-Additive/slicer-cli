@@ -502,6 +502,10 @@ fn traverse_pt_outside_in(nodes: &[&PolyPath64], holes: bool, retval: &mut Polyg
 pub fn mittered_offset_path_scaled(contour: &[Point], deltas: &[f32], mut miter_limit: f64) -> Vec<Point> {
     debug_assert!(contour.len() == deltas.len());
     let mut out: Vec<Point> = Vec::new();
+    // Eigen's operators are functions of their own, so clang fuses no product of them into a sum; it fuses `cross2()`, which is
+    // written in scalars. Gate MITTERED_OFFSET_EIGEN (`=0`: fused, as before).
+    let fused = !libslic3r::faithful_gate("MITTERED_OFFSET_EIGEN");
+    let madd = |a: f64, b: f64, c: f64| if fused { a.mul_add(b, c) } else { a * b + c };
     if deltas.len() > 2 {
         out.reserve(contour.len() * 2);
         // Clamp miter limit to 2.
@@ -515,10 +519,10 @@ pub fn mittered_offset_path_scaled(contour: &[Point], deltas: &[f32], mut miter_
             let y = pt.y + (0.5 - (pt.y < 0.) as i32 as f64);
             out.push(Point::new(x as Coord, y as Coord));
         };
-        // A point plus a vector times a scalar: one Eigen expression, so the product is fused into the sum.
-        let along = |pt: Vec2d, v: Vec2d, s: f64| Vec2d::new(v.x.mul_add(s, pt.x), v.y.mul_add(s, pt.y));
+        // A point plus a vector times a scalar.
+        let along = |pt: Vec2d, v: Vec2d, s: f64| Vec2d::new(madd(v.x, s, pt.x), madd(v.y, s, pt.y));
         let sub = |a: Vec2d, b: Vec2d| Vec2d::new(a.x - b.x, a.y - b.y);
-        let norm2 = |v: Vec2d| v.x.mul_add(v.x, v.y * v.y);
+        let norm2 = |v: Vec2d| madd(v.x, v.x, v.y * v.y);
         let normalized = |v: Vec2d| {
             let z = norm2(v);
             if z > 0. {
@@ -586,7 +590,7 @@ pub fn mittered_offset_path_scaled(contour: &[Point], deltas: &[f32], mut miter_
                     add_offset_point(pt);
                     add_offset_point(along(pt, nnext, delta));
                 } else {
-                    let dot = nprev.x.mul_add(nnext.x, nprev.y * nnext.y);
+                    let dot = madd(nprev.x, nnext.x, nprev.y * nnext.y);
                     if convex < sin_min_parallel && dot > 0. {
                         // Nearly parallel.
                         add_offset_point(if dot > 0. { along(pt, nprev, delta) } else { pt });
@@ -598,7 +602,7 @@ pub fn mittered_offset_path_scaled(contour: &[Point], deltas: &[f32], mut miter_
                         } else {
                             let dx = (sin_a.atan2(dot) / 4.).tan();
                             let (pp, pn) = (perp(nprev), perp(nnext));
-                            let v1 = Vec2d::new((-pp.x).mul_add(dx, nprev.x), (-pp.y).mul_add(dx, nprev.y));
+                            let v1 = Vec2d::new(madd(-pp.x, dx, nprev.x), madd(-pp.y, dx, nprev.y));
                             let v2 = along(nnext, pn, dx);
                             add_offset_point(along(pt, v1, delta));
                             add_offset_point(along(pt, v2, delta));

@@ -1606,15 +1606,10 @@ pub fn fix_after_inner_offset(
 /// ClipperUtils.cpp:1120-1258
 /// C++: ClipperLib::Path mittered_offset_path_scaled(const Points &contour, const std::vector<float> &deltas, double miter_limit)
 ///
-/// As the shim's `vo::mittered_offset_path_scaled` has it: the points and the
-/// normals as pairs of doubles instead of `Vec2d`, the number of deltas checked
-/// instead of asserted equal to the number of points. A product that the C++
-/// adds to or subtracts from another term in the same expression is fused into
-/// that sum (`mul_add`), as clang compiles the shim (`-ffp-contract=on`, its
-/// default) for a target with a fused multiply-add.
-///
-/// [`crate::clipper2_utils`] has the same function for the Clipper2 paths of the
-/// other variable offsets; that one does not fuse.
+/// The points and the normals are pairs of doubles instead of `Vec2d`, the number of deltas is checked instead of asserted
+/// equal to the number of points. The sums and products of the C++ are Eigen's, whose operators are functions of their
+/// own, so clang (`-ffp-contract=on`) fuses none of them; it fuses `cross2()`, which is written in scalars. The objects of
+/// all three engines have one `fmadd` in this function.
 #[doc(hidden)]
 pub fn mittered_offset_path_scaled(
     contour: &crate::clipper::Path,
@@ -1622,6 +1617,9 @@ pub fn mittered_offset_path_scaled(
     mut miter_limit: f64,
 ) -> crate::clipper::Path {
     let mut out = crate::clipper::Path::new();
+    // Gate MITTERED_OFFSET_EIGEN (`=0`: every product is fused into the sum it is part of, as before).
+    let fused = !crate::faithful_gate("MITTERED_OFFSET_EIGEN");
+    let madd = |a: f64, b: f64, c: f64| if fused { a.mul_add(b, c) } else { a * b + c };
     if deltas.len() > 2 {
         out.reserve(contour.len() * 2);
 
@@ -1657,7 +1655,7 @@ pub fn mittered_offset_path_scaled(
         while iprev > 0 {
             (ppx, ppy) = pt_of(&contour[iprev]);
             let (dx, dy) = (ppx - ptx, ppy - pty);
-            if dx.mul_add(dx, dy * dy) > l2min {
+            if madd(dx, dx, dy * dy) > l2min {
                 break;
             }
             iprev -= 1;
@@ -1669,7 +1667,7 @@ pub fn mittered_offset_path_scaled(
             let (vx, vy) = (ptx - ppx, pty - ppy);
             let (mut npx, mut npy) = (vy, -vx);
             {
-                let n = npx.mul_add(npx, npy * npy).sqrt();
+                let n = madd(npx, npx, npy * npy).sqrt();
                 npx /= n;
                 npy /= n;
             }
@@ -1681,7 +1679,7 @@ pub fn mittered_offset_path_scaled(
                 while j <= ilast {
                     (nxx, nxy) = pt_of(&contour[j]);
                     let (dx, dy) = (nxx - ptx, nxy - pty);
-                    if dx.mul_add(dx, dy * dy) > l2min {
+                    if madd(dx, dx, dy * dy) > l2min {
                         break;
                     }
                     j += 1;
@@ -1696,7 +1694,7 @@ pub fn mittered_offset_path_scaled(
                 let (wx, wy) = (nxx - ptx, nxy - pty);
                 let (mut nnx, mut nny) = (wy, -wx);
                 {
-                    let n = nnx.mul_add(nnx, nny * nny).sqrt();
+                    let n = madd(nnx, nnx, nny * nny).sqrt();
                     nnx /= n;
                     nny /= n;
                 }
@@ -1712,15 +1710,15 @@ pub fn mittered_offset_path_scaled(
                 let convex = sin_a * delta;
                 if convex <= -sin_min_parallel {
                     // Concave corner.
-                    add_offset_point(&mut out, npx.mul_add(delta, ptx), npy.mul_add(delta, pty));
+                    add_offset_point(&mut out, madd(npx, delta, ptx), madd(npy, delta, pty));
                     add_offset_point(&mut out, ptx, pty);
-                    add_offset_point(&mut out, nnx.mul_add(delta, ptx), nny.mul_add(delta, pty));
+                    add_offset_point(&mut out, madd(nnx, delta, ptx), madd(nny, delta, pty));
                 } else {
-                    let dot = npx.mul_add(nnx, npy * nny);
+                    let dot = madd(npx, nnx, npy * nny);
                     if convex < sin_min_parallel && dot > 0.0 {
                         // Nearly parallel.
                         if dot > 0.0 {
-                            add_offset_point(&mut out, npx.mul_add(delta, ptx), npy.mul_add(delta, pty));
+                            add_offset_point(&mut out, madd(npx, delta, ptx), madd(npy, delta, pty));
                         } else {
                             add_offset_point(&mut out, ptx, pty);
                         }
@@ -1730,22 +1728,22 @@ pub fn mittered_offset_path_scaled(
                         if r >= miter_limit {
                             add_offset_point(
                                 &mut out,
-                                (npx + nnx).mul_add(delta / r, ptx),
-                                (npy + nny).mul_add(delta / r, pty),
+                                madd(npx + nnx, delta / r, ptx),
+                                madd(npy + nny, delta / r, pty),
                             );
                         } else {
                             let dx = (sin_a.atan2(dot) / 4.0).tan();
                             // newpt1 = pt + (nprev - perp(nprev) * dx) * delta, perp(nprev) = (npy, -npx)
                             add_offset_point(
                                 &mut out,
-                                (-npy).mul_add(dx, npx).mul_add(delta, ptx),
-                                npx.mul_add(dx, npy).mul_add(delta, pty),
+                                madd(madd(-npy, dx, npx), delta, ptx),
+                                madd(madd(npx, dx, npy), delta, pty),
                             );
                             // newpt2 = pt + (nnext + perp(nnext) * dx) * delta, perp(nnext) = (nny, -nnx)
                             add_offset_point(
                                 &mut out,
-                                nny.mul_add(dx, nnx).mul_add(delta, ptx),
-                                (-nnx).mul_add(dx, nny).mul_add(delta, pty),
+                                madd(madd(nny, dx, nnx), delta, ptx),
+                                madd(madd(-nnx, dx, nny), delta, pty),
                             );
                         }
                     }

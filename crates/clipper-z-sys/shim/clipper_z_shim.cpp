@@ -805,6 +805,8 @@ static inline double vo_cross2(double ax, double ay, double bx, double by) { ret
 static ClipperLib::Path mittered_offset_path_scaled(const std::vector<std::pair<double,double>> &contour,
                                                     const float *deltas, size_t ndeltas, double miter_limit)
 {
+    // The engine computes this with Eigen's vectors, whose operators clang does not contract; only cross2() is.
+#pragma clang fp contract(off)
     ClipperLib::Path out;
     if (ndeltas > 2) {
         out.reserve(contour.size() * 2);
