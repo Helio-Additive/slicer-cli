@@ -1410,7 +1410,7 @@ mod bambu_version;
 
 #[cfg(feature = "bambu-pin-engine")]
 mod bambu_pin {
-    use super::bambu_version;
+    use super::{bambu_version, ConflictCheckCopies};
 
     pub struct BambuPin;
 

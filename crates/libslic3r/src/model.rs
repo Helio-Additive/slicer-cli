@@ -1173,6 +1173,16 @@ impl std::ops::DerefMut for ModelFacetsAnnotation {
     }
 }
 
+/// OrcaSlicer TriangleSelector.hpp `struct SavedPainting`: what `ModelVolume::save_painting` keeps.
+#[derive(Debug, Clone)]
+pub struct SavedPainting {
+    pub mesh: ModelMesh,
+    pub supported: FacetsAnnotation,
+    pub seam: FacetsAnnotation,
+    pub mmu: FacetsAnnotation,
+    pub fuzzy: FacetsAnnotation,
+}
+
 impl ModelFacetsAnnotation {
     /// Model.hpp:820 — default constructor assigns a unique ID.
     pub fn new() -> Self {
@@ -1969,6 +1979,39 @@ impl ModelVolume {
         self.fuzzy_skin_facets.reset();
         self.seam_facets.reset();
         self.mmu_segmentation_facets.reset();
+    }
+
+    /// OrcaSlicer Model.cpp:2164-2177 `save_painting`: the mesh and its four paint layers, of a painted model part.
+    pub fn save_painting(&self) -> Option<SavedPainting> {
+        let painted = [&self.supported_facets, &self.seam_facets, &self.mmu_segmentation_facets, &self.fuzzy_skin_facets].iter().any(|f| !f.is_empty());
+        (painted && self.is_model_part() && !self.mesh().its.indices.is_empty()).then(|| SavedPainting {
+            mesh: self.mesh().clone(),
+            supported: self.supported_facets.annotation().clone(),
+            seam: self.seam_facets.annotation().clone(),
+            mmu: self.mmu_segmentation_facets.annotation().clone(),
+            fuzzy: self.fuzzy_skin_facets.annotation().clone(),
+        })
+    }
+
+    /// OrcaSlicer Model.cpp:2179-2207 `restore_painting` with `keep_existing_paint` false: the saved layers remapped to
+    /// this volume's mesh.
+    pub fn restore_painting(&mut self, saved: Option<&SavedPainting>) {
+        self.reset_extra_facets();
+        let Some(saved) = saved else { return };
+        let target = self.mesh().to_triangle_mesh();
+        let remap_one = |src_data: &FacetsAnnotation, target_facets: &mut ModelFacetsAnnotation| {
+            if src_data.data.1.is_empty() {
+                return;
+            }
+            let result = crate::triangle_selector::TriangleSelector::remap_painting(saved.mesh.to_triangle_mesh(), &src_data.data, target.clone());
+            if !result.1.is_empty() {
+                target_facets.set_data(FacetsAnnotation { data: result });
+            }
+        };
+        remap_one(&saved.supported, &mut self.supported_facets);
+        remap_one(&saved.seam, &mut self.seam_facets);
+        remap_one(&saved.mmu, &mut self.mmu_segmentation_facets);
+        remap_one(&saved.fuzzy, &mut self.fuzzy_skin_facets);
     }
 
     /// Model.cpp:3268-3298 `reproject_paint_keep(new_mesh, out, progress, cancel)`: re-project the
@@ -3935,22 +3978,16 @@ impl Model {
             let mut obj_info = crate::format::obj::ObjInfo::new();
             let mut mtl_data = crate::format::objparser::MtlData::new();
             let gamma = matches!(is_xxx, Some(ref b) if **b);
-            match crate::format::obj::load_obj_to_model_with_mtl(
+            result = crate::format::obj::load_obj_into_model(
                 std::path::Path::new(input_file),
+                &mut model,
                 &mut obj_info,
                 &mut message,
                 None,
                 gamma,
                 Some(&mut mtl_data),
-            ) {
-                Ok(loaded) => {
-                    for o in loaded.objects {
-                        model.add_object(o);
-                    }
-                    result = true;
-                }
-                Err(_) => result = false,
-            }
+            )
+            .is_ok();
             if result {
                 if obj_info.has_uv_png && !obj_info.uvs.is_empty() && !model.objects.is_empty() {
                     // Model.cpp:350-363: same mapping as AssimpImport: (x, y, z) -> (x, -z, y).

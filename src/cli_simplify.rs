@@ -165,17 +165,15 @@ pub(crate) fn simplify_meshes(simplify: &Simplify, model: &mut Model, known_obje
 
 /// cli_simplify.cpp 184-213: the paint of part `index` carried onto its new mesh, as each engine's own tool does it.
 fn carry_paint(object: &mut libslic3r::model::ModelObject, index: usize, mesh: ModelMesh) -> Result<(), RunStepRefusal> {
-    let name = &object.volumes[index].name;
-    if crate::engine_choice::current().name != "bambu" {
-        // PARTIAL: OrcaSlicer's `save_painting` / `restore_painting` (Model.cpp, TriangleSelector) have no port yet.
-        return Err(RunStepRefusal::new(
-            libslic3r::utils::CLI_UNSUPPORTED_OPERATION,
-            format!(
-                "--simplify-keep-paint: '{name}' has paint, and slicer_cli-rust does not carry it onto a simplified mesh as OrcaSlicer does yet; \
-                 use slicer_cli-orcaslicer for it"
-            ),
-        ));
+    if crate::engine_choice::current().is_orca() {
+        // OrcaSlicer's Simplify with keep_painting on: save, swap, restore (GLGizmoSimplify.cpp 562-575).
+        let volume = &mut object.volumes[index];
+        let saved = volume.save_painting();
+        volume.set_mesh(mesh);
+        volume.restore_painting(saved.as_ref());
+        return Ok(());
     }
+    let name = &object.volumes[index].name;
     let mut prepared = libslic3r::paint_reproject::PaintKeepPrepared::default();
     if !object.volumes[index].reproject_paint_keep(&mesh, &mut prepared, None, None, Some(&*object)) {
         return Err(RunStepRefusal::new(

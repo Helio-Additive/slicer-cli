@@ -337,6 +337,9 @@ fn unloadable_input(request: &SliceRequest) -> Result<(), (String, i32)> {
     } else if classify_3mf(&request.input) == ThreeMfKind::Unreadable {
         let message = "Failed to load 3MF file";
         (Some(("ThreeMfLoadFailed", message.to_owned())), message.to_owned(), String::new())
+    } else if crate::cli_command_line::model_step_flags_enabled() && classify_3mf(&request.input) == ThreeMfKind::Project {
+        // The files after a project are read once the project is loaded (cli_load_slice_inputs.cpp 196-215).
+        return Ok(());
     } else if let Some(other) = request.more_inputs.iter().find(|file| kind(file).is_none()) {
         let why = format!("{} is not a model file this engine reads (it reads {kinds})", other.display());
         (Some(("ModelLoadFailed", why.clone())), format!("Error: {why}"), why)
@@ -870,7 +873,7 @@ mod tests {
                 no_check: None,
                 allow_rotations: false,
                 project_settings_as_saved: false,
-                part_c: crate::cli_command_line::PartCOptions { allow_multicolor_oneplate: true, ..Default::default() },
+                part_c: crate::cli_command_line::PartCOptions { arrange: -1, allow_multicolor_oneplate: true, ..Default::default() },
             }))
         );
     }
@@ -888,7 +891,7 @@ mod tests {
     #[test]
     fn a_flag_it_does_not_take_is_refused_by_name() {
         crate::engine_choice::install_default();
-        for (flag, value) in [("--load-settings", "a.json"), ("--export-3mf", "a.3mf"), ("--repair", "")] {
+        for (flag, value) in [("--load-settings", "a.json"), ("--export-3mf", "a.3mf"), ("--printer-preset", "x")] {
             let (sentence, code) = parse(&args(&[flag, value, "m.3mf"])).unwrap_err();
             assert_eq!(code, CLI_INVALID_PARAMS);
             assert!(sentence.starts_with(flag), "{sentence}");
@@ -905,10 +908,11 @@ mod tests {
         assert_eq!(request.slice_plate, Some(2));
         assert_eq!(request.outputdir, Some(PathBuf::from("out")));
         assert_eq!(request.input, PathBuf::from("m.3mf"));
-        // A project with a model file after it is not taken.
-        let (sentence, code) = parse(&args(&["--slice", "1", "m.3mf", "a.stl"])).unwrap_err();
-        assert_eq!(code, CLI_INVALID_PARAMS);
-        assert!(sentence.starts_with("--slice"), "{sentence}");
+        // A model file after a project goes onto its plate.
+        let Request::Slice(request) = parse(&args(&["--slice", "1", "m.3mf", "a.stl"])).unwrap() else {
+            panic!("a slice request");
+        };
+        assert_eq!(request.more_inputs, [PathBuf::from("a.stl")]);
     }
 
     #[test]

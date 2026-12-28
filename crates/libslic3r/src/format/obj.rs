@@ -595,6 +595,22 @@ pub fn load_obj_to_model_with_mtl(
     do_gamma_correct: bool,
     out_mtl: Option<&mut MtlData>,
 ) -> Result<Model> {
+    let mut model = Model::new();
+    load_obj_into_model(path, &mut model, obj_info, message, object_name, do_gamma_correct, out_mtl)?;
+    Ok(model)
+}
+
+/// OBJ.cpp:249-266 `load_obj(path, model, obj_info, message, object_name_in, gamma_correct, out_mtl)`: the file's object
+/// in `model`.
+pub fn load_obj_into_model(
+    path: &Path,
+    model: &mut Model,
+    obj_info: &mut ObjInfo,
+    message: &mut String,
+    object_name: Option<&str>,
+    do_gamma_correct: bool,
+    out_mtl: Option<&mut MtlData>,
+) -> Result<()> {
     let mesh = load_obj_with_mtl(path, obj_info, message, do_gamma_correct, out_mtl)?;
 
     let name = match object_name {
@@ -610,9 +626,8 @@ pub fn load_obj_to_model_with_mtl(
 
     // OBJ.cpp:262 `model->add_object(object_name.c_str(), path, std::move(mesh));` (Model.cpp:603-622: one
     // model part, the object's input file, the default extruder).
-    let mut model = Model::new();
     model.add_object_with_mesh(&name, &path.to_string_lossy(), crate::model::ModelMesh::from_triangle_mesh(&mesh));
-    Ok(model)
+    Ok(())
 }
 
 /// OBJ.cpp:287-420 `obj_to_textured_mesh(obj_info, its, mtl_data, obj_directory, out)`: the textured mesh of an
