@@ -3188,7 +3188,8 @@ fn slice_stl_print_files(
             placed_model: run_model.as_ref().filter(|_| tower_on).or(placed_model.as_ref()),
             plate_prints_by_object: None,
             objects: run_model.as_ref().map_or(inputs.len(), |model| model.objects.len()),
-            model_file: true,
+            // src/cli_plate_print.cpp:296: a `.3mf` that holds only geometry is not a model file here. TOWER_OF_GEOMETRY_3MF (faithful).
+            model_file: !(is_3mf && crate::faithful_gate("TOWER_OF_GEOMETRY_3MF")),
             tower_given: overrides.is_some_and(|o| o.values.contains_key("wipe_tower_x") || o.values.contains_key("wipe_tower_y")),
             arranged: job.run_steps.is_some_and(|steps| steps.switches().arrange_given),
             // src/cli_plate_print.cpp:298-301: `--plate N` of a model file is a place in the lists of the towers.
