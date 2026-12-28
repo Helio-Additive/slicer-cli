@@ -276,8 +276,8 @@ fn slice_facet(
                 // TriangleMeshSlicer.cpp:200-207
                 line_out.edge_type = FacetEdgeType::Horizontal;
                 result = FacetSliceType::Cutting;
-                let normal = (v1.x - v0.x) as f64 * (v2.y - v1.y) as f64
-                    - (v1.y - v0.y) as f64 * (v2.x - v1.x) as f64;
+                // The vertices are `float`, and so is the expression before it is stored in a `double`.
+                let normal = crate::libslic3r::fused_f32(v1.x - v0.x, v2.y - v1.y, -((v1.y - v0.y) * (v2.x - v1.x)));
                 if normal < 0.0 {
                     // If normal points downwards this is a bottom horizontal facet so we reverse its point order.
                     std::mem::swap(&mut a, &mut b);

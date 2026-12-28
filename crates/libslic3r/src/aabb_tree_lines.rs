@@ -701,7 +701,7 @@ mod detail {
                 // AABBTreeLines.hpp:75-77 (Floating = double)
                 let distance_oc = (b[other_coordinate] - a[other_coordinate]) as f64;
                 let t = (ro[other_coordinate] - a[other_coordinate]) as f64 / distance_oc;
-                let val_c = a[COORDINATE] as f64 + t * (b[COORDINATE] - a[COORDINATE]) as f64;
+                let val_c = crate::libslic3r::fused(t, (b[COORDINATE] - a[COORDINATE]) as f64, a[COORDINATE] as f64);
                 if (ro[COORDINATE] as f64) > val_c {
                     // AABBTreeLines.hpp:78-79
                     (1, 0)

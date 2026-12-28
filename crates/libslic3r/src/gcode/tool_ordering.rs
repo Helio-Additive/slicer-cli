@@ -7136,7 +7136,7 @@ impl ToolOrdering {
             for &bridge_flow in &object.printing_region_bridge_flows {
                 max_bridge_flow = max_bridge_flow.max(bridge_flow);
             }
-            max_contact_z = max_nozzle * max_bridge_flow + EPSILON;
+            max_contact_z = crate::libslic3r::fused(max_nozzle, max_bridge_flow, EPSILON);
         }
 
         let filament_soluble = cfg_bools(print_config, "filament_soluble");

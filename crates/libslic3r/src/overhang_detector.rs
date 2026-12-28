@@ -819,7 +819,7 @@ pub fn get_mapped_degree(overhang_dist: f64, lower_bound: f64, upper_bound: f64)
             / (NON_UNIFORM_DEGREE_MAP[upper_bound_idx as usize]
                 - NON_UNIFORM_DEGREE_MAP[lower_bound_idx as usize]);
         // OverhangDetector.cpp:357 — terraced_overhang = (1.0 - t)*lower_bound_idx + t*upper_bound_idx;
-        terraced_overhang = (1.0 - t) * lower_bound_idx as f64 + t * upper_bound_idx as f64;
+        terraced_overhang = crate::libslic3r::fused(1.0 - t, lower_bound_idx as f64, t * upper_bound_idx as f64);
     }
 
     // OverhangDetector.cpp:360 — return terraced_overhang;
@@ -946,7 +946,7 @@ pub fn smoothing_degrees(lines: &mut SplitLines) {
         // (Point*double truncates — point_mul_f64, see NOTE.)
         end = lines.middle[0].polyline.first_point() + point_mul_f64(dir, t);
         // OverhangDetector.cpp:417 — double degree = d1 + (idx + 1) * degree_gap;
-        let degree = d1 + (idx + 1) as f64 * degree_gap;
+        let degree = crate::libslic3r::fused((idx + 1) as f64, degree_gap, d1);
         // OverhangDetector.cpp:418 — out.push_back(SplitPoly(Polyline(start, end), degree));
         out.push(SplitPoly::with_degree(
             Polyline::from_points(vec![start, end]),
@@ -959,7 +959,7 @@ pub fn smoothing_degrees(lines: &mut SplitLines) {
     // OverhangDetector.cpp:421 — out.push_back(SplitPoly(Polyline(start, lines.middle.front().polyline.back()), d1 + count * degree_gap));
     out.push(SplitPoly::with_degree(
         Polyline::from_points(vec![start, lines.middle[0].polyline.last_point()]),
-        d1 + count as f64 * degree_gap,
+        crate::libslic3r::fused(count as f64, degree_gap, d1),
     ));
     // OverhangDetector.cpp:422 — lines.middle = out;
     lines.middle = out;

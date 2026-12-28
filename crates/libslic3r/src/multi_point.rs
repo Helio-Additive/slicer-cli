@@ -146,8 +146,8 @@ pub fn rotate(points: &mut [Point], cos_angle: f64, sin_angle: f64) {
     for pt in points.iter_mut() {
         let cur_x = pt.x as f64;
         let cur_y = pt.y as f64;
-        pt.x = (cos_angle * cur_x - sin_angle * cur_y).round() as Coord;
-        pt.y = (cos_angle * cur_y + sin_angle * cur_x).round() as Coord;
+        pt.x = crate::libslic3r::fused(cos_angle, cur_x, -(sin_angle * cur_y)).round() as Coord;
+        pt.y = crate::libslic3r::fused(cos_angle, cur_y, sin_angle * cur_x).round() as Coord;
     }
 }
 

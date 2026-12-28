@@ -597,7 +597,7 @@ mod detail {
         // +x, -x are the two parameters along the line_site, where threshold is met.
         // VoronoiOffset.cpp:410-412
         let r = l / (1. + threshold_cos_alpha);
-        let x2 = r * r - sqr(l - r);
+        let x2 = crate::libslic3r::fused(r, r, -sqr(l - r));
         let x = x2.sqrt();
         // Project voronoi_point1/2 to line_site.
         // VoronoiOffset.cpp:414
@@ -625,7 +625,7 @@ mod detail {
             // Equation of the parabola: y = b + a * x^2
             let a = 0.5 / l;
             dir_x = dir_x * x;
-            dir_y = dir_y * (0.5 * l + a * x2);
+            dir_y = dir_y * crate::libslic3r::fused(a, x2, 0.5 * l);
             out.0 = if t1_valid {
                 ft - dir_x + dir_y
             } else {

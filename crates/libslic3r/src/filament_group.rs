@@ -1609,7 +1609,7 @@ impl KMediods {
         for i in 0..nozzle_cost.len() {
             if nozzle_filaments[i] > 0 && nozzle_cost[i].1 > 0.0 {
                 // total_cost += second / first * (count - 1): int += double
-                total_cost = (total_cost as f64 + nozzle_cost[i].1 / nozzle_cost[i].0 as f64 * (nozzle_filaments[i] - 1) as f64) as i32;
+                total_cost = crate::libslic3r::fused(nozzle_cost[i].1 / nozzle_cost[i].0 as f64, (nozzle_filaments[i] - 1) as f64, total_cost as f64) as i32;
             }
         }
 

@@ -1021,83 +1021,12 @@ fn polygon_contains(polygon: &Polygon, pt: &Point, border_result: bool) -> bool 
     //     return border_result;
     // else
     //     return (poly_count_inside % 2) == 1;
-    let poly_count_inside = point_in_polygon(pt, &polygon.points);
+    let poly_count_inside = crate::geometry::polygon::point_in_polygon(pt, &polygon.points);
     if poly_count_inside == -1 {
         border_result
     } else {
         (poly_count_inside % 2) == 1
     }
-}
-
-// clipper.cpp:PointInPolygon — returns 0 if false, +1 if inside, -1 if pt is
-// exactly ON the polygon boundary.
-fn point_in_polygon(pt: &Point, path: &[Point]) -> i32 {
-    // C++: int result = 0;
-    let mut result = 0i32;
-    // C++: size_t cnt = path.size();
-    let cnt = path.len();
-    // C++: if (cnt < 3) return 0;
-    if cnt < 3 {
-        return 0;
-    }
-    // C++: IntPoint ip = path[0];
-    let mut ip = path[0];
-    // C++: for(size_t i = 1; i <= cnt; ++i)
-    for i in 1..=cnt {
-        // C++: IntPoint ipNext = (i == cnt ? path[0] : path[i]);
-        let ip_next = if i == cnt { path[0] } else { path[i] };
-        // C++: if (ipNext.y() == pt.y() && ((ipNext.x() == pt.x()) || (ip.y() == pt.y() && ((ipNext.x() > pt.x()) == (ip.x() < pt.x())))))
-        if ip_next.y == pt.y
-            && ((ip_next.x == pt.x) || (ip.y == pt.y && ((ip_next.x > pt.x) == (ip.x < pt.x))))
-        {
-            return -1;
-        }
-        // C++: if ((ip.y() < pt.y()) != (ipNext.y() < pt.y()))
-        if (ip.y < pt.y) != (ip_next.y < pt.y) {
-            // C++: if (ip.x() >= pt.x())
-            if ip.x >= pt.x {
-                // C++: if (ipNext.x() > pt.x()) result = 1 - result;
-                if ip_next.x > pt.x {
-                    result = 1 - result;
-                } else {
-                    // C++: double d = (double)(ip.x() - pt.x()) * (ipNext.y() - pt.y()) - (double)(ipNext.x() - pt.x()) * (ip.y() - pt.y());
-                    // FIDELITY-NOTE(F2): C++ subtracts in coord_t (int32) then casts
-                    // to double; with crate Coord=i64 the differences cannot wrap. The
-                    // products are double in both, so the sign test is identical for
-                    // realistic coordinate magnitudes.
-                    let d = (ip.x as i64 - pt.x as i64) as f64 * (ip_next.y as i64 - pt.y as i64) as f64
-                        - (ip_next.x as i64 - pt.x as i64) as f64 * (ip.y as i64 - pt.y as i64) as f64;
-                    // C++: if (!d) return -1;
-                    if d == 0.0 {
-                        return -1;
-                    }
-                    // C++: if ((d > 0) == (ipNext.y() > ip.y())) result = 1 - result;
-                    if (d > 0.0) == (ip_next.y > ip.y) {
-                        result = 1 - result;
-                    }
-                }
-            } else {
-                // C++: if (ipNext.x() > pt.x())
-                if ip_next.x > pt.x {
-                    // C++: double d = ...
-                    let d = (ip.x as i64 - pt.x as i64) as f64 * (ip_next.y as i64 - pt.y as i64) as f64
-                        - (ip_next.x as i64 - pt.x as i64) as f64 * (ip.y as i64 - pt.y as i64) as f64;
-                    // C++: if (!d) return -1;
-                    if d == 0.0 {
-                        return -1;
-                    }
-                    // C++: if ((d > 0) == (ipNext.y() > ip.y())) result = 1 - result;
-                    if (d > 0.0) == (ip_next.y > ip.y) {
-                        result = 1 - result;
-                    }
-                }
-            }
-        }
-        // C++: ip = ipNext;
-        ip = ip_next;
-    }
-    // C++: return result;
-    result
 }
 
 // BoundingBox::polygon() — the CCW rectangle of the bounding box (min, (max.x,

@@ -5560,7 +5560,7 @@ impl GCodeProcessor {
                 },
             };
             if has {
-                value_s = (value_s as f64 + value_p as f64 * 0.001) as f32;
+                value_s = crate::libslic3r::fused(value_p as f64, 0.001, value_s as f64) as f32;
                 self.simulate_st_synchronize(value_s, ExtrusionRole::None);
             }
             return;

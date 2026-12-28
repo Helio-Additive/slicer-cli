@@ -325,7 +325,7 @@ pub fn inside(polygons: &[Polygon], p: &Point) -> bool {
     // TreeNode.cpp:147-152
     for poly in polygons {
         // TreeNode.cpp:148 — const int is_inside_this_poly = ClipperLib::PointInPolygon(p, poly.points);
-        let is_inside_this_poly = point_in_polygon(p, &poly.points);
+        let is_inside_this_poly = crate::geometry::polygon::point_in_polygon(p, &poly.points);
         // TreeNode.cpp:149-150 — if (is_inside_this_poly == -1) return true;
         if is_inside_this_poly == -1 {
             return true;
@@ -1123,66 +1123,6 @@ fn line_distance_to_squared(p: &Point, a: &Point, b: &Point) -> f64 {
 /// Mirrors the private helper in geometry::polygon (re-implemented here to keep the
 /// faithful TreeNode `inside()` self-contained, matching the C++ call).
 #[inline]
-fn point_in_polygon(pt: &Point, path: &[Point]) -> i32 {
-    // clipper.cpp:4793
-    let mut result = 0i32;
-    // clipper.cpp:4794
-    let cnt = path.len();
-    // clipper.cpp:4795
-    if cnt < 3 {
-        return 0;
-    }
-    // clipper.cpp:4796
-    let mut ip = path[0];
-    // clipper.cpp:4797
-    for i in 1..=cnt {
-        // clipper.cpp:4799
-        let ip_next = if i == cnt { path[0] } else { path[i] };
-        // clipper.cpp:4800-4801
-        if ip_next.y == pt.y
-            && ((ip_next.x == pt.x) || (ip.y == pt.y && ((ip_next.x > pt.x) == (ip.x < pt.x))))
-        {
-            return -1;
-        }
-        // clipper.cpp:4802
-        if (ip.y < pt.y) != (ip_next.y < pt.y) {
-            // clipper.cpp:4804
-            if ip.x >= pt.x {
-                // clipper.cpp:4805-4806
-                if ip_next.x > pt.x {
-                    result = 1 - result;
-                } else {
-                    // clipper.cpp:4808-4811
-                    let d = (ip.x as f64 - pt.x as f64) * (ip_next.y as f64 - pt.y as f64)
-                        - (ip_next.x as f64 - pt.x as f64) * (ip.y as f64 - pt.y as f64);
-                    if d == 0.0 {
-                        return -1;
-                    }
-                    if (d > 0.0) == (ip_next.y > ip.y) {
-                        result = 1 - result;
-                    }
-                }
-            } else {
-                // clipper.cpp:4813-4814
-                if ip_next.x > pt.x {
-                    // clipper.cpp:4815-4817
-                    let d = (ip.x as f64 - pt.x as f64) * (ip_next.y as f64 - pt.y as f64)
-                        - (ip_next.x as f64 - pt.x as f64) * (ip.y as f64 - pt.y as f64);
-                    if d == 0.0 {
-                        return -1;
-                    }
-                    if (d > 0.0) == (ip_next.y > ip.y) {
-                        result = 1 - result;
-                    }
-                }
-            }
-        }
-        // clipper.cpp:4822
-        ip = ip_next;
-    }
-    // clipper.cpp:4824
-    result
-}
 
 thread_local! {
     // The state of the C library's `rand()`, `next` of the oracle's libc (seeded with 1), kept per thread here.

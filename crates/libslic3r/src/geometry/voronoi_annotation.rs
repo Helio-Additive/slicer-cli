@@ -596,7 +596,7 @@ pub fn annotate_inside_outside(diagram: &mut bv::Diagram, lines: &[Line]) {
                             let v1_y = v1_vertex.y();
 
                             // Cross product: (v1 - l0) × lv
-                            let side = (v1_x - l0_x) * lv_y - (v1_y - l0_y) * lv_x;
+                            let side = crate::libslic3r::fused(v1_x - l0_x, lv_y, -((v1_y - l0_y) * lv_x));
 
                             if let Some(ref mut f) = debug_log {
                                 use std::io::Write;

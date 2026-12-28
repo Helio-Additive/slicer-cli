@@ -1185,8 +1185,11 @@ pub(crate) fn point_in_polygon(pt: &Point, path: &[Point]) -> i32 {
             let d = (ip.x - pt.x) * (ip_next.y - pt.y) - (ip_next.x - pt.x) * (ip.y - pt.y);
             d.signum() as i32
         } else {
-            let d = (ip.x as f64 - pt.x as f64) * (ip_next.y as f64 - pt.y as f64)
-                - (ip_next.x as f64 - pt.x as f64) * (ip.y as f64 - pt.y as f64);
+            let d = crate::libslic3r::fused(
+                (ip.x - pt.x) as f64,
+                (ip_next.y - pt.y) as f64,
+                -((ip_next.x - pt.x) as f64 * (ip.y - pt.y) as f64),
+            );
             i32::from(d > 0.) - i32::from(d < 0.)
         }
     };

@@ -115,9 +115,7 @@ impl DistributedBeadingStrategy {
             let get_weight = |bead_idx: Coord| -> f32 {
                 let dev_from_middle = bead_idx as f32 - middle;
                 0.0_f32.max(
-                    1.0 - self.one_over_distribution_radius_squared
-                        * dev_from_middle
-                        * dev_from_middle,
+                    crate::libslic3r::fused_f32(-(self.one_over_distribution_radius_squared * dev_from_middle), dev_from_middle, 1.0),
                 )
             };
 

@@ -13,7 +13,7 @@
 
 use crate::libslic3r::PointRound;
 use crate::geometry::{Line, Point};
-use crate::libslic3r::{EPSILON, scaled_epsilon};
+use crate::libslic3r::{fused, scaled_epsilon, EPSILON};
 use nalgebra::Vector2;
 
 use std::f64::consts::PI;
@@ -153,7 +153,7 @@ impl Circle {
         // Because the point is scale_ once, so area should scale_ twice.
         // Circle.cpp:24-27
         // C++: if (fabs((y1 - y2) * (x1 - x3) - (y1 - y3) * (x1 - x2)) <= scale_(scale_(Parallel_area_threshold)))
-        if ((y1 - y2) * (x1 - x3) - (y1 - y3) * (x1 - x2)).abs()
+        if fused(y1 - y2, x1 - x3, -((y1 - y3) * (x1 - x2))).abs()
             <= scale_f(scale_f(PARALLEL_AREA_THRESHOLD))
         {
             return None;
@@ -365,7 +365,7 @@ impl Circle {
                 // BBS: check fitting tolerance
                 let temp = points[index] - self.center;
                 let distance_from_center =
-                    ((temp.x() as f64) * (temp.x() as f64) + (temp.y() as f64) * (temp.y() as f64))
+                    fused(temp.x() as f64, temp.x() as f64, (temp.y() as f64) * (temp.y() as f64))
                         .sqrt();
                 if (distance_from_center - self.radius).abs() > tolerance {
                     return true;
@@ -379,7 +379,7 @@ impl Circle {
             {
                 let temp = closest_point - self.center;
                 let distance_from_center =
-                    ((temp.x() as f64) * (temp.x() as f64) + (temp.y() as f64) * (temp.y() as f64))
+                    fused(temp.x() as f64, temp.x() as f64, (temp.y() as f64) * (temp.y() as f64))
                         .sqrt();
                 if (distance_from_center - self.radius).abs() > tolerance {
                     return true;
@@ -401,8 +401,8 @@ impl Circle {
         let x_dif = x2 - x1;
         let y_dif = y2 - y1;
         // Circle.cpp:142-144
-        let num = (c.x() as f64 - x1) * x_dif + (c.y() as f64 - y1) * y_dif;
-        let denom = (x_dif * x_dif) + (y_dif * y_dif);
+        let num = fused(c.x() as f64 - x1, x_dif, (c.y() as f64 - y1) * y_dif);
+        let denom = fused(x_dif, x_dif, y_dif * y_dif);
         let t = num / denom;
 
         // BBS: Considering this a failure if t == 0 or t==1 within tolerance. In that case we hit the endpoint, which is OK.
@@ -416,8 +416,8 @@ impl Circle {
         // Circle.cpp:150-151
         // out[0]/out[1] are coord_t; double assigned to coord_t truncates toward zero.
         Some(Point::new(
-            (x1 + t * (x2 - x1)) as i64,
-            (y1 + t * (y2 - y1)) as i64,
+            fused(t, x2 - x1, x1) as i64,
+            fused(t, y2 - y1, y1) as i64,
         ))
     }
 
@@ -435,10 +435,10 @@ impl Circle {
             // at or below our max distance.
             let temp = points[index] - self.center;
             let distance_from_center =
-                ((temp.x() as f64) * (temp.x() as f64) + (temp.y() as f64) * (temp.y() as f64))
+                fused(temp.x() as f64, temp.x() as f64, (temp.y() as f64) * (temp.y() as f64))
                     .sqrt();
             let deviation = (distance_from_center - self.radius).abs();
-            total_deviation += deviation * deviation;
+            total_deviation = fused(deviation, deviation, total_deviation);
             if deviation > tolerance {
                 return None;
             }
@@ -451,10 +451,10 @@ impl Circle {
             {
                 let temp = closest_point - self.center;
                 let distance_from_center =
-                    ((temp.x() as f64) * (temp.x() as f64) + (temp.y() as f64) * (temp.y() as f64))
+                    fused(temp.x() as f64, temp.x() as f64, (temp.y() as f64) * (temp.y() as f64))
                         .sqrt();
                 let deviation = (distance_from_center - self.radius).abs();
-                total_deviation += deviation * deviation;
+                total_deviation = fused(deviation, deviation, total_deviation);
                 if deviation > tolerance {
                     return None;
                 }
@@ -1043,14 +1043,14 @@ impl ArcSegment {
         let v3 = Vector2::new(-ray_direction[1], ray_direction[0]);
 
         // Circle.cpp:465-467
-        let dot = v2[0] * v3[0] + v2[1] * v3[1];
+        let dot = fused(v2[0], v3[0], v2[1] * v3[1]);
         if dot.abs() < scaled_epsilon() {
             return false;
         }
 
         // Circle.cpp:469-470
-        let t1 = (v2[0] * v1[1] - v2[1] * v1[0]) / dot;
-        let t2 = (v1[0] * v3[0] + v1[1] * v3[1]) / dot;
+        let t1 = fused(v2[0], v1[1], -(v2[1] * v1[0])) / dot;
+        let t2 = fused(v1[0], v3[0], v1[1] * v3[1]) / dot;
 
         // Circle.cpp:472-475
         t1 >= 0.0 && (t2 >= 0.0 && t2 <= 1.0)

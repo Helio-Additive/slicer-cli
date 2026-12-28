@@ -170,12 +170,12 @@ impl InternalBridgeDetector {
                     // InternalBridgeDetector.cpp:71-73
                     lines.push(Line::new(
                         Point::new(
-                            (c * bbox.min.x as f64 - s * y as f64).round() as Coord,
-                            (c * y as f64 + s * bbox.min.x as f64).round() as Coord,
+                            crate::libslic3r::fused(c, bbox.min.x as f64, -(s * y as f64)).round() as Coord,
+                            crate::libslic3r::fused(c, y as f64, s * bbox.min.x as f64).round() as Coord,
                         ),
                         Point::new(
-                            (c * bbox.max.x as f64 - s * y as f64).round() as Coord,
-                            (c * y as f64 + s * bbox.max.x as f64).round() as Coord,
+                            crate::libslic3r::fused(c, bbox.max.x as f64, -(s * y as f64)).round() as Coord,
+                            crate::libslic3r::fused(c, y as f64, s * bbox.max.x as f64).round() as Coord,
                         ),
                     ));
                     y += self.spacing;
@@ -340,8 +340,8 @@ fn get_extents_rotated(expolygons: &ExPolygons, angle: f64) -> BoundingBox {
             // MultiPoint.cpp:446-447, 451-452
             let cur_x = point.x as f64;
             let cur_y = point.y as f64;
-            let x = (c * cur_x - s * cur_y).round() as Coord;
-            let y = (c * cur_y + s * cur_x).round() as Coord;
+            let x = crate::libslic3r::fused(c, cur_x, -(s * cur_y)).round() as Coord;
+            let y = crate::libslic3r::fused(c, cur_y, s * cur_x).round() as Coord;
             bbox.merge_point(Point::new(x, y));
         }
     }

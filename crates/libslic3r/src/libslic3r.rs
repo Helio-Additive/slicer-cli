@@ -563,3 +563,29 @@ mod tests {
         assert!(!v.is_empty());
     }
 }
+
+/// `a * b + c` inside one C++ expression of plain numbers, which clang fuses on arm64 (`-ffp-contract=on`).
+/// Gate: `SCALAR_FMA`.
+#[inline]
+pub fn fused(a: f64, b: f64, c: f64) -> f64 {
+    if scalar_fma() {
+        a.mul_add(b, c)
+    } else {
+        a * b + c
+    }
+}
+
+/// [`fused`] for `float`.
+#[inline]
+pub fn fused_f32(a: f32, b: f32, c: f32) -> f32 {
+    if scalar_fma() {
+        a.mul_add(b, c)
+    } else {
+        a * b + c
+    }
+}
+
+fn scalar_fma() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::faithful_gate("SCALAR_FMA"))
+}

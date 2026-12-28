@@ -130,8 +130,7 @@ pub trait BeadingStrategy: Send + Sync {
         // The C++ expression promotes `lower_ideal_width` to double, computes the
         // whole sum in double, then implicitly converts the result back to coord_t
         // (truncation toward zero). Mirror that exact order here.
-        (lower_ideal_width as f64 + threshold * (higher_ideal_width - lower_ideal_width) as f64)
-            as Coord
+        crate::libslic3r::fused(threshold, (higher_ideal_width - lower_ideal_width) as f64, lower_ideal_width as f64) as Coord
     }
 
     // The length of the transitioning region along the marked/significant regions of the skeleton.

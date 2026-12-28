@@ -4255,7 +4255,7 @@ pub fn mmu_segmentation_top_and_bottom_layers(
                     0.5 * outer_wall_line_width
                 } else {
                     // Gap fill disabled. Enable two lines slightly overlapping.
-                    outer_wall_line_width + 0.7 * extrusion_spacing
+                    crate::libslic3r::fused_f32(0.7, extrusion_spacing, outer_wall_line_width)
                 };
                 out.small_region_threshold = tb_scaled_f32(out.small_region_threshold * 0.5);
                 out.num_regions += 1;
