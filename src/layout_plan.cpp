@@ -3,6 +3,7 @@
 // Reads LayoutProblemV1, runs arrange, emits PlacementCandidateV1 on stdout.
 // Also: `layout capabilities --json`.
 #include "layout_plan.hpp"
+#include "cli_model_load.hpp"
 
 #include <boost/nowide/convert.hpp>
 
@@ -675,7 +676,7 @@ int run_layout_plan(const LayoutProblemV1& problem) {
             std::cerr << to_json(err).dump() << std::endl; return 5;
         }
         try {
-            Model m = Model::read_from_file(ref.path);
+            Model m = slicer_cli::load_layout_model(ref.path);
             if (g_cancelled.load()) {  // SIGINT may land during the load; recheck right after it returns
                 LayoutErrorV1 err; err.error.code="CANCELLED"; err.error.message="cancelled during model load";
                 std::cerr << to_json(err).dump() << std::endl; return 5;

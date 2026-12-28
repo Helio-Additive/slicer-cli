@@ -51,7 +51,7 @@ OrcaSlicer or slicer-cli) comes first; other files are added to its plate.
 | Project or geometry 3MF | `.3mf` | all binaries |
 | STL, OBJ, AMF | `.stl`, `.obj`, `.amf` | all binaries |
 | STEP | `.step`, `.stp` | all binaries |
-| glTF, FBX | `.glb`, `.gltf`, `.fbx` | slicer_cli only (Bambu Studio engine) |
+| glTF, FBX | `.glb`, `.gltf`, `.fbx` | slicer_cli only (Bambu Studio engine). Embed buffers and textures in the input file. glTF and GLB files with external buffers or textures are refused. FBX external textures are skipped. |
 | SVG | `.svg` | slicer_cli-orcaslicer and slicer_cli-snapmaker (the OrcaSlicer engines) |
 
 A project 3MF brings its printer, process, filaments and plates. Any other
@@ -928,6 +928,9 @@ name of the binary that runs it.
 | `--layout` | file | Arrange objects from an older JSON form, no slicing; refused with `--slice` | all binaries |
 | `--layout-plan` | | Arrange objects from a versioned JSON request (stdin or `--input`), no slicing; refused with `--slice` | all binaries |
 | `--no-normalize-legacy-gcode` | | Keep unbound legacy placeholders in custom G-code as they are | all binaries |
+
+Both `--layout` and `--layout-plan` check each model against the engine's
+supported file extensions. Use `slicer_cli` for glTF, GLB and FBX.
 
 ### `--layout-plan` request, schemaVersion 3
 

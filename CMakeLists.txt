@@ -506,6 +506,25 @@ if(ENGINE STREQUAL "snapmaker" AND NOT TARGET eigen AND EXISTS "${SUBLIB_DIR}/ei
   target_include_directories(eigen INTERFACE "${SUBLIB_DIR}/eigen")
 endif()
 
+option(SLICER_CLI_FUZZ_3MF "Instrument the engine and build the 3MF libFuzzer driver" OFF)
+if(NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+  add_compile_options(-fstack-protector-strong)
+  if(NOT SLICER_CLI_FUZZ_3MF)
+    add_compile_definitions("$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:_FORTIFY_SOURCE=2>")
+  endif()
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_link_options(-Wl,-z,relro,-z,now)
+  endif()
+endif()
+
+if(SLICER_CLI_FUZZ_3MF)
+  if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "SLICER_CLI_FUZZ_3MF requires Clang with libFuzzer and AddressSanitizer")
+  endif()
+  add_compile_options(-fsanitize=fuzzer-no-link,address -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address)
+endif()
+
 add_subdirectory("${SUBLIB_DIR}/admesh"      "${CMAKE_CURRENT_BINARY_DIR}/admesh")
 # OrcaSlicer 2.5 dropped the classic Clipper library (deps_src/clipper is gone at
 # f92a7c0; the engine uses Clipper2 only). Bambu Studio and Snapmaker Orca still
@@ -930,9 +949,9 @@ target_link_libraries(libslic3r_core PUBLIC
     ${CMAKE_DL_LIBS}
     PNG::PNG
     ZLIB::ZLIB
-    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wl,--start-group>
+    $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<CXX_COMPILER_ID:GNU,Clang>>:-Wl,--start-group>
     ${OCCT_LIBS}
-    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wl,--end-group>
+    $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<CXX_COMPILER_ID:GNU,Clang>>:-Wl,--end-group>
     mcut
     ${OpenCV_LIBS}
     assimp::assimp
@@ -1012,6 +1031,18 @@ set_target_properties(libslic3r_core PROPERTIES
 
 # Alias that libnest2d's CMakeLists.txt expects
 add_library(libslic3r ALIAS libslic3r_core)
+
+if(SLICER_CLI_FUZZ_3MF)
+  add_executable(fuzz_bbs_3mf tests/fuzz_bbs_3mf.cpp)
+  target_link_libraries(fuzz_bbs_3mf PRIVATE libslic3r_core)
+  target_link_options(fuzz_bbs_3mf PRIVATE -fsanitize=fuzzer,address)
+endif()
+
+if(ENGINE STREQUAL "bambu")
+  add_executable(test_assimp_io EXCLUDE_FROM_ALL tests/test_assimp_io.cpp)
+  target_include_directories(test_assimp_io PRIVATE "${VENDOR}")
+  target_link_libraries(test_assimp_io PRIVATE assimp::assimp)
+endif()
 
 # ─── CLI executable ────────────────────────────────────────────────────────
 add_executable(slicer_cli src/cli_result_json.cpp

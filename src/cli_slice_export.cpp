@@ -591,7 +591,7 @@ int check_run_outputs(CliRunContext& context, const CliOptions& o, const std::ve
     // the model, and an output over one would replace the user's part.
     std::vector<std::string> inputs = named_input_files(context, o);
     // The files the loaders read beside those models (an OBJ's mtllib file,
-    // its textures, a glTF's buffers), as each loader resolves them: the
+    // its textures), as each loader resolves them: the
     // user's files too, named only inside the model.
     {
         std::vector<std::string> side;
