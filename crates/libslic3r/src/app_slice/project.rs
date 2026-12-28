@@ -351,7 +351,7 @@ fn slice_error(error: crate::print_object_slice::PrintObjectSliceError) -> anyho
 /// `Print::validate()` is asked before and may refuse the plate first.
 pub(super) fn sliced_objects(
     print: &mut pf::Print, print_config: &PrintConfig, object_config: &PrintObjectConfig, region_config: &PrintRegionConfig, filaments: usize,
-    told: &ToldSlicing,
+    told: &ToldSlicing, loaded: &[Option<crate::print::cached_data::LoadedSlicing>],
 ) -> Result<(Vec<SlicedObject>, Option<anyhow::Error>)> {
     let mut out = Vec::new();
     let mut thrown: Option<anyhow::Error> = None;
@@ -377,7 +377,15 @@ pub(super) fn sliced_objects(
         let mut sliced = PrintObject::new();
         sliced.config = config.clone();
         sliced.num_total_filaments = filaments;
-        if thrown.is_none() {
+        let loaded = loaded.get(k).and_then(Option::as_ref);
+        if let Some(loaded) = loaded {
+            told.start_loaded_object();
+            object.m_layers.clone_from(&loaded.layers);
+            object.firstLayerObjSliceByGroups.clone_from(&loaded.first_layer_groups);
+            if !object.m_slicing_params.valid {
+                object.m_slicing_params = object.compute_slicing_parameters(print, print.single_diameter_layering_nozzle());
+            }
+        } else if thrown.is_none() {
             told.start_object();
             let slicing = super::process_catching_exception(|| {
                 if crate::engine::engine().make_slices_compensated().is_some() {
@@ -410,6 +418,10 @@ pub(super) fn sliced_objects(
         let zero_gap_supports = if refines && thrown.is_none() { zero_gap_supports(&object, print)? } else { None };
         let conformal_modifier_islands = Arc::new(conformal_modifier_islands(&object, print));
         let mut layers = std::mem::take(&mut object.m_layers);
+        let mut support_layers = Vec::new();
+        if let Some(loaded) = loaded {
+            (layers, support_layers) = loaded.live_layers();
+        }
         // SLICED_OBJECT_FIRST_LAYER_ID (faithful): Fill.cpp 701, 914 `f->layer_id = this->id() -
         // this->object()->get_layer(0)->id()`: a layer of the live object keeps the id of the object's first layer for
         // it, which is the raft's layer count (PrintObjectSlice.cpp 37-60). `=0`: 0, so the fill of an object on a
@@ -448,6 +460,8 @@ pub(super) fn sliced_objects(
         for instance in &object.instances()[..if one_for_all { 1 } else { object.instances().len() }] {
             let mut live = PrintObject::new();
             live.print_object_id = Some(k);
+            live.loaded_slicing = loaded.is_some();
+            live.support_layers.clone_from(&support_layers);
             if one_for_all {
                 live.placed_instances = object
                     .instances()
@@ -535,6 +549,11 @@ impl ToldSlicing {
         let first = if engine.make_slices_compensated().is_some() { engine.slicing_status_percents() } else { &[] };
         let lines = first.iter().map(|&percent| SlicingLine::Status(percent, "Slicing mesh".to_owned())).collect();
         self.0.lock().unwrap_or_else(|e| e.into_inner()).push(lines);
+    }
+
+    /// The next print object is not sliced and tells nothing.
+    fn start_loaded_object(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).push(Vec::new());
     }
 
     pub(super) fn take(&self) -> Vec<Vec<SlicingLine>> {
@@ -1001,7 +1020,7 @@ fn project_settings(
             checked_job_config_of_plate(&mut value, quiet.as_ref(), None, Some((&unknown, plate_id)))?;
         }
     }
-    let mut run_loaded = match job.exports.filter(|exports| (call.slice_mode || exports.actions_only()) && !call.later_plate) {
+    let mut run_loaded = match job.exports.filter(|_| !call.later_plate) {
         Some(exports) => Some((exports, loaded_run(project, &value, printer_change, rebased_on_presets, call, job, legacy_gcode)?)),
         None => None,
     };
@@ -1604,8 +1623,9 @@ fn slice_loaded_plate(
         crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
     }
     let told = ToldSlicing::default();
+    let slice_data = super::run_exports::SliceData::of_plate(job.exports.filter(|_| !call.pre_check), call.plate_id, &applied);
     let (sliced, thrown) = super::process_catching_exception(|| {
-        sliced_objects(&mut applied, print.config(), &object_config, &region_config, filaments, &told)
+        sliced_objects(&mut applied, print.config(), &object_config, &region_config, filaments, &told, slice_data.loaded())
     })?;
     let slicing_lines = told.take();
     print.set_sliced_objects(sliced, if thrown.is_none() { slicing_lines.clone() } else { Vec::new() });
@@ -1630,7 +1650,8 @@ fn slice_loaded_plate(
         return Err(error);
     }
     info!("Running Print::process() pipeline...");
-    super::process_catching_exception(|| print.process_applied(&mut applied)).context("Failed to process print")?;
+    slice_data.say_loaded();
+    super::process_catching_exception(|| print.process_applied(&mut applied, slice_data.is_loaded())).context("Failed to process print")?;
     super::plate_report::note_support_coverage_not_checked(&mut print, call.plate_id);
     // src/cli_plate_print.cpp:1163-1190: a toolpath conflict stops the plate of the slice mode before any G-code is written.
     let slice_mode_checks = call.slice_mode && crate::faithful_gate("CLI_PROJECT_POST_SLICE_CHECKS");
@@ -1650,6 +1671,7 @@ fn slice_loaded_plate(
     cli_emit_filament_map_limited(&print);
     info!("Output written to: {output:?}");
     if !call.slice_mode {
+        slice_data.export(&mut print, &mut applied, verbose)?;
         return Ok(None);
     }
     let mut report = SliceModePlate::default();
@@ -1670,6 +1692,7 @@ fn slice_loaded_plate(
     if let Some(plate) = call.progress {
         cli_emit_progress(plate, None, 100, "Slicing finished");
     }
+    slice_data.export(&mut print, &mut applied, verbose)?;
     if crate::engine::engine().plate_report_names_nozzles() {
         let filament_maps = print.export_filament_maps().unwrap_or_else(|| applied.get_filament_maps());
         record_plate_nozzle_maps(&full, filament_maps, applied.get_filament_nozzle_maps(), &mut report);

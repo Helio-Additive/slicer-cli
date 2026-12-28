@@ -577,6 +577,10 @@ impl Engine for BambuStudio {
         &::libslic3r::engine::ProjectReader::BAMBU_STUDIO
     }
 
+    fn cached_data_format(&self) -> &'static ::libslic3r::print::cached_data::CachedDataFormat {
+        &::libslic3r::print::cached_data::CachedDataFormat::BAMBU_STUDIO
+    }
+
     fn project_writer(&self) -> &'static ::libslic3r::engine::ProjectWriter {
         &::libslic3r::engine::ProjectWriter::BAMBU_STUDIO
     }

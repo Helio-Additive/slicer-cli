@@ -472,18 +472,23 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
         allow_rotations: request.allow_rotations,
         project_settings_as_saved: request.project_settings_as_saved,
         printer_not_in_engine: Some(&printer_not_in_engine),
-        exports: exports.as_ref().map(|exports| exports as &dyn libslic3r::app_slice::run_exports::RunExports),
+        exports: Some(&exports),
     };
     let failed = |e: anyhow::Error| match e.downcast_ref::<libslic3r::app_slice::run_exports::RunStopped>() {
-        Some(stopped) => (String::new(), stopped.code),
+        // The code of a run without `--slice` is 1 whatever stopped it (src/cli_slice_plate.cpp:584-592).
+        Some(stopped) => (String::new(), if request.slice_plate.is_none() { stopped.code.signum().abs() } else { stopped.code }),
+        // src/cli_plate_print.cpp:1369-1374 says it in result.json alone, which this run does not write.
+        None if request.slice_plate.is_none()
+            && e.downcast_ref::<libslic3r::app_slice::PostSliceRefusal>().is_some_and(|refusal| refusal.code == libslic3r::utils::CLI_EXPORT_CACHE_DIRECTORY_CREATE_FAILED) =>
+        {
+            (String::new(), 1)
+        }
         None => engine_failure(e),
     };
     let actions_only = request.slice_plate.is_none() && !request.part_d.stl_exports.is_empty();
-    // A run of actions on the model ends with code 0 where they are done, and with 1 where one is refused
-    // (src/cli_slice_plate.cpp:584-592).
+    // A run of actions on the model ends with code 0 where they are done.
     let ended = |stopped: (String, i32)| match stopped {
         (sentence, 0) if sentence.is_empty() => Ok(()),
-        (sentence, _) if sentence.is_empty() && actions_only => Err((sentence, 1)),
         stopped => Err(stopped),
     };
     match extension(&request.input).as_str() {
@@ -528,7 +533,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                     Ok(0) => Ok(()),
                     // The run has said why (src/cli_slice_run.cpp:356-383).
                     Ok(code) => Err((String::new(), code)),
-                    Err(e) if e.is::<libslic3r::app_slice::run_exports::RunStopped>() => Err((String::new(), run_stopped_code(&e))),
+                    Err(e) if e.is::<libslic3r::app_slice::run_exports::RunStopped>() => Err((String::new(), run_stopped_code(&e, &outdir, &of_plate))),
                     // An exception of the engine sets no code: the run's is the slicing failure's (src/cli_slice_run.cpp:276-286).
                     // The checks after the slice name what they found.
                     Err(e)
@@ -599,7 +604,7 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
                     // The run has said why (src/cli_slice_run.cpp:356-383).
                     Ok(code) => Err((String::new(), code)),
                     Err(failure) if failure.error.is::<libslic3r::app_slice::run_exports::RunStopped>() => {
-                        Err((String::new(), run_stopped_code(&failure.error)))
+                        Err((String::new(), run_stopped_code(&failure.error, &outdir, &failure.failed)))
                     }
                     Err(failure) => {
                         // src/cli_slice_run.cpp:344-374: the failed plate's number, code and sentence, the plates sliced
@@ -635,9 +640,14 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     }
 }
 
-/// The code of a run its exports stopped; the run has said why.
-fn run_stopped_code(error: &anyhow::Error) -> i32 {
-    error.downcast_ref::<libslic3r::app_slice::run_exports::RunStopped>().map_or(CLI_ENVIRONMENT_ERROR, |stopped| stopped.code)
+/// The code of a run its exports stopped, with what is left to say of it (src/cli_slice_run.cpp:356-383).
+fn run_stopped_code(error: &anyhow::Error, outdir: &Path, of_plate: &libslic3r::app_slice::FailedPlate) -> i32 {
+    let Some(stopped) = error.downcast_ref::<libslic3r::app_slice::run_exports::RunStopped>() else { return CLI_ENVIRONMENT_ERROR };
+    if let Some((plate, error_string)) = &stopped.result {
+        let _ = libslic3r::app_slice::write_result_json_of_run(outdir, stopped.code, *plate, error_string, of_plate, &[], 0, 0);
+        eprintln!("Error: {error_string}");
+    }
+    stopped.code
 }
 
 /// main.cpp 2951-2961 `configure_engine_resources`, its line: `engine_resources_root` (2918-2940, Bambu

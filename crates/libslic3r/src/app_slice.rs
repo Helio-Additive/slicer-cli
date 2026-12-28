@@ -2071,6 +2071,9 @@ pub fn slice_mode_files_for_cli(
     }
     // main.cpp 12238-12239: the plate is done.
     cli_emit_progress(ProgressPlate::ONE, None, 100, "Slicing finished");
+    if let Some(applied) = applied.as_mut() {
+        run_exports::SliceData::export_plate(job.exports, 1, &mut print, applied, verbose)?;
+    }
     let sliced_time_ms = slice_started.elapsed().as_millis() as i64;
     plate.plate_id = 1;
     plate.sliced_time_ms = sliced_time_ms;
@@ -2125,6 +2128,9 @@ fn slice_files_to_gcode_for_cli(
     .with_context(|| format!("Failed to export G-code to {:?}", output))?;
     crate::g_code::correct_filament_volume_line(output)?;
     cli_emit_filament_map_limited(&print);
+    if let Some(applied) = applied.as_mut() {
+        run_exports::SliceData::export_plate(job.exports, 1, &mut print, applied, verbose)?;
+    }
     if __timing {
         let __exp_s = __t_exp.elapsed().as_secs_f64();
         eprintln!(
@@ -3015,8 +3021,9 @@ fn slice_stl_print_files(
     if nozzle.is_none() {
         apply_installed_nozzle_diameters(&mut config, &mut settings_value)?;
     }
-    if let (Some(exports), Some(model)) = (job.exports.filter(|_| arrange), &loaded_model) {
-        exports.run_loaded(loaded_run_of_model_files(model, &settings_value, legacy_gcode)?)?;
+    if let (Some(exports), Some(model)) = (job.exports, &loaded_model) {
+        let run = loaded_run_of_model_files(model, &settings_value, legacy_gcode)?;
+        exports.run_loaded(run_exports::LoadedRun { to_be_arranged: arrange, ..run })?;
     }
     if map_gate {
         if supplied {
@@ -3425,8 +3432,9 @@ fn slice_stl_print_files(
             crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
         }
         let told = project::ToldSlicing::default();
+        let slice_data = run_exports::SliceData::of_plate(job.exports, 1, &applied);
         let (sliced, thrown) = process_catching_exception(|| {
-            project::sliced_objects(&mut applied, print.config(), &more_object_config, &region_config, filaments, &told)
+            project::sliced_objects(&mut applied, print.config(), &more_object_config, &region_config, filaments, &told, slice_data.loaded())
         })?;
         let slicing_lines = told.take();
         print.set_sliced_objects(sliced, if thrown.is_none() { slicing_lines.clone() } else { Vec::new() });
@@ -3446,7 +3454,8 @@ fn slice_stl_print_files(
         }
         info!("Running Print::process() pipeline...");
         let started = std::time::Instant::now();
-        process_catching_exception(|| print.process_applied(&mut applied)).context("Failed to process print")?;
+        slice_data.say_loaded();
+        process_catching_exception(|| print.process_applied(&mut applied, slice_data.is_loaded())).context("Failed to process print")?;
         plate_report::note_support_coverage_not_checked(&mut print, plate_id);
         return Ok((print, started.elapsed().as_secs_f64(), result_objects, Some(applied)));
     }

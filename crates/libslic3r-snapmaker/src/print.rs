@@ -46,6 +46,9 @@ pub fn export_gcode(live: &libslic3r::print::Print, output_path: &std::path::Pat
     let print = Print::new(live, &model).map_err(libslic3r::Error::Slicing)?;
     let mut exported = crate::g_code::GCode::do_export(&print)
         .map_err(|thrown| libslic3r::Error::Export(libslic3r::app_slice::ExportSlicingError { kind: thrown.kind, message: thrown.message }))?;
+    if let Ok(mut reversed) = live.reversed_by_export.lock() {
+        *reversed = std::mem::take(&mut exported.reversed);
+    }
     std::fs::write(output_path, &exported.gcode)?;
     if live.keeps_exported_plate.is_some() {
         live.set_exported_plate(print.exported_plate(&mut exported));

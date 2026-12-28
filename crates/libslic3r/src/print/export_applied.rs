@@ -32,7 +32,7 @@ fn support_layer_without_slices() -> bool {
 
 /// A support layer of a live object as the `SupportLayer` of the print object `object`.
 fn support_layer(id: usize, object: usize, mut live: Layer) -> faithful::SupportLayer {
-    let mut layer = faithful::SupportLayer::new(id, 0, object, live.height, live.print_z, live.slice_z);
+    let mut layer = faithful::SupportLayer::new(id, live.support_interface_id, object, live.height, live.print_z, live.slice_z);
     layer.support_fills = live.support_fills.take().unwrap_or_default();
     if support_layer_without_slices() {
         layer.support_islands = std::mem::take(&mut live.lslices);
@@ -43,7 +43,7 @@ fn support_layer(id: usize, object: usize, mut live: Layer) -> faithful::Support
     layer
 }
 
-fn live_support_layer(layer: faithful::SupportLayer) -> Layer {
+pub(super) fn live_support_layer(layer: faithful::SupportLayer) -> Layer {
     let faithful::SupportLayer { mut layer, support_fills, support_islands, .. } = layer;
     layer.support_fills = Some(support_fills);
     if support_layer_without_slices() {
@@ -99,6 +99,19 @@ impl super::Print {
             object.m_layers = std::mem::take(&mut live.layers);
             object.m_support_layers =
                 std::mem::take(&mut live.support_layers).into_iter().enumerate().map(|(id, layer)| support_layer(id, k, layer)).collect();
+        }
+    }
+
+    /// The layers of the live objects moved into the print objects in the form of the C++, once the G-code is written. The export
+    /// of an engine on the print of `Print::apply` has moved them already.
+    pub(super) fn lend_layers_for_good(&mut self, applied: &mut faithful::Print) {
+        if crate::engine::engine().finishes_applied_print() && class_exports() {
+            return;
+        }
+        let first_of = self.first_live_objects(applied);
+        self.lend_layers(applied, &first_of);
+        for layerm in applied.m_objects.iter_mut().flat_map(|object| &mut object.m_layers).flat_map(|layer| layer.regions_mut()) {
+            nest_perimeters(layerm);
         }
     }
 
@@ -228,6 +241,7 @@ impl super::Print {
         let exported = gcode.do_export(applied, &self.config, tools).map_err(|thrown| {
             crate::Error::Export(crate::app_slice::ExportSlicingError { kind: thrown.kind, message: thrown.message })
         })?;
+        self.reversed_by_export = std::mem::take(&mut gcode.m_reversed).into();
         std::fs::write(output_path, exported.gcode)?;
 
         let mut result = exported.result;

@@ -49,6 +49,8 @@ pub struct Exported {
     pub print_statistics: PrintStatistics,
     /// `GCodeProcessorResult::label_object_enabled`
     pub label_object_enabled: bool,
+    /// The extrusions of the print that the C++ has turned around.
+    pub reversed: libslic3r::shortest_path::ReversedEntities,
 }
 
 /// PrintConfig.hpp:474-498
@@ -569,7 +571,7 @@ impl<'a> GCode<'a> {
         this.update_print_estimated_stats(&processor);
 
         let label_object_enabled = print.is_bbl_printer() && this.m_enable_exclude_object;
-        Ok(Exported { gcode, result: processor.into_result(), print_statistics: this.m_print_statistics, label_object_enabled })
+        Ok(Exported { gcode, result: processor.into_result(), print_statistics: this.m_print_statistics, label_object_enabled, reversed: this.m_reversed })
     }
 
     /// What of the C++ is not here yet: the export says so instead of writing another file than the C++ would.

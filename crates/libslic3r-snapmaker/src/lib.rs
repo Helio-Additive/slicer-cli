@@ -750,6 +750,21 @@ impl Engine for SnapmakerOrca {
         &READER
     }
 
+    /// Print.cpp:4452-4970
+    fn cached_data_format(&self) -> &'static ::libslic3r::print::cached_data::CachedDataFormat {
+        &::libslic3r::print::cached_data::CachedDataFormat {
+            names_regions: false,
+            empties_folder: true,
+            states_degrees_and_patches: false,
+            states_support_type: true,
+            lines_in_space: false,
+            roles: ::libslic3r::print::cached_data::CachedDataFormat::ORCA_ROLES,
+            surface_types: ::libslic3r::print::cached_data::CachedDataFormat::ORCA_SURFACE_TYPES,
+            loop_roles: ::libslic3r::print::cached_data::CachedDataFormat::ORCA_LOOP_ROLES,
+            indent: "    ",
+        }
+    }
+
     fn project_writer(&self) -> &'static ::libslic3r::engine::ProjectWriter {
         &bbs_3mf::PROJECT_WRITER
     }

@@ -7,14 +7,15 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use libslic3r::app_slice::run_exports::{ExportOutcome, LoadedRun, PlatePictures, RunExports, RunStopped, WrittenPlate};
-use libslic3r::app_slice::{cli_error_sentence, emit_event, write_result_json};
+use libslic3r::app_slice::run_exports::{ExportOutcome, LoadedRun, PlatePictures, RunExports, RunStopped, SliceDataFolders, WrittenPlate};
+use libslic3r::app_slice::{cli_error_sentence, emit_event};
 use libslic3r::config::{ConfigBase, ConfigOptionInts};
 use libslic3r::format::bbs_3mf::{store_bbs_3mf, PlateData, PlateDataPtrs, SaveStrategy, StoreParams};
 use libslic3r::gcode::thumbnail_data::PlateBBoxData;
 use libslic3r::model::Model;
 use libslic3r::preset::Preset;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
+use libslic3r::utils::CLI_INVALID_PARAMS;
 use serde_json::json;
 
 use crate::cli_command_line::{PartDOptions, SliceRequest};
@@ -56,21 +57,16 @@ pub(crate) struct Exports<'a> {
 }
 
 impl<'a> Exports<'a> {
-    /// The exports of `request`; none where the run writes its G-code and result.json only.
-    pub(crate) fn of(request: &'a SliceRequest, plate_count: i32, given_settings: BTreeSet<String>) -> Option<Self> {
+    /// The exports of `request`.
+    pub(crate) fn of(request: &'a SliceRequest, plate_count: i32, given_settings: BTreeSet<String>) -> Self {
         let options = &request.part_d;
-        if !options.writes_files() {
-            return None;
-        }
         let plates = match request.slice_plate {
             Some(0) => (1..=plate_count.max(1)).collect(),
             Some(plate) => vec![plate],
             None => Vec::new(),
         };
         let outdir = request.outputdir.clone().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or_else(|| PathBuf::from("."));
-        Some(Self {
-            request, options, outdir, plates, given_settings, kept: RefCell::default(), written: RefCell::default(), checked: Cell::new(false),
-        })
+        Self { request, options, outdir, plates, given_settings, kept: RefCell::default(), written: RefCell::default(), checked: Cell::new(false) }
     }
 
     fn input_is_3mf(&self) -> bool {
@@ -80,10 +76,24 @@ impl<'a> Exports<'a> {
     /// cli_slice_plate.cpp:605-632: the check of every output, then the actions given before `--slice`. Without `--slice` they
     /// are the whole run.
     fn start_actions(&self, model: &Model) -> Result<()> {
-        self.check_run_outputs(model).map_err(|code| RunStopped { code })?;
-        self.run_stl_exports(model, false).map_err(|sentence| RunStopped { code: self.action_failed(&sentence) })?;
+        let sliced = self.request.slice_plate.is_some();
+        if let Some(sentence) = self.check_slicedata_flags() {
+            eprintln!("Error: {sentence}");
+            if sliced {
+                // The preparation of the plates failed; `run_slice_mode` checks the outputs all the same.
+                self.check_run_outputs(model, 1)?;
+            }
+            return Err(self.stopped(CLI_INVALID_PARAMS, self.plates.first().copied().unwrap_or(1), sentence).into());
+        }
+        // Twice in a `--slice` run, and both say it: `PreparedPlate::outputs_ok` (cli_slice_plate.cpp:585) and `run_slice_mode`
+        // (cli_slice_run.cpp:463).
+        self.check_run_outputs(model, if sliced { 2 } else { 1 })?;
+        self.run_stl_exports(model, false).map_err(|sentence| {
+            eprintln!("Error: {sentence}");
+            self.stopped(CLI_EXPORT_STL_ERROR, 0, &sentence)
+        })?;
         if self.actions_only() {
-            return Err(RunStopped { code: 0 }.into());
+            return Err(RunStopped { code: 0, result: None }.into());
         }
         Ok(())
     }
@@ -113,15 +123,23 @@ impl<'a> Exports<'a> {
         self.request.outputdir.as_ref().map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default()
     }
 
-    /// cli_slice_run.cpp:356-383: an action before the slice failed, no plate is sliced.
-    fn action_failed(&self, sentence: &str) -> i32 {
-        eprintln!("Error: {sentence}");
-        if !self.actions_only() {
-            let error_string = format!("{} {sentence}", cli_error_sentence(CLI_EXPORT_STL_ERROR));
-            let _ = write_result_json(&self.outdir, CLI_EXPORT_STL_ERROR, 0, &error_string, &[], 0, 0);
-            eprintln!("Error: {error_string}");
-        }
-        CLI_EXPORT_STL_ERROR
+    /// cli_slice_run.cpp:356-383: a step before the slice failed and has said `sentence`; no plate is sliced.
+    fn stopped(&self, code: i32, plate: i32, sentence: &str) -> RunStopped {
+        let result = self.request.slice_plate.map(|_| (plate, format!("{} {sentence}", cli_error_sentence(code))));
+        RunStopped { code, result }
+    }
+
+    /// cli_run_steps.cpp:665-683 `check_slicedata_flags`: the sentence of the refusal.
+    fn check_slicedata_flags(&self) -> Option<&'static str> {
+        let both = self.options.load_slicedata.is_some() && self.options.export_slicedata.is_some();
+        (both && crate::engine_choice::current().name != "bambu").then_some(
+            "--load-slicedata and --export-slicedata cannot be used together; give one of them: load a saved slicing, or write one",
+        )
+    }
+
+    /// cli_run_steps.cpp:650-663 `slicedata_dir`: the folder of a plate below the one the flag names.
+    fn slicedata_dir(given: &Option<String>, plate: i32) -> Option<String> {
+        given.as_ref().filter(|dir| !dir.is_empty()).map(|dir| format!("{dir}/{plate}"))
     }
 
     /// cli_slice_run.cpp:313-343, and cli_slice_export.cpp:90-418 `export_sliced_3mf`. The error is the sentence behind the
@@ -363,7 +381,18 @@ impl RunExports for Exports<'_> {
     }
 
     fn actions_only(&self) -> bool {
-        self.request.slice_plate.is_none()
+        self.request.slice_plate.is_none() && !self.options.stl_exports.is_empty()
+    }
+
+    fn slice_data_folders(&self, plate_id: i32) -> SliceDataFolders {
+        SliceDataFolders {
+            load: Self::slicedata_dir(&self.options.load_slicedata, plate_id),
+            export: Self::slicedata_dir(&self.options.export_slicedata, plate_id),
+        }
+    }
+
+    fn wants_statistics(&self) -> bool {
+        self.options.export_statistics && self.request.slice_plate.is_some()
     }
 
     fn keeps_plates(&self) -> bool {

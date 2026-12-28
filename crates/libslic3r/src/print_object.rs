@@ -391,6 +391,8 @@ pub struct PrintObject {
     pub placed_instances: Vec<PlacedInstance>,
     /// The place of such an object, or of one that stands for one of its instances, in `print::faithful::Print::m_objects`.
     pub(crate) print_object_id: Option<usize>,
+    /// Its slicing came from a file (`Print::load_cached_data`): no step of it runs.
+    pub loaded_slicing: bool,
     /// `firstLayerReplacedBy` (PrintObjectSlice.cpp `fix_slicing_errors`): the layer whose slices the first one has.
     pub first_layer_replaced_by: i32,
     /// The painted regions of an object sliced on the loaded Model, by height range. Empty for an object of one merged part.
@@ -555,6 +557,7 @@ impl PrintObject {
             fuzzy_skin_painted_regions: Vec::new(),
             placed_instances: Vec::new(),
             print_object_id: None,
+            loaded_slicing: false,
             first_layer_replaced_by: 0,
             painted_layer_ranges: Vec::new(),
             painted_strict_trafos: Vec::new(),
@@ -620,6 +623,7 @@ impl PrintObject {
             fuzzy_skin_painted_regions: Vec::new(),
             placed_instances: Vec::new(),
             print_object_id: None,
+            loaded_slicing: false,
             first_layer_replaced_by: 0,
             painted_layer_ranges: Vec::new(),
             painted_strict_trafos: Vec::new(),
@@ -780,6 +784,12 @@ impl PrintObject {
         self.l0_efc_done_in_slice = true;
         self.wire_layer_hierarchy();
         self.set_step_done(PrintObjectStep::Slice);
+        if self.loaded_slicing {
+            let (object_config, print_config) = (Arc::new(self.config.clone()), self.print_config.clone());
+            for layer in &mut self.support_layers {
+                layer.wire_config_hierarchy(&object_config, &print_config, &[]);
+            }
+        }
     }
 
     /// The steps of `PrintObject::slice_volumes()` and `PrintObject::slice()` after the slices are assigned to the regions, for an

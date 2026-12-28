@@ -32,7 +32,7 @@ pub fn estimate_curled_extrusions(print: &mut Print) -> Result<()> {
     if !(0..print.num_print_regions()).any(|i| region_config(print.get_print_region(i)).bool_at("enable_overhang_speed", process_idx)) {
         return Ok(());
     }
-    for object in print.objects_mut() {
+    for object in print.objects_mut().iter_mut().filter(|object| !object.loaded_slicing) {
         estimate_malformations(object.layers_mut())?;
     }
     Ok(())

@@ -55,19 +55,20 @@ pub struct PartDOptions {
     pub metadata_values: Vec<String>,
     /// `--export-stl` and `--export-stls`, in the order given.
     pub stl_exports: Vec<StlExport>,
+    /// `--load-slicedata` and `--export-slicedata`, as given.
+    pub load_slicedata: Option<String>,
+    pub export_slicedata: Option<String>,
+    /// `--export-statistics`, of the OrcaSlicer engine only.
+    pub export_statistics: bool,
 }
 
 impl PartDOptions {
-    /// Whether the run writes a file beside its G-code and result.json.
-    pub fn writes_files(&self) -> bool {
-        self.export_3mf.is_some() || !self.stl_exports.is_empty()
-    }
 
     fn takes(flag: &str) -> bool {
         matches!(
             flag,
             "export-3mf" | "no-plate-pictures" | "skip-useless-pick" | "makerlab-name" | "makerlab-version" | "metadata-name" | "metadata-value"
-                | "export-stl" | "export-stls"
+                | "export-stl" | "export-stls" | "load-slicedata" | "export-slicedata" | "export-statistics"
         )
     }
 
@@ -89,20 +90,18 @@ impl PartDOptions {
             Some("0") => Ok(false),
             Some(other) => Err((format!("Error: --{flag}: '{other}' is not a value {} takes for this flag; it takes 1 or 0", engine.app), 1)),
         };
+        let only_in = |program: &str| {
+            let app = if engine.name == "bambu" { "Bambu Studio" } else { engine.app };
+            format!("Error: --{flag} works only in {program}; {} runs the {app} engine, which has no such flag.", engine.cpp_program)
+        };
         match flag {
             // An empty name is no name (cli_slice_run.cpp 302).
             "export-3mf" => self.export_3mf = Some(text()?).filter(|name| !name.is_empty()),
             "no-plate-pictures" => self.no_plate_pictures = true,
-            "skip-useless-pick" if engine.name != "bambu" => {
-                // cli_flag_support.cpp 128-140 `foreign_flag_refusal`.
-                return Err((
-                    format!(
-                        "Error: --{flag} works only in slicer_cli (the Bambu Studio engine); {} runs the {} engine, which has no such flag.",
-                        engine.cpp_program, engine.app
-                    ),
-                    1,
-                ));
-            }
+            // cli_flag_support.cpp 128-162 `foreign_flag_refusal`.
+            "skip-useless-pick" if engine.name != "bambu" => return Err((only_in("slicer_cli (the Bambu Studio engine)"), 1)),
+            "export-statistics" if engine.name != "orca" => return Err((only_in("slicer_cli-orcaslicer (the OrcaSlicer engine)"), 1)),
+            "export-statistics" => self.export_statistics = switch(inline)?,
             "skip-useless-pick" => self.skip_useless_pick = switch(inline)?,
             // The actions run in the order of the command line, whatever the switch says (cli_run_steps.cpp:440-478).
             "export-stl" => {
@@ -114,6 +113,11 @@ impl PartDOptions {
                 let dir = text()?;
                 self.stl_exports.push(StlExport { dir: String::new(), names_folder: true, after_slice });
                 self.stl_exports.iter_mut().filter(|export| export.names_folder).for_each(|export| export.dir.clone_from(&dir));
+            }
+            "export-slicedata" => self.export_slicedata = Some(text()?),
+            "load-slicedata" => {
+                // A list of strings whose stored value is one string: the last one given.
+                self.load_slicedata = Some(text()?);
             }
             "makerlab-name" => self.makerlab_name = Some(text()?),
             "makerlab-version" => self.makerlab_version = Some(text()?),

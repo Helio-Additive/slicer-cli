@@ -839,6 +839,9 @@ pub trait Engine: Send + Sync {
         build_volume: &crate::build_volume::BuildVolume,
     ) -> crate::build_volume::ObjectState;
 
+    /// What `Print::export_cached_data` stores of a slicing in the engine's own way.
+    fn cached_data_format(&self) -> &'static crate::print::cached_data::CachedDataFormat;
+
     /// What the engine's writer of a 3MF project (Format/bbs_3mf.cpp) writes in its own way.
     fn project_writer(&self) -> &'static ProjectWriter;
 
@@ -1894,6 +1897,9 @@ mod bambu_pin {
         }
         fn project_reader(&self) -> &'static super::ProjectReader {
             &super::ProjectReader::BAMBU_STUDIO
+        }
+        fn cached_data_format(&self) -> &'static crate::print::cached_data::CachedDataFormat {
+            &crate::print::cached_data::CachedDataFormat::BAMBU_STUDIO
         }
         fn project_writer(&self) -> &'static super::ProjectWriter {
             &super::ProjectWriter::BAMBU_STUDIO

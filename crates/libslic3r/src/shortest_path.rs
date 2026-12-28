@@ -1675,6 +1675,22 @@ impl ReversedEntities {
         }
     }
 
+    /// Leaves the extrusions of `entities`, a collection of the print, as the export of the C++ leaves them.
+    pub fn turn_in_place(&self, entities: &mut [ExtrusionEntityType]) {
+        for entity in entities {
+            // `ObjectByExtruder::Island::Region::append` takes the extrusions of a collection one by one where they may be sorted.
+            if let ExtrusionEntityType::Collection(collection) = entity {
+                self.turn_in_place(&mut collection.entities);
+            }
+            // The infill of Bambu Studio is told by the address of the collection itself.
+            let key = match entity {
+                ExtrusionEntityType::Collection(collection) if self.turned.contains(&Self::key(&**collection)) => Self::key(&**collection),
+                _ => Self::key(entity),
+            };
+            self.turn_as_it_is(key, entity);
+        }
+    }
+
     /// `chain_and_reorder_extrusion_entities()` of the extrusions with their keys: those of the print, or those `parent`,
     /// a collection chained before, holds.
     /// INFILL_REVERSED_IN_PLACE (on unless =0): =0 starts every copy from the extrusions as they were sliced.

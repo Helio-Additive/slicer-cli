@@ -3,7 +3,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use libslic3r::app_slice::run_exports::RunExports;
+use libslic3r::app_slice::run_exports::{RunExports, RunStopped};
 use libslic3r::app_slice::{cli_error_sentence, emit_event, write_result_json};
 use libslic3r::model::Model;
 use libslic3r::utils::CLI_INVALID_PARAMS;
@@ -16,8 +16,11 @@ struct RunOutput {
     /// The flag that names it, with its value; empty for the run's own files.
     flag: String,
     path: PathBuf,
-    /// How a sentence names the file.
+    /// How a sentence names the file, and how it says that another path is it.
     what: String,
+    is_what: String,
+    /// A folder the run writes into (`--export-slicedata`).
+    folder: bool,
     /// An object's STL file.
     stl: bool,
 }
@@ -79,11 +82,38 @@ fn meet(a: &Path, b: &Path) -> Meet {
     }
 }
 
+/// Whether a path is below a folder: `Same`, or `OnlyByCase` where the names differ by letter case.
+fn inside(path: &Path, folder: &Path) -> Meet {
+    let (path, folder) = (key(path), key(folder) + "/");
+    if path.starts_with(&folder) {
+        Meet::Same
+    } else if path.to_ascii_lowercase().starts_with(&folder.to_ascii_lowercase()) {
+        Meet::OnlyByCase
+    } else {
+        Meet::Apart
+    }
+}
+
+/// How two outputs meet.
+fn outputs_meet(a: &RunOutput, b: &RunOutput) -> Meet {
+    let (folder, other) = match (a.folder, b.folder) {
+        // The plate folders of `--export-slicedata`, one for each plate.
+        (true, true) => return Meet::Apart,
+        (false, false) => return meet(&a.path, &b.path),
+        (true, false) => (a, b),
+        (false, true) => (b, a),
+    };
+    match meet(&other.path, &folder.path) {
+        Meet::Apart => inside(&other.path, &folder.path),
+        met => met,
+    }
+}
+
 impl Exports<'_> {
     /// cli_slice_export.cpp:420-541 `collect_run_outputs`.
     fn collect_run_outputs(&self, model: &Model) -> Vec<RunOutput> {
         let mut outputs = Vec::new();
-        let mut add = |flag: String, path: PathBuf, what: String, stl: bool| outputs.push(RunOutput { flag, path, what, stl });
+        let mut add = |flag: String, path: PathBuf, what: String, stl: bool| outputs.push(RunOutput { flag, path, is_what: what.clone(), what, stl, folder: false });
         // The outputs a flag names come first: a clash is told from that flag.
         if let Some(name) = &self.options.export_3mf {
             add(format!("--export-3mf {name}"), self.in_outdir(name), format!("the project --export-3mf {name} writes"), false);
@@ -99,10 +129,37 @@ impl Exports<'_> {
         if self.actions_only() {
             return outputs;
         }
-        add(String::new(), self.outdir.join("result.json"), "the run's own result.json in --outputdir".to_owned(), false);
+        if self.request.slice_plate.is_none() {
+            let output = self.request.output.to_string_lossy();
+            if !output.is_empty() {
+                add(format!("-o {output}"), self.request.output.clone(), format!("the G-code -o {output} writes"), false);
+            }
+            return outputs;
+        }
+        for &plate in &self.plates {
+            if let Some(folder) = Self::slicedata_dir(&self.options.export_slicedata, plate) {
+                outputs.push(RunOutput {
+                    flag: format!("--export-slicedata {folder}"),
+                    what: format!("the folder --export-slicedata writes ({folder})"),
+                    is_what: format!("inside the folder --export-slicedata writes ({folder})"),
+                    path: folder.into(),
+                    stl: false,
+                    folder: true,
+                });
+            }
+        }
+        let mut add = |name: String, what: String| {
+            outputs.push(RunOutput { flag: String::new(), path: self.outdir.join(name), is_what: what.clone(), what, stl: false, folder: false })
+        };
+        add("result.json".to_owned(), "the run's own result.json in --outputdir".to_owned());
         for plate in &self.plates {
             let name = format!("plate_{plate}.gcode");
-            add(String::new(), self.outdir.join(&name), format!("the run's own {name} in --outputdir"), false);
+            add(name.clone(), format!("the run's own {name} in --outputdir"));
+            if self.options.export_statistics {
+                // `gcode_statistics_path` (GCodeStatistics.cpp:185-188 of OrcaSlicer)
+                let name = format!("plate_{plate}.statistics.json");
+                add(name.clone(), format!("the {name} --export-statistics writes in --outputdir"));
+            }
         }
         outputs
     }
@@ -114,14 +171,20 @@ impl Exports<'_> {
         std::iter::once(&request.input).chain(&request.more_inputs).chain(&request.config).cloned().collect()
     }
 
-    /// cli_slice_export.cpp:594-709 `check_run_outputs`. The error is the run's code, its refusal reported.
-    pub(super) fn check_run_outputs(&self, model: &Model) -> Result<(), i32> {
+    /// cli_slice_export.cpp:594-709 `check_run_outputs`. The error is a refusal, reported as many `times` as the run checks.
+    pub(super) fn check_run_outputs(&self, model: &Model, times: usize) -> Result<(), RunStopped> {
+        let refuse = |tag: &str, sentence: &str| self.refuse(tag, sentence, times);
         let outputs = self.collect_run_outputs(model);
         let inputs = self.named_input_files();
         for out in &outputs {
-            let Some(input) = inputs.iter().find(|input| out.path.exists() && equivalent(&out.path, input)) else { continue };
+            let hit = |input: &&PathBuf| match out.folder {
+                false => out.path.exists() && equivalent(&out.path, input),
+                // the files of a plate's folder: any input in it
+                true => out.path.exists() && input.exists() && inside(input, &out.path) != Meet::Apart,
+            };
+            let Some(input) = inputs.iter().find(hit) else { continue };
             let input = input.display();
-            return Err(self.refuse("ExportOverwritesInput", &match out.flag.as_str() {
+            return Err(refuse("ExportOverwritesInput", &match out.flag.as_str() {
                 "" => format!("--slice would overwrite the input file '{input}' with {}; choose another --outputdir.", out.what),
                 flag => {
                     let who = if flag.starts_with("--export-3mf ") { "--export-3mf" } else { flag };
@@ -129,43 +192,56 @@ impl Exports<'_> {
                 }
             }));
         }
+        // --export-slicedata into the folder --load-slicedata reads, or one inside the other.
+        for &plate in &self.plates {
+            let folders = self.slice_data_folders(plate);
+            let (Some(out_dir), Some(in_dir)) = (folders.export, folders.load) else { continue };
+            let (out_path, in_path) = (Path::new(&out_dir), Path::new(&in_dir));
+            if [meet(out_path, in_path), inside(out_path, in_path), inside(in_path, out_path)].iter().any(|met| *met != Meet::Apart) {
+                return Err(refuse("ExportOverwritesInput", &format!(
+                    "--export-slicedata {out_dir} would overwrite the folder --load-slicedata {in_dir} reads; give it another folder."
+                )));
+            }
+        }
         for (i, a) in outputs.iter().enumerate() {
             for b in &outputs[i + 1..] {
                 // Two of the run's own files never clash, nor do the files of one flag.
                 if a.flag.is_empty() || a.flag == b.flag {
                     continue;
                 }
-                let met = meet(&a.path, &b.path);
-                let how = match met {
-                    Meet::Apart => continue,
-                    Meet::Same => "is",
-                    Meet::OnlyByCase => "differs only by letter case from",
-                };
+                let met = outputs_meet(a, b);
+                if met == Meet::Apart {
+                    continue;
+                }
                 if a.stl && b.stl {
                     // --export-stl and --export-stls into one folder: the later one would replace the files of the earlier.
                     let by_case = if met == Meet::Same { "" } else { " (the names differ only by letter case)" };
                     let file = b.path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
-                    return Err(self.refuse("ExportNameTaken", &format!(
+                    return Err(refuse("ExportNameTaken", &format!(
                         "{} and {} write the same object STL file {file}{by_case}; give --export-stls another folder.", a.flag, b.flag
                     )));
                 }
-                return Err(self.refuse("ExportNameTaken", &format!("{} {how} {}; choose another name.", a.flag, b.what)));
+                return Err(refuse("ExportNameTaken", &match (a.folder, met) {
+                    // a folder that would hold one of the run's own files
+                    (true, Meet::Same) => format!("{} holds {}; choose another folder.", a.flag, b.what),
+                    (true, _) => format!("{} differs only by letter case from {}; choose another folder.", a.flag, b.what),
+                    (false, Meet::Same) => format!("{} is {}; choose another name.", a.flag, b.is_what),
+                    (false, _) => format!("{} differs only by letter case from {}; choose another name.", a.flag, b.what),
+                }));
             }
         }
         Ok(())
     }
 
-    fn refuse(&self, tag: &str, sentence: &str) -> i32 {
+    fn refuse(&self, tag: &str, sentence: &str, times: usize) -> RunStopped {
         let error_string = format!("{} {sentence}", cli_error_sentence(CLI_INVALID_PARAMS));
-        if !self.actions_only() {
-            let _ = write_result_json(&self.outdir, CLI_INVALID_PARAMS, self.request.slice_plate.unwrap_or(0), &error_string, &[], 0, 0);
+        if let Some(plate) = self.request.slice_plate {
+            let _ = write_result_json(&self.outdir, CLI_INVALID_PARAMS, plate, &error_string, &[], 0, 0);
         }
-        // A `--slice` run checks its outputs twice, and both say it: `PreparedPlate::outputs_ok` (cli_slice_plate.cpp:585) and
-        // `run_slice_mode` (cli_slice_run.cpp:463).
-        for _ in 0..if self.actions_only() { 1 } else { 2 } {
+        for _ in 0..times {
             eprintln!("Error: {sentence}");
             emit_event(&json!({"event": "input_error", "tag": tag, "message": sentence}));
         }
-        CLI_INVALID_PARAMS
+        RunStopped { code: CLI_INVALID_PARAMS, result: None }
     }
 }
