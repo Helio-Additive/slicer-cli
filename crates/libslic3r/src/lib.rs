@@ -197,6 +197,10 @@ pub const PIN_7AFF212_GATES: &[&str] = &[
     "PIN_7AFF212_SUPPORT_RECOMMENDED_PARAMS",
     // FilamentMixer.cpp 631-638: a mixed filament may name the same component twice.
     "PIN_7AFF212_FILAMENT_MIXER",
+    // MultiMaterialSegmentation.cpp 1357-1373, 1413-1493, 1605-1635, 1714-1794, PrintObject.cpp 1945-2023, 2106-2117,
+    // Layer.cpp 232-244, 335-342: how deep a painted top or bottom goes, by region, and the parts that keep their colours
+    // to themselves (cross_part_color_penetration).
+    "PIN_7AFF212_COLOR_PENETRATION",
     // admesh/stlinit.cpp 81-93: a binary STL without a byte above 127 after its header is known by its size.
     "PIN_7AFF212_STL_BINARY",
     // The front end of the pin (src/cli_model_load.cpp 131-209, src/cli_startup.cpp 393-417): a project another

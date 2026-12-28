@@ -1338,8 +1338,7 @@ and `56a57d0`:
   the ones that need the rule sets of the multi-diameter mode read them from the
   folder `RESOURCES_DIR` names. Not ported from the range: what only a plate
   printing with two nozzle diameters reaches (`layer_under_fill` in
-  `Fill.cpp`), `cross_part_color_penetration`
-  (`PrintObject.cpp`, `Layer.cpp`, `MultiMaterialSegmentation.cpp`), the filament
+  `Fill.cpp`), the filament
   remap of `--old-to-new-filament-map`, the mixed filaments of another app's
   project, the cutting tool's new functions, and what only the desktop app's
   screens call. `crates/libslic3r/PORT_LEDGER.json` has a note for each file.

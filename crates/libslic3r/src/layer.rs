@@ -476,6 +476,18 @@ pub struct LayerRegion {
     pub(crate) print_config: Option<Arc<crate::print_config::PrintConfig>>,
 }
 
+/// `layerm->flow(frExternalPerimeter).scaled_width() / 10.f`
+pub(crate) fn tenth_of_external_perimeter(lm: &LayerRegion, layer_height: f64) -> Result<f32> {
+    Ok(lm.flow(crate::flow::FlowRole::ExternalPerimeter, layer_height)?.scaled_width() as f32 / 10.)
+}
+
+/// The coverage of an upper layer without the parts that hide nothing below them (`Layer::part_limited_transparent`):
+/// `opening_ex(diff_ex(covering, transparent, ApplySafetyOffset::Yes), offset)`.
+pub(crate) fn without_transparent(covering: &[crate::geometry::ExPolygon], transparent: &[crate::geometry::ExPolygon], offset: f32) -> ExPolygons {
+    use crate::perimeter_generator::pgcu;
+    pgcu::opening_ex(&pgcu::diff_ex(covering, transparent, crate::clipper_utils::ApplySafetyOffset::Yes), offset)
+}
+
 /// R934 Layer.cpp:284-361 `generate_region_perimeters`, the lambda of `Layer::make_perimeters` that
 /// runs a region's walls (BBS multi-diameter adaptive layer height): a region inside a band is extruded on
 /// the group top only, at the height of the whole band. `get_layer(i)` stands for
@@ -533,7 +545,12 @@ pub fn generate_region_perimeters<'a>(
             }
         }
         // union_ex(const Polygons&) with pftNonZero (ClipperUtils.hpp)
-        upper_slices = Some(crate::clipper_utils::union_ex_clib(&upper_footprint, 1));
+        let footprint = crate::clipper_utils::union_ex_clib(&upper_footprint, 1);
+        // Layer.cpp:335-342: the same shadow-free coverage as in Layer::make_perimeters.
+        upper_slices = Some(match &get_layer(top_idx).part_limited_transparent {
+            transparent if transparent.is_empty() => footprint,
+            transparent => without_transparent(&footprint, transparent, tenth_of_external_perimeter(lm, layer_height)?),
+        });
     }
 
     // Layer.cpp:325-356
@@ -2367,6 +2384,9 @@ pub struct Layer {
     /// Layer.hpp of OrcaSlicer, `lslices_separated_component_ids`: the connected body of the object each island of `lslices` is
     /// of, an index into `PrintObject::separated_body_bboxes`. Empty when the bodies do not matter.
     pub lslices_separated_component_ids: Vec<usize>,
+    /// Layer.hpp:189 of Bambu Studio: what lies above this layer of the parts that keep their colours to themselves
+    /// (`cross_part_color_penetration` off) and hides nothing below it (`PrintObject::build_part_limited_transparent()`).
+    pub part_limited_transparent: ExPolygons,
 
     /// Layer.hpp:168-170. R631: these were `Polygons`/`Vec<(Polygon, u32)>`;
     /// C++ declares `ExPolygons` and `vector<pair<ExPolygon, int>>`, and the
@@ -2452,6 +2472,7 @@ impl Layer {
             lslices_extrudable: ExPolygons::new(),
             lslices_bboxes: Vec::new(),
             lslices_separated_component_ids: Vec::new(),
+            part_limited_transparent: ExPolygons::new(),
             loverhangs: ExPolygons::new(),
             loverhangs_with_type: Vec::new(),
             loverhangs_bbox: BoundingBox::empty(),
@@ -2834,6 +2855,17 @@ impl Layer {
         let height = self.height;
         let id = self.id;
 
+        // Layer.cpp:232-244: parts that limit color penetration to themselves cast no shadow on the other parts
+        // below them, but still cover their own material: use the shadow-free upper coverage
+        // so top-only walls are not drawn around their footprint on the layer underneath.
+        let no_shadow_upper_slices = match self.regions.first() {
+            Some(LayerRegion { upper_slices: Some(upper), .. }) if !self.part_limited_transparent.is_empty() => {
+                let opening_r = tenth_of_external_perimeter(&self.regions[0], height)?;
+                Some(without_transparent(upper, &self.part_limited_transparent, opening_r))
+            }
+            _ => None,
+        };
+
         // Layer.cpp:205
         // C++: std::vector<unsigned char> done(m_regions.size(), false);
         let mut done = vec![false; self.regions.len()];
@@ -2961,6 +2993,7 @@ impl Layer {
                 let shared = MakePerimetersArgs {
                     perimeter_regions: Arc::new(perimeter_regions),
                     slice_z: self.slice_z,
+                    upper_slices_override: no_shadow_upper_slices.clone(),
                     ..MakePerimetersArgs::plain()
                 };
 

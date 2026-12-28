@@ -834,7 +834,8 @@ impl PrintObject {
         }
         if self.fuzzy_skin_submesh.is_some() {
             if let Some(apply_fuzzy_skin_segmentation) = engine.apply_fuzzy_skin_segmentation() {
-                mm_painted |= apply_fuzzy_skin_segmentation(self)?;
+                self.fuzzy_painting_applies = apply_fuzzy_skin_segmentation(self)?;
+                mm_painted |= self.fuzzy_painting_applies;
             }
         }
         if let Some(make_slices_compensated) = engine.make_slices_compensated() {
@@ -5270,7 +5271,22 @@ impl PrintObject {
                         /// C++:     diff_ex(layerm->slices.surfaces, upper_layer->m_regions[region_id]->slices.surfaces, ApplySafetyOffset::Yes) :
                         /// C++:     diff_ex(layerm->slices.surfaces, upper_layer->lslices, ApplySafetyOffset::Yes);
                         let current_slices = layerm_slices_surfaces;
-                        let upper_diff = if interface_shells {
+                        // PrintObject.cpp 2106-2117 (7aff212): parts that limit color penetration to themselves cast no shadow
+                        // on the other parts below them, but still cover their own material.
+                        let transparent_upper = &layers[idx_layer].part_limited_transparent;
+                        let upper_diff = if !transparent_upper.is_empty() {
+                            let upper_layer = &layers[idx_layer + 1];
+                            let shells: Vec<crate::ExPolygon>;
+                            let covering = if interface_shells {
+                                shells = upper_layer.regions()[region_id].slices.surfaces.iter().map(|s| s.expolygon.clone()).collect();
+                                &shells
+                            } else {
+                                &upper_layer.lslices
+                            };
+                            let opening_r = crate::layer::tenth_of_external_perimeter(&layers[idx_layer].regions()[region_id], layer_height)?;
+                            let coverage = crate::layer::without_transparent(covering, transparent_upper, opening_r);
+                            diff_ex_surfaces_expolygons(current_slices, &coverage, ApplySafetyOffset::Yes)
+                        } else if interface_shells {
                             let upper_slices = &layers[idx_layer + 1].regions()[region_id]
                                 .slices
                                 .surfaces;
