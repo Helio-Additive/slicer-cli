@@ -694,7 +694,8 @@ impl ImportedProject {
         let Some(steps) = job.run_steps.filter(|steps| steps.has_model_files_after_project() && self.with_model_files.get().is_none()) else {
             return Ok(());
         };
-        let mut model = self.model.clone();
+        // The C++ loads them into the project's own model.
+        let mut model = crate::object_id::with_ids_given_back(|| self.model.clone());
         steps.load_model_files_after_project(&mut model)?;
         self.with_model_files.get_or_init(|| model);
         Ok(())
@@ -783,7 +784,6 @@ fn load_project(input: &Path, plate_id: i32, slice_mode: bool, job: &CliJobSetti
     if crate::faithful_gate("PROJECT_UNKNOWN_SETTINGS_EVENT") {
         engine_events::emit_config_substitutions(&project.substitutions, "3mf:project_settings.config");
     }
-    check_plate_number(&project, plate_id, slice_mode)?;
     Ok(project)
 }
 
@@ -850,7 +850,8 @@ fn put_project_towers_inside_plate(file: &mut DynamicPrintConfig, project: &Impo
     if let Some(model) = project.with_model_files.get().filter(|_| call.slice_mode) {
         // The plates are not planned yet (src/cli_load_project_archive.cpp:877, src/cli_load_slice_inputs.cpp:219-220): the
         // run is one plate, which every instance is on.
-        cli_put_tower_inside_plate(file, &threemf_model_for_print(model), 0, 1);
+        let whole = crate::object_id::with_ids_given_back(|| threemf_model_for_print(model));
+        cli_put_tower_inside_plate(file, &whole, 0, 1);
         return;
     }
     let count = project.plates.len().max(1);
@@ -859,7 +860,7 @@ fn put_project_towers_inside_plate(file: &mut DynamicPrintConfig, project: &Impo
         if index == call.index() {
             cli_put_tower_inside_plate(file, plate, index, count);
         } else if call.loaded_plate() == 0 && crate::faithful_gate("PROJECT_TOWERS_OF_EVERY_PLATE") {
-            let other = threemf_model_for_print(&layout.scoped(&project.model, &project.plates, index));
+            let other = crate::object_id::with_ids_given_back(|| threemf_model_for_print(&layout.scoped(&project.model, &project.plates, index)));
             cli_put_tower_inside_plate(file, &other, index, count);
         }
     }
@@ -888,6 +889,8 @@ struct ProjectSettings {
     file_parent: Option<String>,
     /// The settings before the steps that lead to `Print::apply`.
     loaded: DynamicPrintConfig,
+    /// The keys whose custom G-code named a placeholder of another version, and how often.
+    aliased: Option<(Vec<String>, usize)>,
 }
 
 /// A settings file given with `--config`, as `load_json_config` reads it over the settings of the project
@@ -1107,6 +1110,7 @@ fn settings_of_project(
         if !call.later_plate {
             emit_slicer_event(&project_presets::desktop_load_event(&loaded, &file)?);
         }
+        check_plate_number(project, call.plate_id, call.slice_mode)?;
         if let project_presets::DesktopLoad::Rebased(mut rebased) = loaded {
             replaced = project_presets::settings_replaced_by_presets(&file, &rebased)?;
             replaced_file_values = project_presets::replaced_file_values(&replaced, &file, &stated);
@@ -1122,6 +1126,7 @@ fn settings_of_project(
             value = project_presets::settings_of_config(&file);
         }
     }
+    check_plate_number(project, call.plate_id, call.slice_mode)?;
     project.load_model_files(job)?;
     failed.settings_replaced_by_presets = replaced.clone();
     failed.replaced_values = super::ReplacedValues { file: replaced_file_values.clone(), ..Default::default() };
@@ -1223,6 +1228,11 @@ fn project_settings(
     if let Some(event) = plate_settings_event {
         emit_slicer_event(&event);
     }
+    // src/cli_plate_settings.cpp:417, before the steps, which may turn the tower on (a positions file).
+    let disables_unused_tower = crate::engine::engine().front_end_disables_unused_prime_tower();
+    if disables_unused_tower {
+        disable_prime_tower_without_multi_material(&mut value);
+    }
     // src/cli_slice_plate.cpp:783-808: the steps of the run on its models, once.
     if let Some(steps) = job.run_steps {
         let prepared = match project.prepared.get() {
@@ -1237,7 +1247,7 @@ fn project_settings(
                     flag_given: &flag_given,
                 });
                 let plates = cli_plate_plan::ProjectPlates { layout: PlateLayout::of(project), plates: &project.plates, is_bbl_3mf: project.is_bbl_3mf, assembled };
-                let steps = run_steps::prepare(steps, &mut model, &mut value, &call.run_plate(project), Some(&plates))?;
+                let steps = run_steps::prepare(steps, &mut model, &mut value, &run_steps::RunPlate { slice_plate: job.slice_plate, ..call.run_plate(project) }, Some(&plates))?;
                 project.prepared.get_or_init(|| PreparedProject { model, steps })
             }
         };
@@ -1245,16 +1255,25 @@ fn project_settings(
             return Ok(None);
         }
         prepared.steps.write_settings(&mut value);
+        // src/cli_slice_plate.cpp:793-808: the plate the steps ran for goes on with their settings, and another has its own made again.
+        if disables_unused_tower && call.loaded_plate() == 0 {
+            disable_prime_tower_without_multi_material(&mut value);
+        }
         *plate = plate_of_call(project, &prepared.model, call);
     }
     let plate = &*plate;
     check_gcode_placeholders(&value)?;
-    legacy_gcode.apply(&mut value);
+    // src/cli_plate_print.cpp:1467 says it, which comes after the plate's objects were checked against the bed.
+    let aliased = std::cell::RefCell::new(None);
+    let keep = |keys: &[&str], count: usize| {
+        aliased.replace(Some((keys.iter().map(|&key| key.to_owned()).collect::<Vec<String>>(), count)));
+    };
+    match legacy_gcode {
+        LegacyGcode::NormalizeAndReport(_) => LegacyGcode::NormalizeAndReport(&keep).apply(&mut value),
+        other => other.apply(&mut value),
+    };
     let normalized = normalized_model_config(crate::print::full_print_config_from_settings(&value))?;
     apply_model_scarf_flag(&mut value, &normalized, plate);
-    if crate::engine::engine().front_end_disables_unused_prime_tower() {
-        disable_prime_tower_without_multi_material(&mut value);
-    }
     publish_single_nozzle_map(&mut value);
     let map_before_print_apply = clear_single_diameter_map_as_print_apply(&mut value);
     // main.cpp 11941-11970 reads the front end's own config, which Print::apply's normalization does not change.
@@ -1283,7 +1302,7 @@ fn project_settings(
             filament_volume_type_given: given("filament_volume_type"),
         },
     )?;
-    Ok(Some(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, machine_rows, flat, replaced, replaced_file_values, file_variant_index, file_parent, loaded, fitted_tower }))
+    Ok(Some(ProjectSettings { value, config_block, print_variant_index, ori_full_print_config, machine_rows, flat, replaced, replaced_file_values, file_variant_index, file_parent, loaded, fitted_tower, aliased: aliased.into_inner() }))
 }
 
 /// src/cli_plate_print.cpp:312-315: the plate's own print sequence, unless it is that of the project.
@@ -1700,6 +1719,9 @@ fn slice_loaded_plate(
         }
         tower_misfit = cli_plate_arrange::check_objects_inside_bed(&mut plate, &config, &arrangement)?;
     }
+    if let (LegacyGcode::NormalizeAndReport(report), Some((keys, count))) = (legacy_gcode, &settings.aliased) {
+        report(&keys.iter().map(String::as_str).collect::<Vec<_>>(), *count);
+    }
     // src/cli_plate_print.cpp:322-334, with `--slice` and without it.
     if let Some(moved) = settings.fitted_tower.as_ref().and_then(|tower| tower.moved.as_ref()) {
         super::engine_events::emit_event(moved);
@@ -1832,9 +1854,9 @@ fn slice_loaded_plate(
     applied.set_BBL_Printer(print.is_bbl_printer());
     run_steps::apply_print_calibration(job.run_steps, &mut applied, &mut print);
     if applied.is_sequential_print() {
-        // Print.cpp:1126, in Print::validate: the order of the instances, which is kept on them. The checks below make
+        // Print.cpp:1441, in Print::validate: the order of the instances, which is kept on them. The checks below make
         // prints of their own.
-        crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
+        crate::g_code::gcode_class::number_instances_by_object(&mut applied);
     }
     let told = ToldSlicing::default();
     let (sliced, thrown) = super::process_catching_exception(|| {

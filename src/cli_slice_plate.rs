@@ -195,7 +195,9 @@ impl RunSteps for PlateSteps<'_> {
     fn load_model_files_after_project(&self, model: &mut Model) -> Result<()> {
         let rest = &self.inputs[1..];
         crate::cli_model_load::load_geometry_files(self.options, rest, 1, model, &mut self.failure_reason.borrow_mut()).map_err(|refusal| {
-            ModelLoadRefusal { path: rest[0].to_string_lossy().into_owned(), detail: Some(refusal.message), code: refusal.code }.into()
+            // cli_load_slice_inputs.cpp 197-215 says it where it fails.
+            emit_event(&json!({"event": "load_error", "tag": "ModelLoadFailed", "path": rest[0].to_string_lossy(), "message": refusal.message}));
+            RunStepRefusal::new(refusal.code, refusal.message).into()
         })
     }
 

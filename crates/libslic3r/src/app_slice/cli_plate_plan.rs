@@ -415,7 +415,7 @@ pub fn plan_project_plates(
             }
         }
         let plate_model = |k: usize| {
-            let mut plate = Model::new();
+            let mut plate = crate::object_id::with_ids_given_back(Model::new);
             let on_it: BTreeSet<usize> = all.iter().zip(&plates_of).filter(|(_, plate)| **plate == Some(k)).map(|(of, _)| of.0).collect();
             plate.objects.extend(on_it.into_iter().map(|oi| model.objects[oi].clone()));
             plate

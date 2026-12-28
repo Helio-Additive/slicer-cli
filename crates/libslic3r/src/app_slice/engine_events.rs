@@ -23,7 +23,7 @@ pub(super) fn take_held_events() -> Vec<String> {
 }
 
 /// diagnostic_output.hpp `write_event`: a record on stdout, or among the held ones.
-pub(super) fn write_record(record: &str) {
+pub fn write_record(record: &str) {
     use std::io::Write;
     if let Some(held) = held_events().as_mut() {
         held.push(record.to_owned());
@@ -31,6 +31,14 @@ pub(super) fn write_record(record: &str) {
     }
     let mut out = std::io::stdout();
     let _ = out.write_all(record.as_bytes());
+    let _ = out.flush();
+}
+
+/// A line for people on stdout, which is said at once while the records are held (cli_plate_print.cpp:1124 and 1131).
+pub(super) fn write_line(line: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(line.as_bytes());
     let _ = out.flush();
 }
 

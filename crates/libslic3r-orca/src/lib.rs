@@ -585,6 +585,14 @@ impl Engine for OrcaSlicer {
         num_extruders
     }
 
+    fn highest_painted_filament(&self, num_extruders: usize, config: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> usize {
+        if ::libslic3r::faithful_gate("PAINT_BEYOND_FILAMENTS_REGION") {
+            usize::MAX
+        } else {
+            self.num_total_filaments(num_extruders, config)
+        }
+    }
+
     fn max_filament_id_of_project(&self, project: &::libslic3r::print_config::config_def::DynamicPrintConfig) -> i32 {
         ::libslic3r::format::bbs_3mf::max_filament_id_by_settings_id(project)
     }

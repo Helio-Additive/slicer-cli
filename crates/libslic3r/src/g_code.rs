@@ -18687,6 +18687,25 @@ pub mod gcode_class {
         instances
     }
 
+    /// What `Print::validate` leaves on the instances of a print by object (Print.cpp:1022-1024 and 1075; OrcaSlicer 1118-1120 and
+    /// 1166; Snapmaker Orca 1334-1336 and 1382): `ModelInstance::arrange_order` counts them in the order of the objects in the
+    /// model. Gate SEQUENTIAL_ORDER_OF_OBJECTS (`=0`: in the order of the instances' ids, as before, which is another one after an
+    /// arrangement of the whole project).
+    pub fn number_instances_by_object(print: &mut crate::print::faithful::Print) {
+        if !crate::faithful_gate("SEQUENTIAL_ORDER_OF_OBJECTS") {
+            sort_object_instances_by_model_order(print, true);
+            return;
+        }
+        let mut instances: Vec<(usize, usize)> = Vec::new();
+        for print_object in print.objects() {
+            instances.extend(print_object.m_instances.iter().map(|instance| (print_object.m_model_object, instance.model_instance)));
+        }
+        crate::clipper::libcxx_sort(&mut instances, |l, r| l.0 < r.0);
+        for (k, (object, instance)) in instances.into_iter().enumerate() {
+            print.m_model.objects[object].instances[instance].arrange_order = k as i32 + 1;
+        }
+    }
+
     /// GCode.cpp:2420-2452 `std::vector<const PrintInstance*> sort_object_instances_by_model_order(const
     /// Print& print, bool init_order)`: the PrintInstances in the order of their respective
     /// ModelInstances' `arrange_order` (BBS: add sort logic for seq-print); each instance as (index

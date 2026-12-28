@@ -3474,8 +3474,8 @@ fn slice_stl_print_files(
         applied.set_BBL_Printer(print.is_bbl_printer());
         run_steps::apply_print_calibration(job.run_steps, &mut applied, &mut print);
         if applied.is_sequential_print() {
-            // Print.cpp:1126, in Print::validate: the order of the instances, which is kept on them.
-            crate::g_code::gcode_class::sort_object_instances_by_model_order(&mut applied, true);
+            // Print.cpp:1441, in Print::validate: the order of the instances, which is kept on them.
+            crate::g_code::gcode_class::number_instances_by_object(&mut applied);
         }
         let told = project::ToldSlicing::default();
         let (sliced, thrown) = process_catching_exception(|| {
@@ -3665,7 +3665,7 @@ fn validate_and_emit_warnings(print: &Print) -> crate::print_base::StringObjectE
         let text = validation_warning.string.clone();
         let record = ValidationRefusal { exception: validation_warning, sentence: String::new() }.event_record();
         engine_events::write_record(&record);
-        engine_events::write_record(&format!("Validation warning: {text}\n"));
+        engine_events::write_line(&format!("Validation warning: {text}\n"));
     }
     validation_result
 }
@@ -3750,7 +3750,7 @@ fn no_check_layer_height_warning(
         let record = ValidationRefusal { exception: validation, sentence: String::new() }.event_record();
         let mut out = std::io::stdout();
         let _ = out.write_all(record.as_bytes());
-        engine_events::write_record(&format!("Validation warning: {text}\n"));
+        engine_events::write_line(&format!("Validation warning: {text}\n"));
         return crate::print_base::StringObjectException::default();
     }
     validation

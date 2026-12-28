@@ -547,6 +547,12 @@ pub trait Engine: Send + Sync {
     /// name. `num_extruders` is the number of loaded ones; mixed filaments come after them where `config` defines some.
     fn num_total_filaments(&self, num_extruders: usize, config: &crate::print_config::config_def::DynamicPrintConfig) -> usize;
 
+    /// `Print::apply()` (PrintApply.cpp): the highest painted filament an object gets a region for. OrcaSlicer has no limit (2163-2172):
+    /// paint of a filament the job does not have gives a region too.
+    fn highest_painted_filament(&self, num_extruders: usize, config: &crate::print_config::config_def::DynamicPrintConfig) -> usize {
+        self.num_total_filaments(num_extruders, config)
+    }
+
     /// `_BBS_3MF_Importer::_load_model_from_file()` (bbs_3mf.cpp): the highest filament an object of a project may name, from
     /// the settings of the project. An object that names a higher one prints with the default filament.
     fn max_filament_id_of_project(&self, project: &crate::print_config::config_def::DynamicPrintConfig) -> i32;

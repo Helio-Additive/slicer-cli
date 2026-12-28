@@ -20,16 +20,28 @@ pub use super::settings_file::note_mesh_state;
 pub struct RunStepRefusal {
     pub code: i32,
     pub message: String,
+    /// The plate's own catch (src/cli_slice_plate.cpp:824-827) says the message, which the outcome does not have.
+    thrown: bool,
 }
 
 impl RunStepRefusal {
     pub fn new(code: i32, message: impl Into<String>) -> Self {
-        Self { code, message: message.into() }
+        Self { code, message: message.into(), thrown: false }
+    }
+
+    /// An exception no step catches: the plate fails with the code of a failed slice.
+    pub fn thrown(message: impl Into<String>) -> Self {
+        Self { code: crate::utils::CLI_SLICING_ERROR, message: message.into(), thrown: true }
+    }
+
+    /// What the plate's outcome says after the code's sentence.
+    pub fn outcome_message(&self) -> &str {
+        if self.thrown { "" } else { &self.message }
     }
 
     /// src/cli_result_json.cpp `set_outcome_failure`: the code's sentence, then the message.
     pub fn error_string(&self) -> String {
-        format!("{} {}", cli_error_sentence(self.code), self.message)
+        format!("{} {}", cli_error_sentence(self.code), self.outcome_message()).trim_end().to_owned()
     }
 }
 

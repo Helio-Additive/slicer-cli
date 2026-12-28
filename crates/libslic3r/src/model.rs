@@ -4313,7 +4313,7 @@ impl Model {
         new_object.volumes.last_mut().unwrap().source.volume_idx = new_object.volumes.len() as i32 - 1 + volume_idx;
         // BBS: set default extruder id to 1
         if !new_object.config.has("extruder") || new_object.config.extruder() == 0 {
-            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(1)));
+            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(crate::engine::engine().model_default_filament())));
         }
         new_object.invalidate_bounding_box();
         new_object
@@ -4327,7 +4327,7 @@ impl Model {
         new_object.set_model(Some(self.id()));
         // BBS: set default extruder id to 1
         if !new_object.config.has("extruder") || new_object.config.extruder() == 0 {
-            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(1)));
+            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(crate::engine::engine().model_default_filament())));
         }
         self.objects.push(new_object);
         if self.need_backup {

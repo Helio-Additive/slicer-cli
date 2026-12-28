@@ -64,7 +64,7 @@ pub(crate) fn import_positions(
         None => "",
         Some(Ok(text)) => text,
         // The C++ reads it outside of its try: nothing before the plate's own catches the exception.
-        Some(Err(what)) => return Err(RunStepRefusal::new(libslic3r::utils::CLI_SLICING_ERROR, what)),
+        Some(Err(what)) => return Err(RunStepRefusal::thrown(what)),
     };
     if !json_printer_model.is_empty() && !printer_model.is_empty() && json_printer_model != printer_model {
         return refuse(

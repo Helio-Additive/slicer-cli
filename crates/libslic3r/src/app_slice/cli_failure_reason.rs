@@ -74,7 +74,7 @@ pub fn failure_outcome(error: &anyhow::Error) -> Option<FailureOutcome> {
             return Some(FailureOutcome { said: true, ..FailureOutcome::new(refusal.code, &refusal.why) });
         }
         if let Some(refusal) = error.downcast_ref::<super::run_steps::RunStepRefusal>() {
-            return Some(FailureOutcome { said: true, ..FailureOutcome::new(refusal.code, &refusal.message) });
+            return Some(FailureOutcome { said: true, ..FailureOutcome::new(refusal.code, refusal.outcome_message()) });
         }
         if let Some(refusal) = error.downcast_ref::<super::ModelLoadRefusal>() {
             return Some(FailureOutcome { said: true, ..FailureOutcome::new(refusal.code, refusal.detail.as_deref().unwrap_or_default()) });

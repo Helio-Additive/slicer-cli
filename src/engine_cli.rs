@@ -248,10 +248,7 @@ fn legacy_alias_record(keys: &[&str], count: usize) -> String {
 }
 
 fn report_legacy_alias(keys: &[&str], count: usize) {
-    use std::io::Write;
-    let mut out = std::io::stdout().lock();
-    let _ = out.write_all(legacy_alias_record(keys, count).as_bytes());
-    let _ = out.flush();
+    libslic3r::app_slice::engine_events::write_record(&legacy_alias_record(keys, count));
 }
 
 /// R1034: main.cpp 12836 `outdir`: `--outputdir`, else the current directory.
