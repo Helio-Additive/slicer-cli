@@ -382,19 +382,21 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
     let geometry_only = kind == libslic3r::app_slice::ThreeMfKind::GeometryOnly;
     let given = &request.geometry.extra_config;
     let given_merges = own.merge.given_lists || own.merge.uptodate.is_some() || own.merge.load_defaultfila.is_some() || given.contains_key("filament_colour");
-    if given_merges && geometry_only {
-        return Err(refuse_run(request, (
-            format!(
-                "{PROGRAM} does not merge settings files or --filament-colour for a 3MF that holds geometry only yet (--load-settings, \
-                 --load-filaments, --load-defaultfila, --uptodate, --uptodate-settings, --uptodate-filaments); use {}.",
-                crate::engine_choice::current().cpp_program
-            ),
-            CLI_INVALID_PARAMS,
-        )));
-    }
-    // PARTIAL: a 3MF that holds geometry only is no model file here yet.
-    let own_filaments = [("--replace-filament", !own.replace_filaments.is_empty()), ("--load-filament-ids", !own.load_filament_ids.is_empty())];
-    if let Some((flag, _)) = own_filaments.iter().find(|(_, given)| *given && geometry_only) {
+    // PARTIAL: a 3MF that holds geometry only is no model file here yet (cli_model_load.cpp), so what the engine builds from
+    // presets and settings files for a model file does not reach it.
+    let for_model_files = [
+        ("--printer-preset, --process-preset or --filament-preset", own.presets.any()),
+        ("--machine", own.machine_config.is_some()),
+        ("--process", own.process_config.is_some()),
+        ("--filament", own.filament_config.is_some()),
+        (
+            "--load-settings, --load-filaments, --load-defaultfila, --uptodate, --uptodate-settings, --uptodate-filaments or --filament-colour",
+            given_merges,
+        ),
+        ("--replace-filament", !own.replace_filaments.is_empty()),
+        ("--load-filament-ids", !own.load_filament_ids.is_empty()),
+    ];
+    if let Some((flag, _)) = for_model_files.iter().find(|(_, given)| *given && geometry_only) {
         return Err(refuse_run(request, (
             format!("{PROGRAM} does not take {flag} for a 3MF that holds geometry only yet; use {}.", crate::engine_choice::current().cpp_program),
             CLI_INVALID_PARAMS,
@@ -559,6 +561,8 @@ fn slice(request: &SliceRequest) -> Result<(), (String, i32)> {
             loaded: own.merge.load_filaments.len() + own.presets.filaments.len(),
         },
         every_plate: request.slice_plate == Some(0),
+        // cli_snapmaker.hpp:63-65 `switch_trims_filaments`
+        switched_to: Some(own.presets.printer.as_str()).filter(|printer| merge.preset_switch && !printer.is_empty() && !printer.contains("Snapmaker U1")),
     };
     let failed = engine_failure;
     match extension(&request.input).as_str() {

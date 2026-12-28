@@ -825,6 +825,11 @@ impl Engine for SnapmakerOrca {
         false
     }
 
+    /// Gate TRIM_FILAMENTS_FOR_SWITCH (`=0`: the project keeps all its filaments, as before).
+    fn front_end_trims_filaments_for_switch(&self) -> Option<::libslic3r::engine::TrimFilamentsForSwitch> {
+        ::libslic3r::faithful_gate("TRIM_FILAMENTS_FOR_SWITCH").then_some(front_end::trim_filaments_for_switch::trim_filaments_for_switch)
+    }
+
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         false
     }

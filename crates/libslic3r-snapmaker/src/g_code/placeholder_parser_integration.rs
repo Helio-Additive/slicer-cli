@@ -104,18 +104,19 @@ impl<'a> PlaceholderParserIntegration<'a> {
         self.parser.config_writable().set_key_value("zhop", Box::new(ConfigOptionFloat::with_value(writer.get_zhop())));
 
         if self.num_extruders > 0 {
-            // The C++ lists end at MAXIMUM_EXTRUDER_NUMBER (64), and it writes the values of a later filament past their end.
-            let filaments = MAXIMUM_EXTRUDER_NUMBER.max(self.num_extruders);
-            self.e_retracted = vec![0.0; filaments];
-            self.e_restart_extra = vec![0.0; filaments];
+            self.e_retracted = vec![0.0; MAXIMUM_EXTRUDER_NUMBER];
+            self.e_restart_extra = vec![0.0; MAXIMUM_EXTRUDER_NUMBER];
             let mut extruded_volume = vec![0.0; self.num_extruders];
             let mut extruded_weight = vec![0.0; self.num_extruders];
             let mut total_volume = 0.0;
             let mut total_weight = 0.0;
             for e in writer.extruders() {
                 let id = e.id() as usize;
-                self.e_retracted[id] = e.retracted();
-                self.e_restart_extra[id] = e.restart_extra();
+                // The C++ writes the values of a filament after the 64th past the end of the lists, where no script sees them.
+                if id < MAXIMUM_EXTRUDER_NUMBER {
+                    self.e_retracted[id] = e.retracted();
+                    self.e_restart_extra[id] = e.restart_extra();
+                }
                 let v = e.extruded_volume();
                 let w = v * e.filament_density() * 0.001;
                 extruded_volume[id] = v;
@@ -133,7 +134,7 @@ impl<'a> PlaceholderParserIntegration<'a> {
             self.set_output("e_restart_extra", &e_restart_extra);
             if !writer.config.boolean("use_relative_e_distances") {
                 self.e_position = vec![0.0; MAXIMUM_EXTRUDER_NUMBER];
-                for e in writer.extruders() {
+                for e in writer.extruders().iter().filter(|e| (e.id() as usize) < MAXIMUM_EXTRUDER_NUMBER) {
                     self.e_position[e.id() as usize] = e.position();
                 }
                 let e_position = self.e_position.clone();
@@ -236,7 +237,7 @@ impl GCode<'_> {
         let relative = self.m_writer.config.boolean("use_relative_e_distances");
         for e in self.m_writer.extruders_mut() {
             let eid = e.id() as usize;
-            if eid < ppi.num_extruders {
+            if eid < ppi.num_extruders.min(MAXIMUM_EXTRUDER_NUMBER) {
                 if !relative && !is_approx(ppi.e_position[eid], e_position[eid]) {
                     e.set_position(e_position[eid]);
                 }

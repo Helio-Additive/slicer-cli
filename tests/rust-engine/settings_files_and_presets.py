@@ -16,6 +16,7 @@ Usage: python3 settings_files_and_presets.py <slicer_cli-rust>
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -83,6 +84,23 @@ def calls(printer, process, filaments, profiles):
     }
 
 
+def two_filaments(source, target):
+    """The project with a second filament, which its object prints in."""
+    with zipfile.ZipFile(source) as old, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as new:
+        for name in old.namelist():
+            data = old.read(name)
+            if name == "Metadata/project_settings.config":
+                settings = json.loads(data)
+                # The printer has four extruders: a list with one value has it for the one filament.
+                settings = {key: value * 2 if isinstance(value, list) and len(value) == 1 else value for key, value in settings.items()}
+                nozzles = len(settings["nozzle_diameter"])
+                settings.update({"filament_colour": ["#26A69A", "#FF0000"], "flush_volumes_matrix": ["0", "200", "200", "0"] * nozzles})
+                data = json.dumps(settings, indent=4).encode()
+            elif name == "Metadata/model_settings.config":
+                data = re.sub(rb'(key="extruder" value=)"\d+"', rb'\1"2"', data)
+            new.writestr(name, data)
+
+
 def write_inputs(folder, engine, printer):
     """The files the calls name."""
     shutil.copyfile(CUBE, os.path.join(folder, "cube.stl"))
@@ -96,6 +114,8 @@ def write_inputs(folder, engine, printer):
                 settings.update({"line_width": "110%", "outer_wall_line_width": "105%"})
                 data = json.dumps(settings, indent=4).encode()
             new.writestr(name, data)
+    if engine == "snapmaker":
+        two_filaments(source, os.path.join(folder, "two.3mf"))
     for name, parent in (("Mine", printer), ("Orphan", "No such printer")):
         with open(os.path.join(folder, name.lower() + ".json"), "w") as out:
             json.dump({"type": "machine", "from": "User", "name": name, "inherits": parent, "version": "2.0.0.0",
@@ -141,7 +161,11 @@ def main():
                 command = [shutil.copy2(sys.argv[1], os.path.join(package, "slicer_cli-rust")), "--engine", engine]
             for name, flags in (("list", []), ("list-of-printer", ["--printer", printer]), ("list-of-no-printer", ["--printer", "Bambu"])):
                 seen[f"{engine} {name}"] = listed(command, ["--list-presets"] + flags)
-            for name, (models, flags) in calls(printer, process, filaments, profiles).items():
+            of_engine = calls(printer, process, filaments, profiles)
+            if engine == "snapmaker":
+                # A printer with fewer extruders than the project has filaments: the filaments after them go.
+                of_engine["project-moved-to-fewer-extruders"] = (["two.3mf"], ["--printer-preset", "Snapmaker A350 (0.4 nozzle)"] + SLICE)
+            for name, (models, flags) in of_engine.items():
                 folder = os.path.join(tmp, f"{engine}-{name}")
                 os.makedirs(folder)
                 write_inputs(folder, engine, printer)

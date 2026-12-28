@@ -1101,7 +1101,7 @@ fn settings_file_over_project(
 /// The steps of the front end on the project's settings, in its order: the flags, the nozzle stats, the plate's
 /// filament map (src/cli_plate_settings.cpp), the legacy placeholders, and what Print::apply does first.
 fn project_settings(
-    input: &Path, settings_file: Option<&Path>, project: &ImportedProject, plate: &Model, call: PlateCall, embedded: &str, legacy_gcode: LegacyGcode<'_>, job: &CliJobSettings<'_>,
+    input: &Path, settings_file: Option<&Path>, project: &ImportedProject, plate: &mut Model, call: PlateCall, embedded: &str, legacy_gcode: LegacyGcode<'_>, job: &CliJobSettings<'_>,
     verbose: bool, failed: &mut FailedPlate,
 ) -> Result<ProjectSettings> {
     let plate_index = call.index();
@@ -1204,6 +1204,16 @@ fn project_settings(
         }
         check_plate_single_nozzle_diameter(Some(plate), &front_end)?;
     }
+    // src/cli_plate_print.cpp:337-347
+    if let Some((printer, trim)) = job.switched_to.zip(crate::engine::engine().front_end_trims_filaments_for_switch()) {
+        let before = crate::print::full_print_config_from_settings(&value);
+        let mut config = before.clone();
+        let run_model = (!call.later_plate).then_some(&project.model);
+        if trim(&mut config, super::TrimForSwitch { plate: &mut *plate, run_model, printer, plate_id: call.plate_id }).map_err(anyhow::Error::msg)? {
+            super::write_changed_settings(&mut value, &before, &config);
+        }
+    }
+    let plate = &*plate;
     let config_block = config_block_settings_before_patch(&value);
     let loaded = crate::print::full_print_config_from_settings(&value);
     let given = |key: &str| job.overrides.is_some_and(|o| o.values.contains_key(key));
@@ -1507,7 +1517,7 @@ fn slice_loaded_plate(
         // src/cli_load_slice_inputs.cpp `finish_loaded_geometry`
         instance.use_loaded_id_for_label = true;
     }
-    let settings = project_settings(input, settings_file, &project, &plate, call, &embedded, legacy_gcode, &job, verbose, failed)?;
+    let settings = project_settings(input, settings_file, &project, &mut plate, call, &embedded, legacy_gcode, &job, verbose, failed)?;
     if nothing_on_plate {
         // src/cli_slice_plate.cpp:584-590 `check_slice_plate_objects`: a plate with none of the run's instances.
         eprintln!("No objects found in model");
@@ -1584,8 +1594,15 @@ fn slice_loaded_plate(
     };
     let full = with_bed_temperatures(settings.machine_rows.full_print_config(&settings.value));
     super::cli_run_steps::check_strict(job.no_check)?;
+    // The C++ checks the plate after `Print::apply` (src/cli_plate_print.cpp:643-840): what the plate refuses waits until the
+    // settings that the load replaced are those the print used differently.
+    let mut refused = None;
     if let Some(check_applied_plate) = crate::engine::engine().check_applied_plate() {
-        check_applied_plate(&plate_checks::AppliedPlate { loaded: &settings.loaded, config: &full, model: Some(&plate), plate_id: call.plate_id, allow_mix_temp: job.allows.mix_temp })?;
+        refused = check_applied_plate(&plate_checks::AppliedPlate { loaded: &settings.loaded, config: &full, model: Some(&plate), plate_id: call.plate_id, allow_mix_temp: job.allows.mix_temp }).err();
+    }
+    let settles_failed_plate = crate::faithful_gate("REPLACED_SETTINGS_OF_FAILED_PLATE");
+    if let Some(refusal) = refused.take_if(|_| !settles_failed_plate) {
+        return Err(refusal.into());
     }
     // src/cli_plate_print.cpp:1588-1621: what Print::apply throws is reported as the slicing step's.
     let mut applied = super::process_catching_exception(|| {
@@ -1649,9 +1666,12 @@ fn slice_loaded_plate(
     let used = settings_replaced.iter().map(|key| (key.clone(), printed.opt_serialize(key).unwrap_or_default())).collect();
     let replaced_values = super::ReplacedValues { file: settings.replaced_file_values.clone(), used };
     // A plate that fails from here on names the same settings.
-    if crate::faithful_gate("REPLACED_SETTINGS_OF_FAILED_PLATE") {
+    if settles_failed_plate {
         failed.settings_replaced_by_presets.clone_from(&settings_replaced);
         failed.replaced_values.clone_from(&replaced_values);
+    }
+    if let Some(refusal) = refused {
+        return Err(refusal.into());
     }
     if applied.m_objects.is_empty() {
         // Nothing to check and to process: the export says it (Print.cpp, `Print::export_gcode`).

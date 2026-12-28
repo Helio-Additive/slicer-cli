@@ -1025,6 +1025,17 @@ pub struct CliJobSettings<'a> {
     pub load_filament_ids: LoadFilamentIds<'a>,
     /// `--slice 0`: the run slices every plate.
     pub every_plate: bool,
+    /// The printer preset the run moves a project to, by name (`preset_switch`, `printer_preset`).
+    pub switched_to: Option<&'a str>,
+}
+
+/// A plate of a project that moves to another printer by its preset's name ([`crate::engine::Engine::front_end_trims_filaments_for_switch`]).
+pub struct TrimForSwitch<'a> {
+    pub plate: &'a mut crate::model::Model,
+    /// Every object of the run, at the first plate of a load.
+    pub run_model: Option<&'a crate::model::Model>,
+    pub printer: &'a str,
+    pub plate_id: i32,
 }
 
 /// The refusals a flag of the command line lifts.

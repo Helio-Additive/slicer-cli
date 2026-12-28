@@ -664,6 +664,10 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn front_end_trims_filaments_for_switch(&self) -> Option<::libslic3r::engine::TrimFilamentsForSwitch> {
+        None
+    }
+
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         true
     }

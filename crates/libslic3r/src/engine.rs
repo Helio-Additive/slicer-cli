@@ -28,6 +28,9 @@ pub type CoplanarEdges = fn(&crate::normal_utils::indexed_triangle_set, &[crate:
 pub type LoadProjectSettings =
     fn(crate::app_slice::project_load::ProjectLoad<'_>) -> Result<crate::app_slice::project_load::LoadedSettings, crate::app_slice::project_load::ProjectRefusal>;
 
+/// The answer to [`Engine::front_end_trims_filaments_for_switch`]: whether it changed the settings.
+pub type TrimFilamentsForSwitch = fn(&mut DynamicPrintConfig, crate::app_slice::TrimForSwitch<'_>) -> Result<bool, String>;
+
 /// What the readers of a 3MF project (Format/bbs_3mf.cpp `_BBS_3MF_Importer`) do differently.
 #[derive(Clone, Copy, Debug)]
 pub struct ProjectReader {
@@ -687,6 +690,10 @@ pub trait Engine: Send + Sync {
     /// Whether an extruder's nozzles are visited in ascending order after the one that printed last, instead of round
     /// from that one (the same function; the two differ from three nozzles on).
     fn nozzles_after_the_last_used_ascend(&self) -> bool;
+
+    /// What the front end does with the filaments of a project that moved to another printer (cli_plate_print.cpp:337-347).
+    /// `None`: they all stay.
+    fn front_end_trims_filaments_for_switch(&self) -> Option<TrimFilamentsForSwitch>;
 
     /// Whether the front end turns off the prime tower of a plate that prints one filament (cli_plate_settings.cpp
     /// `disable_unused_prime_tower`).
@@ -1823,6 +1830,9 @@ mod bambu_pin {
         }
         fn nozzles_after_the_last_used_ascend(&self) -> bool {
             true
+        }
+        fn front_end_trims_filaments_for_switch(&self) -> Option<super::TrimFilamentsForSwitch> {
+            None
         }
         fn front_end_disables_unused_prime_tower(&self) -> bool {
             true

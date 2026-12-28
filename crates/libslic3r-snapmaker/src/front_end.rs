@@ -36,6 +36,7 @@ use std::path::{Path, PathBuf};
 
 pub mod applied_plate;
 pub mod load_project_archive;
+pub mod trim_filaments_for_switch;
 
 /// Preset.cpp:998-1041 `s_Preset_filament_options`
 #[rustfmt::skip]
