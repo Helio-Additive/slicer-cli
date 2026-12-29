@@ -321,10 +321,12 @@ impl<'a> GCode<'a> {
     pub(super) fn _encode_label_ids_to_base64(&self, ids: &[usize]) -> ExportResult<String> {
         let mut bitset = 0_u64;
         for id in ids {
-            match self.m_label_objects_ids.binary_search(id) {
-                Ok(index) => bitset |= 1 << index,
-                Err(_) => return Err(Thrown::logic_error("Unknown label object id!")),
+            // `std::lower_bound`: the first of two equal ids, as objects of two files can have them.
+            let index = self.m_label_objects_ids.partition_point(|other| other < id);
+            if self.m_label_objects_ids.get(index) != Some(id) {
+                return Err(Thrown::logic_error("Unknown label object id!"));
             }
+            bitset |= 1 << index;
         }
         if bitset == 0 {
             return Err(Thrown::logic_error("Label object id error!"));

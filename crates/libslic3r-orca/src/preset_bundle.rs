@@ -424,6 +424,8 @@ impl PresetBundle {
         for (key, value) in [("filament_colour", "#26A69A"), ("filament_multi_colour", "#26A69A"), ("filament_colour_type", "1")] {
             *strings_mut(&mut project_config, key)? = vec![value.to_owned()];
         }
+        // PresetBundle.cpp:4334-4335: the option's own default is 1.
+        project_config.set_key_value("filament_nozzle_map", Box::new(ConfigOptionInts::from_values(vec![0])));
         Ok(Self {
             prints: PresetCollection::new(Type::Print, system.clone())?,
             filaments: PresetCollection::new(Type::Filament, system.clone())?,
