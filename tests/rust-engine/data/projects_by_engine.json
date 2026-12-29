@@ -1,0 +1,128 @@
+{
+ "bambu": {
+  "cut": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     4409,
+     "918050feaa093dbdafa5c67b4de19bfc7f844677c1fb984e6b10ec22e8f82c66"
+    ]
+   },
+   "text": ""
+  },
+  "former": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     4654,
+     "a3b97e3e61566edb1709ec527376de0a302a810a9f01ee7364b80b7903f6ec88"
+    ]
+   },
+   "text": ""
+  },
+  "parts": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     7110,
+     "3a22ef6a65d866c0dc6aba84e28ce43118cbde1c91c917f14941874266809dac"
+    ]
+   },
+   "text": ""
+  },
+  "turned": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     5210,
+     "f34c04548a4fdbeb6bc05cc37f4bf33b5b64ea55d154ac53625b1108309e67d8"
+    ]
+   },
+   "text": ""
+  }
+ },
+ "orca": {
+  "cut": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     4769,
+     "2500652d9bf878d2227597f497abd97540e8f0b17e613f23c93dc82118f9fbc1"
+    ]
+   },
+   "text": ""
+  },
+  "former": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     5011,
+     "4c0f062770167c9cd90c2ef0d0f89065712d14cbe148c9913e5ef0cd801a4cdf"
+    ]
+   },
+   "text": ""
+  },
+  "parts": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     8966,
+     "247ccd9abf870b4dc046ec4c88b13fce4e033ffcca47e6b06d08eba6e78c264d"
+    ]
+   },
+   "text": ""
+  },
+  "turned": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     5611,
+     "42c7530acd3f8aa071b67d1aa787e7bac3442d3c9825e5501e0a4135a6ce386b"
+    ]
+   },
+   "text": ""
+  }
+ },
+ "snapmaker": {
+  "cut": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     3308,
+     "40a16273dfb705ea7968f49878f4df85045cb88dbb5560e78da2a7e235f212fe"
+    ]
+   },
+   "text": ""
+  },
+  "former": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     3293,
+     "2cd261b354f7f06040476db401790050a1d441067fd980e683126ac1bb6efeaf"
+    ]
+   },
+   "text": ""
+  },
+  "parts": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     9222,
+     "79bae9e1762337d4e3a506633741ed1ab4db6c9b25f69e3ec89bc1e1950f2a40"
+    ]
+   },
+   "text": ""
+  },
+  "turned": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     4762,
+     "14845151d756d9a24c9e619ef1c53bfcc986c9be13e4d450120ff0c92f8fbefb"
+    ]
+   },
+   "text": ""
+  }
+ }
+}

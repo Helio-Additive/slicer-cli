@@ -92,6 +92,7 @@ def metadata(values):
 
 def write_project(path, objects, changed=None, stale=None, plates=None, app="Snapmaker_Orca-2.4.2", settings=None):
     """objects: {settings, parts: [(mesh, subtype, settings)], at: [(x, y, rotation)], ranges: [(z0, z1, settings)],
+    uses: [(number of a mesh of an earlier object, its transform here, subtype, settings)],
     profile: [z, height, ...] of a variable layer height, paint: {(part, triangle): the painting's attribute}}.
     changed: what the maker changed, listed as such in the file; stale: what an older preset had.
     plates: [(settings, [(object, instance)])], without it one plate with everything.
@@ -113,6 +114,10 @@ def write_project(path, objects, changed=None, stale=None, plates=None, app="Sna
             components += f'<component objectid="{next_id}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
             parts += f'<part id="{next_id}" subtype="{subtype}">' + metadata(
                 {"name": f"part {next_id}", "matrix": "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1", **own}) + "</part>"
+        for number, transform, subtype, own in obj.get("uses", []):
+            components += f'<component objectid="{number}" transform="{transform}"/>'
+            parts += f'<part id="{number}" subtype="{subtype}">' + metadata(
+                {"name": f"part {number} again", "matrix": "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1", **own}) + "</part>"
         next_id += 1
         model += f'<object id="{next_id}" type="model"><components>{components}</components></object>'
         config += f'<object id="{next_id}">' + metadata({"name": f"object {o}", "extruder": 1, **obj.get("settings", {})})

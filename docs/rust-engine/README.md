@@ -536,6 +536,13 @@ name warnings that need the `resources` of every engine beside `slicer_cli-rust`
 python3 tests/rust-engine/model_scenes.py target/release/slicer_cli-rust
 ```
 
+What project files found is in `tests/rust-engine/projects_by_engine.py`: small projects the script makes, each printed by
+all three engines with its own settings, so that no presets are needed. `--record` takes the C++ program of an engine.
+
+```sh
+python3 tests/rust-engine/projects_by_engine.py target/release/slicer_cli-rust
+```
+
 ## Scores
 
 In-order matched lines (`seq_parity.py`) against this repository's `slicer_cli`

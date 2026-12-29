@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""One project through each engine, against the C++ program of the same name.
+
+The projects are made here (snapmaker_projects.write_project) with the settings of tests/fixtures/calib_base.3mf, and are
+printed with the settings they were saved with, so that no presets are needed:
+
+former   two filaments and a prime tower in a project that has the prime volume under its former name, which every filament
+         then has (Bambu Studio's PrintConfig.cpp 8306-8494 `handle_legacy`; gate SETTINGS_FORMER_NAMES_DROPPED).
+parts    parts with a fuzzy skin each of its own, which take their random numbers in the order Snapmaker Orca's
+         `unordered_map` has them in (FuzzySkin.cpp 164-203; gate FUZZY_REGIONS_UNORDERED_MAP).
+turned   an object that uses the mesh of an earlier one, turned: OrcaSlicer turns the shift of the mesh to its centre with it
+         (bbs_3mf.cpp 5377-5383; gate SHARED_MESH_SHIFT_BY_COMPONENT), the other two do not.
+cut      a custom G-code with a condition on `long_retraction_when_cut`, which is a truth value in all three
+         (`ConfigOptionBools::get_at`).
+
+data/projects_by_engine.json has what the C++ programs gave on one worker: the exit status, every G-code (SHA-256 and line
+count), and the error lines. --record writes it, never from the Rust engine:
+
+    python3 tests/rust-engine/projects_by_engine.py <C++ program> --record <engine>
+
+Usage: python3 tests/rust-engine/projects_by_engine.py <slicer_cli-rust>
+"""
+import glob
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+from benchy_settings import Fuzz, gcode_of
+from snapmaker_projects import ROOT, box, write_project
+
+DATA = os.path.join(ROOT, "tests/rust-engine/data/projects_by_engine.json")
+ENGINES = ("bambu", "orca", "snapmaker")
+PART = "normal_part"
+
+
+def projects(settings):
+    middle, first, second = [(128, 128, 0.0)], {"extruder": 1}, {"extruder": 2}
+    two = {"filament_colour": ["#00AE42", "#E28C00"], "filament_map": ["1", "1"], "filament_type": ["PLA"] * 2,
+           "filament_ids": ["GFA00"] * 2, "filament_settings_id": ["Bambu PLA Basic @BBL X1C"] * 2,
+           "filament_diameter": ["1.75"] * 2, "flush_volumes_matrix": ["0", "280", "280", "0"],
+           "flush_volumes_vector": ["140"] * 4, "enable_prime_tower": "1"}
+    layers = [{"parts": [(box(16, 16, 0, 1), PART, first), (box(16, 16, 1, 2), PART, second)], "at": middle}]
+    fuzzy = [{"extruder": 1, "fuzzy_skin": kind, "fuzzy_skin_thickness": thickness, "fuzzy_skin_point_distance": distance}
+             for kind, thickness, distance in (("external", "0.32", "0.8"), ("external", "0.12", "0.4"), ("none", "0.32", "0.8"),
+                                               ("all", "0.22", "0.6"), ("allwalls", "0.17", "0.5"), ("external", "0.27", "0.3"))]
+    condition = "{if long_retraction_when_cut && retraction_distance_when_cut > 2};CUT LONG{else};CUT{endif}\n"
+    return {
+        "former": dict(settings={k: v for k, v in settings.items() if not k.startswith("filament_prime_volume")},
+                       stale={**two, "prime_volume": "45"}, objects=layers),
+        "parts": dict(changed={"wall_generator": "arachne"}, objects=[
+            {"parts": [(box(10, 12, 0, 2, 10 * i), PART, own) for i, own in enumerate(fuzzy)], "at": [(100, 128, 0.0)]}]),
+        "turned": dict(objects=[
+            {"parts": [(box(12, 8, 0, 2, 9, 4), PART, first)], "at": [(90, 128, 0.0)]},
+            {"parts": [(box(6, 6, 0, 1), PART, first)], "at": [(150, 128, 0.0)],
+             "uses": [(1, "0 1 0 -1 0 0 0 0 1 14 3 0", PART, first)]}]),
+        "cut": dict(changed={"change_filament_gcode": condition + settings["change_filament_gcode"]}, stale=two, objects=layers),
+    }
+
+
+def observe(command, engine, folder):
+    out = os.path.join(folder, "out")
+    os.makedirs(out)
+    env = dict(os.environ, TMPDIR=folder)
+    if "rust" in os.path.basename(command[0]):
+        # The fuzzy skin of the C++ programs' answers has the seed of `std::mt19937` and one worker.
+        env.update(UNFINISHED_ENGINE="1", LIGHTNING_INTERSECTION_START="0", FUZZY_SKIN_SEED="5489", RAYON_NUM_THREADS="1")
+    run = subprocess.run([*command, "--project-settings-as-saved", "--slice", "0", "--outputdir", out, "model.3mf"],
+                         cwd=folder, capture_output=True, text=True, errors="replace", env=env)
+    plates = {}
+    for path in sorted(glob.glob(os.path.join(out, "*.gcode"))):
+        data = gcode_of(engine, path)
+        plates[os.path.basename(path)] = [data.count(b"\n"), hashlib.sha256(data).hexdigest()]
+    return {"exit": run.returncode, "plates": plates, "text": Fuzz.sentence(run.stdout + "\n" + run.stderr).replace(folder, "")}
+
+
+def main():
+    program, record = os.path.abspath(sys.argv[1]), sys.argv[3] if sys.argv[2:3] == ["--record"] else None
+    with zipfile.ZipFile(os.path.join(ROOT, "tests/fixtures/calib_base.3mf")) as base:
+        settings = json.loads(base.read("Metadata/project_settings.config"))
+    known = json.load(open(DATA)) if os.path.exists(DATA) else {}
+    failed = count = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for engine in [record] if record else ENGINES:
+            # Snapmaker Orca does not know all that the custom G-code of a Bambu printer names.
+            own = dict(settings)
+            if engine == "snapmaker":
+                own.update((key, [""] * len(v) if isinstance(v, list) else "") for key, v in settings.items() if key.endswith("_gcode"))
+            for name, project in projects(own).items():
+                folder = os.path.join(tmp, f"{engine}-{name}")
+                os.makedirs(folder)
+                write_project(os.path.join(folder, "model.3mf"), app="BambuStudio-02.05.01.52", **{"settings": own, **project})
+                seen = observe([program] if record else [program, "--engine", engine], engine, folder)
+                if record:
+                    known.setdefault(engine, {})[name] = seen
+                    print(engine, name, seen["exit"], seen["plates"], seen["text"][:200])
+                    continue
+                count += 1
+                if seen != known[engine][name]:
+                    failed += 1
+                    print(f"FAIL {engine} {name}\n  C++  {known[engine][name]}\n  Rust {seen}")
+    if record:
+        with open(DATA, "w") as f:
+            json.dump(known, f, indent=1, sort_keys=True)
+            f.write("\n")
+        return 0
+    print(f"{count - failed} of {count} projects as the C++ programs")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
