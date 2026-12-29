@@ -59,7 +59,7 @@ enum class Legacy {
 #endif
     CalibMode, CalibStart, CalibEnd, CalibStep, CalibExtruderId, CalibNoNumbers,
     Layout, LayoutPlan, Progress,
-    PrinterPreset, ProcessPreset, FilamentPreset, ListPresets, ListSettings, Printer,
+    PrinterPreset, ProcessPreset, FilamentPreset, ListPresets, PresetsCatalog, ListSettings, Printer,
     AllowSubstitution, EngineInfo, LayerHeight, SingleInstance, ListFlags,
     Simplify, SimplifyRatio, SimplifyTriangles, SimplifyObjects, SimplifyKeepPaint,
     ProjectSettingsAsSaved, ReplaceFilament, UserPresets, NoPlatePictures,
@@ -106,6 +106,7 @@ const std::vector<LegacyFlag>& legacy_flags() {
         {"filament-preset",           Legacy::FilamentPreset,    true,  "NAME",    "Filament preset by name (system or user); repeat for more filaments"},
         {"user-presets",              Legacy::UserPresets,       true,  "PATH",    "User presets: a preset file, a desktop export archive or a folder of them; repeat for more. Picked by name with the *-preset flags"},
         {"list-presets",              Legacy::ListPresets,       false, "",        "This engine's system presets, and the --user-presets ones, as JSON"},
+        {"presets-catalog",           Legacy::PresetsCatalog,    false, "",        "This engine's whole preset catalog as one JSON document: every printer, process and filament preset, and each printer's compatible presets and defaults"},
         {"list-settings",             Legacy::ListSettings,      false, "",        "This engine's settings as JSON"},
         {"list-flags",                Legacy::ListFlags,         false, "",        "This program's flags as JSON: what each does, what value it takes, which binaries take it"},
         {"printer",                   Legacy::Printer,           true,  "NAME",    "With --list-presets: only this printer's presets"},
@@ -545,6 +546,7 @@ static bool apply_legacy_flag(CliOptions& o, ModeArgs& m, ParseRefusal& refusal,
     case Legacy::FilamentPreset: o.filament_presets.push_back(value); break;
     case Legacy::UserPresets:    o.user_presets.push_back(value); break;
     case Legacy::ListPresets:    m.list_presets = true; break;
+    case Legacy::PresetsCatalog: m.presets_catalog = true; break;
     case Legacy::ListSettings:   m.list_settings = true; break;
     case Legacy::ListFlags:      m.list_flags = true; break;
     case Legacy::Printer:        m.list_printer = value; break;

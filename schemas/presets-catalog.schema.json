@@ -1,0 +1,311 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Helio-Additive/slicer-cli/blob/main/schemas/presets-catalog.schema.json",
+  "title": "slicer-cli preset catalog",
+  "description": "Two documents. The one --presets-catalog prints on stdout (run_presets_catalog in src/cli_presets_catalog.cpp): one engine's printer, process and filament presets, each once, and for every printer what --list-presets --printer NAME reports for it, or, with a non-zero exit code, an error. And the release asset presets-catalog.json.zst (zstd-compressed), which holds the three engines' catalogs. catalog_version is raised when a field changes meaning or is removed; a new field keeps it. tests/test_presets_catalog.py checks the documents it makes against this schema, so a change to the output must change this file too.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/catalog"
+    },
+    {
+      "$ref": "#/$defs/error"
+    },
+    {
+      "$ref": "#/$defs/release"
+    }
+  ],
+  "$defs": {
+    "catalog_version": {
+      "const": 1
+    },
+    "engine": {
+      "description": "The build that wrote it.",
+      "enum": [
+        "bambustudio",
+        "orcaslicer",
+        "snapmaker"
+      ]
+    },
+    "index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "printer": {
+      "type": "object",
+      "required": [
+        "name",
+        "vendor",
+        "file",
+        "inherits",
+        "setting_id",
+        "description",
+        "printer_model",
+        "printer_variant",
+        "nozzle_diameter",
+        "default_process",
+        "default_filaments",
+        "defaults_replaced",
+        "default_bed_type",
+        "processes",
+        "filaments"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "vendor": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "inherits": {
+          "type": "string"
+        },
+        "setting_id": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "printer_model": {
+          "type": "string",
+          "description": "As --list-presets gives it; empty when the preset states none."
+        },
+        "printer_variant": {
+          "type": "string",
+          "description": "The nozzle variant, as the preset (with its parents) states it."
+        },
+        "nozzle_diameter": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "One per extruder, in millimetres."
+        },
+        "default_process": {
+          "type": "string",
+          "description": "As --list-presets --printer gives it: the process a slice with only --printer-preset takes."
+        },
+        "default_filaments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "As --list-presets --printer gives it."
+        },
+        "defaults_replaced": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "As --list-presets --printer gives it."
+        },
+        "default_bed_type": {
+          "type": "string",
+          "description": "As --list-presets --printer gives it."
+        },
+        "processes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/index"
+          },
+          "description": "The processes this printer can use, as places in the top-level processes array, ascending: the processes --list-presets --printer lists, in its order."
+        },
+        "filaments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/index"
+          },
+          "description": "The filaments this printer can use, as places in the top-level filaments array, ascending: the filaments --list-presets --printer lists, in its order."
+        }
+      }
+    },
+    "process": {
+      "type": "object",
+      "required": [
+        "name",
+        "vendor",
+        "file",
+        "inherits",
+        "setting_id",
+        "description"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "vendor": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "inherits": {
+          "type": "string"
+        },
+        "setting_id": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    },
+    "filament": {
+      "type": "object",
+      "required": [
+        "name",
+        "vendor",
+        "file",
+        "inherits",
+        "setting_id",
+        "description",
+        "filament_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "vendor": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "inherits": {
+          "type": "string"
+        },
+        "setting_id": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "filament_id": {
+          "type": "string"
+        }
+      }
+    },
+    "catalog": {
+      "description": "--presets-catalog, exit code 0. Arrays keep the engine's preset order (by name), so the same build and profiles give the same bytes.",
+      "type": "object",
+      "required": [
+        "catalog_version",
+        "engine",
+        "engine_version",
+        "printers",
+        "processes",
+        "filaments"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "catalog_version": {
+          "$ref": "#/$defs/catalog_version"
+        },
+        "engine": {
+          "$ref": "#/$defs/engine"
+        },
+        "engine_version": {
+          "type": "string",
+          "description": "The engine version the build reports (--list-flags engine_version)."
+        },
+        "printers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/printer"
+          },
+          "description": "Every printer --list-presets lists, in its order."
+        },
+        "processes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/process"
+          },
+          "description": "Every process preset of this engine."
+        },
+        "filaments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/filament"
+          },
+          "description": "Every filament preset of this engine."
+        }
+      }
+    },
+    "error": {
+      "description": "--presets-catalog, a non-zero exit code: -1 CLI_ENVIRONMENT_ERROR, the presets did not load.",
+      "type": "object",
+      "required": [
+        "catalog_version",
+        "engine",
+        "error"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "catalog_version": {
+          "$ref": "#/$defs/catalog_version"
+        },
+        "engine": {
+          "$ref": "#/$defs/engine"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "release": {
+      "description": "The release asset presets-catalog.json.zst, decompressed: each engine's --presets-catalog document from the release's Linux x86_64 package.",
+      "type": "object",
+      "required": [
+        "catalog_version",
+        "slicer_cli_version",
+        "engines"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "catalog_version": {
+          "$ref": "#/$defs/catalog_version"
+        },
+        "slicer_cli_version": {
+          "type": "string",
+          "description": "The release the catalog was made for."
+        },
+        "engines": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": [
+              "program",
+              "profiles_dir",
+              "catalog"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "program": {
+                "enum": [
+                  "slicer_cli",
+                  "slicer_cli-orcaslicer",
+                  "slicer_cli-snapmaker"
+                ],
+                "description": "The program whose catalog this is."
+              },
+              "profiles_dir": {
+                "type": "string",
+                "description": "Where this engine's profiles tree is in every package, relative to the package root (slicer-cli/): the presets' file paths are relative to it."
+              },
+              "catalog": {
+                "$ref": "#/$defs/catalog"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

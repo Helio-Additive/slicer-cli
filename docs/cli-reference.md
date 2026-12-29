@@ -759,6 +759,7 @@ lowest candidate. The engine writes the lines at log level info, so a run with
 | `--engine-info` | file | What a file is (printer, plates, the app that made it), which of the package's programs fit it and which to use (`recommended`), as JSON. For a project 3MF, its placed objects (`objects`: the id `--skip-objects` and `--simplify-objects` take, the file's object id, instance, plate and name). For every file, what the official `--info` prints about each object (`models`: `size_x/y/z` and the box's corners in the file's own units, `number_of_facets`, `manifold`, `open_edges`, `repaired` counts, `number_of_parts` (separate bodies), `volume`, and `looks_like`: `meters` or `inches` when the object is very small for millimeters) | all binaries |
 | `--gcode-timing` | `ORIGINAL OPTIMIZED` | Import two existing G-code files with this binary's native processor and print their normal-mode estimates as one JSON document. It never slices or rewrites either input, and it cannot be combined with any slicing, output, or probe flag. Orca and Snapmaker also require the printer vendor context described below | all binaries |
 | `--list-presets` | | This engine's system presets, and the `--user-presets` ones, as JSON | all binaries |
+| `--presets-catalog` | | This engine's whole preset catalog as one JSON document, with the presets loaded once: every printer, process and filament preset with its metadata, and for each printer what `--list-presets --printer NAME` reports for it (see [Preset catalog](#preset-catalog)). Refused with `--printer`, `--list-presets`, `--user-presets` or `--slice` | all binaries |
 | `--list-settings` | | This engine's settings table as JSON: every key with its type and edit mode (`simple`/`advanced`/`develop`, plus `expert` on the OrcaSlicer build), and where the engine has them, its label, tooltip, category, default, bounds (`min`/`max`), unit, the preset that holds it (`scope`: `process`, `filament` or `printer`; left out for a setting in none of them) and, for enums, the values it takes. A field the engine has no value for is left out | all binaries |
 | `--list-flags` | | This program's flags as JSON: every flag with what it does, what value it takes, whether this binary takes it and which binaries of the package do; the official flags with their keys, types and defaults. Print settings are not in it (`--list-settings`) | all binaries |
 | `--printer` | name | With `--list-presets`: only this printer's presets, with its defaults and plate type | all binaries |
@@ -791,6 +792,44 @@ flag, or the pair not given first) and `PRINTER_CONTEXT_REQUIRED` exit 64.
 exit 1. These codes are this mode's own; the slicing return codes below do
 not apply to it.
 
+### Preset catalog
+
+`--presets-catalog` prints one JSON document (compact, one line) that holds
+what `--list-presets` and one `--list-presets --printer NAME` call per printer
+report, from a single load of the presets:
+
+```sh
+slicer_cli-orcaslicer --presets-catalog > catalog-orca.json
+```
+
+- `catalog_version` (1 for this format; raised only when a field changes
+  meaning or is removed), `engine`, `engine_version`.
+- `processes` and `filaments`: every process and filament preset, once:
+  `name`, `vendor` (its vendor folder), `file` (relative to this engine's
+  profiles tree, forward slashes), `inherits` (the parent its own file
+  names), `setting_id`, `description`; filaments also `filament_id`.
+- `printers`: every printer `--list-presets` lists, in its order, with the
+  same fields plus `printer_model`, `printer_variant`, `nozzle_diameter`
+  (per extruder, mm) and what `--list-presets --printer` reports for it:
+  `default_process`, `default_filaments`, `defaults_replaced`,
+  `default_bed_type`, and `processes` and `filaments` as places (from 0) in
+  the arrays above, in the order `--list-presets --printer` lists them.
+
+Each printer is listed from the state a fresh `--list-presets --printer` run
+starts in, and the arrays keep the engine's preset order, so the same program
+and profiles give the same bytes. The catalog lists the system presets only;
+`--user-presets` goes with `--list-presets`. A failure is
+`{"catalog_version", "engine", "error"}` with exit code -1.
+
+Every release carries `presets-catalog.json.zst` (with its `.sha256`, and its
+hash in `engine-manifest.json` as `presetsCatalog`): the three programs'
+catalogs from the Linux x86_64 package, zstd-compressed, made by
+[`scripts/presets-catalog.py`](../scripts/presets-catalog.py). It names, for
+each program, the folder of the package its preset files are in
+(`profiles_dir`, relative to the package's `slicer-cli/` folder, the same on
+every platform), so a preset's own JSON is read from the package rather than
+repeated in the catalog.
+
 ### Output schemas
 
 The JSON documents a caller reads have JSON Schemas (draft 2020-12) in
@@ -803,6 +842,7 @@ own `schemas/` folder, so a caller checks against the build it runs:
 | `--gcode-timing ORIGINAL OPTIMIZED` | `gcode-timing.schema.json` |
 | `result.json` in `--outputdir` | `result.schema.json` |
 | `--list-presets` | `list-presets.schema.json` |
+| `--presets-catalog`, and the release asset `presets-catalog.json.zst` | `presets-catalog.schema.json` |
 | `--list-settings` | `list-settings.schema.json` |
 | `--list-flags` | `list-flags.schema.json` |
 | An event line's JSON (`[[SLICER_EVENT]] {...}`) | `event.schema.json` |

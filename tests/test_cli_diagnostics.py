@@ -31,6 +31,7 @@ def argument_errors(binary, engine, work):
         (["--plate", "1"], "--plate and --slice are mutually exclusive; use --slice N for plate N"),
         (["--engine-info", "model.stl"], "--engine-info describes a file and slices nothing; give it without --slice."),
         (["--list-presets"], "--list-presets lists this engine's presets and slices nothing; give it without --slice."),
+        (["--presets-catalog"], "--presets-catalog lists this engine's presets and slices nothing; give it without --slice."),
         (["--layout-plan"], "--layout-plan arranges the input's objects and slices nothing; give it without --slice."),
         (["--load-assemble-list", "plates.json", "model.stl"],
          "--load-assemble-list builds the plates from its list; " + assemble_hint),

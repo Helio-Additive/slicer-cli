@@ -100,6 +100,8 @@ The slice driver owns one `RunState`. Loading fills `LoadedProject` (model, proj
 | `cli_load_settings.hpp` | Project facts and the settings merge result |
 | `cli_named_presets.cpp` | Resolve named presets, apply file inheritance and cache preset settings |
 | `cli_named_presets.hpp` | Named preset and file inheritance entry points |
+| `cli_presets_catalog.cpp` | `--presets-catalog`: every printer, process and filament preset from one load, with each printer's `--list-presets --printer` report |
+| `cli_presets_catalog.hpp` | Preset catalog command and format version |
 | `cli_user_presets.cpp` | `--user-presets`: a person's preset files, export archives and folders, imported with the engine's own import over the system presets; missing parents refused, name clashes reported |
 | `cli_user_presets.hpp` | User preset import, the startup check and the parent lookup for settings files |
 | `desktop_presets.cpp` | Apply desktop printer and filament selection rules to the preset bundle |
@@ -234,6 +236,7 @@ bash tests/test-project-inputs.sh <slicer_cli> [<slicer_cli-orcaslicer> [<slicer
 # every OS; every program given is tested (CI gives all three)
 bash tests/test-user-presets.sh <slicer_cli> <slicer_cli-orcaslicer> <slicer_cli-snapmaker>
 bash tests/test-error-messages.sh <slicer_cli> <slicer_cli-orcaslicer> <slicer_cli-snapmaker>
+python3 tests/test_presets_catalog.py <slicer_cli> <slicer_cli-orcaslicer> <slicer_cli-snapmaker>  # --all: every printer
 # macOS only; both programs required
 bash tests/test_list_settings.sh <slicer_cli> <slicer_cli-orcaslicer>
 # Linux package only; takes the package root and checks the bin/ layout

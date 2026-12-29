@@ -90,6 +90,7 @@ List the presets of an engine, or the ones that suit a printer:
 ```sh
 ./bin/slicer_cli --list-presets
 ./bin/slicer_cli-orcaslicer --list-presets --printer "Prusa MK4 0.4 nozzle"
+./bin/slicer_cli-snapmaker --presets-catalog > catalog.json   # every printer at once
 ```
 
 `--help` lists every flag of the program you run. Check the printer, nozzle and

@@ -44,6 +44,23 @@ bool resolve_named_presets(CliRunContext& context, const CliOptions& o, Slic3r::
 /// presets cannot be resolved.
 bool add_filaments_the_model_uses(CliRunContext& context, const CliOptions& o, const Slic3r::Model& model,
                                   const std::string& input_file, int& code, std::string& error);
+/// A preset --list-presets lists: a vendor preset, or one --user-presets gave;
+/// never a template or a built-in "- default -".
+bool is_listed_preset(const Slic3r::Preset& preset);
+/// What --list-presets --printer NAME reports for one printer.
+struct PrinterPresetListing {
+    std::string                         default_process;
+    std::vector<std::string>            default_filaments;
+    std::vector<std::string>            defaults_replaced;
+    std::vector<const Slic3r::Preset*>  processes;   ///< listed and compatible, in collection order
+    std::vector<const Slic3r::Preset*>  filaments;   ///< listed and compatible, in collection order
+    std::string                         default_bed_type;
+};
+/// Selects `printer` (a listed printer preset of `bundle`), updates the
+/// compatibility of every process and filament for it, and returns what
+/// --list-presets --printer reports for it. The selection stays changed and
+/// the printer, and a default the Snapmaker Orca build picks, are made visible.
+PrinterPresetListing list_printer_presets(Slic3r::PresetBundle& bundle, const Slic3r::Preset& printer);
 int run_list_presets(const CliOptions& o, const std::string& printer_name);
 
 } // namespace slicer_cli

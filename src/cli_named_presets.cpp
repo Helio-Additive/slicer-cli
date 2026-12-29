@@ -282,7 +282,7 @@ bool load_system_presets(const std::string& argv0, Slic3r::PresetBundle& bundle,
 /// built-in "Default" presets are neither. OrcaSlicer's is_user() leaves out a
 /// bundle's presets (Preset.hpp 283 at f92a7c0), which --user-presets also
 /// gives.
-static bool is_listed_preset(const Slic3r::Preset& preset) {
+bool is_listed_preset(const Slic3r::Preset& preset) {
 #if defined(ENGINE_ORCA) && !defined(ENGINE_SNAPMAKER)
     if (!preset.is_default && preset.is_from_bundle()) return true;
 #endif
@@ -1163,6 +1163,38 @@ bool add_filaments_the_model_uses(CliRunContext& context, const CliOptions& o, c
     return true;
 }
 
+PrinterPresetListing list_printer_presets(Slic3r::PresetBundle& bundle, const Slic3r::Preset& printer) {
+    PrinterPresetListing out;
+    const std::string printer_name = printer.name;
+    const_cast<Slic3r::Preset&>(printer).is_visible = true;   // see resolve_named_presets
+    bundle.printers.select_preset_by_name(printer_name, true);
+    bundle.update_compatible(Slic3r::PresetSelectCompatibleType::Never);
+    const Slic3r::DynamicPrintConfig& cfg = bundle.printers.get_edited_preset().config;
+    // The process and filament a slice with only --printer-preset takes:
+    // the desktop's pick (desktop_default_process/_filament), so a listed
+    // default is always one --process-preset/--filament-preset accepts.
+    const std::string declared_process = cfg.has("default_print_profile") ? cfg.opt_string("default_print_profile") : std::string();
+    out.default_process = desktop_default_process(bundle.prints, declared_process);
+    if (const std::string note = default_replaced_note("process", out.default_process, declared_process); !note.empty())
+        out.defaults_replaced.push_back(note);
+    std::vector<std::string> declared_filaments;
+    if (const auto* d = cfg.option<Slic3r::ConfigOptionStrings>("default_filament_profile"))
+        declared_filaments = d->values;
+    const std::string filament = desktop_default_filament(bundle, declared_filaments);
+    if (!filament.empty()) out.default_filaments.push_back(filament);
+    if (const std::string note = default_replaced_note("filament", filament,
+            declared_filaments.empty() ? std::string() : declared_filaments.front()); !note.empty())
+        out.defaults_replaced.push_back(note);
+    for (const Slic3r::Preset& p : bundle.prints)
+        if (is_listed_preset(p) && p.is_compatible) out.processes.push_back(&p);
+    for (const Slic3r::Preset& p : bundle.filaments)
+        if (is_listed_preset(p) && p.is_compatible) out.filaments.push_back(&p);
+    // The plate type a slice with this printer takes (desktop_bed_type).
+    const slicer_cli::DesktopBedType bed = slicer_cli::desktop_bed_type(bundle);
+    out.default_bed_type = slicer_cli::bed_type_name(bed.type);
+    return out;
+}
+
 int run_list_presets(const CliOptions& o, const std::string& printer_name) {
     namespace fs = boost::filesystem;
     struct Cleanup { fs::path dir; ~Cleanup() { remove_owned_temp_dir(dir); } } cleanup;
@@ -1233,41 +1265,17 @@ int run_list_presets(const CliOptions& o, const std::string& printer_name) {
             std::cout << out.dump(2) << std::endl;
             return CLI_CONFIG_FILE_ERROR;
         }
-        const_cast<Slic3r::Preset*>(printer)->is_visible = true;   // see resolve_named_presets
-        bundle.printers.select_preset_by_name(printer_name, true);
-        bundle.update_compatible(Slic3r::PresetSelectCompatibleType::Never);
-        const Slic3r::DynamicPrintConfig& cfg = bundle.printers.get_edited_preset().config;
+        const PrinterPresetListing listing = list_printer_presets(bundle, *printer);
         out["printer"] = printer_name;
-        // The process and filament a slice with only --printer-preset takes:
-        // the desktop's pick (desktop_default_process/_filament), so a listed
-        // default is always one --process-preset/--filament-preset accepts.
-        json defaults_replaced = json::array();
-        const std::string declared_process = cfg.has("default_print_profile") ? cfg.opt_string("default_print_profile") : std::string();
-        const std::string process = desktop_default_process(bundle.prints, declared_process);
-        out["default_process"] = process;
-        if (const std::string note = default_replaced_note("process", process, declared_process); !note.empty())
-            defaults_replaced.push_back(note);
-        std::vector<std::string> declared_filaments;
-        if (const auto* d = cfg.option<Slic3r::ConfigOptionStrings>("default_filament_profile"))
-            declared_filaments = d->values;
-        const std::string filament = desktop_default_filament(bundle, declared_filaments);
-        json default_filaments = json::array();
-        if (!filament.empty()) default_filaments.push_back(filament);
-        out["default_filaments"] = default_filaments;
-        if (const std::string note = default_replaced_note("filament", filament,
-                declared_filaments.empty() ? std::string() : declared_filaments.front()); !note.empty())
-            defaults_replaced.push_back(note);
-        out["defaults_replaced"] = defaults_replaced;
+        out["default_process"] = listing.default_process;
+        out["default_filaments"] = listing.default_filaments;
+        out["defaults_replaced"] = listing.defaults_replaced;
         json processes = json::array(), filaments = json::array();
-        for (const Slic3r::Preset& p : bundle.prints)
-            if (is_listed_preset(p) && p.is_compatible) processes.push_back(p.name);
-        for (const Slic3r::Preset& p : bundle.filaments)
-            if (is_listed_preset(p) && p.is_compatible) filaments.push_back(p.name);
+        for (const Slic3r::Preset* p : listing.processes) processes.push_back(p->name);
+        for (const Slic3r::Preset* p : listing.filaments) filaments.push_back(p->name);
         out["processes"] = processes;
         out["filaments"] = filaments;
-        // The plate type a slice with this printer takes (desktop_bed_type).
-        const slicer_cli::DesktopBedType bed = slicer_cli::desktop_bed_type(bundle);
-        out["default_bed_type"] = slicer_cli::bed_type_name(bed.type);
+        out["default_bed_type"] = listing.default_bed_type;
     }
     std::cout << out.dump(2, ' ', false, json::error_handler_t::replace) << std::endl;
     return 0;

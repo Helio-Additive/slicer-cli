@@ -2022,6 +2022,8 @@ jobs:
           bash tests/test-user-presets.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
           # Refusals carry the engine's reason and the setting to change.
           bash tests/test-error-messages.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
+          # --presets-catalog: every printer against its own --list-presets --printer run.
+          python3 tests/test_presets_catalog.py dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
           kill "$HANG_WATCHDOG" 2>/dev/null || true
 
       - name: Upload hang samples (macOS)
@@ -2186,6 +2188,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "user presets assertion failed" }
           bash tests/test-error-messages.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
           if ($LASTEXITCODE -ne 0) { throw "error messages assertion failed" }
+          python tests/test_presets_catalog.py dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
+          if ($LASTEXITCODE -ne 0) { throw "presets catalog assertion failed" }
 
       - name: Upload engine release package artifact
         uses: actions/upload-artifact@v4
@@ -2434,6 +2438,29 @@ jobs:
           bash tests/test-user-presets.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
           # Refusals carry the engine's reason and the setting to change.
           bash tests/test-error-messages.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
+          # --presets-catalog: every printer against its own --list-presets --printer run.
+          python3 tests/test_presets_catalog.py dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
+
+      - name: Build the preset catalog (Linux x86_64)
+        # One platform-independent release asset: the three engines' preset
+        # catalogs from this package (scripts/presets-catalog.py,
+        # schemas/presets-catalog.schema.json), zstd-compressed.
+        if: matrix.platform == 'linux-x86_64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#slicer-cli/v}"; VERSION="${VERSION#v}"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then VERSION="0.0.0-${GITHUB_SHA::12}"; fi
+          mkdir -p dist/catalog
+          python3 scripts/presets-catalog.py dist/verify/slicer-cli "$VERSION" dist/catalog/presets-catalog.json
+          # Another run of the same package gives the same bytes.
+          python3 scripts/presets-catalog.py dist/verify/slicer-cli "$VERSION" dist/catalog/again.json
+          cmp dist/catalog/presets-catalog.json dist/catalog/again.json
+          zstd -19 -q -f --no-progress dist/catalog/presets-catalog.json -o dist/release/presets-catalog.json.zst
+          zstd -t -q dist/release/presets-catalog.json.zst
+          HASH="$(sha256sum dist/release/presets-catalog.json.zst | awk '{print $1}')"
+          printf '%s  %s\n' "$HASH" presets-catalog.json.zst > dist/release/presets-catalog.json.zst.sha256
+          ls -l dist/catalog/presets-catalog.json dist/release/presets-catalog.json.zst
 
       - name: Backtraces of crashed slicer runs (Linux)
         if: failure()
@@ -2496,10 +2523,14 @@ jobs:
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#slicer-cli/v}"
           VERSION="${VERSION#v}"
+          test -f dist/release/presets-catalog.json.zst
+          CATALOG_SHA="$(awk '{print $1}' dist/release/presets-catalog.json.zst.sha256)"
+          (cd dist/release && sha256sum -c presets-catalog.json.zst.sha256)
           jq -s \
             --arg version "$VERSION" \
             --arg gitSha "$GITHUB_SHA" \
-            '{version: $version, gitSha: $gitSha, platforms: .}' \
+            --arg catalogSha "$CATALOG_SHA" \
+            '{version: $version, gitSha: $gitSha, platforms: ., presetsCatalog: {assetFilename: "presets-catalog.json.zst", sha256: $catalogSha}}' \
             dist/release/engine-platform-*.json > dist/release/engine-manifest.json
           rm dist/release/engine-platform-*.json
 

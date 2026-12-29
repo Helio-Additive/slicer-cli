@@ -29,6 +29,7 @@ struct ModeArgs {
     bool        layout_plan_mode = false;
     std::string engine_info_file;   // --engine-info FILE
     bool        list_presets = false;
+    bool        presets_catalog = false; // --presets-catalog
     bool        list_settings = false;   // --list-settings
     bool        list_flags = false;      // --list-flags
     std::string list_printer;       // --printer (with --list-presets)
