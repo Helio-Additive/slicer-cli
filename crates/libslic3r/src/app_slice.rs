@@ -1210,6 +1210,10 @@ fn checked_job_config_of_plate(
     let overrides = overrides.unwrap_or(&defaults);
     let mut flags = overrides.values.clone();
     crate::engine::engine().front_end_settles_flags(&file, &mut flags)?;
+    if let Some(map) = settings.as_object_mut().filter(|_| crate::faithful_gate("SETTINGS_FORMER_NAMES_DROPPED")) {
+        // The file's value under a former name is the setting's in the C++, which the flag then replaces.
+        map.retain(|name, former| !flags.keys().any(|key| is_former_name_of(name, former, key)));
+    }
     for (key, value) in &flags {
         if key == "nozzle_diameter" && crate::faithful_gate("CLI_NOZZLE_DIAMETER") {
             // main.cpp 9687, 10614–10681: the official extra_config supplies
@@ -2138,7 +2142,7 @@ pub fn slice_mode_files_for_cli(
     // R1047 CLI_POST_SLICE_CHECKS (faithful): main.cpp 12232, the checks after the export end the plate (the G-code
     // stays written; the plate is not reported as sliced).
     if crate::faithful_gate("CLI_POST_SLICE_CHECKS") {
-        if let Some(refusal) = post_slice_checks(&print, &objects, &mut plate, 1) {
+        if let Some(refusal) = post_slice_checks(&print, &mut plate, 1) {
             failed.sliced(&plate);
             return Err(anyhow::Error::new(refusal));
         }
@@ -7148,19 +7152,18 @@ impl PostSliceRefusal {
     }
 }
 
-/// main.cpp 5337-5353 `label_names`: the objects a G-code check names, "the prime tower, skirt or brim" for a
-/// negative label, each name once, comma separated. `objects` are the slice mode's objects (`id` the instance's
-/// label id, `name` the object's name).
-fn post_slice_label_names(objects: &[serde_json::Value], labels: &std::collections::BTreeSet<i32>) -> String {
+/// src/cli_plate_report.cpp:536-552 `label_names`: the objects a G-code check names, "the prime tower, skirt or brim" for a
+/// negative label, each name once, comma separated. `model` is the print's.
+fn post_slice_label_names(model: Option<&crate::model::Model>, labels: &std::collections::BTreeSet<i32>) -> String {
     let mut out = String::new();
     for &label in labels {
         let name = if label < 0 {
             "the prime tower, skirt or brim".to_owned()
         } else {
             let mut name = String::new();
-            for o in objects {
-                if o["id"].as_i64() == Some(label as i64) {
-                    name = format!("'{}'", o["name"].as_str().unwrap_or(""));
+            for object in model.into_iter().flat_map(|model| &model.objects) {
+                if object.instances.iter().any(|instance| instance.get_labeled_id() as i32 == label) {
+                    name = format!("'{}'", object.name);
                 }
             }
             if name.is_empty() {
@@ -7182,7 +7185,7 @@ fn post_slice_label_names(objects: &[serde_json::Value], labels: &std::collectio
 /// main.cpp 5361-5423 `post_slice_checks`, after the conflict check the slice mode already made before the export
 /// (12177-12187): the critical slicing warnings, the G-code check's bits (5385-5410) and the unprintable first-layer
 /// filaments (5411-5419).
-fn post_slice_checks(print: &Print, objects: &[serde_json::Value], plate: &mut SliceModePlate, plate_id: i32) -> Option<PostSliceRefusal> {
+fn post_slice_checks(print: &Print, plate: &mut SliceModePlate, plate_id: i32) -> Option<PostSliceRefusal> {
     if let Some(refusal) = cli_run_steps::strict_refusal(print.no_check) {
         return Some(refusal);
     }
@@ -7199,7 +7202,7 @@ fn post_slice_checks(print: &Print, objects: &[serde_json::Value], plate: &mut S
                     labels.insert(label);
                 }
             }
-            let where_ = post_slice_label_names(objects, &labels);
+            let where_ = post_slice_label_names(print.extruders_model(), &labels);
             let refusal = if code & 0b1100 != 0 {
                 let mut detail = if where_.is_empty() {
                     "The objects themselves are inside the bed, so the cause is the prime tower, a skirt, a brim or support.".to_owned()
@@ -11383,6 +11386,22 @@ mod cli_arrange_floats_tests {
         let config = crate::g_code::full_print_config_from_settings(&settings);
         assert_eq!(cli_arrange_floats(config.option("wipe_tower_x")), vec![165.1234567]);
         assert_eq!(cli_arrange_floats(config.option("filament_prime_volume")), vec![30.0000001, 45.0]);
+    }
+
+    /// cli_plate_report.cpp:536-552: a label is the number the project gives an instance, not the object's own.
+    #[test]
+    fn a_gcode_check_names_objects_by_the_labels_of_their_instances() {
+        let mut model = crate::model::Model::default();
+        for (name, label) in [("shaft", 168), ("holder", 198), ("shaft", 208)] {
+            let object = model.add_object();
+            object.name = name.to_owned();
+            let instance = object.add_instance();
+            instance.loaded_id = label;
+            instance.use_loaded_id_for_label = true;
+        }
+        let names = |labels: &[i32]| post_slice_label_names(Some(&model), &labels.iter().copied().collect());
+        assert_eq!(names(&[208, 198, 168]), "'shaft', 'holder'");
+        assert_eq!(names(&[-1, 7]), "the prime tower, skirt or brim, object 7");
     }
 }
 

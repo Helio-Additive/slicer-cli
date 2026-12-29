@@ -2136,7 +2136,7 @@ fn slice_loaded_plate(
     }
     if slice_mode_checks {
         // src/cli_plate_print.cpp:1311: the checks after the export end the plate; its G-code stays written.
-        if let Some(refusal) = post_slice_checks(&print, &plate_objects_of_result, &mut report, call.plate_id) {
+        if let Some(refusal) = post_slice_checks(&print, &mut report, call.plate_id) {
             failed.sliced(&report);
             return Err(anyhow::Error::new(refusal));
         }

@@ -19,6 +19,25 @@
    },
    "text": ""
   },
+  "flag": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     4676,
+     "552fd0fb010a6dd36fbf11b981f91dd358b05acfb2ddffb54f29f460bc96402f"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"5 9\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\""
+    ],
+    "meshes": "20a2590d8fa7d2eb54832058bbedd0829247e22a395491eba26cac28b2b16211",
+    "model_settings.config": "81c15baf9095a03d01ddafcbda784aa2c9331cf87ba949ed9084a75a5a210a32",
+    "project_settings.config": "7e32b8bc7fc8c47a6290dc1df3b29a256dc25dd77b7351770f06d0d394509284"
+   },
+   "text": ""
+  },
   "former": {
    "exit": 0,
    "plates": {
@@ -115,6 +134,25 @@
    },
    "text": ""
   },
+  "flag": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     5031,
+     "b53e065a840134df6c46bf4430c330557eef9c08d72201b62acf0a88ab4eb234"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"5 9\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\""
+    ],
+    "meshes": "20a2590d8fa7d2eb54832058bbedd0829247e22a395491eba26cac28b2b16211",
+    "model_settings.config": "474ea843f5226198a8865037e8db08deab5fc59f7de7bf9bce079ae25ffb6865",
+    "project_settings.config": "70aaf766a16a8e2c3f44fae6c270f1bd385372040da96e1cf5a947fef635903a"
+   },
+   "text": ""
+  },
   "former": {
    "exit": 0,
    "plates": {
@@ -207,6 +245,12 @@
     "project_settings.config": "3ea5b4350efc89de0a0fbeb745c69aca7835a2fa892c34322b72fdfbb2aa3b00"
    },
    "text": ""
+  },
+  "flag": {
+   "exit": 254,
+   "plates": {},
+   "saved": {},
+   "text": "Error: --filament-prime-volume=56.25 is not a flag of this binary and not a setting of its Snapmaker Orca engine; run --help for the flags"
   },
   "former": {
    "exit": 0,

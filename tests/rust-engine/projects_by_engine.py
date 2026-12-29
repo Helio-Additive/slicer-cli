@@ -15,6 +15,7 @@ cut      a custom G-code with a condition on `long_retraction_when_cut`, which i
 marked   triangles with a `face_property`, which the sliced project has again (bbs_3mf.cpp 5783-5787 and 8234-8244), and layers
          with one filament, both and the other, which slice_info.config lists as an `unordered_map` has them (9362; gate
          LAYER_FILAMENT_MAP_ORDER).
+flag     "former" with a flag for the setting the project has under its former name: the flag's value stands.
 
 Each is written as a sliced project too. "turned" has an object in the assembly view, whose matrix OrcaSlicer and Snapmaker
 Orca write as they read it (Model.hpp 1452 and 1307; gate ASSEMBLED_INSTANCE_AS_READ), and one with a part of its own there, which they take for the whole object
@@ -60,9 +61,11 @@ def projects(settings):
              for kind, thickness, distance in (("external", "0.32", "0.8"), ("external", "0.12", "0.4"), ("none", "0.32", "0.8"),
                                                ("all", "0.22", "0.6"), ("allwalls", "0.17", "0.5"), ("external", "0.27", "0.3"))]
     condition = "{if long_retraction_when_cut && retraction_distance_when_cut > 2};CUT LONG{else};CUT{endif}\n"
+    former = dict(settings={k: v for k, v in settings.items() if not k.startswith("filament_prime_volume")},
+                  stale={**two, "prime_volume": "45"}, objects=layers)
     return {
-        "former": dict(settings={k: v for k, v in settings.items() if not k.startswith("filament_prime_volume")},
-                       stale={**two, "prime_volume": "45"}, objects=layers),
+        "former": former,
+        "flag": dict(former, flags=["--filament-prime-volume=56.25"]),
         "parts": dict(changed={"wall_generator": "arachne"}, objects=[
             {"parts": [(box(10, 12, 0, 2, 10 * i), PART, own) for i, own in enumerate(fuzzy)], "at": [(100, 128, 0.0)]}]),
         "turned": dict(objects=[
@@ -76,7 +79,7 @@ def projects(settings):
     }
 
 
-def observe(command, engine, folder):
+def observe(command, engine, folder, flags):
     out = os.path.join(folder, "out")
     os.makedirs(out)
     env = dict(os.environ, TMPDIR=folder)
@@ -84,7 +87,7 @@ def observe(command, engine, folder):
         # The fuzzy skin of the C++ programs' answers has the seed of `std::mt19937` and one worker.
         env.update(UNFINISHED_ENGINE="1", LIGHTNING_INTERSECTION_START="0", FUZZY_SKIN_SEED="5489", RAYON_NUM_THREADS="1")
     run = subprocess.run([*command, "--project-settings-as-saved", "--slice", "0", "--outputdir", out,
-                          "--export-3mf", "sliced.3mf", "model.3mf"],
+                          "--export-3mf", "sliced.3mf", *flags, "model.3mf"],
                          cwd=folder, capture_output=True, text=True, errors="replace", env=env)
     plates = {}
     for path in sorted(glob.glob(os.path.join(out, "*.gcode"))):
@@ -116,10 +119,11 @@ def main():
             if engine == "snapmaker":
                 own.update((key, [""] * len(v) if isinstance(v, list) else "") for key, v in settings.items() if key.endswith("_gcode"))
             for name, project in projects(own).items():
+                flags = project.pop("flags", [])
                 folder = os.path.join(tmp, f"{engine}-{name}")
                 os.makedirs(folder)
                 write_project(os.path.join(folder, "model.3mf"), app="BambuStudio-02.05.01.52", **{"settings": own, **project})
-                seen = observe([program] if record else [program, "--engine", engine], engine, folder)
+                seen = observe([program] if record else [program, "--engine", engine], engine, folder, flags)
                 if record:
                     known.setdefault(engine, {})[name] = seen
                     print(engine, name, seen["exit"], seen["plates"], seen["text"][:200])
