@@ -301,7 +301,8 @@ fn line_alg_distance_to_squared(line: &Line, point: &Point, closest_point: &mut 
 // Returns sorted list of closest lines to a passed point within a passed radius
 fn get_closest_lines_in_radius(grid: &EdgeGrid, center: &Point, search_radius: f32) -> Vec<ClosestLine> {
     // `Point radius_vector(search_radius, search_radius)`: two floats pick `Point(double, double)`, which rounds.
-    let radius_vector = Point::new((search_radius as f64).round_ties_even() as i64, (search_radius as f64).round_ties_even() as i64);
+    let radius = crate::libslic3r::PointRound::point_round(search_radius as f64) as i64;
+    let radius_vector = Point::new(radius, radius);
     let mut visitor = MinDistanceVisitor::new(grid, *center, (search_radius * search_radius) as f64);
     grid.visit_cells_intersecting_box(
         BoundingBox::from_points_minmax(
@@ -2194,7 +2195,7 @@ pub fn init_boundary_with_merge_points(
     for merge_point in merge_points {
         bbox.merge_point(*merge_point);
     }
-    bbox.expand(bbox_radius(&bbox) as i64); // BoundingBox::offset(bbox.radius())
+    bbox.expand(offset_of_radius(&bbox));
     boundary.bbox = BoundingBoxF::from_points_minmax(
         Vec2d { x: bbox.min.x as f64, y: bbox.min.y as f64 },
         Vec2d { x: bbox.max.x as f64, y: bbox.max.y as f64 },
@@ -2210,12 +2211,24 @@ pub fn init_boundary_with_merge_points(
 #[allow(non_snake_case, dead_code)]
 pub fn SaveInitTravelToSVG(boundary: &Boundary, lslices: &[ExPolygon], travel: &Line, file_path: &str) {
     let mut bbox = get_extents(&boundary.boundaries);
-    bbox.expand(bbox_radius(&bbox) as i64);
+    bbox.expand(offset_of_radius(&bbox));
     let mut svg = crate::svg::SVG::new_bbox_default(file_path, &bbox);
 
     svg.draw_outline_expolygons(lslices, "green", "blue", 0.0);
     svg.draw_outline_polygons(&boundary.boundaries, "black", 0.0);
     svg.draw_line(travel, "blue", 0.0);
+}
+
+/// `bbox.offset(bbox.radius())` (BoundingBox.cpp): the distance goes through `Point(double, double)`, which rounds. Gate
+/// BOUNDARY_BBOX_OFFSET_ROUNDS (`=0`: it is cut, as before, and the grid of the boundaries may lie one unit off).
+fn offset_of_radius(bbox: &BoundingBox) -> i64 {
+    use crate::libslic3r::PointRound;
+    let radius = bbox_radius(bbox);
+    if crate::faithful_gate("BOUNDARY_BBOX_OFFSET_ROUNDS") {
+        radius.point_round() as i64
+    } else {
+        radius as i64
+    }
 }
 
 // BoundingBox::radius() — half the diagonal length. (BoundingBox.hpp)
