@@ -1026,6 +1026,7 @@ name = "libslic3r-snapmaker"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "libcxx-sort",
  "libnoise-min",
  "libslic3r",
  "libslic3r-bambu",

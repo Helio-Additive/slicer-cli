@@ -6,6 +6,7 @@ use crate::libslic3r::{scale_, unscale_};
 use crate::line_split::{split_line, SplitLineJunction};
 use crate::perimeter_generator::PerimeterGenerator;
 use crate::print_config::enums::FuzzySkinType;
+use libcxx_sort::unordered_order;
 use libnoise_min::module::{Billow, Module, Perlin, RidgedMulti, Voronoi};
 use libslic3r::arachne::utils::extrusion_junction::ExtrusionJunction;
 use libslic3r::arachne::utils::extrusion_line::ExtrusionLine;
@@ -27,6 +28,49 @@ pub struct FuzzySkinConfig {
     pub noise_octaves: i32,
     pub noise_persistence: f64,
     pub mode: i32,
+}
+
+impl FuzzySkinConfig {
+    /// PerimeterGenerator.hpp:43-57 `std::hash<Slic3r::FuzzySkinConfig>`, which leaves `mode` out, with libc++'s hashes: a
+    /// whole number is its own and a double is its bits.
+    fn hash(&self) -> usize {
+        let of_double = |v: f64| if v == 0. { 0 } else { v.to_bits() as usize };
+        let mut seed = self.type_ as usize;
+        for v in [
+            self.thickness as usize,
+            self.point_distance as usize,
+            usize::from(self.fuzzy_first_layer),
+            self.noise_type as usize,
+            of_double(self.noise_scale),
+            self.noise_octaves as usize,
+            of_double(self.noise_persistence),
+        ] {
+            hash_combine(&mut seed, v);
+        }
+        seed
+    }
+}
+
+/// `boost::hash_combine(seed, std::size_t)` with `hash_mix` of 64 bits (container_hash/hash.hpp, detail/hash_mix.hpp).
+fn hash_combine(seed: &mut usize, v: usize) {
+    const M: u64 = 0xe9846af9b1a615d;
+    let mut x = (*seed as u64).wrapping_add(0x9e3779b9).wrapping_add(v as u64);
+    x ^= x >> 32;
+    x = x.wrapping_mul(M);
+    x ^= x >> 32;
+    x = x.wrapping_mul(M);
+    x ^= x >> 28;
+    *seed = x as usize;
+}
+
+/// The order `group_region_by_fuzzify` leaves different settings in, as places in `configs`: they go into one
+/// `unordered_map` as the layer's regions have them and from there, in its order, into `regions_by_fuzzify`, which is
+/// another. Each region's fuzzy skin takes its random numbers in turn.
+pub fn order_of_regions(configs: &[FuzzySkinConfig]) -> Vec<usize> {
+    let hashes: Vec<usize> = configs.iter().map(FuzzySkinConfig::hash).collect();
+    let regions = unordered_order(&hashes);
+    let again: Vec<usize> = regions.iter().map(|at| hashes[*at]).collect();
+    unordered_order(&again).into_iter().map(|at| regions[at]).collect()
 }
 
 /// FuzzySkin.cpp:29-35 `class UniformNoise: public noise::module::Module`
@@ -171,9 +215,7 @@ fn fuzzy_extrusion_line(ext_lines: &mut Vec<ExtrusionJunction>, slice_z: f64, cf
 }
 
 /// FuzzySkin.cpp:164-203 `void group_region_by_fuzzify(PerimeterGenerator& g)`.
-///
-/// FIDELITY-NOTE: `regions_by_fuzzify` is an `unordered_map` in the C++ and the order of its regions here is the order
-/// the layer has them in; the fuzzy skin itself is made of random numbers.
+/// Gate FUZZY_REGIONS_UNORDERED_MAP (`=0`: the regions in the layer's order, as before).
 pub fn group_region_by_fuzzify(g: &mut PerimeterGenerator) {
     g.regions_by_fuzzify.clear();
     g.has_fuzzy_skin = false;
@@ -210,7 +252,15 @@ pub fn group_region_by_fuzzify(g: &mut PerimeterGenerator) {
         return;
     }
 
-    g.regions_by_fuzzify = regions.into_iter().map(|(cfg, surfaces)| (cfg, offset_ex(surfaces.as_slice(), CLIPPER_SAFETY_OFFSET))).collect();
+    let order = if libslic3r::faithful_gate("FUZZY_REGIONS_UNORDERED_MAP") {
+        order_of_regions(&regions.iter().map(|(cfg, _)| cfg.clone()).collect::<Vec<_>>())
+    } else {
+        (0..regions.len()).collect()
+    };
+    g.regions_by_fuzzify = order
+        .into_iter()
+        .map(|at| (regions[at].0.clone(), offset_ex(regions[at].1.as_slice(), CLIPPER_SAFETY_OFFSET)))
+        .collect();
 }
 
 /// FuzzySkin.cpp:205-220 `bool should_fuzzify(const FuzzySkinConfig& config, const int layer_id, const size_t loop_idx,
