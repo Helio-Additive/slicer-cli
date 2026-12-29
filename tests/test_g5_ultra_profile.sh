@@ -62,6 +62,9 @@ for n in 2.0 3.0; do
     check "$n: a job that names no process is a solid print" \
         "$(grep -aE '^; (print_settings_id|spiral_mode) = ' "$n-default.gcode" 2>/dev/null | sort | tr -d '"' | tr '\n' ' ')" \
         "; print_settings_id = 1.00mm Standard @Piocreat G5 Ultra $n ; spiral_mode = 0 "
+    check "$n: vase mode moves in X and Y without a step at a layer change" \
+        "$(grep -aE '^; spiral_mode(_smooth)? = ' "${n}Vase.gcode" 2>/dev/null | sort | tr '\n' ' ')" \
+        "; spiral_mode = 1 ; spiral_mode_smooth = 1 "
 done
 check "a part taller than 400 mm is refused" "$(cat tall.txt)" refused
 exit "$fail"

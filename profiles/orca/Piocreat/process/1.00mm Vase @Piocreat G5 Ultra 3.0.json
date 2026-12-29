@@ -50,6 +50,7 @@
     "setting_id": "PG5UV3",
     "print_settings_id": "1.00mm Vase @Piocreat G5 Ultra 3.0",
     "spiral_mode": "1",
+    "spiral_mode_smooth": "1",
     "wall_loops": "1",
     "sparse_infill_density": "0%",
     "internal_solid_infill_line_width": "2.2",
