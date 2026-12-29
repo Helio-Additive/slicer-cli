@@ -229,9 +229,10 @@ def main():
                                 "-P", os.path.join(ROOT, "cmake/snapmaker_resources.cmake")], check=True, capture_output=True)
                 profiles = os.path.join(package, "resources/snapmaker/profiles")
             elif engine == "orca":
-                # The package has its files in folders of their own, beside those of Bambu Studio.
-                os.makedirs(os.path.join(package, "resources"))
-                os.symlink(resources, os.path.join(package, "resources/orca"))
+                # The package has its files in folders of their own, beside those of Bambu Studio, and not all of them.
+                os.makedirs(os.path.join(package, "resources/orca"))
+                for part in ("shaders", "info", "flush", "filament_mixing", "printers"):
+                    os.symlink(os.path.join(resources, part), os.path.join(package, "resources/orca", part))
                 profiles = os.path.join(package, "resources/profiles-orca")
                 os.symlink(os.path.join(resources, "profiles"), profiles)
             else:
