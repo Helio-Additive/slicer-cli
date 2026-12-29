@@ -41,6 +41,7 @@ pub(super) fn read_json_config(settings_json: &Path, report: bool) -> Option<Val
     emit_event(&json!({"event": "config_load_failed", "tag": "ProfileLoadFailed", "kind": "bundle", "path": path,
         "message": "Failed to load bundle config; slicing continues with the previously resolved settings"}));
     eprintln!("Warning: Failed to load bundle config");
+    super::add_failure_reason(format!("The bundle file {path} could not be read, so its settings were not used."));
     None
 }
 
@@ -156,6 +157,12 @@ pub(super) fn load_json_config_and_unknown(settings_json: &Path, file: Value, re
                     settings.insert(key, value);
                 }
             }
+        }
+    }
+    // The settings hold what the engine put in place of a value it cannot use.
+    for key in context.substitutions.iter().filter_map(|substitution| Some(&substitution.opt_def?.opt_key)) {
+        if let Some(value) = settings_form(&accepted, key) {
+            settings.insert(key.clone(), value);
         }
     }
     for converted in crate::engine::engine().convert_flow_type_spelling(&mut accepted, &mut context) {

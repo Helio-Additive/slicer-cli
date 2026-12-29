@@ -4,6 +4,7 @@
 
 use super::cli_nozzle_options::{has_nozzle_rack, values};
 use super::plate_checks::PlateRefusal;
+use super::run_exports::PlateMaps;
 use super::{emit_event, DynamicPrintConfig, SliceOverrides};
 use crate::config::{CfgResult, ConfigBase, ConfigOptionEnum, ConfigOptionInts, ConfigOptionResolver};
 use crate::model::Model;
@@ -226,23 +227,38 @@ fn take_map(config: &mut DynamicPrintConfig, value: &mut serde_json::Value, key:
     value[key] = map.iter().map(i32::to_string).collect::<Vec<_>>().into();
 }
 
-/// src/cli_filament_map.cpp:88-177 `filament_map_flag_step` and src/cli_plate_settings.cpp:52-116 `apply_filament_map_flag`: the
-/// mode and the map of the command line win over the plate's and the project's. A map without a mode means Manual.
-/// `one_plate`: the run is not `--slice 0`.
-pub(super) fn apply_filament_map_flag(
-    overrides: Option<&SliceOverrides<'_>>, config: &mut DynamicPrintConfig, value: &mut serde_json::Value, one_plate: bool, plate_id: i32,
-) -> Result<FilamentMapFlag> {
-    let (Some(rules), Some(given)) = (crate::engine::engine().front_end_filament_map_rules(), overrides) else { return Ok(FilamentMapFlag::NotGiven) };
-    if !given.values.contains_key("filament_map_mode") && !given.values.contains_key("filament_map") {
-        return Ok(FilamentMapFlag::NotGiven);
+/// `FilamentMapFlagStep` (src/cli_filament_map.hpp)
+pub(super) struct FilamentMapFlagStep {
+    pub flag: FilamentMapFlag,
+    /// What the exported project states of it.
+    pub maps: PlateMaps,
+    /// `--filament-map`, as the step normalised it.
+    map: Option<Vec<i32>>,
+    message: String,
+}
+
+impl FilamentMapFlagStep {
+    /// The volume and nozzle maps of `extra` alone (src/cli_plate_settings.cpp:59-64).
+    fn not_given(extra: &DynamicPrintConfig) -> Self {
+        let of_flags = ["filament_volume_map", "filament_nozzle_map"].into_iter().filter(|key| extra.has(key)).map(|key| (key.to_owned(), values(extra, key))).collect();
+        Self { flag: FilamentMapFlag::NotGiven, maps: PlateMaps { of_flags, ..Default::default() }, map: None, message: String::new() }
     }
+}
+
+/// src/cli_filament_map.cpp:88-177 `filament_map_flag_step`: the mode and the map of the command line win over the plate's and the
+/// project's. A map without a mode means Manual. `one_plate`: the run is not `--slice 0`.
+pub(super) fn filament_map_flag_step(overrides: Option<&SliceOverrides<'_>>, config: &DynamicPrintConfig, one_plate: bool) -> Result<FilamentMapFlagStep> {
     let mut extra = DynamicPrintConfig::new();
+    let (Some(rules), Some(given)) = (crate::engine::engine().front_end_filament_map_rules(), overrides) else { return Ok(FilamentMapFlagStep::not_given(&extra)) };
     for key in FLAG_KEYS {
         if let Some(text) = given.values.get(key) {
             extra.set_deserialize_strict(key, text, false)?;
         }
     }
-    let refuse = |why: String| -> Result<FilamentMapFlag> { Err(PlateRefusal::error(why).into()) };
+    if !extra.has("filament_map_mode") && !extra.has("filament_map") {
+        return Ok(FilamentMapFlagStep::not_given(&extra));
+    }
+    let refuse = |why: String| -> Result<FilamentMapFlagStep> { Err(PlateRefusal::error(why).into()) };
     let project_filaments = crate::g_code::front_end_project_filament_count(config);
     let mode = extra.option("filament_map_mode").and_then(|opt| opt.get_int().ok()).map_or(FilamentMapMode::FmmManual, FilamentMapMode::from_i32);
     let manual = matches!(mode, FilamentMapMode::FmmManual | FilamentMapMode::FmmNozzleManual);
@@ -274,21 +290,17 @@ pub(super) fn apply_filament_map_flag(
             return refuse(why);
         }
     }
-    config.set_key_value("filament_map_mode", Box::new(ConfigOptionEnum::with_value(mode)));
-    let mode_name = config.opt_serialize("filament_map_mode")?;
-    value["filament_map_mode"] = mode_name.as_str().into();
-    // The flags come over the plate's own settings once more, as this step left them.
-    for key in ["filament_map", "filament_volume_map", "filament_nozzle_map"] {
-        if extra.has(key) {
-            take_map(config, value, key, &values(&extra, key));
-        }
-    }
+    extra.set_key_value("filament_map_mode", Box::new(ConfigOptionEnum::with_value(mode)));
+    let mut step = FilamentMapFlagStep::not_given(&extra);
+    step.maps.mode = extra.opt_serialize("filament_map_mode")?;
+    let mode_name = &step.maps.mode;
     let Some(map) = map else {
-        emit_event(&json!({"event": "config_normalized", "tag": "FilamentMapModeFromCommandLine", "plate_id": plate_id, "filament_map_mode": mode_name,
-            "message": format!("--filament-map-mode sets the filament grouping mode to {mode_name}")}));
-        return Ok(FilamentMapFlag::ModeOnly);
+        step.flag = FilamentMapFlag::ModeOnly;
+        step.message = format!("--filament-map-mode sets the filament grouping mode to {mode_name}");
+        return Ok(step);
     };
-    let message = if rack_groups {
+    step.flag = FilamentMapFlag::Applied;
+    step.message = if rack_groups {
         "--filament-map sets each filament's nozzle group (1 = the nozzle the AMS feeds, 2 = the fixed nozzles) in Manual mode; filament_map itself \
          is 1 for every filament"
             .to_owned()
@@ -297,9 +309,39 @@ pub(super) fn apply_filament_map_flag(
     } else {
         format!("--filament-map is given with the automatic mode {mode_name}: the engine groups the filaments itself")
     };
-    emit_event(&json!({"event": "config_normalized", "tag": "FilamentMapFromCommandLine", "plate_id": plate_id, "filament_map": map,
-        "filament_map_mode": mode_name, "message": message}));
-    Ok(FilamentMapFlag::Applied)
+    if manual {
+        step.maps.filament_map.clone_from(&map);
+    }
+    step.map = Some(map);
+    Ok(step)
+}
+
+/// src/cli_plate_settings.cpp:52-116 `apply_filament_map_flag`: what the step decided goes into the settings of the plate. The flags
+/// come over the plate's own settings once more, as the step left them.
+pub(super) fn apply_filament_map_flag(
+    overrides: Option<&SliceOverrides<'_>>, config: &mut DynamicPrintConfig, value: &mut serde_json::Value, one_plate: bool, plate_id: i32,
+) -> Result<FilamentMapFlagStep> {
+    let step = filament_map_flag_step(overrides, config, one_plate)?;
+    if step.flag == FilamentMapFlag::NotGiven {
+        return Ok(step);
+    }
+    let mode_name = &step.maps.mode;
+    config.set_deserialize_strict("filament_map_mode", mode_name, false)?;
+    value["filament_map_mode"] = mode_name.as_str().into();
+    if let Some(map) = &step.map {
+        take_map(config, value, "filament_map", map);
+    }
+    for (key, map) in &step.maps.of_flags {
+        take_map(config, value, key, map);
+    }
+    let mut event = json!({"event": "config_normalized", "tag": "FilamentMapModeFromCommandLine", "plate_id": plate_id, "filament_map_mode": mode_name,
+        "message": step.message});
+    if let Some(map) = &step.map {
+        event["tag"] = "FilamentMapFromCommandLine".into();
+        event["filament_map"] = map.as_slice().into();
+    }
+    emit_event(&event);
+    Ok(step)
 }
 
 /// src/cli_plate_settings.cpp:471-498: the map keys of the plate, in an engine whose print groups the filaments itself. `flag`:

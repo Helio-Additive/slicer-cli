@@ -32,6 +32,14 @@ fn switch_filament_count(config: &DynamicPrintConfig) -> usize {
     switch_extruders
 }
 
+/// 570-576 `trim_project_roster_for_switch`: the same list for the settings of the project the run writes.
+pub fn trim_project_roster_for_switch(config: &mut DynamicPrintConfig) -> CfgResult<()> {
+    match switch_filament_count(config) {
+        0 => Ok(()),
+        switch_extruders => cut_filament_roster(config, switch_extruders),
+    }
+}
+
 /// 531-568 `cut_filament_roster`: the settings of the first filaments. A setting of the flow variants has a group of values for
 /// each filament, as long as its `filament_flow_step_size` (PresetBundle.cpp:2673-2710).
 fn cut_filament_roster(config: &mut DynamicPrintConfig, switch_extruders: usize) -> CfgResult<()> {

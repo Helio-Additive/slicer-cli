@@ -3,8 +3,8 @@
 use super::DynamicPrintConfig;
 use crate::config::{CfgResult, ConfigBase, ConfigOption, ConfigOptionResolver, ConfigOptionStrings};
 use crate::preset_bundle::{per_slot_nozzle_options_consistent, sync_per_slot_nozzle_options_from_full_stat, ExtruderFullStat};
-use crate::print_config::config_def::{get_default_nozzle_volume_type, get_nozzle_volume_type_string, nozzle_variant_exists};
-use crate::print_config::enums::NozzleVolumeType;
+use crate::print_config::config_def::{get_default_nozzle_volume_type, get_nozzle_volume_type_string, multi_nozzle_diameter_mode_enabled, nozzle_variant_exists};
+use crate::print_config::enums::{FilamentMapMode, NozzleVolumeType};
 use crate::utils::format_diameter_to_str_default as format_diameter_to_str;
 use std::collections::BTreeMap;
 
@@ -43,8 +43,13 @@ pub(super) struct CommandLineRack {
 }
 
 impl CommandLineRack {
-    /// src/cli_nozzle_options.cpp:85-177 `command_line_nozzle_rack`, without `--estimate-mode`; `config` has the flags over it.
+    /// The rack of a run without `--estimate-mode`, or whose flags have what it adds.
     pub(super) fn of(flags: Option<&BTreeMap<String, String>>, config: &DynamicPrintConfig) -> Option<Self> {
+        Self::of_run(flags, config, false)
+    }
+
+    /// src/cli_nozzle_options.cpp:87-197 `command_line_nozzle_rack`; `config` has the flags over it.
+    pub(super) fn of_run(flags: Option<&BTreeMap<String, String>>, config: &DynamicPrintConfig, estimate_mode: bool) -> Option<Self> {
         let given = |key: &str| flags.is_some_and(|flags| flags.contains_key(key));
         if !crate::engine::engine().front_end_filament_map_rules()?.rack_from_flags || !given("extruder_nozzle_count") || !given("extruder_nozzle_volume_type") {
             return None;
@@ -63,6 +68,9 @@ impl CommandLineRack {
         } else {
             vec![values::<f64>(config, "nozzle_diameter").first().copied().unwrap_or(0.4); volume_types.len()]
         };
+        if estimate_mode && !of_flags.has("extruder_nozzle_diameter") && multi_nozzle_diameter_mode_enabled(config) {
+            add_nozzles_of_filament_maps(config, &mut volume_types, &mut diameters);
+        }
         // An extruder given 0 nozzles gets one Standard nozzle of a diameter the list does not hold yet (7117-7150).
         let extruders = values::<f64>(config, "nozzle_diameter").len().max(1);
         let mut insert_at = 0;
@@ -91,6 +99,19 @@ impl CommandLineRack {
             }
         }
         stats
+    }
+
+    /// The lists as flags: with `--estimate-mode` the plate's settings get them laid over once more (BambuStudio.cpp 7633-7638 at 7aff212).
+    pub(super) fn as_flags(&self) -> [(String, Option<String>); 3] {
+        let list = |values: Vec<String>| Some(values.join(","));
+        [
+            ("extruder_nozzle_count".to_owned(), list(self.counts.iter().map(i32::to_string).collect())),
+            (
+                "extruder_nozzle_volume_type".to_owned(),
+                list(self.volume_types.iter().map(|kind| get_nozzle_volume_type_string(NozzleVolumeType::from_i32(*kind))).collect()),
+            ),
+            ("extruder_nozzle_diameter".to_owned(), list(self.diameters.iter().map(f64::to_string).collect())),
+        ]
     }
 
     /// The lists in the settings, over the flags as typed. The input's slots go: the command line's types are slots 0 and on,
@@ -124,15 +145,71 @@ impl CommandLineRack {
     }
 }
 
-/// src/cli_nozzle_options.cpp:179-201 `sync_ams_count_with_command_line`, without `--estimate-mode`: an index below 0 gives no
-/// AMS, an index of a nozzle one AMS of four slots; without the flag the input's count stands.
+/// src/cli_nozzle_options.cpp:103-140: `--estimate-mode` in multi-diameter mode: each diameter and flow type the filament maps select gets a
+/// nozzle of its own, written from the end of the rack (BambuStudio.cpp 7541-7576 at 7aff212).
+fn add_nozzles_of_filament_maps(config: &DynamicPrintConfig, volume_types: &mut [i32], diameters: &mut [f64]) {
+    let volumes = values::<i32>(config, "filament_volume_map");
+    let mut write_at = diameters.len();
+    for (slot, raw) in values::<String>(config, "filament_diameter_map").iter().enumerate() {
+        if raw.is_empty() || raw.contains(';') {
+            continue;
+        }
+        let diameter = crate::geometry::geometry::c_atof(raw);
+        if diameter <= 0. {
+            continue;
+        }
+        let volume = volumes.get(slot).copied().filter(|&kind| kind >= 0 && kind != NozzleVolumeType::NvtHybrid as i32);
+        let volume = volume.unwrap_or(NozzleVolumeType::NvtStandard as i32);
+        let present = diameters.iter().zip(&*volume_types).any(|(held, kind)| (held - diameter).abs() < 1e-3 && *kind == volume);
+        if present || write_at == 0 {
+            continue;
+        }
+        write_at -= 1;
+        diameters[write_at] = diameter;
+        if let Some(kind) = volume_types.get_mut(write_at) {
+            *kind = volume;
+        }
+    }
+}
+
+/// src/cli_nozzle_options.cpp:62-85 `estimate_mode_nozzle_settings`: `--estimate-mode` slices with the automatic grouping and a full Standard
+/// rack (BambuStudio.cpp 4441-4474 at v02.09.01.70). The flags it adds to those of the run, or why the run is refused.
+pub(super) fn estimate_mode_nozzle_settings(flags: Option<&BTreeMap<String, String>>, config: &DynamicPrintConfig) -> Result<BTreeMap<String, String>, String> {
+    let extruders = values::<f64>(config, "nozzle_diameter").len().max(1);
+    let max_counts = values::<i32>(config, "extruder_max_nozzle_count");
+    let rack = max_counts.iter().any(|&count| count > 1);
+    let several = extruders > 1 || rack;
+    let mut added = BTreeMap::new();
+    if let Some(mode) = flags.and_then(|flags| flags.get("filament_map_mode")) {
+        let mut given = DynamicPrintConfig::new();
+        let read = given.set_deserialize_strict("filament_map_mode", mode, false).is_ok();
+        if !read || given.option("filament_map_mode").and_then(|mode| mode.get_int().ok()) != Some(FilamentMapMode::FmmAutoForFlush as i32) {
+            return Err("--estimate-mode slices with the Auto For Flush filament grouping only; drop --filament-map-mode or give \"Auto For Flush\".".to_owned());
+        }
+    } else if several {
+        added.insert("filament_map_mode".to_owned(), "Auto For Flush".to_owned());
+    }
+    let standard = |count: usize| vec!["Standard"; count].join(",");
+    if several {
+        added.insert("nozzle_volume_type".to_owned(), standard(extruders));
+    }
+    if rack {
+        added.insert("extruder_nozzle_count".to_owned(), max_counts.iter().map(i32::to_string).collect::<Vec<_>>().join(","));
+        let nozzles = max_counts.iter().map(|&count| count.max(1) as usize).sum();
+        added.insert("extruder_nozzle_volume_type".to_owned(), standard(nozzles));
+    }
+    Ok(added)
+}
+
+/// src/cli_nozzle_options.cpp:200-216 `sync_ams_count_with_command_line`: `--estimate-mode` or an index below 0 gives no AMS, an index of a
+/// nozzle one AMS of four slots; without the flags the input's count stands.
 pub(super) fn sync_ams_count_with_command_line(
-    flags: Option<&BTreeMap<String, String>>, config: &mut DynamicPrintConfig, settings: &mut serde_json::Value,
+    flags: Option<&BTreeMap<String, String>>, config: &mut DynamicPrintConfig, settings: &mut serde_json::Value, estimate_mode: bool,
 ) {
-    if !flags.is_some_and(|flags| flags.contains_key("ams_nozzle_idx")) || !crate::print_config::config_def::is_single_ext_multi_nozzle(&*config) {
+    if !estimate_mode && !flags.is_some_and(|flags| flags.contains_key("ams_nozzle_idx")) || !crate::print_config::config_def::is_single_ext_multi_nozzle(&*config) {
         return;
     }
-    let no_ams = values::<i32>(config, "ams_nozzle_idx").first().copied().unwrap_or(-1) < 0;
+    let no_ams = estimate_mode || values::<i32>(config, "ams_nozzle_idx").first().copied().unwrap_or(-1) < 0;
     let count = vec![if no_ams { "1#0|4#0" } else { "1#0|4#1" }.to_owned(); values::<f64>(config, "nozzle_diameter").len().max(1)];
     settings["extruder_ams_count"] = count.clone().into();
     config.set_key_value("extruder_ams_count", Box::new(ConfigOptionStrings::from_values(count)));

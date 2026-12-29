@@ -106,6 +106,51 @@ impl std::fmt::Display for RunStopped {
 
 impl std::error::Error for RunStopped {}
 
+/// The filament maps an exported project states for a plate (cli_result_json.hpp `derived_filament_map`, `derived_filament_map_mode`
+/// and `flag_plate_maps`).
+#[derive(Clone, Debug, Default)]
+pub struct PlateMaps {
+    /// The map in a manual mode, empty in an automatic one.
+    pub filament_map: Vec<i32>,
+    /// Empty: the plate keeps what the file states.
+    pub mode: String,
+    /// `filament_volume_map` and `filament_nozzle_map` as the flags give them or the step filled them.
+    pub of_flags: Vec<(String, Vec<i32>)>,
+    /// The run moved the project to a printer with one extruder, from one with another number of them: the plate's own maps are gone.
+    pub replaces_file_maps: bool,
+}
+
+impl PlateMaps {
+    /// `state_maps` (src/cli_plate_settings.cpp:80-92): the settings of the project state the mode with the maps the slice runs with.
+    pub(super) fn state_in(&self, settings: &mut DynamicPrintConfig) -> Result<()> {
+        use crate::config::ConfigBase;
+        if self.mode.is_empty() {
+            return Ok(());
+        }
+        settings.set_deserialize_strict("filament_map_mode", &self.mode, false)?;
+        for (key, map) in self.stated_maps() {
+            settings.set_key_value(key, Box::new(crate::config::ConfigOptionInts::from_values(map.to_vec())));
+        }
+        Ok(())
+    }
+
+    /// The same in the settings as text.
+    pub(super) fn state_in_value(&self, settings: &mut serde_json::Value) {
+        if self.mode.is_empty() {
+            return;
+        }
+        settings["filament_map_mode"] = self.mode.as_str().into();
+        for (key, map) in self.stated_maps() {
+            settings[key] = map.iter().map(i32::to_string).collect::<Vec<_>>().into();
+        }
+    }
+
+    fn stated_maps(&self) -> impl Iterator<Item = (&str, &[i32])> {
+        let maps = std::iter::once(("filament_map", &self.filament_map[..])).chain(self.of_flags.iter().map(|(key, map)| (key.as_str(), &map[..])));
+        maps.filter(|_| !self.filament_map.is_empty())
+    }
+}
+
 /// A plate whose G-code is written.
 pub struct WrittenPlate<'a> {
     /// The number of the plate, 0 without `--slice`.
@@ -114,10 +159,7 @@ pub struct WrittenPlate<'a> {
     pub exported: ExportedPlate,
     /// The settings of the plate as the front end holds them (`config` of src/cli_plate_print.cpp).
     pub config: &'a DynamicPrintConfig,
-    pub origin: (f64, f64),
-    /// The filament map and its mode where the slice derived them from a supplied nozzle map (`derived_filament_map`,
-    /// src/cli_plate_settings.cpp:402-405).
-    pub derived_filament_map: Option<(Vec<i32>, String)>,
+    pub maps: PlateMaps,
     /// The model of the plate.
     pub model: &'a Model,
 }
@@ -293,7 +335,7 @@ pub(super) fn draw_gcode_thumbnails(exports: Option<&dyn RunExports>, print: &mu
 /// Hands a plate whose G-code is written to the exports of the run.
 pub(super) fn hand_over_plate(
     exports: &dyn RunExports, print: &crate::print::Print, applied: &crate::print::faithful::Print, config: &DynamicPrintConfig, plate_id: i32, gcode_path: &Path,
-    origin: (f64, f64), derived_filament_map: Option<(Vec<i32>, String)>,
+    maps: PlateMaps,
 ) -> Result<()> {
     if !crate::engine::engine().finishes_applied_print() {
         print.name_exported_objects(applied);
@@ -301,7 +343,7 @@ pub(super) fn hand_over_plate(
     let Some(exported) = print.take_exported_plate() else {
         anyhow::bail!("the export of plate {plate_id} kept nothing for the project file");
     };
-    exports.plate_written(WrittenPlate { plate_id, gcode_path, exported, config, origin, derived_filament_map, model: print.extruders_model().unwrap_or(&Model::new()) })
+    exports.plate_written(WrittenPlate { plate_id, gcode_path, exported, config, maps, model: print.extruders_model().unwrap_or(&Model::new()) })
 }
 
 /// src/cli_slice_run.cpp:298-383: `export_slice_mode_project` and `write_slice_mode_result` of a run whose plates are all
@@ -311,8 +353,12 @@ pub(super) fn finish_slice_mode(
     run_started: std::time::Instant,
 ) -> i32 {
     let mut outcome = ExportOutcome::default();
+    // `PlateOutcome::run_step_failed`: an action on the model is no step of a plate.
+    let mut run_step_failed = false;
     if let Some(exports) = exports {
-        outcome = exports.actions_after_slice().unwrap_or_else(|| {
+        let action = exports.actions_after_slice();
+        run_step_failed = action.is_some();
+        outcome = action.unwrap_or_else(|| {
             if let Some(last) = last.filter(|_| exports.keeps_plates()) {
                 super::cli_emit_progress(last, Some(94), 100, "Generate thumbnails");
                 super::cli_emit_progress(last, Some(97), 100, "Exporting 3mf");
@@ -325,6 +371,7 @@ pub(super) fn finish_slice_mode(
     let ExportOutcome { mut code, error_string, export_ms, pictures } = outcome;
     let (plate, sentence) = match code {
         0 => (slice_plate, super::cli_error_sentence(0).to_owned()),
+        _ if run_step_failed => (0, error_string),
         _ => (sliced.last().map_or(slice_plate, |plate| plate.plate_id), error_string),
     };
     let of_run = super::FailedPlate { pictures, ..Default::default() };

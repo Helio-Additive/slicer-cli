@@ -45,17 +45,19 @@ pub struct TowerBed {
     /// The extruders of the machine whose tower is estimated and whether its hotends count as extruders; `None` for the printer of the
     /// settings.
     pub target: Option<(i32, bool)>,
+    /// A smooth timelapse (`--enable-timelapse`) prints a tower for one filament too.
+    pub smooth_timelapse: bool,
 }
 
 impl TowerBed {
     /// The bed of the printer: an object off it does not count.
     fn of_printer(config: &DynamicPrintConfig) -> Self {
-        Self { plate_box: bed_box(config), exclude_boxes: super::cli_arrange_exclude_boxes(config), target: None }
+        Self { plate_box: bed_box(config), exclude_boxes: super::cli_arrange_exclude_boxes(config), target: None, smooth_timelapse: false }
     }
 
     /// The bed grown to hold every object, wherever it stands.
     fn of_every_object(config: &DynamicPrintConfig, model: &Model) -> Self {
-        Self { plate_box: box_of_bed_and_objects(config, model), exclude_boxes: Vec::new(), target: None }
+        Self { plate_box: box_of_bed_and_objects(config, model), exclude_boxes: Vec::new(), target: None, smooth_timelapse: false }
     }
 }
 
@@ -100,16 +102,21 @@ pub(super) fn prints_by_object(config: &DynamicPrintConfig) -> bool {
     config.option("print_sequence").and_then(|opt| opt.get_int().ok()) == Some(crate::print_config::PrintSequence::ByObject as i32)
 }
 
+/// src/cli_plate_arrange.cpp:235-237: `--enable-timelapse` with a smooth `timelapse_type`.
+fn is_smooth_timelapse(config: &DynamicPrintConfig, enable_timelapse: bool) -> bool {
+    enable_timelapse && config.option("timelapse_type").and_then(|opt| opt.get_int().ok()) == Some(crate::print_config::enums::TimelapseType::TlSmooth as i32)
+}
+
 /// The box of the plate's objects with its prime tower, and whether it has one (cli_plate_arrange.cpp:200-335
 /// `downward_plate_bbox`). `target`: as in [`TowerBed::target`].
-///
-/// FIDELITY-NOTE: a smooth timelapse with `--enable-timelapse`, which gives one filament a tower too, is not looked at.
-pub(super) fn downward_plate_bbox(model: &Model, config: &DynamicPrintConfig, plate_index: usize, by_object: bool, target: Option<(i32, bool)>) -> (BoundingBoxf3, bool) {
+pub(super) fn downward_plate_bbox(
+    model: &Model, config: &DynamicPrintConfig, plate_index: usize, by_object: bool, enable_timelapse: bool, target: Option<(i32, bool)>,
+) -> (BoundingBoxf3, bool) {
     let mut bbox = objects_box(model);
     if !plate_may_have_a_tower(model, config, by_object) {
         return (bbox, false);
     }
-    let bed = TowerBed { target, ..TowerBed::of_printer(config) };
+    let bed = TowerBed { target, smooth_timelapse: is_smooth_timelapse(config, enable_timelapse), ..TowerBed::of_printer(config) };
     let tower = crate::engine::engine().front_end_prime_tower_box(model, config, plate_index, &bed);
     let Some(tower) = tower else { return (bbox, false) };
     // A box of two points on one height is defined only when merged.
@@ -144,7 +151,7 @@ fn new_bed_shrink(old: &PrinterShape, new: &PrinterShape) -> i32 {
 ///
 /// Bambu Studio, whose front end also puts the towers of a project inside the plate, moves only on a change of printer.
 pub(super) fn move_to_new_bed(
-    model: &Model, config: &DynamicPrintConfig, merge: &ProjectMerge, printer_changed: bool, plate_index: usize, by_object: bool,
+    model: &Model, config: &DynamicPrintConfig, merge: &ProjectMerge, printer_changed: bool, plate_index: usize, by_object: bool, enable_timelapse: bool,
 ) -> (i32, Vec2d) {
     let still = Vec2d::new(0., 0.);
     if super::cli_arrange_points(config, "printable_area").len() < 4 {
@@ -180,7 +187,7 @@ pub(super) fn move_to_new_bed(
         [first, _, third, _, ..] => Vec2d::new(third.x - first.x, third.y - first.y),
         _ => still,
     };
-    let (bbox, has_wipe_tower) = downward_plate_bbox(model, config, plate_index, by_object, None);
+    let (bbox, has_wipe_tower) = downward_plate_bbox(model, config, plate_index, by_object, enable_timelapse, None);
     let (size, center) = (bbox.size(), bbox.center());
     let offset = match shrink {
         1 => {
@@ -232,7 +239,7 @@ pub fn box_of_bed_and_objects(config: &DynamicPrintConfig, model: &Model) -> Bou
 /// `downward_plate_bbox` of Bambu Studio's build, from the filaments on (cli_plate_arrange.cpp:239-318).
 pub fn bambu_prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: usize, bed: &TowerBed) -> Option<PrimeTowerBox> {
     let filaments = super::arrange_plate_extruders_of_plate(model, config, plate_index).len() as i32;
-    if filaments <= 1 {
+    if filaments <= 1 && !bed.smooth_timelapse {
         return None;
     }
     let float = |key: &str| super::cli_arrange_opt(config, key).and_then(|opt| opt.get_float().ok()).unwrap_or(0.);
@@ -317,7 +324,7 @@ fn tower_has_room(model: &Model, objects_box: &BoundingBoxf3, tower: Vec2d, bed:
 /// no room beside objects that fit the bed themselves.
 ///
 /// Gate PRIME_TOWER_MISFIT (faithful). `=0`: the refusals blame the objects, as before.
-pub(super) fn prime_tower_misfit(model: &Model, config: &DynamicPrintConfig, plate_index: usize) -> PrimeTowerMisfit {
+pub(super) fn prime_tower_misfit(model: &Model, config: &DynamicPrintConfig, plate_index: usize, enable_timelapse: bool) -> PrimeTowerMisfit {
     let none = PrimeTowerMisfit::default();
     let area = super::cli_arrange_points(config, "printable_area");
     if area.len() < 3 || !crate::faithful_gate("PRIME_TOWER_MISFIT") {
@@ -327,7 +334,7 @@ pub(super) fn prime_tower_misfit(model: &Model, config: &DynamicPrintConfig, pla
         return none;
     }
     let objects_box = objects_box(model);
-    let bed = TowerBed::of_every_object(config, model);
+    let bed = TowerBed { smooth_timelapse: is_smooth_timelapse(config, enable_timelapse), ..TowerBed::of_every_object(config, model) };
     let Some(tower_box) = crate::engine::engine().front_end_prime_tower_box(model, config, plate_index, &bed) else { return none };
     let bed = BoundingBoxf::new_from_points_slice(&area).size();
     let tower = tower_box.bbox.size();
@@ -428,7 +435,7 @@ pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintC
     let extruder_count = extruder_areas.len();
     let build_volume = BuildVolume::new_from_config(area.values.clone(), height, extruder_areas, extruder_heights);
     let inside = model.update_print_volume_state(&build_volume);
-    let misfit = prime_tower_misfit(model, config, run.plate_index);
+    let misfit = prime_tower_misfit(model, config, run.plate_index, run.enable_timelapse);
     // An object larger than the bed is the cause itself, whatever the tower is.
     let bed_size = BoundingBoxf::new_from_points_slice(&area.values).size();
     let fits_bed = |object: &ModelObject, instance: usize| {

@@ -1,4 +1,4 @@
-//! src/cli_run_steps.cpp:29-122, 385-480 and 700-722: the actions on the run's model, `--info`,
+//! src/cli_run_steps.cpp:29-122, 385-480 and 700-722: the actions on the run's model, `--export-settings`, `--info`,
 //! `--export-stl` and `--export-stls`.
 
 use std::fs::OpenOptions;
@@ -6,8 +6,11 @@ use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 
 use libslic3r::app_slice::emit_event;
+use libslic3r::config::ConfigBase;
 use libslic3r::model::{Model, ModelObject};
+use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::triangle_mesh::its_write_stl_binary_its::its_write_stl_binary;
+use libslic3r::utils::CLI_INVALID_PARAMS;
 use serde_json::json;
 
 use crate::cli_options::CliOptions;
@@ -21,6 +24,8 @@ pub enum ModelAction {
     /// `--info`: what each object is, on stdout (BambuStudio.cpp 6371-6376; OrcaSlicer.cpp 5504-5509).
     Info { after_slice: bool },
     Stl(StlExport),
+    /// `--export-settings FILE`: the run's settings as one file (BambuStudio.cpp 6366-6370; OrcaSlicer.cpp 5499-5503).
+    Settings { file: String, after_slice: bool },
 }
 
 impl ModelAction {
@@ -30,6 +35,7 @@ impl ModelAction {
         let after_slice = o.actions.iter().position(|action| action == "slice").is_some_and(|slice| at > slice);
         match o.actions[at].as_str() {
             "info" => Some(Self::Info { after_slice }),
+            "export_settings" => Some(Self::Settings { file: o.cli.opt_string("export_settings").clone(), after_slice }),
             "export_stl" => Some(Self::Stl(StlExport { dir: String::new(), names_folder: false, after_slice })),
             "export_stls" => Some(Self::Stl(StlExport { dir: o.cli.opt_string("export_stls").clone(), names_folder: true, after_slice })),
             _ => None,
@@ -39,28 +45,41 @@ impl ModelAction {
     /// It stands behind `--slice`: it runs once every plate has sliced (`ActionPhase::AfterSlice`).
     pub(crate) fn after_slice(&self) -> bool {
         match self {
-            Self::Info { after_slice } | Self::Stl(StlExport { after_slice, .. }) => *after_slice,
+            Self::Info { after_slice } | Self::Settings { after_slice, .. } | Self::Stl(StlExport { after_slice, .. }) => *after_slice,
         }
     }
 
-    pub(crate) fn stl(&self) -> Option<&StlExport> {
+    /// The step of `run_model_actions`; `settings` are the run's. The error is its code and sentence.
+    pub(crate) fn run(&self, model: &mut Model, settings: &DynamicPrintConfig, outputdir: &str) -> Result<(), (i32, String)> {
         match self {
-            Self::Stl(export) => Some(export),
-            Self::Info { .. } => None,
-        }
-    }
-
-    /// The step of `run_model_actions`. The error is the sentence.
-    pub(crate) fn run(&self, model: &mut Model, outputdir: &str) -> Result<(), String> {
-        model.add_default_instances();
-        match self {
+            Self::Settings { file, .. } => return export_settings(settings, file),
             Self::Info { .. } => {
+                model.add_default_instances();
                 model.print_info();
-                Ok(())
             }
-            Self::Stl(export) => export.export_stls(model, outputdir).map_err(|path| format!("Writing {path} failed")),
+            Self::Stl(export) => {
+                model.add_default_instances();
+                export.export_stls(model, outputdir).map_err(|path| (CLI_EXPORT_STL_ERROR, format!("Writing {path} failed")))?;
+            }
         }
+        Ok(())
     }
+}
+
+/// cli_run_steps.cpp:443-459
+fn export_settings(settings: &DynamicPrintConfig, file: &str) -> Result<(), (i32, String)> {
+    let engine = crate::engine_choice::current();
+    // OrcaSlicer from 2.5 writes the settings to stdout for "-" (OrcaSlicer.cpp 1485 and 6346 at f92a7c0). This program prints its
+    // events and progress on stdout, so it asks for a file.
+    if engine.name == "orca" && file == "-" {
+        let why = "--export-settings - writes the settings to stdout in OrcaSlicer's own command line. This binary prints its events on \
+                   stdout: give a file name, and read the file.";
+        return Err((CLI_INVALID_PARAMS, why.to_owned()));
+    }
+    // A file that cannot be written is only logged there (ConfigBase::save_to_json, Config.cpp).
+    let _ = settings.save_to_json(file, "project_settings", "project", engine.engine.app_version());
+    emit_event(&json!({"event": "export", "tag": "SettingsExported", "path": file, "message": format!("Exported the settings as {file}")}));
+    Ok(())
 }
 
 /// `model_actions_only`: the run has actions on the model and no `--slice`.

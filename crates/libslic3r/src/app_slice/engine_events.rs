@@ -57,6 +57,12 @@ pub fn emit_event(event: &Value) {
 /// Gate CLI_NOTED_WARNINGS_OF_PLATES (faithful): the warning is kept for its plate's result, and held whole while the records
 /// are. `=0`: result.json leaves it out, and the sentence of a held record is said at once.
 pub(super) fn announce_noted_warning(event: &Value) {
+    let mut said = said_ahead();
+    if let Some(at) = said.iter().position(|said| said == event) {
+        said.remove(at);
+        return;
+    }
+    drop(said);
     emit_event(event);
     if crate::faithful_gate("CLI_NOTED_WARNINGS_OF_PLATES") {
         let plate_id = event["plate_id"].as_i64().unwrap_or(1);
@@ -67,6 +73,25 @@ pub(super) fn announce_noted_warning(event: &Value) {
         }
     }
     eprintln!("Warning: {}", event["message"].as_str().unwrap_or_default());
+}
+
+/// The noted warnings of a project whose settings are checked before it moves to another bed: the plate's own check comes to them
+/// once more.
+static SAID_AHEAD: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+
+fn said_ahead() -> std::sync::MutexGuard<'static, Vec<Value>> {
+    SAID_AHEAD.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Says the noted warnings among the `held` records.
+pub(super) fn say_noted_warnings(held: Vec<String>) {
+    for record in held {
+        let event = record.trim().strip_prefix("[[SLICER_EVENT]] ").and_then(|event| serde_json::from_str::<Value>(event).ok());
+        if let Some(event) = event.filter(|event| event["tag"] == "InvalidValuesNoted") {
+            announce_noted_warning(&event);
+            said_ahead().push(event);
+        }
+    }
 }
 
 /// `PlateWarnings::noted`: what the settings check noted of each plate.

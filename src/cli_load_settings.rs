@@ -67,12 +67,14 @@ pub(crate) struct MergeFlags {
     pub given_lists: bool,
     /// `--printer-preset` on a project 3MF: the merge carries the switch.
     pub preset_switch: bool,
+    /// `--estimate-mode`, of the Bambu Studio engine.
+    pub estimate_mode: bool,
 }
 
 impl MergeFlags {
     /// cli_load_settings.cpp:748-759 `wants_settings_merge`
     pub fn wants_settings_merge(&self, extra: &DynamicPrintConfig) -> bool {
-        self.given_lists || self.uptodate.is_some() || self.load_defaultfila.is_some() || extra.has("filament_colour") || self.preset_switch
+        self.given_lists || self.uptodate.is_some() || self.load_defaultfila.is_some() || extra.has("filament_colour") || self.preset_switch || self.estimate_mode
     }
 }
 
@@ -686,6 +688,27 @@ pub(crate) struct SettingsMerge {
     pub remap_new_filaments: Vec<(DynamicPrintConfig, String, String)>,
     pub new_printer_name: String,
     pub new_printer_system_name: String,
+    pub exported: MergedForExport,
+}
+
+/// The members of `SettingsMerge` that only the exported project reads.
+#[derive(Clone, Default)]
+pub(crate) struct MergedForExport {
+    /// The model id of the printer the settings files name.
+    pub printer_model_id: String,
+    /// `new_preset`
+    pub auto_process: Option<AutoProcess>,
+}
+
+/// The "(auto)" process the project carries after a printer change.
+#[derive(Clone)]
+pub(crate) struct AutoProcess {
+    /// The name of the project's own process.
+    pub of: String,
+    /// The new printer, which the process then suits.
+    pub printer: String,
+    /// Its settings, for a project that has no preset of that name of its own.
+    pub config: DynamicPrintConfig,
 }
 
 /// `LoadedSettingsPresets`: the machine and process of `--load-settings`.
@@ -891,11 +914,23 @@ fn read_filament_file(profiles_dir: &str, file: &str) -> StepResult<LoadedFilame
     Ok(LoadedFilament { config: read.config, id: read.filament_id, name: read.name, inherit, index: 0 })
 }
 
+/// cli_load_settings.cpp:928-953 `load_estimate_filaments`: `--estimate-mode` with no --load-filaments takes each slot's filament for the
+/// new machine from filament_full (B 2408-2444). Without that folder no preset is found, so the step refuses as the official does.
+fn load_estimate_filaments(presets: &LoadedSettingsPresets, facts: &ProjectFacts) -> StepResult<Vec<String>> {
+    let default = strings(&presets.load_machine_config, "default_filament_profile").into_iter().next().unwrap_or_default();
+    if default.split_once(" @BBL ").is_none_or(|(_, tag)| tag.is_empty()) {
+        return fail(CLI_INVALID_PARAMS, "--estimate-mode needs --load-settings with a Bambu Lab machine file that names its default filament");
+    }
+    let folder = format!("{}/profiles/BBL/filament_full/", resources_dir());
+    let of_slot = |name: &String| Some(format!("{folder}{name}.json")).filter(|path| Path::new(path).exists()).unwrap_or_default();
+    Ok(facts.converted_filaments_system_name.iter().map(of_slot).collect())
+}
+
 /// cli_load_settings.cpp:955-1126 `read_filament_settings_files`: a slot with an empty name keeps the project's filament, or
 /// takes the first file's with `--load-defaultfila`.
 fn read_filament_settings_files(
     presets: &LoadedSettingsPresets, filaments: &mut LoadedFilamentSettings, facts: &ProjectFacts, config: &mut DynamicPrintConfig,
-    extra: &mut DynamicPrintConfig, load_filaments: &[String], use_first_fila_as_default: bool,
+    extra: &mut DynamicPrintConfig, flags: &MergeFlags, load_filaments: &[String], use_first_fila_as_default: bool,
 ) -> StepResult {
     let profiles_dir = &presets.profiles_dir;
     const MAP: &str = "filament_diameter_map";
@@ -924,6 +959,17 @@ fn read_filament_settings_files(
                 };
             }
             default_filament = Some(filament);
+        } else if filaments.load_filament_count > 0 && flags.load_defaultfila.is_none() {
+            // --estimate-mode filled this list itself, and this package has no filament_full folder.
+            let default = strings(&presets.load_machine_config, "default_filament_profile").into_iter().next();
+            let machine = default.map(|name| format!(" ({name})")).unwrap_or_default();
+            return fail(
+                CLI_CONFIG_FILE_ERROR,
+                format!(
+                    "--estimate-mode: this engine ships no filament_full profiles for the machine's default filament{machine}, so the temperatures \
+                     cannot be estimated. Give the filaments with --load-filaments."
+                ),
+            );
         } else if filaments.load_filament_count > 0 {
             return fail(
                 CLI_CONFIG_FILE_ERROR,
@@ -931,6 +977,9 @@ fn read_filament_settings_files(
             );
         }
     }
+    let preserve_slot_diameters = flags.estimate_mode
+        && config_def::supports_multi_nozzle_diameter_mode(&presets.load_machine_config)?
+        && config_def::multi_nozzle_diameter_mode_enabled(&*config);
     // B 2738-2746: the map the slots are filled into; a project map missing or shorter than --load-filaments grows.
     let mut map = None;
     if is_bambu() {
@@ -946,9 +995,17 @@ fn read_filament_settings_files(
         let mut slot = map.as_mut().and_then(|map| map.get_mut(index));
         let mut filament = if !file.is_empty() {
             let filament = read_filament_file(profiles_dir, file)?;
-            // B 2802-2805: no command-line map, so the slot takes the machine's diameter.
+            // B 2802-2805: no command-line map, so the slot takes the machine's diameter, unless --estimate-mode keeps a multi-diameter
+            // project's slot diameter that the loaded preset still supports (B 2768-2771, 2945-2955 at 7aff212).
             if let Some(slot) = slot.as_mut().filter(|_| !filaments.cli_has_map && !filaments.machine_nozzle_diameter.is_empty()) {
-                slot.clone_from(&filaments.machine_nozzle_diameter);
+                let keep = preserve_slot_diameters
+                    && !slot.contains(';')
+                    && atof(slot) > 0.
+                    && filament.config.has("compatible_printers")
+                    && filament_supported_diameters(&strings(&filament.config, "compatible_printers")).contains(&format_diameter_to_str(atof(slot)));
+                if !keep {
+                    slot.clone_from(&filaments.machine_nozzle_diameter);
+                }
             }
             filament
         } else if let Some(filament) = &default_filament {
@@ -1434,13 +1491,31 @@ fn switch_process(
 
 /// cli_load_settings.cpp:1560-1604 `apply_project_printer_switch`: the "(auto)" process the project carries after a printer
 /// change (B 3049-3095; O 2585-2632). Not after `--switch-process` replaced the process.
-fn apply_project_printer_switch(compatibility: &PrinterCompatibility, facts: &ProjectFacts, config: &mut DynamicPrintConfig) {
+fn apply_project_printer_switch(
+    presets: &LoadedSettingsPresets, compatibility: &PrinterCompatibility, facts: &ProjectFacts, config: &mut DynamicPrintConfig, out: &mut SettingsMerge,
+) -> CfgResult<()> {
     if is_bambu() {
         libslic3r::app_slice::record_upward_machines(compatibility.upward_compatible_printers.clone());
     }
     if facts.is_bbl_3mf && compatibility.machine_switch && !compatibility.process_switched {
+        let mut process = DynamicPrintConfig::new();
+        let keys: Vec<String> = match crate::engine_choice::current().name {
+            "orca" => libslic3r_orca::preset::print_options().map(str::to_owned).collect(),
+            "snapmaker" => libslic3r_snapmaker::preset::print_options().map(str::to_owned).collect(),
+            _ => libslic3r::preset::Preset::print_options().clone(),
+        };
+        process.apply_only(config, &keys, true)?;
+        let mut compatible = compatibility.current_print_compatible_printers.clone();
+        compatible.push(presets.new_printer_system_name.clone());
+        set_strings(&mut process, "compatible_printers", compatible);
+        if facts.current_process_system_name != facts.current_process_name {
+            set_text(&mut process, "inherits", &facts.current_process_system_name);
+        }
         set_text(config, "print_settings_id", &format!("{}(auto)", facts.current_process_name));
+        out.exported.auto_process =
+            Some(AutoProcess { of: facts.current_process_name.clone(), printer: presets.new_printer_system_name.clone(), config: process });
     }
+    Ok(())
 }
 
 /// The variants of the lists a merged preset brings, from the machine to the process.
@@ -2053,8 +2128,6 @@ fn same_setting_value(
 /// cli_load_settings.cpp:2814-3148 `merge_loaded_settings`: the merge itself, on `config` (the official `m_print_config`),
 /// with `extra` the settings given as flags (filament_colour is read and taken out here, as the official does).
 /// `profiles_dir` is this engine's own profiles tree.
-///
-/// `--estimate-mode` (2820, 932-953, 1552-1558) is refused by name before this.
 pub(crate) fn merge_loaded_settings(
     flags: &MergeFlags, facts: &ProjectFacts, profiles_dir: &Path, config: &mut DynamicPrintConfig, extra: &mut DynamicPrintConfig,
     out: &mut SettingsMerge,
@@ -2079,13 +2152,18 @@ pub(crate) fn merge_loaded_settings(
     read_machine_and_process_files(&mut presets, &flags.load_settings, is_bbl_3mf)?;
 
     // --load-filaments (B 2446-2571; O 2024-2111).
-    let mut filaments = LoadedFilamentSettings { load_filament_count: flags.load_filaments.len(), ..Default::default() };
-    let use_first_fila_as_default = flags.load_defaultfila == Some(true);
-    read_filament_settings_files(&presets, &mut filaments, facts, config, extra, &flags.load_filaments, use_first_fila_as_default)?;
+    let mut use_first_fila_as_default = flags.load_defaultfila == Some(true);
+    let mut load_filaments = flags.load_filaments.clone();
+    if flags.estimate_mode && load_filaments.is_empty() {
+        load_filaments = load_estimate_filaments(&presets, facts)?;
+        use_first_fila_as_default = true;
+    }
+    let mut filaments = LoadedFilamentSettings { load_filament_count: load_filaments.len(), ..Default::default() };
+    read_filament_settings_files(&presets, &mut filaments, facts, config, extra, flags, &load_filaments, use_first_fila_as_default)?;
     let filament_count = if facts.filament_count == 0 { filaments.load_filament_count } else { facts.filament_count };
 
     // B 2630-2634; O 2252-2256
-    filaments.disable_wipe_tower_after_mapping = is_bbl_3mf && filaments.load_filament_count > 0 && filaments.set.len() == 1;
+    filaments.disable_wipe_tower_after_mapping = is_bbl_3mf && filaments.load_filament_count > 0 && filaments.set.len() == 1 && !flags.estimate_mode;
     // A different colour is a different filament; with no colours given, the project's own count.
     if filaments.disable_wipe_tower_after_mapping && !extra.has("filament_colour") {
         let distinct: BTreeSet<String> =
@@ -2109,6 +2187,12 @@ pub(crate) fn merge_loaded_settings(
             apply_multi_nozzle_process_values(&mut presets.load_process_config)?;
         }
     }
+    // `check_estimate_printer_switch` (1558-1565)
+    if flags.estimate_mode
+        && (presets.new_printer_name.is_empty() || facts.current_printer_name.is_empty() || presets.new_printer_name == facts.current_printer_name)
+    {
+        return fail(CLI_INVALID_PARAMS, "--estimate-mode needs --load-settings with a different printer"); // B 3041-3045
+    }
     let mut orig_variants = Vec::new();
     if is_bambu() && flags.switch_process == Some(true) {
         orig_variants = switch_process(
@@ -2117,7 +2201,7 @@ pub(crate) fn merge_loaded_settings(
         )?;
         out.process_switched = compatibility.process_switched;
     }
-    apply_project_printer_switch(&compatibility, facts, config);
+    apply_project_printer_switch(&presets, &compatibility, facts, config, out)?;
 
     // One entry per preset in the project's order: process, filament 1 .. filament N, printer.
     let inherits_count = retained_filament_count(facts, config, extra).max(filament_count);
@@ -2218,6 +2302,7 @@ pub(crate) fn merge_loaded_settings(
     out.new_printer_variant_count = merged.new_printer_variant_count;
     out.new_printer_extruder_variants = merged.new_printer_extruder_variants;
     out.new_printer_name.clone_from(&presets.new_printer_name);
+    out.exported.printer_model_id.clone_from(&presets.printer_model_id);
     out.new_printer_system_name.clone_from(&presets.new_printer_system_name);
     let names: Vec<&String> = filaments.loaded.iter().map(|filament| &filament.name).collect();
     let changed = if out.machine_switch { format!(" (printer changed to {})", presets.new_printer_name) } else { String::new() };
@@ -2270,6 +2355,8 @@ pub(crate) struct MergeJob<'a> {
     /// Whether the run names presets.
     pub named_presets: bool,
     pub files: &'a crate::cli_named_presets::ProfileFiles<'a>,
+    /// Takes what the exported project says of the merge.
+    pub exported: &'a std::cell::RefCell<MergedForExport>,
 }
 
 /// cli_load_settings.cpp:3195-3250 `update_object_configs_after_switch`: the settings of the objects, their parts and height ranges
@@ -2398,6 +2485,7 @@ fn merge_settings(
         emit_event(&json!({"event": "config_refused", "tag": "SettingsFilesRefused", "message": message}));
         return Err(libslic3r::app_slice::plate_checks::PlateRefusal { text: format!("Error: {message}"), sentence: message, code }.into());
     }
+    job.exported.borrow_mut().clone_from(&merge.exported);
     if is_bambu() {
         if job.flags.switch_process == Some(true) {
             record_process_switch(&merge.process_switch, merge.process_switched);

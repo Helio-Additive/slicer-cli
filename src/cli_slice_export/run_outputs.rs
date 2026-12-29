@@ -125,7 +125,18 @@ impl Exports<'_> {
         }
         let first_action = usize::from(self.options.export_3mf.is_some());
         let mut written_before = 0;
-        for export in self.options.model_actions.iter().filter_map(ModelAction::stl).filter(|export| export.after_slice || !after_slice_actions_only) {
+        for action in self.options.model_actions.iter().filter(|action| action.after_slice() || !after_slice_actions_only) {
+            let export = match action {
+                ModelAction::Info { .. } => continue,
+                ModelAction::Settings { file, after_slice } => {
+                    if !file.is_empty() {
+                        add(format!("--export-settings {file}"), file.into(), format!("the file --export-settings {file} writes"), false);
+                        written_before += usize::from(!after_slice);
+                    }
+                    continue;
+                }
+                ModelAction::Stl(export) => export,
+            };
             let flag = export.flag();
             for (at, object) in model.objects.iter().enumerate() {
                 let file = export.object_stl_file(object, at + 1, &self.outputdir());
@@ -175,13 +186,6 @@ impl Exports<'_> {
         (outputs, before_slice)
     }
 
-    /// cli_result_json.cpp:159-182 `named_input_files`, and the files the loaders read beside the models
-    /// (cli_model_load.cpp:666-722: none for the STL and 3MF files this program reads).
-    fn named_input_files(&self) -> Vec<PathBuf> {
-        let request = self.request;
-        std::iter::once(&request.input).chain(&request.more_inputs).chain(&request.config).cloned().collect()
-    }
-
     /// cli_slice_export.cpp:594-709 `check_run_outputs` of the plates the run slices, with the refusal in result.json.
     pub(super) fn check_run_outputs(&self, model: &Model) -> Result<(), RunStopped> {
         let outputs = self.collect_run_outputs(model, &self.plates, false).0;
@@ -204,7 +208,7 @@ impl Exports<'_> {
 
     /// The tag and the sentence of the first output that is a file the run reads, or another output.
     pub(super) fn first_clash(&self, outputs: &[RunOutput], plates: &[i32]) -> Option<(&'static str, String)> {
-        let inputs = self.named_input_files();
+        let inputs: Vec<PathBuf> = self.options.inputs.read_by_run().into_iter().map(PathBuf::from).collect();
         for out in outputs {
             let hit = |input: &&PathBuf| match out.folder {
                 false => out.path.exists() && equivalent(&out.path, input),

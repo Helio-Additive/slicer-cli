@@ -11,10 +11,7 @@ use crate::engine_cli::PROGRAM;
 /// without dashes. Whoever ports what a flag does takes its name out of this list, and nothing else has to change:
 /// the parser fills `CliOptions` with it, `--help` and `--list-flags` say that it is supported.
 pub const NOT_CARRIED_OUT: &[&str] = &[
-    // The run: cli_startup.cpp, cli_pipe.cpp, cli_file_info.cpp, cli_engine_info.cpp, cli_list_*.cpp
-    "estimate-mode", "export-settings",
-    // Settings files, presets and projects
-    // What is done to the model, the plates and their arrangement
+    // cli_run_steps.cpp:180-260: the mesh repair of OrcaSlicer, a round of its own.
     "repair",
 ];
 

@@ -563,7 +563,8 @@ fn set_default_config_keys(config: &DynamicPrintConfig, map: &mut serde_json::Ma
     }
 }
 
-/// cli_filament_config.cpp:293-345 `set_default_config`: the settings a run's presets and files are laid over.
+/// cli_load_slice_inputs.cpp:1320-1330: the settings a run's presets and files are laid over, the engine's defaults, on Bambu Studio's
+/// build with those of `set_default_config` (cli_filament_config.cpp:293-345).
 pub fn set_default_config() -> crate::config::CfgResult<DynamicPrintConfig> {
     use crate::config::{ConfigBase, ConfigOptionInts, ConfigOptionResolver, ConfigOptionStrings};
     let mut config = DynamicPrintConfig::full_print_config();
@@ -579,12 +580,12 @@ pub fn set_default_config() -> crate::config::CfgResult<DynamicPrintConfig> {
         let mut settings = serde_json::Value::Object(added);
         settings[crate::print::SETTINGS_OF_CONFIG] = true.into();
         config.apply(&crate::print::full_print_config_from_settings(&settings), true)?;
+        config.set_deserialize_strict("print_settings_id", "", false)?;
+        config.set_key_value("filament_settings_id", Box::new(ConfigOptionStrings::from_values(vec![String::new()])));
+        config.set_deserialize_strict("printer_settings_id", "", false)?;
+        config.set_key_value("filament_map", Box::new(ConfigOptionInts::from_values(vec![1])));
+        config.set_key_value("filament_volume_map", Box::new(ConfigOptionInts::from_values(vec![0])));
     }
-    config.set_deserialize_strict("print_settings_id", "", false)?;
-    config.set_key_value("filament_settings_id", Box::new(ConfigOptionStrings::from_values(vec![String::new()])));
-    config.set_deserialize_strict("printer_settings_id", "", false)?;
-    config.set_key_value("filament_map", Box::new(ConfigOptionInts::from_values(vec![1])));
-    config.set_key_value("filament_volume_map", Box::new(ConfigOptionInts::from_values(vec![0])));
     Ok(config)
 }
 
@@ -739,6 +740,10 @@ fn read_bbs_project_plate(path: &Path, strategy: crate::format::bbs_3mf::LoadStr
     )?;
     anyhow::ensure!(loaded, "Failed to load the model settings from {}", path.display());
     model.set_backup_path("detach");
+    // src/cli_load_project_archive.cpp:153-167: a loader that reads the settings of every 3MF does not flag another fork's project,
+    // which its app opens as a project all the same.
+    let names_printer = || crate::config::ConfigOptionResolver::option(&config, "printer_settings_id").and_then(|id| id.serialize().ok()).is_some_and(|id| !id.is_empty());
+    is_bbl_3mf |= crate::engine::engine().load_project_settings().is_some() && names_printer();
     // src/cli_load_project_archive.cpp:141-144: a project line without a key is not a setting.
     substitutions.unrecogized_keys.retain(|key| !key.is_empty());
     Ok(ImportedProject {
@@ -1055,6 +1060,8 @@ pub struct CliJobSettings<'a> {
     pub replace_filaments: &'a [(i32, i32)],
     /// `--load-filament-ids`
     pub load_filament_ids: LoadFilamentIds<'a>,
+    /// `--estimate-mode`
+    pub estimate_mode: bool,
     /// `--slice 0`: the run slices every plate.
     pub every_plate: bool,
     /// The printer preset the run moves a project to, by name (`preset_switch`, `printer_preset`).
@@ -1207,7 +1214,7 @@ fn settle_extruder_nozzle_stats_of_move(
     let carried = strings(config, "extruder_nozzle_stats_new")
         .or_else(|| strings(config, "extruder_nozzle_stats"))
         .filter(|_| !moved.machine_switch && !moved.printer_changed);
-    let rack = cli_nozzle_options::CommandLineRack::of(moved.flags, config);
+    let rack = cli_nozzle_options::CommandLineRack::of_run(moved.flags, config, moved.estimate_mode);
     let state = |settings: &mut serde_json::Value, config: &DynamicPrintConfig, keys: &[&str]| {
         for &key in keys {
             if let Some(elems) = config.option(key).and_then(|o| o.as_vector_base()).and_then(|v| v.vserialize().ok()) {
@@ -1281,7 +1288,7 @@ fn settle_extruder_nozzle_stats_of_move(
         rack.lay(config, settings)?;
     }
     if several {
-        cli_nozzle_options::sync_ams_count_with_command_line(moved.flags, config, settings);
+        cli_nozzle_options::sync_ams_count_with_command_line(moved.flags, config, settings, moved.estimate_mode);
     }
     let fitted = !from_flags && moved.renamed && cli_nozzle_options::fit_project_nozzles_to_printer(config, moved.project_printer_model)?;
     if fitted {
@@ -2022,7 +2029,8 @@ pub struct FailedPlate {
     pub summary: Option<(f32, i32, f32)>,
     /// Of a run that exported its project.
     pub pictures: Option<run_exports::PlatePictures>,
-    /// The plate that took longer than `--mstpp` allows: result.json lists it (src/cli_plate_print.cpp:1305-1312).
+    /// The plate whose G-code is done and which failed all the same: one that took longer than `--mstpp` allows, or whose slicing
+    /// data could not be written. result.json lists it (src/cli_plate_print.cpp:1305-1312, 1351-1378).
     pub over_time: Option<Box<SliceModePlate>>,
 }
 
@@ -2040,7 +2048,8 @@ pub struct ReadByRun {
 }
 
 /// The files the run reads (`named_input_files`, src/cli_result_json.cpp:155-182), which the command line notes.
-pub static READ_BY_RUN: std::sync::Mutex<Vec<ReadByRun>> = std::sync::Mutex::new(Vec::new());
+/// They are asked for only where a result.json is there: finding them opens the models.
+pub static READ_BY_RUN: std::sync::Mutex<Option<Box<dyn Fn() -> Vec<ReadByRun> + Send>>> = std::sync::Mutex::new(None);
 
 /// src/cli_result_json.cpp:213-275: result.json never replaces a file the run reads. Gate RESULT_JSON_KEEPS_INPUTS (`=0`: it is
 /// written over it, as before).
@@ -2049,6 +2058,7 @@ fn is_read_by_run(target: &Path) -> bool {
         return false;
     }
     let read = READ_BY_RUN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let read = read.as_ref().map(|files| files()).unwrap_or_default();
     let Some(file) = read.iter().find(|file| same_file::is_same_file(target, &file.path).unwrap_or(false)) else { return false };
     let shown = target.display();
     let message = format!("{shown}{}; result.json is not written over it", file.why);
@@ -2336,14 +2346,12 @@ pub fn slice_mode_files_for_cli(
     if let (Some(exports), Some(applied)) = (exports, &applied) {
         // src/cli_plate_print.cpp 1333-1336: `record_plate_for_export`.
         let config = print.full_print_config_from_raw_settings().context("the settings of the model files")?.clone();
-        run_exports::hand_over_plate(exports, &print, applied, &config, slice_plate, &gcode_path, (0., 0.), None).inspect_err(|_| failed.sliced(&plate))?;
+        run_exports::hand_over_plate(exports, &print, applied, &config, slice_plate, &gcode_path, print.plate_maps.clone()).inspect_err(|_| failed.sliced(&plate))?;
     }
     // main.cpp 12238-12239: the plate is done.
     cli_emit_progress(ProgressPlate::ONE, None, 100, "Slicing finished");
     cli_run_steps::pipe(cli_run_steps::PipeSay::Step(100, "Slicing finished"));
-    if let Some(applied) = applied.as_mut() {
-        run_exports::SliceData::export_plate(job.exports, 1, &mut print, applied, verbose)?;
-    }
+    let exported = applied.as_mut().map_or(Ok(()), |applied| run_exports::SliceData::export_plate(job.exports, 1, &mut print, applied, verbose));
     let sliced_time_ms = slice_started.elapsed().as_millis() as i64;
     plate.plate_id = 1;
     plate.sliced_time_ms = sliced_time_ms;
@@ -2361,6 +2369,11 @@ pub fn slice_mode_files_for_cli(
     // main.cpp 5174-5186: every object on the plate.
     plate.triangle_count = objects.iter().map(|o| o["triangle_count"].as_u64().unwrap_or(0) as usize).sum();
     plate.objects = objects;
+    if let Err(error) = exported {
+        failed.sliced(&plate);
+        failed.over_time = Some(Box::new(plate));
+        return Err(error);
+    }
     Ok(run_exports::finish_slice_mode(job.exports, Some(ProgressPlate::ONE), outputdir, slice_plate, &[plate], run_started))
 }
 
@@ -3241,7 +3254,7 @@ fn loaded_run_of_model_files<'a>(model: &'a crate::model::Model, settings: &serd
         model,
         plates: &[],
         presets: &[],
-        project: project::exported_settings(settings.clone(), LegacyGcode::Preserve),
+        project: project::exported_settings(settings, true),
         members: vec![None],
         planned: false,
         origins: vec![(0., 0.)],
@@ -3274,7 +3287,11 @@ fn settings_without_project(
     of_printer: impl FnOnce(&mut serde_json::Value) -> Result<()>,
 ) -> Result<SettingsWithoutProject> {
     let json_config_pin = crate::faithful_gate("CLI_JSON_CONFIG_PIN");
-    let base = job.base_settings.map(|settings| settings(model.unwrap_or(&crate::model::Model::new()))).transpose()?;
+    let of_model = |settings: &dyn Fn(&crate::model::Model) -> Result<BaseSettings>| match model {
+        Some(model) => settings(model),
+        None => settings(&crate::object_id::with_ids_given_back(crate::model::Model::new)),
+    };
+    let base = job.base_settings.map(|settings| of_model(settings)).transpose()?;
     // The flags as the merge of the settings files left them.
     let merged_flags = base.as_ref().and_then(|base| cli_load_slice_inputs::merged_flags(job.overrides, &base.flags_changed));
     // Load BambuStudio project_settings.config JSON.
@@ -3412,7 +3429,11 @@ fn slice_stl_print_files(
     }
     // `run_settings.base` (src/cli_load_slice_inputs.cpp:1476), for the exports.
     let mut settings_of_run = job.exports.map(|_| settings_value.clone());
-    let map_flag = cli_filament_map::apply_filament_map_flag(overrides, &mut config, &mut settings_value, !job.every_plate, plate_id)?;
+    let cli_filament_map::FilamentMapFlagStep { flag: map_flag, maps: mut plate_maps, .. } =
+        cli_filament_map::apply_filament_map_flag(overrides, &mut config, &mut settings_value, !job.every_plate, plate_id)?;
+    if let Some(settings) = &mut settings_of_run {
+        plate_maps.state_in_value(settings);
+    }
     if map_gate {
         let given = map_flag != cli_filament_map::FilamentMapFlag::NotGiven;
         if map_flag == cli_filament_map::FilamentMapFlag::Applied {
@@ -3423,7 +3444,13 @@ fn slice_stl_print_files(
             crate::g_code::front_end_align_per_filament_maps(&mut config, count);
         }
         let settled = map_flag == cli_filament_map::FilamentMapFlag::Applied || given && !plate_filament_map::is_manual(&config);
-        if plate_filament_map::finish_nozzle_mapping(&mut config, supplied, settled, verbose)? || given {
+        let derived = plate_filament_map::finish_nozzle_mapping(&mut config, supplied, settled, verbose)?;
+        if derived {
+            use crate::config::ConfigBase;
+            plate_maps.filament_map = crate::gcode::wipe_tower::cfg_ints(&config, "filament_map");
+            plate_maps.mode = config.opt_serialize("filament_map_mode")?;
+        }
+        if derived || given {
             plate_filament_map::publish_maps(&config, &mut settings_value)?;
         }
     }
@@ -3802,6 +3829,7 @@ fn slice_stl_print_files(
     // default region config; objects are added separately below.
     print.apply(print_config, region_config);
     print.settings_summary = settings_summary;
+    print.plate_maps = plate_maps;
     print.set_raw_settings(raw_settings_json);
     print.config_block_settings = config_block_settings_json;
     if let Some(shrinkage) = &shrinkage {
@@ -3899,7 +3927,7 @@ fn slice_stl_print_files(
         print.print_variant_index = print_variant_index;
         print.set_live_brim_model(plate.clone());
         print.set_model(plate.clone());
-        print.tower_misfit = cli_plate_arrange::prime_tower_misfit(&plate, &full, plate_index);
+        print.tower_misfit = cli_plate_arrange::prime_tower_misfit(&plate, &full, plate_index, job.run_steps.is_some_and(|steps| steps.switches().enable_timelapse));
         print.set_extruders_model(plate);
         applied.set_BBL_Printer(print.is_bbl_printer());
         run_steps::apply_print_calibration(job.run_steps, &mut applied, &mut print);
@@ -4697,48 +4725,70 @@ fn check_gcode_placeholders(settings: &serde_json::Value) -> Result<()> {
     Ok(())
 }
 
+fn is_identifier(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// The placeholder of older versions by the name the engine binds, and how often.
+fn rewrite_legacy_tokens(text: &mut String) -> usize {
+    if !text.contains(LEGACY_FILAMENT_TOKEN) {
+        return 0;
+    }
+    let v = text.as_str();
+    let mut count = 0;
+    let bytes = v.as_bytes();
+    let mut out = String::with_capacity(v.len());
+    let mut pos = 0;
+    while pos < v.len() {
+        let Some(found) = v[pos..].find(LEGACY_FILAMENT_TOKEN).map(|i| i + pos) else {
+            out.push_str(&v[pos..]);
+            break;
+        };
+        let after = found + LEGACY_FILAMENT_TOKEN.len();
+        let left_ok = found == 0 || !is_identifier(bytes[found - 1]);
+        let right_ok = after >= v.len() || !is_identifier(bytes[after]);
+        if left_ok && right_ok {
+            out.push_str(&v[pos..found]);
+            out.push_str(BOUND_EXTRUDER_TOKEN);
+            count += 1;
+            pos = after;
+        } else {
+            out.push_str(&v[pos..found + 1]);
+            pos = found + 1;
+        }
+    }
+    *text = out;
+    count
+}
+
+/// src/cli_slice_export.cpp:189-194: the project that is written states the templates its slice ran, which has reported them.
+pub fn normalize_legacy_gcode_of_project(config: &mut DynamicPrintConfig) {
+    use crate::config::{ConfigBase, ConfigOptionString, ConfigOptionStrings};
+    if !crate::faithful_gate("GCODE_TOKEN_ALIAS") {
+        return;
+    }
+    for key in GCODE_KEYS {
+        let Some(option) = config.option_mut(key, false).ok().flatten() else { continue };
+        let option = option.as_any_mut();
+        if let Some(text) = option.downcast_mut::<ConfigOptionString>() {
+            rewrite_legacy_tokens(&mut text.value);
+        } else if let Some(texts) = option.downcast_mut::<ConfigOptionStrings>() {
+            texts.values.iter_mut().for_each(|text| {
+                rewrite_legacy_tokens(text);
+            });
+        }
+    }
+}
+
 fn normalize_legacy_gcode_tokens(settings: &mut serde_json::Value) -> (usize, Vec<&'static str>) {
-    fn is_ident(c: u8) -> bool {
-        c.is_ascii_alphanumeric() || c == b'_'
-    }
-    fn rewrite_text(text: &mut String) -> usize {
-        if !text.contains(LEGACY_FILAMENT_TOKEN) {
-            return 0;
-        }
-        let v = text.as_str();
-        let mut count = 0;
-        let bytes = v.as_bytes();
-        let mut out = String::with_capacity(v.len());
-        let mut pos = 0;
-        while pos < v.len() {
-            let Some(found) = v[pos..].find(LEGACY_FILAMENT_TOKEN).map(|i| i + pos) else {
-                out.push_str(&v[pos..]);
-                break;
-            };
-            let after = found + LEGACY_FILAMENT_TOKEN.len();
-            let left_ok = found == 0 || !is_ident(bytes[found - 1]);
-            let right_ok = after >= v.len() || !is_ident(bytes[after]);
-            if left_ok && right_ok {
-                out.push_str(&v[pos..found]);
-                out.push_str(BOUND_EXTRUDER_TOKEN);
-                count += 1;
-                pos = after;
-            } else {
-                out.push_str(&v[pos..found + 1]);
-                pos = found + 1;
-            }
-        }
-        *text = out;
-        count
-    }
     let mut count = 0;
     let mut keys = Vec::new();
     if let Some(map) = settings.as_object_mut() {
         for &key in GCODE_KEYS {
             let rewrites = match map.get_mut(key) {
-                Some(serde_json::Value::String(text)) => rewrite_text(text),
+                Some(serde_json::Value::String(text)) => rewrite_legacy_tokens(text),
                 Some(serde_json::Value::Array(items)) => items.iter_mut().map(|item| match item {
-                    serde_json::Value::String(text) => rewrite_text(text),
+                    serde_json::Value::String(text) => rewrite_legacy_tokens(text),
                     _ => 0,
                 }).sum(),
                 _ => 0,
@@ -7461,9 +7511,11 @@ fn post_slice_checks(print: &Print, objects: &[serde_json::Value], plate: &mut S
                     if where_.is_empty() { String::new() } else { format!("It comes from {}.", where_) },
                 )
             } else {
+                // On such a printer each nozzle reaches only a part of the bed.
+                let from = if where_.is_empty() { String::new() } else { format!("It comes from {}. ", where_) };
                 PostSliceRefusal::new(
                     crate::utils::CLI_GCODE_PATH_IN_UNPRINTABLE_AREA,
-                    if where_.is_empty() { String::new() } else { format!("It comes from {}.", where_) },
+                    format!("{from}Each nozzle of this printer reaches only a part of the bed; --arrange 1 places the plate's objects again."),
                 )
             };
             return Some(refusal);
@@ -11128,7 +11180,7 @@ pub(crate) fn cli_arrange_model_files(
             );
         }
         detail += &turn_advice;
-        let misfit = cli_plate_arrange::prime_tower_misfit(model, config, run.plate_index);
+        let misfit = cli_plate_arrange::prime_tower_misfit(model, config, run.plate_index, run.enable_timelapse);
         if !misfit.sentence.is_empty() {
             detail = misfit.sentence;
         }

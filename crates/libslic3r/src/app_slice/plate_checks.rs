@@ -2,7 +2,7 @@
 //! `Print::validate`.
 
 use super::engine_events::emit_event;
-use crate::config::{ConfigOptionBool, ConfigOptionFloats, ConfigOptionInt, ConfigOptionResolver, ConfigOptionString, ConfigOptionStrings};
+use crate::config::{ConfigOptionBool, ConfigOptionBools, ConfigOptionFloats, ConfigOptionInt, ConfigOptionResolver, ConfigOptionString, ConfigOptionStrings};
 use crate::print_config::config_def::DynamicPrintConfig;
 use crate::utils::CLI_INVALID_PARAMS;
 use serde_json::json;
@@ -71,6 +71,37 @@ pub fn warn_filament_not_defined(config: &DynamicPrintConfig, plate_id: i32, use
     );
     emit_event(&json!({"event": "warning", "tag": "PlateFilamentNotDefined", "plate_id": plate_id, "filament": highest,
         "filaments_defined": defined, "message": message}));
+}
+
+/// `configure_plate_checks` of Bambu Studio's build, which checks no toolheads: its `nozzle_diameter` is of the nullable type, which
+/// cli_plate_print.cpp:679 does not ask for.
+pub fn warn_filaments_of_plate(plate: &AppliedPlate<'_>) -> Result<(), PlateRefusal> {
+    let AppliedPlate { config, model, plate_id, .. } = *plate;
+    let index = (plate_id - 1).max(0) as usize;
+    let used = match model {
+        Some(model) => super::arrange_plate_extruders_of_plate(model, config, index),
+        None => crate::object_id::with_ids_given_back(|| {
+            let mut object = crate::model::ModelObject::new_for_model();
+            object.add_volume_mesh(crate::triangle_mesh::make_cube(1., 1., 1.), crate::model::ModelVolumeType::ModelPart, false);
+            object.add_instance();
+            let mut model = crate::model::Model::new();
+            model.add_object(object);
+            super::arrange_plate_extruders_of_plate(&model, config, index)
+        }),
+    };
+    warn_filament_not_defined(config, plate_id, &real_filaments(config, used.into_iter().collect()));
+    Ok(())
+}
+
+/// cli_arrange_geometry.cpp `real_filaments`: a mixed filament as the filaments it is made of.
+fn real_filaments(config: &DynamicPrintConfig, used: BTreeSet<i32>) -> BTreeSet<i32> {
+    use crate::filament_mixer::{expand_mixed_filaments, has_any_mixed_filament};
+    let is_mixed = option::<ConfigOptionBools>(config, "filament_is_mixed").map_or(&[][..], |opt| &opt.values);
+    if !has_any_mixed_filament(is_mixed) || config.optptr("filament_mixed_components").is_none() {
+        return used;
+    }
+    let zero_based: Vec<u32> = used.into_iter().filter(|&filament| filament >= 1).map(|filament| filament as u32 - 1).collect();
+    expand_mixed_filaments(&zero_based, is_mixed, strings(config, "filament_mixed_components")).into_iter().map(|filament| filament as i32 + 1).collect()
 }
 
 /// cli_plate_print.cpp:652-806: a printer with several nozzles, each with a filament of its own, prints no more filaments than

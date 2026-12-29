@@ -21,9 +21,10 @@ use serde_json::json;
 
 use crate::cli_command_line::SliceRequest;
 use crate::cli_run_steps::check_slicedata_flags;
-use crate::cli_run_steps::model_actions::{ModelAction, CLI_EXPORT_STL_ERROR};
+use crate::cli_run_steps::model_actions::ModelAction;
 use crate::cli_options::CliOptions;
 use crate::cli_plate_pictures::{draw_export_pictures, ExportPictures, ExportedPlates, GcodeThumbnails};
+use crate::cli_load_settings::{AutoProcess, MergedForExport};
 use crate::cli_plate_report::{record_plate_for_export, PlateRecord};
 use crate::plate_pictures::Renderer;
 
@@ -67,6 +68,8 @@ pub struct PartDOptions {
     pub skip_modified_gcodes: bool,
     /// `--min-save`: the exported project without its model parts.
     pub min_save: bool,
+    /// What the run reads, which no output may replace.
+    pub inputs: crate::cli_result_json::RunInputs,
 }
 
 impl PartDOptions {
@@ -90,6 +93,7 @@ impl PartDOptions {
             export_statistics: o.flag("export_statistics", false),
             skip_modified_gcodes: o.flag("skip_modified_gcodes", false),
             min_save: o.flag("min_save", false),
+            inputs: crate::cli_result_json::RunInputs::of(o),
         }
     }
 }
@@ -127,11 +131,22 @@ pub(crate) struct Exports<'a> {
     reserved: RefCell<Vec<run_outputs::RunOutput>>,
     /// `PlateOutcome::skipped_objects`, by plate.
     skipped: RefCell<BTreeMap<i32, Vec<i32>>>,
+    printer: PrinterOfRun<'a>,
+}
+
+/// What the run knows of its printer beside the settings.
+pub(crate) struct PrinterOfRun<'a> {
+    /// The model id of the printer preset the run names (`CliRunContext::g_preset_printer_model_id`).
+    pub preset_model_id: &'a str,
+    /// What the merge of its settings files made (`SettingsMerge`).
+    pub merged: &'a RefCell<MergedForExport>,
+    /// `switch_trims_filaments` (cli_snapmaker.hpp:63-65)
+    pub trims_filaments: bool,
 }
 
 impl<'a> Exports<'a> {
     /// The exports of `request`.
-    pub(crate) fn of(request: &'a SliceRequest, plate_count: i32, given_settings: BTreeSet<String>) -> Self {
+    pub(crate) fn of(request: &'a SliceRequest, plate_count: i32, given_settings: BTreeSet<String>, printer: PrinterOfRun<'a>) -> Self {
         let options = &request.part_d;
         let plates = match request.slice_plate {
             Some(0) => (1..=plate_count.max(1)).collect(),
@@ -139,7 +154,7 @@ impl<'a> Exports<'a> {
             None => Vec::new(),
         };
         let outdir = request.outputdir.clone().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or_else(|| PathBuf::from("."));
-        Self { request, options, outdir, plates, given_settings, kept: RefCell::default(), written: RefCell::default(), thumbnails: RefCell::default(), checked: Cell::new(false), reserved: RefCell::default(), skipped: RefCell::default() }
+        Self { request, options, outdir, plates, given_settings, kept: RefCell::default(), written: RefCell::default(), thumbnails: RefCell::default(), checked: Cell::new(false), reserved: RefCell::default(), skipped: RefCell::default(), printer }
     }
 
     /// Model files, or a 3MF of geometry alone (cli_slice_export.cpp:123-124).
@@ -177,7 +192,7 @@ impl<'a> Exports<'a> {
     /// are the whole run.
     ///
     /// `planned`: how many plates the run made of the project's.
-    fn start_actions(&self, model: &Model, planned: Option<usize>) -> Result<()> {
+    fn start_actions(&self, model: &Model, settings: &DynamicPrintConfig, planned: Option<usize>) -> Result<()> {
         // Twice in a `--slice` run: `PreparedPlate::outputs_ok` (cli_slice_plate.cpp:585) for every plate the run could write,
         // and `run_slice_mode` (cli_slice_run.cpp:463) for those it slices. A calibration that makes its own model has the
         // first check at its plate, behind the second.
@@ -195,9 +210,9 @@ impl<'a> Exports<'a> {
             }
             return Err(self.stopped(CLI_INVALID_PARAMS, 0, &sentence).into());
         }
-        self.run_model_actions(model, false).map_err(|sentence| {
+        self.run_model_actions(model, settings, false).map_err(|(code, sentence)| {
             eprintln!("Error: {sentence}");
-            self.stopped(CLI_EXPORT_STL_ERROR, 0, &sentence)
+            self.stopped(code, 0, &sentence)
         })?;
         if self.actions_only() {
             return Err(RunStopped { code: 0, result: None }.into());
@@ -210,14 +225,14 @@ impl<'a> Exports<'a> {
         !self.options.no_plate_pictures && Renderer::current().draws_gcode_thumbnails()
     }
 
-    /// cli_run_steps.cpp:434-480 `run_model_actions` of the actions before or after `--slice`. The error is the sentence.
-    fn run_model_actions(&self, model: &Model, after_slice: bool) -> Result<(), String> {
+    /// cli_run_steps.cpp:434-480 `run_model_actions` of the actions before or after `--slice`. The error is its code and sentence.
+    fn run_model_actions(&self, model: &Model, settings: &DynamicPrintConfig, after_slice: bool) -> Result<(), (i32, String)> {
         let mut actions = self.options.model_actions.iter().filter(|action| action.after_slice() == after_slice).peekable();
         if actions.peek().is_none() {
             return Ok(());
         }
         let mut model = libslic3r::object_id::with_ids_given_back(|| model.clone_with_backup_ids());
-        actions.try_for_each(|action| action.run(&mut model, &self.outputdir()))
+        actions.try_for_each(|action| action.run(&mut model, settings, &self.outputdir()))
     }
 
     /// `outdir / name` of boost::filesystem: a name that is a whole path itself stands behind the folder too.
@@ -312,8 +327,23 @@ impl<'a> Exports<'a> {
             }
         }
 
+        if !geometry_input && !self.assembled() && self.request.normalize_legacy_gcode {
+            libslic3r::app_slice::normalize_legacy_gcode_of_project(&mut config);
+        }
+        // printer_model_id per plate after a printer change (BambuStudio.cpp 7524-7525).
+        let merged = self.printer.merged.borrow();
+        if !merged.printer_model_id.is_empty() {
+            plates.iter_mut().for_each(|plate| plate.printer_model_id.clone_from(&merged.printer_model_id));
+        }
+        if let Some(process) = &merged.auto_process {
+            presets.push(auto_process(process, &presets));
+        }
         // The settings this run changed, listed as the desktop lists them when it saves (desktop_presets.hpp).
-        let presets_only = self.request.config.is_none() && (loaded_like_desktop || geometry_input);
+        let own = &self.request.part_b;
+        let settings_files = crate::engine_cli::settings_files(self.request).iter().any(|(_, path)| path.is_some())
+            || !own.merge.load_settings.is_empty()
+            || !own.merge.load_filaments.is_empty();
+        let presets_only = !settings_files && (loaded_like_desktop || geometry_input);
         let given = presets_only.then_some(&self.given_settings);
         let writer = libslic3r::engine::engine().project_writer();
         if let Err(unavailable) = (writer.record_changed_settings)(&path, &mut config, &presets, given) {
@@ -477,6 +507,28 @@ fn keeps_main_picture(plate: &PlateData) -> bool {
     plate.plate_thumbnail.is_valid() || (!plate.thumbnail_file.is_empty() && Path::new(&plate.thumbnail_file).exists())
 }
 
+/// The "(auto)" process of a printer change (cli_load_settings.cpp:1575-1601): the project's own preset of that name, or one of its
+/// settings.
+fn auto_process(of: &AutoProcess, embedded: &[Preset]) -> Preset {
+    use libslic3r::config::ConfigOptionStrings;
+    let mut preset = match embedded.iter().find(|preset| preset.name == of.of) {
+        Some(own) => {
+            let mut preset = own.clone();
+            let suited = preset.config.option("compatible_printers").and_then(|opt| opt.as_any().downcast_ref::<ConfigOptionStrings>());
+            let mut suited = suited.map(|printers| printers.values.clone()).unwrap_or_default();
+            if !suited.contains(&of.printer) {
+                suited.push(of.printer.clone());
+                preset.config.set_key_value("compatible_printers", Box::new(ConfigOptionStrings::from_values(suited)));
+            }
+            preset
+        }
+        None => Preset { config: of.config.clone(), ..Preset::new(Preset::TYPE_PRINT, &of.of, false) },
+    };
+    preset.name += "(auto)";
+    let _ = preset.config.set_deserialize_strict("print_settings_id", &preset.name.clone(), false);
+    preset
+}
+
 /// cli_slice_export.cpp:28-88 `copy_sliced_plate_results`, of one plate (BambuStudio.cpp 7483-7532).
 fn copy_sliced_plate_results(engine: &str, of: &PlateRecord, pd: &mut PlateData) {
     let sliced = of.plate_data.clone();
@@ -506,17 +558,35 @@ fn copy_sliced_plate_results(engine: &str, of: &PlateRecord, pd: &mut PlateData)
     pd.skipped_objects = sliced.skipped_objects;
     pd.printer_model_id = sliced.printer_model_id;
     pd.nozzle_diameters = sliced.nozzle_diameters;
-    if let Some((map, mode)) = of.derived_filament_map.as_ref().filter(|_| engine != "snapmaker") {
-        // The routing the slice derived from a supplied nozzle map, on this plate only.
-        pd.config.set_key_value("filament_map", Box::new(ConfigOptionInts::from_values(map.clone())));
-        let _ = pd.config.set_deserialize_strict("filament_map_mode", mode, false);
+    if engine != "snapmaker" {
+        // The routing the slice derived from a supplied nozzle map, or the command line's --filament-map, on this plate only.
+        let maps = &of.maps;
+        if maps.replaces_file_maps {
+            // Those of the file went with the printer they were made for (cli_plate_settings.cpp:262-286).
+            ["filament_map", "filament_nozzle_map", "filament_volume_map"].iter().for_each(|key| {
+                pd.config.erase(key);
+            });
+        }
+        if !maps.filament_map.is_empty() {
+            pd.config.set_key_value("filament_map", Box::new(ConfigOptionInts::from_values(maps.filament_map.clone())));
+        }
+        if !maps.mode.is_empty() {
+            let _ = pd.config.set_deserialize_strict("filament_map_mode", &maps.mode, false);
+        }
+        for (key, map) in &maps.of_flags {
+            pd.config.set_key_value(key, Box::new(ConfigOptionInts::from_values(map.clone())));
+        }
     }
 }
 
 impl RunExports for Exports<'_> {
-    fn run_loaded(&self, run: LoadedRun<'_>) -> Result<()> {
+    fn run_loaded(&self, mut run: LoadedRun<'_>) -> Result<()> {
         if self.checked.replace(true) {
             return Ok(());
+        }
+        if self.printer.trims_filaments {
+            // cli_slice_run.cpp:334-341 and cli_plate_print.cpp:81-86: the filaments the plates of a switch are sliced with.
+            libslic3r_snapmaker::front_end::trim_filaments_for_switch::trim_project_roster_for_switch(&mut run.project)?;
         }
         if self.keeps_plates() && run.model.states_texture_displacement {
             anyhow::bail!(
@@ -526,7 +596,9 @@ impl RunExports for Exports<'_> {
             );
         }
         let planned = run.members.len();
-        if self.keeps_plates() || self.draws_gcode_thumbnails() || self.options.model_actions.iter().any(ModelAction::after_slice) {
+        let exports_settings = self.options.model_actions.iter().any(|action| matches!(action, ModelAction::Settings { .. }));
+        let project = run.project.clone();
+        if self.keeps_plates() || self.draws_gcode_thumbnails() || exports_settings || self.options.model_actions.iter().any(ModelAction::after_slice) {
             *self.kept.borrow_mut() = Some(KeptRun {
                 // The C++ exports the run's own model.
                 model: libslic3r::object_id::with_ids_given_back(|| run.model.clone_with_backup_ids()),
@@ -545,7 +617,7 @@ impl RunExports for Exports<'_> {
         if run.to_be_arranged {
             return Ok(());
         }
-        self.start_actions(run.model, run.planned.then_some(planned))
+        self.start_actions(run.model, &project, run.planned.then_some(planned))
     }
 
     fn preparation_failed(&self, model: &Model, failure: &anyhow::Error) -> Result<()> {
@@ -589,7 +661,8 @@ impl RunExports for Exports<'_> {
                 kept.project.set_key_value(key, Box::new(ConfigOptionFloats::from_values(places.to_vec())));
             }
         }
-        self.start_actions(model, None)
+        let settings = self.kept.borrow().as_ref().map(|kept| kept.project.clone()).unwrap_or_default();
+        self.start_actions(model, &settings, None)
     }
 
     fn keeps_model(&self) -> bool {
@@ -646,15 +719,19 @@ impl RunExports for Exports<'_> {
             return Ok(());
         }
         let skipped = self.skipped.borrow().get(&plate.plate_id).cloned().unwrap_or_default();
-        self.written.borrow_mut().push(record_plate_for_export(plate, &skipped, self.options.skip_useless_pick));
+        let mut record = record_plate_for_export(plate, &skipped, self.options.skip_useless_pick);
+        // cli_plate_report.cpp:432-435
+        let merged = &self.printer.merged.borrow().printer_model_id;
+        record.plate_data.printer_model_id = if merged.is_empty() { self.printer.preset_model_id.to_owned() } else { merged.clone() };
+        self.written.borrow_mut().push(record);
         Ok(())
     }
 
     fn actions_after_slice(&self) -> Option<ExportOutcome> {
-        let sentence = self.kept.borrow().as_ref().and_then(|kept| self.run_model_actions(&kept.model, true).err())?;
+        let (code, sentence) = self.kept.borrow().as_ref().and_then(|kept| self.run_model_actions(&kept.model, &kept.project, true).err())?;
         eprintln!("Error: {sentence}");
-        let error_string = format!("{} {sentence}", cli_error_sentence(CLI_EXPORT_STL_ERROR));
-        Some(ExportOutcome { code: CLI_EXPORT_STL_ERROR, error_string, ..Default::default() })
+        let error_string = format!("{} {sentence}", cli_error_sentence(code));
+        Some(ExportOutcome { code, error_string, ..Default::default() })
     }
 
     fn run_sliced(&self) -> ExportOutcome {

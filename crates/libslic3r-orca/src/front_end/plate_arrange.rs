@@ -129,7 +129,7 @@ pub fn prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: 
         return None;
     }
     let filaments = real_filaments(config, plate_extruders(config, Some(model), plate_index as i32 + 1));
-    if filaments.len() <= 1 {
+    if filaments.len() <= 1 && !bed.smooth_timelapse {
         return None;
     }
     let footprint = plate_tower_footprint(model, config, filaments.into_iter().collect(), Some((&bed.plate_box, &bed.exclude_boxes)));

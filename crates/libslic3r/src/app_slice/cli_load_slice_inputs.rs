@@ -63,6 +63,7 @@ pub(super) struct NozzlesOfMove<'a> {
     /// The run names a printer that is not the project's.
     pub renamed: bool,
     pub project_printer_model: &'a str,
+    pub estimate_mode: bool,
     /// The flags of the run, which may describe the nozzle rack.
     pub flags: Option<&'a std::collections::BTreeMap<String, String>>,
 }
@@ -101,7 +102,9 @@ pub(super) fn settle_project_settings(
     let config = if loaded.flat {
         // The file's values lie over the command line's own defaults.
         let read = crate::print::full_print_config_from_settings(&loaded.value);
-        let keys: Vec<String> = loaded.value.as_object().map(|map| map.keys().filter(|key| read.has(key)).cloned().collect()).unwrap_or_default();
+        let mut keys: Vec<String> = loaded.value.as_object().map(|map| map.keys().filter(|key| read.has(key)).cloned().collect()).unwrap_or_default();
+        // A setting that the file has under its former name.
+        keys.extend(read.diff(&DynamicPrintConfig::full_print_config())?);
         let mut config = super::set_default_config()?;
         config.apply_only(&read, &keys, true)?;
         config
@@ -139,31 +142,53 @@ pub(super) fn settle_project_settings(
     loaded.extruders_before_move = moved.then_some(merge.project_extruder_count);
     super::replace_filament::replace_in_settings(job.replace_filaments, project.replaced_places(), &mut loaded.value, true)?;
 
+    if job.estimate_mode {
+        // 535-545, before the flags are laid over.
+        let config = crate::print::full_print_config_from_settings(&loaded.value);
+        let flags = merged_flags(job.overrides, &loaded.flags_changed);
+        match super::cli_nozzle_options::estimate_mode_nozzle_settings(flags.as_ref().or(job.overrides.map(|given| given.values)), &config) {
+            Ok(added) => loaded.flags_changed.extend(added.into_iter().map(|(key, value)| (key, Some(value)))),
+            Err(why) => return Err(super::plate_checks::PlateRefusal { text: format!("Error: {why}"), sentence: why, code: crate::utils::CLI_INVALID_PARAMS }.into()),
+        }
+    }
+
     // The settings with the flags over them, which the steps below read. Where a plate's settings are refused they do not run, and
     // the plate says it.
     let flags = merged_flags(job.overrides, &loaded.flags_changed);
     let overrides = job.overrides.map(|given| SliceOverrides { values: flags.as_ref().unwrap_or(given.values), fill_density: given.fill_density, report_rejections: &|| {} });
     let mut config = checked_job_config_of_plate(&mut loaded.value.clone(), overrides.as_ref(), None, None)?;
+    let unknown = if slice_mode && !job.allows.substitution && crate::faithful_gate("PROJECT_UNKNOWN_VALUES_REFUSED") {
+        super::project_load::unknown_values(&project.substitutions)
+    } else {
+        Vec::new()
+    };
     super::engine_events::hold_events();
     let plates = loaded_plates(project, plate_id);
     let accepted = plates.clone().all(|index| {
         let mut value = loaded.value.clone();
         let number = if plate_id == 0 && project.plates.len() <= 1 { 0 } else { index as i32 + 1 };
         let _ = super::cli_plate_scope::apply_plate_own_settings(&mut value, &project.plates, number);
-        checked_job_config_of_plate(&mut value, overrides.as_ref(), None, Some((&[], number))).is_ok()
+        checked_job_config_of_plate(&mut value, overrides.as_ref(), None, Some((&unknown, number))).is_ok()
     });
-    super::engine_events::take_held_events();
+    let held = super::engine_events::take_held_events();
     if !accepted || project.model.objects.is_empty() {
         return Ok(loaded);
     }
+    super::engine_events::say_noted_warnings(held);
+    let enable_timelapse = job.run_steps.is_some_and(|steps| steps.switches().enable_timelapse);
     if is_bbl_3mf {
         project.moved = MovedProject {
-            shrink_to_new_bed: move_loaded_project_to_bed(project, plates.clone(), &merge, &mut config, &mut loaded.value),
+            shrink_to_new_bed: move_loaded_project_to_bed(project, plates.clone(), &merge, enable_timelapse, &mut config, &mut loaded.value),
             other_system_printer: !merge.new_printer_system_name.is_empty() && merge.new_printer_system_name != merge.current_printer_system_name,
         };
     }
     let arrange_forced = job.run_steps.is_some_and(|steps| steps.switches().arrange_forced);
     let given = |key: &str| job.overrides.is_some_and(|o| o.values.contains_key(key));
+    if job.estimate_mode {
+        if let Some(rack) = super::cli_nozzle_options::CommandLineRack::of_run(overrides.as_ref().map(|given| given.values), &config, true) {
+            loaded.flags_changed.extend(rack.as_flags());
+        }
+    }
     if crate::engine::engine().front_end_puts_towers_inside_plate() {
         // 1436-1462: on another printer the plate the tower must be inside is the new one.
         if merge.printer_changed && is_bbl_3mf && !arrange_forced && !given("wipe_tower_x") && !given("wipe_tower_y") {
@@ -178,6 +203,7 @@ pub(super) fn settle_project_settings(
                 printer_changed: merge.printer_changed,
                 renamed: !merge.new_printer_name.is_empty() && merge.new_printer_name != merge.current_printer_name,
                 project_printer_model: &merge.current_printer_model,
+                estimate_mode: job.estimate_mode,
                 flags: overrides.as_ref().map(|given| given.values),
             },
         )?;
@@ -203,7 +229,9 @@ fn hand_on_towers(config: &DynamicPrintConfig, value: &mut Value) -> Result<()> 
 /// 880-958 `move_loaded_project_to_bed`: on a printer with another bed each plate's objects and tower move onto it, each in its own
 /// frame, and the plates to their places in the grid of the new bed. `config` has the flags; what moves in it moves in `value`, the
 /// settings the run hands on, whose own towers a flag does not touch. Returns `shrink_to_new_bed`.
-fn move_loaded_project_to_bed(project: &mut ImportedProject, plates: std::ops::Range<usize>, merge: &ProjectMerge, config: &mut DynamicPrintConfig, value: &mut Value) -> i32 {
+fn move_loaded_project_to_bed(
+    project: &mut ImportedProject, plates: std::ops::Range<usize>, merge: &ProjectMerge, enable_timelapse: bool, config: &mut DynamicPrintConfig, value: &mut Value,
+) -> i32 {
     let count = project.plates.len().max(1);
     let mut placed: Vec<PlacedPlate> = {
         let layout = PlateLayout::of(project);
@@ -226,9 +254,11 @@ fn move_loaded_project_to_bed(project: &mut ImportedProject, plates: std::ops::R
     let mut shrink_to_new_bed = 0;
     let mut moved_towers = false;
     for index in plates {
-        let plate = super::threemf_model_for_print(&PlateLayout::of(project).scope(project.run_model(), Some(placed[index].members.clone()), placed[index].origin));
+        let plate = crate::object_id::with_ids_given_back(|| {
+            super::threemf_model_for_print(&PlateLayout::of(project).scope(project.run_model(), Some(placed[index].members.clone()), placed[index].origin))
+        });
         let by_object = plate_is_sequence(project, index, config);
-        let (shrink, offset) = move_to_new_bed(&plate, config, merge, moved_to_printer, index, by_object);
+        let (shrink, offset) = move_to_new_bed(&plate, config, merge, moved_to_printer, index, by_object, enable_timelapse);
         shrink_to_new_bed = shrink;
         if offset.x == 0. && offset.y == 0. {
             continue;
@@ -288,7 +318,7 @@ fn put_moved_towers_inside_plate(project: &ImportedProject, plates: std::ops::Ra
     };
     let mut towers = Vec::new();
     for index in plates {
-        let plate = super::threemf_model_for_print(&layout.scoped(project.run_model(), &project.plates, index));
+        let plate = crate::object_id::with_ids_given_back(|| super::threemf_model_for_print(&layout.scoped(project.run_model(), &project.plates, index)));
         let before = place(config, index);
         super::cli_put_tower_inside_plate(config, &plate, index, count);
         if let (Some(before), Some(after)) = (before, place(config, index)) {

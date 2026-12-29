@@ -869,8 +869,8 @@ impl Engine for SnapmakerOrca {
     }
 
     /// BuildVolume.hpp:36 at bac6fd5: the constructor takes one printable area.
-    fn front_end_prime_tower_box(&self, model: &::libslic3r::model::Model, config: &DynamicPrintConfig, plate_index: usize, _bed: &::libslic3r::app_slice::TowerBed) -> Option<::libslic3r::app_slice::PrimeTowerBox> {
-        front_end::prime_tower_box(model, config, plate_index)
+    fn front_end_prime_tower_box(&self, model: &::libslic3r::model::Model, config: &DynamicPrintConfig, plate_index: usize, bed: &::libslic3r::app_slice::TowerBed) -> Option<::libslic3r::app_slice::PrimeTowerBox> {
+        front_end::prime_tower_box(model, config, plate_index, bed.smooth_timelapse)
     }
 
     fn front_end_checks_extruder_areas(&self) -> bool {

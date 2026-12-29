@@ -315,6 +315,7 @@ impl PartBOptions {
                 old_to_new_filament_map: numbers("old_to_new_filament_map"),
                 given_lists: ["load_settings", "load_filaments", "uptodate_settings", "uptodate_filaments"].iter().any(|key| o.given_flag(key)),
                 preset_switch: o.preset_switch,
+                estimate_mode: engine.is_bambu() && o.flag("estimate_mode", false),
             },
             allow_newer_file: o.allow_newer_file,
             allow_mix_temp: if engine.is_snapmaker() { o.allow_mix_temp.then_some(true) } else { switch("allow_mix_temp") },

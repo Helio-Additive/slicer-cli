@@ -323,7 +323,8 @@ pub(crate) fn prepare_input_presets(o: &CliOptions, request: &crate::engine_cli:
         || own.merge.uptodate.is_some()
         || own.merge.load_defaultfila.is_some()
         || request.geometry.extra_config.contains_key("filament_colour")
-        || merge.preset_switch;
+        || merge.preset_switch
+        || own.merge.estimate_mode;
     if !o.export_3mf.is_empty() && !o.slice_mode {
         eprintln!("Error: --export-3mf needs --slice");
         return Err(1);

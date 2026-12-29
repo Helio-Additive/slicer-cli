@@ -9,6 +9,7 @@ pub mod amf;
 pub mod assembly_steps_json;
 pub mod assembly_tree_json;
 pub mod bbs_3mf;
+pub mod external_mixed_filament;
 /// Port of `libslic3r/format.hpp` (`Slic3r::format(...)`, the wrapper around boost::format). It is
 /// here, under its own name, because `src/format.rs` cannot stand beside this `src/format/`
 /// directory; the macro `slic3r_format!` is exported at the crate root.

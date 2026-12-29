@@ -130,7 +130,8 @@ fn load_plate_objects(input: &Path, project: &ImportedProject, index: usize) -> 
 /// 199-350 `check_downward_printers`. `plate_id` is the plate the run loaded, 0 for all; `config` holds the settings of the run with
 /// that plate's own.
 pub(super) fn check_downward_printers(
-    input: &Path, project: &ImportedProject, plate_id: i32, config: &DynamicPrintConfig, file: &DynamicPrintConfig, load: LoadDownwardPrinters<'_>,
+    input: &Path, project: &ImportedProject, plate_id: i32, config: &DynamicPrintConfig, file: &DynamicPrintConfig, enable_timelapse: bool,
+    load: LoadDownwardPrinters<'_>,
 ) -> Result<()> {
     if compatible_machines().checked.is_some() {
         // Every plate was checked by the run's first call.
@@ -194,7 +195,7 @@ pub(super) fn check_downward_printers(
         if targets.is_empty() {
             continue;
         }
-        let measured = |target| downward_plate_bbox(&plate.model, config, plate.index, plate.is_sequence, target);
+        let measured = |target| downward_plate_bbox(&plate.model, config, plate.index, plate.is_sequence, enable_timelapse, target);
         let (bbox, has_wipe_tower) = measured(None);
         for (number, printer) in targets.iter().enumerate() {
             let mut size = bbox.size();

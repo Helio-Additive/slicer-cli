@@ -536,10 +536,10 @@ pub fn assemble_tower_inside_plate(model: &Model, config: &mut DynamicPrintConfi
 
 /// cli_plate_arrange.cpp:279-332, in `downward_plate_bbox` (check_plate_wipe_tower, Snapmaker_Orca.cpp:3186-3260): the tower of the
 /// plate with its brim on the sides only. A tower without all of its settings is none, and a negative brim is none either.
-pub fn prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<PrimeTowerBox> {
+pub fn prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: usize, smooth_timelapse: bool) -> Option<PrimeTowerBox> {
     let filaments = plate_extruders(config, Some(model)).len() as i32;
     let needed = ["prime_tower_width", "prime_tower_brim_width", "prime_volume", "prime_tower_brim_chamfer_max_width", "prime_tower_brim_chamfer"];
-    if filaments <= 1 || needed.iter().any(|key| !config.has(key)) {
+    if (filaments <= 1 && !smooth_timelapse) || needed.iter().any(|key| !config.has(key)) {
         return None;
     }
     let (wipe_x, wipe_y) = (config.float_at("wipe_tower_x", plate_index) as f32, config.float_at("wipe_tower_y", plate_index) as f32);

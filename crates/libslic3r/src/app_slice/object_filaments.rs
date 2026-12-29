@@ -12,7 +12,7 @@ pub struct LoadFilamentIds<'a> {
 
 impl LoadFilamentIds<'_> {
     /// src/cli_model_load.cpp:457-468: the filament of a file, which has to be one the run has.
-    pub(super) fn of_file(&self, index: usize) -> Result<Option<i32>, String> {
+    pub fn of_file(&self, index: usize) -> Result<Option<i32>, String> {
         let Some(id) = self.ids.get(index).copied().filter(|id| *id > 0) else { return Ok(None) };
         if id as usize > self.loaded {
             return Err(format!(

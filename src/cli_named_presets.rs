@@ -7,6 +7,7 @@
 
 use crate::cli_options::PartBOptions;
 use crate::cli_json_config::{json_file_has_key, load_json_config};
+use crate::cli_model_load::{other_app_mixed_filaments, OtherAppMixedFilaments};
 use crate::cli_user_presets::{import_user_presets, user_preset_canonical_names, user_presets_given, UserPresetReport};
 use crate::desktop_presets::Inherited;
 use crate::engine_choice;
@@ -548,11 +549,35 @@ fn printer_of_another_binary(name: &str) -> Option<String> {
 pub(crate) struct ResolvedPresets {
     /// `g_preset_config`: the desktop's `full_config()` of the presets.
     pub config: DynamicPrintConfig,
+    /// `g_preset_printer_model_id`
+    pub printer_model_id: String,
+}
+
+/// `Preset::get_printer_type` (Preset.cpp of each engine): the `model_id` of the printer model, as the vendor that lists the model
+/// states it.
+fn printer_model_id_of(printer_model: &str) -> String {
+    let read = |path: std::path::PathBuf| std::fs::read(path).ok().and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok());
+    let Some(dir) = this_engine_profiles_dir().map(std::path::PathBuf::from) else { return String::new() };
+    let mut vendors: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    vendors.retain(|path| path.extension().is_some_and(|extension| extension == "json"));
+    vendors.sort();
+    for vendor in vendors {
+        let listed = read(vendor.clone());
+        let models = listed.as_ref().and_then(|vendor| vendor.get("machine_model_list")).and_then(|models| models.as_array()).into_iter().flatten();
+        for model in models.filter(|model| model["name"] == printer_model) {
+            let of_model = read(vendor.with_extension("").join(model["sub_path"].as_str().unwrap_or_default()));
+            let of_model = of_model.as_ref().and_then(|model| model.as_object()).into_iter().flatten();
+            return of_model.filter(|(key, _)| key.eq_ignore_ascii_case("model_id")).find_map(|(_, id)| id.as_str()).unwrap_or_default().to_owned();
+        }
+    }
+    String::new()
 }
 
 /// cli_named_presets.cpp:870-1010 `resolve_named_presets`: selects the named presets, the printer first, then its process
 /// and filaments; one that is left out is the printer's own default, as when a printer is picked in the desktop app.
-pub(crate) fn resolve_named_presets(named: &mut NamedPresets) -> Result<ResolvedPresets, Refused> {
+///
+/// `mixed`: `CliRunContext::g_other_app_mixed`, the filaments and mixes of another app's project the run takes.
+pub(crate) fn resolve_named_presets(named: &mut NamedPresets, mixed: &OtherAppMixedFilaments) -> Result<ResolvedPresets, Refused> {
     let (mut bundle, _) = Bundle::load(false).map_err(|(error, _)| (error, CLI_ENVIRONMENT_ERROR))?;
     let bundle = &mut bundle;
     if !is_bambu() {
@@ -621,13 +646,154 @@ pub(crate) fn resolve_named_presets(named: &mut NamedPresets) -> Result<Resolved
         return Err(not_selected("Filament", &filaments[0]));
     }
     substituted_defaults.retain(|note| !note.is_empty());
-    let config = apply_named_preset_selection(bundle, &printer, &process, filaments, &substituted_defaults).map_err(internal)?;
-    Ok(ResolvedPresets { config })
+    let config = apply_named_preset_selection(bundle, &printer, &process, filaments, &substituted_defaults, mixed).map_err(internal)?;
+    let printer_model_id = printer_model_id_of(&text(bundle.edited_config(Kind::Printer), "printer_model"));
+    Ok(ResolvedPresets { config, printer_model_id })
+}
+
+/// cli_named_presets.cpp:585-593 `app_html_colour`
+fn app_html_colour(colour: &str) -> String {
+    let hex = matches!(colour.len(), 7 | 9) && colour.strip_prefix('#').is_some_and(|digits| digits.bytes().all(|c| c.is_ascii_hexdigit()));
+    if hex { colour[..7].to_ascii_uppercase() } else { "#FFFFFF".to_owned() }
+}
+
+/// cli_named_presets.cpp:595-620 `filament_preset_for_type`: the filament preset of a material for the selected printer, in the order AMS
+/// sync substitutes an unknown tray: the printer's defaults, then the generic preset, then any system preset of it.
+fn filament_preset_for_type(bundle: &libslic3r::preset_bundle::PresetBundle, wanted: &str) -> Option<String> {
+    let usable = |preset: &libslic3r::preset::Preset| preset.is_compatible && first_string(&preset.config, "filament_type") == wanted;
+    let defaults = strings(&bundle.printers.get_edited_preset().config, "default_filament_profile");
+    if let Some(preset) = defaults.iter().find_map(|name| bundle.filaments.find_preset(name, false).filter(|preset| usable(preset))) {
+        return Some(preset.name.clone());
+    }
+    let generic = format!("Generic {wanted}");
+    let matches: Vec<&str> = bundle.filaments.get_presets().iter().filter(|preset| preset.is_system && usable(preset)).map(|preset| preset.name.as_str()).collect();
+    matches.iter().find(|name| name.starts_with(&generic)).or(matches.first()).map(|name| (*name).to_owned())
+}
+
+/// The value of the first filament.
+fn first_string(config: &DynamicPrintConfig, key: &str) -> String {
+    strings(config, key).into_iter().next().unwrap_or_default()
+}
+
+/// cli_named_presets.cpp:622-741 `take_other_app_mixed_filaments`: Bambu Studio 2.9.2 opening another app's project with mixed filaments
+/// (apply_external_mixed_filaments, Plater.cpp 9829-9931 at 7aff212): the filament list becomes the project's physical filaments, in its
+/// colours, each slot keeping the run's preset where that is the project's material and else taking a preset of it, then the project's mixes
+/// after them, in its order, so the model's filament numbers keep their meaning.
+fn take_other_app_mixed_filaments(bundle: &mut libslic3r::preset_bundle::PresetBundle, src: &OtherAppMixedFilaments) -> CfgResult<()> {
+    use libslic3r::config::{ConfigOptionBools, ConfigOptionInt, ConfigOptionStrings};
+    use libslic3r::format::external_mixed_filament::{parse_external_mixed_definitions, ExternalMixedSlot};
+    use libslic3r::model::{MAX_FILAMENT_COUNT, MAX_MIXED_FILAMENT_COUNT};
+    let num_physical = src.info.physical_colours.len();
+    let slots = parse_external_mixed_definitions(&src.info.definitions, num_physical);
+    let colours: Vec<String> = src.info.physical_colours.iter().map(|colour| app_html_colour(colour)).collect();
+    // Mixed slots sit after the physical ones, so truncating to at most num_physical drops all of them (9853-9862).
+    let keep = bundle.filament_presets.len().min(num_physical);
+    bundle.set_num_filaments(keep as u32, "")?;
+    // reset_dropped_feature_filaments (9805-9827): a feature filament past the kept ones falls back to Default.
+    let print_config = &mut bundle.prints.get_edited_preset_mut().config;
+    for key in ["support_filament", "support_interface_filament", "wall_filament", "sparse_infill_filament", "solid_infill_filament"] {
+        if print_config.option(key).and_then(|option| option.get_int().ok()).is_some_and(|filament| filament > keep as i32) {
+            print_config.set_key_value(key, Box::new(ConfigOptionInt::with_value(0)));
+        }
+    }
+    // Sidebar::add_custom_filaments (Plater.cpp 7278-7372): the missing physical slots, each a copy of the last physical slot's preset.
+    if keep < num_physical {
+        bundle.set_num_filaments(num_physical as u32, &colours[keep])?;
+    }
+    // The lists a slot's value is written into.
+    fn set_string(config: &mut DynamicPrintConfig, key: &str, idx: usize, value: &str, grow: bool) {
+        if !config.has(key) {
+            return;
+        }
+        let mut values = strings(config, key);
+        if grow && values.len() <= idx {
+            values.resize(idx + 1, String::new());
+        }
+        if let Some(slot) = values.get_mut(idx) {
+            value.clone_into(slot);
+            config.set_key_value(key, Box::new(ConfigOptionStrings::from_values(values)));
+        }
+    }
+    fn set_bool(config: &mut DynamicPrintConfig, key: &str, idx: usize, value: bool) {
+        let Some(mut values) = config.option(key).and_then(|option| option.as_any().downcast_ref::<ConfigOptionBools>()).map(|option| option.values.clone()) else { return };
+        if values.len() <= idx {
+            values.resize(idx + 1, 0);
+        }
+        values[idx] = u8::from(value);
+        config.set_key_value(key, Box::new(ConfigOptionBools { values }));
+    }
+    for (i, colour) in colours.iter().enumerate() {
+        for (key, value) in [("filament_colour", colour.as_str()), ("filament_multi_colour", colour), ("filament_colour_type", "1")] {
+            set_string(&mut bundle.project_config, key, i, value, false);
+        }
+        // A slot already of the project's material keeps its preset (9885-9895).
+        let wanted = src.info.physical_types.get(i).map_or("", String::as_str);
+        let current = bundle.filaments.find_preset(&bundle.filament_presets[i], false);
+        if wanted.is_empty() || current.is_some_and(|preset| first_string(&preset.config, "filament_type") == wanted) {
+            continue;
+        }
+        if let Some(name) = filament_preset_for_type(bundle, wanted) {
+            bundle.filament_presets[i] = name;
+        }
+    }
+    // create_mixed_filaments_from_results (Plater.cpp 9724-9776) with write_mixed_filament_slot (9646-9721): one slot per mix with two or more
+    // components, after the physical ones.
+    let valid: Vec<&ExternalMixedSlot> = slots.iter().filter(|slot| slot.components.len() >= 2 && slot.ratios.len() >= 2).collect();
+    let total = bundle.filament_presets.len();
+    let m = valid.len().min(MAX_MIXED_FILAMENT_COUNT - bundle.mixed_filament_count()).min(MAX_FILAMENT_COUNT - total);
+    if num_physical < 2 || m == 0 {
+        return Ok(());
+    }
+    let blend = |slot: &ExternalMixedSlot| {
+        let hex: Vec<String> =
+            slot.components.iter().map(|id| (*id as usize).checked_sub(1).and_then(|i| colours.get(i)).map_or_else(|| "#808080".to_owned(), String::clone)).collect();
+        libslic3r::filament_mixer::blend_color_multi(&hex, &slot.ratios)
+    };
+    bundle.set_num_filaments((total + m) as u32, &blend(valid[0]))?;
+    let project_config = &mut bundle.project_config;
+    // ensure_mixed_gradient_options (9634-9644).
+    for key in ["filament_mixed_gradient", "filament_mixed_gradient_per_part"] {
+        if !project_config.has(key) {
+            project_config.set_key_value(key, Box::new(ConfigOptionBools { values: vec![0] }));
+        }
+    }
+    for key in ["filament_mixed_gradient_range", "filament_mixed_gradient_curve"] {
+        if !project_config.has(key) {
+            project_config.set_key_value(key, Box::new(ConfigOptionStrings::from_values(vec![String::new()])));
+        }
+    }
+    for (i, slot) in valid.iter().take(m).enumerate() {
+        let idx = total + i;
+        let mixed_colour = blend(slot);
+        let sum = Some(slot.ratios.iter().sum::<i32>()).filter(|sum| *sum > 0).unwrap_or(100);
+        let components: Vec<String> = slot.components.iter().map(u32::to_string).collect();
+        let ratios: Vec<String> = slot.ratios.iter().map(|ratio| format!("{:.4}", f64::from(*ratio as f32 / sum as f32))).collect();
+        set_bool(project_config, "filament_is_mixed", idx, true);
+        for (key, value) in [
+            ("filament_colour", mixed_colour.as_str()),
+            ("filament_multi_colour", &mixed_colour),
+            ("filament_mixed_components", &components.join(",")),
+            ("filament_mixed_sublayer_ratios", &ratios.join(",")),
+            // An imported mix is a static ratio: no gradient (9696-9719).
+            ("filament_mixed_gradient_range", ""),
+            ("filament_mixed_gradient_curve", ""),
+        ] {
+            set_string(project_config, key, idx, value, true);
+        }
+        set_bool(project_config, "filament_mixed_gradient", idx, false);
+        set_bool(project_config, "filament_mixed_gradient_per_part", idx, false);
+        let first = slot.components[0] as usize;
+        if (1..=num_physical).contains(&first) && idx < bundle.filament_presets.len() {
+            bundle.filament_presets[idx] = bundle.filament_presets[first - 1].clone();
+        }
+    }
+    libslic3r::print_config::config_def::sync_mixed_filament_nozzle_diameters(project_config);
+    Ok(())
 }
 
 /// cli_named_presets.cpp:745-868 `apply_named_preset_selection`
 fn apply_named_preset_selection(
-    bundle: &mut Bundle, printer: &str, process: &str, filaments: Vec<String>, substituted_defaults: &[String],
+    bundle: &mut Bundle, printer: &str, process: &str, filaments: Vec<String>, substituted_defaults: &[String], mixed: &OtherAppMixedFilaments,
 ) -> CfgResult<DynamicPrintConfig> {
     // The slots as the desktop adds them, then the filaments in them.
     bundle.set_num_filaments(filaments.len())?;
@@ -649,6 +815,13 @@ fn apply_named_preset_selection(
                 slots.iter_mut().skip(old_count).for_each(|slot| *slot = value.to_owned());
                 config.set_key_value(key, Box::new(libslic3r::config::ConfigOptionStrings::from_values(slots)));
             }
+        }
+    }
+    if let Bundle::Bambu { bundle, .. } = bundle {
+        if !mixed.empty() {
+            take_other_app_mixed_filaments(bundle, mixed)?;
+            // The app's on_filament_count_change sizes the flush lists as above.
+            bundle.update_multi_material_filament_presets(usize::MAX)?;
         }
     }
     let filaments = bundle.filament_presets().clone();
@@ -735,7 +908,7 @@ pub(crate) fn resolve_for_run(options: &PartBOptions) -> Result<Option<ResolvedP
     if !named.any() {
         return Ok(None);
     }
-    resolve_named_presets(&mut named).map(Some).inspect_err(|(error, _)| {
+    resolve_named_presets(&mut named, &Default::default()).map(Some).inspect_err(|(error, _)| {
         emit_event(&json!({"event": "preset_error", "tag": "NamedPresetRefused", "message": error}));
     })
 }
@@ -772,21 +945,68 @@ const APP_COLOURS: [[&str; 16]; 2] = [
     ],
 ];
 
+/// cli_named_presets.cpp:1124-1141: the colours the settings file of a 3MF states for its filaments. Bambu Studio does not read the
+/// settings file of another app's project, so not its colours.
+fn colours_stated_by(input_file: &Path) -> Vec<String> {
+    let is_3mf = input_file.to_string_lossy().to_ascii_lowercase().ends_with(".3mf");
+    if !is_3mf || !libslic3r::app_slice::other_app_project(input_file).is_empty() {
+        return Vec::new();
+    }
+    let settings = libslic3r::app_slice::read_zip_member(input_file, "Metadata/project_settings.config")
+        .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+        .unwrap_or_default();
+    let colours = settings.get("filament_colour").and_then(Value::as_array);
+    colours.into_iter().flatten().map(|colour| colour.as_str().unwrap_or_default().to_owned()).collect()
+}
+
+/// cli_named_presets.cpp:1042-1089: the presets of the run with the filaments and mixes of another app's project.
+fn take_mixed_filaments_of_project(
+    options: &PartBOptions, presets: &ResolvedPresets, named: Vec<String>, mixed: &OtherAppMixedFilaments,
+) -> Result<ResolvedPresets, Refused> {
+    let mut named_run = NamedPresets { filaments: named.clone(), ..options.presets.clone() };
+    let mut resolved = resolve_named_presets(&mut named_run, mixed)?;
+    let config = &mut resolved.config;
+    let ids = strings(config, "filament_settings_id");
+    let (physical, now) = (mixed.info.physical_colours.len(), ids.len());
+    // The flush volumes of the physical filaments (Plater.cpp 9921-9930): a new one always (add_custom_filaments, 7416-7422), one whose colour
+    // or preset changed unless the app's "auto_calculate_flush" is "disabled"; its default is "all" (AppConfig.cpp 344-345), and the command
+    // line has no app settings.
+    let (colours_before, colours_now) = (strings(&presets.config, "filament_colour"), strings(config, "filament_colour"));
+    for i in 0..physical.min(now) {
+        let is_new = i >= colours_before.len() || i >= named.len();
+        if is_new || colours_now.get(i).is_some_and(|colour| *colour != colours_before[i]) || named[i] != ids[i] {
+            crate::cli_load_settings::auto_calc_flushing_volumes(config, i).map_err(internal)?;
+        }
+    }
+    emit_event(&json!({"event": "presets_resolved", "tag": "MixedFilamentsTakenFromProject", "physical_filaments": physical,
+        "mixed_filaments": now - now.min(physical), "filaments": now, "filament_presets": ids,
+        "message": format!("The project holds {physical} filaments and {} mixed filament(s): as Bambu Studio does when it opens it, the run takes \
+                            their colours and materials (a preset of each material for this printer) and makes the mixes, so each object keeps its \
+                            filament number.", mixed.mixes)}));
+    Ok(resolved)
+}
+
 /// cli_named_presets.cpp:1017-1166 `add_filaments_the_model_uses`: a model with more filaments than the presets named gets copies
 /// of the last one, each with its own colour, as the desktop apps add them when they load a model. `None`: the presets stay.
-/// PARTIAL: the colours and mixes a 3MF of another app states are not read; such a file is no model file here yet.
 pub(crate) fn add_filaments_the_model_uses(
-    options: &PartBOptions, presets: &ResolvedPresets, model: &libslic3r::model::Model,
+    options: &PartBOptions, presets: &ResolvedPresets, model: &libslic3r::model::Model, input_files: &[std::path::PathBuf],
 ) -> Result<Option<ResolvedPresets>, Refused> {
     use libslic3r::config::ConfigOptionStrings;
     let named = strings(&presets.config, "filament_settings_id");
     let (have, highest) = (named.len(), highest_filament_used(model));
+    // Another app's project with mixed filaments, opened alone: the app takes its filaments and mixes instead of adding missing filaments
+    // (Plater.cpp 13410-13413 at 7aff212).
+    let input_file = input_files.first().map_or(Path::new(""), std::path::PathBuf::as_path);
+    let mixed = other_app_mixed_filaments(input_files.len(), model, input_file);
+    if presets.config.has("filament_settings_id") && !mixed.empty() {
+        return take_mixed_filaments_of_project(options, presets, named, &mixed).map(Some);
+    }
     // set_num_filaments stops at the engine's filament limit.
     let wanted = highest.min(libslic3r::engine::engine().last_filament()) as usize;
     let Some(added) = named.last().cloned().filter(|_| wanted > have) else { return Ok(None) };
     let mut more = NamedPresets { filaments: named, ..options.presets.clone() };
     more.filaments.resize(wanted, added.clone());
-    let mut resolved = resolve_named_presets(&mut more)?;
+    let mut resolved = resolve_named_presets(&mut more, &Default::default())?;
     let config = &mut resolved.config;
     let mut colours = strings(config, "filament_colour");
     let now = colours.len();
@@ -795,11 +1015,20 @@ pub(crate) fn add_filaments_the_model_uses(
         return Ok(Some(resolved));
     }
     let mut multi = strings(config, "filament_multi_colour");
-    for (slot, colour) in (have..now).zip(APP_COLOURS[usize::from(!is_bambu())].iter().cycle()) {
-        colours[slot] = (*colour).to_owned();
+    // The colour the 3MF's own settings file states for a filament, the named ones too; else, for a new filament, the next of the app's list.
+    let stated = colours_stated_by(input_file);
+    let mut app_colours = APP_COLOURS[usize::from(!is_bambu())].iter().cycle();
+    for slot in 0..now {
+        let colour = match stated.get(slot).filter(|colour| !colour.is_empty()) {
+            Some(colour) => colour.clone(),
+            // A filament the run named, with its preset's colour.
+            None if slot < have => continue,
+            None => (*app_colours.next().expect("a cycle")).to_owned(),
+        };
         if let Some(multi) = multi.get_mut(slot) {
-            multi.clone_from(&colours[slot]);
+            multi.clone_from(&colour);
         }
+        colours[slot] = colour;
     }
     config.set_key_value("filament_colour", Box::new(ConfigOptionStrings::from_values(colours)));
     if config.has("filament_multi_colour") {

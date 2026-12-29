@@ -617,7 +617,7 @@ impl Engine for BambuStudio {
     }
 
     fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {
-        None
+        Some(::libslic3r::app_slice::plate_checks::warn_filaments_of_plate)
     }
 
     fn model_default_filament(&self) -> i32 {
