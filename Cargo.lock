@@ -1018,7 +1018,6 @@ dependencies = [
  "libslic3r",
  "libslic3r-bambu",
  "libslic3r-snapmaker",
- "rayon",
  "serde_json",
 ]
 

@@ -14,7 +14,6 @@ clipper2 = { path = "../clipper2" }
 libnoise-min = { path = "../libnoise-min" }
 eigen-min = { path = "../eigen-min" }
 libcxx-sort = { path = "../libcxx-sort" }
-rayon = "1.8"
 
 [dev-dependencies]
 libslic3r-bambu = { path = "../libslic3r-bambu" }

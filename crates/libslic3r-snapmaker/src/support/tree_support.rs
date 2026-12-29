@@ -16,13 +16,14 @@ use libslic3r::flow::{Flow, FlowResult, FlowRole};
 use libslic3r::support::support_common::{ExtrusionEntitiesPtr, SupportFill, SupportFillFactory};
 use libslic3r::support::tree_support::{
     self as ts, add_overhang, append, contour_or_hole, cx, find_and_insert_cluster, is_inside_ex, multipoint_distance_to, point_dist,
-    point_from_f64, projection_onto, to_expolygons_of_polygons, to_polygons, BBoxCpp, LayerHeightData, NodeId, OverhangCluster,
+    detect_layer_overhangs, LayerOverhangs, point_from_f64, projection_onto, to_expolygons_of_polygons, to_polygons, BBoxCpp, LayerHeightData, NodeId, OverhangCluster,
     OverhangType, SupportNode, TreeSupport, TreeSupport3DGenerator, TreeSupportData,
 };
 use libslic3r::support_merge_plan::SupportMergePlan;
 use libslic3r::{Coord, CoordF};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::support_parameters::SupportParameters;
 
@@ -477,33 +478,31 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
         this.custom_facets_projector = Some(projector);
     }
     // main part of overhang detection can be parallel
-    let mut overhangs_all_layers: Vec<ExPolygons> = vec![Vec::new(); layer_count];
-    for layer_nr in 0..layer_count {
-        if (this.canceled)() {
-            break;
-        }
+    let layers = &this.m_object.m_layers[..];
+    let layer_overhangs = |layer_nr: usize, first_crowded: &AtomicUsize| -> LayerOverhangs {
+        let mut found = LayerOverhangs::default();
 
         // Process this layer if it is auto mode, within the enforce-support window, or has painted enforcers.
         // `layer_nr <= enforce_support_layers`: the int converted to size_t
         if !(is_auto(stype) || layer_nr as u64 <= enforce_support_layers as i64 as u64 || (layer_nr < enforcers.len() && !enforcers[layer_nr].is_empty())) {
-            continue;
+            return found;
         }
 
-        let layer = this.m_object.get_layer(layer_nr as i32);
+        let layer = &layers[layer_nr];
 
         let Some(lower_layer_nr) = layer.lower_layer_id else {
             let height = layer.height;
             for slice in &layer.lslices_extrudable {
                 let bbox_size = BBoxCpp::of_expolygon(slice).size();
                 if !(bbox_size.x as f64 > length_thresh_well_supported || bbox_size.y as f64 > length_thresh_well_supported) && G_CONFIG_SUPPORT_SHARP_TAILS {
-                    this.layer_sharp_tails[layer_nr].push(slice.clone());
-                    this.layer_sharp_tails_height[layer_nr].push(height as f32);
+                    found.sharp_tails.push(slice.clone());
+                    found.sharp_tails_height.push(height as f32);
                 }
             }
-            continue;
+            return found;
         };
 
-        let lower_layer = this.m_object.get_layer(lower_layer_nr as i32);
+        let lower_layer = &layers[lower_layer_nr];
         // `layer_nr < enforce_support_layers ? -0.15 * extrusion_width : (float)lower_layer->height / tan(threshold_rad)`
         let lower_layer_offset: CoordF = if (layer_nr as u64) < (enforce_support_layers as i64 as u64) {
             -0.15 * extrusion_width
@@ -523,18 +522,18 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
             enforced_overhangs = cx::intersection_ex_polygons(&cx::diff_ex(&layer.lslices_extrudable, &lower_layer.lslices_extrudable), &enforcers[layer_nr]);
         }
         if is_auto(stype) {
-            overhangs_all_layers[layer_nr] = cx::diff_ex(curr_polys, &lower_layer_offseted);
+            found.overhangs = cx::diff_ex(curr_polys, &lower_layer_offseted);
             if !enforced_overhangs.is_empty() {
                 // STUDIO-7538: expand enforcers a bit so they work on steep overhangs.
                 enforced_overhangs = cx::diff_ex(
                     &cx::offset_ex(&enforced_overhangs, enforcer_overhang_offset as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT),
                     &lower_layer.lslices_extrudable,
                 );
-                overhangs_all_layers[layer_nr] = cx::union_ex_2(&overhangs_all_layers[layer_nr], &enforced_overhangs);
+                found.overhangs = cx::union_ex_2(&found.overhangs, &enforced_overhangs);
             }
         } else {
             // Manual mode: keep only the painted overhangs (expanded per STUDIO-7538), never the full-layer auto diff.
-            overhangs_all_layers[layer_nr] = if !enforced_overhangs.is_empty() {
+            found.overhangs = if !enforced_overhangs.is_empty() {
                 cx::diff_ex(
                     &cx::offset_ex(&enforced_overhangs, enforcer_overhang_offset as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT),
                     &lower_layer.lslices_extrudable,
@@ -545,12 +544,11 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
         }
 
         let duration: f64 = t0.elapsed().as_secs_f64();
-        if duration > 30. || overhangs_all_layers[layer_nr].len() > 100 {
-            config_detect_sharp_tails = false;
-            config_remove_small_overhangs = false;
-            continue;
+        if duration > 30. || found.overhangs.len() > 100 {
+            found.crowded = true;
+            return found;
         }
-        if is_auto(stype) && config_detect_sharp_tails {
+        if is_auto(stype) && config_detect_sharp_tails && layer_nr < first_crowded.load(Ordering::Relaxed) {
             // Scan enforcer overhangs for sharp tails too.
             let mut curr: ExPolygons = curr_polys.clone();
             if !enforced_overhangs.is_empty() {
@@ -572,7 +570,7 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
                     if let Some(lower_lower_nr) = lower_layer.lower_layer_id {
                         if cx::overlaps_expolygons(
                             &cx::offset_ex_expolygon(expoly, (0.1 * extrusion_width_scaled) as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT),
-                            &this.m_object.get_layer(lower_lower_nr as i32).lslices_extrudable,
+                            &layers[lower_lower_nr].lslices_extrudable,
                         ) {
                             is_sharp_tail = false;
                         }
@@ -583,7 +581,7 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
                     if let Some(lower_lower_nr) = lower_layer.lower_layer_id {
                         if cx::overlaps_expolygons(
                             &cx::offset_ex_expolygon(expoly, (0.1 * extrusion_width_scaled) as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT),
-                            &this.m_object.get_layer(lower_lower_nr as i32).lslices_extrudable,
+                            &layers[lower_lower_nr].lslices_extrudable,
                         ) {
                             is_sharp_tail = false;
                         }
@@ -591,10 +589,10 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
                 }
 
                 if is_sharp_tail {
-                    this.layer_sharp_tails[layer_nr].push(expoly.clone());
-                    this.layer_sharp_tails_height[layer_nr].push(0.);
+                    found.sharp_tails.push(expoly.clone());
+                    found.sharp_tails_height.push(0.);
 
-                    this.has_sharp_tails = true;
+                    found.has_sharp_tails = true;
                 }
             }
         }
@@ -604,7 +602,7 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
         // lower_layer_offset may be very small, so we need to do max and then add 0.1
         lower_layer_offseted =
             cx::offset_ex(&lower_layer_offseted, scale_((extrusion_width - lower_layer_offset).max(0.) + 0.1) as f32, cx::DEFAULT_JOIN_TYPE, cx::DEFAULT_MITER_LIMIT);
-        for poly in &overhangs_all_layers[layer_nr] {
+        for poly in &found.overhangs {
             // check if there is some contour that is totally floating
             let mut is_cantilever = false;
             let mut dist_max: f64 = 0.;
@@ -644,12 +642,19 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
             }
             // is cantilever if a contour is fully floating or the farmost point is > 3mm away from base
             if is_cantilever || dist_max > scale_(3.) {
-                this.max_cantilever_dist = this.max_cantilever_dist.max(dist_max);
-                this.layer_cantilevers[layer_nr].push(poly.clone());
-                this.has_cantilever = true;
+                found.max_cantilever_dist = found.max_cantilever_dist.max(dist_max);
+                found.cantilevers.push(poly.clone());
+                found.has_cantilever = true;
             }
         }
-    } // end tbb::parallel_for
+        found
+    };
+    let (detected, crowded) = detect_layer_overhangs(layer_count, layer_overhangs);
+    if crowded {
+        config_detect_sharp_tails = false;
+        config_remove_small_overhangs = false;
+    }
+    let overhangs_all_layers = this.take_layer_overhangs(detected); // end tbb::parallel_for
 
     if check_support_necessity {
         return Ok(());

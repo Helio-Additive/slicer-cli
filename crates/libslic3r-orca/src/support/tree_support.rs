@@ -23,14 +23,14 @@ use libslic3r::print_config::InfillPattern;
 use libslic3r::support::support_common::cu;
 use libslic3r::support::support_material::material::SupportFloor;
 use libslic3r::support::tree_support::{
-    append, cx, multipoint_distance_to, point_from_f64, print_object_remove_bridges_from_contacts_with_flow, to_polygons, BBoxCpp, TreeSupport, TreeSupport3DGenerator, TreeSupportData,
+    append, cx, detect_layer_overhangs, multipoint_distance_to, point_from_f64, print_object_remove_bridges_from_contacts_with_flow, to_polygons, BBoxCpp, LayerOverhangs, TreeSupport, TreeSupport3DGenerator, TreeSupportData,
 };
 use libslic3r::support_merge_plan::SupportMergePlan;
 use libslic3r::{Coord, Error, Result};
 use libslic3r_snapmaker::config_access::ConfigAccess;
 use libslic3r_snapmaker::support::tree_support as sm;
-use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// TreeSupport.hpp:466 `const coordf_t MIN_BRANCH_RADIUS = 0.4;`
 const MIN_BRANCH_RADIUS: f64 = 0.4;
@@ -392,24 +392,32 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
 
     let t0 = std::time::Instant::now();
     // main part of overhang detection can be parallel
-    // One worker of the C++ takes the layers in order, and a layer with more than 100 overhangs ends the detection of sharp tails
-    // for those after it. So the overhangs of all layers come first here, then what is made of them.
     let layers = &this.m_object.m_layers[..];
-    let lower_offset_of = |layer_nr: usize, lower_layer: &libslic3r::layer::Layer| {
-        if layer_nr < enforce_support_layers {
-            -0.15 * extrusion_width
-        } else {
-            (lower_layer.height as f32) as f64 / threshold_rad.tan()
+    let layer_overhangs = |layer_nr: usize, first_crowded: &AtomicUsize| -> LayerOverhangs {
+        let mut found = LayerOverhangs::default();
+        if !auto && layer_nr > enforce_support_layers {
+            return found;
         }
-    };
-    let overhangs_of_layer = |layer_nr: usize| -> (ExPolygons, ExPolygons, ExPolygons) {
+
         let layer = &layers[layer_nr];
-        let Some(lower_layer_nr) = layer.lower_layer_id.filter(|_| auto || layer_nr <= enforce_support_layers) else {
-            return Default::default();
+        let Some(lower_layer_nr) = layer.lower_layer_id else {
+            for slice in &layer.lslices_extrudable {
+                let bbox_size = BBoxCpp::of_expolygon(slice).size();
+                if !(bbox_size.x as f64 > length_thresh_well_supported && bbox_size.y as f64 > length_thresh_well_supported) && G_CONFIG_SUPPORT_SHARP_TAILS {
+                    found.sharp_tails.push(slice.clone());
+                    found.sharp_tails_height.push(layer.height as f32);
+                }
+            }
+            return found;
         };
 
         let lower_layer = &layers[lower_layer_nr];
-        let support_offset_scaled = scale_(lower_offset_of(layer_nr, lower_layer));
+        let lower_layer_offset = if layer_nr < enforce_support_layers {
+            -0.15 * extrusion_width
+        } else {
+            (lower_layer.height as f32) as f64 / threshold_rad.tan()
+        };
+        let support_offset_scaled = scale_(lower_layer_offset);
         let curr_polys: &ExPolygons = &layer.lslices_extrudable;
         let lower_polys: &ExPolygons = &lower_layer.lslices_extrudable;
 
@@ -449,54 +457,17 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
         }
 
         // normal overhang
-        let lower_layer_offseted = cx::offset_ex(&effective_lower, support_offset_scaled as f32, JoinType::jtSquare, 0.);
-        let overhangs = cx::diff_ex(curr_polys, &lower_layer_offseted);
-        (overhangs, lower_layer_offseted, if belt.is_some() { effective_lower } else { Vec::new() })
-    };
-    let detected: Vec<_> = (0..layer_count).into_par_iter().map(overhangs_of_layer).collect();
-    let first_crowded = detected.iter().position(|(overhangs, ..)| overhangs.len() > 100).unwrap_or(layer_count);
-    let took_too_long = std::sync::atomic::AtomicBool::new(false);
+        let mut lower_layer_offseted = cx::offset_ex(&effective_lower, support_offset_scaled as f32, JoinType::jtSquare, 0.);
+        found.overhangs = cx::diff_ex(curr_polys, &lower_layer_offseted);
 
-    #[derive(Default)]
-    struct Unsupported {
-        sharp_tails: ExPolygons,
-        sharp_tails_height: Vec<f32>,
-        cantilevers: ExPolygons,
-        max_cantilever_dist: f64,
-    }
-    let unsupported_of_layer = |layer_nr: usize| -> Unsupported {
-        let mut found = Unsupported::default();
-        let layer = &layers[layer_nr];
-        if !auto && layer_nr > enforce_support_layers {
+        if t0.elapsed().as_secs_f64() > 30. || found.overhangs.len() > 100 {
+            found.crowded = true;
             return found;
         }
-        let Some(lower_layer_nr) = layer.lower_layer_id else {
-            for slice in &layer.lslices_extrudable {
-                let bbox_size = BBoxCpp::of_expolygon(slice).size();
-                if !(bbox_size.x as f64 > length_thresh_well_supported && bbox_size.y as f64 > length_thresh_well_supported) && G_CONFIG_SUPPORT_SHARP_TAILS {
-                    found.sharp_tails.push(slice.clone());
-                    found.sharp_tails_height.push(layer.height as f32);
-                }
-            }
-            return found;
-        };
-        let lower_layer = &layers[lower_layer_nr];
-        let lower_layer_offset = lower_offset_of(layer_nr, lower_layer);
-        let curr_polys: &ExPolygons = &layer.lslices_extrudable;
-        let lower_polys: &ExPolygons = &lower_layer.lslices_extrudable;
-        let (overhangs, lower_layer_offseted, effective_lower) = &detected[layer_nr];
-
-        if t0.elapsed().as_secs_f64() > 30. {
-            took_too_long.store(true, std::sync::atomic::Ordering::Relaxed);
-            return found;
-        }
-        if overhangs.len() > 100 {
-            return found;
-        }
-        if auto && config_detect_sharp_tails && layer_nr < first_crowded && !took_too_long.load(std::sync::atomic::Ordering::Relaxed) {
+        if auto && config_detect_sharp_tails && layer_nr < first_crowded.load(Ordering::Relaxed) {
             // BBS detect sharp tail
             // On a belt, "below" has to include the belt itself and the shear-advanced lower layer.
-            let tail_lower = if belt.is_some() { effective_lower } else { lower_polys };
+            let tail_lower = if belt.is_some() { &effective_lower } else { lower_polys };
             let lower_bboxes: Vec<BBoxCpp> = tail_lower.iter().map(BBoxCpp::of_expolygon).collect();
             for expoly in curr_polys {
                 // 1. nothing below
@@ -505,14 +476,15 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
                 if !overlaps_nearby(&expanded, tail_lower, &lower_bboxes) && !offset_ex_of(expoly, -0.1 * extrusion_width_scaled).is_empty() {
                     found.sharp_tails.push(expoly.clone());
                     found.sharp_tails_height.push(0.);
+                    found.has_sharp_tails = true;
                 }
             }
         }
 
         // check cantilever
         // lower_layer_offset may be very small, so we need to do max and then add 0.1
-        let lower_layer_offseted = offset_ex(lower_layer_offseted, scale_((extrusion_width - lower_layer_offset).max(0.) + 0.1));
-        for poly in overhangs {
+        lower_layer_offseted = offset_ex(&lower_layer_offseted, scale_((extrusion_width - lower_layer_offset).max(0.) + 0.1));
+        for poly in &found.overhangs {
             let cluster_boundary: Polygons = to_polygons(&cx::intersection_ex(std::slice::from_ref(poly), &lower_layer_offseted));
             if cluster_boundary.is_empty() {
                 continue;
@@ -529,25 +501,17 @@ pub fn detect_overhangs(this: &mut TreeSupport<'_>, check_support_necessity: boo
             if dist_max > scale_(3.) {
                 found.max_cantilever_dist = found.max_cantilever_dist.max(dist_max);
                 found.cantilevers.push(poly.clone());
+                found.has_cantilever = true;
             }
         }
         found
     };
-    let unsupported: Vec<Unsupported> = (0..layer_count).into_par_iter().map(unsupported_of_layer).collect(); // end tbb::parallel_for
-    if first_crowded < layer_count || took_too_long.into_inner() {
+    let (detected, crowded) = detect_layer_overhangs(layer_count, layer_overhangs);
+    if crowded {
         config_detect_sharp_tails = false;
         config_remove_small_overhangs = false;
     }
-    let overhangs_all_layers: Vec<ExPolygons> = detected.into_iter().map(|(overhangs, ..)| overhangs).collect();
-    for (layer_nr, found) in unsupported.into_iter().enumerate() {
-        // The first layer's do not count as such (TreeSupport.cpp sets `has_sharp_tails` for those with nothing below).
-        this.has_sharp_tails |= !found.sharp_tails.is_empty() && this.m_object.get_layer(layer_nr as i32).lower_layer_id.is_some();
-        this.has_cantilever |= !found.cantilevers.is_empty();
-        this.max_cantilever_dist = this.max_cantilever_dist.max(found.max_cantilever_dist);
-        this.layer_sharp_tails[layer_nr].extend(found.sharp_tails);
-        this.layer_sharp_tails_height[layer_nr].extend(found.sharp_tails_height);
-        this.layer_cantilevers[layer_nr].extend(found.cantilevers);
-    }
+    let overhangs_all_layers = this.take_layer_overhangs(detected); // end tbb::parallel_for
 
     if check_support_necessity {
         return Ok(());
