@@ -1324,6 +1324,11 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    fn assembled_instance_takes_plate_scale(&self) -> bool {
+        // Model.hpp 1452
+        !::libslic3r::faithful_gate("ASSEMBLED_INSTANCE_AS_READ")
+    }
+
     fn mesh_stats_count_non_manifold_edges(&self) -> bool {
         // TriangleMesh.cpp 59-68
         !::libslic3r::faithful_gate("ORCA_MESH_STATS")

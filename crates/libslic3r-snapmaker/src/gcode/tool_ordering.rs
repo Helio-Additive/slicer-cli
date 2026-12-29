@@ -697,7 +697,10 @@ fn get_extruders_order(wipe_volumes: &[Vec<f32>], mut all_extruders: Vec<u32>, s
 /// ToolOrdering.cpp:332-344
 fn calc_max_layer_height(config: &DynamicPrintConfig, max_object_layer_height: f64) -> f64 {
     let mut max_layer_height = f64::MAX;
-    for (&nozzle_diameter, &max_height) in config.floats("nozzle_diameter").iter().zip(config.floats("max_layer_height")) {
+    let max_heights = config.floats("max_layer_height");
+    for (i, &nozzle_diameter) in config.floats("nozzle_diameter").iter().enumerate() {
+        // The C++ reads past the end of a list shorter than the nozzles, where the 16 bytes of a one-entry list hold a zero.
+        let max_height = max_heights.get(i).copied().unwrap_or(0.0);
         let mlh = if max_height == 0.0 { 0.75 * nozzle_diameter } else { max_height };
         max_layer_height = max_layer_height.min(mlh);
     }

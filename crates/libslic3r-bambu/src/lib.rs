@@ -1153,6 +1153,11 @@ impl Engine for BambuStudio {
         false
     }
 
+    fn assembled_instance_takes_plate_scale(&self) -> bool {
+        // Model.cpp 3992-4000
+        true
+    }
+
     fn mesh_stats_count_non_manifold_edges(&self) -> bool {
         // TriangleMesh.cpp 46-77
         true

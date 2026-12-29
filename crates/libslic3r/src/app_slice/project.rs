@@ -1285,13 +1285,7 @@ fn project_settings(
     // src/cli_plate_settings.cpp:508-517: the named plate's own settings over the project's and the settings files';
     // the flags come over them below (BambuStudio.cpp 6902-6904).
     let plate_settings_event = cli_plate_scope::apply_plate_own_settings(&mut value, &project.plates, call.plate_id);
-    if crate::engine::engine().front_end_filament_switcher_off() {
-        for key in ["enable_filament_dynamic_map", "has_filament_switcher"] {
-            if !job.overrides.is_some_and(|o| o.values.contains_key(key)) {
-                value[key] = "0".into();
-            }
-        }
-    }
+    switch_filament_switcher_off(&mut value, &job);
     let check = (!every_plate && !call.checked).then_some((&unknown[..], call.plate_id));
     let mut config = checked_job_config_of_plate(&mut value, job.overrides, None, check)?;
     if !printer_change {
@@ -1420,6 +1414,18 @@ pub(super) fn exported_settings(mut value: serde_json::Value, legacy_gcode: Lega
     settings
 }
 
+/// src/cli_load_slice_inputs.cpp:524-532 `apply_slice_setting_flags`: the filament switcher, and the smart filament assignment that
+/// needs it, are off unless a flag states them, whatever the project or its plate saved.
+fn switch_filament_switcher_off(value: &mut serde_json::Value, job: &CliJobSettings<'_>) {
+    if crate::engine::engine().front_end_filament_switcher_off() {
+        for key in ["enable_filament_dynamic_map", "has_filament_switcher"] {
+            if !job.overrides.is_some_and(|o| o.values.contains_key(key)) {
+                value[key] = "0".into();
+            }
+        }
+    }
+}
+
 /// What the exports of the run read: the project as it is loaded, or as the steps of the run made it, and its settings before a
 /// plate's own (`run_settings.base`, src/cli_load_slice_inputs.cpp:1395-1477), which have the command line's over them.
 #[allow(clippy::too_many_arguments)]
@@ -1428,6 +1434,7 @@ fn loaded_run<'a>(
 ) -> Result<super::run_exports::LoadedRun<'a>> {
     let quiet = job.overrides.map(|overrides| SliceOverrides { report_rejections: &|| {}, ..*overrides });
     let mut value = value.clone();
+    switch_filament_switcher_off(&mut value, job);
     let mut config = checked_job_config_of_plate(&mut value, quiet.as_ref(), None, None)?;
     if !printer_change {
         settle_extruder_nozzle_stats(&mut config, &mut value, project.assembled.is_empty())?;

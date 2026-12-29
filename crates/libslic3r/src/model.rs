@@ -3026,7 +3026,7 @@ impl ModelInstance {
 
     /// Model.cpp:3978-3986
     pub fn get_assemble_transformation(&self) -> Transformation {
-        if self.m_assemble_scalling_factor_dirty.get() {
+        if self.m_assemble_scalling_factor_dirty.get() && crate::engine::engine().assembled_instance_takes_plate_scale() {
             let mut t = self.m_assemble_transformation.get();
             t.set_scaling_factor(&self.m_transformation.get_scaling_factor());
             self.m_assemble_transformation.set(t);

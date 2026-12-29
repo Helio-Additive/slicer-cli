@@ -1316,6 +1316,11 @@ pub trait Engine: Send + Sync {
     /// objects, and counts its parts alone (Snapmaker Orca's Model.cpp 2160-2382). The others leave them out.
     fn split_keeps_other_volumes(&self) -> bool;
 
+    /// Whether an instance in the assembly view takes the scale of the instance on the plate, which writes its matrix anew
+    /// (`ModelInstance::get_assemble_transformation`, Model.cpp 3992-4000 in Bambu Studio). The others keep the matrix they read
+    /// (Model.hpp 1452 in OrcaSlicer, 1307 in Snapmaker Orca).
+    fn assembled_instance_takes_plate_scale(&self) -> bool;
+
     /// Whether the engine's `libslic3r` has the change that Bambu Studio made between its pins `56a57d0` (02.09.01.70)
     /// and `7aff212` (02.09.02.65) and that `gate`, one of [`crate::PIN_7AFF212_GATES`], stands for. Bambu Studio
     /// answers with the gate ([`crate::pin_7aff212_gate`]). An engine whose crate follows a source without the change
@@ -2477,6 +2482,9 @@ mod bambu_pin {
         }
         fn split_keeps_other_volumes(&self) -> bool {
             false
+        }
+        fn assembled_instance_takes_plate_scale(&self) -> bool {
+            true
         }
         fn pin_7aff212(&self, gate: &'static str) -> bool {
             crate::pin_7aff212_gate(gate)

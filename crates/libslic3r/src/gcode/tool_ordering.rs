@@ -2818,7 +2818,8 @@ pub fn calc_max_layer_height(config: &ToolOrderingPrintConfig, max_object_layer_
     let nozzle_diameter = cfg_floats(config, "nozzle_diameter");
     let max_layer_height_values = cfg_floats(config, "max_layer_height");
     for i in 0..nozzle_diameter.len() {
-        let mut mlh = max_layer_height_values[i];
+        // The C++ reads past the end of a list shorter than the nozzles, where the 16 bytes of a one-entry list hold a zero.
+        let mut mlh = max_layer_height_values.get(i).copied().unwrap_or(0.0);
         if mlh == 0.0 {
             mlh = 0.75 * nozzle_diameter[i];
         }

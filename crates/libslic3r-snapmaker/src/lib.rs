@@ -1356,6 +1356,11 @@ impl Engine for SnapmakerOrca {
         ::libslic3r::faithful_gate("SNAPMAKER_SPLIT_KEEPS_OTHER_VOLUMES")
     }
 
+    fn assembled_instance_takes_plate_scale(&self) -> bool {
+        // Model.hpp 1307
+        !::libslic3r::faithful_gate("ASSEMBLED_INSTANCE_AS_READ")
+    }
+
     fn mesh_stats_count_non_manifold_edges(&self) -> bool {
         // TriangleMesh.cpp 59-68 of OrcaSlicer, the same here
         !::libslic3r::faithful_gate("ORCA_MESH_STATS")

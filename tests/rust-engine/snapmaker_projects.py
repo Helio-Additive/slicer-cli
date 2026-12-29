@@ -93,6 +93,7 @@ def metadata(values):
 def write_project(path, objects, changed=None, stale=None, plates=None, app="Snapmaker_Orca-2.4.2", settings=None):
     """objects: {settings, parts: [(mesh, subtype, settings)], at: [(x, y, rotation)], ranges: [(z0, z1, settings)],
     uses: [(number of a mesh of an earlier object, its transform here, subtype, settings)],
+    assembled: the transform of its first instance in the assembly view,
     profile: [z, height, ...] of a variable layer height, paint: {(part, triangle): the painting's attribute}}.
     changed: what the maker changed, listed as such in the file; stale: what an older preset had.
     plates: [(settings, [(object, instance)])], without it one plate with everything.
@@ -101,7 +102,7 @@ def write_project(path, objects, changed=None, stale=None, plates=None, app="Sna
     settings.update(stale or {})
     settings.update(changed or {})
     settings["different_settings_to_system"] = [";".join(changed or {})] + [""] * (len(settings["filament_colour"]) + 1)
-    model, items, config, ranges, profiles, ids, next_id = "", "", "", "", "", {}, 0
+    model, items, config, ranges, profiles, assembled, ids, next_id = "", "", "", "", "", "", {}, 0
     for o, obj in enumerate(objects):
         components, parts = "", ""
         for p, ((vertices, faces), subtype, own) in enumerate(obj["parts"]):
@@ -127,6 +128,8 @@ def write_project(path, objects, changed=None, stale=None, plates=None, app="Sna
             ids[o, i] = (next_id, i, 50 + 7 * len(ids))
             items += (f'<item objectid="{next_id}" transform="{cos:.9g} {sin:.9g} 0 {-sin:.9g} {cos:.9g} 0 0 0 1 '
                       f'{x} {y} 0" printable="1"/>')
+        if obj.get("assembled"):
+            assembled += f'<assemble_item object_id="{next_id}" instance_id="0" transform="{obj["assembled"]}" offset="0 0 0"/>'
         if obj.get("profile"):
             profiles += f"object_id={o + 1}|" + ";".join("%f" % value for value in obj["profile"]) + "\n"
         if obj.get("ranges"):
@@ -140,6 +143,8 @@ def write_project(path, objects, changed=None, stale=None, plates=None, app="Sna
             config += "<model_instance>" + metadata(
                 dict(zip(("object_id", "instance_id", "identify_id"), ids[member]))) + "</model_instance>"
         config += "</plate>"
+    if assembled:
+        config += f"<assemble>{assembled}</assemble>"
     head = '<?xml version="1.0" encoding="UTF-8"?>\n'
     files = {
         "[Content_Types].xml": head + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'

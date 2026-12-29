@@ -13,8 +13,12 @@ turned   an object that uses the mesh of an earlier one, turned: OrcaSlicer turn
 cut      a custom G-code with a condition on `long_retraction_when_cut`, which is a truth value in all three
          (`ConfigOptionBools::get_at`).
 
+Each is written as a sliced project too. "turned" has an object in the assembly view, whose matrix OrcaSlicer and Snapmaker
+Orca write as they read it (Model.hpp 1452 and 1307; gate ASSEMBLED_INSTANCE_AS_READ), and OrcaSlicer's settings have the
+filament switcher off (OrcaSlicer.cpp 1379-1382).
+
 data/projects_by_engine.json has what the C++ programs gave on one worker: the exit status, every G-code (SHA-256 and line
-count), and the error lines. --record writes it, never from the Rust engine:
+count), the settings files in the sliced project (SHA-256) and the error lines. --record writes it, never from the Rust engine:
 
     python3 tests/rust-engine/projects_by_engine.py <C++ program> --record <engine>
 
@@ -24,6 +28,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -56,6 +61,7 @@ def projects(settings):
         "turned": dict(objects=[
             {"parts": [(box(12, 8, 0, 2, 9, 4), PART, first)], "at": [(90, 128, 0.0)]},
             {"parts": [(box(6, 6, 0, 1), PART, first)], "at": [(150, 128, 0.0)],
+             "assembled": "0.71606199999999998 0 0 0 0.71606199999999998 0 0 2.71023e-08 0.85927399999999998 128 128 30",
              "uses": [(1, "0 1 0 -1 0 0 0 0 1 14 3 0", PART, first)]}]),
         "cut": dict(changed={"change_filament_gcode": condition + settings["change_filament_gcode"]}, stale=two, objects=layers),
     }
@@ -68,13 +74,21 @@ def observe(command, engine, folder):
     if "rust" in os.path.basename(command[0]):
         # The fuzzy skin of the C++ programs' answers has the seed of `std::mt19937` and one worker.
         env.update(UNFINISHED_ENGINE="1", LIGHTNING_INTERSECTION_START="0", FUZZY_SKIN_SEED="5489", RAYON_NUM_THREADS="1")
-    run = subprocess.run([*command, "--project-settings-as-saved", "--slice", "0", "--outputdir", out, "model.3mf"],
+    run = subprocess.run([*command, "--project-settings-as-saved", "--slice", "0", "--outputdir", out,
+                          "--export-3mf", "sliced.3mf", "model.3mf"],
                          cwd=folder, capture_output=True, text=True, errors="replace", env=env)
     plates = {}
     for path in sorted(glob.glob(os.path.join(out, "*.gcode"))):
         data = gcode_of(engine, path)
         plates[os.path.basename(path)] = [data.count(b"\n"), hashlib.sha256(data).hexdigest()]
-    return {"exit": run.returncode, "plates": plates, "text": Fuzz.sentence(run.stdout + "\n" + run.stderr).replace(folder, "")}
+    saved, archive = {}, os.path.join(out, "sliced.3mf")
+    if os.path.exists(archive):
+        with zipfile.ZipFile(archive) as sliced:
+            for name in ("project_settings.config", "model_settings.config"):
+                # Bambu Studio gives each part a random number.
+                text = re.sub(rb' uuid="[0-9a-f-]*"', b"", sliced.read("Metadata/" + name))
+                saved[name] = hashlib.sha256(text).hexdigest()
+    return {"exit": run.returncode, "plates": plates, "saved": saved, "text": Fuzz.sentence(run.stdout + "\n" + run.stderr).replace(folder, "")}
 
 
 def main():
