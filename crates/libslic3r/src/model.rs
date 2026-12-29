@@ -7617,7 +7617,7 @@ impl ModelObject {
             let shift_z = eigen_transform_point(&m, &Vec3d::zeros()).z;
             let (mut this_min_z, mut this_max_z) = (f64::MAX, -f64::MAX);
             for p in &v.mesh().its.vertices {
-                let z = crate::geometry::geometry::eigen::vec3d_dot(&row_z, &[p.x as f64, p.y as f64, p.z as f64]);
+                let z = crate::geometry::geometry::eigen::vec3d_dot_cast(&row_z, &[p.x, p.y, p.z]);
                 this_min_z = std_min(this_min_z, z);
                 this_max_z = std_max(this_max_z, z);
             }

@@ -2638,6 +2638,17 @@ pub mod eigen {
         em_dot::dot3(a, b)
     }
 
+    /// `a.dot(p.cast<double>())` of a `Vec3d` and a `Vec3f`: Eigen 3.3 has no packets for the cast and adds `x + (y + z)`,
+    /// read from the disassembly of Snapmaker Orca's `ModelObject::update_min_max_z`; Eigen 5 as [`vec3d_dot`].
+    #[inline]
+    pub fn vec3d_dot_cast(a: &[f64; 3], p: &[f32; 3]) -> f64 {
+        let b = p.map(f64::from);
+        if eigen_3_3_dot() {
+            return a[0] * b[0] + (a[1] * b[1] + a[2] * b[2]);
+        }
+        em_dot::dot3(a, &b)
+    }
+
     /// `Vec3f::dot`: Eigen 5 as [`vec3d_dot`], Eigen 3.3 `x + (y + z)`.
     #[inline]
     pub fn vec3f_dot(a: &[f32; 3], b: &[f32; 3]) -> f32 {

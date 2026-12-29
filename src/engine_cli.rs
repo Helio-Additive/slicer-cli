@@ -646,15 +646,8 @@ fn slice(request: &SliceRequest, prepared: crate::cli_startup::InputPresets, pla
                     // An exception of the engine sets no code: the run's is the slicing failure's (src/cli_slice_run.cpp:276-286).
                     // The checks after the slice name what they found.
                     Err(e)
-                        if e.chain().any(|e| {
-                            matches!(e.downcast_ref(), Some(libslic3r::Error::Process(_) | libslic3r::Error::ProcessRuntime(_)))
-                                || e.is::<libslic3r::app_slice::PostSliceRefusal>()
-                                || e.is::<libslic3r::app_slice::plate_checks::PlateRefusal>()
-                                || e.is::<libslic3r::app_slice::run_steps::RunStepRefusal>()
-                                || e.is::<libslic3r::app_slice::ValidationRefusal>()
-                                || e.is::<libslic3r::app_slice::plate_checks::PlateRefusal>()
-                                || e.is::<libslic3r::app_slice::ExportSlicingError>()
-                        }) =>
+                        if libslic3r::app_slice::cli_failure_reason::failure_outcome(&e).is_some()
+                            || e.chain().any(|e| matches!(e.downcast_ref(), Some(libslic3r::Error::Process(_) | libslic3r::Error::ProcessRuntime(_)))) =>
                     {
                         let stopped = stopped_plate(e, reason_of_run());
                         of_plate.error_reason = stopped.error_reason;
@@ -663,29 +656,11 @@ fn slice(request: &SliceRequest, prepared: crate::cli_startup::InputPresets, pla
                         Err((stopped.sentence, stopped.code))
                     }
                     Err(e) => {
-                        // main.cpp 13403-13409 writes the outcome's string: a toolpath conflict's carries the conflict
-                        // (12183).
-                        let conflict = e
-                            .downcast_ref::<libslic3r::app_slice::GcodePathConflictRefusal>()
-                            .map(|r| r.error_string())
-                            .or_else(|| e.downcast_ref::<libslic3r::app_slice::ArrangeRefusal>().map(|r| r.error_string()))
-                            .or_else(|| e.downcast_ref::<libslic3r::app_slice::ModelLoadRefusal>().map(|r| r.error_string()));
-                        // cli_slice_run.cpp: a file that cannot be loaded ends this mode with its own code, and the
-                        // outcome's string follows the sentence.
-                        let not_loaded = e
-                            .downcast_ref::<libslic3r::app_slice::ModelLoadRefusal>()
-                            .map(|r| (format!("{r}\nError: {}", r.error_string()), r.code));
-                        // cli_load_slice_inputs.cpp:1355-1363: --replace-filament to a filament the run does not have.
-                        let refused = e.downcast_ref::<libslic3r::app_slice::ProjectRefusal>().map(|r| (r.error_string(), r.code));
-                        let said = failed(e);
-                        let conflict = conflict.or_else(|| refused.as_ref().map(|(error, _)| error.clone()));
-                        let refused = refused.map(|(error, code)| (format!("{}\nError: {error}", said.0), code));
-                        let (sentence, code) = not_loaded.or(refused).unwrap_or(said);
+                        let (sentence, code) = failed(e);
                         // main.cpp 13403-13409: the failed plate's code and sentence in result.json.
-                        // FIDELITY-NOTE: the official sentence alone, without the engine's detail.
-                        let error_string = conflict.unwrap_or_else(|| libslic3r::app_slice::cli_error_sentence(code).to_owned());
+                        let error_string = libslic3r::app_slice::cli_error_sentence(code);
                         let of_plate = libslic3r::app_slice::FailedPlate { error_reason: reason_of_run(), ..Default::default() };
-                        let _ = libslic3r::app_slice::write_result_json_of_run(&outdir, code, 1, &error_string, &of_plate, &[], 0, 0);
+                        let _ = libslic3r::app_slice::write_result_json_of_run(&outdir, code, 1, error_string, &of_plate, &[], 0, 0);
                         Err((sentence, code))
                     }
                 }
