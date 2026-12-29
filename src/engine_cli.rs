@@ -389,12 +389,6 @@ fn slice(request: &SliceRequest, plates: &mut i32) -> Result<(), (String, i32)> 
     plate_steps.assemble = assemble_list;
     plate_steps.actions_only = request.slice_plate.is_none() && !request.part_d.model_actions.is_empty();
     plate_steps.slice_data = (request.part_d.load_slicedata.is_some(), request.part_d.export_slicedata.is_some());
-    // Without a flag of theirs, STL files and projects take the way they had before the steps were ported.
-    let only_stl = inputs.iter().all(|input| extension(input) == "stl");
-    // OrcaSlicer and Snapmaker Orca may arrange one plate of a project again (src/cli_slice_plate.cpp:492-535).
-    let clearances_count = !geometry_input && !assemble && request.slice_plate.is_some_and(|plate| plate > 0) && crate::engine_choice::current().name != "bambu";
-    let with_steps =
-        steps_enabled && (request.part_c.is_given() || geometry_input && !only_stl || plate_steps.model_files_after_project || clearances_count);
     if let Some(parent) = request.output.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| {
@@ -510,7 +504,7 @@ fn slice(request: &SliceRequest, plates: &mut i32) -> Result<(), (String, i32)> 
         skip_modified_gcodes: request.part_d.skip_modified_gcodes,
         printer_not_in_engine: Some(&printer_not_in_engine),
         exports: Some(&exports),
-        run_steps: with_steps.then_some(&plate_steps as &dyn libslic3r::app_slice::run_steps::RunSteps),
+        run_steps: steps_enabled.then_some(&plate_steps as &dyn libslic3r::app_slice::run_steps::RunSteps),
         slice_plate: request.slice_plate.unwrap_or(0),
         plate_id: request.part_c.plate_id,
     };

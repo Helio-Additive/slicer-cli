@@ -2805,24 +2805,40 @@ impl ClipperBase {
 
     /// clipper.engine.cpp:2109-2124
     /// C++: inline void ClipperBase::AdjustCurrXAndCopyToSEL(const int64_t top_y)
-    fn adjust_curr_x_and_copy_to_sel(&mut self, top_y: i64) {
-        let mut e = self.actives_;
-        self.sel_ = e;
+    ///
+    /// Says whether the edges are still in order at `top_y`: none of them crosses another then, and the merge sort of
+    /// `build_intersect_list` would find that out in a pass for each doubling of its runs. The SEL is only made for the
+    /// sort, as `do_top_of_scanbeam` clears it.
+    fn adjust_curr_x_and_copy_to_sel(&mut self, top_y: i64) -> bool {
+        let pool = &mut self.active_pool_[..];
+        let v2_0_1 = v2_0_1();
+        let (mut e, mut left, mut sorted) = (self.actives_, i64::MIN, true);
         while e != NONE {
-            let prev = self.active_pool_[e].prev_in_ael;
-            let next = self.active_pool_[e].next_in_ael;
-            self.active_pool_[e].prev_in_sel = prev;
-            self.active_pool_[e].next_in_sel = next;
-            self.active_pool_[e].jump = next;
-            if self.active_pool_[e].join_with == JoinWith::Left && !v2_0_1() {
-                self.active_pool_[e].curr_x = self.active_pool_[prev].curr_x; // also avoids complications
+            let edge = &mut pool[e];
+            if edge.join_with == JoinWith::Left && !v2_0_1 {
+                edge.curr_x = left; // also avoids complications
             } else {
                 // 2.0.1: it is safe to ignore 'joined' edges here because
                 // if necessary they will be split in IntersectEdges()
-                self.active_pool_[e].curr_x = top_x(&self.active_pool_[e], top_y);
+                edge.curr_x = top_x(edge, top_y);
             }
-            e = next;
+            sorted &= edge.curr_x >= left;
+            left = edge.curr_x;
+            e = edge.next_in_ael;
         }
+        if sorted {
+            return true;
+        }
+        e = self.actives_;
+        self.sel_ = e;
+        while e != NONE {
+            let edge = &mut pool[e];
+            edge.prev_in_sel = edge.prev_in_ael;
+            edge.next_in_sel = edge.next_in_ael;
+            edge.jump = edge.next_in_ael;
+            e = edge.next_in_ael;
+        }
+        false
     }
 
     /// clipper.engine.cpp:2126-2153
@@ -3126,7 +3142,9 @@ impl ClipperBase {
 
         //Calculate edge positions at the top of the current scanbeam, and from this
         //we will determine the intersections required to reach these new positions.
-        self.adjust_curr_x_and_copy_to_sel(top_y);
+        if self.adjust_curr_x_and_copy_to_sel(top_y) {
+            return false;
+        }
         //Find all edge intersections in the current scanbeam using a stable merge
         //sort that ensures only adjacent edges are intersecting. Intersect info is
         //stored in FIntersectList ready to be processed in ProcessIntersectList.
