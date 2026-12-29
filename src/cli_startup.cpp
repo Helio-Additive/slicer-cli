@@ -37,6 +37,7 @@
 #include "cli_run_context.hpp"
 #include "cli_preset_staging.hpp"
 #include "cli_list_settings.hpp"
+#include "cli_presets_catalog.hpp"
 #include "cli_project_archive.hpp"
 #include "cli_printer_catalog.hpp"
 #include <nlohmann/json.hpp>
@@ -264,6 +265,9 @@ std::optional<int> run_information_commands(CliRunContext& context, const CliOpt
     if (o.slice_mode && mode_args.list_presets)
         return refuse_run(context, o, CLI_INVALID_PARAMS, "--list-presets lists this engine's presets and slices nothing; give it "
                                               "without --slice.");
+    if (o.slice_mode && mode_args.presets_catalog)
+        return refuse_run(context, o, CLI_INVALID_PARAMS, "--presets-catalog lists this engine's presets and slices nothing; give "
+                                              "it without --slice.");
     if (o.slice_mode && mode_args.list_settings)
         return refuse_run(context, o, CLI_INVALID_PARAMS, "--list-settings lists this engine's settings and slices nothing; give "
                                               "it without --slice.");
@@ -275,6 +279,21 @@ std::optional<int> run_information_commands(CliRunContext& context, const CliOpt
         return run_info(o.argv0, mode_args.engine_info_file, o.printer_preset);
     }
 
+    if (mode_args.presets_catalog) {
+        // The catalog is this engine's system presets alone, every printer
+        // of them: --list-presets takes --printer and --user-presets.
+        if (mode_args.list_presets)
+            return refuse_run(context, o, CLI_INVALID_PARAMS, "--presets-catalog already lists every printer's presets; give "
+                                                  "--presets-catalog or --list-presets, not both.");
+        if (!mode_args.list_printer.empty())
+            return refuse_run(context, o, CLI_INVALID_PARAMS, "--presets-catalog lists every printer; give --printer with "
+                                                  "--list-presets for one printer.");
+        if (!o.user_presets.empty())
+            return refuse_run(context, o, CLI_INVALID_PARAMS, "--presets-catalog lists this engine's system presets only; give "
+                                                  "--user-presets with --list-presets to list your own presets.");
+        boost::log::core::get()->set_logging_enabled(false);
+        return run_presets_catalog(o);
+    }
     if (mode_args.list_presets) {
         boost::log::core::get()->set_logging_enabled(false);
         return run_list_presets(o, mode_args.list_printer);
