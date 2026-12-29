@@ -265,6 +265,11 @@ compiles about 1,500 engine files.
 - **Port, don't invent.** Behaviour follows the desktop app's code at the
   pinned references. A commit that ports behaviour cites the upstream file and
   line numbers (`BambuStudio.cpp 1234`, `OrcaSlicer.cpp 1234`).
+  One exception: the pellet patches (`libslic3r/orcaslicer-pellet`) may differ
+  from the desktop app where a pellet printer needs it. Such a change acts only
+  when the profile sets `pellet_modded_printer`, is listed in
+  [docs/building.md](docs/building.md), and leaves the G-code of every other
+  printer as it is.
 - **All engines, all three operating systems, every change.** No single-OS or
   single-engine code path. Where the engines differ, follow each engine's own
   code and say which one a line applies to; engine-only code is guarded by
