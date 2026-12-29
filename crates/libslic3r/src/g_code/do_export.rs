@@ -954,6 +954,11 @@ impl<'a> GCode<'a> {
         let mut parser = crate::placeholder_parser::PlaceholderParser::new(None);
         parser.config_writable().operator_add_assign(&print.full_print_config().base);
         parser.config_writable().operator_add_assign_move(&mut print.base.base.m_placeholder_parser.config().clone());
+        // PrintBase.hpp 387 `m_placeholder_parser(&m_full_print_config)`: a list without an index in a template takes the
+        // value of the filament's extruder in this configuration's `filament_map` (PlaceholderParser.cpp 739-745).
+        if crate::faithful_gate("PLACEHOLDER_EXTERNAL_CONFIG") {
+            parser.keep_external_config(print.full_print_config().base.clone());
+        }
         parser.update_timestamp();
         let seed =
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_nanos() as u32).unwrap_or(0);

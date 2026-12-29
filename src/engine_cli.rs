@@ -689,9 +689,7 @@ fn run_stopped_code(error: &anyhow::Error, outdir: &Path, of_plate: &libslic3r::
 
 /// main.cpp 2951-2961 `configure_engine_resources`, its line: `engine_resources_root` (2918-2940, Bambu
 /// build: the parent of `engine_profiles_dir`, 2258-2272) of `engine_executable_dir` (2223-2251: the
-/// canonical executable's directory), or `<not found>`. FIDELITY-NOTE: main.cpp also points
-/// libslic3r at that root (`Slic3r::set_resources_dir`); the port reads it where a slice needs it
-/// (model_arrange.rs `filament_temp_type_lists`), and `engine_profiles_dir`'s fifth candidate, one
+/// canonical executable's directory), or `<not found>`. FIDELITY-NOTE: `engine_profiles_dir`'s fifth candidate, one
 /// fixed absolute path, is not looked at (model_arrange.rs `engine_resources_root`).
 pub(crate) fn engine_resources_line() -> String {
     let root = std::env::current_exe()
@@ -715,6 +713,17 @@ pub(crate) fn engine_resources_line() -> String {
             text
         }
         None => "<not found>".to_owned(),
+    }
+}
+
+/// cli_preset_staging.cpp:236-246 `configure_engine_resources`, its other half: libslic3r reads its data files from
+/// that root (`Slic3r::set_resources_dir`), so the map of the filament presets that were split by printer
+/// (PresetBundle.cpp 5574-5617 `find_filament_preset_map_name`) and the filaments a nozzle does not take
+/// (Print.cpp 3188-3227) are there. Gate ENGINE_RESOURCES_DIR; without it both are empty.
+fn configure_engine_resources() {
+    let root = engine_resources_line();
+    if root != "<not found>" && libslic3r::faithful_gate("ENGINE_RESOURCES_DIR") {
+        libslic3r::utils::set_resources_dir(&root);
     }
 }
 
@@ -813,6 +822,7 @@ fn run_with_engine(args: &[String], engine: &crate::engine_choice::EngineChoice)
         eprintln!("{sentence}");
         code
     });
+    configure_engine_resources();
     if crate::cli_command_line::gcode_timing_requested(args) {
         if !libslic3r::faithful_gate("CLI_GCODE_TIMING") {
             eprintln!("  Engine resources: {}\n{}", engine_resources_line(), refusal("--gcode-timing"));

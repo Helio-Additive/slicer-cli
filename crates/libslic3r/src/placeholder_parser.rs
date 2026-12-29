@@ -3243,6 +3243,8 @@ impl PlaceholderValue for Box<dyn ConfigOption> {
 pub struct PlaceholderParser<'a> {
     m_config: DynamicConfig,
     m_external_config: Option<&'a DynamicConfig>,
+    /// The same of a parser that outlives the borrow of the print it copies its settings from (GCode.cpp 2794).
+    m_external_config_kept: Option<std::sync::Arc<DynamicConfig>>,
     /// OrcaSlicer's PlaceholderParser.hpp:94 `std::set<std::string> m_deferred_tags`
     m_deferred_tags: BTreeSet<String>,
 }
@@ -3250,7 +3252,12 @@ pub struct PlaceholderParser<'a> {
 impl<'a> PlaceholderParser<'a> {
     /// PlaceholderParser.cpp:73-78 `PlaceholderParser::PlaceholderParser(const DynamicConfig *external_config)`
     pub fn new(external_config: Option<&'a DynamicConfig>) -> Self {
-        let mut pp = PlaceholderParser { m_config: DynamicConfig::new(), m_external_config: external_config, m_deferred_tags: BTreeSet::new() };
+        let mut pp = PlaceholderParser {
+            m_config: DynamicConfig::new(),
+            m_external_config: external_config,
+            m_external_config_kept: None,
+            m_deferred_tags: BTreeSet::new(),
+        };
         crate::engine::engine().placeholder_parser(&mut pp);
         pp
     }
@@ -3348,8 +3355,13 @@ impl<'a> PlaceholderParser<'a> {
     }
 
     /// PlaceholderParser.hpp:50 `const DynamicConfig* external_config() const`
-    pub fn external_config(&self) -> Option<&'a DynamicConfig> {
-        self.m_external_config
+    pub fn external_config(&self) -> Option<&DynamicConfig> {
+        self.m_external_config.or(self.m_external_config_kept.as_deref())
+    }
+
+    /// The external configuration for a parser without a borrowed one.
+    pub fn keep_external_config(&mut self, config: DynamicConfig) {
+        self.m_external_config_kept = Some(std::sync::Arc::new(config));
     }
 
     /// PlaceholderParser.cpp:1541-1550 `std::string PlaceholderParser::process(const std::string &templ,

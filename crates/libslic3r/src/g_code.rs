@@ -12466,6 +12466,9 @@ impl GCodePlaceholders {
         }
         // PrintBase.hpp:387 `m_placeholder_parser(&m_full_print_config)`: the external configuration.
         let _ = pp.apply_config(&full_config);
+        if crate::faithful_gate("PLACEHOLDER_EXTERNAL_CONFIG") {
+            pp.keep_external_config(full_config.base.clone());
+        }
         // GCode.cpp:2766
         pp.update_timestamp();
         // GCode.cpp:2767 `std::mt19937(std::chrono::high_resolution_clock::now().time_since_epoch().count())`
