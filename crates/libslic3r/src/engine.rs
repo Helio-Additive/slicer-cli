@@ -746,6 +746,11 @@ pub trait Engine: Send + Sync {
     /// OrcaSlicer.cpp 1374-1380).
     fn front_end_filament_switcher_off(&self) -> bool;
 
+    /// The lists that number and name the nozzle variants of a setting that holds one value (or two) per variant
+    /// (cli_project_load.cpp:71-105 `narrowed_file_value_printed`, by the engine's `*_options_with_variant`); `None` for
+    /// any other setting, and for an engine without such lists.
+    fn variant_index_keys(&self, key: &str) -> Option<(&'static str, &'static str)>;
+
     /// What the front end settles between the settings and the flags before it lays the flags over the settings
     /// (cli_load_slice_inputs.cpp `apply_slice_setting_flags`): it may add flags to `flags`, or refuse them.
     fn front_end_settles_flags(
@@ -1993,6 +1998,20 @@ mod bambu_pin {
 
         fn config_before_print_apply(&self) -> Option<fn(&mut super::DynamicPrintConfig, &super::FrontEndJob<'_>) -> Result<super::PrintApplySettings, String>> {
             None
+        }
+        fn variant_index_keys(&self, key: &str) -> Option<(&'static str, &'static str)> {
+            use crate::print_config::config_def::{
+                filament_options_with_variant, print_options_with_variant, printer_options_with_variant_1, printer_options_with_variant_2,
+            };
+            if print_options_with_variant.contains(key) {
+                Some(("print_extruder_id", "print_extruder_variant"))
+            } else if filament_options_with_variant.contains(key) {
+                Some(("filament_self_index", "filament_extruder_variant"))
+            } else if printer_options_with_variant_1.contains(key) || printer_options_with_variant_2.contains(key) {
+                Some(("printer_extruder_id", "printer_extruder_variant"))
+            } else {
+                None
+            }
         }
         fn front_end_filament_switcher_off(&self) -> bool {
             true

@@ -43,6 +43,8 @@ pub struct LoadedSettings {
     /// The settings of the file that the presets replaced, and the file's values of them.
     pub replaced: Vec<String>,
     pub replaced_file_values: BTreeMap<String, Vec<String>>,
+    /// `PlateOutcome::file_variant_index`: the file's own lists that index its values per nozzle variant.
+    pub file_variant_index: BTreeMap<String, Vec<String>>,
     /// The settings a project has of its own, which no preset replaces (`s_project_options`, PresetBundle.cpp).
     pub project_options: &'static [&'static str],
 }
@@ -52,6 +54,7 @@ impl LoadedSettings {
     pub fn replace(&mut self, file: &DynamicPrintConfig, rebased: &DynamicPrintConfig, file_settings: &Value) {
         self.replaced = project_presets::settings_replaced_by_presets(file, rebased).unwrap_or_default();
         self.replaced_file_values = project_presets::replaced_file_values(&self.replaced, file, file_settings);
+        self.file_variant_index = project_presets::file_variant_index(file, file_settings);
         self.over_presets = true;
     }
 }

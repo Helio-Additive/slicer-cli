@@ -351,18 +351,7 @@ const VARIANT_INDEX: [&str; 6] = [
 fn narrowed_file_value_printed(
     key: &str, stated: &dyn ConfigOption, used: &dyn ConfigOption, file_index: &BTreeMap<String, Vec<String>>, printed: &DynamicPrintConfig,
 ) -> bool {
-    use crate::print_config::config_def::{
-        filament_options_with_variant, print_options_with_variant, printer_options_with_variant_1, printer_options_with_variant_2,
-    };
-    let (id_key, variant_key) = if print_options_with_variant.contains(key) {
-        ("print_extruder_id", "print_extruder_variant")
-    } else if filament_options_with_variant.contains(key) {
-        ("filament_self_index", "filament_extruder_variant")
-    } else if printer_options_with_variant_1.contains(key) || printer_options_with_variant_2.contains(key) {
-        ("printer_extruder_id", "printer_extruder_variant")
-    } else {
-        return false;
-    };
+    let Some((id_key, variant_key)) = crate::engine::engine().variant_index_keys(key) else { return false };
     let elements = |o: Option<&dyn ConfigOption>| o?.as_vector_base()?.vserialize().ok();
     let (Some(file_values), Some(used_values), Some(printed_variant_names)) =
         (elements(Some(stated)), elements(Some(used)), elements(printed.option(variant_key)))
@@ -412,8 +401,8 @@ pub(super) fn keep_replaced_printed_differently(
     replaced: &mut Vec<String>, file_values: &BTreeMap<String, Vec<String>>, file_variant_index: &BTreeMap<String, Vec<String>>,
     printed: &DynamicPrintConfig, command_line: &BTreeSet<String>, project_options: Option<&[&str]>,
 ) {
-    // An engine with a load of its own has no settings per variant to narrow.
-    let narrows = project_options.is_none() && crate::faithful_gate("PIN_7AFF212_CLI");
+    let narrows =
+        crate::faithful_gate("PIN_7AFF212_CLI") && (project_options.is_none() || crate::faithful_gate("REPLACED_VALUES_VARIANTS_BY_ENGINE"));
     replaced.retain(|key| {
         if command_line.contains(key) || VARIANT_INDEX.contains(&key.as_str()) {
             return false;

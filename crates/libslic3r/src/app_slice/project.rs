@@ -1165,6 +1165,7 @@ fn settings_of_project(
     if let Some(loaded) = &project.loaded {
         replaced = loaded.replaced.clone();
         replaced_file_values = loaded.replaced_file_values.clone();
+        file_variant_index = loaded.file_variant_index.clone();
         rebased_on_presets = loaded.over_presets;
         value = project_presets::settings_of_config(&file);
         value[crate::print::SETTINGS_OF_CONFIG] = true.into();

@@ -671,6 +671,21 @@ impl Engine for OrcaSlicer {
         Some(front_end::config_before_print_apply)
     }
 
+    fn variant_index_keys(&self, key: &str) -> Option<(&'static str, &'static str)> {
+        use print_config::variants::{
+            FILAMENT_OPTIONS_WITH_VARIANT, PRINTER_OPTIONS_WITH_VARIANT_1, PRINTER_OPTIONS_WITH_VARIANT_2, PRINT_OPTIONS_WITH_VARIANT,
+        };
+        if PRINT_OPTIONS_WITH_VARIANT.contains(key) {
+            Some(("print_extruder_id", "print_extruder_variant"))
+        } else if FILAMENT_OPTIONS_WITH_VARIANT.contains(key) {
+            Some(("filament_self_index", "filament_extruder_variant"))
+        } else if PRINTER_OPTIONS_WITH_VARIANT_1.contains(key) || PRINTER_OPTIONS_WITH_VARIANT_2.contains(key) {
+            Some(("printer_extruder_id", "printer_extruder_variant"))
+        } else {
+            None
+        }
+    }
+
     fn front_end_filament_switcher_off(&self) -> bool {
         true
     }

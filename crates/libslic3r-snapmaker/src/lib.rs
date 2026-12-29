@@ -721,6 +721,10 @@ impl Engine for SnapmakerOrca {
         Some(front_end::config_before_print_apply)
     }
 
+    fn variant_index_keys(&self, _key: &str) -> Option<(&'static str, &'static str)> {
+        None
+    }
+
     fn front_end_filament_switcher_off(&self) -> bool {
         false
     }

@@ -571,6 +571,21 @@ impl Engine for BambuStudio {
         None
     }
 
+    fn variant_index_keys(&self, key: &str) -> Option<(&'static str, &'static str)> {
+        use ::libslic3r::print_config::config_def::{
+            filament_options_with_variant, print_options_with_variant, printer_options_with_variant_1, printer_options_with_variant_2,
+        };
+        if print_options_with_variant.contains(key) {
+            Some(("print_extruder_id", "print_extruder_variant"))
+        } else if filament_options_with_variant.contains(key) {
+            Some(("filament_self_index", "filament_extruder_variant"))
+        } else if printer_options_with_variant_1.contains(key) || printer_options_with_variant_2.contains(key) {
+            Some(("printer_extruder_id", "printer_extruder_variant"))
+        } else {
+            None
+        }
+    }
+
     fn front_end_filament_switcher_off(&self) -> bool {
         true
     }
