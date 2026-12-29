@@ -803,7 +803,7 @@ pub(crate) fn unscale_point(point: Point) -> Vec2d {
 /// GCode.cpp:3331-3365. Produce a vector of PrintObjects in the order of their respective ModelObjects in print.model().
 pub fn sort_object_instances_by_model_order<'a>(print: &Print<'a>) -> Vec<PrintInstance<'a>> {
     let mut instances = print.instances().to_vec();
-    instances.sort_by_key(|instance| instance.model_instance.arrange_order);
+    ::libslic3r::libslic3r::std_sort_ties(&mut instances, |l, r| l.model_instance.arrange_order < r.model_instance.arrange_order);
     instances
 }
 

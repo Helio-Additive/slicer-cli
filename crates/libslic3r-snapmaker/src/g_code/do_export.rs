@@ -1144,8 +1144,8 @@ impl<'a> GCode<'a> {
         self.set_placeholder("current_extruder", initial_extruder_id);
         // Orca: set the key for compatibilty
         self.set_placeholder("retraction_distance_when_cut", self.m_config.float_at("retraction_distances_when_cut", initial_extruder_id as usize));
-        // `ConfigOptionBools::get_at()` is an unsigned char, which takes `set(const std::string &key, int value)`.
-        self.set_placeholder("long_retraction_when_cut", i32::from(self.m_config.bool_at("long_retractions_when_cut", initial_extruder_id as usize)));
+        // `ConfigOptionBools::get_at()` is a bool (Config.hpp 1456), so a condition of the custom G-code may hold it.
+        self.set_placeholder("long_retraction_when_cut", self.m_config.bool_at("long_retractions_when_cut", initial_extruder_id as usize));
         let filament_count = config.strings("filament_type").len() as u32;
         let of_filaments = |key: &str| -> Vec<i32> { (0..filament_count).map(|id| config.flow_int(key, ConfigFlowDomain::Filament, id)).collect() };
         let temperature = of_filaments("nozzle_temperature");

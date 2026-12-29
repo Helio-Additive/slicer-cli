@@ -1526,10 +1526,8 @@ pub fn toplogic_sort_extruisons(all_extrusions: &[&ExtrusionLine]) -> Vec<usize>
         }
 
         // FillFloatingConcentric.cpp:837-839
-        available_candidates.sort_by(|a_idx, b_idx| {
-            all_extrusions[*a_idx]
-                .is_closed
-                .cmp(&all_extrusions[*b_idx].is_closed)
+        crate::libslic3r::std_sort_ties(&mut available_candidates, |a_idx, b_idx| {
+            !all_extrusions[*a_idx].is_closed && all_extrusions[*b_idx].is_closed
         });
 
         // FillFloatingConcentric.cpp:841-861

@@ -58,6 +58,17 @@ pub fn std_sort<T>(v: &mut Vec<T>, mut less: impl FnMut(&T, &T) -> bool) {
     v.extend(order.into_iter().filter_map(|i| elements[i].take()));
 }
 
+/// [`std_sort`] where the port kept equal elements in the order they came in. The C++ does not: from 25 elements on libc++
+/// leaves equal ones in an order of its own. STD_SORT_TIES (on unless =0): =0 is the earlier, stable order.
+pub fn std_sort_ties<T>(v: &mut Vec<T>, less: impl Fn(&T, &T) -> bool) {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    if crate::faithful_gate("STD_SORT_TIES") {
+        std_sort(v, less);
+    } else {
+        v.sort_by(|a, b| if less(a, b) { Less } else if less(b, a) { Greater } else { Equal });
+    }
+}
+
 /// libslic3r.h:63 `static constexpr double RESOLUTION = 0.0125;` (mm)
 pub const RESOLUTION: f64 = 0.0125;
 

@@ -62,6 +62,7 @@
 //!   - `sample_in_expolygons`                   (RegionExpansion.cpp:253-276)
 //!   - `merge_expansions_into_expolygons`       (RegionExpansion.cpp:564-615)
 
+use crate::libslic3r::std_sort_ties;
 use crate::libslic3r::PointRound;
 use crate::clipper_utils::{
     closing, diff_pl, difference, expolygons_to_polylines, grow, intersection, offset2_ex_clib,
@@ -609,7 +610,7 @@ fn wave_seeds_faithful(
         debug_assert!(path.len() >= 2);
         zsrc_splits.push((path[0], -1));
     }
-    std_sort(&mut zsrc_splits, |l, r| zpoint64_lower(&l.0, &r.0));
+    std_sort_ties(&mut zsrc_splits, |l, r| zpoint64_lower(&l.0, &r.0));
 
     let wc = intersect_open_z(&zsrc, &zboundary);
     let mut segments: ZPaths = wc.segments;
@@ -674,7 +675,7 @@ fn wave_seeds_faithful(
 
     if sorted {
         // RegionExpansion.cpp:387
-        std_sort(&mut out, |l, r| (l.boundary, l.src) < (r.boundary, r.src));
+        std_sort_ties(&mut out, |l, r| (l.boundary, l.src) < (r.boundary, r.src));
     }
     out
 }
@@ -1031,20 +1032,6 @@ fn propagate_waves(
     results
 }
 
-/// `std::sort` of RegionExpansion.cpp and LayerRegion.cpp, which leaves equal elements in libc++'s order: with more than 24
-/// of them that is not the order they came in, and the unions of a source with its expansions follow it.
-/// REGION_EXPANSION_STD_SORT (on unless =0): =0 keeps equal elements in their order.
-fn std_sort<T: Clone>(v: &mut Vec<T>, less: impl Fn(&T, &T) -> bool) {
-    use std::cmp::Ordering::{Equal, Greater, Less};
-    if !crate::faithful_gate("REGION_EXPANSION_STD_SORT") {
-        v.sort_by(|a, b| if less(a, b) { Less } else if less(b, a) { Greater } else { Equal });
-        return;
-    }
-    let mut order: Vec<usize> = (0..v.len()).collect();
-    crate::clipper::libcxx_sort(&mut order, |&a, &b| less(&v[a], &v[b]));
-    *v = order.into_iter().map(|i| v[i].clone()).collect();
-}
-
 /// Merge expanded regions back into source expolygons.
 ///
 /// Port of `merge_expansions_into_expolygons()` from RegionExpansion.cpp:564-615.
@@ -1060,7 +1047,7 @@ fn merge_expansions_into_expolygons(
     }
 
     // Sort expansions by source id (RegionExpansion.cpp:567)
-    std_sort(&mut expanded, |l, r| l.src_id < r.src_id);
+    std_sort_ties(&mut expanded, |l, r| l.src_id < r.src_id);
 
     let mut out = Vec::with_capacity(src.len());
     let mut exp_iter = expanded.iter().peekable();
@@ -3468,13 +3455,13 @@ pub fn expand_bridges_detect_orientations(
     // Step 4: Detect per-bridge directions using anchor areas
     // Sort anchors by src then boundary (required by detect_bridge_directions_impl)
     let mut sorted_anchors = expansion_result.anchors.clone();
-    std_sort(&mut sorted_anchors, |l, r| (l.src, l.boundary) < (r.src, r.boundary));
+    std_sort_ties(&mut sorted_anchors, |l, r| (l.src, l.boundary) < (r.src, r.boundary));
     detect_bridge_directions_impl(&sorted_anchors, &mut bridges, expansion_zones);
     let __t_detect = __t.elapsed().as_secs_f64();
 
     // Step 5: Sort expansions by src_id for merge_bridges, then merge
     let mut sorted_expansions = expansion_result.expansions;
-    std_sort(&mut sorted_expansions, |l, r| (l.src_id, l.boundary_id) < (r.src_id, r.boundary_id));
+    std_sort_ties(&mut sorted_expansions, |l, r| (l.src_id, l.boundary_id) < (r.src_id, r.boundary_id));
     // LayerRegion.cpp:715 — bridges of one overlap group running in clearly
     // different directions become separate surfaces. BRIDGE_DIR_SPLIT=0 keeps
     // one surface per overlap group, as before the 02.09 engine.

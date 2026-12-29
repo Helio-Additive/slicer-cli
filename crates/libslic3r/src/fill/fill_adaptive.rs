@@ -1545,11 +1545,11 @@ pub fn connect_lines_using_hooks(
 
     // FillAdaptive.cpp:1023
     // Sort lexicographically by closest_line_idx and left/right orientation.
-    intersections.sort_by(|i1, i2| {
+    crate::libslic3r::std_sort_ties(&mut intersections, |i1, i2| {
         if i1.closest_line == i2.closest_line {
-            (i1.left as i32).cmp(&(i2.left as i32))
+            (i1.left as i32) < i2.left as i32
         } else {
-            i1.closest_line.cmp(&i2.closest_line)
+            i1.closest_line < i2.closest_line
         }
     });
 
@@ -1689,7 +1689,7 @@ pub fn connect_lines_using_hooks(
             debug_assert!(!intersect_line.is_empty());
             // Sort the intersections along line_dir.
             // FillAdaptive.cpp:1124
-            intersect_line.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+            crate::libslic3r::std_sort_ties(&mut intersect_line, |a, b| a.1 < b.1);
         }
 
         // FillAdaptive.cpp:1127

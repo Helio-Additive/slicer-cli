@@ -1321,11 +1321,11 @@ pub fn slice_region_by_vertical_lines(
         // BBS: if the LOW and HIGH has seam y pos, LOW should be first
         // FillRectilinear.cpp:922 — comparator uses the integer-rounded pos(), with type
         // as the tiebreaker only when pos() and iContour are equal.
-        sil.intersections.sort_by(|l, r| {
+        crate::libslic3r::std_sort_ties(&mut sil.intersections, |l, r| {
             if l.pos() == r.pos() && l.i_contour == r.i_contour {
-                return l.itype.cmp(&r.itype);
+                return l.itype < r.itype;
             }
-            l.pos().cmp(&r.pos())
+            l.pos() < r.pos()
         });
 
         // Apply the type-order fix-up (adjust_sort_for_segment_intersections)

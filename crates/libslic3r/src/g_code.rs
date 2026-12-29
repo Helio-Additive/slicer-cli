@@ -16081,9 +16081,8 @@ pub mod gcode_class {
         }
 
         // step 2: get the available x-range
-        // std::sort with `left.first < right.first`; equal keys keep an unspecified order, as the
-        // C++ introsort leaves them.
-        object_intervals.sort_by(|left, right| left.0.partial_cmp(&right.0).unwrap_or(std::cmp::Ordering::Equal));
+        // std::sort with `left.first < right.first`.
+        crate::libslic3r::std_sort_ties(&mut object_intervals, |left, right| left.0 < right.0);
         let mut available_intervals: Vec<(f64, f64)> = Vec::new();
         let mut start_position = 0.0f64;
         for &object_interval in &object_intervals {
@@ -18682,8 +18681,7 @@ pub mod gcode_class {
     pub fn sort_object_instances_by_max_z(print: &crate::print::faithful::Print) -> Vec<(usize, usize)> {
         let mut objects: Vec<usize> = (0..print.objects().len()).collect();
         // std::sort with `po1->height() < po2->height()`
-        // FIDELITY-NOTE: std::sort leaves the order of equal heights unspecified; stable here.
-        objects.sort_by(|&a, &b| print.objects()[a].height().cmp(&print.objects()[b].height()));
+        crate::libslic3r::std_sort_ties(&mut objects, |&a, &b| print.objects()[a].height() < print.objects()[b].height());
         let mut instances: Vec<(usize, usize)> = Vec::with_capacity(objects.len());
         for &object in &objects {
             for i in 0..print.objects()[object].instances().len() {
@@ -18736,8 +18734,7 @@ pub mod gcode_class {
         }
         let model = &print.m_model;
         let arrange_order = |m: (usize, usize)| model.objects[m.0].instances[m.1].arrange_order;
-        // FIDELITY-NOTE: std::sort leaves the order of equal arrange_order unspecified; stable here.
-        model_instance_to_print_instance.sort_by(|l, r| arrange_order(l.0).cmp(&arrange_order(r.0)));
+        crate::libslic3r::std_sort_ties(&mut model_instance_to_print_instance, |l, r| arrange_order(l.0) < arrange_order(r.0));
 
         let mut instances: Vec<(usize, usize)> = Vec::with_capacity(model_instance_to_print_instance.len());
         for (mo, model_object) in model.objects.iter().enumerate() {
@@ -18755,7 +18752,7 @@ pub mod gcode_class {
             let pi = &print_ref.m_objects[p.0].m_instances[p.1];
             print_ref.m_model.objects[print_ref.m_objects[p.0].m_model_object].instances[pi.model_instance].arrange_order
         };
-        instances.sort_by(|l, r| order_of(l).cmp(&order_of(r)));
+        crate::libslic3r::std_sort_ties(&mut instances, |l, r| order_of(l) < order_of(r));
         instances
     }
 

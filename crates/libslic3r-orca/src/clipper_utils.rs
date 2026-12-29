@@ -211,7 +211,7 @@ fn c2_attach_stray_holes(out: &mut ExPolygons, first: usize, stray_holes: &[&Pat
                 areas[idx] = out[idx].contour.area();
             }
         }
-        candidates.sort_by(|&a, &b| areas[a].total_cmp(&areas[b]));
+        ::libslic3r::libslic3r::std_sort_ties(&mut candidates, |&a, &b| areas[a] < areas[b]);
         let larger = candidates.partition_point(|&idx| !(hole_area < areas[idx]));
         match candidates[larger..].iter().find(|&&idx| path_encloses(&out[idx].contour, &hole)) {
             // Nothing around it: keep the path as Clipper2 returned it.
@@ -452,7 +452,7 @@ fn traverse_pt_outside_in(nodes: &[&PolyPath64], holes: bool, retval: &mut Polyg
     }
     if !misfits.is_empty() {
         // Candidates are tried smallest first, from the first one larger than the misplaced loop (see path_encloses()).
-        fitting.sort_by(|&a, &b| loops[a].area.abs().total_cmp(&loops[b].area.abs()));
+        ::libslic3r::libslic3r::std_sort_ties(&mut fitting, |&a, &b| loops[a].area.abs() < loops[b].area.abs());
         let bounds: Vec<Rect64> = loops.iter().map(|l| c2::get_bounds(l.node.polygon())).collect();
         // `around.left - SCALED_EPSILON > box.left` and the like are comparisons of doubles.
         let eps = scaled_epsilon();
