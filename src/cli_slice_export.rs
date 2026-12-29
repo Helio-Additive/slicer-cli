@@ -186,6 +186,7 @@ impl<'a> Exports<'a> {
             || simplify.triangles > 0
             || run.objects_arranged
             || run.printer_changed
+            || self.printer.merged.borrow().changes_pictures
     }
 
     /// cli_slice_plate.cpp:605-632: the check of every output, then the actions given before `--slice`. Without `--slice` they

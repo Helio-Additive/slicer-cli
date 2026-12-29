@@ -167,13 +167,13 @@ fn calculate_filament_flush_matrix(
 }
 
 /// cli_load_settings.cpp:2632-2780 `merge_filament_colours_and_flush_volumes`: the flush volumes, when the colours, the
-/// nozzles or the matrix change (B 3759-3941; O 3266-3420).
+/// nozzles or the matrix change (B 3759-3941; O 3266-3420). Whether a colour changed.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn merge_filament_colours_and_flush_volumes(
     presets: &LoadedSettingsPresets, filaments: &mut LoadedFilamentSettings, merged: &MergedExtruders, facts: &ProjectFacts,
     config: &mut DynamicPrintConfig, extra: &mut DynamicPrintConfig, project_has_filament_colour: bool, filament_count: usize,
     new_types: &[i32], current_types: &[i32],
-) -> StepResult {
+) -> Result<bool, StepError> {
     const COLOUR: &str = "filament_colour";
     const MATRIX: &str = "flush_volumes_matrix";
     const VECTOR: &str = "flush_volumes_vector";
@@ -198,7 +198,7 @@ pub(super) fn merge_filament_colours_and_flush_volumes(
             colours.get_or_insert_default().resize(count, white());
         }
     }
-    let Some(mut colours) = colours else { return Ok(()) };
+    let Some(mut colours) = colours else { return Ok(false) };
     vals_mut::<String>(config, COLOUR)?.clone_from(&colours);
 
     // Switching to a Snapmaker U1 keeps the project's own flush matrix, vector and multiplier, as the desktop does
@@ -245,7 +245,7 @@ pub(super) fn merge_filament_colours_and_flush_volumes(
             config.set_key_value("flush_multiplier", Box::new(libslic3r::config::ConfigOptionFloat::with_value(multiplier)));
         }
     }
-    Ok(())
+    Ok(colour_changed)
 }
 
 /// cli_load_settings.cpp:2623-2629 `auto_calc_flushing_volumes` (Bambu Studio): the flush volumes from and to one filament, as the

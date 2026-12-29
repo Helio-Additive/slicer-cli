@@ -698,6 +698,8 @@ pub(crate) struct MergedForExport {
     pub printer_model_id: String,
     /// `new_preset`
     pub auto_process: Option<AutoProcess>,
+    /// `filament_color_changed`, `machine_switch` or `printer_changed`: no picture of the project shows the plate any more.
+    pub changes_pictures: bool,
 }
 
 /// The "(auto)" process the project carries after a printer change.
@@ -2275,7 +2277,7 @@ pub(crate) fn merge_loaded_settings(
     } else {
         merge_filament_preset_values(&mut filaments, &presets.profiles_dir, config, up_config_to_date, skip_modified_gcodes, filament_count)?;
     }
-    merge_filament_colours_and_flush_volumes(
+    out.exported.changes_pictures = merge_filament_colours_and_flush_volumes(
         &presets, &mut filaments, &merged, facts, config, extra, out.project_has_filament_colour, filament_count, &new_types, &current_types,
     )?;
     // One whose value the merge changed did not stay, and is reported with the others.
@@ -2485,6 +2487,7 @@ fn merge_settings(
         emit_event(&json!({"event": "config_refused", "tag": "SettingsFilesRefused", "message": message}));
         return Err(libslic3r::app_slice::plate_checks::PlateRefusal { text: format!("Error: {message}"), sentence: message, code }.into());
     }
+    merge.exported.changes_pictures |= merge.machine_switch || merge.printer_changed;
     job.exported.borrow_mut().clone_from(&merge.exported);
     if is_bambu() {
         if job.flags.switch_process == Some(true) {

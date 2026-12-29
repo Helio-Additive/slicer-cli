@@ -1452,7 +1452,7 @@ fn project_settings(
     // src/cli_plate_settings.cpp:417, before the steps, which may turn the tower on (a positions file).
     let disables_unused_tower = crate::engine::engine().front_end_disables_unused_prime_tower();
     if disables_unused_tower {
-        disable_prime_tower_without_multi_material(&mut value);
+        disable_prime_tower_without_multi_material(&mut value, job.overrides);
     }
     // src/cli_slice_plate.cpp:783-808: the steps of the run on its models, once.
     if let Some(steps) = job.run_steps {
@@ -1482,7 +1482,7 @@ fn project_settings(
         prepared.steps.write_settings(&mut value);
         // src/cli_slice_plate.cpp:793-808: the plate the steps ran for goes on with their settings, and another has its own made again.
         if disables_unused_tower && call.whole_file {
-            disable_prime_tower_without_multi_material(&mut value);
+            disable_prime_tower_without_multi_material(&mut value, job.overrides);
         }
         *plate = crate::object_id::with_ids_given_back(|| plate_of_call(project, &prepared.model, call));
     }
@@ -1762,10 +1762,16 @@ fn slice_mode_plates(
             let project = kept.insert(project);
             slice_loaded_plate(input, settings_file, Loaded::Kept(project), call, &gcode_path_of(1), legacy_gcode, job, verbose, &mut failed)
         });
-        if trailing {
+        // The record of refused settings is said with the failure, and the C++ refuses them before the progress starts.
+        failed.progress_behind = trailing && says_progress && prepared.as_ref().is_err_and(|error| error.chain().any(|error| error.is::<ConfigRefusal>()));
+        if trailing && !failed.progress_behind {
             prepare_progress();
         }
         if let Err(error) = prepared {
+            if trailing {
+                // The outcome of a failed preparation has no merge.
+                super::record_upward_machines(Vec::new());
+            }
             return Err(SliceModeFailure { plate_id: i32::from(!trailing), error, sliced, prepare_time_ms: prepare_time(&[]), failed });
         }
         // src/cli_slice_run.cpp:177-180: the plates the arrangement left.

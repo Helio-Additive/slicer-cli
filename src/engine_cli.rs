@@ -319,6 +319,9 @@ fn slice_mode_result(
     // sentence once more on stderr.
     let stopped = stopped_plate(failure.error, reason_of_run());
     let mut of_plate = failure.failed;
+    if of_plate.progress_behind {
+        libslic3r::app_slice::emit_prepare_progress();
+    }
     of_plate.error_reason = stopped.error_reason;
     if failure.plate_id == 0 {
         // src/cli_slice_run.cpp:186-193: the plates were not known yet, and none is listed.
@@ -988,7 +991,10 @@ mod tests {
                 allow_rotations: false,
                 project_settings_as_saved: false,
                 part_b: Default::default(),
-                part_d: Default::default(),
+                part_d: crate::cli_slice_export::PartDOptions {
+                    inputs: crate::cli_result_json::RunInputs { input_files: vec!["m.stl".into()], named: vec!["m.stl".into(), "c.json".into()] },
+                    ..Default::default()
+                },
                 part_c: crate::cli_command_line::PartCOptions { arrange: -1, allow_multicolor_oneplate: true, ..Default::default() },
             }))
         );
@@ -1036,8 +1042,8 @@ mod tests {
         crate::engine_choice::install_default();
         // The model file does not exist; the flag is still what is reported.
         let (sentence, code) = parse(&args(&["no-such.stl", "--repair"])).unwrap_err();
-        assert_eq!(code, CLI_INVALID_PARAMS);
-        assert!(sentence.starts_with("--repair"), "{sentence}");
+        assert_eq!(code, 1);
+        assert!(sentence.starts_with("Error: --repair"), "{sentence}");
     }
 
     #[test]

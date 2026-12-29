@@ -11,9 +11,9 @@ use libslic3r::config::{ConfigOptionResolver, ConfigOptionStrings};
 /// What the command line names for the run to read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunInputs {
-    input_files: Vec<String>,
+    pub(crate) input_files: Vec<String>,
     /// The input files and the files of the options.
-    named: Vec<String>,
+    pub(crate) named: Vec<String>,
 }
 
 impl RunInputs {

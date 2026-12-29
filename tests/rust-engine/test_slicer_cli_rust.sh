@@ -39,7 +39,7 @@ expect_exit timing-missing-input 1 -- "$BIN" --gcode-timing "$TMP/missing.gcode"
 grep -q '"error_code":"INPUT_UNREADABLE"' "$TMP/out" && test ! -s "$TMP/err" && ok timing-error-json || fail timing-error-json "$(cat "$TMP/out" "$TMP/err")"
 
 # The refusal comes before anything loads: the model file here does not exist.
-expect_exit refused-before-loading 254 -- "$BIN" "$TMP/no-such.stl" --repair
+expect_exit refused-before-loading 254 -- env UNFINISHED_ENGINE=1 "$BIN" --engine orca "$TMP/no-such.stl" --repair
 # slicer_cli's loader refuses an STL that is not there (cli_load_slice_inputs.cpp 99-105): its sentence, exit 1.
 expect_exit missing-model 1 -- "$BIN" "$TMP/no-such.stl"
 grep -q '^Failed to load STL file$' "$TMP/err" && ok missing-model-sentence || fail missing-model-sentence "$(cat "$TMP/err")"

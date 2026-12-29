@@ -2164,12 +2164,17 @@ impl<T: ConfigValue> ConfigOptionVector<T> {
 
     /// Config.hpp:431-450 `void set_at(const ConfigOption *rhs, size_t i, size_t j) override`
     pub fn set_at(values: &mut Vec<T>, this_type: ConfigOptionType, rhs: &dyn ConfigOption, i: usize, j: usize) -> CfgResult<()> {
-        // It is expected that the vector value has at least one value, which is the default, if not overwritten.
-        assert!(!values.is_empty());
-        if values.len() <= i {
+        // It is expected that the vector value has at least one value, which is the default, if not overwritten. A list is empty all
+        // the same after a value it refused, such as "nil" for an option that is not nullable; the release build of the C++ then
+        // copies what the first field held before. A new field is overwritten here, from the first filament on.
+        if values.len() <= i && !values.is_empty() {
             // Resize this vector, fill in the new vector fields with the copy of the first field.
             let v = Clone::clone(&values[0]);
             values.resize(i + 1, v);
+        }
+        if values.is_empty() {
+            let first = if rhs.r#type() == this_type { vector_ref::<T>(rhs).first().cloned() } else { Some(T::from_single(rhs)) };
+            values.resize(i + 1, first.ok_or_else(|| ConfigurationError::new("ConfigOptionVector::set_at(): Assigning from an empty vector"))?);
         }
         if rhs.r#type() == this_type {
             // Assign the first value of the rhs vector.

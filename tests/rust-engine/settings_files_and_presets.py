@@ -3,10 +3,12 @@
 Presets by name (--printer-preset, --process-preset, --filament-preset, --list-presets), a person's own presets
 (--user-presets), settings files (--machine, --process, --filament, --config, --load-settings, --load-filaments), a project
 moved to another printer, the filaments of the objects (--load-filament-ids, --replace-filament, --old-to-new-filament-map), the
-filament map, percent line widths and --downward-check, for the Bambu Studio, OrcaSlicer and Snapmaker Orca engines.
+filament map, percent line widths, --downward-check, --export-settings and --estimate-mode, over model files, a 3MF of geometry
+alone and projects, for the Bambu Studio, OrcaSlicer and Snapmaker Orca engines.
 
 Each call must give what the C++ program gave (data/settings_files_and_presets.json): the exit status, the G-code (SHA-256 and
-line count, without the line that states the time), the error lines, the tags of the events and what --list-presets wrote.
+line count, without the line that states the time), the error lines, the tags of the events, what --list-presets and
+--export-settings wrote, and what an exported project says of its plate and which files it holds.
 
 The presets are those of references/<engine>/resources, which the submodules bring.
 
@@ -29,6 +31,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 EXPECTED = os.path.join(ROOT, "tests/rust-engine/data/settings_files_and_presets.json")
 CUBE = os.path.join(ROOT, "tests/rust-engine/fixtures/Cube_25.6.stl")
 SLICE = ["--slice", "1", "--outputdir", "out"]
+EXPORT = ["--export-3mf", "exported.3mf"]
+SETTINGS = ["--export-settings", "settings.json"]
 
 # The engine's name, its submodule, a project of it, and a printer with a process and two filaments that suit it.
 ENGINES = {
@@ -50,7 +54,7 @@ def calls(printer, process, filaments, profiles):
     named = ["--printer-preset", printer]
     two = named + ["--filament-preset", pla, "--filament-preset", petg]
     files = ["--load-settings", f"{machine_file};{process_file}"]
-    cube, twice, project = ["cube.stl"], ["cube.stl", "cube.stl"], ["project.3mf"]
+    cube, twice, project, geometry = ["cube.stl"], ["cube.stl", "cube.stl"], ["project.3mf"], ["painted.3mf"]
     return {
         # Presets by name.
         "named-printer": (cube, named + SLICE),
@@ -83,6 +87,34 @@ def calls(printer, process, filaments, profiles):
         "project-percent-widths": (["percent.3mf"], SLICE),
         "project-downward": (project, ["--downward-check", "--downward-settings", machine_file] + SLICE),
         "stl-downward": (cube, named + ["--downward-check"] + SLICE),
+        # A 3MF of geometry alone, painted in two filaments.
+        "geometry": (geometry, named + SLICE),
+        "geometry-two": (geometry, two + SLICE),
+        "geometry-merged": (geometry, files + ["--load-filaments", ";".join(filament_files)] + SLICE),
+        "geometry-ids": (geometry + cube, two + ["--load-filament-ids", "1,2"] + SLICE),
+        "geometry-replace": (geometry, two + ["--replace-filament", "1:2"] + SLICE),
+        "geometry-config": (geometry, ["--config", "walls.json"] + SLICE),
+        "geometry-exported": (geometry, two + EXPORT + SLICE),
+        "other-app-mixed": (["mixed.3mf"], named + ["--allow-substitution"] + SLICE),
+        # No settings at all: the engine's own.
+        "cube-alone": (cube, SLICE),
+        "geometry-alone": (geometry, SLICE),
+        "unusable-value": (cube, ["--config", "pattern.json"] + SLICE),
+        "in-meters": (["tiny.stl"], named + SLICE),
+        # --export-settings and --export-3mf.
+        "settings-of-cube": (cube, named + SETTINGS),
+        "settings-of-project": (project, SETTINGS),
+        "settings-before-slice": (project, SETTINGS + SLICE),
+        "settings-after-slice": (project, SLICE + SETTINGS),
+        "settings-to-stdout": (project, ["--export-settings", "-"]),
+        "settings-over-input": (project, ["--export-settings", "project.3mf"]),
+        "settings-over-settings-file": (cube, ["--config", "walls.json", "--export-settings", "walls.json"]),
+        "exported-with-map": (cube, ["--printer-preset", "Bambu Lab H2D 0.4 nozzle", "--filament-map", "2"] + EXPORT + SLICE),
+        "exported-after-move": (project, ["--printer-preset", "Bambu Lab A1 0.4 nozzle"] + EXPORT + SETTINGS + SLICE),
+        "timelapse-tower": (project, ["--enable-timelapse", "--timelapse-type", "1", "--enable-prime-tower=1"] + SLICE),
+        "estimate-alone": (project, ["--estimate-mode"] + SLICE),
+        "estimate": (project, ["--estimate-mode", "--load-settings", f"{profiles}/BBL/machine/Bambu Lab H2C 0.4 nozzle.json;{profiles}/BBL/process/0.20mm Standard @BBL H2C.json",
+                               "--load-filaments", f"{profiles}/BBL/filament/Bambu PLA Basic @BBL H2C.json"] + EXPORT + SLICE),
     }
 
 
@@ -103,6 +135,48 @@ def two_filaments(source, target):
             new.writestr(name, data)
 
 
+def write_tiny_cube(path):
+    """A cube of 20 mm saved in meters."""
+    corners = [(x, y, z) for z in (0, 0.02) for y in (0, 0.02) for x in (0, 0.02)]
+    faces = [(0, 2, 1), (1, 2, 3), (4, 5, 6), (5, 7, 6), (0, 1, 4), (1, 5, 4), (2, 6, 3), (3, 6, 7), (0, 4, 2), (2, 4, 6), (1, 3, 5), (3, 7, 5)]
+    with open(path, "w") as out:
+        out.write("solid cube\n")
+        for face in faces:
+            out.write("facet normal 0 0 0\nouter loop\n")
+            out.writelines("vertex %g %g %g\n" % corners[corner] for corner in face)
+            out.write("endloop\nendfacet\n")
+        out.write("endsolid cube\n")
+
+
+def write_mixed(target):
+    """Another app's project with two filaments and a mix of them."""
+    source = os.path.join(ROOT, "tests/fixtures", ENGINES["snapmaker"][1])
+    two_filaments(source, target + ".two")
+    with zipfile.ZipFile(target + ".two") as old, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as new:
+        for name in old.namelist():
+            data = old.read(name)
+            if name == "Metadata/project_settings.config":
+                data = json.dumps(dict(json.loads(data), mixed_filament_definitions="1,2,1,1,30"), indent=4).encode()
+            new.writestr(name, data)
+
+
+def written(folder):
+    """What the call wrote beside the G-code: the exported settings, and the plate and the files of the exported project."""
+    out = {}
+    settings = os.path.join(folder, "settings.json")
+    if os.path.exists(settings):
+        document = json.dumps(json.load(open(settings)), sort_keys=True)
+        out["settings"] = {"sha256": hashlib.sha256(document.encode()).hexdigest(), "length": len(document)}
+    project = os.path.join(folder, "out/exported.3mf")
+    if os.path.exists(project):
+        with zipfile.ZipFile(project) as file:
+            # Pictures need a display.
+            plate = [list(pair) for pair in re.findall(r'key="(filament_\w+|\w*model_id)" value="([^"]*)"', (file.read("Metadata/model_settings.config") + file.read("Metadata/slice_info.config")).decode())]
+            document = json.dumps(json.loads(file.read("Metadata/project_settings.config")), sort_keys=True)
+            out["project"] = {"files": sorted(name for name in file.namelist() if not name.endswith(".png")), "plate": plate, "settings": hashlib.sha256(document.encode()).hexdigest()}
+    return out
+
+
 def write_inputs(folder, engine, printer):
     """The files the calls name."""
     shutil.copyfile(CUBE, os.path.join(folder, "cube.stl"))
@@ -118,6 +192,12 @@ def write_inputs(folder, engine, printer):
             new.writestr(name, data)
     if engine == "snapmaker":
         two_filaments(source, os.path.join(folder, "two.3mf"))
+    shutil.copyfile(os.path.join(ROOT, "crates/libslic3r/tests/data/painted_cube.3mf"), os.path.join(folder, "painted.3mf"))
+    write_tiny_cube(os.path.join(folder, "tiny.stl"))
+    write_mixed(os.path.join(folder, "mixed.3mf"))
+    for file, settings in (("walls", {"wall_loops": "4"}), ("pattern", {"sparse_infill_pattern": "nonsense"})):
+        with open(os.path.join(folder, file + ".json"), "w") as out:
+            json.dump(settings, out)
     for file, name, parent in (("mine", "Mine", printer), ("result", "Mine", printer), ("orphan", "Orphan", "No such printer")):
         with open(os.path.join(folder, file + ".json"), "w") as out:
             json.dump({"type": "machine", "from": "User", "name": name, "inherits": parent, "version": "2.0.0.0",
@@ -172,6 +252,7 @@ def main():
                 os.makedirs(folder)
                 write_inputs(folder, engine, printer)
                 one = observe(command, folder, models[1:] + flags, model=models[0])
+                one.update(written(folder))
                 one["errors"] = [line.replace(profiles, "profiles").replace(folder, "") for line in one["errors"]]
                 seen[f"{engine} {name}"] = one
     if record:
@@ -180,8 +261,8 @@ def main():
         print("settings-files-and-presets: recorded")
         return 0
     expected = json.load(open(EXPECTED))
-    problems = [f"{name} {key}: {json.dumps(seen[name][key])[:400]}"
-                for name in expected for key in expected[name] if seen[name][key] != expected[name][key]]
+    problems = [f"{name} {key}: {json.dumps(seen[name].get(key))[:400]}"
+                for name in expected for key in expected[name] if seen[name].get(key) != expected[name][key]]
     print("settings-files-and-presets: " + ("equal" if not problems else "DIFFERS " + "; ".join(problems)))
     return 1 if problems else 0
 

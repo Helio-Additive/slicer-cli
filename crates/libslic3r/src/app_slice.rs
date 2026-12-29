@@ -594,7 +594,11 @@ pub fn set_default_config() -> crate::config::CfgResult<DynamicPrintConfig> {
 /// filament_colour / filament_settings_id / filament_ids / filament_type / filament_diameter,
 /// main.cpp project_filament_count), or several of one colour all mapped to one extruder
 /// (filament_colour all equal and filament_map all equal); the CONFIG_BLOCK then says 0.
-fn disable_prime_tower_without_multi_material(settings: &mut serde_json::Value) {
+fn disable_prime_tower_without_multi_material(settings: &mut serde_json::Value, flags: Option<&SliceOverrides<'_>>) {
+    // The flags are laid over the plate's settings once more behind this step.
+    if flags.is_some_and(|flags| flags.values.contains_key("enable_prime_tower")) {
+        return;
+    }
     let values = |key: &str| -> Vec<String> {
         match settings.get(key) {
             Some(serde_json::Value::Array(a)) => a.iter().map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())).collect(),
@@ -2032,6 +2036,8 @@ pub struct FailedPlate {
     /// The plate whose G-code is done and which failed all the same: one that took longer than `--mstpp` allows, or whose slicing
     /// data could not be written. result.json lists it (src/cli_plate_print.cpp:1305-1312, 1351-1378).
     pub over_time: Option<Box<SliceModePlate>>,
+    /// "Prepare slicing" is still to be said, behind the record of the failure ([`emit_prepare_progress`]).
+    pub progress_behind: bool,
 }
 
 impl FailedPlate {
@@ -2780,6 +2786,11 @@ impl ProgressPlate {
 
 /// src/cli_result_json.cpp:458-491 `emit_progress_event` / `emit_progress` / `emit_run_progress`: the overall percent, 3 and
 /// 90 points shared by the plates of the run, or a run step's own.
+/// The progress of a run that starts (src/cli_slice_run.cpp:446-449).
+pub fn emit_prepare_progress() {
+    cli_emit_progress(ProgressPlate::NONE, None, 0, "Prepare slicing");
+}
+
 fn cli_emit_progress(plate: ProgressPlate, total: Option<i32>, plate_percent: i32, message: &str) {
     let ProgressPlate { plate_id, index, count } = plate;
     let count_f = f64::from(count);
@@ -3469,7 +3480,7 @@ fn slice_stl_print_files(
         }
     }
     if crate::engine::engine().front_end_disables_unused_prime_tower() && crate::faithful_gate("CLI_PRIME_TOWER_WITHOUT_MULTI_MATERIAL") {
-        disable_prime_tower_without_multi_material(&mut settings_value);
+        disable_prime_tower_without_multi_material(&mut settings_value, overrides);
     }
     if crate::faithful_gate("SINGLE_NOZZLE_PUBLISHED_NOZZLE_MAP") {
         publish_single_nozzle_map(&mut settings_value);
@@ -5517,7 +5528,7 @@ pub fn slice_3mf_to_gcode_for_cli(
         }
     }
     if crate::engine::engine().front_end_disables_unused_prime_tower() && crate::faithful_gate("CLI_PRIME_TOWER_WITHOUT_MULTI_MATERIAL") {
-        disable_prime_tower_without_multi_material(&mut settings_value);
+        disable_prime_tower_without_multi_material(&mut settings_value, overrides);
     }
     if crate::faithful_gate("SINGLE_NOZZLE_PUBLISHED_NOZZLE_MAP") {
         publish_single_nozzle_map(&mut settings_value);
