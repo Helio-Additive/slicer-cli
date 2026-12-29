@@ -11393,7 +11393,7 @@ mod cli_arrange_floats_tests {
     fn a_gcode_check_names_objects_by_the_labels_of_their_instances() {
         let mut model = crate::model::Model::default();
         for (name, label) in [("shaft", 168), ("holder", 198), ("shaft", 208)] {
-            let object = model.add_object();
+            let object = model.add_object_new();
             object.name = name.to_owned();
             let instance = object.add_instance();
             instance.loaded_id = label;
