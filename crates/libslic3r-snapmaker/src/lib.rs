@@ -1312,6 +1312,11 @@ impl Engine for SnapmakerOrca {
         true
     }
 
+    /// ConflictChecker.cpp 277-302: `line_intersect()` knows crossings only.
+    fn conflict_check_overlapping_lines(&self) -> bool {
+        false
+    }
+
     fn shared_objects_have_same_layer_heights(&self) -> bool {
         // Print.cpp 2417-2458: neither is compared
         false

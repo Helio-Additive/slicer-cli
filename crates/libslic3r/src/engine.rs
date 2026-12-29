@@ -1274,6 +1274,8 @@ pub trait Engine: Send + Sync {
     /// Whether that check is left out when an object of the plate has layer heights of its own (Print.cpp 2735-2743 of
     /// Snapmaker Orca).
     fn conflict_check_skips_own_layer_heights(&self) -> bool;
+    /// ConflictChecker.cpp `ConflictChecker::line_intersect()`: whether two lines on top of each other are a conflict too.
+    fn conflict_check_overlapping_lines(&self) -> bool;
 
     /// Whether two objects share their layers only when they also have the same place of the layers and the same layer heights
     /// of their own (`is_print_object_the_same` in Print.cpp).
@@ -2429,6 +2431,9 @@ mod bambu_pin {
         }
         fn conflict_check_skips_own_layer_heights(&self) -> bool {
             false
+        }
+        fn conflict_check_overlapping_lines(&self) -> bool {
+            true
         }
         fn shared_objects_have_same_layer_heights(&self) -> bool {
             true

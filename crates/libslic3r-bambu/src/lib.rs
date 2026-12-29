@@ -1100,6 +1100,11 @@ impl Engine for BambuStudio {
         false
     }
 
+    /// ConflictChecker.cpp 299-301
+    fn conflict_check_overlapping_lines(&self) -> bool {
+        true
+    }
+
     fn shared_objects_have_same_layer_heights(&self) -> bool {
         // Print.cpp 2220-2262
         true
