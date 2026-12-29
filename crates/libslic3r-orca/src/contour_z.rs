@@ -95,7 +95,7 @@ fn placed_mesh(this: &PrintObject) -> Option<IndexedMesh> {
     let mut trans = instance;
     trans[(2, 3)] = 0.0;
 
-    let mut its = indexed_triangle_set { vertices: Vec::new(), indices: Vec::new() };
+    let mut its = indexed_triangle_set { vertices: Vec::new(), indices: Vec::new(), ..Default::default() };
     // Model.cpp:1632-1672 `ModelObject::min_z`
     let mut min_z = f64::MAX;
     for (mesh, matrix) in &volumes {

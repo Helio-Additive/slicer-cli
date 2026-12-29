@@ -57,7 +57,7 @@ impl<'a> Reader<'a> {
                 Vector3::new(a, b, c)
             })
             .collect();
-        indexed_triangle_set { vertices, indices }
+        indexed_triangle_set { vertices, indices, ..Default::default() }
     }
     fn vecs(&mut self) -> Vec<Vec3f> {
         let n = self.usize();

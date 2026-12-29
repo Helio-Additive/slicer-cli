@@ -700,6 +700,9 @@ impl super::Print {
             .map(|k| self.applied_objects.iter().position(|&object| object == k).expect("a live object for every print object"))
             .collect();
         let before = applied.config().clone();
+        if applied.is_sequential_print() {
+            self.tell_skirt_brim();
+        }
         let plan = plan(applied, &mut self.objects, &first_of)?;
         self.take_regrouped_config(&before, applied)?;
         self.nozzle_group_result = applied.get_layered_nozzle_group_result();

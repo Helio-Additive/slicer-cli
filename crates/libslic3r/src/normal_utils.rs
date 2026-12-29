@@ -43,6 +43,8 @@ pub struct indexed_triangle_set {
     pub vertices: Vec<StlVertex>,
     /// Triangle vertex indices, matching C++ `std::vector<stl_triangle_vertex_indices>`.
     pub indices: Vec<StlTriangleVertexIndices>,
+    /// What the faces are, `std::vector<FaceProperty>`: only a project's marks (bbs_3mf.cpp 5783-5787), empty when it has none.
+    pub properties: Vec<crate::triangle_mesh::FaceProperty>,
 }
 
 /// `using Normal = Vec3f;`
@@ -278,6 +280,7 @@ mod tests {
                 Vec3f::new(0.0, 1.0, 0.0),
             ],
             indices: vec![Vec3crd::new(0, 1, 2)],
+            ..Default::default()
         }
     }
 

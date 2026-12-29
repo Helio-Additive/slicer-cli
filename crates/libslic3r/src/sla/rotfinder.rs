@@ -1110,6 +1110,7 @@ mod tests {
                 Vec3f::new(0.0, 1.0, 0.0),
             ],
             indices: vec![Vector3::new(0, 1, 2)],
+            ..Default::default()
         }
     }
 

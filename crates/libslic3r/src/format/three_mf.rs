@@ -3315,6 +3315,7 @@ impl<'a> _3MF_Importer<'a> {
                     ..=volume_data.last_triangle_id as usize]
                     .to_vec(),
                 vertices: Vec::new(),
+                ..Default::default()
             };
             let triangles_count = its.indices.len();
             if triangles_count == 0 {

@@ -1776,6 +1776,7 @@ fn slice_mesh_its(
                 let local = indexed_triangle_set {
                     vertices: mesh.vertices.iter().map(|p| StlVertex::new(p.x - ox, p.y - oy, p.z - oz)).collect(),
                     indices: mesh.indices.clone(),
+                    ..Default::default()
                 };
                 coplanar_edges(&local, &face_edge_ids, &trafo16)
             } else {
@@ -2333,7 +2334,7 @@ fn its_from_triangle_mesh(mesh: &TriangleMesh) -> indexed_triangle_set {
             StlTriangleVertexIndices::new(t[0] as i32, t[1] as i32, t[2] as i32)
         })
         .collect();
-    indexed_triangle_set { vertices, indices }
+    indexed_triangle_set { vertices, indices, ..Default::default() }
 }
 
 /// Slice a mesh at a single Z height, returning ExPolygons.

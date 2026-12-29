@@ -161,6 +161,9 @@ pub struct Print {
     /// Print.hpp:870
     status_callback: Option<Arc<dyn Fn(usize, &str) + Send + Sync>>,
 
+    /// The step psSkirtBrim has told its start, see [`Print::tell_skirt_brim`].
+    told_skirt_brim: std::sync::atomic::AtomicBool,
+
     /// Told of every object that is printed without supports and needs them; without it the print does not look.
     pub support_need_callback: Option<fn(&crate::support::support_need::SupportNeed)>,
     /// The objects it was told of.
@@ -880,6 +883,7 @@ impl Print {
             config: PrintConfig::default(),
             canceled: Arc::new(AtomicBool::new(false)),
             status_callback: None,
+            told_skirt_brim: Default::default(),
             support_need_callback: None,
             support_needs: Vec::new(),
             support_coverage_note: None,
@@ -6334,7 +6338,8 @@ impl Print {
         // }
         // TODO: Port entire skirt/brim phase
         // R1035: Print.cpp 2610.
-        self.set_status(70, "Generating skirt & brim");
+        self.tell_skirt_brim();
+        *self.told_skirt_brim.get_mut() = false;
         phase!("skirt+brim", {
             if let Some(applied) = applied.as_deref_mut().filter(|_| !finishes_applied_print) {
                 self.make_brim_of_applied(applied)?;
@@ -7498,6 +7503,14 @@ impl Print {
     pub fn set_status(&self, progress: usize, message: &str) {
         if let Some(ref callback) = self.status_callback {
             callback(progress, message);
+        }
+    }
+
+    /// The status with which the step psSkirtBrim starts (Print.cpp 2610). The tools of a print by object are planned in that
+    /// step (Print.cpp 2637), which may refuse them; here they are planned with the prime tower's, so the plan tells it first.
+    pub fn tell_skirt_brim(&self) {
+        if !self.told_skirt_brim.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            self.set_status(70, "Generating skirt & brim");
         }
     }
 

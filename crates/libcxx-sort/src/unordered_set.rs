@@ -27,6 +27,16 @@ pub fn unordered_order(hashes: &[usize]) -> Vec<usize> {
     table.list.iter().map(|(_, at)| *at).collect()
 }
 
+/// The order of a copy, `map = other`, of an `unordered_map` whose elements stand with these hashes in `begin()..end()`:
+/// `__assign_multi` puts every element behind those of its bucket.
+pub fn unordered_copy_order(hashes: &[usize]) -> Vec<usize> {
+    let mut table = HashTable::default();
+    for (at, hash) in hashes.iter().enumerate() {
+        table.insert_multi(*hash, at);
+    }
+    table.list.iter().map(|(_, at)| *at).collect()
+}
+
 /// `__constrain_hash`
 fn constrain_hash(h: usize, bc: usize) -> usize {
     if bc & (bc - 1) == 0 {
@@ -92,12 +102,24 @@ impl HashTable {
 
     /// `__emplace_unique_key_args` with `__node_insert_unique_perform` for an element that is not there.
     fn insert_new(&mut self, hash: usize, element: usize) {
+        self.grow_for_one();
+        let at = self.bucket_begin(hash).unwrap_or(0);
+        self.list.insert(at, (hash, element));
+    }
+
+    /// `__node_insert_multi` for an element that equals none of the table.
+    fn insert_multi(&mut self, hash: usize, element: usize) {
+        self.grow_for_one();
+        let bucket = constrain_hash(hash, self.bucket_count);
+        let last = self.list.iter().rposition(|(h, _)| constrain_hash(*h, self.bucket_count) == bucket);
+        self.list.insert(last.map_or(0, |last| last + 1), (hash, element));
+    }
+
+    fn grow_for_one(&mut self) {
         let bc = self.bucket_count;
         if self.list.len() + 1 > bc {
             self.rehash((2 * bc + usize::from(!is_hash_power2(bc))).max(self.list.len() + 1));
         }
-        let at = self.bucket_begin(hash).unwrap_or(0);
-        self.list.insert(at, (hash, element));
     }
 
     /// `__rehash_unique(n)` for an `n` above the number of buckets (`__do_rehash`): the list is walked once, and an

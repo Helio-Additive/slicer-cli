@@ -110,7 +110,7 @@ fn orient_model_matches_the_pin() {
         let vertices: Vec<Vec3f> = (0..nv).map(|_| Vec3f::new(r.f(), r.f(), r.f())).collect();
         let nf = r.usize();
         let indices = (0..nf).map(|_| nalgebra::Vector3::new(r.i32(), r.i32(), r.i32())).collect();
-        let its = indexed_triangle_set { vertices, indices };
+        let its = indexed_triangle_set { vertices, indices, ..Default::default() };
         let angle = r.i32();
         let ni = r.usize();
         let insts: Vec<Inst> = (0..ni).map(|_| Inst { offset: r.v3d(), rotation: r.v3d(), scale: r.v3d() }).collect();

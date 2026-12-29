@@ -12,6 +12,9 @@ turned   an object that uses the mesh of an earlier one, turned: OrcaSlicer turn
          (bbs_3mf.cpp 5377-5383; gate SHARED_MESH_SHIFT_BY_COMPONENT), the other two do not.
 cut      a custom G-code with a condition on `long_retraction_when_cut`, which is a truth value in all three
          (`ConfigOptionBools::get_at`).
+marked   triangles with a `face_property`, which the sliced project has again (bbs_3mf.cpp 5783-5787 and 8234-8244), and layers
+         with one filament, both and the other, which slice_info.config lists as an `unordered_map` has them (9362; gate
+         LAYER_FILAMENT_MAP_ORDER).
 
 Each is written as a sliced project too. "turned" has an object in the assembly view, whose matrix OrcaSlicer and Snapmaker
 Orca write as they read it (Model.hpp 1452 and 1307; gate ASSEMBLED_INSTANCE_AS_READ), and one with a part of its own there, which they take for the whole object
@@ -19,7 +22,7 @@ Orca write as they read it (Model.hpp 1452 and 1307; gate ASSEMBLED_INSTANCE_AS_
 filament switcher off (OrcaSlicer.cpp 1379-1382).
 
 data/projects_by_engine.json has what the C++ programs gave on one worker: the exit status, every G-code (SHA-256 and line
-count), the settings files in the sliced project (SHA-256) and the error lines. --record writes it, never from the Rust engine:
+count), the settings files and the meshes in the sliced project (SHA-256), its lists of the layers' filaments and the error lines. --record writes it, never from the Rust engine:
 
     python3 tests/rust-engine/projects_by_engine.py <C++ program> --record <engine>
 
@@ -50,6 +53,9 @@ def projects(settings):
            "filament_diameter": ["1.75"] * 2, "flush_volumes_matrix": ["0", "280", "280", "0"],
            "flush_volumes_vector": ["140"] * 4, "enable_prime_tower": "1"}
     layers = [{"parts": [(box(16, 16, 0, 1), PART, first), (box(16, 16, 1, 2), PART, second)], "at": middle}]
+    marked = [{"parts": [(box(16, 16, 0, 1), PART, first), (box(8, 16, 1, 2, -4), PART, first), (box(8, 16, 1, 2, 4), PART, second),
+                         (box(16, 16, 2, 3), PART, second)], "at": middle,
+               "paint": {(0, 1): ' face_property="3"', (0, 4): ' face_property="2 1.5"', (3, 2): ' face_property="7"'}}]
     fuzzy = [{"extruder": 1, "fuzzy_skin": kind, "fuzzy_skin_thickness": thickness, "fuzzy_skin_point_distance": distance}
              for kind, thickness, distance in (("external", "0.32", "0.8"), ("external", "0.12", "0.4"), ("none", "0.32", "0.8"),
                                                ("all", "0.22", "0.6"), ("allwalls", "0.17", "0.5"), ("external", "0.27", "0.3"))]
@@ -66,6 +72,7 @@ def projects(settings):
              "assembled": "0.71606199999999998 0 0 0 0.71606199999999998 0 0 2.71023e-08 0.85927399999999998 128 128 30",
              "uses": [(1, "0 1 0 -1 0 0 0 0 1 14 3 0", PART, first)]}]),
         "cut": dict(changed={"change_filament_gcode": condition + settings["change_filament_gcode"]}, stale=two, objects=layers),
+        "marked": dict(stale=two, objects=marked),
     }
 
 
@@ -90,6 +97,9 @@ def observe(command, engine, folder):
                 # Bambu Studio gives each part a random number.
                 text = re.sub(rb' uuid="[0-9a-f-]*"', b"", sliced.read("Metadata/" + name))
                 saved[name] = hashlib.sha256(text).hexdigest()
+            meshes = b"".join(sliced.read(name) for name in sliced.namelist() if name.startswith("3D/Objects/") and name.endswith(".model"))
+            saved["meshes"] = hashlib.sha256(re.sub(rb' p:UUID="[0-9a-f-]*"', b"", meshes)).hexdigest()
+            saved["layer filaments"] = re.findall(r"<layer_filament_list (.*) />", sliced.read("Metadata/slice_info.config").decode())
     return {"exit": run.returncode, "plates": plates, "saved": saved, "text": Fuzz.sentence(run.stdout + "\n" + run.stderr).replace(folder, "")}
 
 

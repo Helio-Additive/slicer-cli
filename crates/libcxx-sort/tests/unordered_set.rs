@@ -24,3 +24,22 @@ fn the_order_is_that_of_libcxx() {
     }
     assert_eq!(cases, 120);
 }
+
+/// `data/unordered_copy.txt`, written by `data/gen_unordered_copy.cpp`: the hashes of the keys that an `unordered_map` took,
+/// its order and the order of a copy.
+#[test]
+fn a_copy_has_the_order_of_libcxx() {
+    let numbers = |text: &str| text.split_whitespace().map(|v| v.parse().expect("a number")).collect::<Vec<usize>>();
+    let mut cases = 0;
+    for line in include_str!("data/unordered_copy.txt").lines() {
+        let mut parts = line.split('=').map(numbers);
+        let mut next = || parts.next().expect("a line of the program");
+        let (hashes, order, copy) = (next(), next(), next());
+        assert_eq!(libcxx_sort::unordered_order(&hashes), order, "{line}");
+        let of_order: Vec<usize> = order.iter().map(|&at| hashes[at]).collect();
+        let copied: Vec<usize> = libcxx_sort::unordered_copy_order(&of_order).into_iter().map(|at| order[at]).collect();
+        assert_eq!(copied, copy, "{line}");
+        cases += 1;
+    }
+    assert_eq!(cases, 200);
+}

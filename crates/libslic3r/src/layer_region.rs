@@ -163,22 +163,24 @@ impl LayerRegion {
         // LayerRegion.cpp:71-72 filament is 1 base
         let filament_idx = (wall_filament - 1) as usize;
 
-        // LayerRegion.cpp:74-87
-        let limited_speed = params.circle_compensation_speed[filament_idx];
-        let counter_speed_coef = params.counter_speed_coef[filament_idx];
-        let counter_diameter_coef = params.counter_diameter_coef[filament_idx];
-        let counter_compensate_coef = scale_(params.counter_compensate_coef[filament_idx]);
+        // LayerRegion.cpp:74-87. The C++ reads past the end of a list shorter than the filaments, where the 16 bytes of a
+        // one-entry list hold a zero.
+        let of_filament = |values: &[f64]| values.get(filament_idx).copied().unwrap_or(0.);
+        let limited_speed = of_filament(&params.circle_compensation_speed);
+        let counter_speed_coef = of_filament(&params.counter_speed_coef);
+        let counter_diameter_coef = of_filament(&params.counter_diameter_coef);
+        let counter_compensate_coef = scale_(of_filament(&params.counter_compensate_coef));
 
-        let hole_speed_coef = params.hole_speed_coef[filament_idx];
-        let hole_diameter_coef = params.hole_diameter_coef[filament_idx];
-        let hole_compensate_coef = scale_(params.hole_compensate_coef[filament_idx]);
+        let hole_speed_coef = of_filament(&params.hole_speed_coef);
+        let hole_diameter_coef = of_filament(&params.hole_diameter_coef);
+        let hole_compensate_coef = scale_(of_filament(&params.hole_compensate_coef));
 
-        let counter_limit_min_value = scale_(params.counter_limit_min_value[filament_idx]);
-        let counter_limit_max_value = scale_(params.counter_limit_max_value[filament_idx]);
-        let hole_limit_min_value = scale_(params.hole_limit_min_value[filament_idx]);
-        let hole_limit_max_value = scale_(params.hole_limit_max_value[filament_idx]);
+        let counter_limit_min_value = scale_(of_filament(&params.counter_limit_min_value));
+        let counter_limit_max_value = scale_(of_filament(&params.counter_limit_max_value));
+        let hole_limit_min_value = scale_(of_filament(&params.hole_limit_min_value));
+        let hole_limit_max_value = scale_(of_filament(&params.hole_limit_max_value));
 
-        let diameter_limit_value = scale_(params.diameter_limit[filament_idx]);
+        let diameter_limit_value = scale_(of_filament(&params.diameter_limit));
 
         // LayerRegion.cpp:89-124
         for surface in slices.surfaces.iter_mut() {

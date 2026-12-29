@@ -85,6 +85,7 @@ impl IndexedTriangleSet {
                 .iter()
                 .map(|f| Vec3i::new(f[0] as i32, f[1] as i32, f[2] as i32))
                 .collect(),
+            ..Default::default()
         }
     }
 }

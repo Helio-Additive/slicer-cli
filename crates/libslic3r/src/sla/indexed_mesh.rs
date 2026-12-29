@@ -934,7 +934,7 @@ mod tests {
             Vec3i::new(3, 0, 4),
             Vec3i::new(3, 4, 7), // left (x=0)
         ];
-        indexed_triangle_set { vertices, indices }
+        indexed_triangle_set { vertices, indices, ..Default::default() }
     }
 
     #[test]

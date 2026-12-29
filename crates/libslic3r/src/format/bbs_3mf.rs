@@ -1183,13 +1183,13 @@ pub(crate) fn apply_precise_seam_metadata<'m, E>(
 }
 
 /// C `atof(nptr)` == `strtod(nptr, NULL)`.
-fn atof(s: &str) -> f64 {
+pub(crate) fn atof(s: &str) -> f64 {
     objparser::strtod(s.as_bytes(), 0).0
 }
 
 /// C `atoi(nptr)`: skip leading C whitespace, optional sign, longest run of
 /// decimal digits; `0` when no conversion is performed.
-fn atoi(s: &str) -> i32 {
+pub(crate) fn atoi(s: &str) -> i32 {
     let bytes = s.as_bytes();
     let n = bytes.len();
     let mut i = 0;
@@ -7924,8 +7924,7 @@ impl _BBS_3MF_Importer {
                 its.vertices = sub_object.geometry.vertices.clone();
 
                 // BBS
-                // FIDELITY-NOTE: the crate's indexed_triangle_set has no `properties` (FaceProperty
-                // per face); the face_property strings read from the model are not attached.
+                its.properties = crate::triangle_mesh::FaceProperty::of_texts(&sub_object.geometry.face_properties);
 
                 let mut triangle_mesh = crate::model::ModelMesh::from_its_with_errors(its, volume_data.mesh_stats);
 
@@ -8160,7 +8159,8 @@ impl _BBS_3MF_Importer {
                 }
                 its.vertices = geometry.vertices[min_id as usize..=max_id as usize].to_vec();
 
-                // BBS — FIDELITY-NOTE: face properties are not attached (see _generate_volumes_new).
+                // BBS
+                its.properties = crate::triangle_mesh::FaceProperty::of_texts(&geometry.face_properties);
 
                 // rebase indices to the current vertices list
                 for face in its.indices.iter_mut() {
@@ -10389,8 +10389,11 @@ impl _BBS_3MF_Exporter {
                     write_fuzzy_skin(&mut output_buffer);
                 }
 
-                // BBS — FIDELITY-NOTE: `its.properties` (FaceProperty) is not carried by the crate's
-                // indexed_triangle_set, so no face_property attribute is written.
+                // BBS
+                let prop_str = its.properties.get(i).map(|property| property.to_string()).unwrap_or_default();
+                if !prop_str.is_empty() {
+                    output_buffer.push_str(&format!(" {FACE_PROPERTY_ATTR}=\"{prop_str}\""));
+                }
 
                 output_buffer.push_str("/>\n");
 
@@ -11933,17 +11936,34 @@ pub fn slice_warning_lines(stream: &mut String, plate_data: &PlateData) {
     }
 }
 
+/// The order in which `LayerFilaments`, an `unordered_map`, is written, as places in `sequences`: the export made the entries
+/// in the order of the layers (GCode.cpp 3721-3726), and the command line copied the map twice, into the plate's report
+/// (cli_plate_report.cpp 385) and into the project (cli_slice_export.cpp 55).
+/// Gate `LAYER_FILAMENT_MAP_ORDER`; `=0`: the newest entry first.
+fn order_of_layer_filaments(sequences: &[&[u32]]) -> Vec<usize> {
+    if !crate::faithful_gate("LAYER_FILAMENT_MAP_ORDER") {
+        return (0..sequences.len()).rev().collect();
+    }
+    // GCodeProcessor.hpp 180-188 `FilamentSequenceHash`
+    let hash = |sequence: &[u32]| sequence.iter().fold(0u64, |key, &f| key | 1u64.wrapping_shl(f)) as usize;
+    let mut order = libcxx_sort::unordered_order(&sequences.iter().map(|sequence| hash(sequence)).collect::<Vec<_>>());
+    for _ in 0..2 {
+        let copy = libcxx_sort::unordered_copy_order(&order.iter().map(|&at| hash(sequences[at])).collect::<Vec<_>>());
+        order = copy.into_iter().map(|at| order[at]).collect();
+    }
+    order
+}
+
 /// The filaments of the layers.
 pub fn layer_filament_lines(stream: &mut String, plate_data: &PlateData) {
     if plate_data.layer_filaments.is_empty() {
         return;
     }
     stream.push_str(&format!("    <{LAYER_FILAMENT_LISTS_TAG}>\n"));
-    // FIDELITY-NOTE: the C++ iterates an unordered_map, whose newest entry stands first as long as no two share a bucket; the
-    // entries were made in the order of the layers (GCode.cpp 3721-3726).
     let mut entries: Vec<(&Vec<u32>, &Vec<(i32, i32)>)> = plate_data.layer_filaments.iter().collect();
-    entries.sort_by_key(|(_, ranges)| std::cmp::Reverse(ranges.first().map(|range| range.0)));
-    for (sequence, ranges) in entries {
+    entries.sort_by_key(|(_, ranges)| ranges.first().map(|range| range.0));
+    for at in order_of_layer_filaments(&entries.iter().map(|(sequence, _)| sequence.as_slice()).collect::<Vec<_>>()) {
+        let (sequence, ranges) = entries[at];
         let mut key_stream = String::new();
         add_vector(&mut key_stream, sequence);
         let ranges = ranges.iter().map(|(first, last)| format!("{first} {last}")).collect::<Vec<_>>().join(",");

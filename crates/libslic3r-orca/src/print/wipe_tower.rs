@@ -216,6 +216,7 @@ fn make_step(live: &libslic3r::print::Print) -> Result<(WipeTowerStep, MadeTower
         }
     }
     if print.is_by_object() {
+        live.tell_skirt_brim();
         step.sequential = Some(sequential_orderings(&mut print)?);
     }
     made.brim_filaments = Some(brim_filaments(&print, &step.tool_ordering, step.sequential.as_ref()));

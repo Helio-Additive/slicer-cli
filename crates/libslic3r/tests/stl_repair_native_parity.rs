@@ -161,6 +161,7 @@ fn stl_repair_matches_admesh() {
         let its = libslic3r::normal_utils::indexed_triangle_set {
             vertices: sv.iter().map(|v| libslic3r::normal_utils::Vec3f::new(v[0], v[1], v[2])).collect(),
             indices: si.iter().map(|t| libslic3r::normal_utils::Vec3crd::new(t[0], t[1], t[2])).collect(),
+            ..Default::default()
         };
         let vol = libslic3r::triangle_mesh::its_volume(&its);
         bad("its_volume", format!("{:08x}", vol.to_bits()) == c.vol);

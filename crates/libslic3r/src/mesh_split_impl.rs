@@ -875,6 +875,7 @@ mod tests {
                 StlVertex::new(0.0, 1.0, 0.0),
             ],
             indices: vec![StlTriangleVertexIndices::new(0, 1, 2)],
+            ..Default::default()
         }
     }
 
@@ -893,6 +894,7 @@ mod tests {
                 StlTriangleVertexIndices::new(0, 1, 2),
                 StlTriangleVertexIndices::new(3, 4, 5),
             ],
+            ..Default::default()
         }
     }
 

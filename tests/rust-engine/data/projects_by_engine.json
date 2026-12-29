@@ -9,6 +9,11 @@
     ]
    },
    "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"5 9\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\""
+    ],
+    "meshes": "20a2590d8fa7d2eb54832058bbedd0829247e22a395491eba26cac28b2b16211",
     "model_settings.config": "81c15baf9095a03d01ddafcbda784aa2c9331cf87ba949ed9084a75a5a210a32",
     "project_settings.config": "e3092486c827d02d927feef23e13cfeec54c68365142d45d3f4832f72141f272"
    },
@@ -23,8 +28,33 @@
     ]
    },
    "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"5 9\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\""
+    ],
+    "meshes": "20a2590d8fa7d2eb54832058bbedd0829247e22a395491eba26cac28b2b16211",
     "model_settings.config": "81c15baf9095a03d01ddafcbda784aa2c9331cf87ba949ed9084a75a5a210a32",
     "project_settings.config": "e95ad8ed6991c2832e056d5bc30bb3083c95405af202b4649d4f890574747e5e"
+   },
+   "text": ""
+  },
+  "marked": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     6112,
+     "c8b5e6e5914ae3a5151ec9a18c8a9d030eb1706695b305f9022df98427967a6b"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"10 14\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\"",
+     "filament_list=\"0 1\" layer_ranges=\"5 9\""
+    ],
+    "meshes": "7d3f645421d02a2e2cf47329f046733fb592b5a96bf6de8ec510e97ff29a359c",
+    "model_settings.config": "98f83530a821aa76ea803912c3e60b7718ab21f13141f4edcefff72dd0186d64",
+    "project_settings.config": "f3bdd095040f149bb68c6cd408cf5525102c17333f39237a8e1c43a4b4f171dd"
    },
    "text": ""
   },
@@ -37,6 +67,10 @@
     ]
    },
    "saved": {
+    "layer filaments": [
+     "filament_list=\"0\" layer_ranges=\"0 9\""
+    ],
+    "meshes": "9e493d914f9a05e444530b007fc7e43156345b770de66ed0b5366ac205bc4a34",
     "model_settings.config": "645c4fe80737b3ab110b7928dd4f9e9d088508f236adc5aaaef40239cadfe857",
     "project_settings.config": "68ea6fcd319172880bd1bb406d98530f76e58591449866ac3d9d1c75f0c213d8"
    },
@@ -51,6 +85,10 @@
     ]
    },
    "saved": {
+    "layer filaments": [
+     "filament_list=\"0\" layer_ranges=\"0 9\""
+    ],
+    "meshes": "cee11eb675bd359255af6b28901efb9a6f2c3356c881f41d21dc5547a7be3be4",
     "model_settings.config": "9bf135eab35539bc582ce3b1966681bbfaf27a9d281fa23774fb1c14ecbf54f7",
     "project_settings.config": "660f3245d3962624f5ce51df8875bf262bc9baf96026afc4c9690ab37fe29403"
    },
@@ -67,6 +105,11 @@
     ]
    },
    "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"5 9\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\""
+    ],
+    "meshes": "20a2590d8fa7d2eb54832058bbedd0829247e22a395491eba26cac28b2b16211",
     "model_settings.config": "474ea843f5226198a8865037e8db08deab5fc59f7de7bf9bce079ae25ffb6865",
     "project_settings.config": "2554616e38c738b09b8374b083d329527b7d6fe20fe4abca4a0bb043bd7672fa"
    },
@@ -81,8 +124,33 @@
     ]
    },
    "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"5 9\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\""
+    ],
+    "meshes": "20a2590d8fa7d2eb54832058bbedd0829247e22a395491eba26cac28b2b16211",
     "model_settings.config": "474ea843f5226198a8865037e8db08deab5fc59f7de7bf9bce079ae25ffb6865",
     "project_settings.config": "2c37355521489d52a1caedf04191a763dd4120b7c0acfba98cf994c828dc8f72"
+   },
+   "text": ""
+  },
+  "marked": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     6533,
+     "e2c1f2f7ce3cfe4f443744d421cdd2d48d3857ff149875e09ce766d3d65a1f00"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"10 14\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\"",
+     "filament_list=\"0 1\" layer_ranges=\"5 9\""
+    ],
+    "meshes": "7d3f645421d02a2e2cf47329f046733fb592b5a96bf6de8ec510e97ff29a359c",
+    "model_settings.config": "34828ea50d0069b391b39a454205c95c327ca4df48f8ca1c0456a284ea28a2a2",
+    "project_settings.config": "4e38c56932cad5915014f3e0ac395034a44b10eb0eb456aae6134b730c14889e"
    },
    "text": ""
   },
@@ -95,6 +163,10 @@
     ]
    },
    "saved": {
+    "layer filaments": [
+     "filament_list=\"0\" layer_ranges=\"0 9\""
+    ],
+    "meshes": "9e493d914f9a05e444530b007fc7e43156345b770de66ed0b5366ac205bc4a34",
     "model_settings.config": "d9b9bbd7ea3659bfce50f1d83a28c1973ffe19c9b96a7c985cef15f82467b7c6",
     "project_settings.config": "538fd6a14a4f73096bd0d15129560e52a06c0d84ee4ff09e75c17a5366166518"
    },
@@ -109,6 +181,10 @@
     ]
    },
    "saved": {
+    "layer filaments": [
+     "filament_list=\"0\" layer_ranges=\"0 9\""
+    ],
+    "meshes": "cee11eb675bd359255af6b28901efb9a6f2c3356c881f41d21dc5547a7be3be4",
     "model_settings.config": "804846548135fd49165888d4582ea53d7c5236ab530f3370a4322c0449168dee",
     "project_settings.config": "1df5f6080c03fcc737f3443f1596b125967f716b7749b01ab4547d38b49ec45f"
    },
@@ -125,6 +201,8 @@
     ]
    },
    "saved": {
+    "layer filaments": [],
+    "meshes": "d8c5fdaf9dfd4fab4a77814ebe6d7ff636b5beda684254f63d9010fa6047760b",
     "model_settings.config": "0651cd4cdbe4d76e74160ab2970d23125805774b55fd66d0a3b3d5ca20bcbda8",
     "project_settings.config": "3ea5b4350efc89de0a0fbeb745c69aca7835a2fa892c34322b72fdfbb2aa3b00"
    },
@@ -139,7 +217,25 @@
     ]
    },
    "saved": {
+    "layer filaments": [],
+    "meshes": "d8c5fdaf9dfd4fab4a77814ebe6d7ff636b5beda684254f63d9010fa6047760b",
     "model_settings.config": "0651cd4cdbe4d76e74160ab2970d23125805774b55fd66d0a3b3d5ca20bcbda8",
+    "project_settings.config": "3b2ff9324ac42774b446d260fb18a53e65c9d0fa4ea0e3ad5b6efc3c42acbf63"
+   },
+   "text": ""
+  },
+  "marked": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     4111,
+     "f818b13ae4f99f16f5009fb0b71d04c3a690de90762c3d5e0cb337df9624f5bd"
+    ]
+   },
+   "saved": {
+    "layer filaments": [],
+    "meshes": "2ddbd92e40fb378f60c8c941e0e55153cf3f80d8eac7c639bdccd563a839fd21",
+    "model_settings.config": "fffc147a4fcaf5f25c64bba9f6e0797032c3e48c9526bba89adbeee3441cb1ed",
     "project_settings.config": "3b2ff9324ac42774b446d260fb18a53e65c9d0fa4ea0e3ad5b6efc3c42acbf63"
    },
    "text": ""
@@ -153,6 +249,8 @@
     ]
    },
    "saved": {
+    "layer filaments": [],
+    "meshes": "d21ad7dc0d6466a672331d556d425de6239b80340f1903b7da120489a8f01079",
     "model_settings.config": "079844458efa32d5fe77cf3a13e78b10c51521e67191b0f1a0aa186201f4876f",
     "project_settings.config": "09f831ead83217594d40b14f60adaa09774cce8d63f82b406c935d814b05b0d1"
    },
@@ -167,6 +265,8 @@
     ]
    },
    "saved": {
+    "layer filaments": [],
+    "meshes": "f517216f412af88f4728bac9dc15144618047d9cb73d1128b9cb1a173c358790",
     "model_settings.config": "3bd58f3fec16a05dc8738f196cfc8cd310145300c185646e3e8276fd3e8f60ad",
     "project_settings.config": "d9c2fe89efd6152342fd5f8de5626f709b9cc255d992979aaafcf4487e4ca84d"
    },

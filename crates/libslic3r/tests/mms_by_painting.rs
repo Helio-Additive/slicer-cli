@@ -43,6 +43,7 @@ fn by_painting_one_side_segments_a_subregion() {
             Vec3f::new(-s, -s, 1.0),
         ],
         indices: vec![Vec3crd::new(0, 1, 2), Vec3crd::new(0, 2, 3)],
+        ..Default::default()
     };
     let painted = vec![(1u8, quad)];
 

@@ -19,7 +19,7 @@ fn coplanar_edges_of_the_cpp() {
         let indices = triples(next().map(|w| w.parse().unwrap()).collect());
         let edges = triples(next().map(|w| w.parse().unwrap()).collect());
         let flags: Vec<bool> = next().next().unwrap().bytes().map(|b| b == b'1').collect();
-        let its = indexed_triangle_set { vertices: vertices.chunks_exact(3).map(|v| StlVertex::new(v[0], v[1], v[2])).collect(), indices };
+        let its = indexed_triangle_set { vertices: vertices.chunks_exact(3).map(|v| StlVertex::new(v[0], v[1], v[2])).collect(), indices, ..Default::default() };
         assert!(its_face_edge_ids(&its) == edges, "{head} {cases}: the edges");
         let found = coplanar_edges(&its, &edges, &trafo.try_into().unwrap());
         assert_eq!(found, flags, "case {cases}");

@@ -1360,6 +1360,7 @@ pub fn compute_global_occlusion_from(po: &PrintObject, initial_visibility: Initi
                 .iter()
                 .map(|i| Vec3crd::new(i.x, i.y, i.z))
                 .collect(),
+                ..Default::default()
         };
         // SeamPlacer.cpp:598 — its_short_edge_collpase(triangle_set, fast_decimation_...).
         if std::env::var("OCCDBG").is_ok() {
@@ -1625,8 +1626,8 @@ fn occlusion_set_from_volumes(po: &PrintObject) -> Option<(indexed_triangle_set,
         )
     };
     let fix_left_handed = crate::engine::engine().seam_placer_reads_exact_paint();
-    let mut triangle_set = NuIts { vertices: Vec::new(), indices: Vec::new() };
-    let mut negative_volumes_set = NuIts { vertices: Vec::new(), indices: Vec::new() };
+    let mut triangle_set = NuIts { vertices: Vec::new(), indices: Vec::new(), ..Default::default() };
+    let mut negative_volumes_set = NuIts { vertices: Vec::new(), indices: Vec::new(), ..Default::default() };
     for (mesh, matrix, negative) in volumes {
         let dst = if *negative { &mut negative_volumes_set } else { &mut triangle_set };
         // its_merge (TriangleMesh.cpp:1827-1837)

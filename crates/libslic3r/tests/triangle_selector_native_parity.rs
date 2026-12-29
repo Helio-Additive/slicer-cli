@@ -83,7 +83,7 @@ impl<'a> Tok<'a> {
         let vertices: Vec<Vec3f> = (0..nv).map(|_| self.v3()).collect();
         let nf = self.u();
         let indices: Vec<Vec3i> = (0..nf).map(|_| Vec3i::new(self.i(), self.i(), self.i())).collect();
-        indexed_triangle_set { vertices, indices }
+        indexed_triangle_set { vertices, indices, ..Default::default() }
     }
     fn data(&mut self) -> Data {
         let n = self.u();

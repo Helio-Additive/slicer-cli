@@ -6,7 +6,7 @@
 pub mod nth_element;
 pub use nth_element::libcxx_nth_element;
 pub mod unordered_set;
-pub use unordered_set::{unordered_order, LibcxxUnorderedSet};
+pub use unordered_set::{unordered_copy_order, unordered_order, LibcxxUnorderedSet};
 
 // ---------------------------------------------------------------------------
 // `std::sort` as libc++ implements it (`<__algorithm/sort.h>`, the `__introsort`

@@ -990,6 +990,7 @@ impl<'a> AMFParserContext<'a> {
                         indices: std::mem::take(&mut self.volume_facets),
                         vertices: self.object_vertices[min_id as usize..=max_id as usize]
                             .to_vec(),
+                            ..Default::default()
                     };
                     // AMF.cpp:651 — its_compactify_vertices(its); (shrink_to_fit defaults to true)
                     its_compactify_vertices(&mut its, true);

@@ -984,6 +984,7 @@ fn its_from(indices: Vec<[i32; 3]>, vertices: Vec<[f32; 3]>) -> indexed_triangle
             .into_iter()
             .map(|v| StlVertex::new(v[0], v[1], v[2]))
             .collect(),
+            ..Default::default()
     }
 }
 
@@ -3316,6 +3317,41 @@ impl Default for FaceProperty {
     }
 }
 
+impl FaceProperty {
+    /// admesh/stl.h:179-189 `to_string()`: nothing for a normal face
+    pub fn to_string(&self) -> String {
+        if matches!(self.type_, EnumFaceTypes::ENormal | EnumFaceTypes::EMaxNumFaceTypes) {
+            return String::new();
+        }
+        let mut str = (self.type_ as i32).to_string();
+        if self.area != 0. {
+            str.push_str(&format!(" {:.6}", self.area));
+        }
+        str
+    }
+
+    /// admesh/stl.h:191-217 `from_string()`
+    pub fn from_string(str: &str) -> Self {
+        let type_ = match crate::format::bbs_3mf::atoi(str) {
+            1 => EnumFaceTypes::ESmallOverhang,
+            2 => EnumFaceTypes::ESmallHole,
+            3 => EnumFaceTypes::EExteriorAppearance,
+            _ => return Self::default(),
+        };
+        let area = str.split_once(' ').map_or(0., |(_, area)| crate::format::bbs_3mf::atof(area));
+        Self { type_, area }
+    }
+
+    /// bbs_3mf.cpp:5783-5787: the properties of a mesh from the texts of its triangles. A mesh whose texts are all empty
+    /// keeps no list; every face of it is a normal one.
+    pub fn of_texts(texts: &[String]) -> Vec<Self> {
+        if texts.iter().all(String::is_empty) {
+            return Vec::new();
+        }
+        texts.iter().map(|text| Self::from_string(text)).collect()
+    }
+}
+
 /// Mesh statistics, mirroring the relevant subset of `stl_stats`.
 ///
 /// admesh/stl.h:101-150
@@ -3461,6 +3497,7 @@ impl TriangleMesh {
         let its = indexed_triangle_set {
             vertices: vertices.iter().map(|v| StlVertex::new(v[0], v[1], v[2])).collect(),
             indices: indices.iter().map(|t| StlTriangleVertexIndices::new(t[0], t[1], t[2])).collect(),
+            ..Default::default()
         };
         if (its_volume(&its) as f64) < 0.0 {
             // its_flip_triangles: std::swap(face(1), face(2))

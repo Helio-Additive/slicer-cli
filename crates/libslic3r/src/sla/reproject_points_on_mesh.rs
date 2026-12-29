@@ -139,6 +139,7 @@ mod tests {
                 Vec3f::new(0.0, 10.0, 0.0),
             ],
             indices: vec![Vec3i::new(0, 1, 2)],
+            ..Default::default()
         };
         let mesh = IndexedMesh::new(&its, false);
 
