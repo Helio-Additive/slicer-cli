@@ -57,6 +57,12 @@ pub fn emit_event(event: &Value) {
 /// Gate CLI_NOTED_WARNINGS_OF_PLATES (faithful): the warning is kept for its plate's result, and held whole while the records
 /// are. `=0`: result.json leaves it out, and the sentence of a held record is said at once.
 pub(super) fn announce_noted_warning(event: &Value) {
+    let mut said = said_ahead();
+    if let Some(at) = said.iter().position(|said| said == event) {
+        said.remove(at);
+        return;
+    }
+    drop(said);
     emit_event(event);
     if crate::faithful_gate("CLI_NOTED_WARNINGS_OF_PLATES") {
         let plate_id = event["plate_id"].as_i64().unwrap_or(1);
@@ -67,6 +73,25 @@ pub(super) fn announce_noted_warning(event: &Value) {
         }
     }
     eprintln!("Warning: {}", event["message"].as_str().unwrap_or_default());
+}
+
+/// The noted warnings of a project whose settings are checked before it moves to another bed: the plate's own check comes to them
+/// once more.
+static SAID_AHEAD: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+
+fn said_ahead() -> std::sync::MutexGuard<'static, Vec<Value>> {
+    SAID_AHEAD.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Says the noted warnings among the `held` records.
+pub(super) fn say_noted_warnings(held: Vec<String>) {
+    for record in held {
+        let event = record.trim().strip_prefix("[[SLICER_EVENT]] ").and_then(|event| serde_json::from_str::<Value>(event).ok());
+        if let Some(event) = event.filter(|event| event["tag"] == "InvalidValuesNoted") {
+            announce_noted_warning(&event);
+            said_ahead().push(event);
+        }
+    }
 }
 
 /// `PlateWarnings::noted`: what the settings check noted of each plate.
@@ -88,8 +113,24 @@ pub(super) fn recorded_config_substitutions() -> std::sync::MutexGuard<'static, 
     RECORDED_CONFIG_SUBSTITUTIONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// cli_result_json.hpp:78-84 `PlateOutcome::printer_preset`, `process_preset`, `filament_presets`: the presets picked by name,
+/// from the engine's own.
+pub(super) static NAMED_PRESETS: std::sync::Mutex<(String, String, Vec<String>)> = std::sync::Mutex::new((String::new(), String::new(), Vec::new()));
+
+/// cli_load_slice_inputs.cpp:314-327: result.json of the run names them from here on.
+pub fn record_named_presets(printer: String, process: String, filaments: Vec<String>) {
+    *NAMED_PRESETS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = (printer, process, filaments);
+}
+
+/// cli_result_json.cpp:327-345: what result.json says of `--switch-process`.
+pub(super) static PROCESS_SWITCH: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+
+pub fn record_process_switch(switch: serde_json::Value) {
+    *PROCESS_SWITCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(switch);
+}
+
 /// cli_engine_events.cpp:132-170 `emit_config_substitutions`: one record for every substitution, then one with the unknown keys.
-pub(super) fn emit_config_substitutions(context: &ConfigSubstitutionContext, source: &str) {
+pub fn emit_config_substitutions(context: &ConfigSubstitutionContext, source: &str) {
     for sub in &context.substitutions {
         let opt_key = sub.opt_def.map(|d| d.opt_key.clone()).unwrap_or_default();
         let shown = sub.opt_def.map_or("<unknown>", |d| d.opt_key.as_str());

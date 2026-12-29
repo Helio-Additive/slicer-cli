@@ -28,6 +28,9 @@ pub type CoplanarEdges = fn(&crate::normal_utils::indexed_triangle_set, &[crate:
 pub type LoadProjectSettings =
     fn(crate::app_slice::project_load::ProjectLoad<'_>) -> Result<crate::app_slice::project_load::LoadedSettings, crate::app_slice::project_load::ProjectRefusal>;
 
+/// The answer to [`Engine::front_end_trims_filaments_for_switch`]: whether it changed the settings.
+pub type TrimFilamentsForSwitch = fn(&mut DynamicPrintConfig, crate::app_slice::TrimForSwitch<'_>) -> Result<bool, String>;
+
 /// What the readers of a 3MF project (Format/bbs_3mf.cpp `_BBS_3MF_Importer`) do differently.
 #[derive(Clone, Copy, Debug)]
 pub struct ProjectReader {
@@ -811,6 +814,13 @@ pub trait Engine: Send + Sync {
     /// `apply_explicit_nozzle_mapping`, with the options `filament_map_mode` and `filament_nozzle_map`).
     fn front_end_maps_filaments_to_nozzles(&self) -> bool;
 
+    /// TriangleSelector.hpp or Model.hpp, `EnforcerBlockerType::ExtruderMax`: the last filament a model can print with.
+    fn last_filament(&self) -> i32;
+
+    /// How the command line takes `--filament-map` and its mode (src/cli_filament_map.cpp); `None` where the engine's plates
+    /// carry no map.
+    fn front_end_filament_map_rules(&self) -> Option<crate::app_slice::FilamentMapRules>;
+
     /// Whether a filament has values for several extruder variants, which `filament_extruder_variant` and
     /// `filament_self_index` name (Print.cpp `update_filament_self_index_cache`).
     fn filament_has_extruder_variants(&self) -> bool;
@@ -834,6 +844,10 @@ pub trait Engine: Send + Sync {
     /// from that one (the same function; the two differ from three nozzles on).
     fn nozzles_after_the_last_used_ascend(&self) -> bool;
 
+    /// What the front end does with the filaments of a project that moved to another printer (cli_plate_print.cpp:337-347).
+    /// `None`: they all stay.
+    fn front_end_trims_filaments_for_switch(&self) -> Option<TrimFilamentsForSwitch>;
+
     /// Whether the front end turns off the prime tower of a plate that prints one filament (cli_plate_settings.cpp
     /// `disable_unused_prime_tower`).
     fn front_end_disables_unused_prime_tower(&self) -> bool;
@@ -844,7 +858,7 @@ pub trait Engine: Send + Sync {
 
     /// The prime tower of a plate with two filaments and more as the front end estimates it for its refusals
     /// (cli_plate_arrange.cpp `downward_plate_bbox`). `None`: the plate prints none.
-    fn front_end_prime_tower_box(&self, model: &crate::model::Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<crate::app_slice::PrimeTowerBox>;
+    fn front_end_prime_tower_box(&self, model: &crate::model::Model, config: &DynamicPrintConfig, plate_index: usize, bed: &crate::app_slice::TowerBed) -> Option<crate::app_slice::PrimeTowerBox>;
 
     /// Whether the plate's bed check reads each extruder's own area (`extruder_printable_area` and
     /// `extruder_printable_height`; cli_plate_arrange.cpp `check_objects_inside_bed`, cli_filament_map.cpp
@@ -1371,8 +1385,6 @@ impl Default for PrintApplySettings {
 /// A prime tower that was fitted into its plate. The command line checks the plate's objects against the bed before it
 /// fits the tower, and tells of a tower that moved after that.
 pub struct FittedTower {
-    /// `wipe_tower_x` and `wipe_tower_y` before.
-    pub saved: [Vec<f64>; 2],
     /// The event of a tower that moved.
     pub moved: Option<serde_json::Value>,
 }
@@ -2075,6 +2087,19 @@ mod bambu_pin {
         fn front_end_maps_filaments_to_nozzles(&self) -> bool {
             true
         }
+        fn last_filament(&self) -> i32 {
+            i32::from(crate::triangle_selector::EnforcerBlockerType::extruder_max().0)
+        }
+        fn front_end_filament_map_rules(&self) -> Option<crate::app_slice::FilamentMapRules> {
+            Some(crate::app_slice::FilamentMapRules {
+                bambu_lab_printers_only: false,
+                rack_from_flags: true,
+                as_print_apply_reads: false,
+                plate_map_is_reported: false,
+                plate_filaments: crate::app_slice::plate_filaments,
+                plate_refusal: |_, _, _| None,
+            })
+        }
         fn filament_has_extruder_variants(&self) -> bool {
             true
         }
@@ -2093,6 +2118,9 @@ mod bambu_pin {
         fn nozzles_after_the_last_used_ascend(&self) -> bool {
             true
         }
+        fn front_end_trims_filaments_for_switch(&self) -> Option<super::TrimFilamentsForSwitch> {
+            None
+        }
         fn front_end_disables_unused_prime_tower(&self) -> bool {
             true
         }
@@ -2102,8 +2130,8 @@ mod bambu_pin {
         fn front_end_puts_towers_inside_plate(&self) -> bool {
             true
         }
-        fn front_end_prime_tower_box(&self, model: &crate::model::Model, config: &crate::print_config::config_def::DynamicPrintConfig, plate_index: usize) -> Option<crate::app_slice::PrimeTowerBox> {
-            crate::app_slice::bambu_prime_tower_box(model, config, plate_index)
+        fn front_end_prime_tower_box(&self, model: &crate::model::Model, config: &crate::print_config::config_def::DynamicPrintConfig, plate_index: usize, bed: &crate::app_slice::TowerBed) -> Option<crate::app_slice::PrimeTowerBox> {
+            crate::app_slice::bambu_prime_tower_box(model, config, plate_index, bed)
         }
         fn front_end_checks_extruder_areas(&self) -> bool {
             true

@@ -39,6 +39,16 @@ impl ProjectPlan {
     }
 }
 
+/// What the settings files of the run did to the project's printer, for the arrangement a change of the extruder's clearances asks for
+/// (src/cli_slice_plate.cpp:504-530).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MovedProject {
+    /// How the new printer's bed differs from the project's (`RunSettings::shrink_to_new_bed`).
+    pub shrink_to_new_bed: i32,
+    /// The run names a printer of another system preset than the project's.
+    pub other_system_printer: bool,
+}
+
 /// The plates of the project as the file has them (`RunPlatePlan::plan_file_config` and the ones beside it).
 pub struct ProjectPlates<'a> {
     pub(super) layout: PlateLayout<'a>,
@@ -47,6 +57,7 @@ pub struct ProjectPlates<'a> {
     pub is_bbl_3mf: bool,
     /// The settings as the file states them (`ProjectFacts` reads the old printer's from them).
     pub file_config: &'a DynamicPrintConfig,
+    pub moved: MovedProject,
     /// The plates are those of `--load-assemble-list`.
     pub assembled: Option<AssembledRun<'a>>,
 }
@@ -82,7 +93,7 @@ impl AssembledRun<'_> {
     /// (PartPlateList::compute_origin, PartPlate.cpp 4306-4341), now that the bed is known.
     pub fn place(&self, model: &mut Model, config: &DynamicPrintConfig) -> ProjectPlan {
         let version = crate::semver::Semver::default();
-        let grid = PlateLayout::new(config, &version, self.plates.len());
+        let grid = PlateLayout::of_settings(config, &version, self.plates.len());
         let mut plan = ProjectPlan { file_plate_count: self.plates.len(), ..Default::default() };
         let mut next = 0;
         for (index, plate) in self.plates.iter().enumerate() {

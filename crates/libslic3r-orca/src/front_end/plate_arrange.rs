@@ -9,7 +9,7 @@ use crate::gcode::wipe_tower_estimate::{
 use crate::print_config::bed_exclude::get_shared_poly;
 use crate::print_config::enums::{BrimType, WipeTowerWallType};
 use libslic3r::app_slice::cli_plate_plan::{set_tower_of_plate, PlacedTower, ProjectTowers, MAX_PLATE_COUNT};
-use libslic3r::app_slice::{box_of_bed_and_objects, cli_tower_reach_box, ArrangeTower, PrimeTowerBox};
+use libslic3r::app_slice::{box_of_bed_and_objects, cli_tower_reach_box, ArrangeTower, PrimeTowerBox, TowerBed};
 use libslic3r::bounding_box::{BoundingBox, BoundingBoxf, BoundingBoxf3};
 use libslic3r::config::{ostream_double, CfgResult, ConfigBase, ConfigEnum, ConfigOptionFloats, ConfigOptionPointsGroups, ConfigOptionResolver};
 use libslic3r::engine::FittedTower;
@@ -124,21 +124,21 @@ pub fn arrange_tower(
 
 /// cli_plate_arrange.cpp:239-278, in `downward_plate_bbox` (check_plate_wipe_tower, OrcaSlicer.cpp:4560-4621): the tower of the
 /// plate with its brim on the sides only. A belt printer has none.
-pub fn prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<PrimeTowerBox> {
+pub fn prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: usize, bed: &TowerBed) -> Option<PrimeTowerBox> {
     if config.boolean("belt_printer") {
         return None;
     }
     let filaments = real_filaments(config, plate_extruders(config, Some(model), plate_index as i32 + 1));
-    if filaments.len() <= 1 {
+    if filaments.len() <= 1 && !bed.smooth_timelapse {
         return None;
     }
-    let footprint = plate_tower_footprint(model, config, filaments.into_iter().collect(), Some((&box_of_bed_and_objects(config, model), &[])));
+    let footprint = plate_tower_footprint(model, config, filaments.into_iter().collect(), Some((&bed.plate_box, &bed.exclude_boxes)));
     let (wipe_x, wipe_y) = (config.float_at("wipe_tower_x", plate_index) as f32, config.float_at("wipe_tower_y", plate_index) as f32);
     let brim_width = footprint.brim_width as f32;
     Some(PrimeTowerBox {
-        size: Vec2d::new(
-            wipe_x as f64 + footprint.width + brim_width as f64 - (wipe_x - brim_width) as f64,
-            wipe_y as f64 + footprint.depth - wipe_y as f64,
+        bbox: BoundingBoxf3::new_from_points(
+            Vec3d::new((wipe_x - brim_width) as f64, wipe_y as f64, 0.),
+            Vec3d::new(wipe_x as f64 + footprint.width + brim_width as f64, wipe_y as f64 + footprint.depth, 0.),
         ),
         rib_wall: config.int("wipe_tower_wall_type") == WipeTowerWallType::WtwRib.to_int(),
         volume_setting: "prime_volume",
@@ -429,7 +429,6 @@ pub(super) fn fit_plate_tower_before_slice(config: &mut DynamicPrintConfig, mode
         return Ok(None); // a plate that prints no tower
     }
     let plate_size = ((bed.max.x - bed.min.x) as i32, (bed.max.y - bed.min.y) as i32);
-    let saved = ["wipe_tower_x", "wipe_tower_y"].map(|key| config.floats(key).to_vec());
     let fit = orca_tower_polygon(config, plate_index, &footprint, plate_size, Some(model));
     for (key, place) in [("wipe_tower_x", fit.place.0), ("wipe_tower_y", fit.place.1)] {
         if let Some(opt) = config.option_mut(key, true)?.and_then(|opt| opt.as_any_mut().downcast_mut::<ConfigOptionFloats>()) {
@@ -463,5 +462,5 @@ pub(super) fn fit_plate_tower_before_slice(config: &mut DynamicPrintConfig, mode
             "to": [fit.place.0 as f64, fit.place.1 as f64],
         })
     });
-    Ok(Some(FittedTower { saved, moved }))
+    Ok(Some(FittedTower { moved }))
 }

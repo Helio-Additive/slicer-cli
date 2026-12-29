@@ -4,7 +4,9 @@
 
 use libslic3r::cli_config_def::DynamicPrintAndCliConfig;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
+use libslic3r::config::{ConfigBase, ConfigOptionResolver};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 /// One run's options (cli_options.hpp 19-106).
 #[derive(Clone)]
@@ -254,4 +256,88 @@ pub struct ModeArgs {
     pub config_schema: bool,
     /// The calibration flags.
     pub calib: CalibOptions,
+}
+
+/// part B: where the settings of a run come from, of [`CliOptions`].
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub struct PartBOptions {
+    /// `--printer-preset`, `--process-preset`, `--filament-preset`
+    pub(crate) presets: crate::cli_named_presets::NamedPresets,
+    /// `--machine`, `--process`, `--filament`: settings files of one kind
+    pub(crate) machine_config: Option<PathBuf>,
+    pub(crate) process_config: Option<PathBuf>,
+    pub(crate) filament_config: Option<PathBuf>,
+    /// `--user-presets`, one for each time it is given
+    pub(crate) user_presets: Vec<String>,
+    /// `--load-settings`, `--load-filaments`, `--load-defaultfila`, `--uptodate` and its files, `--switch-process`
+    pub(crate) merge: crate::cli_load_settings::MergeFlags,
+    /// `--allow-newer-file` and `--allow-mix-temp`, the switch given, and `--allow-substitution`
+    pub(crate) allow_newer_file: bool,
+    pub(crate) allow_mix_temp: Option<bool>,
+    pub(crate) allow_substitution: bool,
+    /// `--replace-filament`, each filament and the one in its place
+    pub(crate) replace_filaments: Vec<(i32, i32)>,
+    /// `--load-filament-ids`, one filament for each model file
+    pub(crate) load_filament_ids: Vec<i32>,
+    /// `--downward-check` and `--downward-settings`
+    pub(crate) downward_check: bool,
+    pub(crate) downward_settings: Vec<String>,
+}
+
+impl PartBOptions {
+    pub(crate) fn of(o: &CliOptions) -> Self {
+        let switch = |key: &str| o.given_flag(key).then(|| o.cli.opt_bool(key));
+        let values = |key: &str| o.given_flag(key).then(|| o.cli.option(key)?.vector_values_any()).flatten();
+        let files = |key: &str| values(key).and_then(|files| files.downcast_ref::<Vec<String>>()).cloned().unwrap_or_default();
+        let numbers = |key: &str| values(key).and_then(|numbers| numbers.downcast_ref::<Vec<i32>>()).cloned().unwrap_or_default();
+        let file = |path: &String| (!path.is_empty()).then(|| PathBuf::from(path));
+        let engine = crate::engine_choice::current();
+        Self {
+            presets: crate::cli_named_presets::NamedPresets {
+                printer: o.printer_preset.clone(),
+                process: o.process_preset.clone(),
+                filaments: o.filament_presets.clone(),
+            },
+            machine_config: file(&o.machine_config),
+            process_config: file(&o.process_config),
+            filament_config: file(&o.filament_config),
+            user_presets: o.user_presets.clone(),
+            merge: crate::cli_load_settings::MergeFlags {
+                load_settings: files("load_settings"),
+                load_filaments: files("load_filaments"),
+                uptodate_settings: files("uptodate_settings"),
+                uptodate_filaments: files("uptodate_filaments"),
+                uptodate: switch("uptodate"),
+                load_defaultfila: switch("load_defaultfila"),
+                switch_process: switch("switch_process"),
+                skip_modified_gcodes: switch("skip_modified_gcodes"),
+                enable_timelapse: switch("enable_timelapse"),
+                old_to_new_filament_map: numbers("old_to_new_filament_map"),
+                given_lists: ["load_settings", "load_filaments", "uptodate_settings", "uptodate_filaments"].iter().any(|key| o.given_flag(key)),
+                preset_switch: o.preset_switch,
+                estimate_mode: engine.is_bambu() && o.flag("estimate_mode", false),
+            },
+            allow_newer_file: o.allow_newer_file,
+            allow_mix_temp: if engine.is_snapmaker() { o.allow_mix_temp.then_some(true) } else { switch("allow_mix_temp") },
+            allow_substitution: o.allow_substitution,
+            replace_filaments: o.replace_filaments.clone(),
+            load_filament_ids: numbers("load_filament_ids"),
+            downward_check: o.flag("downward_check", false),
+            downward_settings: files("downward_settings"),
+        }
+    }
+
+    /// cli_command_line.cpp:820-830 and cli_run_steps.cpp:486-489, with what the engines are told of `--allow-mix-temp`
+    /// (cli_slice_run.cpp:481-490, cli_plate_print.cpp:627-639).
+    pub(crate) fn allows(&self) -> libslic3r::app_slice::Allows {
+        if let Some(allow) = self.allow_mix_temp {
+            match crate::engine_choice::current().name {
+                "bambu" => libslic3r::app_slice::emit_event(&serde_json::json!({"event": "warning", "tag": "AllowMixTempIgnored",
+                    "message": "--allow-mix-temp has no effect: Bambu Studio 2.9.1 has no plate-level temperature-mix check to lift"})),
+                "orca" => libslic3r_orca::print::set_check_multi_filaments_compatibility(!allow),
+                _ => {}
+            }
+        }
+        libslic3r::app_slice::Allows { newer_file: self.allow_newer_file, substitution: self.allow_substitution, mix_temp: self.allow_mix_temp == Some(true) }
+    }
 }

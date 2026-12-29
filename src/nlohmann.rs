@@ -107,6 +107,15 @@ pub(crate) fn double_or(j: &Value, key: &str, default: f64) -> Result<f64, Strin
     value(j, key)?.map_or(Ok(default), double_of)
 }
 
+/// `j.items()`: the elements of `j` with their keys, an index for those of a list.
+pub(crate) fn items(j: &Value) -> Vec<(String, &Value)> {
+    match j {
+        Value::Object(map) => map.iter().map(|(key, value)| (key.clone(), value)).collect(),
+        Value::Array(items) => items.iter().enumerate().map(|(index, value)| (index.to_string(), value)).collect(),
+        _ => elements(j).into_iter().map(|value| (String::new(), value)).collect(),
+    }
+}
+
 /// The elements a range-based loop over `j` visits.
 pub(crate) fn elements(j: &Value) -> Vec<&Value> {
     match j {

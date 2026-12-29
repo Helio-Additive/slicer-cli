@@ -177,6 +177,8 @@ pub struct Print {
     pub tower_misfit: crate::app_slice::PrimeTowerMisfit,
     /// Layer height, wall loops and infill density for result.json, when a calibration pattern has changed the settings since.
     pub settings_summary: Option<(f32, i32, f32)>,
+    /// The filament maps the exported project states for the plate.
+    pub plate_maps: crate::app_slice::run_exports::PlateMaps,
 
     /// Skirt extrusions (first layer outline)
     /// Print.hpp:897
@@ -890,6 +892,7 @@ impl Print {
             step_warnings: Default::default(),
             tower_misfit: Default::default(),
             settings_summary: None,
+            plate_maps: Default::default(),
             skirt: ExtrusionEntityCollection::new(),
             skirt_first_layer: ExtrusionEntityCollection::new(),
             brim: ExtrusionEntityCollection::new(),
@@ -19943,11 +19946,17 @@ impl LabelObjects {
         format!("; model label id: {}\n; object max height: {}\n", ids.join(","), heights.join(","))
     }
 
+    /// `std::lower_bound` over the sorted list: the first of two equal ids, as objects of two files can have them.
+    fn index_of(&self, id: usize) -> Option<usize> {
+        let index = self.ids.partition_point(|&other| other < id);
+        (self.ids.get(index) == Some(&id)).then_some(index)
+    }
+
     /// GCode.cpp:8104-8122 `_encode_label_ids_to_base64`: the ids' positions in the sorted list as a bitset.
     fn encode_label_ids_to_base64(&self, ids: &[usize]) -> String {
         let mut bitset: u64 = 0;
         for id in ids {
-            if let Ok(index) = self.ids.binary_search(id) {
+            if let Some(index) = self.index_of(*id) {
                 bitset |= 1u64 << index;
             }
         }
@@ -19968,7 +19977,7 @@ impl LabelObjects {
 
     /// GCode.cpp 8179-8184 `_clear_remaining_object` (R1041 BY_OBJECT_EXPORT): the label id's bit off.
     fn clear_remaining_object(&mut self, label_id: usize) {
-        if let Ok(pos) = self.ids.binary_search(&label_id) {
+        if let Some(pos) = self.index_of(label_id) {
             self.remaining &= !(1u64 << pos);
         }
     }
@@ -19979,7 +19988,7 @@ impl LabelObjects {
             return;
         };
         for id in ids {
-            if let Ok(pos) = self.ids.binary_search(&id) {
+            if let Some(pos) = self.index_of(id) {
                 self.remaining &= !(1u64 << pos);
             }
         }

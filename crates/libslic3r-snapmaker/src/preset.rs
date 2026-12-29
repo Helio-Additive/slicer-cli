@@ -1,5 +1,6 @@
 //! Preset.cpp: the settings a preset of each kind holds, and a collection of presets as the load of a project uses it.
 
+use crate::preset_list::{self, ListedPreset};
 use crate::config_access::ConfigAccess;
 use crate::preset_bundle::SystemPresets;
 use crate::print_config::flow_variant::{flow_support_key, is_filament_flow_variant_option, ConfigFlowDomain, PROCESS_FLOW_VARIANT_OPTIONS};
@@ -285,6 +286,11 @@ impl Preset {
         text(&self.config, "inherits")
     }
 
+    /// What the lists ask of the printer or process that is edited.
+    pub fn for_lists(&self) -> preset_list::EditedPreset<'_> {
+        preset_list::EditedPreset { name: &self.name, is_system: self.is_system, config: &self.config }
+    }
+
     /// Preset.hpp `Preset::compatible_printers_condition()`, `Preset::compatible_prints_condition()`
     pub fn condition(&self, key: &str) -> String {
         text(&self.config, key)
@@ -302,7 +308,14 @@ pub struct PresetCollection {
     edited_preset: Preset,
     /// `m_idx_selected`; `None` is the default preset.
     selected: Option<String>,
+    /// What the lists of presets show, with the compatibility as it was last updated.
+    listed: Option<Vec<ListedPreset>>,
 }
+
+/// Preset.hpp: filaments sort by name like every preset.
+pub(crate) const GENERIC_FIRST: bool = false;
+/// Preset.cpp `update_library_profile_excluded_from`: whether a filament of the library supersedes another of it.
+const LIBRARY_SUPERSEDES: bool = false;
 
 impl PresetCollection {
     /// Preset.cpp:1181-1191 with the settings PresetBundle.cpp:240-297 adds to the default preset of a kind.
@@ -322,7 +335,39 @@ impl PresetCollection {
             is_external: false,
             is_project_embedded: false,
         };
-        Ok(Self { r#type, system, presets: BTreeMap::new(), edited_preset: default_preset.clone(), default_preset, selected: None })
+        Ok(Self { r#type, system, presets: BTreeMap::new(), edited_preset: default_preset.clone(), default_preset, selected: None, listed: None })
+    }
+
+    /// The presets a person can pick, in the order of the collection: the engine's own and those of the person.
+    pub fn list(&mut self) -> CfgResult<&mut Vec<ListedPreset>> {
+        if self.listed.is_none() {
+            let mut list = self.system.list(self.r#type);
+            list.extend(self.presets.values().filter(|preset| !preset.is_system).map(|preset| ListedPreset::of_config(&preset.name, preset.is_system, &preset.config)));
+            preset_list::sort(&mut list, GENERIC_FIRST && self.r#type == Type::Filament);
+            preset_list::update_library_profile_excluded_from(&mut list, LIBRARY_SUPERSEDES);
+            self.listed = Some(list);
+        }
+        Ok(self.listed.as_mut().expect("the list was made"))
+    }
+
+    /// The presets that are neither the engine's nor its default, in the order of the collection.
+    pub fn own_presets(&self) -> impl Iterator<Item = &Preset> {
+        self.presets.values().filter(|preset| !preset.is_system && !preset.is_default)
+    }
+
+    /// `Preset& PresetCollection::load_preset(path, name, config, select = false)`: a preset beside the engine's own.
+    pub fn load_preset(&mut self, preset: Preset) {
+        self.presets.insert(preset.name.clone(), preset);
+        self.listed = None;
+    }
+
+    /// Preset.cpp `bool PresetCollection::select_preset_by_name(name, force = true)` of a preset made visible.
+    pub fn select_preset_by_name(&mut self, name: &str) -> CfgResult<bool> {
+        let found = self.find_preset_internal(name)?.is_some();
+        if found {
+            self.select_preset(name);
+        }
+        Ok(found)
     }
 
     pub fn default_preset(&self) -> &Preset {
@@ -384,7 +429,7 @@ impl PresetCollection {
 
     /// Preset.cpp:2787-2811 `Preset* PresetCollection::find_preset2(const std::string& name, bool auto_match)`: the name of
     /// the preset it finds.
-    fn find_preset2(&mut self, name: &str, auto_match: bool) -> CfgResult<Option<String>> {
+    pub fn find_preset2(&mut self, name: &str, auto_match: bool) -> CfgResult<Option<String>> {
         if self.find_preset_internal(name)?.is_some() {
             return Ok(Some(name.to_owned()));
         }

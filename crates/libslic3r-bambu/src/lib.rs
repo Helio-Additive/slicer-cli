@@ -632,7 +632,7 @@ impl Engine for BambuStudio {
     }
 
     fn check_applied_plate(&self) -> Option<fn(&::libslic3r::app_slice::plate_checks::AppliedPlate<'_>) -> Result<(), ::libslic3r::app_slice::plate_checks::PlateRefusal>> {
-        None
+        Some(::libslic3r::app_slice::plate_checks::warn_filaments_of_plate)
     }
 
     fn model_default_filament(&self) -> i32 {
@@ -645,6 +645,21 @@ impl Engine for BambuStudio {
 
     fn front_end_maps_filaments_to_nozzles(&self) -> bool {
         true
+    }
+
+    fn last_filament(&self) -> i32 {
+        i32::from(::libslic3r::triangle_selector::EnforcerBlockerType::extruder_max().0)
+    }
+
+    fn front_end_filament_map_rules(&self) -> Option<::libslic3r::app_slice::FilamentMapRules> {
+        Some(::libslic3r::app_slice::FilamentMapRules {
+            bambu_lab_printers_only: false,
+            rack_from_flags: true,
+            as_print_apply_reads: false,
+            plate_map_is_reported: false,
+            plate_filaments: ::libslic3r::app_slice::plate_filaments,
+            plate_refusal: |_, _, _| None,
+        })
     }
 
     fn filament_has_extruder_variants(&self) -> bool {
@@ -672,6 +687,10 @@ impl Engine for BambuStudio {
         true
     }
 
+    fn front_end_trims_filaments_for_switch(&self) -> Option<::libslic3r::engine::TrimFilamentsForSwitch> {
+        None
+    }
+
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         true
     }
@@ -685,8 +704,8 @@ impl Engine for BambuStudio {
     }
 
     /// BuildVolume.hpp:59 at 56a57d0: the constructor takes the extruders' areas and heights.
-    fn front_end_prime_tower_box(&self, model: &::libslic3r::model::Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<::libslic3r::app_slice::PrimeTowerBox> {
-        ::libslic3r::app_slice::bambu_prime_tower_box(model, config, plate_index)
+    fn front_end_prime_tower_box(&self, model: &::libslic3r::model::Model, config: &DynamicPrintConfig, plate_index: usize, bed: &::libslic3r::app_slice::TowerBed) -> Option<::libslic3r::app_slice::PrimeTowerBox> {
+        ::libslic3r::app_slice::bambu_prime_tower_box(model, config, plate_index, bed)
     }
 
     fn front_end_checks_extruder_areas(&self) -> bool {

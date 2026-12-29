@@ -102,7 +102,7 @@ pub(super) fn shipped_presets_config(config: &DynamicPrintConfig) -> Result<Opti
 }
 
 /// The settings `config` holds, in the form of a settings file.
-pub(super) fn settings_of_config(config: &DynamicPrintConfig) -> Value {
+pub fn settings_of_config(config: &DynamicPrintConfig) -> Value {
     let mut settings = serde_json::Map::new();
     for key in config.keys() {
         let Some(option) = config.option(&key) else { continue };
@@ -147,9 +147,9 @@ pub(super) enum DesktopLoad {
 }
 
 /// The staged copy of the profiles as `<data_dir>/system`, which the bundle's own entry point reads.
-fn stage_system_presets() -> Result<Option<tempfile::TempDir>> {
+pub fn stage_system_presets(prefix: &str) -> Result<Option<tempfile::TempDir>> {
     let Some(profiles) = profiles_dir() else { return Ok(None) };
-    let staging = tempfile::Builder::new().prefix("slicer_cli_project-").tempdir().context("Creating the staging directory")?;
+    let staging = tempfile::Builder::new().prefix(prefix).tempdir().context("Creating the staging directory")?;
     let system = staging.path().join("system");
     std::fs::create_dir_all(&system)?;
     for entry in std::fs::read_dir(&profiles)? {
@@ -202,7 +202,7 @@ fn doubles(config: &DynamicPrintConfig, key: &str) -> Option<Vec<f64>> {
 pub(super) fn load_desktop_project_presets(
     input: &Path, config: &DynamicPrintConfig, file_settings: &Value, embedded: &[Preset], file_version: crate::semver::Semver,
 ) -> Result<DesktopLoad> {
-    let Some(staging) = stage_system_presets()? else {
+    let Some(staging) = stage_system_presets("slicer_cli_project-")? else {
         return Ok(DesktopLoad::Skipped("No profiles tree was found beside this binary.".into()));
     };
     crate::log_sink::set_data_dir(staging.path().to_str().context("The staging path is not UTF-8")?);
@@ -287,7 +287,7 @@ fn rebased_on_system_presets(
 
 /// src/cli_project_load.cpp:50-69 `same_value_repeated`: two lists that hold one and the same value, whatever their
 /// lengths.
-fn same_value_repeated_options(a: Option<&dyn ConfigOption>, b: Option<&dyn ConfigOption>) -> bool {
+pub fn same_value_repeated_options(a: Option<&dyn ConfigOption>, b: Option<&dyn ConfigOption>) -> bool {
     let elements = |o: Option<&dyn ConfigOption>| o?.as_vector_base()?.vserialize().ok();
     let (Some(a), Some(b)) = (elements(a), elements(b)) else { return false };
     !a.is_empty() && !b.is_empty() && a.iter().chain(&b).all(|e| *e == a[0])
@@ -331,6 +331,11 @@ pub(super) fn file_variant_index(file: &DynamicPrintConfig, file_settings: &Valu
         .collect()
 }
 
+/// src/cli_project_load.cpp:159-166 `variant_index_lists`: the lists that index a configuration's per-variant values.
+pub fn variant_index_lists(config: &DynamicPrintConfig) -> BTreeMap<String, Vec<String>> {
+    VARIANT_INDEX.iter().filter_map(|key| Some((key.to_string(), config.option(key)?.as_vector_base()?.vserialize().ok()?))).collect()
+}
+
 /// The keys that index each preset type's per-variant lists (Preset::get_extruder_names_and_keysets, Preset.cpp
 /// 957-980) and filament_self_index.
 const VARIANT_INDEX: [&str; 6] = [
@@ -352,6 +357,14 @@ fn narrowed_file_value_printed(
     key: &str, stated: &dyn ConfigOption, used: &dyn ConfigOption, file_index: &BTreeMap<String, Vec<String>>, printed: &DynamicPrintConfig,
 ) -> bool {
     let Some((id_key, variant_key)) = crate::engine::engine().variant_index_keys(key) else { return false };
+    file_value_printed_by_variant(id_key, variant_key, stated, used, file_index, printed)
+}
+
+/// src/cli_project_load.cpp:100-143, the match of a setting whose values `variant_key` and `id_key` index.
+pub fn file_value_printed_by_variant(
+    id_key: &str, variant_key: &str, stated: &dyn ConfigOption, used: &dyn ConfigOption, file_index: &BTreeMap<String, Vec<String>>,
+    printed: &DynamicPrintConfig,
+) -> bool {
     let elements = |o: Option<&dyn ConfigOption>| o?.as_vector_base()?.vserialize().ok();
     let (Some(file_values), Some(used_values), Some(printed_variant_names)) =
         (elements(Some(stated)), elements(Some(used)), elements(printed.option(variant_key)))
@@ -469,7 +482,7 @@ pub(super) fn keep_file_nozzle_map(config: &mut DynamicPrintConfig, file: &Dynam
 /// listed yet, only the settings in `given` where it is there. A project whose presets the engine does not ship keeps its
 /// list. The error says why nothing could be listed.
 pub fn record_changed_settings(path: &str, project: &mut DynamicPrintConfig, embedded: &[Preset], given: Option<&BTreeSet<String>>) -> Result<(), String> {
-    let staging = stage_system_presets().map_err(|e| e.to_string())?.ok_or("No profiles tree was found beside this binary.")?;
+    let staging = stage_system_presets("slicer_cli_project-").map_err(|e| e.to_string())?.ok_or("No profiles tree was found beside this binary.")?;
     crate::log_sink::set_data_dir(staging.path().to_str().ok_or("The staging path is not UTF-8")?);
     let recorded = list_changed_settings(path, project, embedded, given);
     crate::log_sink::set_data_dir("");

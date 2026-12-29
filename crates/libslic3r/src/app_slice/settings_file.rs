@@ -10,6 +10,8 @@ use crate::print_config::config_def::{print_config_def, DynamicPrintConfig};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
+pub use super::plate_filament_map::external_nozzle_map;
+
 /// cli_json_config.cpp:73-82, the keys of a profile that its loop over the file leaves to `ConfigBase::load_from_json`.
 pub const PROFILE_METADATA: [&str; 18] = [
     "type", "name", "inherits", "from", "setting_id", "instantiation", "description", "compatible_printers",
@@ -39,6 +41,7 @@ pub(super) fn read_json_config(settings_json: &Path, report: bool) -> Option<Val
     emit_event(&json!({"event": "config_load_failed", "tag": "ProfileLoadFailed", "kind": "bundle", "path": path,
         "message": "Failed to load bundle config; slicing continues with the previously resolved settings"}));
     eprintln!("Warning: Failed to load bundle config");
+    super::add_failure_reason(format!("The bundle file {path} could not be read, so its settings were not used."));
     None
 }
 
@@ -156,6 +159,12 @@ pub(super) fn load_json_config_and_unknown(settings_json: &Path, file: Value, re
             }
         }
     }
+    // The settings hold what the engine put in place of a value it cannot use.
+    for key in context.substitutions.iter().filter_map(|substitution| Some(&substitution.opt_def?.opt_key)) {
+        if let Some(value) = settings_form(&accepted, key) {
+            settings.insert(key.clone(), value);
+        }
+    }
     for converted in crate::engine::engine().convert_flow_type_spelling(&mut accepted, &mut context) {
         if let Some(value) = settings_form(&accepted, &converted.key) {
             settings.insert(converted.key.clone(), value);
@@ -169,6 +178,29 @@ pub(super) fn load_json_config_and_unknown(settings_json: &Path, file: Value, re
         emit_config_substitutions(&context, &source);
     }
     (Value::Object(settings), context.unrecogized_keys.iter().cloned().collect())
+}
+
+/// The settings of a run's model files as the command line puts them together.
+pub struct BaseSettings {
+    /// What the presets and the files state; the engine's defaults need not be there.
+    pub config: DynamicPrintConfig,
+    /// Whether the presets by name or a file chose the plate type (cli_load_slice_inputs.cpp:593-598).
+    pub plate_chosen: bool,
+    /// `explicit_config_supplied_nozzle_map`: a file states the filaments' nozzles.
+    pub nozzle_map_supplied: bool,
+    /// The settings given as flags that putting the files together changed, with their new text, or that it took away
+    /// (cli_load_settings.cpp changes `CliOptions::extra_config` as it merges).
+    pub flags_changed: std::collections::BTreeMap<String, Option<String>>,
+}
+
+impl BaseSettings {
+    /// The settings in the form of a settings file whose values are a configuration's own.
+    pub fn settings(&self) -> anyhow::Result<Value> {
+        let mut settings = json!({});
+        super::apply_inherited_profile(&mut settings, &self.config)?;
+        settings[crate::print::SETTINGS_OF_CONFIG] = true.into();
+        Ok(settings)
+    }
 }
 
 /// cli_model_load.cpp:779-865 `note_mesh_state`, with the facts of `object_mesh_facts`: what the load did to a mesh and

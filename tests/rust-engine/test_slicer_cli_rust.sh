@@ -24,17 +24,14 @@ expect_exit() {
 expect_exit help 0 -- "$BIN" --help
 grep -q -- '--config FILE' "$TMP/out" && ok help-names-config || fail help-names-config "no --config in --help"
 
-# A flag of slicer_cli that this program does not take: refused by name, with
-# CLI_INVALID_PARAMS (-2, exit status 254), pointing at slicer_cli.
-for pair in --load-settings=a.json --printer-preset=x --filament-map=1; do
-    flag="${pair%%=*}"
-    expect_exit "refuses$flag" 254 -- "$BIN" "$pair" --slice 1 --outputdir "$TMP/refused" "$DATA/painted_cube.3mf"
-    if grep -q "^$flag is not a flag of slicer_cli-rust" "$TMP/err" && grep -q 'Use slicer_cli ' "$TMP/err"; then
-        ok "sentence$flag"
-    else
-        fail "sentence$flag" "$(cat "$TMP/err")"
-    fi
-done
+# A flag of slicer_cli-orcaslicer that this program does not carry out: refused by name, with
+# CLI_INVALID_PARAMS (-2, exit status 254), pointing at the C++ program.
+expect_exit refuses--repair 254 -- env UNFINISHED_ENGINE=1 "$BIN" --engine orca --repair --slice 1 --outputdir "$TMP/refused" "$DATA/painted_cube.3mf"
+if grep -q "^--repair is not a flag of slicer_cli-rust" "$TMP/err" && grep -q 'Use slicer_cli-orcaslicer ' "$TMP/err"; then
+    ok sentence--repair
+else
+    fail sentence--repair "$(cat "$TMP/err")"
+fi
 # A refused command line with --slice leaves result.json in --outputdir, as slicer_cli's does (cli_startup.cpp 180-191).
 grep -q '"return_code": -2' "$TMP/refused/result.json" 2>/dev/null && ok refused-slice-result-json || fail refused-slice-result-json "no result.json of the refused --slice"
 
@@ -42,7 +39,7 @@ expect_exit timing-missing-input 1 -- "$BIN" --gcode-timing "$TMP/missing.gcode"
 grep -q '"error_code":"INPUT_UNREADABLE"' "$TMP/out" && test ! -s "$TMP/err" && ok timing-error-json || fail timing-error-json "$(cat "$TMP/out" "$TMP/err")"
 
 # The refusal comes before anything loads: the model file here does not exist.
-expect_exit refused-before-loading 254 -- "$BIN" "$TMP/no-such.stl" --export-settings "$TMP/settings.json"
+expect_exit refused-before-loading 254 -- env UNFINISHED_ENGINE=1 "$BIN" --engine orca "$TMP/no-such.stl" --repair
 # slicer_cli's loader refuses an STL that is not there (cli_load_slice_inputs.cpp 99-105): its sentence, exit 1.
 expect_exit missing-model 1 -- "$BIN" "$TMP/no-such.stl"
 grep -q '^Failed to load STL file$' "$TMP/err" && ok missing-model-sentence || fail missing-model-sentence "$(cat "$TMP/err")"
@@ -57,7 +54,8 @@ for pair in orca:slicer_cli-orcaslicer snapmaker:slicer_cli-snapmaker; do
 done
 expect_exit engine-bambu 0 -- "$BIN" --engine bambu --config "$DATA/cube_arachne_settings.json" -o "$TMP/engine.gcode" "$ROOT/tests/rust-engine/fixtures/Cube_25.6.stl"
 
-expect_exit stl-needs-config 254 -- "$BIN" "$ROOT/tests/rust-engine/fixtures/Cube_25.6.stl"
+# Without settings a model file is sliced on the defaults of the engine, as slicer_cli slices it.
+expect_exit stl-without-settings 0 -- "$BIN" -o "$TMP/defaults.gcode" "$ROOT/tests/rust-engine/fixtures/Cube_25.6.stl"
 expect_exit no-model-file-refused 1 -- "$BIN" "$ROOT/README.md"
 
 # A slice of each input kind.
@@ -442,6 +440,9 @@ if [ "${PIN_7AFF212_VERSION:-1}" != 0 ]; then
 expect_exit setting-flags 0 -- python3 "$ROOT/tests/rust-engine/setting_flags.py" "$BIN"
 # What a plate whose prime tower has no room says, on the three engines.
 expect_exit prime-tower-misfit 0 -- python3 "$ROOT/tests/rust-engine/prime_tower_misfit.py" "$BIN"
+# Where the settings of a run come from: presets by name, a person's own, settings files, a project moved to another printer,
+# the filaments of the objects, percent line widths and the downward check, on the three engines.
+expect_exit settings-files-and-presets 0 -- python3 "$ROOT/tests/rust-engine/settings_files_and_presets.py" "$BIN"
 fi
 
 # What the program lists, how it helps and what it refuses, for each engine, against its C++ program.

@@ -37,6 +37,7 @@ sha2 = "0.10"
 signal-hook = "0.3"
 tempfile = "3.17.1"
 walkdir = "2.5.0"
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
 
 # The validator the run files' schema is tested with.
 [dev-dependencies]

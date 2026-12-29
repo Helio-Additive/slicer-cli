@@ -1,7 +1,7 @@
 //! OrcaSlicer's `GCode/ToolOrdering.cpp`: the filaments of each layer in the order they are printed.
 
 mod mixed_filaments;
-mod nozzle_grouping;
+pub(crate) mod nozzle_grouping;
 
 pub use nozzle_grouping::{build_sequential_group_result, get_recommended_filament_maps, shared_nozzle_volume_type, Unprintables};
 use nozzle_grouping::{build_group_result_from_map, check_filament_printable_after_group, plan_nozzles_of_each_layer};
@@ -506,6 +506,14 @@ pub fn get_flush_volumes_matrix(fv_matrix: &[f64], extruder_id: usize, nozzle_nu
         return &fv_matrix[(size * extruder_id as f64 + EPSILON) as usize..(size * (extruder_id + 1) as f64 + EPSILON) as usize];
     }
     fv_matrix
+}
+
+/// The rows of one nozzle's flushing volumes, `filaments` values each.
+///
+/// FIDELITY-NOTE: a matrix saved for fewer nozzles than the printer has makes the C++ read past the end of the block, whatever
+/// the memory holds there. Those volumes are 0 here.
+pub fn flush_volumes_rows(block: &[f32], filaments: usize) -> Vec<Vec<f32>> {
+    (0..filaments).map(|i| (0..filaments).map(|j| block.get(i * filaments + j).copied().unwrap_or(0.)).collect()).collect()
 }
 
 /// FilamentGroup.cpp:617-626
@@ -1468,7 +1476,7 @@ impl ToolOrdering {
         for nozzle_id in 0..nozzle_nums {
             let wipe_volumes = if (print_config.boolean("purge_in_prime_tower") && print_config.boolean("single_extruder_multi_material")) || print.wipe_tower_type_is_type1() {
                 let flush_matrix: Vec<f32> = get_flush_volumes_matrix(print_config.floats("flush_volumes_matrix"), nozzle_id, nozzle_nums).iter().map(|&v| v as f32).collect();
-                (0..number_of_extruders).map(|i| flush_matrix[i * number_of_extruders..(i + 1) * number_of_extruders].to_vec()).collect()
+                flush_volumes_rows(&flush_matrix, number_of_extruders)
             } else {
                 // populate wipe_volumes with prime_volume
                 vec![vec![print_config.float("prime_volume") as f32; number_of_extruders]; number_of_extruders]

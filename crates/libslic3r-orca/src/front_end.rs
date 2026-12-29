@@ -72,6 +72,7 @@ const PRESET_FILAMENT_OPTIONS: [&str; 154] = [
 ];
 
 pub mod applied_plate;
+pub mod filament_map;
 pub mod load_project_archive;
 pub mod load_slice_inputs;
 pub mod plate_arrange;

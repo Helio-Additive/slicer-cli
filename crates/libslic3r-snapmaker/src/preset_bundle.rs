@@ -1,8 +1,11 @@
 //! PresetBundle.cpp: the engine's own presets and how a project's settings are laid over them.
 
+pub mod import_presets;
+
 use crate::config_access::ConfigAccess;
 use crate::mixed_filament::MixedFilamentManager;
 use crate::preset::{diff, normalize, remove_invalid_keys, string_mut, strings_mut, text, Preset, PresetCollection, Type};
+use crate::preset_list::{self, ListedPreset, StatedPresets};
 use crate::print_config::flow_variant::{is_filament_flow_variant_option, FILAMENT_FLOW_VARIANT_OPTIONS, FVT_STANDARD};
 use libslic3r::config::{
     escape_strings_cstyle, unescape_strings_cstyle, CfgResult, ConfigBase, ConfigOptionEnumsGeneric, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts,
@@ -29,6 +32,9 @@ pub const PROJECT_OPTIONS: [&str; 29] = [
 
 /// PresetBundle.cpp:2493-2496 `ignore_settings_list`
 const IGNORE_SETTINGS_LIST: [&str; 4] = ["inherits", "print_settings_id", "filament_settings_id", "printer_settings_id"];
+
+/// Preset.cpp `is_compatible_with_printer`: a filament of the library is excluded by the printer's own name alone.
+const PARENT_EXCLUDES: bool = false;
 
 /// PresetBundle.cpp:240 `PresetBundle::ORCA_FILAMENT_LIBRARY`
 const ORCA_FILAMENT_LIBRARY: &str = "OrcaFilamentLibrary";
@@ -99,6 +105,14 @@ impl SystemPresets {
             }
             files
         })
+    }
+
+    /// Every preset of a kind that is no parent of others alone, in the order of the collection.
+    pub fn list(&self, r#type: Type) -> Vec<ListedPreset> {
+        let listed = self.vendors.iter().flat_map(|vendor| vendor.files[&r#type].iter().map(|(name, file)| (vendor.name.as_str(), name, file)));
+        let library = self.library().iter().filter(|_| r#type == Type::Filament).map(|(name, file)| (ORCA_FILAMENT_LIBRARY, name, file));
+        let files = listed.chain(library).map(|(vendor, name, file)| (vendor.to_owned(), name.clone(), self.dir.join(vendor).join(file)));
+        StatedPresets::read(files).list(r#type, crate::preset::GENERIC_FIRST, &|_, name| name.to_owned())
     }
 
     /// The vendor and the file of a name.
@@ -219,6 +233,11 @@ impl PresetBundle {
         let system = Rc::new(system);
         let mut project_config = DynamicPrintConfig::new();
         project_config.apply_only(static_print_config_defaults("FullPrintConfig"), &PROJECT_OPTIONS.map(str::to_owned), false)?;
+        // PresetBundle.cpp:1857-1859 (`load_selections`): the colour of the one filament selected without a configuration.
+        for key in ["filament_colour", "filament_multi_colors"] {
+            project_config.set_key_value(key, Box::new(ConfigOptionStrings::from_values(vec!["#26A69A".to_owned()])));
+        }
+        ensure_filament_color_fields_aligned(&mut project_config)?;
         Ok(Self {
             prints: PresetCollection::new(Type::Print, system.clone())?,
             filaments: PresetCollection::new(Type::Filament, system.clone())?,
@@ -356,16 +375,55 @@ impl PresetBundle {
         // 4) Load the project config values (the per extruder wipe matrix etc).
         self.project_config.apply_only(&config, &PROJECT_OPTIONS.map(str::to_owned), false)?;
         ensure_filament_color_fields_aligned(&mut self.project_config)?;
-        if let Some(volume_types) = self.project_config.option_mut("filament_volume_type", true)?.and_then(|opt| opt.as_any_mut().downcast_mut::<ConfigOptionEnumsGeneric>()) {
-            // PresetBundle.cpp:193-197 `EnsureFilamentVolumeTypesAligned`
-            volume_types.values.resize(num_filaments.max(1), FVT_STANDARD);
+        self.align_filament_volume_types(num_filaments)?;
+        self.update_multi_material_filament_presets()
+    }
+
+    /// PresetBundle.cpp `void PresetBundle::update_compatible(PresetSelectCompatibleType::Never)`: which processes suit the
+    /// printer, and which filaments the printer and the process.
+    pub fn update_compatible(&mut self) -> CfgResult<()> {
+        let printer = self.printers.get_edited_preset().for_lists();
+        preset_list::update_compatible(self.prints.list()?, printer, None, PARENT_EXCLUDES);
+        preset_list::update_compatible(self.filaments.list()?, printer, Some(self.prints.get_edited_preset().for_lists()), PARENT_EXCLUDES);
+        Ok(())
+    }
+
+    pub fn project_config_mut(&mut self) -> &mut DynamicPrintConfig {
+        &mut self.project_config
+    }
+
+    /// PresetBundle.cpp:2206-2237 `void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)`; an empty
+    /// `new_color` is none.
+    pub fn set_num_filaments(&mut self, n: usize, new_color: &str) -> CfgResult<()> {
+        let old_filament_count = self.filament_presets.len();
+        let last = self.filament_presets.last().cloned().unwrap_or_default();
+        self.filament_presets.resize(n, last);
+        let colours = strings_mut(&mut self.project_config, "filament_colour")?;
+        // `ConfigOptionVector::resize` repeats the first value.
+        let first = colours.first().cloned().unwrap_or_default();
+        colours.resize(n, first);
+        ensure_filament_color_fields_aligned(&mut self.project_config)?;
+        self.align_filament_volume_types(n)?;
+        if old_filament_count < n && !new_color.is_empty() {
+            for key in ["filament_colour", "filament_multi_colors"] {
+                strings_mut(&mut self.project_config, key)?.iter_mut().skip(old_filament_count).for_each(|slot| *slot = new_color.to_owned());
+            }
+            ensure_filament_color_fields_aligned(&mut self.project_config)?;
         }
         self.update_multi_material_filament_presets()
     }
 
+    /// PresetBundle.cpp:193-197 `EnsureFilamentVolumeTypesAligned`
+    fn align_filament_volume_types(&mut self, num_filaments: usize) -> CfgResult<()> {
+        if let Some(volume_types) = self.project_config.option_mut("filament_volume_type", true)?.and_then(|opt| opt.as_any_mut().downcast_mut::<ConfigOptionEnumsGeneric>()) {
+            volume_types.values.resize(num_filaments.max(1), FVT_STANDARD);
+        }
+        Ok(())
+    }
+
     /// PresetBundle.cpp:3762-3920 `void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filament_id, size_t old_num_filaments)`
     /// with no filament to delete.
-    fn update_multi_material_filament_presets(&mut self) -> CfgResult<()> {
+    pub fn update_multi_material_filament_presets(&mut self) -> CfgResult<()> {
         let num_filaments = self.filament_presets.len();
         let project_config = &mut self.project_config;
         // Now verify if flush_volumes_matrix has proper size (it is used to deduce number of extruders in wipe tower generator):

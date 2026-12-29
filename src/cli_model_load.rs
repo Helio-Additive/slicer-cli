@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use libslic3r::app_slice::run_steps::{bed_box, note_mesh_state};
-use libslic3r::app_slice::{emit_event, other_app_project, read_zip_member};
+use libslic3r::app_slice::{emit_event, other_app_project, read_zip_member, LoadFilamentIds};
 use libslic3r::config::{ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
+use libslic3r::format::external_mixed_filament::{parse_external_mixed_definitions, ExternalMixedFilamentInfo};
 use libslic3r::geometry::geometry::{Vec2d, Vec3d};
-use libslic3r::model::Model;
+use libslic3r::model::{Model, MAX_FILAMENT_COUNT, MAX_MIXED_FILAMENT_COUNT, MAX_PHYSICAL_FILAMENT_COUNT};
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r::utils::{CLI_DATA_FILE_ERROR, CLI_FILELIST_INVALID_ORDER, CLI_FILE_NOTFOUND, CLI_INVALID_PARAMS, CLI_NO_SUITABLE_OBJECTS};
 use serde_json::json;
@@ -62,12 +63,16 @@ pub(crate) struct LoadRefusal {
     pub message: String,
 }
 
+/// The ids a new `Model` takes: its own and its wipe tower's.
+const IDS_OF_MODEL: usize = 2;
+
 /// cli_model_load.cpp 328-503 `load_geometry_files`: the files' objects in `model`. `failure_reason` takes what may explain a
 /// failure of the slice.
 pub(crate) fn load_geometry_files(
-    options: &PartCOptions, files: &[PathBuf], first_index: usize, model: &mut Model, failure_reason: &mut Vec<String>,
+    options: &PartCOptions, filaments: LoadFilamentIds<'_>, files: &[PathBuf], first_index: usize, model: &mut Model, failure_reason: &mut Vec<String>,
 ) -> Result<(), LoadRefusal> {
     let refuse = |code: i32, message: String| Err(LoadRefusal { code, message });
+    let mut made_backup_manager = first_index > 0;
     for (n, file) in files.iter().enumerate() {
         let input_index = first_index + n;
         let name = file_name(file);
@@ -85,7 +90,7 @@ pub(crate) fn load_geometry_files(
                 format!("{name}: slicer_cli-rust does not read this format yet ({program} reads it with {library}); use {program} for it, or give an STL"),
             );
         }
-        let mut loaded = read_model_file(file, &path)?;
+        let mut loaded = read_model_file(file, &path, first_index + files.len())?;
         if loaded.1 && input_index > 0 {
             // A project 3MF goes first: one later in the list is refused.
             return refuse(CLI_FILELIST_INVALID_ORDER, format!("{name} is a project 3MF; give it as the first file."));
@@ -111,6 +116,8 @@ pub(crate) fn load_geometry_files(
         }
         warn_of_units(options, loaded, &path, &name, failure_reason);
 
+        // --load-filament-ids and --clone-objects, per input file.
+        let object_filament = filaments.of_file(input_index).map_err(|message| LoadRefusal { code: CLI_INVALID_PARAMS, message })?;
         let mut clone_count = 1;
         if let Some(&copies) = options.clone_objects.get(input_index).filter(|copies| **copies > 0) {
             if copies > MAX_CLONEABLE_SIZE {
@@ -136,10 +143,19 @@ pub(crate) fn load_geometry_files(
             }
         }
         for object in &mut loaded.objects {
+            if let Some(filament) = object_filament {
+                object.config.set_key_value("extruder", Box::new(libslic3r::config::ConfigOptionInt::with_value(filament)));
+            }
             object.ensure_on_bed(false);
         }
         for object in &loaded.objects {
             model.add_object_clone(object).input_file = path.clone();
+        }
+        if has_extension(file, "3mf") && !made_backup_manager {
+            // The destructor of the C++ `loaded` removes the backup of a 3MF (Model.cpp:217-224), which makes the engine's backup
+            // manager and the model it holds. A project before these files has made it.
+            made_backup_manager = true;
+            libslic3r::object_id::take_ids(IDS_OF_MODEL);
         }
         let count = loaded.objects.len();
         emit_event(&json!({"event": "model_loaded", "tag": "ModelFileLoaded", "path": path, "objects": count,
@@ -152,7 +168,7 @@ pub(crate) fn load_geometry_files(
 }
 
 /// cli_model_load.cpp 357-418: one file as the desktop loads it, objects without instances, and whether it is a project 3MF.
-fn read_model_file(file: &Path, path: &str) -> Result<(Model, bool), LoadRefusal> {
+fn read_model_file(file: &Path, path: &str, input_files: usize) -> Result<(Model, bool), LoadRefusal> {
     let name = file_name(file);
     let failed = |why: String| LoadRefusal { code: CLI_DATA_FILE_ERROR, message: format!("{name}: {why}") };
     // Slic3r::Model loaded;
@@ -199,7 +215,7 @@ fn read_model_file(file: &Path, path: &str) -> Result<(Model, bool), LoadRefusal
     }
     let app = other_app_project(file);
     if !app.is_empty() {
-        note_other_app_project(file, path, &name, &app);
+        note_other_app_project(file, path, &name, &app, &other_app_mixed_filaments(input_files, &loaded, file));
     }
     Ok((loaded, is_bbl_3mf))
 }
@@ -231,10 +247,55 @@ fn warn_of_units(options: &PartCOptions, loaded: &Model, path: &str, name: &str,
     failure_reason.push(format!("The object from {name} is very small and may be in {unit}; add --convert-unit to scale it to millimeters."));
 }
 
+/// cli_run_context.hpp 38-52 `OtherAppMixedFilaments`: the filaments and mixes the Bambu Studio engine takes from another app's project
+/// it opens alone.
+#[derive(Default)]
+pub(crate) struct OtherAppMixedFilaments {
+    pub info: ExternalMixedFilamentInfo,
+    pub mixes: usize,
+}
+
+impl OtherAppMixedFilaments {
+    pub fn empty(&self) -> bool {
+        self.mixes == 0
+    }
+}
+
+/// cli_model_load.cpp 211-265 `other_app_mixed_filaments`, for a run of `input_files` files.
+pub(crate) fn other_app_mixed_filaments(input_files: usize, model: &Model, file: &Path) -> OtherAppMixedFilaments {
+    let none = OtherAppMixedFilaments::default;
+    if crate::engine_choice::current().name != "bambu" || input_files != 1 || model.objects.is_empty() || other_app_project(file).is_empty() {
+        return none();
+    }
+    let painted = model.objects.iter().flat_map(|object| &object.volumes).any(|volume| volume.is_model_part() && !volume.mmu_segmentation_facets.is_empty());
+    // Any triangle with a colour group counts as the app's "colored" part; the app also needs every triangle of that part read.
+    if !painted && triangle_colours(file, 1) > 0 {
+        return none();
+    }
+    // The importer's _extract_external_mixed_from_archive (bbs_3mf.cpp 3134-3162): the definitions, and the physical slots' colours and types.
+    let Some(settings) = read_zip_member(file, "Metadata/project_settings.config").and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+    else {
+        return none();
+    };
+    let texts = |key: &str| settings.get(key).and_then(|value| value.as_array()).map(|values| values.iter().map(|value| value.as_str().unwrap_or_default().to_owned()).collect::<Vec<_>>());
+    let (Some(definitions), Some(physical_colours)) = (settings.get("mixed_filament_definitions").and_then(|value| value.as_str()), texts("filament_colour")) else {
+        return none();
+    };
+    let info = ExternalMixedFilamentInfo { definitions: definitions.to_owned(), physical_colours, physical_types: texts("filament_type").unwrap_or_default() };
+    // apply_external_mixed_filaments (Plater.cpp 9829-9840): what refuses the import before the filament list is touched.
+    let physical = info.physical_colours.len();
+    if info.empty() || physical > MAX_PHYSICAL_FILAMENT_COUNT {
+        return none();
+    }
+    let mixes = parse_external_mixed_definitions(&info.definitions, physical).len();
+    if mixes == 0 || mixes > MAX_MIXED_FILAMENT_COUNT || physical + mixes > MAX_FILAMENT_COUNT {
+        return none();
+    }
+    OtherAppMixedFilaments { info, mixes }
+}
+
 /// cli_model_load.cpp 629-668 `note_other_app_project`: what another app's project loses on the Bambu Studio engine.
-///
-/// PARTIAL: the mixed filaments the app takes from 2.9.2 on (`other_app_mixed_filaments`) are not read.
-fn note_other_app_project(file: &Path, path: &str, name: &str, app: &str) {
+fn note_other_app_project(file: &Path, path: &str, name: &str, app: &str, mixed: &OtherAppMixedFilaments) {
     let settings = read_zip_member(file, "Metadata/project_settings.config")
         .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
         .unwrap_or_else(|| json!({}));
@@ -247,7 +308,11 @@ fn note_other_app_project(file: &Path, path: &str, name: &str, app: &str) {
         }
     }
     if let Some(filaments) = stated("filament_settings_id").as_array().filter(|filaments| !filaments.is_empty()) {
-        parts.push(format!("{} filament(s) and their colours", filaments.len()));
+        parts.push(if mixed.empty() {
+            format!("{} filament(s) and their colours", filaments.len())
+        } else {
+            format!("{} filament preset(s) (their colours and materials are kept, as are its {} mixed filament(s))", filaments.len(), mixed.mixes)
+        });
     }
     if plates > 1 {
         parts.push(format!("{plates} plates (every object goes on one plate)"));
@@ -255,10 +320,11 @@ fn note_other_app_project(file: &Path, path: &str, name: &str, app: &str) {
     let dropped = if parts.is_empty() { "its settings".to_owned() } else { format!("its {}", parts.join(", ")) };
     emit_event(&json!({"event": "model_loaded", "tag": "ProjectSettingsNotRead", "path": path, "application": app,
         "printer_settings_id": stated("printer_settings_id"), "print_settings_id": stated("print_settings_id"),
-        "filament_settings_id": stated("filament_settings_id"), "plates": plates, "mixed_filaments_taken": 0,
+        "filament_settings_id": stated("filament_settings_id"), "plates": plates, "mixed_filaments_taken": mixed.mixes,
         "message": format!(
             "{name} is a project saved by {app}. Bambu Studio reads only the geometry, colours and each object's own settings and filament of \
-             another app's project, so this run slices it with the presets the run names. Not kept: {dropped}."
+             another app's project{}, so this run slices it with the presets the run names. Not kept: {dropped}.",
+            if mixed.empty() { "" } else { ", and the colours, materials and mixed filaments of one it opens alone" }
         )}));
 }
 
@@ -301,6 +367,47 @@ fn note_unread_colours(file: &Path, path: &str, name: &str) {
                  does not read them."
             )}));
     }
+}
+
+/// cli_model_load.cpp 666-722 `loader_side_files`: the files the loader of a model reads beside it: the mtllib files of an OBJ and, for a
+/// model file of a run (`model_file`) on the Bambu Studio engine, their textures.
+pub(crate) fn loader_side_files(path: &str, model_file: bool) -> Vec<String> {
+    use libslic3r::format::objparser::{mtlparse, objparse, MtlData, ObjData};
+    use libslic3r::format::resource_path_utils::{resolve_existing_path_case_insensitive, resolve_existing_relative_path_case_insensitive};
+    let mut out = Vec::new();
+    let mut data = ObjData::new();
+    if !has_extension(Path::new(path), "obj") || !objparse(Path::new(path), &mut data) {
+        return out;
+    }
+    let dir = Path::new(path).parent().unwrap_or(Path::new(""));
+    let resolve = |requested: &Path, what: &str| {
+        let found = if requested.is_absolute() {
+            resolve_existing_path_case_insensitive(requested, what)
+        } else {
+            resolve_existing_relative_path_case_insensitive(dir, requested, what)
+        };
+        Some(found).filter(|found| !found.as_os_str().is_empty())
+    };
+    let bambu = crate::engine_choice::current().is_bambu();
+    for name in data.mtllibs.iter().filter(|name| !name.is_empty()) {
+        if !bambu {
+            // load_obj (OBJ.cpp 37-66 at 31f6803): the name as given when that exists, else the OBJ's folder + "/" + the name.
+            let beside = format!("{}/{name}", dir.display());
+            out.extend([name.clone(), beside].into_iter().find(|file| Path::new(file).exists()));
+            continue;
+        }
+        // load_obj (OBJ.cpp 49-76 at 5873b5f): a leading "./" dropped, then resolved case-insensitively, beside the OBJ when relative.
+        let Some(mtl) = resolve(Path::new(name.strip_prefix("./").unwrap_or(name)), "export check: mtllib") else { continue };
+        out.push(mtl.to_string_lossy().into_owned());
+        let mut mtl_data = MtlData::new();
+        if !model_file || !mtlparse(&mtl, &mut mtl_data) {
+            continue;
+        }
+        // obj_to_textured_mesh (OBJ.cpp 342-358): each map_Kd, resolved the same way beside the OBJ (Model.cpp 336-339).
+        let textures = mtl_data.new_mtl_unmap.values().filter(|material| !material.map_kd.is_empty());
+        out.extend(textures.filter_map(|material| resolve(Path::new(&material.map_kd), "export check: map_Kd")).map(|file| file.to_string_lossy().into_owned()));
+    }
+    out
 }
 
 /// cli_model_load.cpp 505-606 `desktop_place_on_bed`

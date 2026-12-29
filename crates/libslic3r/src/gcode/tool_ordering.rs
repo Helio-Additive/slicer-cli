@@ -3949,7 +3949,8 @@ pub mod group_reorder {
             tmp.diameter = crate::utils::format_diameter_to_str_default(nozzle_diameter[idx]);
             tmp.group_id = idx as i32;
             tmp.extruder_id = idx as i32;
-            tmp.volume_type = crate::extruder::NozzleVolumeType::from_i32(nozzle_volume_type[idx]);
+            // The C++ reads past a list with fewer flow types than extruders; the memory behind it is zero in its runs.
+            tmp.volume_type = crate::extruder::NozzleVolumeType::from_i32(nozzle_volume_type.get(idx).copied().unwrap_or(0));
 
             nozzle_list.push(tmp);
         }

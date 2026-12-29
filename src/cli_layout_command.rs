@@ -1,17 +1,18 @@
 //! The two layout commands of the command line (cli_layout_command.cpp): they arrange the models of a request and slice nothing.
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use libslic3r::app_slice::nlohmann_to_chars::dump;
-use libslic3r::app_slice::settings_file::{value_text, PROFILE_METADATA};
 use libslic3r::arrange::{ArrangeParams, ArrangePolygons};
-use libslic3r::config::{nlohmann_json_parse_strict, ConfigBase, ConfigOptionResolver, ConfigSubstitutionContext, ForwardCompatibilitySubstitutionRule};
+use libslic3r::config::{nlohmann_json_parse_strict, ConfigOptionResolver};
 use libslic3r::libslic3r::scaling_factor;
 use libslic3r::model::Model;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use serde_json::{json, Value};
 
+use crate::cli_json_config::load_json_config;
+use crate::cli_named_presets::apply_file_inherits;
 use crate::layout_plan::{self, outline_center, scaled, LayoutError, ReadStop};
 use crate::nlohmann::{bool_of, double_or, float_of, text_of, value};
 
@@ -53,42 +54,6 @@ pub(crate) fn run_layout_command(layout_json_file: &str) -> u8 {
     }
 }
 
-/// cli_json_config.cpp:247-291 `load_json_config` and cli_named_presets.cpp:89-150 `apply_file_inherits`, both without a word of what
-/// they do: the settings of a profile, and then those of its parents with its own over them.
-fn load_profile(path: &str, config: &mut DynamicPrintConfig) -> bool {
-    let Ok(text) = std::fs::read(path) else {
-        eprintln!("Error: Cannot open config file: {path}");
-        return false;
-    };
-    let json = match nlohmann_json_parse_strict(&text) {
-        Ok(json) => json,
-        Err(what) => {
-            eprintln!("Error parsing JSON config: {what}");
-            return false;
-        }
-    };
-    let mut loaded = DynamicPrintConfig::new();
-    let mut substitutions = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::EnableSilent);
-    let (mut key_values, mut reason) = (std::collections::BTreeMap::new(), String::new());
-    loaded.load_from_json_with_context(path, &mut substitutions, false, &mut key_values, &mut reason);
-    if reason.is_empty() {
-        // As in the C++ programs, a value that does not fit leaves the rest.
-        let _ = config.apply(&loaded, true);
-    }
-    let mut substitutions = ConfigSubstitutionContext::new(ForwardCompatibilitySubstitutionRule::Enable);
-    for (key, value) in json.as_object().into_iter().flatten().filter(|(key, _)| !PROFILE_METADATA.contains(&key.as_str())) {
-        let text = value_text(key, value);
-        if !text.is_empty() && text != "nil" {
-            let _ = config.set_deserialize(key, &text, &mut substitutions, false);
-        }
-    }
-    let profiles = crate::engine_cli::printer::profiles_dir();
-    if let Some(with_parents) = profiles.and_then(|root| crate::desktop_presets::inherited_settings(&root, Path::new(path))) {
-        let _ = config.apply(&with_parents, true);
-    }
-    true
-}
-
 fn bool_or(j: &Value, key: &str, default: bool) -> Result<bool, String> {
     value(j, key)?.map_or(Ok(default), bool_of)
 }
@@ -104,11 +69,14 @@ fn arrange_layout(layout_json_file: &str) -> Result<Value, String> {
         if profiles_dir.is_empty() {
             return Err("profilesDir is required when profiles is specified".to_owned());
         }
-        for path in crate::nlohmann::elements(profiles) {
+        for (kind, path) in crate::nlohmann::items(profiles) {
             let path = text_of(path)?;
-            if !load_profile(&format!("{profiles_dir}/{path}"), &mut cfg) {
+            let file = PathBuf::from(format!("{profiles_dir}/{path}"));
+            if !load_json_config(&file, &mut cfg, false, "", &mut false) {
                 return Err(format!("Failed to load profile: {path}"));
             }
+            // The arrange reads the printer's clearances, which a shipped machine preset leaves to its parents.
+            apply_file_inherits(&file, &kind, &mut cfg, false).map_err(|e| e.to_string())?;
         }
     }
     let engine = libslic3r::engine::engine();

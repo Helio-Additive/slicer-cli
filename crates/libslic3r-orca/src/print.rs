@@ -317,6 +317,20 @@ fn slots_of_filaments(full_config: &DynamicPrintConfig, filament_maps: &[i32]) -
     filament_map_2
 }
 
+/// Print.hpp:1596 `m_need_check_multi_filaments_compatibility`, one for the run: a command line sets it alike on every print it
+/// makes.
+static NEED_CHECK_MULTI_FILAMENTS_COMPATIBILITY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Print.hpp:1366 `void set_check_multi_filaments_compatibility(bool check)`
+pub fn set_check_multi_filaments_compatibility(check: bool) {
+    NEED_CHECK_MULTI_FILAMENTS_COMPATIBILITY.store(check, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Print.hpp:1367 `bool need_check_multi_filaments_compatibility() const`
+pub fn need_check_multi_filaments_compatibility() -> bool {
+    NEED_CHECK_MULTI_FILAMENTS_COMPATIBILITY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 impl<'a> Print<'a> {
     /// The print whose step `psWipeTower` is done.
     fn new(live: &'a libslic3r::print::Print, model: &'a Model) -> Result<Self, String> {
@@ -352,7 +366,11 @@ impl<'a> Print<'a> {
     /// The print before the step `psWipeTower`.
     fn view(live: &'a libslic3r::print::Print, model: &'a Model) -> Result<Self, String> {
         let settings = live.raw_settings.as_ref().ok_or("the print has no settings")?;
-        let m_full_print_config = libslic3r::print::full_print_config_from_settings(settings);
+        let mut m_full_print_config = libslic3r::print::full_print_config_from_settings(settings);
+        // PrintApply.cpp:1360-1362: the names of the presets are there even when the settings have none.
+        for key in ["print_settings_id", "filament_settings_id", "printer_settings_id"] {
+            m_full_print_config.option_mut(key, true).map_err(|e| e.to_string())?;
+        }
         let mut m_config = live.config().engine_options.get().clone();
         let mut m_filament_overrides = DynamicPrintConfig::default();
         // PrintApply.cpp:1474: the full configuration before the filaments' values were reduced to those of their extruders.
@@ -806,9 +824,9 @@ impl<'a> Print<'a> {
     }
 
     /// Print.hpp:1367 `bool need_check_multi_filaments_compatibility() const`: `m_need_check_multi_filaments_compatibility`
-    /// is true (Print.hpp:1596) until a command line's `allow_mix_temp` clears it, which this command line does not take.
+    /// is true (Print.hpp:1596) until a command line's `allow_mix_temp` clears it.
     pub fn need_check_multi_filaments_compatibility(&self) -> bool {
-        true
+        need_check_multi_filaments_compatibility()
     }
 
     /// Print.cpp:5124-5127 `int Print::get_filament_config_indx(int filament_id, int layer_id, bool use_cache)`.

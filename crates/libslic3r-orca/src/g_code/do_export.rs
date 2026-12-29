@@ -2108,7 +2108,9 @@ impl<'a> GCode<'a> {
             let key = format!("machine_max_{name}");
             let stride = if PRINTER_OPTIONS_WITH_VARIANT_2.contains(key.as_str()) { 2 } else { 1 };
             let values = config.floats(&key);
-            used_extruders.iter().map(|extruder| values[extruder * stride]).fold(f64::MIN, cpp_max)
+            // The C++ reads past a list that a printer's variants left too short, whatever lies there; here the first value stands in.
+            let limit = |extruder: &usize| values.get(extruder * stride).or(values.first()).copied().unwrap_or(0.0);
+            used_extruders.iter().map(limit).fold(f64::MIN, cpp_max)
         };
 
         let factor = if is_reprap { 60.0 } else { 1.0 }; // RRF M203 and M566 are in mm/min

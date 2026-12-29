@@ -406,6 +406,45 @@ pub fn normalize_filament_values_to_variants(config: &mut DynamicPrintConfig) ->
     Ok(())
 }
 
+/// FlushVolCalc.cpp:15 `g_max_flush_volume`
+pub const G_MAX_FLUSH_VOLUME: i32 = 20000;
+
+/// PrintConfig.cpp:11467-11500 `void set_filament_dev_options(DynamicPrintConfig &config, const std::vector<const
+/// DynamicPrintConfig *> &filament_configs, const std::set<std::string> &preserve)`, with nothing to preserve: each option of
+/// `filament_dev_options` joined from the filaments, and how many values each of them gave.
+pub fn set_filament_dev_options(config: &mut DynamicPrintConfig, filament_configs: &[&DynamicPrintConfig]) -> CfgResult<()> {
+    const COUNTS: &str = "filament_dev_value_count";
+    let mut counts = if config.has(COUNTS) { config.strings(COUNTS).to_vec() } else { Vec::new() };
+    let def = libslic3r::print_config::config_def::print_config_def();
+    for &key in variants::FILAMENT_DEV_OPTIONS.iter() {
+        if !filament_configs.iter().any(|filament| filament.has(key)) {
+            continue;
+        }
+        let default = def.options.get(key).and_then(|def| def.default_value.as_deref());
+        let Some(dst) = created(config, key)?.as_vector_base_mut() else { continue };
+        dst.clear();
+        let prefix = format!("{key}:");
+        counts.retain(|entry| !entry.starts_with(&prefix));
+        let mut sizes = Vec::new();
+        for filament in filament_configs {
+            // An empty vector is like a missing key: the next filament's first value never shifts into this slot.
+            let own = filament.option(key).filter(|opt| opt.as_vector_base().is_some_and(|values| values.size() > 0));
+            let Some(src) = own.or(default) else { continue };
+            dst.append(src)?;
+            sizes.push(src.as_vector_base().map_or(0, |values| values.size()).to_string());
+        }
+        if filament_configs.len() > 1 && dst.size() > filament_configs.len() {
+            counts.push(prefix + &sizes.join(","));
+        }
+    }
+    if counts.is_empty() {
+        config.erase(COUNTS);
+    } else {
+        config.set_key_value(COUNTS, Box::new(ConfigOptionStrings::from_values(counts)));
+    }
+    Ok(())
+}
+
 /// `this->option(key, true)`: the option, with the default of its definition if it was not there.
 fn created<'a>(this: &'a mut DynamicPrintConfig, key: &str) -> CfgResult<&'a mut dyn ConfigOption> {
     this.option_mut(key, true)?.ok_or_else(|| UnknownOptionException::with_key(key))

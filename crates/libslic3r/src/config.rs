@@ -2164,12 +2164,17 @@ impl<T: ConfigValue> ConfigOptionVector<T> {
 
     /// Config.hpp:431-450 `void set_at(const ConfigOption *rhs, size_t i, size_t j) override`
     pub fn set_at(values: &mut Vec<T>, this_type: ConfigOptionType, rhs: &dyn ConfigOption, i: usize, j: usize) -> CfgResult<()> {
-        // It is expected that the vector value has at least one value, which is the default, if not overwritten.
-        assert!(!values.is_empty());
-        if values.len() <= i {
+        // It is expected that the vector value has at least one value, which is the default, if not overwritten. A list is empty all
+        // the same after a value it refused, such as "nil" for an option that is not nullable; the release build of the C++ then
+        // copies what the first field held before. A new field is overwritten here, from the first filament on.
+        if values.len() <= i && !values.is_empty() {
             // Resize this vector, fill in the new vector fields with the copy of the first field.
             let v = Clone::clone(&values[0]);
             values.resize(i + 1, v);
+        }
+        if values.is_empty() {
+            let first = if rhs.r#type() == this_type { vector_ref::<T>(rhs).first().cloned() } else { Some(T::from_single(rhs)) };
+            values.resize(i + 1, first.ok_or_else(|| ConfigurationError::new("ConfigOptionVector::set_at(): Assigning from an empty vector"))?);
         }
         if rhs.r#type() == this_type {
             // Assign the first value of the rhs vector.
@@ -5876,7 +5881,7 @@ fn iequals(a: &str, b: &str) -> bool {
 /// flag off (what follows the first value is not read). The DOM it builds is held as a
 /// serde_json::Value (an object is sorted by key as the std::map of nlohmann::json is when it is
 /// iterated; a later duplicate key replaces the earlier value, as `operator[]` does).
-pub(crate) mod nlohmann_json {
+pub mod nlohmann_json {
     /// lexer_base::token_type (lexer.hpp:34-52)
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum TokenType {
@@ -5934,7 +5939,7 @@ pub(crate) mod nlohmann_json {
 
     /// The exceptions `parse` throws: parse_error (Config.cpp catches it by its class) and the
     /// out_of_range of a number that overflows (caught as a std::exception).
-    pub(crate) enum Error {
+    pub enum Error {
         Parse(String),
         Other(String),
     }
@@ -6690,7 +6695,7 @@ pub(crate) mod nlohmann_json {
     }
 
     /// `ifs >> j` (json.hpp:7131-7135): `parser(detail::input_adapter(i)).parse(false, j)`.
-    pub(crate) fn parse(data: &[u8]) -> Result<serde_json::Value, Error> {
+    pub fn parse(data: &[u8]) -> Result<serde_json::Value, Error> {
         let mut p = Parser::new(data);
         p.sax_parse_internal()
     }
@@ -6699,7 +6704,7 @@ pub(crate) mod nlohmann_json {
     /// allow_exceptions = true, ignore_comments = false)`: `parser(...).parse(true, result)`): the strict
     /// flag on, so the input must be read to its end after the first value (parser.hpp:85-99: `if
     /// (strict && (get_token() != token_type::end_of_input))` a parse_error 101 "value").
-    pub(crate) fn parse_strict(data: &[u8]) -> Result<serde_json::Value, Error> {
+    pub fn parse_strict(data: &[u8]) -> Result<serde_json::Value, Error> {
         let mut p = Parser::new(data);
         let result = p.sax_parse_internal()?;
         // parser.hpp:92-99

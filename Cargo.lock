@@ -990,6 +990,7 @@ dependencies = [
  "quick-xml",
  "rand 0.8.6",
  "rayon",
+ "same-file",
  "serde",
  "serde_json",
  "tempfile",
@@ -1019,6 +1020,7 @@ dependencies = [
  "libslic3r-bambu",
  "libslic3r-snapmaker",
  "serde_json",
+ "zip",
 ]
 
 [[package]]
@@ -1031,6 +1033,7 @@ dependencies = [
  "libslic3r",
  "libslic3r-bambu",
  "serde_json",
+ "zip",
 ]
 
 [[package]]
@@ -1737,6 +1740,7 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "walkdir",
+ "zip",
 ]
 
 [[package]]

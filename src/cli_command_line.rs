@@ -9,7 +9,7 @@ use crate::cli_simplify::simplify_keep_paint_refusal;
 use crate::cli_flag_support::{
     all_binaries_label, dash, extra_config_refusal, foreign_flag_refusal, not_carried_out, official_flag_refusal, other_engine_only_flags, works_in,
 };
-use crate::cli_options::{CalibOptions, CliOptions, ModeArgs, Simplify};
+use crate::cli_options::{CalibOptions, CliOptions, ModeArgs, PartBOptions, Simplify};
 use crate::cli_slice_export::PartDOptions;
 use crate::engine_choice;
 use crate::engine_cli::CLI_INVALID_PARAMS;
@@ -839,6 +839,8 @@ pub struct SliceRequest {
     pub allow_rotations: bool,
     /// `--project-settings-as-saved`
     pub project_settings_as_saved: bool,
+    /// Where the settings of the run come from.
+    pub part_b: PartBOptions,
     /// The flags of the steps before the slice.
     pub part_c: PartCOptions,
     /// The files the run writes beside its G-code and result.json.
@@ -877,6 +879,7 @@ impl SliceRequest {
             no_check: o.given_flag("no_check").then(|| o.cli.opt_bool("no_check")),
             allow_rotations: o.flag("allow_rotations", false),
             project_settings_as_saved: o.project_settings_as_saved,
+            part_b: PartBOptions::of(o),
             part_c: PartCOptions::of(o, m),
             part_d: PartDOptions::of(o),
         }

@@ -9,13 +9,13 @@ use crate::preset::filament_options;
 pub use crate::preset_bundle::PROJECT_OPTIONS;
 use crate::preset_bundle::PresetBundle;
 use libslic3r::app_slice::emit_event;
-use libslic3r::app_slice::project_load::{LoadedSettings, ProjectLoad, ProjectRefusal};
+use libslic3r::app_slice::project_load::{check_printer, check_project_version, LoadedSettings, ProjectLoad, ProjectRefusal};
 use libslic3r::config::{CfgResult, ConfigOption, ConfigOptionBools, ConfigOptionFloat, ConfigOptionResolver, ConfigOptionString, ConfigOptionStrings};
 use libslic3r::engine::engine;
 use libslic3r::locales_utils::string_to_double_decimal_point;
 use libslic3r::print_config::config_def::DynamicPrintConfig;
 use libslic3r_snapmaker::front_end::load_project_archive::{
-    check_printer, check_project_version, convert_project_object_values, keep_rebased, normalize_project_support_filaments,
+    convert_project_object_values, keep_rebased, normalize_project_support_filaments,
     project_preset_names, snapmaker_engine_made, take_rebased, widen_filament_settings, BambuValueAction, RawValues,
 };
 use libslic3r_snapmaker::preset::text;
@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 /// Utils.hpp:90
-const CLI_MIXED_FILAMENT_INVALID: i32 = -69;
+pub(super) const CLI_MIXED_FILAMENT_INVALID: i32 = -69;
 
 /// normalize_project_support_filaments (586-629): the feature filaments it resets.
 const FEATURE_FILAMENTS: [&str; 6] = [
@@ -48,7 +48,7 @@ pub fn own_plate_setting(key: &str, value: &str) -> Option<(&'static str, Box<dy
 
 /// The rest of `read_3mf_archive` (132-191) and `load_project_archive` (1109-1360) once the file is read.
 pub fn load_project_settings(load: ProjectLoad<'_>) -> Result<LoadedSettings, ProjectRefusal> {
-    let ProjectLoad { input, file_settings, mut config, model, substitutions, file_version, metadata, own_application, as_saved, slice_mode, printer_not_in_engine } = load;
+    let ProjectLoad { input, file_settings, mut config, model, substitutions, file_version, metadata, own_application, as_saved, slice_mode, printer_not_in_engine, allow_newer_file } = load;
     // 153-167: another program's file is a project too where it names its printer.
     let is_project = own_application || !text(&config, "printer_settings_id").is_empty();
     if is_project {
@@ -72,7 +72,9 @@ pub fn load_project_settings(load: ProjectLoad<'_>) -> Result<LoadedSettings, Pr
     convert_project_object_values(input, file_settings, &mut config, model, substitutions, &actions).map_err(with_replaced)?;
     normalize_project_support_filaments(&mut config, &FEATURE_FILAMENTS);
     check_printer(file_settings, &config, printer_not_in_engine).map_err(with_replaced)?;
-    check_project_version(file_version, metadata, &substitutions.unrecogized_keys, orca_made(metadata), SOFTFEVER_VERSION, SLIC3R_VERSION).map_err(with_replaced)?;
+    if !allow_newer_file {
+        check_project_version(file_version, metadata, &substitutions.unrecogized_keys, orca_made(metadata), SOFTFEVER_VERSION, SLIC3R_VERSION).map_err(with_replaced)?;
+    }
     loaded.project_options = &PROJECT_OPTIONS;
     loaded.config = config;
     Ok(loaded)

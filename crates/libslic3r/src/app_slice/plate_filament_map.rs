@@ -3,16 +3,18 @@ use anyhow::Result;
 
 /// main.cpp 10430–10518. A saved plate map is authoritative in a manual
 /// mode. In an automatic mode ToolOrdering assigns the actual nozzle later.
+/// `cli_mode_given`: the mode is the command line's and stays.
 pub(super) fn apply_plate_filament_map(
     plate: &crate::format::bbs_3mf::PlateData,
     config: &mut DynamicPrintConfig,
+    cli_mode_given: bool,
 ) -> Result<bool> {
-    use crate::config::{ConfigBase, ConfigOptionEnum, ConfigOptionInts, ConfigOptionResolver};
+    use crate::config::{ConfigOptionEnum, ConfigOptionInts, ConfigOptionResolver};
     use crate::print_config::enums::FilamentMapMode::*;
     let mut mode = crate::print_config::enums::FilamentMapMode::from_i32(
         crate::gcode::wipe_tower::cfg_enum(config, "filament_map_mode"),
     );
-    if let Some(plate_mode) = plate.config.option("filament_map_mode") {
+    if let Some(plate_mode) = plate.config.option("filament_map_mode").filter(|_| !cli_mode_given) {
         let plate_mode =
             crate::print_config::enums::FilamentMapMode::from_i32(plate_mode.get_int()?);
         if plate_mode != FmmDefault {
@@ -46,17 +48,49 @@ pub(super) fn apply_plate_filament_map(
         let rack = crate::gcode::wipe_tower::cfg_ints(config, "extruder_max_nozzle_count")
             .iter()
             .any(|&n| n > 1);
-        mode = if rack { FmmNozzleManual } else { FmmManual };
-        config.set_key_value(
-            "filament_map_mode",
-            Box::new(ConfigOptionEnum::with_value(mode)),
-        );
+        if !cli_mode_given {
+            mode = if rack { FmmNozzleManual } else { FmmManual };
+            config.set_key_value(
+                "filament_map_mode",
+                Box::new(ConfigOptionEnum::with_value(mode)),
+            );
+        }
     }
     Ok(explicit_plate)
 }
 
+/// src/cli_plate_settings.cpp:297-302: `filament_map_2`, the 0-based mirror, follows the map.
+pub(super) fn mirror_filament_map(config: &mut DynamicPrintConfig) {
+    let mirror = crate::gcode::wipe_tower::cfg_ints(config, "filament_map").iter().map(|id| id - 1).collect();
+    config.set_key_value("filament_map_2", Box::new(crate::config::ConfigOptionInts::from_values(mirror)));
+}
+
+pub(super) fn is_manual(config: &DynamicPrintConfig) -> bool {
+    use crate::print_config::enums::FilamentMapMode::{self, FmmManual, FmmNozzleManual};
+    matches!(FilamentMapMode::from_i32(crate::gcode::wipe_tower::cfg_enum(config, "filament_map_mode")), FmmManual | FmmNozzleManual)
+}
+
+/// src/cli_plate_settings.cpp:262-286 (PartPlate::on_extruder_count_changed and reset_default_filament_map_mode, PartPlate.cpp
+/// 4358-4384): the plate on a printer with one extruder, every filament on it.
+pub(super) fn without_maps(plate: &crate::format::bbs_3mf::PlateData, config: &mut DynamicPrintConfig) -> crate::format::bbs_3mf::PlateData {
+    use crate::config::{ConfigOptionEnum, ConfigOptionInts};
+    use crate::print_config::enums::FilamentMapMode;
+    let mut plate = plate.clone();
+    plate.filament_maps.clear();
+    for key in ["filament_map", "filament_nozzle_map", "filament_volume_map"] {
+        plate.config.base.erase(key);
+    }
+    let rack = crate::print_config::config_def::is_single_ext_multi_nozzle(&*config);
+    let mode = if rack { FilamentMapMode::FmmAutoForMatch } else { FilamentMapMode::FmmAutoForFlush };
+    plate.config.set_key_value("filament_map_mode", Box::new(ConfigOptionEnum::with_value(mode)));
+    if let Some(map) = config.opt::<ConfigOptionInts>("filament_map").map(|map| map.values.len()) {
+        config.set_key_value("filament_map", Box::new(ConfigOptionInts::from_values(vec![1; map])));
+    }
+    plate
+}
+
 pub(super) fn publish_maps(config: &DynamicPrintConfig, settings: &mut serde_json::Value) -> Result<()> {
-    use crate::config::{ConfigBase, ConfigOptionInts, ConfigOptionResolver};
+    use crate::config::{ConfigBase, ConfigOptionInts};
     settings["filament_map_mode"] = config.opt_serialize("filament_map_mode")?.into();
     for key in [
         "filament_map",
@@ -79,7 +113,7 @@ pub(super) fn publish_maps(config: &DynamicPrintConfig, settings: &mut serde_jso
 /// main.cpp 656–675, 784–879. Only a successfully loaded external integer
 /// map carries provenance. The file's value may contain comma-separated
 /// strings, integers, or JSON numbers representing exact integers.
-pub(super) fn external_nozzle_map(value: &serde_json::Value) -> Option<Vec<i32>> {
+pub fn external_nozzle_map(value: &serde_json::Value) -> Option<Vec<i32>> {
     use serde_json::Value;
 
     fn token(value: &Value) -> Option<String> {
@@ -164,9 +198,9 @@ pub(super) fn finish_nozzle_mapping(
 }
 
 /// main.cpp 3767–3985. The model has been scoped to this plate.
-fn arrange_plate_extruders(
-    model: &crate::model::Model,
+pub fn arrange_plate_extruders(
     config: &DynamicPrintConfig,
+    model: &crate::model::Model,
     plate_index: i32,
 ) -> Vec<i32> {
     let features = crate::model::GlobalFeatureFilaments::from_full_config(config);
@@ -253,49 +287,42 @@ fn arrange_plate_extruders(
     used
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct ManualMapRefusal(String);
-
-/// cli_nozzle_options.cpp 257–284 and main.cpp 8180–8194.
-pub(super) fn check_plate_extruders(
-    config: &DynamicPrintConfig,
-    model: &crate::model::Model,
-    plate_index: i32,
-) -> Result<()> {
-    use crate::gcode::wipe_tower::{cfg_enum, cfg_floats, cfg_ints, cfg_strings};
-    use crate::print_config::enums::FilamentMapMode::{self, FmmManual, FmmNozzleManual};
-    if !matches!(
-        FilamentMapMode::from_i32(cfg_enum(config, "filament_map_mode")),
-        FmmManual | FmmNozzleManual
-    ) {
+/// src/cli_plate_settings.cpp:154-177 `manual_map_extruders_fit` with cli_nozzle_options.cpp:353-428
+/// `manual_map_extruder_refusal`: a manual map that puts a filament of the plate on an extruder it cannot print with.
+pub(super) fn check_plate_extruders(config: &DynamicPrintConfig, model: &crate::model::Model, plate_index: i32) -> Result<()> {
+    use crate::gcode::wipe_tower::{cfg_floats, cfg_ints, cfg_strings};
+    use crate::utils::CLI_FILAMENTS_NOT_SUPPORTED_BY_EXTRUDER;
+    let Some(rules) = crate::engine::engine().front_end_filament_map_rules() else { return Ok(()) };
+    let refuse = |why: String, code: i32| Err(super::plate_checks::PlateRefusal { code, ..super::plate_checks::PlateRefusal::error(why) }.into());
+    if let Some((why, code)) = (rules.plate_refusal)(config, model, plate_index) {
+        return refuse(why, code);
+    }
+    if !is_manual(config) {
         return Ok(());
     }
     let heads = cfg_floats(config, "nozzle_diameter").len().max(1);
+    if heads < 2 && !super::cli_nozzle_options::has_nozzle_rack(config, &rules) {
+        return Ok(());
+    }
     let maps = cfg_ints(config, "filament_map");
     let masks = cfg_ints(config, "filament_printable");
     let types = cfg_strings(config, "filament_type");
-    for id in arrange_plate_extruders(model, config, plate_index) {
+    for id in (rules.plate_filaments)(config, model, plate_index) {
         if id < 1 {
             continue;
         }
         let index = (id - 1) as usize;
-        let (Some(&head), Some(&mask)) = (maps.get(index), masks.get(index)) else {
-            continue;
+        let Some(&mask) = masks.get(index) else { continue };
+        let fits = |head: i32| head >= 1 && head as usize <= heads;
+        let head = match maps.get(index) {
+            Some(&head) if fits(head) => head,
+            _ if rules.as_print_apply_reads => 1,
+            _ => continue,
         };
-        if head < 1
-            || head as usize > heads
-            || mask.checked_shr((head - 1) as u32).unwrap_or_default() & 1 != 0
-        {
+        if mask.checked_shr((head - 1) as u32).unwrap_or_default() & 1 != 0 {
             continue;
         }
-        let suffix = |name: &str| {
-            if name.is_empty() {
-                String::new()
-            } else {
-                format!(" ({name})")
-            }
-        };
+        let suffix = |name: &str| if name.is_empty() { String::new() } else { format!(" ({name})") };
         let kind = suffix(types.get(index).map_or("", String::as_str));
         let side = match (heads, head) {
             (2, 1) => " (left)",
@@ -303,7 +330,8 @@ pub(super) fn check_plate_extruders(
             _ => "",
         };
         let printer = suffix(config.opt_string("printer_settings_id"));
-        return Err(ManualMapRefusal(format!("Filament {id}{kind} cannot print with extruder {head}{side} of this printer{printer}, which the filament map names for it. Give it another extruder in --filament-map, or an automatic --filament-map-mode.")).into());
+        let why = format!("Filament {id}{kind} cannot print with extruder {head}{side} of this printer{printer}, which the filament map names for it. Give it another extruder in --filament-map, or an automatic --filament-map-mode.");
+        return refuse(why, CLI_FILAMENTS_NOT_SUPPORTED_BY_EXTRUDER);
     }
     Ok(())
 }

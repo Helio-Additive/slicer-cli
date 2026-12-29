@@ -112,6 +112,12 @@ pub trait RunSteps {
         false
     }
 
+    /// src/cli_plate_plan.cpp:81-84 `trailing_models_port`: such a run arranges every object anew, under `--slice` or for actions on
+    /// the model alone.
+    fn trailing_models_port(&self, _slice_mode: bool) -> bool {
+        false
+    }
+
     /// src/cli_load_slice_inputs.cpp:197-215: those files' objects, after the project's in its model.
     fn load_model_files_after_project(&self, _model: &mut Model) -> Result<()> {
         Ok(())

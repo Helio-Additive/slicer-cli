@@ -69,6 +69,18 @@ pub(crate) struct AssemblePlate {
     assembled_params: BTreeMap<i32, AssembledParams>,
 }
 
+/// `AssembleList::sources` and `CliRunContext::g_assemble_pending_sources`: the files of the list whose loaders ran, which nothing the run
+/// writes may replace.
+static SOURCES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn sources() -> Vec<String> {
+    SOURCES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+}
+
+fn read_from(path: &str) {
+    SOURCES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(path.to_owned());
+}
+
 /// cli_assemble.hpp `struct AssembleList`
 #[derive(Default)]
 pub(crate) struct AssembleList {
@@ -382,6 +394,7 @@ fn load_assemble_object(assemble_object: &AssembleObject, what: &str, temp_model
     let has_extension = |extension: &str| path.to_ascii_lowercase().ends_with(extension);
     let bambu = is_bambu();
     if has_extension(".stl") {
+        read_from(path);
         let Ok(mesh) = libslic3r::stl::read_stl_file(Path::new(path)) else {
             return fail(CLI_DATA_FILE_ERROR, format!("The STL {what} could not be read; check the file"));
         };
@@ -397,6 +410,7 @@ fn load_assemble_object(assemble_object: &AssembleObject, what: &str, temp_model
     }
     let mut message = String::new();
     let mut obj_info = ObjInfo::new();
+    read_from(path);
     let Ok(mesh) = load_obj(Path::new(path), &mut obj_info, &mut message, false) else {
         return fail(CLI_DATA_FILE_ERROR, format!("The OBJ {what} holds no usable mesh: {message}; check the file"));
     };

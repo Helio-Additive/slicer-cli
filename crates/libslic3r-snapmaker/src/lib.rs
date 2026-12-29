@@ -132,6 +132,7 @@ pub mod fill_rectilinear;
 pub mod fill_tpms_d;
 pub mod fill_tpms_fk;
 pub mod flow;
+pub mod flush_vol_calc;
 pub mod front_end;
 pub mod fuzzy_skin;
 pub mod g_code;
@@ -157,6 +158,7 @@ pub mod perimeter_generator_extra;
 pub mod placeholder_parser;
 pub mod preset;
 pub mod preset_bundle;
+pub mod preset_list;
 pub mod print;
 pub mod print_apply;
 pub mod print_config;
@@ -821,6 +823,15 @@ impl Engine for SnapmakerOrca {
         false
     }
 
+    fn last_filament(&self) -> i32 {
+        255
+    }
+
+    fn front_end_filament_map_rules(&self) -> Option<::libslic3r::app_slice::FilamentMapRules> {
+        // cli_flag_support.cpp: a plate of Snapmaker Orca carries no map
+        None
+    }
+
     fn filament_has_extruder_variants(&self) -> bool {
         false
     }
@@ -849,6 +860,11 @@ impl Engine for SnapmakerOrca {
         false
     }
 
+    /// Gate TRIM_FILAMENTS_FOR_SWITCH (`=0`: the project keeps all its filaments, as before).
+    fn front_end_trims_filaments_for_switch(&self) -> Option<::libslic3r::engine::TrimFilamentsForSwitch> {
+        ::libslic3r::faithful_gate("TRIM_FILAMENTS_FOR_SWITCH").then_some(front_end::trim_filaments_for_switch::trim_filaments_for_switch)
+    }
+
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         false
     }
@@ -862,8 +878,8 @@ impl Engine for SnapmakerOrca {
     }
 
     /// BuildVolume.hpp:36 at bac6fd5: the constructor takes one printable area.
-    fn front_end_prime_tower_box(&self, model: &::libslic3r::model::Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<::libslic3r::app_slice::PrimeTowerBox> {
-        front_end::prime_tower_box(model, config, plate_index)
+    fn front_end_prime_tower_box(&self, model: &::libslic3r::model::Model, config: &DynamicPrintConfig, plate_index: usize, bed: &::libslic3r::app_slice::TowerBed) -> Option<::libslic3r::app_slice::PrimeTowerBox> {
+        front_end::prime_tower_box(model, config, plate_index, bed.smooth_timelapse)
     }
 
     fn front_end_checks_extruder_areas(&self) -> bool {

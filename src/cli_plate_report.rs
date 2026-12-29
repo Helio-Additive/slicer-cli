@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use libslic3r::app_slice::run_exports::WrittenPlate;
+use libslic3r::app_slice::run_exports::{PlateMaps, WrittenPlate};
 use libslic3r::bounding_box::BoundingBoxf;
 use libslic3r::config::{ConfigBase, ConfigOption, ConfigOptionResolver, ConfigOptionStrings};
 use libslic3r::format::bbs_3mf::{ParseFilamentInfoInput, PlateData, PlateMixedFilamentInfo};
@@ -16,8 +16,7 @@ pub(crate) struct PlateRecord {
     pub plate_id: i32,
     pub plate_data: PlateData,
     pub plate_bbox: PlateBBoxData,
-    /// `derived_filament_map` and `derived_filament_map_mode`
-    pub derived_filament_map: Option<(Vec<i32>, String)>,
+    pub maps: PlateMaps,
 }
 
 /// cli_plate_report.cpp:36-65 `bambu_catalog_filament_id`: OrcaSlicer's own id of a filament as a Bambu Lab printer knows it.
@@ -112,7 +111,7 @@ fn bed_type_to_gcode_string(config: &DynamicPrintConfig) -> Option<&'static str>
 /// Metadata/plate_N.json.
 pub(crate) fn record_plate_for_export(plate: WrittenPlate<'_>, skipped: &[i32], skip_useless_pick: bool) -> PlateRecord {
     let engine = crate::engine_choice::current().name;
-    let WrittenPlate { plate_id, gcode_path, exported, config, model, derived_filament_map } = plate;
+    let WrittenPlate { plate_id, gcode_path, exported, config, model, maps } = plate;
     let result = &exported.result;
     let mut pd = PlateData::new();
     pd.plate_index = (plate_id - 1).max(0);
@@ -175,8 +174,8 @@ pub(crate) fn record_plate_for_export(plate: WrittenPlate<'_>, skipped: &[i32], 
             pd.is_label_object_enabled = false;
         }
     }
-    // The plate's first-layer boxes, Metadata/plate_N.json, on the plate: the objects' boxes come without the plate offset, and
-    // every plate is sliced at the origin of the bed (cli_plate_print.cpp:1433-1458).
+    // The plate's first-layer boxes, Metadata/plate_N.json, on the plate. Every plate is sliced at the origin of the bed here, so
+    // there is no plate's origin to take off the tower's corners, as the C++ does.
     let mut bbox = PlateBBoxData {
         is_seq_print: config.opt_serialize("print_sequence").is_ok_and(|sequence| sequence == "by object"),
         first_extruder: exported.first_extruder as i32,
@@ -217,5 +216,5 @@ pub(crate) fn record_plate_for_export(plate: WrittenPlate<'_>, skipped: &[i32], 
         bbox.filament_ids.push(info.id);
         bbox.filament_colors.push(info.color.clone());
     }
-    PlateRecord { plate_id, plate_data: pd, plate_bbox: bbox, derived_filament_map }
+    PlateRecord { plate_id, plate_data: pd, plate_bbox: bbox, maps }
 }

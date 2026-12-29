@@ -378,12 +378,13 @@ impl Engine for OrcaSlicer {
     fn engine_resources_root(&self, exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
         // cli_preset_staging.cpp:205-215
         let places = [
-            "../references/OrcaSlicer/resources/info",
-            "../../references/OrcaSlicer/resources/info",
-            "../resources/orca/info",
-            "resources/orca/info",
+            "../references/OrcaSlicer/resources",
+            "../../references/OrcaSlicer/resources",
+            "../resources/orca",
+            "resources/orca",
         ];
-        ::libslic3r::model_arrange::first_directory(exe_dir, &places)?.parent().map(std::path::Path::to_path_buf)
+        let root = places.iter().map(|place| exe_dir.join(place)).find(|root| root.join("info").is_dir())?;
+        std::fs::canonicalize(root).ok()
     }
 
     fn desktop_bed_type(&self, printer: &::libslic3r::desktop_presets::PickedPrinter<'_>) -> (i32, String) {
@@ -776,6 +777,21 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    fn last_filament(&self) -> i32 {
+        32
+    }
+
+    fn front_end_filament_map_rules(&self) -> Option<::libslic3r::app_slice::FilamentMapRules> {
+        Some(::libslic3r::app_slice::FilamentMapRules {
+            bambu_lab_printers_only: true,
+            rack_from_flags: false,
+            as_print_apply_reads: true,
+            plate_map_is_reported: true,
+            plate_filaments: front_end::filament_map::plate_filaments,
+            plate_refusal: front_end::filament_map::plate_refusal,
+        })
+    }
+
     fn filament_has_extruder_variants(&self) -> bool {
         true
     }
@@ -803,6 +819,10 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    fn front_end_trims_filaments_for_switch(&self) -> Option<::libslic3r::engine::TrimFilamentsForSwitch> {
+        None
+    }
+
     fn front_end_disables_unused_prime_tower(&self) -> bool {
         false
     }
@@ -816,8 +836,8 @@ impl Engine for OrcaSlicer {
     }
 
     /// BuildVolume.hpp:62 at f92a7c0: the constructor takes the extruders' areas and heights.
-    fn front_end_prime_tower_box(&self, model: &::libslic3r::model::Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<::libslic3r::app_slice::PrimeTowerBox> {
-        front_end::prime_tower_box(model, config, plate_index)
+    fn front_end_prime_tower_box(&self, model: &::libslic3r::model::Model, config: &DynamicPrintConfig, plate_index: usize, bed: &::libslic3r::app_slice::TowerBed) -> Option<::libslic3r::app_slice::PrimeTowerBox> {
+        front_end::prime_tower_box(model, config, plate_index, bed)
     }
 
     fn front_end_checks_extruder_areas(&self) -> bool {

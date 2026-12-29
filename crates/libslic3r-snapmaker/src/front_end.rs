@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 
 pub mod applied_plate;
 pub mod load_project_archive;
+pub mod trim_filaments_for_switch;
 
 /// Preset.cpp:998-1041 `s_Preset_filament_options`
 #[rustfmt::skip]
@@ -195,13 +196,14 @@ pub fn snapmaker_profiles_dir(exe_dir: &Path) -> Option<PathBuf> {
 /// cli_snapmaker.cpp:1299-1315 `snapmaker_resources_root`; the engine's source holds all of them for 2.4.1 only.
 pub fn snapmaker_resources_root(exe_dir: &Path) -> Option<PathBuf> {
     const PLACES: [&str; 4] = [
-        "../references/SnapmakerOrca/resources/info",
-        "../../references/SnapmakerOrca/resources/info",
-        "../resources/snapmaker/info",
-        "resources/snapmaker/info",
+        "../references/SnapmakerOrca/resources",
+        "../../references/SnapmakerOrca/resources",
+        "../resources/snapmaker",
+        "resources/snapmaker",
     ];
-    let info = first_directory(exe_dir, if crate::pin_e8f1aa0!("RESOURCES") { &PLACES[2..] } else { &PLACES });
-    info?.parent().map(Path::to_path_buf)
+    let places = if crate::pin_e8f1aa0!("RESOURCES") { &PLACES[2..] } else { &PLACES };
+    let root = places.iter().map(|place| exe_dir.join(place)).find(|root| root.join("info").is_dir())?;
+    std::fs::canonicalize(root).ok()
 }
 
 /// `Slic3r::resources_dir()` of the program that runs.
@@ -534,10 +536,10 @@ pub fn assemble_tower_inside_plate(model: &Model, config: &mut DynamicPrintConfi
 
 /// cli_plate_arrange.cpp:279-332, in `downward_plate_bbox` (check_plate_wipe_tower, Snapmaker_Orca.cpp:3186-3260): the tower of the
 /// plate with its brim on the sides only. A tower without all of its settings is none, and a negative brim is none either.
-pub fn prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: usize) -> Option<PrimeTowerBox> {
+pub fn prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: usize, smooth_timelapse: bool) -> Option<PrimeTowerBox> {
     let filaments = plate_extruders(config, Some(model)).len() as i32;
     let needed = ["prime_tower_width", "prime_tower_brim_width", "prime_volume", "prime_tower_brim_chamfer_max_width", "prime_tower_brim_chamfer"];
-    if filaments <= 1 || needed.iter().any(|key| !config.has(key)) {
+    if (filaments <= 1 && !smooth_timelapse) || needed.iter().any(|key| !config.has(key)) {
         return None;
     }
     let (wipe_x, wipe_y) = (config.float_at("wipe_tower_x", plate_index) as f32, config.float_at("wipe_tower_y", plate_index) as f32);
@@ -547,9 +549,9 @@ pub fn prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_index: 
     let rib_width = rib_width.and_then(|opt| opt.get_float().ok()).unwrap_or(0.);
     let tower = snapmaker_wipe_tower_footprint(config, config.float("prime_tower_width"), config.float("prime_volume"), filaments, layer_height, rib_width);
     Some(PrimeTowerBox {
-        size: Vec2d::new(
-            wipe_x as f64 + tower.x + brim_width as f64 - (wipe_x - brim_width) as f64,
-            wipe_y as f64 + tower.y - wipe_y as f64,
+        bbox: BoundingBoxf3::new_from_points(
+            Vec3d::new((wipe_x - brim_width) as f64, wipe_y as f64, 0.),
+            Vec3d::new(wipe_x as f64 + tower.x + brim_width as f64, wipe_y as f64 + tower.y, 0.),
         ),
         rib_wall: config.option("wipe_tower_wall_type").is_some() && config.int("wipe_tower_wall_type") == WipeTowerWallType::WtwRib.to_int(),
         volume_setting: "prime_volume",

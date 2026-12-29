@@ -51,6 +51,7 @@ pub(crate) fn parse_startup_options(args: &[String]) -> Result<(CliOptions, Mode
     crate::cli_run_cleanup::sweep_stale_staging_folders();
     let (mut o, mut m) = (CliOptions::default(), ModeArgs::default());
     let parsed = parse_command_line(&argv0(), args, &mut o, &mut m);
+    crate::cli_result_json::note_files_read(&o, &m, args, parsed.is_ok());
     // The line comes before what the parse says. --layout-plan owns stderr as JSON documents and has none.
     if libslic3r::faithful_gate("CLI_ENGINE_RESOURCES_LINE") && !m.layout_plan_mode {
         eprintln!("  Engine resources: {}", engine_resources_line());
@@ -109,9 +110,9 @@ pub(crate) fn run_information_commands(o: &CliOptions, m: &ModeArgs) -> Result<(
     if !m.engine_info_file.is_empty() {
         return Err(crate::cli_file_info::run_info(&m.engine_info_file, &o.printer_preset));
     }
-    // --list-presets comes here in C++; nothing carries it out yet, so it goes on to its refusal.
     if m.list_presets {
-        return Ok(());
+        crate::cli_user_presets::set_user_preset_inputs(&o.user_presets);
+        return Err(crate::cli_named_presets::run_list_presets(&m.list_printer));
     }
     // Not in C++.
     if m.config_schema {
@@ -238,11 +239,14 @@ pub(crate) fn check_assemble_input(o: &mut CliOptions) -> Result<(), i32> {
 /// program takes its settings from the file or from `--config` (`bundle_config`), so without the settings file the
 /// run is refused before anything loads: the sentence on stderr and exit 1, or in the slice mode result.json and
 /// the code. Gate CLI_GEOMETRY_ONLY_3MF_REFUSAL (`=0`: the file is sliced on the engine's defaults, as before).
-fn geometry_only_3mf_check(o: &CliOptions) -> Result<(), i32> {
+fn geometry_only_3mf_check(o: &CliOptions, load_settings: &[String]) -> Result<(), i32> {
     let input = Path::new(&o.input_file);
     // A run of model actions alone needs no settings: the official programs run those on the loaded model.
     let actions_only = !o.slice_mode && has_model_actions(o);
     if !o.bundle_config.is_empty()
+        || !o.machine_config.is_empty()
+        || o.uses_presets()
+        || !load_settings.is_empty()
         || actions_only
         || !libslic3r::faithful_gate("CLI_GEOMETRY_ONLY_3MF_REFUSAL")
         || classify_3mf(input) != ThreeMfKind::GeometryOnly
@@ -285,9 +289,42 @@ fn geometry_only_3mf_check(o: &CliOptions) -> Result<(), i32> {
     Err(refuse_run(o, CLI_INVALID_PARAMS, &sentence))
 }
 
-/// Lines 346-468 `prepare_input_presets`: what a run names no printer for, and the flags it cannot give together.
-pub(crate) fn prepare_input_presets(o: &CliOptions) -> Result<(), i32> {
-    geometry_only_3mf_check(o)?;
+/// What the presets and settings files of a run come to before anything loads.
+pub(crate) struct InputPresets {
+    /// The presets named for model files, resolved.
+    pub presets: Option<crate::cli_named_presets::ResolvedPresets>,
+    /// The settings files to merge; those of the presets named for a project are among them.
+    pub merge: crate::cli_load_settings::MergeFlags,
+    /// Whether the run merges settings files.
+    pub merges: bool,
+    pub project_input: bool,
+    /// The folder of a project's presets, removed at the end of the run.
+    pub _staged: Option<tempfile::TempDir>,
+}
+
+/// Lines 348-468 `prepare_input_presets`: the user presets, the parents of the settings files, a 3MF without a printer, the presets
+/// by name, and the flags a run cannot give together.
+pub(crate) fn prepare_input_presets(o: &CliOptions, request: &crate::engine_cli::SliceRequest) -> Result<InputPresets, i32> {
+    let own = &request.part_b;
+    let refused = |(sentence, code): (String, i32)| refuse_run(o, code, &sentence);
+    crate::cli_user_presets::set_user_preset_inputs(&own.user_presets);
+    crate::cli_user_presets::check_user_presets().map_err(refused)?;
+    crate::cli_user_presets::refuse_unknown_parents(&crate::engine_cli::settings_files(request)).map_err(refused)?;
+    geometry_only_3mf_check(o, &own.merge.load_settings)?;
+    // Lines 417-445: a project takes the presets as a printer switch, through the merge of the settings files.
+    let project_input = classify_3mf(&request.input) == ThreeMfKind::Project;
+    let mut merge = own.merge.clone();
+    let (presets, staged) = if project_input {
+        (None, crate::cli_named_presets::stage_for_project(own, &mut merge).map_err(refused)?)
+    } else {
+        (crate::cli_named_presets::resolve_for_run(own).map_err(refused)?, None)
+    };
+    let merges = own.merge.given_lists
+        || own.merge.uptodate.is_some()
+        || own.merge.load_defaultfila.is_some()
+        || request.geometry.extra_config.contains_key("filament_colour")
+        || merge.preset_switch
+        || own.merge.estimate_mode;
     if !o.export_3mf.is_empty() && !o.slice_mode {
         eprintln!("Error: --export-3mf needs --slice");
         return Err(1);
@@ -302,7 +339,7 @@ pub(crate) fn prepare_input_presets(o: &CliOptions) -> Result<(), i32> {
     if o.slice_mode && o.plate_id > 0 {
         return Err(refuse_run(o, CLI_INVALID_PARAMS, "--plate and --slice are mutually exclusive; use --slice N for plate N"));
     }
-    Ok(())
+    Ok(InputPresets { presets, merge, merges, project_input, _staged: staged })
 }
 
 /// Lines 470-505 `run_layout_commands`, for a call with `--layout-plan` or `--layout`: its exit code.

@@ -4247,6 +4247,22 @@ impl TriangleSelector {
             }
         }
     }
+
+    /// TriangleSelector.cpp:2425-2447 `void remap_filament_states(const std::vector<int>&, EnforcerBlockerType max_ebt)`:
+    /// each painted triangle takes the new number of its filament; one the list does not have loses its paint.
+    pub fn remap_filament_states(&mut self, old_to_new_1based: &[i32], max_ebt: EnforcerBlockerType) {
+        for triangle in &mut self.m_triangles {
+            if triangle.is_split() || !triangle.valid() {
+                continue;
+            }
+            let old_id = i32::from(triangle.get_state().0);
+            if old_id <= 0 {
+                continue;
+            }
+            let new_id = old_to_new_1based.get(old_id as usize - 1).copied().unwrap_or(0);
+            triangle.set_state(if new_id <= 0 { EnforcerBlockerType::NONE } else { EnforcerBlockerType(new_id.min(max_ebt.0.into()) as i8) });
+        }
+    }
 }
 
 // ============================================================================

@@ -11,19 +11,8 @@ use crate::engine_cli::PROGRAM;
 /// without dashes. Whoever ports what a flag does takes its name out of this list, and nothing else has to change:
 /// the parser fills `CliOptions` with it, `--help` and `--list-flags` say that it is supported.
 pub const NOT_CARRIED_OUT: &[&str] = &[
-    // The run: cli_startup.cpp, cli_pipe.cpp, cli_file_info.cpp, cli_engine_info.cpp, cli_list_*.cpp
-    "estimate-mode", "export-settings",
-    // Settings files, presets and projects
-    "allow-mix-temp", "allow-newer-file", "allow-substitution", "check-preset", "downward-check", "downward-settings", "filament",
-    "filament-preset", "list-presets", "load-defaultfila", "load-filament-ids", "load-filaments",
-    "load-settings", "machine", "old-to-new-filament-map", "printer", "printer-preset", "process", "process-preset",
-    "switch-process", "uptodate", "uptodate-filaments", "uptodate-settings", "user-presets",
-    // What is done to the model, the plates and their arrangement
-    "repair", "replace-filament",
-    // Print settings with a step of their own (cli_plate_settings.cpp, cli_nozzle_options.cpp, cli_load_settings.cpp)
-    "ams-nozzle-idx", "extruder-nozzle-count", "extruder-nozzle-diameter", "extruder-nozzle-slot", "extruder-nozzle-volume-type",
-    "filament-colour", "filament-map", "filament-map-mode", "filament-nozzle-map", "filament-volume-map", "filament-volume-type",
-    "nozzle-volume-type",
+    // cli_run_steps.cpp:180-260: the mesh repair of OrcaSlicer, a round of its own.
+    "repair",
 ];
 
 /// The flags of each gate of the port that is on unless it is `=0`: then they are refused by name, as before their round.

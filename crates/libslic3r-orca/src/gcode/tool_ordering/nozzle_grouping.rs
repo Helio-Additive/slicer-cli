@@ -2,7 +2,7 @@
 //! two extruders: the context of `FilamentGroup`, Orca's preference for the master extruder, the result for each mode, and
 //! the plan of the filament selector, which chooses a nozzle for each filament on each layer.
 
-use super::{collect_sorted_used_filaments, get_flush_volumes_matrix, get_other_layers_print_sequence, NVT_STANDARD, PVM_FAST};
+use super::{collect_sorted_used_filaments, flush_volumes_rows, get_flush_volumes_matrix, get_other_layers_print_sequence, NVT_STANDARD, PVM_FAST};
 use crate::print::{object_config, Print};
 use crate::print_config::enums::FilamentMapMode;
 use crate::print_config::get_extruder_nozzle_stats;
@@ -92,10 +92,13 @@ fn prepare_flush_matrices(print_config: &DynamicPrintConfig) -> Vec<FlushMatrix>
 
     (0..extruder_nums)
         .map(|nozzle_id| {
-            let flush_matrix = get_flush_volumes_matrix(print_config.floats("flush_volumes_matrix"), nozzle_id, extruder_nums);
-            (0..filament_nums)
-                .map(|i| flush_matrix[i * filament_nums..(i + 1) * filament_nums].iter().map(|&v| (v as f32 as f64 * flush_multiplies[nozzle_id]) as f32).collect())
-                .collect()
+            let flush_matrix: Vec<f32> =
+                get_flush_volumes_matrix(print_config.floats("flush_volumes_matrix"), nozzle_id, extruder_nums).iter().map(|&v| v as f32).collect();
+            let mut rows = flush_volumes_rows(&flush_matrix, filament_nums);
+            for volume in rows.iter_mut().flatten() {
+                *volume = (*volume as f64 * flush_multiplies[nozzle_id]) as f32;
+            }
+            rows
         })
         .collect()
 }
@@ -335,7 +338,7 @@ fn apply_master_extruder_preference(ctx: &FilamentGroupContext, used_filaments: 
 
 /// `LayeredNozzleGroupResult::create(used_filaments, filament_map, filament_volume_map, filament_nozzle_map, ...)` of the maps
 /// of the configuration, which are taken only when a producer sized them to the filament count.
-fn create_from_config_maps(print_config: &DynamicPrintConfig, filament_map: &[i32], used_filaments: &[u32]) -> Result<Option<LayeredNozzleGroupResult>, String> {
+pub(crate) fn create_from_config_maps(print_config: &DynamicPrintConfig, filament_map: &[i32], used_filaments: &[u32]) -> Result<Option<LayeredNozzleGroupResult>, String> {
     let filament_nums = print_config.strings("filament_colour").len();
     let volume_map = print_config.ints("filament_volume_map");
     let nozzle_map = print_config.ints("filament_nozzle_map");

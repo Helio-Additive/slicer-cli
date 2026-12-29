@@ -10,7 +10,7 @@ use crate::belt_brim::make_belt_brims;
 use crate::belt_purge::{align_belt_purge_layers, plan_belt_purge, plans_belt_purge};
 use crate::g_code::{chain_print_object_instances, sort_object_instances_by_model_order};
 use crate::gcode::tool_ordering::{
-    build_sequential_group_result, collect_sorted_used_filaments, get_flush_volumes_matrix, get_recommended_filament_maps, ToolOrdering, NO_EXTRUDER,
+    build_sequential_group_result, collect_sorted_used_filaments, flush_volumes_rows, get_flush_volumes_matrix, get_recommended_filament_maps, ToolOrdering, NO_EXTRUDER,
 };
 use crate::clipper_utils::{diff, intersection, offset, union_};
 use crate::extruder::cpp_max;
@@ -638,7 +638,8 @@ impl Print<'_> {
                     let extruder_id = nozzle.extruder_id as usize;
                     let prev_nozzle_filament = nozzle_recorder.get_filament_in_nozzle(nozzle.group_id);
                     if !nozzle_recorder.is_nozzle_empty(nozzle.group_id) && filament_id as i32 != prev_nozzle_filament {
-                        volume_to_purge = flush_matrices[extruder_id][prev_nozzle_filament as usize * number_of_extruders + filament] as f32;
+                        // As in [`flush_volumes_rows`].
+                        volume_to_purge = flush_matrices[extruder_id].get(prev_nozzle_filament as usize * number_of_extruders + filament).map_or(0., |&volume| volume as f32);
                         volume_to_purge *= config.float_at(flush_multiplier, extruder_id) as f32;
                         volume_to_purge = layer_tools.mark_wiping_extrusions(self, current_filament_id, filament_id, volume_to_purge);
                     }
@@ -723,7 +724,7 @@ impl Print<'_> {
         let flush_matrix: Vec<f32> = config.floats("flush_volumes_matrix").iter().map(|&volume| volume as f32).collect();
         // Extract purging volumes for each extruder pair:
         let mut wipe_volumes: Vec<Vec<f32>> =
-            (0..number_of_extruders).map(|i| flush_matrix[i * number_of_extruders..(i + 1) * number_of_extruders].to_vec()).collect();
+            flush_volumes_rows(&flush_matrix, number_of_extruders);
         // Orca: itertate over wipe_volumes and change the non-zero values to the prime_volume
         if !purge_in_prime_tower {
             for volume in wipe_volumes.iter_mut().flatten().filter(|volume| **volume > 0.) {

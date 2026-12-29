@@ -489,3 +489,25 @@ impl GenericFlushPredictor {
         }
     }
 }
+
+/// FlushVolPredictor.cpp:349-420 (7aff212) `query_measured_purge_volume`: the measured purge volume from one filament id to
+/// another, of resources/flush/flush_data_material_pair.json, which is read once. A file that does not parse has none.
+pub fn query_measured_purge_volume(from_filament_id: &str, to_filament_id: &str) -> Option<f32> {
+    static TABLE: std::sync::OnceLock<HashMap<(String, String), f32>> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let read = || {
+            let text = std::fs::read(resources_dir().join("flush/flush_data_material_pair.json")).ok()?;
+            let doc: serde_json::Value = serde_json::from_slice(&text).ok()?;
+            let mut table = HashMap::new();
+            for item in doc.get("pairs").and_then(|pairs| pairs.as_array()).into_iter().flatten() {
+                let id = |key: &str| item.get(key).map_or(Some(""), |id| id.as_str());
+                let (from, to) = (id("from")?, id("to")?);
+                let Some(purge) = item.get("purge").filter(|_| !from.is_empty() && !to.is_empty()) else { continue };
+                table.insert((from.to_owned(), to.to_owned()), purge.as_f64()? as f32);
+            }
+            Some(table)
+        };
+        read().unwrap_or_default()
+    });
+    table.get(&(from_filament_id.to_owned(), to_filament_id.to_owned())).copied()
+}
