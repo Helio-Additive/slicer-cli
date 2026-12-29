@@ -764,6 +764,9 @@ impl Engine for SnapmakerOrca {
             auto_drop: false,
             cad_recipe: false,
             merged_groups: true,
+            // bbs_3mf.cpp 4522-4570
+            assembled_parts: false,
+            may_read_assembly: bbs_3mf::may_store_assembly,
             own_plate_setting: None,
         };
         &READER

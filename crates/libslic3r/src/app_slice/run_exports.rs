@@ -114,7 +114,6 @@ pub struct WrittenPlate<'a> {
     pub exported: ExportedPlate,
     /// The settings of the plate as the front end holds them (`config` of src/cli_plate_print.cpp).
     pub config: &'a DynamicPrintConfig,
-    pub origin: (f64, f64),
     /// The filament map and its mode where the slice derived them from a supplied nozzle map (`derived_filament_map`,
     /// src/cli_plate_settings.cpp:402-405).
     pub derived_filament_map: Option<(Vec<i32>, String)>,
@@ -293,7 +292,7 @@ pub(super) fn draw_gcode_thumbnails(exports: Option<&dyn RunExports>, print: &mu
 /// Hands a plate whose G-code is written to the exports of the run.
 pub(super) fn hand_over_plate(
     exports: &dyn RunExports, print: &crate::print::Print, applied: &crate::print::faithful::Print, config: &DynamicPrintConfig, plate_id: i32, gcode_path: &Path,
-    origin: (f64, f64), derived_filament_map: Option<(Vec<i32>, String)>,
+    derived_filament_map: Option<(Vec<i32>, String)>,
 ) -> Result<()> {
     if !crate::engine::engine().finishes_applied_print() {
         print.name_exported_objects(applied);
@@ -301,7 +300,7 @@ pub(super) fn hand_over_plate(
     let Some(exported) = print.take_exported_plate() else {
         anyhow::bail!("the export of plate {plate_id} kept nothing for the project file");
     };
-    exports.plate_written(WrittenPlate { plate_id, gcode_path, exported, config, origin, derived_filament_map, model: print.extruders_model().unwrap_or(&Model::new()) })
+    exports.plate_written(WrittenPlate { plate_id, gcode_path, exported, config, derived_filament_map, model: print.extruders_model().unwrap_or(&Model::new()) })
 }
 
 /// src/cli_slice_run.cpp:298-383: `export_slice_mode_project` and `write_slice_mode_result` of a run whose plates are all

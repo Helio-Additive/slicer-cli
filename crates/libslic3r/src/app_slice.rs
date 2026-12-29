@@ -2146,7 +2146,7 @@ pub fn slice_mode_files_for_cli(
     if let (Some(exports), Some(applied)) = (exports, &applied) {
         // src/cli_plate_print.cpp 1333-1336: `record_plate_for_export`.
         let config = print.full_print_config_from_raw_settings().context("the settings of the model files")?.clone();
-        run_exports::hand_over_plate(exports, &print, applied, &config, slice_plate, &gcode_path, (0., 0.), None).inspect_err(|_| failed.sliced(&plate))?;
+        run_exports::hand_over_plate(exports, &print, applied, &config, slice_plate, &gcode_path, None).inspect_err(|_| failed.sliced(&plate))?;
     }
     // main.cpp 12238-12239: the plate is done.
     cli_emit_progress(ProgressPlate::ONE, None, 100, "Slicing finished");

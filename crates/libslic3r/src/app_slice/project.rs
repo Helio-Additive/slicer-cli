@@ -629,7 +629,8 @@ pub(super) fn tower_place_of_plate(applied: &pf::Print, full: &DynamicPrintConfi
             *place = value;
         }
         if of_apply {
-            print_config.engine_options.set_deserialize(key, &crate::config::ConfigOption::serialize(values)?);
+            // The value itself: its text has six digits, and the place that OrcaSlicer fitted is a `float`.
+            print_config.engine_options.set_key_value(key, crate::config::ConfigOption::clone(values));
         }
     }
     Ok(())
@@ -2142,7 +2143,7 @@ fn slice_loaded_plate(
     }
     if let Some(exports) = exports {
         // src/cli_plate_print.cpp 1333-1336: `record_plate_for_export`.
-        super::run_exports::hand_over_plate(exports, &print, &applied, &full, call.plate_id, output, origin, derived_filament_map)
+        super::run_exports::hand_over_plate(exports, &print, &applied, &full, call.plate_id, output, derived_filament_map)
             .inspect_err(|_| failed.sliced(&report))?;
     }
     // The C++ makes no object after `Print::apply`: the next plate's ids follow this one's.

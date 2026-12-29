@@ -61,6 +61,11 @@ pub struct ProjectReader {
     pub cad_recipe: bool,
     /// The parts state the group "Assemble" merged them in.
     pub merged_groups: bool,
+    /// An entry of the assembly view may stand for a part, whose number it states (`volume_id`). The older readers take each
+    /// for the instance's, so that the last one counts.
+    pub assembled_parts: bool,
+    /// Whether an entry of the assembly view, its matrix and offset, is taken.
+    pub may_read_assembly: fn(&crate::geometry::geometry::Transform3d, &crate::geometry::geometry::Vec3d) -> bool,
     /// The settings of a plate that only this engine's projects state: the option for the name and the text of a metadata.
     pub own_plate_setting: Option<PlateSetting>,
 }
@@ -86,6 +91,8 @@ impl ProjectReader {
         auto_drop: false,
         cad_recipe: false,
         merged_groups: false,
+        assembled_parts: true,
+        may_read_assembly: |_, _| true,
         own_plate_setting: None,
     };
 }

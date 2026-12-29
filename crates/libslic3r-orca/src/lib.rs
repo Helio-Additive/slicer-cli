@@ -720,6 +720,8 @@ impl Engine for OrcaSlicer {
             text_configurations: true,
             auto_drop: true,
             cad_recipe: true,
+            // bbs_3mf.cpp 5027-5056
+            assembled_parts: false,
             own_plate_setting: Some(front_end::load_project_archive::own_plate_setting),
             ..::libslic3r::engine::ProjectReader::BAMBU_STUDIO
         };

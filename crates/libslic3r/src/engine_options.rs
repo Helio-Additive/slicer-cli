@@ -46,6 +46,13 @@ impl EngineOptions {
         self.0.as_deref().map_or(num_extruders, |options| crate::engine::engine().num_total_filaments(num_extruders, options))
     }
 
+    /// `set_key_value(opt_key, value)`: the value itself, for one whose text would not have all its digits.
+    pub fn set_key_value(&mut self, key: &str, value: Box<dyn crate::config::ConfigOption>) {
+        if let Some(options) = &mut self.0 {
+            Arc::make_mut(options).set_key_value(key, value);
+        }
+    }
+
     /// `ConfigBase::set_deserialize(opt_key, value)`: a value of an object, a part or a layer range over the
     /// global one. An option the class does not have is passed over.
     pub fn set_deserialize(&mut self, key: &str, value: &str) -> bool {

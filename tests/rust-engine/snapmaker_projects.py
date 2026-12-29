@@ -93,7 +93,7 @@ def metadata(values):
 def write_project(path, objects, changed=None, stale=None, plates=None, app="Snapmaker_Orca-2.4.2", settings=None):
     """objects: {settings, parts: [(mesh, subtype, settings)], at: [(x, y, rotation)], ranges: [(z0, z1, settings)],
     uses: [(number of a mesh of an earlier object, its transform here, subtype, settings)],
-    assembled: the transform of its first instance in the assembly view,
+    assembled: the transform of its first instance in the assembly view, assembled_parts: [(part, its transform there)],
     profile: [z, height, ...] of a variable layer height, paint: {(part, triangle): the painting's attribute}}.
     changed: what the maker changed, listed as such in the file; stale: what an older preset had.
     plates: [(settings, [(object, instance)])], without it one plate with everything.
@@ -130,6 +130,8 @@ def write_project(path, objects, changed=None, stale=None, plates=None, app="Sna
                       f'{x} {y} 0" printable="1"/>')
         if obj.get("assembled"):
             assembled += f'<assemble_item object_id="{next_id}" instance_id="0" transform="{obj["assembled"]}" offset="0 0 0"/>'
+            assembled += "".join(f'<assemble_item object_id="{next_id}" volume_id="{part}" transform="{transform}"/>'
+                                 for part, transform in obj.get("assembled_parts", []))
         if obj.get("profile"):
             profiles += f"object_id={o + 1}|" + ";".join("%f" % value for value in obj["profile"]) + "\n"
         if obj.get("ranges"):

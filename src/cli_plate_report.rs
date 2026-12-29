@@ -112,7 +112,7 @@ fn bed_type_to_gcode_string(config: &DynamicPrintConfig) -> Option<&'static str>
 /// Metadata/plate_N.json.
 pub(crate) fn record_plate_for_export(plate: WrittenPlate<'_>, skipped: &[i32], skip_useless_pick: bool) -> PlateRecord {
     let engine = crate::engine_choice::current().name;
-    let WrittenPlate { plate_id, gcode_path, exported, config, origin, model, derived_filament_map } = plate;
+    let WrittenPlate { plate_id, gcode_path, exported, config, model, derived_filament_map } = plate;
     let result = &exported.result;
     let mut pd = PlateData::new();
     pd.plate_index = (plate_id - 1).max(0);
@@ -176,7 +176,7 @@ pub(crate) fn record_plate_for_export(plate: WrittenPlate<'_>, skipped: &[i32], 
         }
     }
     // The plate's first-layer boxes, Metadata/plate_N.json, on the plate: the objects' boxes come without the plate offset, and
-    // the tower's corners take the plate's origin off.
+    // every plate is sliced at the origin of the bed (cli_plate_print.cpp:1433-1458).
     let mut bbox = PlateBBoxData {
         is_seq_print: config.opt_serialize("print_sequence").is_ok_and(|sequence| sequence == "by object"),
         first_extruder: exported.first_extruder as i32,
@@ -205,8 +205,8 @@ pub(crate) fn record_plate_for_export(plate: WrittenPlate<'_>, skipped: &[i32], 
     }
     if let Some((min, max)) = exported.wipe_tower_corners {
         let mut bb = BoundingBoxf::new();
-        bb.min = libslic3r::geometry::Vec2d::new(min.x as f64 * scale - origin.0, min.y as f64 * scale - origin.1);
-        bb.max = libslic3r::geometry::Vec2d::new(max.x as f64 * scale - origin.0, max.y as f64 * scale - origin.1);
+        bb.min = libslic3r::geometry::Vec2d::new(min.x as f64 * scale, min.y as f64 * scale);
+        bb.max = libslic3r::geometry::Vec2d::new(max.x as f64 * scale, max.y as f64 * scale);
         bb.defined = min.x < max.x && min.y < max.y;
         // The C++ sets neither the area nor the layer height of this box: they hold what the last object's left in their place.
         let (area, layer_height) = exported.first_layer_boxes.last().map_or((0.0, 0.0), |of| (of.area * (scale * scale) as f32, of.layer_height));

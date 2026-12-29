@@ -69,7 +69,7 @@ fn record_changed_settings(path: &str, project: &mut DynamicPrintConfig, given: 
 
 /// Model.cpp:507-520 `bool assemble_transform_is_sane(const Transform3d& transform)` with bbs_3mf.cpp:7888-7903: never persist
 /// corrupted assemble data.
-fn may_store_assembly(transform: &Transform3d, offset: &Vec3d) -> bool {
+pub(crate) fn may_store_assembly(transform: &Transform3d, offset: &Vec3d) -> bool {
     /// Model.hpp
     const ASSEMBLY_TRANSFORM_SANITY_LIMIT: f64 = 1e6;
     let within = |values: &Vec3d| values.iter().all(|value| value.abs() <= ASSEMBLY_TRANSFORM_SANITY_LIMIT);

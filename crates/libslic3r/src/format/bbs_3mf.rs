@@ -7593,7 +7593,13 @@ impl _BBS_3MF_Importer {
         let transform = bbs_get_transform_from_3mf_specs_string(&bbs_get_attribute_value_string(attributes, TRANSFORM_ATTR));
         let ofs2ass = bbs_get_offset_from_3mf_specs_string(&bbs_get_attribute_value_string(attributes, OFFSET_ATTR));
         // BBS: optional volume index. When the attribute is missing the entry targets the instance (legacy behaviour). When present it carries a per-volume assemble matrix.
-        let has_volume_attr = bbs_get_attribute_value_charptr(attributes, VOLUMEID_ATTR).is_some();
+        let reader = crate::engine::engine().project_reader();
+        let has_volume_attr = bbs_get_attribute_value_charptr(attributes, VOLUMEID_ATTR).is_some()
+            && (reader.assembled_parts || !crate::faithful_gate("ASSEMBLED_PARTS_BY_ENGINE"));
+        if crate::faithful_gate("ASSEMBLED_PARTS_BY_ENGINE") && !(reader.may_read_assembly)(&transform, &ofs2ass) {
+            log::error!("dropped insane assemble_item, object_id={}, instance_id={}", object_id, instance_id);
+            return true;
+        }
         let volume_id = if has_volume_attr { bbs_get_attribute_value_int(attributes, VOLUMEID_ATTR) } else { -1 };
         if object_id >= 0 && (object_id as usize) < model.objects.len() {
             if has_volume_attr {

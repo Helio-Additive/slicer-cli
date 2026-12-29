@@ -14,7 +14,8 @@ cut      a custom G-code with a condition on `long_retraction_when_cut`, which i
          (`ConfigOptionBools::get_at`).
 
 Each is written as a sliced project too. "turned" has an object in the assembly view, whose matrix OrcaSlicer and Snapmaker
-Orca write as they read it (Model.hpp 1452 and 1307; gate ASSEMBLED_INSTANCE_AS_READ), and OrcaSlicer's settings have the
+Orca write as they read it (Model.hpp 1452 and 1307; gate ASSEMBLED_INSTANCE_AS_READ), and one with a part of its own there, which they take for the whole object
+(bbs_3mf.cpp 5027-5056 and 4522-4570; gate ASSEMBLED_PARTS_BY_ENGINE). And OrcaSlicer's settings have the
 filament switcher off (OrcaSlicer.cpp 1379-1382).
 
 data/projects_by_engine.json has what the C++ programs gave on one worker: the exit status, every G-code (SHA-256 and line
@@ -59,7 +60,8 @@ def projects(settings):
         "parts": dict(changed={"wall_generator": "arachne"}, objects=[
             {"parts": [(box(10, 12, 0, 2, 10 * i), PART, own) for i, own in enumerate(fuzzy)], "at": [(100, 128, 0.0)]}]),
         "turned": dict(objects=[
-            {"parts": [(box(12, 8, 0, 2, 9, 4), PART, first)], "at": [(90, 128, 0.0)]},
+            {"parts": [(box(12, 8, 0, 2, 9, 4), PART, first)], "at": [(90, 128, 0.0)],
+             "assembled": "1 0 0 0 1 0 0 0 1 90 128 10", "assembled_parts": [(0, "1 0 0 0 1 0 0 0 1 1 2 3")]},
             {"parts": [(box(6, 6, 0, 1), PART, first)], "at": [(150, 128, 0.0)],
              "assembled": "0.71606199999999998 0 0 0 0.71606199999999998 0 0 2.71023e-08 0.85927399999999998 128 128 30",
              "uses": [(1, "0 1 0 -1 0 0 0 0 1 14 3 0", PART, first)]}]),
