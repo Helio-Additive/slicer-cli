@@ -53,7 +53,8 @@ fn ffc_override() -> bool {
     crate::faithful_gate("FFC_OVERRIDE")
 }
 use crate::{Coord, CoordF};
-use std::collections::{HashMap, HashSet};
+use libcxx_sort::LibcxxUnorderedSet;
+use std::collections::HashMap;
 use std::f64::consts::PI;
 
 // =============================================================================
@@ -819,9 +820,12 @@ pub fn merge_lines(
         }
     };
 
+    // `*iter->second.begin()`: which of several lines with the same end is taken is the hash set's order, the last one put
+    // in for two of them. FFC_MERGE_SET_ORDER=0: the first of the lines (R99).
+    let begin = |set: &LibcxxUnorderedSet| if crate::faithful_gate("FFC_MERGE_SET_ORDER") { set.first() } else { set.iter().min() };
     // FillFloatingConcentric.cpp:259-260
-    let mut start_z_map: HashMap<i64, HashSet<usize>> = HashMap::new();
-    let mut end_z_map: HashMap<i64, HashSet<usize>> = HashMap::new();
+    let mut start_z_map: HashMap<i64, LibcxxUnorderedSet> = HashMap::new();
+    let mut end_z_map: HashMap<i64, LibcxxUnorderedSet> = HashMap::new();
 
     // FillFloatingConcentric.cpp:262-269
     for idx in 0..lines.len() {
@@ -839,8 +843,8 @@ pub fn merge_lines(
     // FillFloatingConcentric.cpp:271-282
     // `auto remove_from_map = [&start_z_map, &end_z_map, &lines](size_t idx) {...};`
     let remove_from_map =
-        |start_z_map: &mut HashMap<i64, HashSet<usize>>,
-         end_z_map: &mut HashMap<i64, HashSet<usize>>,
+        |start_z_map: &mut HashMap<i64, LibcxxUnorderedSet>,
+         end_z_map: &mut HashMap<i64, LibcxxUnorderedSet>,
          lines: &[ZPath],
          idx: usize| {
             // FillFloatingConcentric.cpp:272-273
@@ -852,14 +856,14 @@ pub fn merge_lines(
             let end_z = lines[idx].last().unwrap().2;
             // FillFloatingConcentric.cpp:276-278
             if let Some(s) = start_z_map.get_mut(&start_z) {
-                s.remove(&idx);
+                s.remove(idx);
                 if s.is_empty() {
                     start_z_map.remove(&start_z);
                 }
             }
             // FillFloatingConcentric.cpp:279-281
             if let Some(e) = end_z_map.get_mut(&end_z) {
-                e.remove(&idx);
+                e.remove(idx);
                 if e.is_empty() {
                     end_z_map.remove(&end_z);
                 }
@@ -898,7 +902,7 @@ pub fn merge_lines(
             // FillFloatingConcentric.cpp:300-318
             {
                 // FillFloatingConcentric.cpp:301-308
-                if let Some(j) = start_z_map.get(&curr_end).and_then(|s| s.iter().min().copied()) /* R99 determinism: min index (was .next() — HashSet<usize> RandomState order); C++ picks *unordered_set.begin() (arbitrary) */ {
+                if let Some(j) = start_z_map.get(&curr_end).and_then(begin) {
                     remove_from_map(&mut start_z_map, &mut end_z_map, &lines, j);
                     curr_path.extend(lines[j].iter().copied());
                     update_path_flag(&mut curr_mark, &lines[j], mark_flags[j]);
@@ -906,7 +910,7 @@ pub fn merge_lines(
                     merged = true;
                 }
                 // FillFloatingConcentric.cpp:309-317
-                else if let Some(j) = end_z_map.get(&curr_end).and_then(|s| s.iter().min().copied()) /* R99 determinism: min index (was .next() — HashSet<usize> RandomState order); C++ picks *unordered_set.begin() (arbitrary) */
+                else if let Some(j) = end_z_map.get(&curr_end).and_then(begin)
                 {
                     remove_from_map(&mut start_z_map, &mut end_z_map, &lines, j);
                     lines[j].reverse();
@@ -926,7 +930,7 @@ pub fn merge_lines(
             // FillFloatingConcentric.cpp:324-354
             {
                 // FillFloatingConcentric.cpp:325-338
-                if let Some(j) = end_z_map.get(&curr_start).and_then(|s| s.iter().min().copied()) /* R99 determinism: min index (was .next() — HashSet<usize> RandomState order); C++ picks *unordered_set.begin() (arbitrary) */ {
+                if let Some(j) = end_z_map.get(&curr_start).and_then(begin) {
                     remove_from_map(&mut start_z_map, &mut end_z_map, &lines, j);
                     let mut new_path: ZPath = lines[j].clone();
                     let mut new_mark: Vec<bool> = Vec::new();
@@ -941,7 +945,7 @@ pub fn merge_lines(
                 }
                 // FillFloatingConcentric.cpp:339-353
                 else if let Some(j) =
-                    start_z_map.get(&curr_start).and_then(|s| s.iter().min().copied()) /* R99 determinism: min index (was .next() — HashSet<usize> RandomState order); C++ picks *unordered_set.begin() (arbitrary) */
+                    start_z_map.get(&curr_start).and_then(begin)
                 {
                     remove_from_map(&mut start_z_map, &mut end_z_map, &lines, j);
                     let mut new_path: ZPath = lines[j].clone();

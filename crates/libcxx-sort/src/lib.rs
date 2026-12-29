@@ -1,9 +1,12 @@
 //! The comparator-based `std::sort` and its heap fallback used by Bambu's
 //! polygon sweeps. This ports the LLVM 17 and later libc++ introsort.
+//! `unordered_set` gives the iteration order of a hash set of numbers.
 #![forbid(unsafe_code)]
 
 pub mod nth_element;
 pub use nth_element::libcxx_nth_element;
+pub mod unordered_set;
+pub use unordered_set::LibcxxUnorderedSet;
 
 // ---------------------------------------------------------------------------
 // `std::sort` as libc++ implements it (`<__algorithm/sort.h>`, the `__introsort`

@@ -12,6 +12,13 @@ fn number_span(text: &str, with_fraction: bool) -> Option<(usize, usize)> {
     };
     let start = bytes.iter().position(|c| !matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))?;
     let unsigned = start + usize::from(matches!(bytes[start], b'+' | b'-'));
+    if with_fraction {
+        // `strtod` reads an infinity and a NaN too, in any case: a wipe tower of a filament without a diameter writes `Einf`.
+        let word = |name: &str| bytes[unsigned..].get(..name.len()).is_some_and(|text| text.eq_ignore_ascii_case(name.as_bytes()));
+        if let Some(name) = ["infinity", "inf", "nan"].into_iter().find(|name| word(name)) {
+            return Some((start, unsigned + name.len()));
+        }
+    }
     let mut end = digits(unsigned);
     let mut num_digits = end - unsigned;
     if with_fraction && bytes.get(end) == Some(&b'.') {
@@ -86,4 +93,18 @@ pub fn strtol_base_0(text: &str) -> (i64, usize) {
         return (0, 0);
     }
     (if bytes[start] == b'-' { -value } else { value }, end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strtod_reads_an_infinity() {
+        assert_eq!(strtod("inf F600"), (f64::INFINITY, 3));
+        assert_eq!(atof(" -Infinity"), f64::NEG_INFINITY);
+        assert!(atof("nan").is_nan());
+        assert_eq!(atof("in 3"), 0.0);
+        assert_eq!(atoi("inf"), 0);
+    }
 }
