@@ -237,6 +237,46 @@ for pattern in zigzag crosszag lockedzag; do
     check "$pattern as one path uses the plastic of separate lines" "$(MODEL=holes.stl slice "lines_$pattern" "${PELLET[@]}" --process-preset "1.50mm Standard" --sparse-infill-pattern=$pattern --symmetric-infill-y-axis=1
         python3 -c 'import sys; r = float(sys.argv[1]) / float(sys.argv[2]); print("yes" if 0.8 < r < 1.25 else r)' "$(used "joined_$pattern")" "$(used "lines_$pattern")")" yes
 done
+# Avoid crossing walls keeps off a top surface. On a pellet printer the nozzle drips, so it goes over the top surface
+# rather than out of the part: here through the slot between two arms. Any other printer does as the engine does.
+python3 - slot.stl <<'PY'
+import struct, sys
+t = []
+for x0, x1, y0, y1 in ((0, 20, 0, 20), (20, 40, 0, 20), (40, 60, 0, 20), (0, 20, 20, 60), (40, 60, 20, 60)):
+    a, b, c, d = (x0, y0), (x1, y0), (x1, y1), (x0, y1)
+    t += [((*a, 12), (*b, 12), (*c, 12)), ((*a, 12), (*c, 12), (*d, 12)), ((*a, 0), (*c, 0), (*b, 0)), ((*a, 0), (*d, 0), (*c, 0))]
+rim = [(0, 0), (20, 0), (40, 0), (60, 0), (60, 20), (60, 60), (40, 60), (40, 20), (20, 20), (20, 60), (0, 60), (0, 20)]
+for a, b in zip(rim, rim[1:] + rim[:1]):
+    t += [((*a, 0), (*b, 0), (*b, 12)), ((*a, 0), (*b, 12), (*a, 12))]
+open(sys.argv[1], 'wb').write(b'\0' * 80 + struct.pack('<I', len(t)) + b''.join(struct.pack('<12fH', 0, 0, 0, *a, *b, *c, 0) for a, b, c in t))
+PY
+in_slot() { # does a move without plastic pass through the slot, in any layer
+    python3 - "$1.gcode" <<'PY'
+import re, sys
+x = y = z = None
+moves = []
+for line in open(sys.argv[1]):
+    if line.startswith(';Z:'): z = float(line[3:])
+    if not re.match(r'G[01] ', line) or z is None: continue
+    at = {k: float(v) for k, v in re.findall(r'([XYE])(-?[\d.]+)', line.split(';')[0])}
+    to = (at.get('X', x), at.get('Y', y))
+    if x is not None and to != (x, y): moves.append((z, x, y, *to, at.get('E', 0)))
+    x, y = to
+walls = [m for m in moves if m[5] > 0 and m[0] > moves[-1][0] - 3]
+middle = (min(m[1] for m in walls) + max(m[1] for m in walls)) / 2
+back = max(m[2] for m in walls)
+print('yes' if any(m[5] <= 0 and any(abs(m[1] + (m[3] - m[1]) * i / 200 - middle) < 8 and m[2] + (m[4] - m[2]) * i / 200 > back - 36
+                                   for i in range(201)) for m in moves) else 'no')
+PY
+}
+SLOT=("${PELLET[@]}" --wall-loops=1)
+MODEL=slot.stl slice slot_free "${SLOT[@]}"
+check "travels pass through the slot when walls may be crossed" "$(in_slot slot_free)" yes
+MODEL=slot.stl slice slot "${SLOT[@]}" --reduce-crossing-wall=1
+check "avoid crossing walls slices" "$RC" 0
+check "a pellet printer goes over a top surface rather than out of the part" "$(in_slot slot)" no
+MODEL=slot.stl slice slot_filament "${SLOT[@]}" --reduce-crossing-wall=1 --pellet-modded-printer=0
+check "any other printer still keeps off the top surface" "$(in_slot slot_filament)" yes
 slice normal_all "${NORMAL[@]}" "${RAMPS[@]:1}" "${COOLING[@]:4}" "${ZONES[@]}" "${SCREW[@]}" "${SINGLE[@]}" "${ADAPTIVE[@]}"
 check "filament printer slices with the pellet settings" "$RC" 0
 moves normal_all > normal_all.moves

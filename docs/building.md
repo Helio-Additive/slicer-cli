@@ -358,6 +358,7 @@ What differs from GingerSlicer:
 | Flow ramps | go below 1 mm/s, so a thick bead reaches the lowest flow asked for; the speed is rounded down, never up; a tower and custom G-code stay as they are; no arcs |
 | Heating zones and screw | also set at a change of filament, before its start G-code; the commands for the screw and the feeder are written for Klipper only |
 | Wall ribs | a rib rests only on walls that print ribs with the same line widths, so ribs that are on in the upper part only start where something solid is below them. A rib never crosses the walls of another height range or modifier. No ribs for a wall that OrcaSlicer prints after the infill, for walls of two filaments and with Z contouring |
+| Avoid crossing walls | not in GingerSlicer: the engine never travels over a top surface, and leaves the part when there is no other way. A pellet printer drips there, so it goes over the top surface when that leaves the part less |
 | Adaptive layers | never thinner than the printer allows; a height range keeps its own layer height, however thin it is; the checks for the prime tower and for organic supports see the adaptive layers |
 | Cooling by bead size | also counts for a filament that goes on at the layer height of the one before it |
 
