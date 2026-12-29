@@ -429,7 +429,6 @@ pub(super) fn fit_plate_tower_before_slice(config: &mut DynamicPrintConfig, mode
         return Ok(None); // a plate that prints no tower
     }
     let plate_size = ((bed.max.x - bed.min.x) as i32, (bed.max.y - bed.min.y) as i32);
-    let saved = ["wipe_tower_x", "wipe_tower_y"].map(|key| config.floats(key).to_vec());
     let fit = orca_tower_polygon(config, plate_index, &footprint, plate_size, Some(model));
     for (key, place) in [("wipe_tower_x", fit.place.0), ("wipe_tower_y", fit.place.1)] {
         if let Some(opt) = config.option_mut(key, true)?.and_then(|opt| opt.as_any_mut().downcast_mut::<ConfigOptionFloats>()) {
@@ -463,5 +462,5 @@ pub(super) fn fit_plate_tower_before_slice(config: &mut DynamicPrintConfig, mode
             "to": [fit.place.0 as f64, fit.place.1 as f64],
         })
     });
-    Ok(Some(FittedTower { saved, moved }))
+    Ok(Some(FittedTower { moved }))
 }

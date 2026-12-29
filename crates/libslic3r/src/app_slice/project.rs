@@ -2030,19 +2030,13 @@ fn slice_loaded_plate(
     }
     if call.slice_mode {
         // src/cli_slice_plate.cpp:572-622 `check_slice_plate_objects`: the plate's objects against the bed, with the
-        // settings the plate is sliced with. An instance wholly outside is left out of the print
-        // (ModelInstance::is_printable, PrintApply.cpp 145-155).
-        let mut config = crate::print::full_print_config_from_settings(&settings.value);
-        if let Some(tower) = &settings.fitted_tower {
-            for (key, places) in ["wipe_tower_x", "wipe_tower_y"].into_iter().zip(&tower.saved) {
-                config.set_key_value(key, Box::new(crate::config::ConfigOptionFloats::from_values(places.clone())));
-            }
-        }
+        // settings the plate has before `Print::apply`, which turns the tower off where no object is left on the bed. An instance
+        // wholly outside is left out of the print (ModelInstance::is_printable, PrintApply.cpp 145-155).
         has_left_out = !left_out.is_empty();
         for (place, object) in left_out {
             plate.objects.insert(place, object);
         }
-        tower_misfit = cli_plate_arrange::check_objects_inside_bed(&mut plate, &config, &arrangement)?;
+        tower_misfit = cli_plate_arrange::check_objects_inside_bed(&mut plate, &settings.loaded, &arrangement)?;
     }
     super::cli_run_steps::pipe_before_plates(true);
     super::cli_run_steps::check_triangle_limit(&plate, call.plate_id.max(1))?;

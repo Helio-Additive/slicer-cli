@@ -1365,8 +1365,6 @@ impl Default for PrintApplySettings {
 /// A prime tower that was fitted into its plate. The command line checks the plate's objects against the bed before it
 /// fits the tower, and tells of a tower that moved after that.
 pub struct FittedTower {
-    /// `wipe_tower_x` and `wipe_tower_y` before.
-    pub saved: [Vec<f64>; 2],
     /// The event of a tower that moved.
     pub moved: Option<serde_json::Value>,
 }
