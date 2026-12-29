@@ -1,0 +1,8 @@
+off-nil 0.8,0.8
+d04-d08 0.8,3
+d02-d06 0.4,1.4
+d10 0.8
+listed 0.8,1.4
+empty 0.8,3
+set-row 0.5,3
+two-machines 0.8,1.4

@@ -1,0 +1,72 @@
+{
+  "absent": {
+    "status": 0,
+    "config": {
+      "extruder_nozzle_count": "1,0",
+      "extruder_nozzle_diameter": "0,0",
+      "extruder_nozzle_slot": "0,0",
+      "extruder_nozzle_stats": "Standard#1;\"High Flow#0\"",
+      "extruder_nozzle_volume_type": "Standard,Standard"
+    }
+  },
+  "carried-one": {
+    "status": 0,
+    "config": {
+      "extruder_nozzle_count": "1,0",
+      "extruder_nozzle_diameter": "0,0",
+      "extruder_nozzle_slot": "0,0",
+      "extruder_nozzle_stats": "Standard#1;\"High Flow#0\"",
+      "extruder_nozzle_volume_type": "Standard,Standard"
+    }
+  },
+  "carried-two": {
+    "status": 0,
+    "config": {
+      "extruder_nozzle_count": "1,0",
+      "extruder_nozzle_diameter": "0,0",
+      "extruder_nozzle_slot": "0,0",
+      "extruder_nozzle_stats": "Standard#1;\"High Flow#1\"",
+      "extruder_nozzle_volume_type": "Standard,Standard"
+    }
+  },
+  "carried-new": {
+    "status": 0,
+    "config": {
+      "extruder_nozzle_count": "1,0",
+      "extruder_nozzle_diameter": "0,0",
+      "extruder_nozzle_slot": "0,0",
+      "extruder_nozzle_stats": "Standard#1;\"High Flow#1\"",
+      "extruder_nozzle_volume_type": "Standard,Standard"
+    }
+  },
+  "one-extruder": {
+    "status": 0,
+    "config": {
+      "extruder_nozzle_count": "1",
+      "extruder_nozzle_diameter": "0.4",
+      "extruder_nozzle_slot": "0",
+      "extruder_nozzle_stats": "\"\"",
+      "extruder_nozzle_volume_type": "Standard"
+    }
+  },
+  "project-file-stats": {
+    "status": 0,
+    "config": {
+      "extruder_nozzle_count": "1,0",
+      "extruder_nozzle_diameter": "0.4,0",
+      "extruder_nozzle_slot": "0,0",
+      "extruder_nozzle_stats": "Standard#1;\"High Flow#0\"",
+      "extruder_nozzle_volume_type": "Standard,Standard"
+    }
+  },
+  "project-file-absent": {
+    "status": 0,
+    "config": {
+      "extruder_nozzle_count": "1,0",
+      "extruder_nozzle_diameter": "0.4,0",
+      "extruder_nozzle_slot": "0,0",
+      "extruder_nozzle_stats": "Standard#1;\"High Flow#0\"",
+      "extruder_nozzle_volume_type": "Standard,Standard"
+    }
+  }
+}

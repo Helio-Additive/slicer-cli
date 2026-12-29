@@ -1,0 +1,24 @@
+{
+  "one-diameter": {
+    "status": 1,
+    "events": [
+      "[[SLICER_EVENT]] {\"event\":\"slicing_error\",\"kind\":\"RuntimeError\",\"message\":\"printer model Bambu Lab X1 Carbon has no multi-diameter rule set\",\"phase\":\"process\"}"
+    ],
+    "errors": [],
+    "gcode": false
+  },
+  "mode-off": {
+    "status": 0,
+    "events": [],
+    "errors": [],
+    "gcode": true
+  },
+  "listed-diameters": {
+    "status": 1,
+    "events": [
+      "[[SLICER_EVENT]] {\"event\":\"slicing_error\",\"kind\":\"RuntimeError\",\"message\":\"printer model Bambu Lab X1 Carbon has no multi-diameter rule set\",\"phase\":\"process\"}"
+    ],
+    "errors": [],
+    "gcode": false
+  }
+}

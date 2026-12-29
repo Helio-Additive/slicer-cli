@@ -1,0 +1,8 @@
+[package]
+name = "eigen-min"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Safe Rust port of the Eigen 5.0.1 algorithms the Bambu slicing engine calls, as the engine's C++ build compiles them"
+
+[dependencies]

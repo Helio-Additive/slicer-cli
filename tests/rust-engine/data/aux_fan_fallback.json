@@ -1,0 +1,47 @@
+{
+  "standard-keys-only": {
+    "status": 0,
+    "config": {
+      "additional_cooling_fan_speed": "70",
+      "optional_cooling_fan_speed": "70",
+      "close_additional_fan_first_x_layers": "1",
+      "close_optional_fan_first_x_layers": "1",
+      "first_x_layer_fan_speed": "0",
+      "first_x_layer_optional_fan_speed": "0",
+      "additional_fan_full_speed_layer": "0",
+      "optional_fan_full_speed_layer": "0",
+      "close_fan_the_first_x_layers": "1",
+      "different_settings_to_system": "brim_type;;"
+    }
+  },
+  "optional-set": {
+    "status": 0,
+    "config": {
+      "additional_cooling_fan_speed": "70",
+      "optional_cooling_fan_speed": "35",
+      "close_additional_fan_first_x_layers": "1",
+      "close_optional_fan_first_x_layers": "1",
+      "first_x_layer_fan_speed": "0",
+      "first_x_layer_optional_fan_speed": "0",
+      "additional_fan_full_speed_layer": "0",
+      "optional_fan_full_speed_layer": "0",
+      "close_fan_the_first_x_layers": "1",
+      "different_settings_to_system": "brim_type;;"
+    }
+  },
+  "old-close-fan-key": {
+    "status": 0,
+    "config": {
+      "additional_cooling_fan_speed": "70",
+      "optional_cooling_fan_speed": "70",
+      "close_additional_fan_first_x_layers": "2",
+      "close_optional_fan_first_x_layers": "2",
+      "first_x_layer_fan_speed": "0",
+      "first_x_layer_optional_fan_speed": "0",
+      "additional_fan_full_speed_layer": "0",
+      "optional_fan_full_speed_layer": "0",
+      "close_fan_the_first_x_layers": "2",
+      "different_settings_to_system": "close_fan_the_first_x_layers;additional_cooling_fan_speed;;"
+    }
+  }
+}

@@ -1,0 +1,531 @@
+{
+ "bambu": {
+  "1": {
+   "arranged": [
+    [
+     "0.stl",
+     175.00001,
+     145.63933
+    ],
+    [
+     "1.stl",
+     174.99999000000003,
+     163.35465000000002
+    ]
+   ],
+   "gcode": "3093551c200e0a37e5a0a8901be85c9c12e7b99a1e16ab4dbc9741397184e5e5",
+   "refusals": [],
+   "status": 0
+  },
+  "2": {
+   "arranged": [
+    [
+     "0.stl",
+     90.00000000000001,
+     111.44925
+    ],
+    [
+     "1.stl",
+     91.92933000000001,
+     73.69732
+    ]
+   ],
+   "gcode": "bdf4499d0054a4ca59411eb74656a60d538658369d9ff4de8ac655411922479d",
+   "refusals": [],
+   "status": 0
+  },
+  "3": {
+   "arranged": [
+    [
+     "0.stl",
+     128.0,
+     132.0997
+    ],
+    [
+     "1.stl",
+     128.00001,
+     118.31137000000001
+    ]
+   ],
+   "gcode": "7073078fcfd25559cfca82d48e386a3893934b73c9eb425e4c2795fd6c6e7aae",
+   "refusals": [],
+   "status": 0
+  },
+  "4": {
+   "arranged": [
+    [
+     "0.stl",
+     174.99999000000003,
+     222.56652000000003
+    ],
+    [
+     "1.stl",
+     174.44164,
+     93.56701000000001
+    ]
+   ],
+   "gcode": "4ea308826d4a5293679e7d5f0c7d82dac0d207ac6a5ec9cf52bda23536e7a08b",
+   "refusals": [],
+   "status": 0
+  },
+  "5": {
+   "arranged": [
+    [
+     "0.stl",
+     207.24200000000002,
+     42.584140000000005
+    ],
+    [
+     "1.stl",
+     112.31053699850318,
+     34.28377200171899
+    ],
+    [
+     "2.stl",
+     210.81052000000003,
+     212.91873
+    ],
+    [
+     "3.stl",
+     72.98599,
+     165.27714
+    ],
+    [
+     "4.stl",
+     195.84611,
+     123.3485
+    ]
+   ],
+   "refusals": [
+    "0.stl is too tall, and collisions will be caused.\n2.stl is too tall, and collisions will be caused."
+   ],
+   "status": 193
+  },
+  "6": {
+   "arranged": [
+    [
+     "0.stl",
+     203.48418,
+     78.42836000000001
+    ],
+    [
+     "1.stl",
+     124.77915999999999,
+     145.27435
+    ],
+    [
+     "2.stl",
+     124.16840000000002,
+     39.273700000000005
+    ],
+    [
+     "3.stl",
+     38.71078,
+     217.69791
+    ],
+    [
+     "4.stl",
+     37.04652,
+     137.89457000000002
+    ]
+   ],
+   "gcode": "6eba238b9bcebf5fa805741ae07f0cffd966f95ae5c12a1f48f52a849c65f321",
+   "refusals": [],
+   "status": 0
+  },
+  "7": {
+   "arranged": [
+    [
+     "0.stl",
+     138.65507000000002,
+     -12.157850000000003
+    ],
+    [
+     "1.stl",
+     -24.194740000000003,
+     110.00773000000001
+    ],
+    [
+     "2.stl",
+     -27.12572,
+     191.20429000000001
+    ]
+   ],
+   "refusals": [
+    "Object '0.stl' (92.8 x 41.2 x 1 mm) crosses the edge of the 200 x 200 x 250 mm bed. Give --arrange 1 to re-arrange the plate on this bed, or use a printer with a bigger bed."
+   ],
+   "status": 204
+  },
+  "8": {
+   "arranged": [
+    [
+     "0.stl",
+     174.99999000000003,
+     143.49802000000003
+    ],
+    [
+     "1.stl",
+     175.00000000000003,
+     175.10135000000002
+    ]
+   ],
+   "gcode": "5b8a356331c2d12e531d1a59938f82086a407b31a39e9e74288b5a975b2c3dd6",
+   "refusals": [],
+   "status": 0
+  }
+ },
+ "orca": {
+  "1": {
+   "arranged": [
+    [
+     "0.stl",
+     110.911699,
+     95.63932199999999
+    ],
+    [
+     "1.stl",
+     110.0,
+     113.35467899999999
+    ]
+   ],
+   "gcode": "4e48aff753d863fa1fc4e64badb911ead6d807b221a11ece4138fed8a4012b46",
+   "refusals": [],
+   "status": 0
+  },
+  "10": {
+   "arranged": [
+    [
+     "0.stl",
+     114.87731742638404,
+     141.83226931290386
+    ],
+    [
+     "1.stl",
+     81.8733194263848,
+     141.83226931290324
+    ],
+    [
+     "2.stl",
+     129.434463,
+     102.729632
+    ],
+    [
+     "3.stl",
+     113.478134,
+     105.036644
+    ],
+    [
+     "4.stl",
+     161.003999,
+     127.999995
+    ]
+   ],
+   "gcode": "c6b124235fe0eade5d355639f0e6858be5ca93ca848ef0915419e0c8beea1dfd",
+   "refusals": [],
+   "status": 0
+  },
+  "11": {
+   "arranged": [],
+   "refusals": [
+    "These objects do not fit on the 220 x 220 x 250 mm bed together: '3.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed."
+   ],
+   "status": 235
+  },
+  "12": {
+   "arranged": [],
+   "refusals": [
+    "These objects do not fit on the 200 x 200 x 250 mm bed together: '1.stl', '3.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed."
+   ],
+   "status": 235
+  },
+  "2": {
+   "arranged": [
+    [
+     "0.stl",
+     128.0,
+     149.44921399999998
+    ],
+    [
+     "1.stl",
+     129.93147,
+     111.69735
+    ]
+   ],
+   "gcode": "241434bcf05aa32e87b4ed740b41f85c492dedf9e414da08bff722d526253b00",
+   "refusals": [],
+   "status": 0
+  },
+  "3": {
+   "arranged": [
+    [
+     "0.stl",
+     175.0,
+     179.099718
+    ],
+    [
+     "1.stl",
+     175.0,
+     165.31135799999998
+    ]
+   ],
+   "gcode": "6ef93fc0116c8071f2bef0d7e2750c9daaffe243d16cdf303a60607d9b81e445",
+   "refusals": [],
+   "status": 0
+  },
+  "4": {
+   "arranged": [
+    [
+     "0.stl",
+     153.826775,
+     106.3124
+    ],
+    [
+     "1.stl",
+     58.06083100000001,
+     110.00000499999999
+    ]
+   ],
+   "gcode": "3fff7742e9e16d78d173be405e0cbba184e01c1c69624ac499864d6559f2033e",
+   "refusals": [],
+   "status": 0
+  },
+  "5": {
+   "arranged": [],
+   "refusals": [
+    "These objects do not fit on the 350 x 350 x 325 mm bed together: '2.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed."
+   ],
+   "status": 235
+  },
+  "6": {
+   "arranged": [
+    [
+     "0.stl",
+     105.714783,
+     212.720038
+    ],
+    [
+     "1.stl",
+     247.68221699999998,
+     113.70362499999999
+    ],
+    [
+     "2.stl",
+     89.297451,
+     96.609708
+    ],
+    [
+     "3.stl",
+     192.494226,
+     197.369163
+    ],
+    [
+     "4.stl",
+     165.58910799999998,
+     97.229776
+    ]
+   ],
+   "gcode": "3878d64c6d8c264c8509d8f86596797bb05d831cfbcdc7f7c05335a8b741ca1c",
+   "refusals": [],
+   "status": 0
+  },
+  "7": {
+   "arranged": [],
+   "refusals": [
+    "These objects do not fit on the 200 x 200 x 325 mm bed together: '1.stl', '2.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed."
+   ],
+   "status": 235
+  },
+  "8": {
+   "arranged": [
+    [
+     "0.stl",
+     110.0,
+     93.498001
+    ],
+    [
+     "1.stl",
+     110.0,
+     125.10136599999998
+    ]
+   ],
+   "gcode": "64bbd7429e1063be366e407dddaade29d4a586cf126f0534b3accfc1525ee0d8",
+   "refusals": [],
+   "status": 0
+  },
+  "9": {
+   "arranged": [
+    [
+     "0.stl",
+     104.71116799999999,
+     72.353529
+    ],
+    [
+     "1.stl",
+     87.951263,
+     85.595743
+    ],
+    [
+     "2.stl",
+     99.99980199999999,
+     112.535786
+    ],
+    [
+     "3.stl",
+     113.097724,
+     87.019893
+    ]
+   ],
+   "gcode": "a74097e4a335ab97ea724f1606ca6957768818e55fedd93a02ae039c7143766a",
+   "refusals": [],
+   "status": 0
+  }
+ },
+ "snapmaker": {
+  "1": {
+   "arranged": [
+    [
+     "0.stl",
+     179.505261,
+     100.000001
+    ],
+    [
+     "1.stl",
+     158.645322,
+     100.0
+    ]
+   ],
+   "gcode": "b6cff613fe0da8ec60bf56be3ace1bc248d5d33be1d6e5771fedcb509b6b4020",
+   "refusals": [],
+   "status": 0
+  },
+  "2": {
+   "arranged": [
+    [
+     "0.stl",
+     128.0,
+     149.449217
+    ],
+    [
+     "1.stl",
+     129.931162,
+     111.69734699999998
+    ]
+   ],
+   "gcode": "e09569d0ab6593343619d78d72278606de398ef9de98195b0517e770765eb59f",
+   "refusals": [],
+   "status": 0
+  },
+  "3": {
+   "arranged": [
+    [
+     "0.stl",
+     135.5,
+     140.099718
+    ],
+    [
+     "1.stl",
+     135.500001,
+     126.31135799999998
+    ]
+   ],
+   "gcode": "c55acf2fd78e9ac5b438b451f0166dca1e9846cd7cdcaeadad274d86b6e96240",
+   "refusals": [],
+   "status": 0
+  },
+  "4": {
+   "arranged": [
+    [
+     "0.stl",
+     190.826775,
+     96.3124
+    ],
+    [
+     "1.stl",
+     125.06083100000001,
+     100.000005
+    ]
+   ],
+   "gcode": "4331af664f5389ef56e88546461715609af57db712931870cb339125f89acfaf",
+   "refusals": [],
+   "status": 0
+  },
+  "5": {
+   "arranged": [],
+   "refusals": [
+    "These objects do not fit on the 324 x 200 x 200 mm bed together: '2.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed."
+   ],
+   "status": 235
+  },
+  "6": {
+   "arranged": [
+    [
+     "0.stl",
+     135.09582799999998,
+     79.849082
+    ],
+    [
+     "1.stl",
+     54.500569999999996,
+     196.932516
+    ],
+    [
+     "2.stl",
+     42.063368,
+     111.81997
+    ],
+    [
+     "3.stl",
+     211.50587099999998,
+     40.425503
+    ],
+    [
+     "4.stl",
+     66.942075,
+     42.04499
+    ]
+   ],
+   "gcode": "f42e56fe12eb3024aad3f133a938759942bd5531ef1346a2fa78885e4e85f383",
+   "refusals": [],
+   "status": 0
+  },
+  "7": {
+   "arranged": [
+    [
+     "0.stl",
+     99.99914825614134,
+     64.61954812279194
+    ],
+    [
+     "1.stl",
+     62.32294233568089,
+     103.86382980438506
+    ],
+    [
+     "2.stl",
+     56.100888999999995,
+     150.590995
+    ]
+   ],
+   "gcode": "ea4d1b804459f3e986c276f0d97613c28e94653b2e06190304782d5fe2a4ec66",
+   "refusals": [],
+   "status": 0
+  },
+  "8": {
+   "arranged": [
+    [
+     "0.stl",
+     195.000298,
+     83.498001
+    ],
+    [
+     "1.stl",
+     195.00029899999998,
+     115.10136599999998
+    ]
+   ],
+   "gcode": "32e6dd45dd3296559f6a3893797e635a1ea5ec9594a671f67d8b7f41c950b4d8",
+   "refusals": [],
+   "status": 0
+  }
+ }
+}

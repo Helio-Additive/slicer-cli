@@ -1,0 +1,110 @@
+{
+  "stated-preset": {
+    "status": 0,
+    "events": [
+      {
+        "curr_bed_type": "Textured PEI Plate",
+        "curr_bed_type_reason": "the printer model's default plate",
+        "event": "presets_resolved",
+        "message": "The plate type is the printer preset's own: 'Textured PEI Plate' (the printer model's default plate); give --curr-bed-type to choose another",
+        "printer": "Bambu Lab X1 Carbon 0.4 nozzle",
+        "tag": "PrinterDefaultPlate"
+      }
+    ],
+    "gcode": [
+      "; curr_bed_type = Textured PEI Plate",
+      "M140 S55 ;set bed temp",
+      "M190 S55 ;wait for bed temp"
+    ]
+  },
+  "variant-only": {
+    "status": 0,
+    "events": [
+      {
+        "curr_bed_type": "Textured PEI Plate",
+        "curr_bed_type_reason": "the printer model's default plate",
+        "event": "presets_resolved",
+        "message": "The plate type is the printer preset's own: 'Textured PEI Plate' (the printer model's default plate); give --curr-bed-type to choose another",
+        "printer": "Bambu Lab X1 Carbon 0.4 nozzle",
+        "tag": "PrinterDefaultPlate"
+      }
+    ],
+    "gcode": [
+      "; curr_bed_type = Textured PEI Plate",
+      "M140 S55 ;set bed temp",
+      "M190 S55 ;wait for bed temp"
+    ]
+  },
+  "unknown-preset": {
+    "status": 0,
+    "events": [
+      {
+        "curr_bed_type": "Textured PEI Plate",
+        "curr_bed_type_reason": "the printer model's default plate",
+        "event": "presets_resolved",
+        "message": "The plate type is the printer preset's own: 'Textured PEI Plate' (the printer model's default plate); give --curr-bed-type to choose another",
+        "printer": "Bambu Lab X1 Carbon 0.4 nozzle",
+        "tag": "PrinterDefaultPlate"
+      }
+    ],
+    "gcode": [
+      "; curr_bed_type = Textured PEI Plate",
+      "M140 S55 ;set bed temp",
+      "M190 S55 ;wait for bed temp"
+    ]
+  },
+  "stated-plate": {
+    "status": 0,
+    "events": [],
+    "gcode": [
+      "; curr_bed_type = High Temp Plate",
+      "M140 S55 ;set bed temp",
+      "M190 S55 ;wait for bed temp"
+    ]
+  },
+  "other-maker": {
+    "status": 0,
+    "events": [
+      {
+        "curr_bed_type": "High Temp Plate",
+        "curr_bed_type_reason": "the plate the desktop app selects for a printer from another maker",
+        "event": "presets_resolved",
+        "message": "The plate type is the printer preset's own: 'High Temp Plate' (the plate the desktop app selects for a printer from another maker); give --curr-bed-type to choose another",
+        "printer": "Prusa MK3S 0.4 nozzle",
+        "tag": "PrinterDefaultPlate"
+      }
+    ],
+    "gcode": [
+      "; curr_bed_type = High Temp Plate",
+      "M140 S55 ;set bed temp",
+      "M190 S55 ;wait for bed temp"
+    ]
+  },
+  "unknown-model": {
+    "status": 0,
+    "events": [],
+    "gcode": [
+      "; curr_bed_type = Cool Plate",
+      "M140 S35 ;set bed temp",
+      "M190 S35 ;wait for bed temp"
+    ]
+  },
+  "geometry-3mf": {
+    "status": 0,
+    "events": [
+      {
+        "curr_bed_type": "Textured PEI Plate",
+        "curr_bed_type_reason": "the printer model's default plate",
+        "event": "presets_resolved",
+        "message": "The plate type is the printer preset's own: 'Textured PEI Plate' (the printer model's default plate); give --curr-bed-type to choose another",
+        "printer": "Bambu Lab X1 Carbon 0.4 nozzle",
+        "tag": "PrinterDefaultPlate"
+      }
+    ],
+    "gcode": [
+      "; curr_bed_type = Textured PEI Plate",
+      "M140 S55 ;set bed temp",
+      "M190 S55 ;wait for bed temp"
+    ]
+  }
+}

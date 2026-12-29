@@ -1,0 +1,12 @@
+[package]
+name = "cgal-min"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Safe Rust port of the parts of CGAL 5.4 that the Bambu slicing engine calls"
+
+[dependencies]
+libcxx-sort = { path = "../libcxx-sort" }
+
+[dev-dependencies]
+flate2 = "1"

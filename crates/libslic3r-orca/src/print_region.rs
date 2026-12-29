@@ -1,0 +1,128 @@
+//! OrcaSlicer's PrintRegion.cpp: a region names a filament for the outer wall, the inner walls, the sparse infill, the
+//! internal solid infill, the top surface and the bottom surface.
+
+use crate::flow::new_from_config_width;
+use crate::print_config::{is_bbl_printer, nozzle_diameter_for_filament};
+use libslic3r::flow::{Flow, FlowRole};
+use libslic3r::print_config::config_def::DynamicPrintConfig;
+use libslic3r::print_config::{PrintConfig, PrintObjectConfig};
+use libslic3r::region_config::PrintRegionConfig;
+use libslic3r_snapmaker::config_access::ConfigAccess;
+
+/// PrintRegion.cpp:15-31 `unsigned int PrintRegion::extruder(FlowRole role) const`: 1-based extruder identifier for this
+/// region and role. `m_config` is the region's `PrintRegionConfig`.
+pub fn extruder(m_config: &DynamicPrintConfig, role: FlowRole) -> Result<u32, String> {
+    let extruder = if role == FlowRole::Perimeter {
+        m_config.int("inner_wall_filament_id")
+    } else if role == FlowRole::ExternalPerimeter {
+        m_config.int("outer_wall_filament_id")
+    } else if role == FlowRole::Infill {
+        m_config.int("sparse_infill_filament_id")
+    } else if role == FlowRole::SolidInfill {
+        m_config.int("internal_solid_filament_id")
+    } else if role == FlowRole::TopSolidInfill {
+        m_config.int("top_surface_filament_id")
+    } else {
+        return Err("Unknown role".to_string());
+    };
+    Ok(extruder as u32)
+}
+
+/// PrintRegion.cpp:33-62 `Flow PrintRegion::flow(const PrintObject &object, FlowRole role, double layer_height, bool
+/// first_layer) const`.
+pub fn flow(
+    print_config: &PrintConfig,
+    object_config: &PrintObjectConfig,
+    region_config: &PrintRegionConfig,
+    role: FlowRole,
+    layer_height: f64,
+    first_layer: bool,
+) -> Result<Flow, String> {
+    flow_of(print_config.engine_options.get(), object_config.engine_options.get(), region_config.engine_options.get(), role, layer_height, first_layer)
+}
+
+/// [`flow`] over the configurations themselves, `m_config` the region's.
+pub fn flow_of(
+    print_config: &DynamicPrintConfig,
+    object_config: &DynamicPrintConfig,
+    m_config: &DynamicPrintConfig,
+    role: FlowRole,
+    layer_height: f64,
+    first_layer: bool,
+) -> Result<Flow, String> {
+    // Get extrusion width from configuration.
+    // (might be an absolute value, or a percent value, or zero for auto)
+    let mut config_width = if first_layer && print_config.float_or_percent("initial_layer_line_width").value > 0. {
+        print_config.float_or_percent("initial_layer_line_width")
+    } else if role == FlowRole::ExternalPerimeter {
+        m_config.float_or_percent("outer_wall_line_width")
+    } else if role == FlowRole::Perimeter {
+        m_config.float_or_percent("inner_wall_line_width")
+    } else if role == FlowRole::Infill {
+        m_config.float_or_percent("sparse_infill_line_width")
+    } else if role == FlowRole::SolidInfill {
+        m_config.float_or_percent("internal_solid_infill_line_width")
+    } else if role == FlowRole::TopSolidInfill {
+        m_config.float_or_percent("top_surface_line_width")
+    } else {
+        return Err("Unknown role".to_string());
+    };
+
+    if config_width.value == 0. {
+        config_width = object_config.float_or_percent("line_width");
+    }
+
+    // Get the configured nozzle_diameter for the extruder associated to the flow role requested.
+    // Here this->extruder(role) - 1 may underflow to MAX_INT, but then the get_at() will follback to zero'th element, so everything is all right.
+    let nozzle_diameter = nozzle_diameter_for_filament(print_config, extruder(m_config, role)? as i32, is_bbl_printer(print_config)) as f32;
+    new_from_config_width(role, config_width, nozzle_diameter, layer_height as f32).map_err(|e| format!("{e:?}"))
+}
+
+/// PrintRegion.cpp:64-72 `coordf_t PrintRegion::nozzle_dmr_avg(const PrintConfig &print_config) const`
+pub fn nozzle_dmr_avg(print_config: &DynamicPrintConfig, m_config: &DynamicPrintConfig) -> f64 {
+    let nozzle = |filament: &str| print_config.float_at("nozzle_diameter", (m_config.int(filament) as i64 - 1) as usize);
+    (nozzle("outer_wall_filament_id")
+        + nozzle("inner_wall_filament_id")
+        + nozzle("sparse_infill_filament_id")
+        + nozzle("internal_solid_filament_id")
+        + nozzle("top_surface_filament_id")
+        + nozzle("bottom_surface_filament_id"))
+        / 6.
+}
+
+/// PrintRegion.cpp:74-77 `coordf_t PrintRegion::bridging_height_avg(const PrintConfig &print_config) const`
+pub fn bridging_height_avg(print_config: &DynamicPrintConfig, m_config: &DynamicPrintConfig) -> f64 {
+    nozzle_dmr_avg(print_config, m_config) * m_config.float("bridge_flow").sqrt()
+}
+
+/// PrintRegion.cpp:79-101 `void PrintRegion::collect_object_printing_extruders(const PrintConfig &print_config, const
+/// PrintRegionConfig &region_config, const bool has_brim, std::vector<unsigned int> &object_extruders)`
+pub fn collect_object_printing_extruders(print_config: &DynamicPrintConfig, region_config: &DynamicPrintConfig, has_brim: bool, object_extruders: &mut Vec<u32>) {
+    // These checks reflect the same logic used in the GUI for enabling/disabling extruder selection fields.
+    // BBS
+    let num_extruders = print_config.floats("filament_diameter").len() as i32;
+    let mut emplace_extruder = |filament: &str| {
+        let i = (region_config.int(filament) - 1).max(0);
+        object_extruders.push(if i >= num_extruders { 0 } else { i as u32 });
+    };
+    let (top, bottom) = (region_config.int("top_shell_layers") > 0, region_config.int("bottom_shell_layers") > 0);
+    let sparse = region_config.float("sparse_infill_density") > 0.;
+    if region_config.int("wall_loops") > 0 || has_brim {
+        emplace_extruder("outer_wall_filament_id");
+        if region_config.int("wall_loops") > 1 {
+            emplace_extruder("inner_wall_filament_id");
+        }
+    }
+    if sparse {
+        emplace_extruder("sparse_infill_filament_id");
+    }
+    if sparse || top || bottom {
+        emplace_extruder("internal_solid_filament_id");
+    }
+    if top {
+        emplace_extruder("top_surface_filament_id");
+    }
+    if bottom {
+        emplace_extruder("bottom_surface_filament_id");
+    }
+}

@@ -1,0 +1,20 @@
+{
+ "swapped-first": {
+  "status": 0,
+  "lines": {
+   "; TL most=1 curr=1": 128
+  }
+ },
+ "swapped-second": {
+  "status": 0,
+  "lines": {
+   "; TL most=0 curr=0": 128
+  }
+ },
+ "second": {
+  "status": 0,
+  "lines": {
+   "; TL most=1 curr=1": 128
+  }
+ }
+}

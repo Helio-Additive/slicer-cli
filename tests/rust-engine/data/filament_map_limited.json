@@ -1,0 +1,27 @@
+{
+  "x1c-cube": {
+    "status": 0,
+    "events": [
+      "[[SLICER_EVENT]] {\"event\":\"filament_map_limited\",\"limit_filament_maps\":[0],\"message\":\"The engine constrained the filament-to-extruder map\",\"tag\":\"LimitFilamentMaps\"}"
+    ]
+  },
+  "h2d-tee": {
+    "status": 0,
+    "events": [
+      "[[SLICER_EVENT]] {\"event\":\"filament_map_limited\",\"limit_filament_maps\":[0,0,0,0,0,0,0,0],\"message\":\"The engine constrained the filament-to-extruder map\",\"tag\":\"LimitFilamentMaps\"}"
+    ]
+  },
+  "h2d-edge-3mf": {
+    "status": 0,
+    "events": [
+      "[[SLICER_EVENT]] {\"event\":\"filament_map_limited\",\"limit_filament_maps\":[2,0,0,0,0,0,0,0],\"message\":\"The engine constrained the filament-to-extruder map\",\"tag\":\"LimitFilamentMaps\"}"
+    ]
+  },
+  "h2d-low-extruder-height": {
+    "status": 0,
+    "events": [
+      "[[SLICER_EVENT]] {\"error_code\":2,\"event\":\"gcode_check\",\"flags\":[\"multi_extruder_printable_height\"],\"message\":\"Post-slice G-code check reported error_code 2\",\"print_height_errors\":{\"0\":[{\"filament_id\":0,\"object_label_id\":-1}]},\"tag\":\"GCodeCheckResult\"}",
+      "[[SLICER_EVENT]] {\"event\":\"filament_map_limited\",\"limit_filament_maps\":[1,0,0,0,0,0,0,0],\"message\":\"The engine constrained the filament-to-extruder map\",\"tag\":\"LimitFilamentMaps\"}"
+    ]
+  }
+}

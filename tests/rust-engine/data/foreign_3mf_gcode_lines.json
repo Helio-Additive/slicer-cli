@@ -1,0 +1,17 @@
+{
+ "status": 1,
+ "unretract_feedrates": [],
+ "layer_change_lines": {},
+ "m204": [],
+ "before_start_gcode": null,
+ "after_start_gcode": null,
+ "before_start_gcode_lines": null,
+ "after_start_gcode_lines": null,
+ "skirt": [],
+ "z_moves": null,
+ "xyz_travels": null,
+ "spiral_lifts": null,
+ "arcs": null,
+ "sparse_infill": null,
+ "body": null
+}

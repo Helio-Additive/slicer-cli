@@ -1,0 +1,1048 @@
+[
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::inverse",
+  "rust": "crates/eigen-min/src/lu/inverse_impl.rs:compute_inverse_size3",
+  "note": "fixed-size 3x3 (InverseImpl.h closed form, lu/inverse_impl.rs) and dynamic sizes up to 16 (InverseImpl.h general case: PartialPivLU, lu/partial_piv_lu.rs)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::determinant",
+  "rust": "crates/eigen-min/src/lu/determinant.rs:determinant3",
+  "note": "fixed-size 3x3 (Determinant.h)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::householderQr",
+  "rust": "crates/eigen-min/src/qr/householder_qr.rs:HouseholderQrF32",
+  "note": "MatrixXf"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::fullPivHouseholderQr",
+  "rust": "crates/eigen-min/src/qr/full_piv_householder_qr.rs:FullPivHouseholderQrF32",
+  "note": "MatrixXf"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::dot",
+  "rust": "crates/eigen-min/src/core/inner_product.rs:dot",
+  "note": "dynamic float vectors (InnerProduct.h)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Transform",
+  "rust": "crates/eigen-min/src/geometry/transform.rs:transform3d_affine_inverse",
+  "note": "the affine inverse and the float affine products libslic3r calls"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::PartialPivLU",
+  "rust": "crates/eigen-min/src/lu/partial_piv_lu.rs:PartialPivLu",
+  "cpp": "TriangleSelector.cpp:349 (MatrixBase::inverse of a dynamic-size block)",
+  "note": "unblocked_lu (size <= 16) and inverse() through trsmKernelL; the blocked path is not ported"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::orientation",
+  "rust": "crates/cgal-min/src/exact_predicates_inexact_constructions_kernel.rs:orientation_2",
+  "note": "Epick 2D (Triangulation via the CDT) and 3D (CutSurface.cpp 1352, 2547: orientation_3); VoronoiUtilsCgal's calls are Simple_cartesian<double> (plain double, libslic3r's voronoi_utils_cgal.rs)"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Exact_predicates_inexact_constructions_kernel",
+  "rust": "crates/cgal-min/src/exact_predicates_inexact_constructions_kernel.rs:Point_2"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Epick",
+  "rust": "crates/cgal-min/src/exact_predicates_inexact_constructions_kernel.rs:Point_3"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Spatial_sort_traits_adapter_2",
+  "rust": "crates/cgal-min/src/spatial_sort.rs:spatial_sort",
+  "note": "the adapter is the point-extraction closure of spatial_sort"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::First_of_pair_property_map",
+  "rust": "crates/cgal-min/src/spatial_sort.rs:spatial_sort",
+  "note": "the closure |p| p.0"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Interval_nt_advanced",
+  "rust": "crates/cgal-min/src/interval_nt.rs:Interval_nt"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::MP_Float",
+  "rust": "crates/cgal-min/src/mpzf.rs:Mpzf",
+  "note": "any exact ring type gives the predicates' sign; Mpzf's model (integer * 2^e) on 32-bit limbs"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Filtered_predicate",
+  "rust": "crates/libslic3r/src/geometry/voronoi_utils_cgal.rs:parabolic_tangent_to_segment_orientation",
+  "note": "interval stage then exact stage; Epick's own filter chain is exact_predicates_inexact_constructions_kernel.rs"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Orientation",
+  "rust": "crates/cgal-min/src/enum.rs:Orientation"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::opposite",
+  "rust": "crates/cgal-min/src/enum.rs:opposite"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::sign",
+  "rust": "crates/cgal-min/src/enum.rs:Sign"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Surface_mesh",
+  "rust": "crates/cgal-min/src/surface_mesh.rs:Surface_mesh"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::SM_Vertex_index",
+  "rust": "crates/cgal-min/src/surface_mesh.rs:SM_Vertex_index"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::SM_Halfedge_index",
+  "rust": "crates/cgal-min/src/surface_mesh.rs:SM_Halfedge_index"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::SM_Edge_index",
+  "rust": "crates/cgal-min/src/surface_mesh.rs:SM_Edge_index"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::SM_Face_index",
+  "rust": "crates/cgal-min/src/surface_mesh.rs:SM_Face_index"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::IO::write_OFF",
+  "rust": "",
+  "note": "debug output only (CutSurface.cpp DEBUG_OUTPUT_DIR / debug helpers), not ported"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::IO::read_OFF",
+  "rust": "",
+  "note": "debug helper only (CutSurface.cpp 4086), not ported"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Color",
+  "rust": "",
+  "note": "debug output colours only, not ported"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::colPivHouseholderQr",
+  "rust": "crates/eigen-min/src/qr/col_piv_householder_qr.rs:ColPivHouseholderQrF64",
+  "note": "MatrixXd (Measure.cpp 813)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::cross",
+  "rust": "crates/eigen-min/src/geometry/ortho_methods.rs:cross3",
+  "note": "3-vectors"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::JacobiSVD",
+  "rust": "crates/eigen-min/src/svd/jacobi_svd.rs:jacobi_svd3",
+  "note": "Matrix3d without a preconditioner, and the 2x3 of setFromTwoVectors (jacobi_svd_2x3_v_col2)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::isApprox",
+  "rust": "crates/eigen-min/src/core/fuzzy.rs:is_approx3",
+  "note": "Matrix3d"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::normalized",
+  "rust": "crates/eigen-min/src/core/dot.rs:normalized3",
+  "note": "Vector3d"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::squaredNorm",
+  "rust": "crates/eigen-min/src/core/dot.rs:squared_norm3",
+  "note": "Vector3d"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::norm",
+  "rust": "crates/eigen-min/src/core/dot.rs:norm3",
+  "note": "Vector3d"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Constrained_triangulation_face_base_2",
+  "rust": "crates/cgal-min/src/triangulation_data_structure_2.rs:Face",
+  "note": "Constrained_triangulation_face_base_2<Epick> on Triangulation_ds_face_base_2: vertices, neighbours, constraint flags"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Triangulation_vertex_base_with_info_2",
+  "rust": "crates/cgal-min/src/triangulation_data_structure_2.rs:Vertex",
+  "note": "Triangulation_vertex_base_with_info_2<uint32_t, Epick>: point, face, info"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::POSITIVE",
+  "rust": "crates/cgal-min/src/enum.rs:Sign",
+  "note": "enum.h:30 `POSITIVE = 1`, the variant Sign::POSITIVE"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Orientation::LEFT_TURN",
+  "rust": "crates/cgal-min/src/enum.rs:LEFT_TURN",
+  "note": "enum.h:33"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Orientation::RIGHT_TURN",
+  "rust": "crates/cgal-min/src/enum.rs:RIGHT_TURN",
+  "note": "enum.h:33"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Orientation::COLLINEAR",
+  "rust": "crates/cgal-min/src/enum.rs:COLLINEAR",
+  "note": "enum.h:37"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Exact_predicates_exact_constructions_kernel::Point_2",
+  "rust": "crates/cgal-min/src/exact_predicates_exact_constructions_kernel.rs:Point_2",
+  "note": "Epeck's 2D point with exact Gmpq coordinates (gmpq.rs), as VoronoiUtilsCgal.cpp 149 uses it; the lazy interval approximation is not ported"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Polygon_mesh_processing::triangulate_hole",
+  "rust": "crates/cgal-min/src/polygon_mesh_processing/triangulate_hole.rs:triangulate_hole",
+  "note": "PMP's hole filling (MeshBoolean.cpp 356) is not ported; the name matched Constrained_triangulation_2's own triangulate_hole, a different function"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Exact_predicates_exact_constructions_kernel",
+  "rust": "crates/cgal-min/src/exact_predicates_exact_constructions_kernel.rs:Point_3",
+  "note": "Epeck as MeshBoolean.cpp 112 and VoronoiUtilsCgal.cpp 149 use it: Point_2 and Line_2 on exact Gmpq values, and lazy_3::Point_3 (interval approximation, exact on demand) with the constructions and predicates the corefinement calls so far"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::SelfAdjointEigenSolver",
+  "rust": "crates/eigen-min/src/eigenvalues/self_adjoint_eigen_solver.rs:SelfAdjointEigenSolver3",
+  "note": "Matrix3d with eigenvectors (SelfAdjointEigenSolver.h compute, the 3x3 tridiagonalization, makeGivens, tridiagonal_qr_step), R1043"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Success",
+  "rust": "crates/eigen-min/src/eigenvalues/self_adjoint_eigen_solver.rs:ComputationInfo",
+  "note": "ComputationInfo of the solver, R1043"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::ComputeFullU",
+  "rust": "crates/eigen-min/src/core/util/constants.rs:COMPUTE_FULL_U",
+  "note": "Geometry.cpp 753's options of JacobiSVD<Matrix3d>; svd/jacobi_svd.rs jacobi_svd3 computes the full U and V"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::ComputeFullV",
+  "rust": "crates/eigen-min/src/core/util/constants.rs:COMPUTE_FULL_V",
+  "note": "Geometry.cpp 753's options of JacobiSVD<Matrix3d>; svd/jacobi_svd.rs jacobi_svd3 computes the full U and V"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::homogeneous",
+  "rust": "crates/eigen-min/src/geometry/homogeneous.rs:transform_mul_colwise_homogeneous",
+  "note": "`t * m.colwise().homogeneous()` for an Affine Transform (Point.cpp 22 / 41, Polygon.cpp 402, Line.cpp 18, BoundingBox.cpp 279), float and double"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::colwise",
+  "rust": "crates/eigen-min/src/core/vectorwise_op.rs:colwise_mean_xd",
+  "note": "`data.colwise().mean()` of an n x 3 MatrixXd (TextureToColor/ColorUtils.cpp 1181); the five `colwise().homogeneous()` uses are geometry/homogeneous.rs transform_mul_colwise_homogeneous"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::rowwise",
+  "rust": "crates/eigen-min/src/core/vectorwise_op.rs:rowwise_sub_xd",
+  "note": "`data.rowwise() - mean` of an n x 3 MatrixXd and a RowVector3d (TextureToColor/ColorUtils.cpp 1182)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::RowVector3d",
+  "rust": "crates/eigen-min/src/core/vectorwise_op.rs:colwise_mean_xd",
+  "note": "the RowVector3d `data.colwise().mean()` returns (TextureToColor/ColorUtils.cpp 1181), three doubles"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::cwiseMin",
+  "rust": "crates/eigen-min/src/plugins/matrix_cwise_binary_ops.rs:cwise_min2",
+  "note": "Vec2d / Vec2f one packet (FMIN lanes, core/arch/neon/packet_math.rs pmin_lane), Vec3d / Vec3f a packet then numext::mini, coord_t exact (cwise_min3, cwise_min_i64); BoundingBox.cpp 77 / 103 / 141 / 165, BoundingBox.hpp 97 / 126"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::cwiseMax",
+  "rust": "crates/eigen-min/src/plugins/matrix_cwise_binary_ops.rs:cwise_max2",
+  "note": "as cwiseMin with FMAX lanes and numext::maxi (cwise_max3, cwise_max_i64); BoundingBox.cpp 78 / 104 / 142 / 166, BoundingBox.hpp 98 / 127"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::cwiseAbs",
+  "rust": "crates/eigen-min/src/plugins/matrix_cwise_unary_ops.rs:cwise_abs_f64",
+  "note": "the sign bits cleared (cwise_abs_f32), coord_t wrapping (cwise_abs_i64); Point.hpp 268-294, Geometry.cpp 531 / 765"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::cwiseProduct",
+  "rust": "crates/eigen-min/src/plugins/matrix_cwise_binary_ops.rs:cwise_product",
+  "note": "Geometry.cpp 312 / 541 / 668"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::cwiseQuotient",
+  "rust": "crates/eigen-min/src/plugins/matrix_cwise_binary_ops.rs:cwise_quotient33",
+  "note": "Matrix3d (Geometry.cpp 384), vectors (cwise_quotient)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::maxCoeff",
+  "rust": "crates/eigen-min/src/core/redux.rs:max_coeff3",
+  "note": "Vec2 one packet (FMAX, max_coeff2), Vec3 the packet's predux_max then numext::maxi with the third (max_coeff3), coord_t exact (max_coeff_i64); with an index core/visitor.rs max_coeff_index (strictly greater, first wins); FillAdaptive.cpp 492 / 1305 / 1489, AABBTreeIndirect.hpp 140, MeshRaycast.cpp 33, MeshDiagnostics.cpp 118, Measure.cpp 72"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::minCoeff",
+  "rust": "crates/eigen-min/src/core/redux.rs:min_coeff3",
+  "note": "as maxCoeff with FMIN and numext::mini (min_coeff2, min_coeff_i64, core/visitor.rs min_coeff_index); the fixed-size vectors; a dynamic object's is core/matrix.rs min_coeff / max_coeff over core/redux.rs redux_packet (R1055; orient.rs 1075 still folds Orient.cpp 439's minimum by hand)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::AlignedBox",
+  "rust": "crates/eigen-min/src/geometry/aligned_box.rs:AlignedBox",
+  "note": "AlignedBox<float, 3> / <double, 3> of the mesh trees and <coord_t, 2> of BoundingBoxWrapper (AABBTreeIndirect.hpp 45 / 225): extend, diagonal, contains, intersects, squaredExteriorDistance"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Translation2d",
+  "rust": "crates/eigen-min/src/geometry/translation.rs:Translation2d",
+  "note": "`Translation2d(x, y) * Rotation2Dd(a)` into a Transform2d and `trafo * p` (PrintExtents.cpp 144-158): Translation2::mul_rotation, Transform2::mul_vec"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Vector3d::UnitZ",
+  "rust": "crates/eigen-min/src/core/cwise_nullary_op.rs:unit_z",
+  "note": "Model.cpp 4594 `Eigen::AngleAxisd(rotation, Eigen::Vector3d::UnitZ()).toRotationMatrix()`"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_CONNECTED_COMPONENT_DATA_FACE_TRIANGULATION",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_CONNECTED_COMPONENT_DATA_FRAGMENT_LOCATION",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_CONNECTED_COMPONENT_DATA_FRAGMENT_LOCATION",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_CONNECTED_COMPONENT_DATA_PATCH_LOCATION",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_CONNECTED_COMPONENT_DATA_PATCH_LOCATION",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_CONNECTED_COMPONENT_DATA_VERTEX_DOUBLE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_CONNECTED_COMPONENT_DATA_VERTEX_DOUBLE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_CONNECTED_COMPONENT_TYPE_FRAGMENT",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_CONNECTED_COMPONENT_TYPE_FRAGMENT",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SEVERITY_HIGH",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SEVERITY_HIGH",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SEVERITY_LOW",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SEVERITY_LOW",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SEVERITY_MEDIUM",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SEVERITY_MEDIUM",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SEVERITY_NOTIFICATION",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SEVERITY_NOTIFICATION",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SOURCE_ALL",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SOURCE_ALL",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SOURCE_API",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SOURCE_API",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_SOURCE_KERNEL",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_SOURCE_KERNEL",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_TYPE_DEPRECATED_BEHAVIOR",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_TYPE_DEPRECATED_BEHAVIOR",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_TYPE_ERROR",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_TYPE_ERROR",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DEBUG_TYPE_OTHER",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DEBUG_TYPE_OTHER",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DISPATCH_ENFORCE_GENERAL_POSITION",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DISPATCH_ENFORCE_GENERAL_POSITION",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DISPATCH_FILTER_FRAGMENT_LOCATION_ABOVE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DISPATCH_FILTER_FRAGMENT_LOCATION_ABOVE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DISPATCH_FILTER_FRAGMENT_LOCATION_BELOW",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DISPATCH_FILTER_FRAGMENT_LOCATION_BELOW",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DISPATCH_FILTER_FRAGMENT_SEALING_INSIDE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DISPATCH_FILTER_FRAGMENT_SEALING_INSIDE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DISPATCH_FILTER_FRAGMENT_SEALING_OUTSIDE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DISPATCH_FILTER_FRAGMENT_SEALING_OUTSIDE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_DISPATCH_VERTEX_ARRAY_DOUBLE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_DISPATCH_VERTEX_ARRAY_DOUBLE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_FRAGMENT_LOCATION_BELOW",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_FRAGMENT_LOCATION_BELOW",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_NO_ERROR",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_NO_ERROR",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_NULL_HANDLE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_NULL_HANDLE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "MC_PATCH_LOCATION_OUTSIDE",
+  "rust": "crates/mcut-min/src/mcut.rs:MC_PATCH_LOCATION_OUTSIDE",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McConnectedComponent",
+  "rust": "crates/mcut-min/src/mcut.rs:McConnectedComponent",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McContext",
+  "rust": "crates/mcut-min/src/mcut.rs:McContext",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McDebugSeverity",
+  "rust": "crates/mcut-min/src/mcut.rs:McDebugSeverity",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McDebugSource",
+  "rust": "crates/mcut-min/src/mcut.rs:McDebugSource",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McDebugType",
+  "rust": "crates/mcut-min/src/mcut.rs:McDebugType",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McFlags",
+  "rust": "crates/mcut-min/src/mcut.rs:McFlags",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McFragmentLocation",
+  "rust": "crates/mcut-min/src/mcut.rs:McFragmentLocation",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McPatchLocation",
+  "rust": "crates/mcut-min/src/mcut.rs:McPatchLocation",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McResult",
+  "rust": "crates/mcut-min/src/mcut.rs:McResult",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "mcut",
+  "symbol": "McSize",
+  "rust": "crates/mcut-min/src/mcut.rs:McSize",
+  "note": "mcut.h definition (value / size checked by tests/mcut_h_native_parity.rs)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Translation3d",
+  "rust": "crates/eigen-min/src/geometry/translation.rs:Translation3d",
+  "note": "`Transform3d * Eigen::Translation3d(v)` (CutUtils.cpp 85-86): transform3d_mul_translation through transform.rs translate"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Hyperplane",
+  "rust": "crates/eigen-min/src/geometry/hyperplane.rs:Hyperplane3d",
+  "note": "Hyperplane<double, 3> from a normal and a point, signedDistance / absDistance / projection; Hyperplane<double, 2> Through and intersection (Hyperplane2d); Measure.cpp 694-953"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::ParametrizedLine",
+  "rust": "crates/eigen-min/src/geometry/parametrized_line.rs:ParametrizedLine3d",
+  "note": "ParametrizedLine<double, 3> Through, projection, distance, pointAt, intersectionParameter / intersectionPoint (Measure.cpp 758-953)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Quaternion",
+  "rust": "crates/eigen-min/src/geometry/quaternion.rs:Quaterniond",
+  "note": "Quaternion<double> as Measure.cpp 703-706 uses it: FromTwoVectors (set_from_two_vectors), inverse, the product with a vector (mul_vec)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::AngleAxis",
+  "rust": "crates/eigen-min/src/geometry/angle_axis.rs:AngleAxisd",
+  "note": "AngleAxis<double> by class template argument deduction (Emboss.cpp 1959-1961): matrix(), its inverse times a vector, normalize"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::VectorXf::Zero",
+  "rust": "crates/eigen-min/src/core/cwise_nullary_op.rs:vector_xf_zero",
+  "note": "Orient.cpp 193"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::MatrixXf::Zero",
+  "rust": "crates/eigen-min/src/core/cwise_nullary_op.rs:matrix_xf_zero",
+  "note": "Orient.cpp 195, column major"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::VectorXf::Ones",
+  "rust": "crates/eigen-min/src/core/cwise_nullary_op.rs:vector_xf_ones",
+  "note": "Orient.cpp 431"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::VectorXi::LinSpaced",
+  "rust": "crates/eigen-min/src/core/cwise_nullary_op.rs:vector_xi_lin_spaced",
+  "note": "Orient.cpp 407, the integer linspaced_op_impl"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Vector2f",
+  "rust": "crates/eigen-min/src/geometry/rotation_2d.rs:mul_vec",
+  "note": "`[f32; 2]`; `Eigen::Rotation2Df(a) * Eigen::Vector2f(0, r)` (TriangleMesh.cpp 1038-1042, 1323-1329, 1376, 1391)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Vector2d",
+  "rust": "crates/eigen-min/src/geometry/rotation_2d.rs:mul_vec",
+  "note": "`[f64; 2]`; `Eigen::Rotation2Dd(ring[i]) * Eigen::Vector2d(0, r)` (SLA/SupportTreeMesher.cpp 45 / 61)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Vector3f",
+  "rust": "crates/eigen-min/src/plugins/matrix_cwise_binary_ops.rs:cwise_min3",
+  "note": "`[f32; 3]`; the MeshDiagnostics.cpp 102-109 bounding box (cwiseMin / cwiseMax, cast<double>); the Orient.hpp 85 / 133 members wait for Orient"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Quaternionf",
+  "rust": "crates/eigen-min/src/geometry/quaternion.rs:Quaternionf",
+  "note": "Quaternion<float> as SLA/Rotfinder.cpp 231 / 451 uses it: FromTwoVectors (set_from_two_vectors, the 2x3 float JacobiSVD for nearly opposite vectors: svd/jacobi_svd.rs jacobi_svd_2x3_v_col2_f32), toRotationMatrix; Transform3f::Identity() * q through geometry/transform.rs rotate_f32"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::AngleAxisf",
+  "rust": "crates/eigen-min/src/geometry/angle_axis.rs:AngleAxisf",
+  "note": "AngleAxis<float> as SLA/Rotfinder.cpp 184-185 uses it: toRotationMatrix, Transform3f::rotate (geometry/transform.rs rotate_f32)"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::AABB_tree",
+  "rust": "crates/cgal-min/src/aabb_tree.rs:Tree",
+  "note": "AABB_tree<AABB_traits<Epick, AABB_face_graph_triangle_primitive<Surface_mesh>>> as CutSurface.cpp 2769 / 2863-2873 / 2890-2916 uses it (insert, build, empty, number_of_intersected_primitives of a Ray_3) and as TextureToColor/ColorUtils.cpp uses it (closest_point): AABB_tree.h, AABB_tree/internal/AABB_node.h, AABB_traversal_traits.h"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::AABB_traits",
+  "rust": "crates/cgal-min/src/aabb_tree.rs:compute_bbox",
+  "note": "AABB_traits<Epick, Primitive> (CutSurface.cpp 2767): its function objects are members of Tree: Compute_bbox (compute_bbox), Split_primitives (longest_axis and the nth_element of expand), Do_intersect of a Ray_3 with a node's box (do_intersect_ray_3_bbox_3) and with a triangle (counting_intersection), Closest_point and Compare_distance (projection_intersection, projection_do_intersect)"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::AABB_face_graph_triangle_primitive",
+  "rust": "crates/cgal-min/src/aabb_tree.rs:datum",
+  "note": "AABB_face_graph_triangle_primitive<Surface_mesh> (CutSurface.cpp 2766): a primitive is a face index; its datum (Triangle_from_face_descriptor_map: datum) and its reference point (One_point_from_face_descriptor_map: reference_point) are read from the mesh at every use, as the primitive does without the cache"
+ },
+ {
+  "library": "mcut",
+  "symbol": "mcDebugOutput",
+  "rust": "crates/libslic3r/src/mesh_boolean.rs:mc_debug_output",
+  "note": "not a symbol of the library: MeshBoolean.cpp's own callback (604-649), which MeshBoolean.cpp 660 registers with mcDebugMessageCallback; its signature is mcut.h's pfn_mcDebugOutput_CALLBACK (crates/mcut-min/src/frontend.rs)"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::ctDifference",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
+  "note": "an enumerator of `enum ClipType { ctIntersection, ctUnion, ctDifference, ctXor }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::ctIntersection",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
+  "note": "an enumerator of `enum ClipType { ctIntersection, ctUnion, ctDifference, ctXor }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::ctUnion",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
+  "note": "an enumerator of `enum ClipType { ctIntersection, ctUnion, ctDifference, ctXor }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::ctXor",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
+  "note": "an enumerator of `enum ClipType { ctIntersection, ctUnion, ctDifference, ctXor }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::ptClip",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyType",
+  "note": "an enumerator of `enum PolyType { ptSubject, ptClip }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::ptSubject",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyType",
+  "note": "an enumerator of `enum PolyType { ptSubject, ptClip }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::pftEvenOdd",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
+  "note": "an enumerator of `enum PolyFillType { pftEvenOdd, pftNonZero, pftPositive, pftNegative }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::pftNegative",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
+  "note": "an enumerator of `enum PolyFillType { pftEvenOdd, pftNonZero, pftPositive, pftNegative }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::pftNonZero",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
+  "note": "an enumerator of `enum PolyFillType { pftEvenOdd, pftNonZero, pftPositive, pftNegative }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::pftPositive",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
+  "note": "an enumerator of `enum PolyFillType { pftEvenOdd, pftNonZero, pftPositive, pftNegative }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::PolyFillType::pftEvenOdd",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
+  "note": "an enumerator of `enum PolyFillType { pftEvenOdd, pftNonZero, pftPositive, pftNegative }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::jtMiter",
+  "rust": "crates/libslic3r/src/clipper.rs:JoinType",
+  "note": "an enumerator of `enum JoinType { jtSquare, jtRound, jtMiter }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::jtRound",
+  "rust": "crates/libslic3r/src/clipper.rs:JoinType",
+  "note": "an enumerator of `enum JoinType { jtSquare, jtRound, jtMiter }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::jtSquare",
+  "rust": "crates/libslic3r/src/clipper.rs:JoinType",
+  "note": "an enumerator of `enum JoinType { jtSquare, jtRound, jtMiter }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::JoinType::jtMiter",
+  "rust": "crates/libslic3r/src/clipper.rs:JoinType",
+  "note": "an enumerator of `enum JoinType { jtSquare, jtRound, jtMiter }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::JoinType::jtRound",
+  "rust": "crates/libslic3r/src/clipper.rs:JoinType",
+  "note": "an enumerator of `enum JoinType { jtSquare, jtRound, jtMiter }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::JoinType::jtSquare",
+  "rust": "crates/libslic3r/src/clipper.rs:JoinType",
+  "note": "an enumerator of `enum JoinType { jtSquare, jtRound, jtMiter }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::etClosedLine",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
+  "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::etClosedPolygon",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
+  "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::etOpenButt",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
+  "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::etOpenRound",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
+  "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::etOpenSquare",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
+  "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::EndType::etOpenButt",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
+  "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::EndType::etOpenRound",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
+  "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::EndType::etOpenSquare",
+  "rust": "crates/libslic3r/src/clipper.rs:EndType",
+  "note": "an enumerator of `enum EndType { etClosedPolygon, etClosedLine, etOpenButt, etOpenSquare, etOpenRound }` (clipper.hpp): the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::IntPoint",
+  "rust": "crates/libslic3r/src/clipper_build_xy.rs:IntPoint",
+  "note": "the XY build's point (clipper.hpp `struct IntPoint` without CLIPPERLIB_USE_XYZ); clipper.rs takes it from `clipperlib_build`"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::cInt",
+  "rust": "crates/libslic3r/src/clipper_build_xy.rs:cInt",
+  "note": "clipper.hpp `typedef int32_t cInt` / `int64_t` (CLIPPERLIB_INT32): the XY build's alias"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::PolyNodes",
+  "rust": "crates/libslic3r/src/clipper_utils.rs:PolyNodes",
+  "note": "clipper.hpp `typedef std::vector<PolyNode*> PolyNodes`: the nodes are indices into the PolyTree's arena here (`Vec<usize>`)"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::Path::const_iterator",
+  "rust": "crates/libslic3r/src/clipper.rs:Path",
+  "note": "std::vector<IntPoint>'s iterator (`typedef std::vector<IntPoint> Path`): a slice iterator of the `Vec<IntPoint>`; no symbol of the library's own"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib::Paths::const_iterator",
+  "rust": "crates/libslic3r/src/clipper.rs:Paths",
+  "note": "std::vector<Path>'s iterator (`typedef std::vector<Path> Paths`): a slice iterator of the `Vec<Path>`; no symbol of the library's own"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib_Z::IntPoint",
+  "rust": "crates/libslic3r/src/clipper_build_xyz.rs:IntPoint",
+  "note": "the XYZ build's point (clipper.hpp `struct IntPoint` with CLIPPERLIB_USE_XYZ, namespace ClipperLib_Z by clipper_z.hpp); clipper_lib_z.rs compiles clipper.rs with it"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib_Z::ZFillCallback",
+  "rust": "crates/libslic3r/src/clipper_build_xyz.rs:ZFillCallback",
+  "note": "clipper.hpp `typedef std::function<void(const IntPoint& e1bot, ...)> ZFillCallback` of the XYZ build"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib_Z::ctDifference",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
+  "note": "the XYZ build of clipper.hpp's `enum ClipType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib_Z::ctIntersection",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
+  "note": "the XYZ build of clipper.hpp's `enum ClipType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib_Z::ctUnion",
+  "rust": "crates/libslic3r/src/clipper.rs:ClipType",
+  "note": "the XYZ build of clipper.hpp's `enum ClipType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib_Z::pftEvenOdd",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
+  "note": "the XYZ build of clipper.hpp's `enum PolyFillType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib_Z::pftNonZero",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyFillType",
+  "note": "the XYZ build of clipper.hpp's `enum PolyFillType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib_Z::ptClip",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyType",
+  "note": "the XYZ build of clipper.hpp's `enum PolyType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
+ },
+ {
+  "library": "clipper",
+  "symbol": "ClipperLib_Z::ptSubject",
+  "rust": "crates/libslic3r/src/clipper.rs:PolyType",
+  "note": "the XYZ build of clipper.hpp's `enum PolyType` (namespace ClipperLib_Z): clipper.rs compiled a second time by clipper_lib_z.rs, the variant of the same name and position"
+ },
+ {
+  "library": "boost::polygon",
+  "symbol": "boost::polygon::SOURCE_CATEGORY_SINGLE_POINT",
+  "rust": "crates/boost-polygon-voronoi/src/lib.rs:SOURCE_CATEGORY_SINGLE_POINT",
+  "note": "an enumerator of `enum SourceCategory` (boost/polygon/voronoi_diagram.hpp), 0x0: the `pub const` of the same name and value"
+ },
+ {
+  "library": "boost::polygon",
+  "symbol": "boost::polygon::SOURCE_CATEGORY_SEGMENT_START_POINT",
+  "rust": "crates/boost-polygon-voronoi/src/lib.rs:SOURCE_CATEGORY_SEGMENT_START_POINT",
+  "note": "an enumerator of `enum SourceCategory` (boost/polygon/voronoi_diagram.hpp), 0x1: the `pub const` of the same name and value"
+ },
+ {
+  "library": "boost::polygon",
+  "symbol": "boost::polygon::SOURCE_CATEGORY_SEGMENT_END_POINT",
+  "rust": "crates/boost-polygon-voronoi/src/lib.rs:SOURCE_CATEGORY_SEGMENT_END_POINT",
+  "note": "an enumerator of `enum SourceCategory` (boost/polygon/voronoi_diagram.hpp), 0x2: the `pub const` of the same name and value"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Simple_cartesian",
+  "rust": "crates/libslic3r/src/geometry/voronoi_utils_cgal.rs:CgalPoint",
+  "note": "VoronoiUtilsCgal.cpp 32-34: `K = Simple_cartesian<double>`, whose `Point_2` / `Vector_2` are plain doubles (`CgalPoint`, `CgalVector`); `FK = Simple_cartesian<Interval_nt_advanced>` and `EK = Simple_cartesian<MP_Float>` are the same points with cgal-min's `Interval_nt` and `Mpzf` coordinates, the two stages the filtered predicates run"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Filtered_kernel_adaptor",
+  "rust": "crates/cgal-min/src/exact_predicates_inexact_constructions_kernel.rs:orientation_3",
+  "note": "VoronoiUtilsCgal.cpp 37 declares a local `class Epick : Filtered_kernel_adaptor<Type_equality_wrapper<K::Base<Epick>::Type, Epick>, true>` that nothing in the file uses; it is word for word how CGAL 5.4 declares its own `Epick` (Exact_predicates_inexact_constructions_kernel.h 29-37, `true` = with the static filters), which is cgal-min's Epick"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Type_equality_wrapper",
+  "rust": "crates/cgal-min/src/exact_predicates_inexact_constructions_kernel.rs:Point_2",
+  "note": "VoronoiUtilsCgal.cpp 37, inside the unused local `class Epick`: the wrapper makes the kernel's `Point_2` the type `CGAL::Point_2<Epick>`; cgal-min's Epick has the one `Point_2`"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Polygon_mesh_processing",
+  "rust": "crates/cgal-min/src/polygon_mesh_processing/orient_polygon_soup.rs:orient_polygon_soup",
+  "note": "the namespace alias `CGALProc` (MeshBoolean.cpp 109): the module crates/cgal-min/src/polygon_mesh_processing; the entry points at the alias's first use (MeshBoolean.cpp 148)"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::Polygon_mesh_processing::parameters",
+  "rust": "crates/cgal-min/src/polygon_mesh_processing/corefinement.rs:Corefine_parameters",
+  "note": "the namespace alias `CGALParams` (MeshBoolean.cpp 110); its use is `throw_on_self_intersection(true)` (258, 264, 270): the function of that name in corefinement.rs's module `parameters`, which makes a `Corefine_parameters`"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::parameters::visitor",
+  "rust": "crates/cgal-min/src/polygon_mesh_processing/corefinement.rs:corefine",
+  "note": "CutSurface.cpp 1418: the visitor is `corefine`'s `uv` argument (a `User_visitor`); the named parameters chained after it (`edge_is_constrained_map`, `throw_on_self_intersection`) are `Corefine_parameters`"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Dynamic",
+  "rust": "crates/eigen-min/src/core/util/constants.rs:DYNAMIC",
+  "note": "`const int Dynamic = -1` (Eigen/src/Core/util/Constants.h 25): the `pub const` of the same value; compared with Eigen 5.0.1 by crates/eigen-min/tests/eigen_constants_native_parity.rs, R1054"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::DontAlign",
+  "rust": "crates/eigen-min/src/core/util/constants.rs:DONT_ALIGN",
+  "note": "an enumerator of `enum StorageOptions` (Constants.h 316-325), 0x2: the `pub const` of the same value; the layouts it gives Vec3d / Matrix3d / Matrix4d (24, 72, 128 bytes, alignment 8) are those of eigen-min's arrays; compared with Eigen 5.0.1, R1054"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::RowMajor",
+  "rust": "crates/eigen-min/src/core/util/constants.rs:ROW_MAJOR",
+  "note": "an enumerator of `enum StorageOptions` (Constants.h 316-325), 0x1: the `pub const` of the same value; compared with Eigen 5.0.1, R1054"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Affine",
+  "rust": "crates/eigen-min/src/core/util/constants.rs:AFFINE",
+  "note": "an enumerator of `enum TransformTraits` (Constants.h 453-463), 0x2: the `pub const` of the same value, with Isometry, AffineCompact and Projective beside it; compared with Eigen 5.0.1, R1054"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Index",
+  "rust": "crates/eigen-min/src/core/util/meta.rs:Index",
+  "note": "`typedef EIGEN_DEFAULT_DENSE_INDEX_TYPE Index` (Meta.h 82; Macros.h 30-31: std::ptrdiff_t): `isize`; size and signedness compared with Eigen 5.0.1, R1054"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::MatrixXd::Index",
+  "rust": "crates/eigen-min/src/core/util/meta.rs:Index",
+  "note": "the dense objects' `Index` is `Eigen::Index` (std::is_same checked by the generator): the one `isize` alias, R1054"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::Vector3d",
+  "rust": "crates/eigen-min/src/scalar.rs:V3",
+  "note": "`Matrix<double, 3, 1>`: eigen-min's `[f64; 3]` (x, y, z in order), the argument and result type of its 3-vector functions; size 24 and alignment 8 compared with Eigen 5.0.1 (with and without DontAlign), R1054"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::parameters::face_color_map",
+  "rust": "",
+  "note": "debug output only: the named parameter of the debug `CGAL::IO::write_OFF` (CutSurface.cpp 3701, `store` of a mesh with face colours), not ported, like `CGAL::Color` and `write_OFF`"
+ },
+ {
+  "library": "CGAL",
+  "symbol": "CGAL::parameters::vertex_color_map",
+  "rust": "",
+  "note": "debug output only: the named parameter of the debug `CGAL::IO::write_OFF` (CutSurface.cpp 3728, `store` of a mesh with vertex colours), not ported, like `CGAL::Color` and `write_OFF`"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::MatrixXf",
+  "rust": "crates/eigen-min/src/core/matrix.rs:MatrixXf",
+  "note": "`Matrix<float, Dynamic, Dynamic>` (Orient.cpp 66): the alias of `MatrixX<f32>`, column major, with Zero, Ones, rows, cols, size, operator(), row, col, sum, minCoeff, maxCoeff, cwiseProduct, cwiseAbs and cwiseMin as Orient.cpp reads them; compared with Eigen 5.0.1 bit for bit by crates/eigen-min/tests/eigen_dynamic_native_parity.rs, R1055. orient.rs still stores nalgebra's DMatrix<f32> (storage only)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::VectorXf",
+  "rust": "crates/eigen-min/src/core/matrix.rs:VectorXf",
+  "note": "`Matrix<float, Dynamic, 1>` (Orient.cpp 42): the alias of `VectorX<f32>`; the same members; compared with Eigen 5.0.1 bit for bit, R1055. orient.rs still stores nalgebra's DVector<f32> (storage only)"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::MatrixXi",
+  "rust": "crates/eigen-min/src/core/matrix.rs:MatrixXi",
+  "note": "`Matrix<int, Dynamic, Dynamic>` (MeshBoolean.cpp 74): the alias of `MatrixX<i32>`; Zero, dimensions, operator(), sum, minCoeff, maxCoeff compared with Eigen 5.0.1, R1055"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::VectorXi",
+  "rust": "crates/eigen-min/src/core/matrix.rs:VectorXi",
+  "note": "`Matrix<int, Dynamic, 1>` (Orient.cpp 405): the alias of `VectorX<i32>`; dimensions, operator(), sum, minCoeff, maxCoeff and LinSpaced (core/cwise_nullary_op.rs vector_xi_lin_spaced through the type) compared with Eigen 5.0.1, R1055"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "Eigen::VectorXd",
+  "rust": "crates/eigen-min/src/core/matrix.rs:VectorXd",
+  "note": "`Matrix<double, Dynamic, 1>` (Measure.cpp 811): the alias of `VectorX<f64>`; dimensions, operator(), sum, minCoeff, maxCoeff compared with Eigen 5.0.1 bit for bit, R1055"
+ },
+ {
+  "library": "Eigen",
+  "symbol": "MatrixBase::adjoint",
+  "rust": "crates/eigen-min/src/core/transpose.rs:adjoint",
+  "note": "Transpose.h: for a real scalar the `Transpose` expression itself (no conjugate), evaluated into a plain MatrixXd, `dst(i, j) = src(j, i)`; ColorUtils.cpp 1190 `centered.adjoint() * centered` in sort_colors_by_pca (called by nothing, not ported in texture_to_color/color_utils.rs): the product after it is Eigen's GEMM from 14 rows on (rows + depth + cols >= 20), which eigen-min does not port; compared with Eigen 5.0.1 by crates/eigen-min/tests/eigen_dynamic_native_parity.rs, R1055"
+ }
+]

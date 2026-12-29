@@ -1,0 +1,964 @@
+ext 1 0 -> 1 0
+ext 1 0 -> 1 0
+ext 1 0 -> 1 0
+ext 1 0 -> 1 0
+ext 1 0 -> 1 0
+ext 1 1 -> 2 2
+ext 1 2 -> 3 3
+ext 1 3 -> 4 4
+ext 1 4 -> 5 5
+ext 1 5 -> 6 6
+ext 1 2 -> 3 3
+ext 1 3 -> 4 4
+ext 1 4 -> 5 5
+ext 1 5 -> 6 6
+ext 1 6 -> 7 7
+ext 2 0 -> 1 1
+ext 2 1 -> 2 0
+ext 2 0 -> 1 1
+ext 2 1 -> 2 0
+ext 2 0 -> 1 1
+ext 2 1 -> 2 0
+ext 2 0 -> 1 1
+ext 2 1 -> 2 0
+ext 2 0 -> 1 1
+ext 2 1 -> 2 0
+ext 2 0 -> 1 1
+ext 2 1 -> 2 0
+ext 2 0 -> 1 1
+ext 2 1 -> 2 0
+ext 2 2 -> 3 3
+ext 2 3 -> 4 4
+ext 2 4 -> 5 5
+ext 2 5 -> 6 6
+ext 2 6 -> 7 7
+ext 2 7 -> 8 8
+ext 2 8 -> 9 9
+ext 2 3 -> 4 4
+ext 2 4 -> 5 5
+ext 2 5 -> 6 6
+ext 2 6 -> 7 7
+ext 2 7 -> 8 8
+ext 2 8 -> 9 9
+ext 2 9 -> 10 10
+ext 3 0 -> 1 1
+ext 3 1 -> 2 2
+ext 3 2 -> 3 0
+ext 3 0 -> 1 1
+ext 3 1 -> 2 2
+ext 3 2 -> 3 0
+ext 3 0 -> 1 1
+ext 3 1 -> 2 2
+ext 3 2 -> 3 0
+ext 3 1 -> 2 2
+ext 3 2 -> 3 0
+ext 3 0 -> 1 1
+ext 3 1 -> 2 2
+ext 3 2 -> 3 0
+ext 3 0 -> 1 1
+ext 3 1 -> 2 2
+ext 3 2 -> 3 0
+ext 3 0 -> 1 1
+ext 3 2 -> 3 0
+ext 3 0 -> 1 1
+ext 3 1 -> 2 2
+ext 3 2 -> 3 0
+ext 3 0 -> 1 1
+ext 3 1 -> 2 2
+ext 3 2 -> 3 0
+ext 3 0 -> 1 1
+ext 3 1 -> 2 2
+ext 3 3 -> 4 4
+ext 3 4 -> 5 5
+ext 3 5 -> 6 6
+ext 3 6 -> 7 7
+ext 3 7 -> 8 8
+ext 3 8 -> 9 9
+ext 3 9 -> 10 10
+ext 3 10 -> 11 11
+ext 3 11 -> 12 12
+ext 3 4 -> 5 5
+ext 3 5 -> 6 6
+ext 3 6 -> 7 7
+ext 3 7 -> 8 8
+ext 3 8 -> 9 9
+ext 3 9 -> 10 10
+ext 3 10 -> 11 11
+ext 3 11 -> 12 12
+ext 3 12 -> 13 13
+ext 4 0 -> 1 1
+ext 4 1 -> 2 2
+ext 4 2 -> 3 3
+ext 4 3 -> 4 0
+ext 4 0 -> 1 1
+ext 4 1 -> 2 2
+ext 4 2 -> 3 3
+ext 4 3 -> 4 0
+ext 4 0 -> 1 1
+ext 4 1 -> 2 2
+ext 4 2 -> 3 3
+ext 4 1 -> 2 2
+ext 4 2 -> 3 3
+ext 4 3 -> 4 0
+ext 4 0 -> 1 1
+ext 4 1 -> 2 2
+ext 4 2 -> 3 3
+ext 4 3 -> 4 0
+ext 4 0 -> 1 1
+ext 4 1 -> 2 2
+ext 4 2 -> 3 3
+ext 4 3 -> 4 0
+ext 4 2 -> 3 3
+ext 4 3 -> 4 0
+ext 4 0 -> 1 1
+ext 4 1 -> 2 2
+ext 4 2 -> 3 3
+ext 4 3 -> 4 0
+ext 4 0 -> 1 1
+ext 4 1 -> 2 2
+ext 4 2 -> 3 3
+ext 4 3 -> 4 0
+ext 4 0 -> 1 1
+ext 4 3 -> 4 0
+ext 4 0 -> 1 1
+ext 4 1 -> 2 2
+ext 4 2 -> 3 3
+ext 4 3 -> 4 0
+ext 4 0 -> 1 1
+ext 4 1 -> 2 2
+ext 4 2 -> 3 3
+ext 4 3 -> 4 0
+ext 4 0 -> 1 1
+ext 4 1 -> 2 2
+ext 4 4 -> 5 5
+ext 4 5 -> 6 6
+ext 4 6 -> 7 7
+ext 4 7 -> 8 8
+ext 4 8 -> 9 9
+ext 4 9 -> 10 10
+ext 4 10 -> 11 11
+ext 4 11 -> 12 12
+ext 4 12 -> 13 13
+ext 4 13 -> 14 14
+ext 4 14 -> 15 15
+ext 4 5 -> 6 6
+ext 4 6 -> 7 7
+ext 4 7 -> 8 8
+ext 4 8 -> 9 9
+ext 4 9 -> 10 10
+ext 4 10 -> 11 11
+ext 4 11 -> 12 12
+ext 4 12 -> 13 13
+ext 4 13 -> 14 14
+ext 4 14 -> 15 15
+ext 4 15 -> 16 16
+ext 5 0 -> 1 1
+ext 5 1 -> 2 2
+ext 5 2 -> 3 3
+ext 5 3 -> 4 4
+ext 5 4 -> 5 0
+ext 5 0 -> 1 1
+ext 5 1 -> 2 2
+ext 5 2 -> 3 3
+ext 5 3 -> 4 4
+ext 5 4 -> 5 0
+ext 5 0 -> 1 1
+ext 5 1 -> 2 2
+ext 5 2 -> 3 3
+ext 5 1 -> 2 2
+ext 5 2 -> 3 3
+ext 5 3 -> 4 4
+ext 5 4 -> 5 0
+ext 5 0 -> 1 1
+ext 5 1 -> 2 2
+ext 5 2 -> 3 3
+ext 5 3 -> 4 4
+ext 5 4 -> 5 0
+ext 5 0 -> 1 1
+ext 5 1 -> 2 2
+ext 5 2 -> 3 3
+ext 5 3 -> 4 4
+ext 5 2 -> 3 3
+ext 5 3 -> 4 4
+ext 5 4 -> 5 0
+ext 5 0 -> 1 1
+ext 5 1 -> 2 2
+ext 5 2 -> 3 3
+ext 5 3 -> 4 4
+ext 5 4 -> 5 0
+ext 5 0 -> 1 1
+ext 5 1 -> 2 2
+ext 5 2 -> 3 3
+ext 5 3 -> 4 4
+ext 5 4 -> 5 0
+ext 5 3 -> 4 4
+ext 5 4 -> 5 0
+ext 5 0 -> 1 1
+ext 5 1 -> 2 2
+ext 5 2 -> 3 3
+ext 5 3 -> 4 4
+ext 5 4 -> 5 0
+ext 5 0 -> 1 1
+ext 5 1 -> 2 2
+ext 5 2 -> 3 3
+ext 5 3 -> 4 4
+ext 5 4 -> 5 0
+ext 5 0 -> 1 1
+ext 5 4 -> 5 0
+ext 5 0 -> 1 1
+ext 5 1 -> 2 2
+ext 5 2 -> 3 3
+ext 5 3 -> 4 4
+ext 5 4 -> 5 0
+ext 5 0 -> 1 1
+ext 5 1 -> 2 2
+ext 5 2 -> 3 3
+ext 5 3 -> 4 4
+ext 5 4 -> 5 0
+ext 5 0 -> 1 1
+ext 5 1 -> 2 2
+ext 5 5 -> 6 6
+ext 5 6 -> 7 7
+ext 5 7 -> 8 8
+ext 5 8 -> 9 9
+ext 5 9 -> 10 10
+ext 5 10 -> 11 11
+ext 5 11 -> 12 12
+ext 5 12 -> 13 13
+ext 5 13 -> 14 14
+ext 5 14 -> 15 15
+ext 5 15 -> 16 16
+ext 5 16 -> 17 17
+ext 5 17 -> 18 18
+ext 5 6 -> 7 7
+ext 5 7 -> 8 8
+ext 5 8 -> 9 9
+ext 5 9 -> 10 10
+ext 5 10 -> 11 11
+ext 5 11 -> 12 12
+ext 5 12 -> 13 13
+ext 5 13 -> 14 14
+ext 5 14 -> 15 15
+ext 5 15 -> 16 16
+ext 5 16 -> 17 17
+ext 5 17 -> 18 18
+ext 5 18 -> 19 19
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 2 -> 3 3
+ext 6 3 -> 4 4
+ext 6 4 -> 5 5
+ext 6 5 -> 6 0
+ext 6 0 -> 1 1
+ext 6 1 -> 2 2
+ext 6 6 -> 7 7
+ext 6 7 -> 8 8
+ext 6 8 -> 9 9
+ext 6 9 -> 10 10
+ext 6 10 -> 11 11
+ext 6 11 -> 12 12
+ext 6 12 -> 13 13
+ext 6 13 -> 14 14
+ext 6 14 -> 15 15
+ext 6 15 -> 16 16
+ext 6 16 -> 17 17
+ext 6 17 -> 18 18
+ext 6 18 -> 19 19
+ext 6 19 -> 20 20
+ext 6 20 -> 21 21
+ext 6 7 -> 8 8
+ext 6 8 -> 9 9
+ext 6 9 -> 10 10
+ext 6 10 -> 11 11
+ext 6 11 -> 12 12
+ext 6 12 -> 13 13
+ext 6 13 -> 14 14
+ext 6 14 -> 15 15
+ext 6 15 -> 16 16
+ext 6 16 -> 17 17
+ext 6 17 -> 18 18
+ext 6 18 -> 19 19
+ext 6 19 -> 20 20
+ext 6 20 -> 21 21
+ext 6 21 -> 22 22
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 2 -> 3 3
+ext 7 3 -> 4 4
+ext 7 4 -> 5 5
+ext 7 5 -> 6 6
+ext 7 6 -> 7 0
+ext 7 0 -> 1 1
+ext 7 1 -> 2 2
+ext 7 7 -> 8 8
+ext 7 8 -> 9 9
+ext 7 9 -> 10 10
+ext 7 10 -> 11 11
+ext 7 11 -> 12 12
+ext 7 12 -> 13 13
+ext 7 13 -> 14 14
+ext 7 14 -> 15 15
+ext 7 15 -> 16 16
+ext 7 16 -> 17 17
+ext 7 17 -> 18 18
+ext 7 18 -> 19 19
+ext 7 19 -> 20 20
+ext 7 20 -> 21 21
+ext 7 21 -> 22 22
+ext 7 22 -> 23 23
+ext 7 23 -> 24 24
+ext 7 8 -> 9 9
+ext 7 9 -> 10 10
+ext 7 10 -> 11 11
+ext 7 11 -> 12 12
+ext 7 12 -> 13 13
+ext 7 13 -> 14 14
+ext 7 14 -> 15 15
+ext 7 15 -> 16 16
+ext 7 16 -> 17 17
+ext 7 17 -> 18 18
+ext 7 18 -> 19 19
+ext 7 19 -> 20 20
+ext 7 20 -> 21 21
+ext 7 21 -> 22 22
+ext 7 22 -> 23 23
+ext 7 23 -> 24 24
+ext 7 24 -> 25 25
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 2 -> 3 3
+ext 8 3 -> 4 4
+ext 8 4 -> 5 5
+ext 8 5 -> 6 6
+ext 8 6 -> 7 7
+ext 8 7 -> 8 0
+ext 8 0 -> 1 1
+ext 8 1 -> 2 2
+ext 8 8 -> 9 9
+ext 8 9 -> 10 10
+ext 8 10 -> 11 11
+ext 8 11 -> 12 12
+ext 8 12 -> 13 13
+ext 8 13 -> 14 14
+ext 8 14 -> 15 15
+ext 8 15 -> 16 16
+ext 8 16 -> 17 17
+ext 8 17 -> 18 18
+ext 8 18 -> 19 19
+ext 8 19 -> 20 20
+ext 8 20 -> 21 21
+ext 8 21 -> 22 22
+ext 8 22 -> 23 23
+ext 8 23 -> 24 24
+ext 8 24 -> 25 25
+ext 8 25 -> 26 26
+ext 8 26 -> 27 27
+ext 8 9 -> 10 10
+ext 8 10 -> 11 11
+ext 8 11 -> 12 12
+ext 8 12 -> 13 13
+ext 8 13 -> 14 14
+ext 8 14 -> 15 15
+ext 8 15 -> 16 16
+ext 8 16 -> 17 17
+ext 8 17 -> 18 18
+ext 8 18 -> 19 19
+ext 8 19 -> 20 20
+ext 8 20 -> 21 21
+ext 8 21 -> 22 22
+ext 8 22 -> 23 23
+ext 8 23 -> 24 24
+ext 8 24 -> 25 25
+ext 8 25 -> 26 26
+ext 8 26 -> 27 27
+ext 8 27 -> 28 28
+fil 0 -
+fil 1 34
+fil 2 38
+fil 3 3043
+fil 4 3143
+fil 5 3243
+fil 6 3343
+fil 7 3443
+fil 8 3543
+fil 9 3643
+fil 10 3743
+fil 11 3843
+fil 12 3943
+fil 13 4143
+fil 14 4243
+fil 15 4343
+fil 16 4443
+fil 17 4543
+fil 18 304643
+fil 19 314643
+fil 20 324643
+fil 21 334643
+fil 22 344643
+fil 23 354643
+fil 24 364643
+fil 25 374643
+fil 26 384643
+fil 27 394643
+fil 28 414643
+fil 29 424643
+fil 30 434643
+fil 31 444643
+fil 32 454643
+fil 33 -
+fil 34 -
+fil 35 -
+fil 36 -
+fil 37 -
+fil 38 -
+fil 39 -
+fil 40 -
+fil 41 -
+fil 42 -
+fil 43 -
+fil 44 -
+fil 45 -
+fil 46 -
+fil 47 -
+fil 48 -
+fil 49 -
+fil 50 -
+fil 51 -
+fil 52 -
+fil 53 -
+fil 54 -
+fil 55 -
+fil 56 -
+fil 57 -
+fil 58 -
+fil 59 -
+fil 60 -
+fil 61 -
+fil 62 -
+fil 63 -
+fil 64 -
+fil 65 -
+fil 66 -
+fil 67 -
+fil 68 -
+fil 69 -
+fil 70 -
+fil 71 -
+fil 72 -
+fil 73 -
+fil 74 -
+fil 75 -
+fil 76 -
+fil 77 -
+fil 78 -
+fil 79 -
+fil 80 -
+fil 81 -
+fil 82 -
+fil 83 -
+fil 84 -
+fil 85 -
+fil 86 -
+fil 87 -
+fil 88 -
+fil 89 -
+fil 90 -
+fil 91 -
+fil 92 -
+fil 93 -
+fil 94 -
+fil 95 -
+fil 96 -
+fil 97 -
+fil 98 -
+fil 99 -
+fil 100 -
+fil 101 -
+fil 102 -
+fil 103 -
+fil 104 -
+fil 105 -
+fil 106 -
+fil 107 -
+fil 108 -
+fil 109 -
+fil 110 -
+fil 111 -
+fil 112 -
+fil 113 -
+fil 114 -
+fil 115 -
+fil 116 -
+fil 117 -
+fil 118 -
+fil 119 -
+fil 120 -
+fil 121 -
+fil 122 -
+fil 123 -
+fil 124 -
+fil 125 -
+fil 126 -
+fil 127 -
+fil 128 -
+fil 129 -
+fil 130 -
+fil 131 -
+fil 132 -
+fil 133 -
+fil 134 -
+fil 135 -
+fil 136 -
+fil 137 -
+fil 138 -
+fil 139 -
+fil 140 -
+fil 141 -
+fil 142 -
+fil 143 -
+fil 144 -
+fil 145 -
+fil 146 -
+fil 147 -
+fil 148 -
+fil 149 -
+fil 150 -
+fil 151 -
+fil 152 -
+fil 153 -
+fil 154 -
+fil 155 -
+fil 156 -
+fil 157 -
+fil 158 -
+fil 159 -
+fil 160 -
+fil 161 -
+fil 162 -
+fil 163 -
+fil 164 -
+fil 165 -
+fil 166 -
+fil 167 -
+fil 168 -
+fil 169 -
+fil 170 -
+fil 171 -
+fil 172 -
+fil 173 -
+fil 174 -
+fil 175 -
+fil 176 -
+fil 177 -
+fil 178 -
+fil 179 -
+fil 180 -
+fil 181 -
+fil 182 -
+fil 183 -
+fil 184 -
+fil 185 -
+fil 186 -
+fil 187 -
+fil 188 -
+fil 189 -
+fil 190 -
+fil 191 -
+fil 192 -
+fil 193 -
+fil 194 -
+fil 195 -
+fil 196 -
+fil 197 -
+fil 198 -
+fil 199 -
+fil 200 -
+fil 201 -
+fil 202 -
+fil 203 -
+fil 204 -
+fil 205 -
+fil 206 -
+fil 207 -
+fil 208 -
+fil 209 -
+fil 210 -
+fil 211 -
+fil 212 -
+fil 213 -
+fil 214 -
+fil 215 -
+fil 216 -
+fil 217 -
+fil 218 -
+fil 219 -
+fil 220 -
+fil 221 -
+fil 222 -
+fil 223 -
+fil 224 -
+fil 225 -
+fil 226 -
+fil 227 -
+fil 228 -
+fil 229 -
+fil 230 -
+fil 231 -
+fil 232 -
+fil 233 -
+fil 234 -
+fil 235 -
+fil 236 -
+fil 237 -
+fil 238 -
+fil 239 -
+fil 240 -
+fil 241 -
+fil 242 -
+fil 243 -
+fil 244 -
+fil 245 -
+fil 246 -
+fil 247 -
+fil 248 -
+fil 249 -
+fil 250 -
+fil 251 -
+fil 252 -
+fil 253 -
+fil 254 -
+fil 255 -

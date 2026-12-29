@@ -1,0 +1,12 @@
+[package]
+name = "mcut-min"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Safe Rust port of the parts of mcut (the version the Bambu slicing engine links) that MeshBoolean.cpp's mcut namespace reaches"
+
+[dependencies]
+libcxx-sort = { path = "../libcxx-sort" }
+
+[dev-dependencies]
+flate2 = "1"

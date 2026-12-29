@@ -1,0 +1,23 @@
+{
+ "note": "One copy of tests/rust-engine/fixtures/Cube_25.6.stl on calib_base's settings with print_sequence 'by object', with --slice 1. slicer_cli arranges model files only when more than one printable instance was loaded (main.cpp 11205-11209): the cube keeps the desktop's placement on load, no 'arranged' event is written, and result.json's object entry carries the box of that placement. The object entry of a slicer_cli build limited to one worker (R1055). Exit status 0.",
+ "files": [
+  "cube.stl"
+ ],
+ "exit": 0,
+ "arranged_events": 0,
+ "objects": [
+  {
+   "bbox": {
+    "depth": 25.600000381469727,
+    "height": 25.600000381469727,
+    "width": 25.600000381469727,
+    "x": 115.19999980926514,
+    "y": 115.19999980926514,
+    "z": 0.0
+   },
+   "id": 18,
+   "name": "cube.stl",
+   "triangle_count": 12
+  }
+ ]
+}

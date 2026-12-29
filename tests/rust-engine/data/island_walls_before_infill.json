@@ -1,0 +1,3025 @@
+{
+"_comment": "Feature order of cube_modifier.3mf (a Cube_25.6 with a modifier part of wall_loops 4 and 60% sparse infill; slicer_cli's own --export-3mf) as a slicer_cli build limited to one worker prints it: '; CHANGE_LAYER' and '; FEATURE:' lines, run-length encoded.",
+"sequence": [
+[
+"; FEATURE: Custom",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Brim",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Bottom surface",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Internal solid infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Internal solid infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Sparse infill",
+1
+],
+[
+"; FEATURE: Floating vertical shell",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Bridge",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Internal solid infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Internal solid infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Inner wall",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Internal solid infill",
+1
+],
+[
+"; CHANGE_LAYER",
+1
+],
+[
+"; FEATURE: Outer wall",
+1
+],
+[
+"; FEATURE: Top surface",
+1
+],
+[
+"; FEATURE: Custom",
+1
+]
+]
+}

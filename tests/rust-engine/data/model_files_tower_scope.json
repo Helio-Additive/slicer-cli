@@ -1,0 +1,30 @@
+{
+  "corner": {
+    "status": 0,
+    "place": {
+      "wipe_tower_x": "288.369",
+      "wipe_tower_y": "283.369"
+    },
+    "moved": [
+      "The prime tower was put inside the printer's plate: plate 1: (300.00, 302.00) -> (288.37, 283.37)"
+    ]
+  },
+  "edge": {
+    "status": 0,
+    "place": {
+      "wipe_tower_x": "100",
+      "wipe_tower_y": "283.369"
+    },
+    "moved": [
+      "The prime tower was put inside the printer's plate: plate 1: (100.00, 302.00) -> (100.00, 283.37)"
+    ]
+  },
+  "inside": {
+    "status": 0,
+    "place": {
+      "wipe_tower_x": "100",
+      "wipe_tower_y": "150"
+    },
+    "moved": []
+  }
+}

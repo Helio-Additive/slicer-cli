@@ -1,0 +1,320 @@
+{
+ "bambu": {
+  "cut": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     4409,
+     "918050feaa093dbdafa5c67b4de19bfc7f844677c1fb984e6b10ec22e8f82c66"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"5 9\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\""
+    ],
+    "meshes": "20a2590d8fa7d2eb54832058bbedd0829247e22a395491eba26cac28b2b16211",
+    "model_settings.config": "81c15baf9095a03d01ddafcbda784aa2c9331cf87ba949ed9084a75a5a210a32",
+    "project_settings.config": "e3092486c827d02d927feef23e13cfeec54c68365142d45d3f4832f72141f272"
+   },
+   "text": ""
+  },
+  "flag": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     4676,
+     "552fd0fb010a6dd36fbf11b981f91dd358b05acfb2ddffb54f29f460bc96402f"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"5 9\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\""
+    ],
+    "meshes": "20a2590d8fa7d2eb54832058bbedd0829247e22a395491eba26cac28b2b16211",
+    "model_settings.config": "81c15baf9095a03d01ddafcbda784aa2c9331cf87ba949ed9084a75a5a210a32",
+    "project_settings.config": "7e32b8bc7fc8c47a6290dc1df3b29a256dc25dd77b7351770f06d0d394509284"
+   },
+   "text": ""
+  },
+  "former": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     4654,
+     "a3b97e3e61566edb1709ec527376de0a302a810a9f01ee7364b80b7903f6ec88"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"5 9\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\""
+    ],
+    "meshes": "20a2590d8fa7d2eb54832058bbedd0829247e22a395491eba26cac28b2b16211",
+    "model_settings.config": "81c15baf9095a03d01ddafcbda784aa2c9331cf87ba949ed9084a75a5a210a32",
+    "project_settings.config": "e95ad8ed6991c2832e056d5bc30bb3083c95405af202b4649d4f890574747e5e"
+   },
+   "text": ""
+  },
+  "marked": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     6112,
+     "c8b5e6e5914ae3a5151ec9a18c8a9d030eb1706695b305f9022df98427967a6b"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"10 14\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\"",
+     "filament_list=\"0 1\" layer_ranges=\"5 9\""
+    ],
+    "meshes": "7d3f645421d02a2e2cf47329f046733fb592b5a96bf6de8ec510e97ff29a359c",
+    "model_settings.config": "98f83530a821aa76ea803912c3e60b7718ab21f13141f4edcefff72dd0186d64",
+    "project_settings.config": "f3bdd095040f149bb68c6cd408cf5525102c17333f39237a8e1c43a4b4f171dd"
+   },
+   "text": ""
+  },
+  "parts": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     7110,
+     "3a22ef6a65d866c0dc6aba84e28ce43118cbde1c91c917f14941874266809dac"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"0\" layer_ranges=\"0 9\""
+    ],
+    "meshes": "9e493d914f9a05e444530b007fc7e43156345b770de66ed0b5366ac205bc4a34",
+    "model_settings.config": "645c4fe80737b3ab110b7928dd4f9e9d088508f236adc5aaaef40239cadfe857",
+    "project_settings.config": "68ea6fcd319172880bd1bb406d98530f76e58591449866ac3d9d1c75f0c213d8"
+   },
+   "text": ""
+  },
+  "turned": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     5210,
+     "f34c04548a4fdbeb6bc05cc37f4bf33b5b64ea55d154ac53625b1108309e67d8"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"0\" layer_ranges=\"0 9\""
+    ],
+    "meshes": "cee11eb675bd359255af6b28901efb9a6f2c3356c881f41d21dc5547a7be3be4",
+    "model_settings.config": "9bf135eab35539bc582ce3b1966681bbfaf27a9d281fa23774fb1c14ecbf54f7",
+    "project_settings.config": "660f3245d3962624f5ce51df8875bf262bc9baf96026afc4c9690ab37fe29403"
+   },
+   "text": ""
+  }
+ },
+ "orca": {
+  "cut": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     4769,
+     "2500652d9bf878d2227597f497abd97540e8f0b17e613f23c93dc82118f9fbc1"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"5 9\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\""
+    ],
+    "meshes": "20a2590d8fa7d2eb54832058bbedd0829247e22a395491eba26cac28b2b16211",
+    "model_settings.config": "474ea843f5226198a8865037e8db08deab5fc59f7de7bf9bce079ae25ffb6865",
+    "project_settings.config": "2554616e38c738b09b8374b083d329527b7d6fe20fe4abca4a0bb043bd7672fa"
+   },
+   "text": ""
+  },
+  "flag": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     5031,
+     "b53e065a840134df6c46bf4430c330557eef9c08d72201b62acf0a88ab4eb234"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"5 9\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\""
+    ],
+    "meshes": "20a2590d8fa7d2eb54832058bbedd0829247e22a395491eba26cac28b2b16211",
+    "model_settings.config": "474ea843f5226198a8865037e8db08deab5fc59f7de7bf9bce079ae25ffb6865",
+    "project_settings.config": "70aaf766a16a8e2c3f44fae6c270f1bd385372040da96e1cf5a947fef635903a"
+   },
+   "text": ""
+  },
+  "former": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     5011,
+     "4c0f062770167c9cd90c2ef0d0f89065712d14cbe148c9913e5ef0cd801a4cdf"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"5 9\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\""
+    ],
+    "meshes": "20a2590d8fa7d2eb54832058bbedd0829247e22a395491eba26cac28b2b16211",
+    "model_settings.config": "474ea843f5226198a8865037e8db08deab5fc59f7de7bf9bce079ae25ffb6865",
+    "project_settings.config": "2c37355521489d52a1caedf04191a763dd4120b7c0acfba98cf994c828dc8f72"
+   },
+   "text": ""
+  },
+  "marked": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     6533,
+     "e2c1f2f7ce3cfe4f443744d421cdd2d48d3857ff149875e09ce766d3d65a1f00"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"1\" layer_ranges=\"10 14\"",
+     "filament_list=\"0\" layer_ranges=\"0 4\"",
+     "filament_list=\"0 1\" layer_ranges=\"5 9\""
+    ],
+    "meshes": "7d3f645421d02a2e2cf47329f046733fb592b5a96bf6de8ec510e97ff29a359c",
+    "model_settings.config": "34828ea50d0069b391b39a454205c95c327ca4df48f8ca1c0456a284ea28a2a2",
+    "project_settings.config": "4e38c56932cad5915014f3e0ac395034a44b10eb0eb456aae6134b730c14889e"
+   },
+   "text": ""
+  },
+  "parts": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     8966,
+     "247ccd9abf870b4dc046ec4c88b13fce4e033ffcca47e6b06d08eba6e78c264d"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"0\" layer_ranges=\"0 9\""
+    ],
+    "meshes": "9e493d914f9a05e444530b007fc7e43156345b770de66ed0b5366ac205bc4a34",
+    "model_settings.config": "d9b9bbd7ea3659bfce50f1d83a28c1973ffe19c9b96a7c985cef15f82467b7c6",
+    "project_settings.config": "538fd6a14a4f73096bd0d15129560e52a06c0d84ee4ff09e75c17a5366166518"
+   },
+   "text": ""
+  },
+  "turned": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     5611,
+     "42c7530acd3f8aa071b67d1aa787e7bac3442d3c9825e5501e0a4135a6ce386b"
+    ]
+   },
+   "saved": {
+    "layer filaments": [
+     "filament_list=\"0\" layer_ranges=\"0 9\""
+    ],
+    "meshes": "cee11eb675bd359255af6b28901efb9a6f2c3356c881f41d21dc5547a7be3be4",
+    "model_settings.config": "804846548135fd49165888d4582ea53d7c5236ab530f3370a4322c0449168dee",
+    "project_settings.config": "1df5f6080c03fcc737f3443f1596b125967f716b7749b01ab4547d38b49ec45f"
+   },
+   "text": ""
+  }
+ },
+ "snapmaker": {
+  "cut": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     3308,
+     "40a16273dfb705ea7968f49878f4df85045cb88dbb5560e78da2a7e235f212fe"
+    ]
+   },
+   "saved": {
+    "layer filaments": [],
+    "meshes": "d8c5fdaf9dfd4fab4a77814ebe6d7ff636b5beda684254f63d9010fa6047760b",
+    "model_settings.config": "0651cd4cdbe4d76e74160ab2970d23125805774b55fd66d0a3b3d5ca20bcbda8",
+    "project_settings.config": "3ea5b4350efc89de0a0fbeb745c69aca7835a2fa892c34322b72fdfbb2aa3b00"
+   },
+   "text": ""
+  },
+  "flag": {
+   "exit": 254,
+   "plates": {},
+   "saved": {},
+   "text": "Error: --filament-prime-volume=56.25 is not a flag of this binary and not a setting of its Snapmaker Orca engine; run --help for the flags"
+  },
+  "former": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     3293,
+     "2cd261b354f7f06040476db401790050a1d441067fd980e683126ac1bb6efeaf"
+    ]
+   },
+   "saved": {
+    "layer filaments": [],
+    "meshes": "d8c5fdaf9dfd4fab4a77814ebe6d7ff636b5beda684254f63d9010fa6047760b",
+    "model_settings.config": "0651cd4cdbe4d76e74160ab2970d23125805774b55fd66d0a3b3d5ca20bcbda8",
+    "project_settings.config": "3b2ff9324ac42774b446d260fb18a53e65c9d0fa4ea0e3ad5b6efc3c42acbf63"
+   },
+   "text": ""
+  },
+  "marked": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     4111,
+     "f818b13ae4f99f16f5009fb0b71d04c3a690de90762c3d5e0cb337df9624f5bd"
+    ]
+   },
+   "saved": {
+    "layer filaments": [],
+    "meshes": "2ddbd92e40fb378f60c8c941e0e55153cf3f80d8eac7c639bdccd563a839fd21",
+    "model_settings.config": "fffc147a4fcaf5f25c64bba9f6e0797032c3e48c9526bba89adbeee3441cb1ed",
+    "project_settings.config": "3b2ff9324ac42774b446d260fb18a53e65c9d0fa4ea0e3ad5b6efc3c42acbf63"
+   },
+   "text": ""
+  },
+  "parts": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     9222,
+     "79bae9e1762337d4e3a506633741ed1ab4db6c9b25f69e3ec89bc1e1950f2a40"
+    ]
+   },
+   "saved": {
+    "layer filaments": [],
+    "meshes": "d21ad7dc0d6466a672331d556d425de6239b80340f1903b7da120489a8f01079",
+    "model_settings.config": "079844458efa32d5fe77cf3a13e78b10c51521e67191b0f1a0aa186201f4876f",
+    "project_settings.config": "09f831ead83217594d40b14f60adaa09774cce8d63f82b406c935d814b05b0d1"
+   },
+   "text": ""
+  },
+  "turned": {
+   "exit": 0,
+   "plates": {
+    "plate_1.gcode": [
+     4762,
+     "14845151d756d9a24c9e619ef1c53bfcc986c9be13e4d450120ff0c92f8fbefb"
+    ]
+   },
+   "saved": {
+    "layer filaments": [],
+    "meshes": "f517216f412af88f4728bac9dc15144618047d9cb73d1128b9cb1a173c358790",
+    "model_settings.config": "3bd58f3fec16a05dc8738f196cfc8cd310145300c185646e3e8276fd3e8f60ad",
+    "project_settings.config": "d9c2fe89efd6152342fd5f8de5626f709b9cc255d992979aaafcf4487e4ca84d"
+   },
+   "text": ""
+  }
+ }
+}

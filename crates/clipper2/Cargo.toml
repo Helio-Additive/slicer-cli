@@ -1,0 +1,15 @@
+[package]
+name = "clipper2"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Rust port of Clipper2, 1.5.2 as Bambu Studio pins it and 2.0.1 as OrcaSlicer has changed it"
+publish = false
+
+[dependencies]
+libcxx-sort = { path = "../libcxx-sort" }
+
+[dev-dependencies]
+# Clipper2 as C++, with and without USINGZ: the reference of the *_native_parity tests.
+clipper2-z-sys = { path = "../clipper2-z-sys" }
+flate2 = "1"

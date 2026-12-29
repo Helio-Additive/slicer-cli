@@ -1,0 +1,14 @@
+has id 1
+has objectid 1
+has transform 1
+has printable 1
+has ID 1
+has missing 0
+has - 0
+has 3 0
+has_empty_list 0
+vec3 0 -0 1.5
+vec3 0.1 0.333333 123457
+vec3 1.23457e+06 1e-05 -3.25e+10
+vec3 12.8 -12.8 1e+06
+vec3 0.0001 0.000123456 100000

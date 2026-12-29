@@ -1,0 +1,114 @@
+{
+ "note": "Twelve copies of tests/rust-engine/fixtures/Cube_25.6.stl on calib_base's settings with print_sequence 'by object', with --slice 1 (arranged): four do not land on the bed. The plate_error event, the 'Error:' lines of stderr and result.json's error_string and return_code of a slicer_cli build limited to one worker, recorded twice with the same bytes (R1054). Exit status 235, no G-code.",
+ "files": [
+  "cube_00.stl",
+  "cube_01.stl",
+  "cube_02.stl",
+  "cube_03.stl",
+  "cube_04.stl",
+  "cube_05.stl",
+  "cube_06.stl",
+  "cube_07.stl",
+  "cube_08.stl",
+  "cube_09.stl",
+  "cube_10.stl",
+  "cube_11.stl"
+ ],
+ "exit": 235,
+ "events": [
+  {
+   "event": "plate_error",
+   "message": "These objects do not fit on the 256 x 256 x 250 mm bed together: 'cube_08.stl', 'cube_09.stl', 'cube_10.stl', 'cube_11.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed.",
+   "tag": "ArrangeFailed"
+  }
+ ],
+ "stderr_errors": [
+  "Error: An error occurred when auto-arranging object(s). These objects do not fit on the 256 x 256 x 250 mm bed together: 'cube_08.stl', 'cube_09.stl', 'cube_10.stl', 'cube_11.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed.",
+  "Error: An error occurred when auto-arranging object(s). These objects do not fit on the 256 x 256 x 250 mm bed together: 'cube_08.stl', 'cube_09.stl', 'cube_10.stl', 'cube_11.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed."
+ ],
+ "error_string": "An error occurred when auto-arranging object(s). These objects do not fit on the 256 x 256 x 250 mm bed together: 'cube_08.stl', 'cube_09.stl', 'cube_10.stl', 'cube_11.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed.",
+ "return_code": -21,
+ "larger_than_bed_note": "R1055 CLI_OBJECT_LARGER_THAN_BED_REFUSAL: Cube_25.6.stl and a box larger than the bed (written by the test: 300 x 20 x 20 mm, then 20 x 20 x 300 mm) on the same settings, with --slice 1. The plate_error event, the 'Error:' lines of stderr and result.json's error_string and return_code of a slicer_cli build limited to one worker, recorded twice with the same lines. The wide box goes through the arrangement and fits only turned (exit status 235); the tall one is refused before it (exit status 206). No G-code.",
+ "larger_than_bed": [
+  {
+   "box": "wide.stl",
+   "box_size_mm": [
+    300,
+    20,
+    20
+   ],
+   "files": [
+    "cube.stl",
+    "wide.stl"
+   ],
+   "exit": 235,
+   "events": [
+    {
+     "event": "plate_error",
+     "message": "These objects do not fit on the 256 x 256 x 250 mm bed together: 'wide.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed. wide.stl: It fits at full size rotated 36 degrees about Z. Give --arrange 1 --allow-rotations.",
+     "tag": "ArrangeFailed"
+    }
+   ],
+   "stderr_errors": [
+    "Error: An error occurred when auto-arranging object(s). These objects do not fit on the 256 x 256 x 250 mm bed together: 'wide.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed. wide.stl: It fits at full size rotated 36 degrees about Z. Give --arrange 1 --allow-rotations.",
+    "Error: An error occurred when auto-arranging object(s). These objects do not fit on the 256 x 256 x 250 mm bed together: 'wide.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed. wide.stl: It fits at full size rotated 36 degrees about Z. Give --arrange 1 --allow-rotations."
+   ],
+   "error_string": "An error occurred when auto-arranging object(s). These objects do not fit on the 256 x 256 x 250 mm bed together: 'wide.stl'. Move some objects to another plate in the file, or use a printer with a bigger bed. wide.stl: It fits at full size rotated 36 degrees about Z. Give --arrange 1 --allow-rotations.",
+   "return_code": -21
+  },
+  {
+   "box": "tall.stl",
+   "box_size_mm": [
+    20,
+    20,
+    300
+   ],
+   "files": [
+    "cube.stl",
+    "tall.stl"
+   ],
+   "exit": 206,
+   "events": [
+    {
+     "event": "plate_error",
+     "message": "Object 'tall.stl' is 20 x 20 x 300 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer. It is too tall for this bed. Try another way up to keep its size.",
+     "object": "tall.stl",
+     "tag": "ObjectLargerThanBed"
+    }
+   ],
+   "stderr_errors": [
+    "Error: The plate has nothing to slice: it is empty, or no object on it is both printable and fully inside the print volume. Object 'tall.stl' is 20 x 20 x 300 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer. It is too tall for this bed. Try another way up to keep its size.",
+    "Error: The plate has nothing to slice: it is empty, or no object on it is both printable and fully inside the print volume. Object 'tall.stl' is 20 x 20 x 300 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer. It is too tall for this bed. Try another way up to keep its size."
+   ],
+   "error_string": "The plate has nothing to slice: it is empty, or no object on it is both printable and fully inside the print volume. Object 'tall.stl' is 20 x 20 x 300 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer. It is too tall for this bed. Try another way up to keep its size.",
+   "return_code": -50
+  },
+  {
+   "box": "long.stl",
+   "box_size_mm": [
+    400,
+    30,
+    20
+   ],
+   "files": [
+    "cube.stl",
+    "long.stl"
+   ],
+   "exit": 206,
+   "events": [
+    {
+     "event": "plate_error",
+     "message": "Object 'long.stl' is 400 x 30 x 20 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer. Try another way up to keep its size.",
+     "object": "long.stl",
+     "tag": "ObjectLargerThanBed"
+    }
+   ],
+   "stderr_errors": [
+    "Error: The plate has nothing to slice: it is empty, or no object on it is both printable and fully inside the print volume. Object 'long.stl' is 400 x 30 x 20 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer. Try another way up to keep its size.",
+    "Error: The plate has nothing to slice: it is empty, or no object on it is both printable and fully inside the print volume. Object 'long.stl' is 400 x 30 x 20 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer. Try another way up to keep its size."
+   ],
+   "error_string": "The plate has nothing to slice: it is empty, or no object on it is both printable and fully inside the print volume. Object 'long.stl' is 400 x 30 x 20 mm; the bed is 256 x 256 x 250 mm. Scale the object down, split it across plates, or use a bigger printer. Try another way up to keep its size.",
+   "return_code": -50
+  }
+ ]
+}

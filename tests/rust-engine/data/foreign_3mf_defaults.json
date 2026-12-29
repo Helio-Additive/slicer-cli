@@ -1,0 +1,14 @@
+{
+  "painted-cube": {
+    "status": 1,
+    "events": [],
+    "layers": 0,
+    "config": {}
+  },
+  "calib-foreign": {
+    "status": 1,
+    "events": [],
+    "layers": 0,
+    "config": {}
+  }
+}

@@ -1,0 +1,1587 @@
+eigen_version 5.0.1
+VectorXf dims 0 0 1 0
+VectorXf sum 0 00000000
+VectorXf Zero 0 14650fb0739d0383
+VectorXf Ones 0 14650fb0739d0383
+VectorXf cwiseProduct 0 14650fb0739d0383
+VectorXf cwiseAbs 0 14650fb0739d0383
+VectorXf cwiseMin0 0 14650fb0739d0383
+VectorXf cwiseMinNeg0 0 14650fb0739d0383
+VectorXf cwiseMin1.5 0 14650fb0739d0383
+MatrixXf dims 0 0 3 0
+MatrixXf sum 0 00000000
+MatrixXf row 0 14650fb0739d0383
+MatrixXf Zero 0 14650fb0739d0383
+MatrixXf Ones 0 14650fb0739d0383
+MatrixXf cwiseMin0Abs 0 14650fb0739d0383
+VectorXd dims 0 0 1 0
+VectorXd sum 0 0000000000000000
+VectorXi dims 0 0 1 0
+VectorXi sum 0 0
+MatrixXi dims 0 0 3 0
+MatrixXi sum 0 0
+MatrixXi Zero 0 14650fb0739d0383
+VectorXi LinSpaced 0 0 -1 14650fb0739d0383
+VectorXi LinSpaced 0 0 0 14650fb0739d0383
+VectorXi LinSpaced 0 5 2 14650fb0739d0383
+VectorXi LinSpaced 0 -3 3 14650fb0739d0383
+VectorXf dims 1 1 1 1
+VectorXf sum 1 c49c3600
+VectorXf minCoeff 1 c49c3600
+VectorXf maxCoeff 1 c49c3600
+VectorXf Zero 1 315446a086a23133
+VectorXf Ones 1 2fa183a08531045a
+VectorXf cwiseProduct 1 315446a086a23133
+VectorXf cwiseAbs 1 f13874a0f3b269f5
+VectorXf cwiseMin0 1 f137f4a0f3b19075
+VectorXf cwiseMinNeg0 1 f137f4a0f3b19075
+VectorXf cwiseMin1.5 1 f137f4a0f3b19075
+MatrixXf dims 1 1 3 3
+MatrixXf sum 1 c5b4815e
+MatrixXf minCoeff 1 c5f09d44
+MatrixXf maxCoeff 1 44f06f98
+MatrixXf row 1 e4cef0c780fb8052
+MatrixXf Zero 1 c327e8bf29be1593
+MatrixXf Ones 1 00795e4059f91f4a
+MatrixXf cwiseMin0Abs 1 d65bc3eb78f98ef7
+VectorXd dims 1 1 1 1
+VectorXd sum 1 8000000000000000
+VectorXd minCoeff 1 8000000000000000
+VectorXd maxCoeff 1 8000000000000000
+VectorXi dims 1 1 1 1
+VectorXi sum 1 -2030947
+VectorXi minCoeff 1 -2030947
+VectorXi maxCoeff 1 -2030947
+MatrixXi dims 1 1 3 3
+MatrixXi sum 1 -2710241
+MatrixXi minCoeff 1 -7367525
+MatrixXi maxCoeff 1 4568111
+MatrixXi Zero 1 c327e8bf29be1593
+VectorXi LinSpaced 1 0 0 315446a086a23133
+VectorXi LinSpaced 1 0 2 f15eee8fda36b811
+VectorXi LinSpaced 1 5 2 f15eee8fda36b811
+VectorXi LinSpaced 1 -3 3 516442878400fb80
+VectorXf dims 2 2 1 2
+VectorXf sum 2 45899668
+VectorXf minCoeff 2 80000000
+VectorXf maxCoeff 2 45899668
+VectorXf Zero 2 47fe0d7eaf8e51e3
+VectorXf Ones 2 042b182794092893
+VectorXf cwiseProduct 2 37f8ae6c066a3f6b
+VectorXf cwiseAbs 2 d36d3da9871e5063
+VectorXf cwiseMin0 2 47fe8d7eaf8f2b63
+VectorXf cwiseMinNeg0 2 f08bf84007d846e3
+VectorXf cwiseMin1.5 2 dcdf886c1626da3a
+MatrixXf dims 2 2 3 6
+MatrixXf sum 2 c645e5d7
+MatrixXf minCoeff 2 c5f109c6
+MatrixXf maxCoeff 2 45b5217e
+MatrixXf row 2 540dbfcf21f22ba2
+MatrixXf Zero 2 d852dcb87b6f12a3
+MatrixXf Ones 2 9bde7891f8a39eb3
+MatrixXf cwiseMin0Abs 2 750ad5b3696475e9
+VectorXd dims 2 2 1 2
+VectorXd sum 2 c0ad581000000000
+VectorXd minCoeff 2 c0ad581000000000
+VectorXd maxCoeff 2 0000000000000000
+VectorXi dims 2 2 1 2
+VectorXi sum 2 -2647124
+VectorXi minCoeff 2 -3692473
+VectorXi maxCoeff 2 1045349
+MatrixXi dims 2 2 3 6
+MatrixXi sum 2 7474928
+MatrixXi minCoeff 2 -6407834
+MatrixXi maxCoeff 2 4743600
+MatrixXi Zero 2 d852dcb87b6f12a3
+VectorXi LinSpaced 2 0 1 a803617659589552
+VectorXi LinSpaced 2 0 4 c7e8bda008654427
+VectorXi LinSpaced 2 5 2 64f90a8923f0b724
+VectorXi LinSpaced 2 -3 3 da74a9a4442c3d4e
+VectorXf dims 3 3 1 3
+VectorXf sum 3 c548b18c
+VectorXf minCoeff 3 c5eed820
+VectorXf maxCoeff 3 458a7f5a
+VectorXf Zero 3 c327e8bf29be1593
+VectorXf Ones 3 00795e4059f91f4a
+VectorXf cwiseProduct 3 3a5038dc979c1a8c
+VectorXf cwiseAbs 3 cb0783406a3e14fc
+VectorXf cwiseMin0 3 3963badf4f013d36
+VectorXf cwiseMinNeg0 3 39633adf4f0063b6
+VectorXf cwiseMin1.5 3 3a3d15df4fb9c897
+MatrixXf dims 3 3 3 9
+MatrixXf sum 3 455a5d78
+MatrixXf minCoeff 3 c54f8328
+MatrixXf maxCoeff 3 45d93014
+MatrixXf row 3 a4ceb4bbdffab052
+MatrixXf Zero 3 0509655bf1098ab3
+MatrixXf Ones 3 914809d5adc9089a
+MatrixXf cwiseMin0Abs 3 34b050c932032493
+VectorXd dims 3 3 1 3
+VectorXd sum 3 c0c52567e0000000
+VectorXd minCoeff 3 c0bb5967c0000000
+VectorXd maxCoeff 3 408e54ee00000000
+VectorXi dims 3 3 1 3
+VectorXi sum 3 -2492641
+VectorXi minCoeff 3 -5431498
+VectorXi maxCoeff 3 1671719
+MatrixXi dims 3 3 3 9
+MatrixXi sum 3 23245409
+MatrixXi minCoeff 3 -272522
+MatrixXi maxCoeff 3 7144312
+MatrixXi Zero 3 0509655bf1098ab3
+VectorXi LinSpaced 3 0 2 6437c9a572635250
+VectorXi LinSpaced 3 0 6 26179bd60e32a296
+VectorXi LinSpaced 3 5 2 870cab73b835da91
+VectorXi LinSpaced 3 -3 3 624fe94b4a80739e
+VectorXf dims 4 4 1 4
+VectorXf sum 4 c4ccead0
+VectorXf minCoeff 4 c470c770
+VectorXf maxCoeff 4 00000000
+VectorXf Zero 4 a31e272015f12c43
+VectorXf Ones 4 3ae18aec3df54b23
+VectorXf cwiseProduct 4 e3621385389b191c
+VectorXf cwiseAbs 4 2f1fb4d40e6bb201
+VectorXf cwiseMin0 4 3aaa4104b6092b81
+VectorXf cwiseMinNeg0 4 921ad6435dbcaa01
+VectorXf cwiseMin1.5 4 3aaa4104b6092b81
+MatrixXf dims 4 4 3 12
+MatrixXf sum 4 45599948
+MatrixXf minCoeff 4 c5ef69f2
+MatrixXf maxCoeff 4 459c0382
+MatrixXf row 4 676a3822d8c89b5c
+MatrixXf Zero 4 902dca9c47fa0dc3
+MatrixXf Ones 4 bfa076dd2e3f1b63
+MatrixXf cwiseMin0Abs 4 7d2778cd95d4be0d
+VectorXd dims 4 4 1 4
+VectorXd sum 4 c07ff26800000000
+VectorXd minCoeff 4 c0b40b9f40000000
+VectorXd maxCoeff 4 40b20c78c0000000
+VectorXi dims 4 4 1 4
+VectorXi sum 4 -5833594
+VectorXi minCoeff 4 -6910453
+VectorXi maxCoeff 4 5581949
+MatrixXi dims 4 4 3 12
+MatrixXi sum 4 28972838
+MatrixXi minCoeff 4 -6912351
+MatrixXi maxCoeff 4 7528578
+MatrixXi Zero 4 902dca9c47fa0dc3
+VectorXi LinSpaced 4 0 3 4fd51986a7e59503
+VectorXi LinSpaced 4 0 8 f48ce3f2dfa66a43
+VectorXi LinSpaced 4 5 2 dc04eafe8573c143
+VectorXi LinSpaced 4 -3 3 ca9e40791abea2cb
+VectorXf dims 5 5 1 5
+VectorXf sum 5 46812e5a
+VectorXf minCoeff 5 80000000
+VectorXf maxCoeff 5 45b69100
+VectorXf Zero 5 f987af2e35fa45f3
+VectorXf Ones 5 f51f426d89eaa93a
+VectorXf cwiseProduct 5 65203939e5c6bfef
+VectorXf cwiseAbs 5 d3be4a876391b7a6
+VectorXf cwiseMin0 5 50f9446cddaf7773
+VectorXf cwiseMinNeg0 5 889c31c89f846ff3
+VectorXf cwiseMin1.5 5 8f319c8d845cac4a
+MatrixXf dims 5 5 3 15
+MatrixXf sum 5 45b16e20
+MatrixXf minCoeff 5 c5c7d60a
+MatrixXf maxCoeff 5 45e0d712
+MatrixXf row 5 008d39564b533827
+MatrixXf Zero 5 d9677cba17d02bd3
+MatrixXf Ones 5 bd2d1ee26326b76a
+MatrixXf cwiseMin0Abs 5 69b2a3ecbed35d83
+VectorXd dims 5 5 1 5
+VectorXd sum 5 c0b7a1f5c0000000
+VectorXd minCoeff 5 c0b7cf0580000000
+VectorXd maxCoeff 5 40b171b8c0000000
+VectorXi dims 5 5 1 5
+VectorXi sum 5 -3752930
+VectorXi minCoeff 5 -7951013
+VectorXi maxCoeff 5 4173780
+MatrixXi dims 5 5 3 15
+MatrixXi sum 5 -28034733
+MatrixXi minCoeff 5 -7515904
+MatrixXi maxCoeff 5 6784919
+MatrixXi Zero 5 d9677cba17d02bd3
+VectorXi LinSpaced 5 0 4 9cdd9761e6ed8cf7
+VectorXi LinSpaced 5 0 10 f279645016d8487b
+VectorXi LinSpaced 5 5 2 2c468fc0b23bec30
+VectorXi LinSpaced 5 -3 3 d4f294cb7c168e75
+VectorXf dims 6 6 1 6
+VectorXf sum 6 451ffe8c
+VectorXf minCoeff 6 c5793518
+VectorXf maxCoeff 6 45cc99d2
+VectorXf Zero 6 d852dcb87b6f12a3
+VectorXf Ones 6 9bde7891f8a39eb3
+VectorXf cwiseProduct 6 c75bc899e4d4d26c
+VectorXf cwiseAbs 6 1758cec7a049aa7c
+VectorXf cwiseMin0 6 aea7dff4ef615b5e
+VectorXf cwiseMinNeg0 6 fa896fb76eacfcde
+VectorXf cwiseMin1.5 6 a035d8df972d7ddf
+MatrixXf dims 6 6 3 18
+MatrixXf sum 6 c4f93bb8
+MatrixXf minCoeff 6 c5e5b86a
+MatrixXf maxCoeff 6 45ffcae2
+MatrixXf row 6 730d050eb8688e6c
+MatrixXf Zero 6 8db5a7ab724e74e3
+MatrixXf Ones 6 7aeb8dba5dac6713
+MatrixXf cwiseMin0Abs 6 9d7e58e24bc7c4d0
+VectorXd dims 6 6 1 6
+VectorXd sum 6 40a1512200000000
+VectorXd minCoeff 6 c097d23a00000000
+VectorXd maxCoeff 6 40aa8bee80000000
+VectorXi dims 6 6 1 6
+VectorXi sum 6 5614466
+VectorXi minCoeff 6 -5664083
+VectorXi maxCoeff 6 6725450
+MatrixXi dims 6 6 3 18
+MatrixXi sum 6 -19513982
+MatrixXi minCoeff 6 -8250512
+MatrixXi maxCoeff 6 7220249
+MatrixXi Zero 6 8db5a7ab724e74e3
+VectorXi LinSpaced 6 0 5 93fa4021ba288d12
+VectorXi LinSpaced 6 0 12 1d7634c8bb190401
+VectorXi LinSpaced 6 5 2 8fad9c61fdf53ce3
+VectorXi LinSpaced 6 -3 3 fe1e62a152091567
+VectorXf dims 7 7 1 7
+VectorXf sum 7 45419634
+VectorXf minCoeff 7 c5d2c624
+VectorXf maxCoeff 7 45e2a2a6
+VectorXf Zero 7 f8db767d19584253
+VectorXf Ones 7 8325450df8d5f42a
+VectorXf cwiseProduct 7 9626742e21df80e5
+VectorXf cwiseAbs 7 6df00c1d1d3d57db
+VectorXf cwiseMin0 7 8e686c9d99257eba
+VectorXf cwiseMinNeg0 7 e0cf95924e2fd6ba
+VectorXf cwiseMin1.5 7 cad535bec897374a
+MatrixXf dims 7 7 3 21
+MatrixXf sum 7 45863c6c
+MatrixXf minCoeff 7 c5f952e4
+MatrixXf maxCoeff 7 45b20f94
+MatrixXf row 7 5cf7ec3d088d2122
+MatrixXf Zero 7 56ae35a50e7a78f3
+MatrixXf Ones 7 0a5814cd39408aba
+MatrixXf cwiseMin0Abs 7 89daca34bfb71aec
+VectorXd dims 7 7 1 7
+VectorXd sum 7 c0aca13b80000000
+VectorXd minCoeff 7 c0b209d8c0000000
+VectorXd maxCoeff 7 40bb7ae600000000
+VectorXi dims 7 7 1 7
+VectorXi sum 7 18097533
+VectorXi minCoeff 7 -6228209
+VectorXi maxCoeff 7 8149433
+MatrixXi dims 7 7 3 21
+MatrixXi sum 7 27967353
+MatrixXi minCoeff 7 -8062823
+MatrixXi maxCoeff 7 7836696
+MatrixXi Zero 7 56ae35a50e7a78f3
+VectorXi LinSpaced 7 0 6 74f21a3a25b69854
+VectorXi LinSpaced 7 0 14 8a534f0a8cd5d75d
+VectorXi LinSpaced 7 5 2 131293422131b771
+VectorXi LinSpaced 7 -3 3 86e939cf288e8da4
+VectorXf dims 8 8 1 8
+VectorXf sum 8 46834992
+VectorXf minCoeff 8 c3ea5640
+VectorXf maxCoeff 8 45f8ab78
+VectorXf Zero 8 171bb79dc8e18503
+VectorXf Ones 8 b05bc048b7becac3
+VectorXf cwiseProduct 8 eafcb09878fe59fa
+VectorXf cwiseAbs 8 44e19dc6079b9d0a
+VectorXf cwiseMin0 8 6e5b35fc800c1652
+VectorXf cwiseMinNeg0 8 1c58f723427cf4d2
+VectorXf cwiseMin1.5 8 27a180d80109ca42
+MatrixXf dims 8 8 3 24
+MatrixXf sum 8 c6682c6a
+MatrixXf minCoeff 8 c5f4fba8
+MatrixXf maxCoeff 8 45d4ec26
+MatrixXf row 8 fa01e3f84734834b
+MatrixXf Zero 8 2b20d83c8eacc803
+MatrixXf Ones 8 b8880a98d4facd43
+MatrixXf cwiseMin0Abs 8 723bed3536318210
+VectorXd dims 8 8 1 8
+VectorXd sum 8 c0c6ce8320000000
+VectorXd minCoeff 8 c0bd1173c0000000
+VectorXd maxCoeff 8 40b71cb800000000
+VectorXi dims 8 8 1 8
+VectorXi sum 8 2269978
+VectorXi minCoeff 8 -8324074
+VectorXi maxCoeff 8 7915012
+MatrixXi dims 8 8 3 24
+MatrixXi sum 8 -42001248
+MatrixXi minCoeff 8 -7687853
+MatrixXi maxCoeff 8 6849938
+MatrixXi Zero 8 2b20d83c8eacc803
+VectorXi LinSpaced 8 0 7 29333b32df783b03
+VectorXi LinSpaced 8 0 16 5723019a456eea03
+VectorXi LinSpaced 8 5 2 299e8b58ecb05c23
+VectorXi LinSpaced 8 -3 3 09fed995ae09e7bb
+VectorXf dims 9 9 1 9
+VectorXf sum 9 452ef178
+VectorXf minCoeff 9 c5f14bb6
+VectorXf maxCoeff 9 45d2ee84
+VectorXf Zero 9 0509655bf1098ab3
+VectorXf Ones 9 914809d5adc9089a
+VectorXf cwiseProduct 9 2a56ce2faa6bc7fa
+VectorXf cwiseAbs 9 fcae6a42ae94ec2c
+VectorXf cwiseMin0 9 e0898517f6164c72
+VectorXf cwiseMinNeg0 9 bf8adc8a545642f2
+VectorXf cwiseMin1.5 9 cc53e0041597a947
+MatrixXf dims 9 9 3 27
+MatrixXf sum 9 45e2ba5a
+MatrixXf minCoeff 9 c5d11de2
+MatrixXf maxCoeff 9 45f1e8de
+MatrixXf row 9 8e791c0538129f5c
+MatrixXf Zero 9 1a05d94e71a0f213
+MatrixXf Ones 9 2646589e0b56c60a
+MatrixXf cwiseMin0Abs 9 be68cb6d299618b9
+VectorXd dims 9 9 1 9
+VectorXd sum 9 40bcb16680000000
+VectorXd minCoeff 9 c0b1603ac0000000
+VectorXd maxCoeff 9 40bb16cb40000000
+VectorXi dims 9 9 1 9
+VectorXi sum 9 -10226904
+VectorXi minCoeff 9 -7466383
+VectorXi maxCoeff 9 7410197
+MatrixXi dims 9 9 3 27
+MatrixXi sum 9 -10468655
+MatrixXi minCoeff 9 -8369682
+MatrixXi maxCoeff 9 7464613
+MatrixXi Zero 9 1a05d94e71a0f213
+VectorXi LinSpaced 9 0 8 8f43c7fec9bc853b
+VectorXi LinSpaced 9 0 18 4c8eea8f9fa788c3
+VectorXi LinSpaced 9 5 2 3a7a7661c934bcd1
+VectorXi LinSpaced 9 -3 3 0f3bbb4c4f4ad85a
+VectorXf dims 10 10 1 10
+VectorXf sum 10 46743272
+VectorXf minCoeff 10 80000000
+VectorXf maxCoeff 10 45bad0e0
+VectorXf Zero 10 310ea34061520363
+VectorXf Ones 10 8d65c0f9939f67d3
+VectorXf cwiseProduct 10 0055cf23cf59edbd
+VectorXf cwiseAbs 10 76044d01a4d2cf51
+VectorXf cwiseMin0 10 5e1d84ff331f69e3
+VectorXf cwiseMinNeg0 10 9e4603f4ec9e2263
+VectorXf cwiseMin1.5 10 f66940f28e3bf753
+MatrixXf dims 10 10 3 30
+MatrixXf sum 10 c591ed64
+MatrixXf minCoeff 10 c5fc164a
+MatrixXf maxCoeff 10 45f886f4
+MatrixXf row 10 9bc567927fb6099d
+MatrixXf Zero 10 a11671953e858723
+MatrixXf Ones 10 be9c630fb7242273
+MatrixXf cwiseMin0Abs 10 2b74165537b46db0
+VectorXd dims 10 10 1 10
+VectorXd sum 10 c0b5d56180000000
+VectorXd minCoeff 10 c0bccbaa00000000
+VectorXd maxCoeff 10 40bc53ed00000000
+VectorXi dims 10 10 1 10
+VectorXi sum 10 -9464408
+VectorXi minCoeff 10 -7015667
+VectorXi maxCoeff 10 5151609
+MatrixXi dims 10 10 3 30
+MatrixXi sum 10 32243958
+MatrixXi minCoeff 10 -7690061
+MatrixXi maxCoeff 10 7271082
+MatrixXi Zero 10 a11671953e858723
+VectorXi LinSpaced 10 0 9 03fe3dcd14f22952
+VectorXi LinSpaced 10 0 20 18d55cc5ffa2fa61
+VectorXi LinSpaced 10 5 2 95b4e717ab38e783
+VectorXi LinSpaced 10 -3 3 796296793d1e5f8b
+VectorXf dims 11 11 1 11
+VectorXf sum 11 45899fd8
+VectorXf minCoeff 11 c5c53a10
+VectorXf maxCoeff 11 45bf5994
+VectorXf Zero 11 e6b811254f6f9f13
+VectorXf Ones 11 c1b4923f0cc5f28a
+VectorXf cwiseProduct 11 294a7b09f6704cd6
+VectorXf cwiseAbs 11 a8776ccf1d669f26
+VectorXf cwiseMin0 11 110bd74d30d0d447
+VectorXf cwiseMinNeg0 11 3b9bf5565fc18ac7
+VectorXf cwiseMin1.5 11 d4f76915108ef98b
+MatrixXf dims 11 11 3 33
+MatrixXf sum 11 46f7d990
+MatrixXf minCoeff 11 c5c597de
+MatrixXf maxCoeff 11 45f63a8a
+MatrixXf row 11 a65d1ea0abf4558a
+MatrixXf Zero 11 6c34cdb27c0c1733
+MatrixXf Ones 11 4f27f49f44fb795a
+MatrixXf cwiseMin0Abs 11 e21f8d4fbc6e70b5
+VectorXd dims 11 11 1 11
+VectorXd sum 11 c0c0597960000000
+VectorXd minCoeff 11 c0b4f1a700000000
+VectorXd maxCoeff 11 40afa55c00000000
+VectorXi dims 11 11 1 11
+VectorXi sum 11 1918637
+VectorXi minCoeff 11 -7974649
+VectorXi maxCoeff 11 7777594
+MatrixXi dims 11 11 3 33
+MatrixXi sum 11 33349152
+MatrixXi minCoeff 11 -7059821
+MatrixXi maxCoeff 11 7609454
+MatrixXi Zero 11 6c34cdb27c0c1733
+VectorXi LinSpaced 11 0 10 0c2ab750d2be0ad8
+VectorXi LinSpaced 11 0 22 387a106aa376c845
+VectorXi LinSpaced 11 5 2 38e3bebb08f2dc11
+VectorXi LinSpaced 11 -3 3 bce72737b9b9b899
+VectorXf dims 12 12 1 12
+VectorXf sum 12 c547ee0c
+VectorXf minCoeff 12 c5b48282
+VectorXf maxCoeff 12 45f3e9f6
+VectorXf Zero 12 902dca9c47fa0dc3
+VectorXf Ones 12 bfa076dd2e3f1b63
+VectorXf cwiseProduct 12 f41f9c59d70fd173
+VectorXf cwiseAbs 12 f1463882a4cd658d
+VectorXf cwiseMin0 12 974d1113f4427064
+VectorXf cwiseMinNeg0 12 ce001c2e967d4064
+VectorXf cwiseMin1.5 12 2c18c19515804b28
+MatrixXf dims 12 12 3 36
+MatrixXf sum 12 c5d62f5e
+MatrixXf minCoeff 12 c5f7ba7e
+MatrixXf maxCoeff 12 45dbbe80
+MatrixXf row 12 26f6a76db7bba48b
+MatrixXf Zero 12 3b83ee4d02793243
+MatrixXf Ones 12 0361070f48883023
+MatrixXf cwiseMin0Abs 12 6d5abd1db0e2dd3d
+VectorXd dims 12 12 1 12
+VectorXd sum 12 c0b146c040000000
+VectorXd minCoeff 12 c0ba68ba40000000
+VectorXd maxCoeff 12 40ba08b300000000
+VectorXi dims 12 12 1 12
+VectorXi sum 12 -17259042
+VectorXi minCoeff 12 -8214201
+VectorXi maxCoeff 12 7446286
+MatrixXi dims 12 12 3 36
+MatrixXi sum 12 12520148
+MatrixXi minCoeff 12 -8020566
+MatrixXi maxCoeff 12 8261693
+MatrixXi Zero 12 3b83ee4d02793243
+VectorXi LinSpaced 12 0 11 419cc31e0d461583
+VectorXi LinSpaced 12 0 24 f28b61ed2c936b03
+VectorXi LinSpaced 12 5 2 f5cc77505d1b9ac3
+VectorXi LinSpaced 12 -3 3 b8dbe343dfda63cb
+VectorXf dims 13 13 1 13
+VectorXf sum 13 c6892ec0
+VectorXf minCoeff 13 c5f67adc
+VectorXf maxCoeff 13 459ea042
+VectorXf Zero 13 8bc0e0dcc21bff73
+VectorXf Ones 13 5cdbe39975e89d7a
+VectorXf cwiseProduct 13 ed37fa89e0c9a148
+VectorXf cwiseAbs 13 c3175bdbb96ccd7a
+VectorXf cwiseMin0 13 5b37a758ed39684e
+VectorXf cwiseMinNeg0 13 9e0f5a571036e14e
+VectorXf cwiseMin1.5 13 26afaeb83ba6df2a
+MatrixXf dims 13 13 3 39
+MatrixXf sum 13 c6b74f2a
+MatrixXf minCoeff 13 c5f1610c
+MatrixXf maxCoeff 13 45dc8e54
+MatrixXf row 13 d8f2d984377c83de
+MatrixXf Zero 13 ae2fe7db38b46853
+MatrixXf Ones 13 f25a0a4eb07e492a
+MatrixXf cwiseMin0Abs 13 743dc5d0786183cb
+VectorXd dims 13 13 1 13
+VectorXd sum 13 40cea12900000000
+VectorXd minCoeff 13 c0b4e92780000000
+VectorXd maxCoeff 13 40bdee5a80000000
+VectorXi dims 13 13 1 13
+VectorXi sum 13 -12526658
+VectorXi minCoeff 13 -6113999
+VectorXi maxCoeff 13 6721444
+MatrixXi dims 13 13 3 39
+MatrixXi sum 13 -57478887
+MatrixXi minCoeff 13 -8336224
+MatrixXi maxCoeff 13 7265475
+MatrixXi Zero 13 ae2fe7db38b46853
+VectorXi LinSpaced 13 0 12 2615a0fd7d2239ff
+VectorXi LinSpaced 13 0 26 7ddfe16ac0be7e4b
+VectorXi LinSpaced 13 5 2 cb205ad7f6bf92d1
+VectorXi LinSpaced 13 -3 3 6cdfc5d204616448
+VectorXf dims 14 14 1 14
+VectorXf sum 14 46b8375a
+VectorXf minCoeff 14 c5831f96
+VectorXf maxCoeff 14 45f13226
+VectorXf Zero 14 481a52cb06432423
+VectorXf Ones 14 4695d1623136cdf3
+VectorXf cwiseProduct 14 10a940ce9ba09cab
+VectorXf cwiseAbs 14 fbdd8b4981143e27
+VectorXf cwiseMin0 14 a79b8aa931decc65
+VectorXf cwiseMinNeg0 14 1a9e28f981084e65
+VectorXf cwiseMin1.5 14 a3d1f3ebc187a258
+MatrixXf dims 14 14 3 42
+MatrixXf sum 14 46e679ac
+MatrixXf minCoeff 14 c5f74950
+MatrixXf maxCoeff 14 45f528aa
+MatrixXf row 14 3b3efbccf4a6aa01
+MatrixXf Zero 14 0d0afdb2cc584963
+MatrixXf Ones 14 a261623bc79a2cd3
+MatrixXf cwiseMin0Abs 14 99369ddc116acdf9
+VectorXd dims 14 14 1 14
+VectorXd sum 14 40bf76e6c0000000
+VectorXd minCoeff 14 c0ba6e5700000000
+VectorXd maxCoeff 14 40ba7cac00000000
+VectorXi dims 14 14 1 14
+VectorXi sum 14 -14177936
+VectorXi minCoeff 14 -7736742
+VectorXi maxCoeff 14 7436231
+MatrixXi dims 14 14 3 42
+MatrixXi sum 14 -15197064
+MatrixXi minCoeff 14 -8114848
+MatrixXi maxCoeff 14 7792319
+MatrixXi Zero 14 0d0afdb2cc584963
+VectorXi LinSpaced 14 0 13 bd5326964e0a8a12
+VectorXi LinSpaced 14 0 28 ea1f576a6d6e07e1
+VectorXi LinSpaced 14 5 2 0754d91bba041d83
+VectorXi LinSpaced 14 -3 3 9aa46d5ef657e27b
+VectorXf dims 15 15 1 15
+VectorXf sum 15 c6799178
+VectorXf minCoeff 15 c5c3a5fe
+VectorXf maxCoeff 15 45da1e30
+VectorXf Zero 15 d9677cba17d02bd3
+VectorXf Ones 15 bd2d1ee26326b76a
+VectorXf cwiseProduct 15 8351be2c2e368519
+VectorXf cwiseAbs 15 3fb7da5d805bda5f
+VectorXf cwiseMin0 15 a1184072c66515e5
+VectorXf cwiseMinNeg0 15 4e9d30fbe720a9e5
+VectorXf cwiseMin1.5 15 f0b05c4964ba2f79
+MatrixXf dims 15 15 3 45
+MatrixXf sum 15 461f21d7
+MatrixXf minCoeff 15 c5f2213c
+MatrixXf maxCoeff 15 45ff69f8
+MatrixXf row 15 26b4b8acfcb88d5c
+MatrixXf Zero 15 4674850a74c26573
+MatrixXf Ones 15 5232facac762d27a
+MatrixXf cwiseMin0Abs 15 fecaa663a81dfb02
+VectorXd dims 15 15 1 15
+VectorXd sum 15 40ccfd5d20000000
+VectorXd minCoeff 15 c0bcb7dbc0000000
+VectorXd maxCoeff 15 40bcfaf500000000
+VectorXi dims 15 15 1 15
+VectorXi sum 15 13541454
+VectorXi minCoeff 15 -6276808
+VectorXi maxCoeff 15 8355500
+MatrixXi dims 15 15 3 45
+MatrixXi sum 15 -46078206
+MatrixXi minCoeff 15 -7912820
+MatrixXi maxCoeff 15 8126452
+MatrixXi Zero 15 4674850a74c26573
+VectorXi LinSpaced 15 0 14 903c0fe5f130c9dc
+VectorXi LinSpaced 15 0 30 c29e86036e91524d
+VectorXi LinSpaced 15 5 2 3ca7d21ad3b47211
+VectorXi LinSpaced 15 -3 3 ba92952398c206bd
+VectorXf dims 16 16 1 16
+VectorXf sum 16 4597a0f8
+VectorXf minCoeff 16 c5bf59ae
+VectorXf maxCoeff 16 45caa4f0
+VectorXf Zero 16 eebe4e4e51c6c683
+VectorXf Ones 16 c9ac5dfc2b206203
+VectorXf cwiseProduct 16 6afd01c8645749d1
+VectorXf cwiseAbs 16 59783df0c83c64b4
+VectorXf cwiseMin0 16 51b0e840a5633dfb
+VectorXf cwiseMinNeg0 16 f0d952baa7627cfb
+VectorXf cwiseMin1.5 16 a5fdf72605d18f87
+MatrixXf dims 16 16 3 48
+MatrixXf sum 16 c72e1e49
+MatrixXf minCoeff 16 c5f71602
+MatrixXf maxCoeff 16 45f5b0de
+MatrixXf row 16 cb55a7fc3096e0c4
+MatrixXf Zero 16 fea2d2bd51234c83
+MatrixXf Ones 16 cccad7e0e2370703
+MatrixXf cwiseMin0Abs 16 680b810b0c755c2a
+VectorXd dims 16 16 1 16
+VectorXd sum 16 40a2619100000000
+VectorXd minCoeff 16 c0b0277b00000000
+VectorXd maxCoeff 16 40bc92ff40000000
+VectorXi dims 16 16 1 16
+VectorXi sum 16 10149054
+VectorXi minCoeff 16 -6993232
+VectorXi maxCoeff 16 7789134
+MatrixXi dims 16 16 3 48
+MatrixXi sum 16 52728214
+MatrixXi minCoeff 16 -7827561
+MatrixXi maxCoeff 16 8186192
+MatrixXi Zero 16 fea2d2bd51234c83
+VectorXi LinSpaced 16 0 15 cd8143dc1b884483
+VectorXi LinSpaced 16 0 32 95f7797a45f39503
+VectorXi LinSpaced 16 5 2 29dc7bf06ce990c3
+VectorXi LinSpaced 16 -3 3 825af5bf9265162f
+VectorXf dims 17 17 1 17
+VectorXf sum 17 c6154105
+VectorXf minCoeff 17 c5fbc64e
+VectorXf maxCoeff 17 45f3c972
+VectorXf Zero 17 d57fcb59667da433
+VectorXf Ones 17 abd68b398362b3da
+VectorXf cwiseProduct 17 f698d73eac009cf0
+VectorXf cwiseAbs 17 85066c3d3c246731
+VectorXf cwiseMin0 17 c5917e6678355422
+VectorXf cwiseMinNeg0 17 245cf7d2d94b5ca2
+VectorXf cwiseMin1.5 17 b4b3a700807b0c6a
+MatrixXf dims 17 17 3 51
+MatrixXf sum 17 47096e12
+MatrixXf minCoeff 17 c5c96840
+MatrixXf maxCoeff 17 45e25fce
+MatrixXf row 17 5fc244d9af5b6eca
+MatrixXf Zero 17 fb0aacd2718e8e93
+MatrixXf Ones 17 4d2e05adb578c3ca
+MatrixXf cwiseMin0Abs 17 373a5f05bb5d8423
+VectorXd dims 17 17 1 17
+VectorXd sum 17 c0c1251320000000
+VectorXd minCoeff 17 c0b5701680000000
+VectorXd maxCoeff 17 40b7487280000000
+VectorXi dims 17 17 1 17
+VectorXi sum 17 33026691
+VectorXi minCoeff 17 -8058303
+VectorXi maxCoeff 17 8185821
+MatrixXi dims 17 17 3 51
+MatrixXi sum 17 -25433289
+MatrixXi minCoeff 17 -8212991
+MatrixXi maxCoeff 17 7375947
+MatrixXi Zero 17 fb0aacd2718e8e93
+VectorXi LinSpaced 17 0 16 00c176bb3ef9cb43
+VectorXi LinSpaced 17 0 34 2130164022bc2cd3
+VectorXi LinSpaced 17 5 2 a26a1cca39387651
+VectorXi LinSpaced 17 -3 3 f6d612ccdcdb9b7d
+VectorXf dims 18 18 1 18
+VectorXf sum 18 45ca03b4
+VectorXf minCoeff 18 c5c2318c
+VectorXf maxCoeff 18 45ffe348
+VectorXf Zero 18 8db5a7ab724e74e3
+VectorXf Ones 18 7aeb8dba5dac6713
+VectorXf cwiseProduct 18 4ecdc0ce03326f1c
+VectorXf cwiseAbs 18 f4beeeb73ae53e9b
+VectorXf cwiseMin0 18 f18e991a847a1bc2
+VectorXf cwiseMinNeg0 18 23792c74b0940bc2
+VectorXf cwiseMin1.5 18 3d878d6f9ce07572
+MatrixXf dims 18 18 3 54
+MatrixXf sum 18 4622fbdc
+MatrixXf minCoeff 18 c5f58a86
+MatrixXf maxCoeff 18 45f9abd6
+MatrixXf row 18 48d77bb604eb82ea
+MatrixXf Zero 18 e0fa5a0e1b0abba3
+MatrixXf Ones 18 9c242e2ec5e5b433
+MatrixXf cwiseMin0Abs 18 5948726147cd7af3
+VectorXd dims 18 18 1 18
+VectorXd sum 18 c0797a2800000000
+VectorXd minCoeff 18 c0bf012a80000000
+VectorXd maxCoeff 18 40ba97fe80000000
+VectorXi dims 18 18 1 18
+VectorXi sum 18 -19039434
+VectorXi minCoeff 18 -6918282
+VectorXi maxCoeff 18 7749752
+MatrixXi dims 18 18 3 54
+MatrixXi sum 18 -28358331
+MatrixXi minCoeff 18 -8383237
+MatrixXi maxCoeff 18 7992820
+MatrixXi Zero 18 e0fa5a0e1b0abba3
+VectorXi LinSpaced 18 0 17 452f28e2c0c66172
+VectorXi LinSpaced 18 0 36 59f36f6c217b7081
+VectorXi LinSpaced 18 5 2 a3a71798410ef903
+VectorXi LinSpaced 18 -3 3 ea06c7e639df56ef
+VectorXf dims 19 19 1 19
+VectorXf sum 19 c674e963
+VectorXf minCoeff 19 c5f80a8e
+VectorXf maxCoeff 19 45da01fa
+VectorXf Zero 19 659510a7d145e893
+VectorXf Ones 19 c8724c4364b8aeca
+VectorXf cwiseProduct 19 af3719cdaf3d0b7c
+VectorXf cwiseAbs 19 fabb847699ea284b
+VectorXf cwiseMin0 19 6d239838d68c7123
+VectorXf cwiseMinNeg0 19 5718fedd61fd3ca3
+VectorXf cwiseMin1.5 19 c32874a6c0e9cf2b
+MatrixXf dims 19 19 3 57
+MatrixXf sum 19 457dcca4
+MatrixXf minCoeff 19 c5b2eff2
+MatrixXf maxCoeff 19 45fa1b5c
+MatrixXf row 19 3cf5830e33b2d0ce
+MatrixXf Zero 19 3d09912556a163b3
+MatrixXf Ones 19 b878755399333f1a
+MatrixXf cwiseMin0Abs 19 1dec0c85591b5753
+VectorXd dims 19 19 1 19
+VectorXd sum 19 c0bb51eb40000000
+VectorXd minCoeff 19 c0ba1dbc80000000
+VectorXd maxCoeff 19 40b9a801c0000000
+VectorXi dims 19 19 1 19
+VectorXi sum 19 -24097772
+VectorXi minCoeff 19 -6908008
+VectorXi maxCoeff 19 7280328
+MatrixXi dims 19 19 3 57
+MatrixXi sum 19 15374709
+MatrixXi minCoeff 19 -8369285
+MatrixXi maxCoeff 19 8038085
+MatrixXi Zero 19 3d09912556a163b3
+VectorXi LinSpaced 19 0 18 7cd0c6c948bfa760
+VectorXi LinSpaced 19 0 38 95044c635dccf975
+VectorXi LinSpaced 19 5 2 511720cbbb8cc591
+VectorXi LinSpaced 19 -3 3 969895b712318bac
+VectorXf dims 20 20 1 20
+VectorXf sum 20 c4e7c358
+VectorXf minCoeff 20 c5e59ba0
+VectorXf maxCoeff 20 45f82714
+VectorXf Zero 20 c3b584ef67d3af43
+VectorXf Ones 20 4ab4a667ba3abba3
+VectorXf cwiseProduct 20 412f4f1e4a9b418f
+VectorXf cwiseAbs 20 35682071d489238c
+VectorXf cwiseMin0 20 89fd9582628148ba
+VectorXf cwiseMinNeg0 20 3b70d4e64ac6033a
+VectorXf cwiseMin1.5 20 6aba7053fbd0d6e6
+MatrixXf dims 20 20 3 60
+MatrixXf sum 20 c72cc0a4
+MatrixXf minCoeff 20 c5fe2502
+MatrixXf maxCoeff 20 45dbe20e
+MatrixXf row 20 d1f952272c13869c
+MatrixXf Zero 20 5999e18f5b6f16c3
+MatrixXf Ones 20 ab99e17e48a022e3
+MatrixXf cwiseMin0Abs 20 f8d43080dd3a2c2d
+VectorXd dims 20 20 1 20
+VectorXd sum 20 40b444a400000000
+VectorXd minCoeff 20 c0bf1f0640000000
+VectorXd maxCoeff 20 40b9ce1f80000000
+VectorXi dims 20 20 1 20
+VectorXi sum 20 -56407677
+VectorXi minCoeff 20 -8172133
+VectorXi maxCoeff 20 6471005
+MatrixXi dims 20 20 3 60
+MatrixXi sum 20 34162183
+MatrixXi minCoeff 20 -8274025
+MatrixXi maxCoeff 20 8133761
+MatrixXi Zero 20 5999e18f5b6f16c3
+VectorXi LinSpaced 20 0 19 c8255af540554c23
+VectorXi LinSpaced 20 0 40 6f9712f428612c03
+VectorXi LinSpaced 20 5 2 d511403ce542dc43
+VectorXi LinSpaced 20 -3 3 ceae98b465dfa21f
+VectorXf dims 21 21 1 21
+VectorXf sum 21 46ea3020
+VectorXf minCoeff 21 c5f98ccc
+VectorXf maxCoeff 21 45ecfbe0
+VectorXf Zero 21 56ae35a50e7a78f3
+VectorXf Ones 21 0a5814cd39408aba
+VectorXf cwiseProduct 21 b06a65764da5440c
+VectorXf cwiseAbs 21 eb9ba470a4a53d1a
+VectorXf cwiseMin0 21 3ba090131060a182
+VectorXf cwiseMinNeg0 21 6cf7a0c5b5d53902
+VectorXf cwiseMin1.5 21 d3d2bccbcb7be877
+MatrixXf dims 21 21 3 63
+MatrixXf sum 21 c7315f95
+MatrixXf minCoeff 21 c5fac7f2
+MatrixXf maxCoeff 21 45cb69a6
+MatrixXf row 21 cf9bd4c482e44248
+MatrixXf Zero 21 1659f46363b364d3
+MatrixXf Ones 21 bdc2d33327ac91ea
+MatrixXf cwiseMin0Abs 21 748d4296afb44b59
+VectorXd dims 21 21 1 21
+VectorXd sum 21 40bebf0ec0000000
+VectorXd minCoeff 21 c0bd496780000000
+VectorXd maxCoeff 21 40bc3348c0000000
+VectorXi dims 21 21 1 21
+VectorXi sum 21 19442460
+VectorXi minCoeff 21 -8303329
+VectorXi maxCoeff 21 7435367
+MatrixXi dims 21 21 3 63
+MatrixXi sum 21 -27712462
+MatrixXi minCoeff 21 -7772615
+MatrixXi maxCoeff 21 7418970
+MatrixXi Zero 21 1659f46363b364d3
+VectorXi LinSpaced 21 0 20 ececef2355ab8f27
+VectorXi LinSpaced 21 0 42 7c4e503ed260985b
+VectorXi LinSpaced 21 5 2 9830d99b57b6d571
+VectorXi LinSpaced 21 -3 3 a3db119fe68361dc
+VectorXf dims 22 22 1 22
+VectorXf sum 22 4646ae2a
+VectorXf minCoeff 22 c5dee5b8
+VectorXf maxCoeff 22 45c50a74
+VectorXf Zero 22 5d7fc8b3d07ff5a3
+VectorXf Ones 22 f00d1810067f2f33
+VectorXf cwiseProduct 22 abc4f9e59b56d00f
+VectorXf cwiseAbs 22 c32a3f0f4729402e
+VectorXf cwiseMin0 22 03e05cd7245c04ee
+VectorXf cwiseMinNeg0 22 090e517599d1956e
+VectorXf cwiseMin1.5 22 566b7e1b7027186a
+MatrixXf dims 22 22 3 66
+MatrixXf sum 22 4765befc
+MatrixXf minCoeff 22 c5f77780
+MatrixXf maxCoeff 22 45fd41a4
+MatrixXf row 22 dc4b3d604dab0c8c
+MatrixXf Zero 22 299eff347ce0dde3
+MatrixXf Ones 22 340ef7abba43b293
+MatrixXf cwiseMin0Abs 22 a767cf72c66db909
+VectorXd dims 22 22 1 22
+VectorXd sum 22 c090954100000000
+VectorXd minCoeff 22 c0baf67640000000
+VectorXd maxCoeff 22 40bf376200000000
+VectorXi dims 22 22 1 22
+VectorXi sum 22 -23171850
+VectorXi minCoeff 22 -8264195
+VectorXi maxCoeff 22 8367125
+MatrixXi dims 22 22 3 66
+MatrixXi sum 22 52730760
+MatrixXi minCoeff 22 -8217437
+MatrixXi maxCoeff 22 8214440
+MatrixXi Zero 22 299eff347ce0dde3
+VectorXi LinSpaced 22 0 21 694fd61cf4aed352
+VectorXi LinSpaced 22 0 44 29c246d19e0e5401
+VectorXi LinSpaced 22 5 2 c487d98dc61e5a23
+VectorXi LinSpaced 22 -3 3 5fc233259d5073d3
+VectorXf dims 23 23 1 23
+VectorXf sum 23 4668d876
+VectorXf minCoeff 23 c5e18b0c
+VectorXf maxCoeff 23 45ff1710
+VectorXf Zero 23 5d411311ad9cd553
+VectorXf Ones 23 60c752a0fdb3f5aa
+VectorXf cwiseProduct 23 eaf348c3ab7df2fd
+VectorXf cwiseAbs 23 2de88c6279fc535d
+VectorXf cwiseMin0 23 18eada35d47b072e
+VectorXf cwiseMinNeg0 23 2f8b1bb71369c02e
+VectorXf cwiseMin1.5 23 deafd66d59f7e1d6
+MatrixXf dims 23 23 3 69
+MatrixXf sum 23 464ad9d6
+MatrixXf minCoeff 23 c5fd3ca0
+MatrixXf maxCoeff 23 45ed38a6
+MatrixXf row 23 ec9c46ff522cd214
+MatrixXf Zero 23 ce64506fe2ad11f3
+MatrixXf Ones 23 338d4cc7d294133a
+MatrixXf cwiseMin0Abs 23 f1d4f2ab6917f9fd
+VectorXd dims 23 23 1 23
+VectorXd sum 23 c0d245c4f0000000
+VectorXd minCoeff 23 c0bf809c80000000
+VectorXd maxCoeff 23 40b4f7d3c0000000
+VectorXi dims 23 23 1 23
+VectorXi sum 23 -12631194
+VectorXi minCoeff 23 -6833792
+VectorXi maxCoeff 23 8131413
+MatrixXi dims 23 23 3 69
+MatrixXi sum 23 66308201
+MatrixXi minCoeff 23 -7496407
+MatrixXi maxCoeff 23 8271590
+MatrixXi Zero 23 ce64506fe2ad11f3
+VectorXi LinSpaced 23 0 22 fd7737618f3f9984
+VectorXi LinSpaced 23 0 46 1f7d7373973fb97d
+VectorXi LinSpaced 23 5 2 d8598a63403648b1
+VectorXi LinSpaced 23 -3 3 f59f3aed5fe41561
+VectorXf dims 24 24 1 24
+VectorXf sum 24 45e00e0e
+VectorXf minCoeff 24 c5d24694
+VectorXf maxCoeff 24 45aa10a4
+VectorXf Zero 24 2b20d83c8eacc803
+VectorXf Ones 24 b8880a98d4facd43
+VectorXf cwiseProduct 24 170df36f7799fd51
+VectorXf cwiseAbs 24 e6b8b04a97b4e779
+VectorXf cwiseMin0 24 f9fd800473ab87f4
+VectorXf cwiseMinNeg0 24 657bc45fb3c5b774
+VectorXf cwiseMin1.5 24 8aebbd3e0748b6d0
+MatrixXf dims 24 24 3 72
+MatrixXf sum 24 46c6a0e8
+MatrixXf minCoeff 24 c5ed310a
+MatrixXf maxCoeff 24 45fe2032
+MatrixXf row 24 7081c9596d005f82
+MatrixXf Zero 24 32a0e76575209103
+MatrixXf Ones 24 d806f031501114c3
+MatrixXf cwiseMin0Abs 24 5f655a746beaea5c
+VectorXd dims 24 24 1 24
+VectorXd sum 24 40766bd000000000
+VectorXd minCoeff 24 c0b82a5a40000000
+VectorXd maxCoeff 24 40bb3e5d00000000
+VectorXi dims 24 24 1 24
+VectorXi sum 24 21968527
+VectorXi minCoeff 24 -7878464
+VectorXi maxCoeff 24 7974767
+MatrixXi dims 24 24 3 72
+MatrixXi sum 24 30440521
+MatrixXi minCoeff 24 -8053760
+MatrixXi maxCoeff 24 8284290
+MatrixXi Zero 24 32a0e76575209103
+VectorXi LinSpaced 24 0 23 d63d99cf053cf043
+VectorXi LinSpaced 24 0 48 c5248e96b75fec03
+VectorXi LinSpaced 24 5 2 f0cf56a06b31a163
+VectorXi LinSpaced 24 -3 3 9cff5b5e7f63d113
+VectorXf dims 25 25 1 25
+VectorXf sum 25 453cc628
+VectorXf minCoeff 25 c59e82ba
+VectorXf maxCoeff 25 45fe367e
+VectorXf Zero 25 6494cc221d5e7db3
+VectorXf Ones 25 2e8140f1d0394a1a
+VectorXf cwiseProduct 25 15c0118fde0c3e9d
+VectorXf cwiseAbs 25 0f31a1a2b355d75b
+VectorXf cwiseMin0 25 216e7b111a7f938e
+VectorXf cwiseMinNeg0 25 9bb2e7b3fc88dc0e
+VectorXf cwiseMin1.5 25 8a7297adf42f9f3a
+MatrixXf dims 25 25 3 75
+MatrixXf sum 25 c677708c
+MatrixXf minCoeff 25 c5f0f840
+MatrixXf maxCoeff 25 45efa79a
+MatrixXf row 25 84ed8c8efb37e3f5
+MatrixXf Zero 25 c4080cd4d9a6eb13
+MatrixXf Ones 25 a18f539de9db1c8a
+MatrixXf cwiseMin0Abs 25 74e3937656ee933e
+VectorXd dims 25 25 1 25
+VectorXd sum 25 c05912a000000000
+VectorXd minCoeff 25 c0b992e240000000
+VectorXd maxCoeff 25 40bb2d9400000000
+VectorXi dims 25 25 1 25
+VectorXi sum 25 34553817
+VectorXi minCoeff 25 -6139169
+VectorXi maxCoeff 25 8306845
+MatrixXi dims 25 25 3 75
+MatrixXi sum 25 -26315621
+MatrixXi minCoeff 25 -8352370
+MatrixXi maxCoeff 25 8220358
+MatrixXi Zero 25 c4080cd4d9a6eb13
+VectorXi LinSpaced 25 0 24 52b95b4f0cddf78b
+VectorXi LinSpaced 25 0 50 2db947d557593ce3
+VectorXi LinSpaced 25 5 2 ebbccdbcd87f97d1
+VectorXi LinSpaced 25 -3 3 424d56791d612a10
+VectorXf dims 26 26 1 26
+VectorXf sum 26 46108651
+VectorXf minCoeff 26 c5f58b76
+VectorXf maxCoeff 26 45e594a6
+VectorXf Zero 26 4c54b1462ee3a663
+VectorXf Ones 26 7595847217b1aa53
+VectorXf cwiseProduct 26 c0f3a988f10e6587
+VectorXf cwiseAbs 26 0c9d898d0de1db9e
+VectorXf cwiseMin0 26 72a9a9f54a950b5b
+VectorXf cwiseMinNeg0 26 198be938dbfebbdb
+VectorXf cwiseMin1.5 26 8352b06648ac5a07
+MatrixXf dims 26 26 3 78
+MatrixXf sum 26 c7206bf8
+MatrixXf minCoeff 26 c5ff1196
+MatrixXf maxCoeff 26 45e9e7d0
+MatrixXf row 26 f11642102ae289e7
+MatrixXf Zero 26 9bc1e69cd71eb023
+MatrixXf Ones 26 dae9dc217a08d7f3
+MatrixXf cwiseMin0Abs 26 76a8c144433d84b2
+VectorXd dims 26 26 1 26
+VectorXd sum 26 c0932d3c00000000
+VectorXd minCoeff 26 c0bc951f00000000
+VectorXd maxCoeff 26 40bd589dc0000000
+VectorXi dims 26 26 1 26
+VectorXi sum 26 -27767404
+VectorXi minCoeff 26 -8113914
+VectorXi maxCoeff 26 7554936
+MatrixXi dims 26 26 3 78
+MatrixXi sum 26 39269965
+MatrixXi minCoeff 26 -8255471
+MatrixXi maxCoeff 26 8193939
+MatrixXi Zero 26 9bc1e69cd71eb023
+VectorXi LinSpaced 26 0 25 6b94d4e898c271b2
+VectorXi LinSpaced 26 0 52 63f5be6bcf79ee61
+VectorXi LinSpaced 26 5 2 04e768f7a472f283
+VectorXi LinSpaced 26 -3 3 071cba0516ddc8c3
+VectorXf dims 27 27 1 27
+VectorXf sum 27 459f376e
+VectorXf minCoeff 27 c5faf160
+VectorXf maxCoeff 27 45e6c906
+VectorXf Zero 27 1a05d94e71a0f213
+VectorXf Ones 27 2646589e0b56c60a
+VectorXf cwiseProduct 27 d24785dd0b654b47
+VectorXf cwiseAbs 27 fde94045bdedc833
+VectorXf cwiseMin0 27 4b53e84114c7b282
+VectorXf cwiseMinNeg0 27 79f27d74cebb9f82
+VectorXf cwiseMin1.5 27 6fe364c9c16b85e2
+MatrixXf dims 27 27 3 81
+MatrixXf sum 27 c64dac0b
+MatrixXf minCoeff 27 c5fe3fa6
+MatrixXf maxCoeff 27 45ff6fe0
+MatrixXf row 27 83cb760a80f2c849
+MatrixXf Zero 27 90d1a4fd7ce97033
+MatrixXf Ones 27 1e3681f0dacb9dda
+MatrixXf cwiseMin0Abs 27 bf0db1feeba27ee9
+VectorXd dims 27 27 1 27
+VectorXd sum 27 40d1c88780000000
+VectorXd minCoeff 27 c0bfee0f80000000
+VectorXd maxCoeff 27 40bea3d9c0000000
+VectorXi dims 27 27 1 27
+VectorXi sum 27 -37313847
+VectorXi minCoeff 27 -8146250
+VectorXi maxCoeff 27 7140185
+MatrixXi dims 27 27 3 81
+MatrixXi sum 27 -46603311
+MatrixXi minCoeff 27 -8349482
+MatrixXi maxCoeff 27 8383332
+MatrixXi Zero 27 90d1a4fd7ce97033
+VectorXi LinSpaced 27 0 26 33a0c79d4961c028
+VectorXi LinSpaced 27 0 54 abff8064f4af6a25
+VectorXi LinSpaced 27 5 2 f42c3a5419e71711
+VectorXi LinSpaced 27 -3 3 5dec9d07e2cbb4c0
+VectorXf dims 28 28 1 28
+VectorXf sum 28 450d8874
+VectorXf minCoeff 28 c5fcc4a6
+VectorXf maxCoeff 28 45fc88fa
+VectorXf Zero 28 43899d1d0dde10c3
+VectorXf Ones 28 09498ca68035bde3
+VectorXf cwiseProduct 28 1079ae6765fc791c
+VectorXf cwiseAbs 28 018c66ba1a849d7f
+VectorXf cwiseMin0 28 9fca95932058be02
+VectorXf cwiseMinNeg0 28 030d3f89e34bb282
+VectorXf cwiseMin1.5 28 33d688d64f93b4ca
+MatrixXf dims 28 28 3 84
+MatrixXf sum 28 c715b9c3
+MatrixXf minCoeff 28 c5ffb156
+MatrixXf maxCoeff 28 45f1ccb2
+MatrixXf row 28 4248d88fc84438cf
+MatrixXf Zero 28 919854c0a4fbbb43
+MatrixXf Ones 28 e899cefa68f485a3
+MatrixXf cwiseMin0Abs 28 e7b1be82466ba166
+VectorXd dims 28 28 1 28
+VectorXd sum 28 c09f310400000000
+VectorXd minCoeff 28 c0bf121540000000
+VectorXd maxCoeff 28 40bf0089c0000000
+VectorXi dims 28 28 1 28
+VectorXi sum 28 -5417503
+VectorXi minCoeff 28 -7816731
+VectorXi maxCoeff 28 7370720
+MatrixXi dims 28 28 3 84
+MatrixXi sum 28 -7284809
+MatrixXi minCoeff 28 -8242456
+MatrixXi maxCoeff 28 8293606
+MatrixXi Zero 28 919854c0a4fbbb43
+VectorXi LinSpaced 28 0 27 d1dddf60461250e3
+VectorXi LinSpaced 28 0 56 7169876ac13008c3
+VectorXi LinSpaced 28 5 2 844747d889c505c3
+VectorXi LinSpaced 28 -3 3 b667c902fc7f9673
+VectorXf dims 29 29 1 29
+VectorXf sum 29 c6296ab4
+VectorXf minCoeff 29 c5d52016
+VectorXf maxCoeff 29 45fcac0a
+VectorXf Zero 29 b7a15656e975b273
+VectorXf Ones 29 df20f978a953d0fa
+VectorXf cwiseProduct 29 0297ad1b3da9c8ff
+VectorXf cwiseAbs 29 74baa4ed9cca3bc3
+VectorXf cwiseMin0 29 9170eaee497be4a7
+VectorXf cwiseMinNeg0 29 333051dd4288d1a7
+VectorXf cwiseMin1.5 29 8d816ae7ab5ad3ae
+MatrixXf dims 29 29 3 87
+MatrixXf sum 29 463de7e2
+MatrixXf minCoeff 29 c5fde238
+MatrixXf maxCoeff 29 45f9f49e
+MatrixXf row 29 b4844fa67993a214
+MatrixXf Zero 29 f993528f60ed2153
+MatrixXf Ones 29 090aa0c8fc589faa
+MatrixXf cwiseMin0Abs 29 e7666d57cc7d5352
+VectorXd dims 29 29 1 29
+VectorXd sum 29 40d57a14e0000000
+VectorXd minCoeff 29 c0bd73af80000000
+VectorXd maxCoeff 29 40bdc60d40000000
+VectorXi dims 29 29 1 29
+VectorXi sum 29 14990675
+VectorXi minCoeff 29 -6376148
+VectorXi maxCoeff 29 7959963
+MatrixXi dims 29 29 3 87
+MatrixXi sum 29 -11541643
+MatrixXi minCoeff 29 -8203538
+MatrixXi maxCoeff 29 8235505
+MatrixXi Zero 29 f993528f60ed2153
+VectorXi LinSpaced 29 0 28 5e32bdf592a6246f
+VectorXi LinSpaced 29 0 58 9bdf2724e0c46a2b
+VectorXi LinSpaced 29 5 2 70cb691e796ab411
+VectorXi LinSpaced 29 -3 3 d68df2491407d585
+VectorXf dims 30 30 1 30
+VectorXf sum 30 c720c6f4
+VectorXf minCoeff 30 c5eaadee
+VectorXf maxCoeff 30 45f7126e
+VectorXf Zero 30 a11671953e858723
+VectorXf Ones 30 be9c630fb7242273
+VectorXf cwiseProduct 30 279fa39058a76589
+VectorXf cwiseAbs 30 189b06ccf5c42ddf
+VectorXf cwiseMin0 30 47b883807598a632
+VectorXf cwiseMinNeg0 30 54ea6cdb964185b2
+VectorXf cwiseMin1.5 30 55e717083dc715bb
+MatrixXf dims 30 30 3 90
+MatrixXf sum 30 46bfc410
+MatrixXf minCoeff 30 c5f7c180
+MatrixXf maxCoeff 30 45f14af2
+MatrixXf row 30 2280f6157322743c
+MatrixXf Zero 30 b45a1bbde2083263
+MatrixXf Ones 30 60d45a11f8bb3453
+MatrixXf cwiseMin0Abs 30 98764a3e945dde3f
+VectorXd dims 30 30 1 30
+VectorXd sum 30 40d45f6cd0000000
+VectorXd minCoeff 30 c0bceee580000000
+VectorXd maxCoeff 30 40bb1993c0000000
+VectorXi dims 30 30 1 30
+VectorXi sum 30 13843497
+VectorXi minCoeff 30 -7950488
+VectorXi maxCoeff 30 7972121
+MatrixXi dims 30 30 3 90
+MatrixXi sum 30 -1044989
+MatrixXi minCoeff 30 -8210116
+MatrixXi maxCoeff 30 8246648
+MatrixXi Zero 30 b45a1bbde2083263
+VectorXi LinSpaced 30 0 29 0c5ad7fdea785c92
+VectorXi LinSpaced 30 0 60 c94981c738a98fa1
+VectorXi LinSpaced 30 5 2 68624b9acb9cf2c3
+VectorXi LinSpaced 30 -3 3 bcbb0daca8321577
+VectorXf dims 31 31 1 31
+VectorXf sum 31 4757e3db
+VectorXf minCoeff 31 c5d91928
+VectorXf maxCoeff 31 45f3766c
+VectorXf Zero 31 c02c7995351e3ed3
+VectorXf Ones 31 ac62290b0a04bcea
+VectorXf cwiseProduct 31 97633ce6e595fafd
+VectorXf cwiseAbs 31 2e30b420e1769983
+VectorXf cwiseMin0 31 ea0f65df5d4b1c18
+VectorXf cwiseMinNeg0 31 5398dda15e067818
+VectorXf cwiseMin1.5 31 bd39f106c99865e0
+MatrixXf dims 31 31 3 93
+MatrixXf sum 31 c75d5e74
+MatrixXf minCoeff 31 c5fc8c8e
+MatrixXf maxCoeff 31 45c92df0
+MatrixXf row 31 5092b70467be78d0
+MatrixXf Zero 31 e272a2ea6c5a7e73
+MatrixXf Ones 31 05a6566e631c3afa
+MatrixXf cwiseMin0Abs 31 1da4dfe756d12707
+VectorXd dims 31 31 1 31
+VectorXd sum 31 c0cdd8b620000000
+VectorXd minCoeff 31 c0bb5334c0000000
+VectorXd maxCoeff 31 40bdaf4340000000
+VectorXi dims 31 31 1 31
+VectorXi sum 31 -22855015
+VectorXi minCoeff 31 -8063489
+VectorXi maxCoeff 31 8235079
+MatrixXi dims 31 31 3 93
+MatrixXi sum 31 52025718
+MatrixXi minCoeff 31 -8192742
+MatrixXi maxCoeff 31 8178491
+MatrixXi Zero 31 e272a2ea6c5a7e73
+VectorXi LinSpaced 31 0 30 4111bd64631f3b4c
+VectorXi LinSpaced 31 0 62 3d5479b51702a3ed
+VectorXi LinSpaced 31 5 2 b620a347ae203b51
+VectorXi LinSpaced 31 -3 3 007fcb83752356b4
+VectorXf dims 32 32 1 32
+VectorXf sum 32 4640a734
+VectorXf minCoeff 32 c5f680c2
+VectorXf maxCoeff 32 45f97e58
+VectorXf Zero 32 306c537b2ff38983
+VectorXf Ones 32 41ae475de14ea883
+VectorXf cwiseProduct 32 4add2cb65752f4a0
+VectorXf cwiseAbs 32 dbc67a2d53a1aacb
+VectorXf cwiseMin0 32 068a7c22993f03e3
+VectorXf cwiseMinNeg0 32 0d87377b85116a63
+VectorXf cwiseMin1.5 32 dc956796201c29bf
+MatrixXf dims 32 32 3 96
+MatrixXf sum 32 4715877b
+MatrixXf minCoeff 32 c5ec74d2
+MatrixXf maxCoeff 32 45fad504
+MatrixXf row 32 ad6d631560a8e396
+MatrixXf Zero 32 55fdcdeee4c49583
+MatrixXf Ones 32 aac58270780ff283
+MatrixXf cwiseMin0Abs 32 561796114da0ae2a
+VectorXd dims 32 32 1 32
+VectorXd sum 32 c0b4387d40000000
+VectorXd minCoeff 32 c0bd9d5640000000
+VectorXd maxCoeff 32 40be999180000000
+VectorXi dims 32 32 1 32
+VectorXi sum 32 -1883914
+VectorXi minCoeff 32 -8291338
+VectorXi maxCoeff 32 7983513
+MatrixXi dims 32 32 3 96
+MatrixXi sum 32 -153360
+MatrixXi minCoeff 32 -8388301
+MatrixXi maxCoeff 32 8104603
+MatrixXi Zero 32 55fdcdeee4c49583
+VectorXi LinSpaced 32 0 31 621aa0a43e708e03
+VectorXi LinSpaced 32 0 64 55a775a4c57cbe83
+VectorXi LinSpaced 32 5 2 97a69eab76018e03
+VectorXi LinSpaced 32 -3 3 2c7b98a5ba9581a7
+VectorXf dims 33 33 1 33
+VectorXf sum 33 c69ecbbb
+VectorXf minCoeff 33 c5e077ee
+VectorXf maxCoeff 33 45cc15d8
+VectorXf Zero 33 6c34cdb27c0c1733
+VectorXf Ones 33 4f27f49f44fb795a
+VectorXf cwiseProduct 33 6b1a902035510243
+VectorXf cwiseAbs 33 c2d89d01bcb92411
+VectorXf cwiseMin0 33 0c77b378d395fe98
+VectorXf cwiseMinNeg0 33 11a200aa8e8d8b98
+VectorXf cwiseMin1.5 33 0e5ce36072abe1f4
+MatrixXf dims 33 33 3 99
+MatrixXf sum 33 c672fa49
+MatrixXf minCoeff 33 c5fffbc4
+MatrixXf maxCoeff 33 45f702e2
+MatrixXf row 33 b6799a1b6736f44d
+MatrixXf Zero 33 bfd951d78a0a0793
+MatrixXf Ones 33 0f79127ee3b85e4a
+MatrixXf cwiseMin0Abs 33 03cf3772aa85e21d
+VectorXd dims 33 33 1 33
+VectorXd sum 33 40c938cfc0000000
+VectorXd minCoeff 33 c0bd25e9c0000000
+VectorXd maxCoeff 33 40bcb9fd80000000
+VectorXi dims 33 33 1 33
+VectorXi sum 33 69119353
+VectorXi minCoeff 33 -8328462
+VectorXi maxCoeff 33 8290911
+MatrixXi dims 33 33 3 99
+MatrixXi sum 33 -61217290
+MatrixXi minCoeff 33 -8295120
+MatrixXi maxCoeff 33 8124437
+MatrixXi Zero 33 bfd951d78a0a0793
+VectorXi LinSpaced 33 0 32 ac3a4d07356135d3
+VectorXi LinSpaced 33 0 66 9732685c781e4073
+VectorXi LinSpaced 33 5 2 06e16e72c57da151
+VectorXi LinSpaced 33 -3 3 fb07428568d6dde4
+VectorXf dims 34 34 1 34
+VectorXf sum 34 c52c206c
+VectorXf minCoeff 34 c5e75612
+VectorXf maxCoeff 34 45d8600a
+VectorXf Zero 34 f15c5115137197e3
+VectorXf Ones 34 da678d831ca16d93
+VectorXf cwiseProduct 34 b7815fbf43caa853
+VectorXf cwiseAbs 34 198248e83f15d8c0
+VectorXf cwiseMin0 34 ed27cea4f1cdcb96
+VectorXf cwiseMinNeg0 34 8653748f9f18dd96
+VectorXf cwiseMin1.5 34 13f8f6c7d8b80f06
+MatrixXf dims 34 34 3 102
+MatrixXf sum 34 4705c821
+MatrixXf minCoeff 34 c5f5bb04
+MatrixXf maxCoeff 34 45fd9fdc
+MatrixXf row 34 57499bb2e2a61343
+MatrixXf Zero 34 e3bf4bd468e164a3
+MatrixXf Ones 34 629c39fbbda62db3
+MatrixXf cwiseMin0Abs 34 17340fb1d7458ccf
+VectorXd dims 34 34 1 34
+VectorXd sum 34 40ccc85100000000
+VectorXd minCoeff 34 c0bee35180000000
+VectorXd maxCoeff 34 40bdd2a080000000
+VectorXi dims 34 34 1 34
+VectorXi sum 34 9169776
+VectorXi minCoeff 34 -8089216
+VectorXi maxCoeff 34 7871377
+MatrixXi dims 34 34 3 102
+MatrixXi sum 34 -23146363
+MatrixXi minCoeff 34 -7991163
+MatrixXi maxCoeff 34 8235127
+MatrixXi Zero 34 e3bf4bd468e164a3
+VectorXi LinSpaced 34 0 33 b39fe91816c74612
+VectorXi LinSpaced 34 0 68 869cf9f2006b57c1
+VectorXi LinSpaced 34 5 2 8b45bdd666d05403
+VectorXi LinSpaced 34 -3 3 eb31accdb77c53d7
+VectorXf dims 35 35 1 35
+VectorXf sum 35 c6595103
+VectorXf minCoeff 35 c5f2ae62
+VectorXf maxCoeff 35 45e3b00c
+VectorXf Zero 35 9d01d9da22e0bb93
+VectorXf Ones 35 bfdba61cd3e4344a
+VectorXf cwiseProduct 35 88de2878cbaf6144
+VectorXf cwiseAbs 35 3ea4f1602f703ee2
+VectorXf cwiseMin0 35 ebba81c7cd797b2b
+VectorXf cwiseMinNeg0 35 980c33f72c542d2b
+VectorXf cwiseMin1.5 35 a9ca42c7344725c3
+MatrixXf dims 35 35 3 105
+MatrixXf sum 35 47cce766
+MatrixXf minCoeff 35 c5f7b0b8
+MatrixXf maxCoeff 35 45fe1306
+MatrixXf row 35 a411914bb1acba27
+MatrixXf Zero 35 3aacd66e1b043cb3
+MatrixXf Ones 35 2cefb56485d5e79a
+MatrixXf cwiseMin0Abs 35 d0348f4bbce9a19e
+VectorXd dims 35 35 1 35
+VectorXd sum 35 40c44e5900000000
+VectorXd minCoeff 35 c0bc2467c0000000
+VectorXd maxCoeff 35 40be30acc0000000
+VectorXi dims 35 35 1 35
+VectorXi sum 35 -20738734
+VectorXi minCoeff 35 -7338160
+VectorXi maxCoeff 35 8327737
+MatrixXi dims 35 35 3 105
+MatrixXi sum 35 38125543
+MatrixXi minCoeff 35 -8351206
+MatrixXi maxCoeff 35 8015655
+MatrixXi Zero 35 3aacd66e1b043cb3
+VectorXi LinSpaced 35 0 34 7aa6d1b4e65a0130
+VectorXi LinSpaced 35 0 70 c6bf8828dd9b3e55
+VectorXi LinSpaced 35 5 2 44c48b52f3e55091
+VectorXi LinSpaced 35 -3 3 6181c2cacddf2b14
+VectorXf dims 36 36 1 36
+VectorXf sum 36 c6a7d7c3
+VectorXf minCoeff 36 c5f613fe
+VectorXf maxCoeff 36 45fee276
+VectorXf Zero 36 3b83ee4d02793243
+VectorXf Ones 36 0361070f48883023
+VectorXf cwiseProduct 36 cac0cea2b95f46ff
+VectorXf cwiseAbs 36 24c78894fa32a680
+VectorXf cwiseMin0 36 465ce6cb64dd5a45
+VectorXf cwiseMinNeg0 36 88d8a2ccd88ffbc5
+VectorXf cwiseMin1.5 36 2364c0ac378bc90d
+MatrixXf dims 36 36 3 108
+MatrixXf sum 36 458ec9dc
+MatrixXf minCoeff 36 c5f86f54
+MatrixXf maxCoeff 36 45fc315a
+MatrixXf row 36 8597258a84850c72
+MatrixXf Zero 36 e2101ba9613f1fc3
+MatrixXf Ones 36 4c2414a4d1ed4a63
+MatrixXf cwiseMin0Abs 36 64bc85fac161fad1
+VectorXd dims 36 36 1 36
+VectorXd sum 36 c0ca89ef80000000
+VectorXd minCoeff 36 c0bf7d4100000000
+VectorXd maxCoeff 36 40bccd8380000000
+VectorXi dims 36 36 1 36
+VectorXi sum 36 44759686
+VectorXi minCoeff 36 -7555259
+VectorXi maxCoeff 36 8099221
+MatrixXi dims 36 36 3 108
+MatrixXi sum 36 44424416
+MatrixXi minCoeff 36 -8287925
+MatrixXi maxCoeff 36 8345696
+MatrixXi Zero 36 e2101ba9613f1fc3
+VectorXi LinSpaced 36 0 35 af6a5a372cb38fc3
+VectorXi LinSpaced 36 0 72 cb7ede79c2731cc3
+VectorXi LinSpaced 36 5 2 ad9aa53b9c7d9743
+VectorXi LinSpaced 36 -3 3 5396c938e144755b
+VectorXf dims 37 37 1 37
+VectorXf sum 37 468e6168
+VectorXf minCoeff 37 c5f20862
+VectorXf maxCoeff 37 45f11c82
+VectorXf Zero 37 017d5781516dabf3
+VectorXf Ones 37 45bfff61d04a5e3a
+VectorXf cwiseProduct 37 7a208500039c65d4
+VectorXf cwiseAbs 37 4786afbb19aad9f9
+VectorXf cwiseMin0 37 d6ae24d386dc6265
+VectorXf cwiseMinNeg0 37 778992e59859b4e5
+VectorXf cwiseMin1.5 37 5d8379867f421d94
+MatrixXf dims 37 37 3 111
+MatrixXf sum 37 c76e8429
+MatrixXf minCoeff 37 c5f7bf14
+MatrixXf maxCoeff 37 45f621b8
+MatrixXf row 37 28275c3fd81af4e4
+MatrixXf Zero 37 a56a423828819dd3
+MatrixXf Ones 37 90cc34687add366a
+MatrixXf cwiseMin0Abs 37 57d1cc58960a39ee
+VectorXd dims 37 37 1 37
+VectorXd sum 37 406f890800000000
+VectorXd minCoeff 37 c0bc5adc80000000
+VectorXd maxCoeff 37 40bf141d40000000
+VectorXi dims 37 37 1 37
+VectorXi sum 37 -69396944
+VectorXi minCoeff 37 -8242506
+VectorXi maxCoeff 37 6861764
+MatrixXi dims 37 37 3 111
+MatrixXi sum 37 -112229984
+MatrixXi minCoeff 37 -8356737
+MatrixXi maxCoeff 37 8261376
+MatrixXi Zero 37 a56a423828819dd3
+VectorXi LinSpaced 37 0 36 b6cfe4d0943525d7
+VectorXi LinSpaced 37 0 74 0449a38746f03ebb
+VectorXi LinSpaced 37 5 2 55a6691f88b42eb1
+VectorXi LinSpaced 37 -3 3 218c2bfdb92b16d8
+VectorXf dims 38 38 1 38
+VectorXf sum 38 c5bb097c
+VectorXf minCoeff 38 c5f3c674
+VectorXf maxCoeff 38 45fc5298
+VectorXf Zero 38 86a4df1be4b3d8a3
+VectorXf Ones 38 c27d433a96c523b3
+VectorXf cwiseProduct 38 f914def85f0a3c79
+VectorXf cwiseAbs 38 513e5c04e4a9777d
+VectorXf cwiseMin0 38 e4305bbaa269ce86
+VectorXf cwiseMinNeg0 38 3aefc63a36924c86
+VectorXf cwiseMin1.5 38 91c0da4efc6966b3
+MatrixXf dims 38 38 3 114
+MatrixXf sum 38 477c6bba
+MatrixXf minCoeff 38 c5fc46d4
+MatrixXf maxCoeff 38 45fe408a
+MatrixXf row 38 864ca15af733b181
+MatrixXf Zero 38 8660d85989ee46e3
+MatrixXf Ones 38 80e86220e0a23613
+MatrixXf cwiseMin0Abs 38 f72fe187ce30d2ff
+VectorXd dims 38 38 1 38
+VectorXd sum 38 c0dae34530000000
+VectorXd minCoeff 38 c0bf2aed80000000
+VectorXd maxCoeff 38 40bfe34800000000
+VectorXi dims 38 38 1 38
+VectorXi sum 38 1588109
+VectorXi minCoeff 38 -8212828
+VectorXi maxCoeff 38 8347416
+MatrixXi dims 38 38 3 114
+MatrixXi sum 38 -78506656
+MatrixXi minCoeff 38 -8207377
+MatrixXi maxCoeff 38 8348507
+MatrixXi Zero 38 8660d85989ee46e3
+VectorXi LinSpaced 38 0 37 5c3e184b21123612
+VectorXi LinSpaced 38 0 76 96c940219a31a281
+VectorXi LinSpaced 38 5 2 30b841d68d68e763
+VectorXi LinSpaced 38 -3 3 5c00e922d387c60b
+VectorXf dims 39 39 1 39
+VectorXf sum 39 473ee724
+VectorXf minCoeff 39 c5c4af62
+VectorXf maxCoeff 39 45f8817c
+VectorXf Zero 39 ae2fe7db38b46853
+VectorXf Ones 39 f25a0a4eb07e492a
+VectorXf cwiseProduct 39 1f56281abdeab919
+VectorXf cwiseAbs 39 ca601a6ff838270f
+VectorXf cwiseMin0 39 fa307abf3fba2161
+VectorXf cwiseMinNeg0 39 c39373884fdc8c61
+VectorXf cwiseMin1.5 39 c472ca786f0dbedc
+MatrixXf dims 39 39 3 117
+MatrixXf sum 39 45eb7e2a
+MatrixXf minCoeff 39 c5fc35ee
+MatrixXf maxCoeff 39 45ffc738
+MatrixXf row 39 d10ff1ba56ebb0e7
+MatrixXf Zero 39 9a6f659d55eaaaf3
+MatrixXf Ones 39 40b388e61c7ca9ba
+MatrixXf cwiseMin0Abs 39 57ea7117eac1373d
+VectorXd dims 39 39 1 39
+VectorXd sum 39 c0ca18ebc0000000
+VectorXd minCoeff 39 c0bd5ca800000000
+VectorXd maxCoeff 39 40bc06f640000000
+VectorXi dims 39 39 1 39
+VectorXi sum 39 -19985372
+VectorXi minCoeff 39 -8255032
+VectorXi maxCoeff 39 8052306
+MatrixXi dims 39 39 3 117
+MatrixXi sum 39 42744011
+MatrixXi minCoeff 39 -8167895
+MatrixXi maxCoeff 39 8292196
+MatrixXi Zero 39 9a6f659d55eaaaf3
+VectorXi LinSpaced 39 0 38 9d718771cbe2e374
+VectorXi LinSpaced 39 0 78 3df86ba45c1cc21d
+VectorXi LinSpaced 39 5 2 b819c5d99f6b49f1
+VectorXi LinSpaced 39 -3 3 f01a97f434fd0a88
+VectorXf dims 40 40 1 40
+VectorXf sum 40 46b0fb97
+VectorXf minCoeff 40 c5dce1fe
+VectorXf maxCoeff 40 45d138c2
+VectorXf Zero 40 e69fafcd15fb0b03
+VectorXf Ones 40 da923b37f582efc3
+VectorXf cwiseProduct 40 59f2ad27cb8a63dc
+VectorXf cwiseAbs 40 935cdc7946920bc6
+VectorXf cwiseMin0 40 94dc89f3b5f70470
+VectorXf cwiseMinNeg0 40 a46160b1c1ba3b70
+VectorXf cwiseMin1.5 40 e7591706445ab8d0
+MatrixXf dims 40 40 3 120
+MatrixXf sum 40 c6c96407
+MatrixXf minCoeff 40 c5ff923e
+MatrixXf maxCoeff 40 45ff82f4
+MatrixXf row 40 8e38dc34ea7c0a72
+MatrixXf Zero 40 4ecd8062ba2f5a03
+MatrixXf Ones 40 61831eca0a543c43
+MatrixXf cwiseMin0Abs 40 58d3c5d735347368
+VectorXd dims 40 40 1 40
+VectorXd sum 40 c0e36c31d0000000
+VectorXd minCoeff 40 c0bcd1d280000000
+VectorXd maxCoeff 40 40b41a1c80000000
+VectorXi dims 40 40 1 40
+VectorXi sum 40 12678692
+VectorXi minCoeff 40 -8310884
+VectorXi maxCoeff 40 8102541
+MatrixXi dims 40 40 3 120
+MatrixXi sum 40 -10961052
+MatrixXi minCoeff 40 -8301041
+MatrixXi maxCoeff 40 8377052
+MatrixXi Zero 40 4ecd8062ba2f5a03
+VectorXi LinSpaced 40 0 39 2db3961e0ca2b603
+VectorXi LinSpaced 40 0 80 8e3e3d91682e0503
+VectorXi LinSpaced 40 5 2 7ad880fc076256a3
+VectorXi LinSpaced 40 -3 3 51bf1a81b7d80cbb
+VectorXf dims 41 41 1 41
+VectorXf sum 41 c67c7f6f
+VectorXf minCoeff 41 c5fb400e
+VectorXf maxCoeff 41 45f13076
+VectorXf Zero 41 29916e1218e670b3
+VectorXf Ones 41 27b032bd5e0dfd9a
+VectorXf cwiseProduct 41 28f3803181a1e45f
+VectorXf cwiseAbs 41 6b8847546d86f5a4
+VectorXf cwiseMin0 41 5345b9bf6f8501d9
+VectorXf cwiseMinNeg0 41 d8497f634f6acf59
+VectorXf cwiseMin1.5 41 e801ba6a8b3b09a0
+MatrixXf dims 41 41 3 123
+MatrixXf sum 41 c78d0230
+MatrixXf minCoeff 41 c5ff23ec
+MatrixXf maxCoeff 41 45fac004
+MatrixXf row 41 7b24b418d52710eb
+MatrixXf Zero 41 7b829f9c92d7e413
+MatrixXf Ones 41 9d56d14cd074850a
+MatrixXf cwiseMin0Abs 41 465dc45f90b19719
+VectorXd dims 41 41 1 41
+VectorXd sum 41 c0c464dd20000000
+VectorXd minCoeff 41 c0be2bfec0000000
+VectorXd maxCoeff 41 40be0eb9c0000000
+VectorXi dims 41 41 1 41
+VectorXi sum 41 7821639
+VectorXi minCoeff 41 -8378327
+VectorXi maxCoeff 41 8271317
+MatrixXi dims 41 41 3 123
+MatrixXi sum 41 5534880
+MatrixXi minCoeff 41 -8318899
+MatrixXi maxCoeff 41 7974868
+MatrixXi Zero 41 7b829f9c92d7e413
+VectorXi LinSpaced 41 0 40 43e5f486ced7c25b
+VectorXi LinSpaced 41 0 82 cba39dc6ca28f803
+VectorXi LinSpaced 41 5 2 103ee2b9a2a612d1
+VectorXi LinSpaced 41 -3 3 504ef03c3cce5438
+MatrixXd transpose 0 3:0:14650fb0739d0383
+MatrixXd adjoint 0 3:0:14650fb0739d0383
+MatrixXd transpose 1 3:1:ca8f5feab25a09e1
+MatrixXd adjoint 1 3:1:ca8f5feab25a09e1
+MatrixXd transpose 2 3:2:f54a17b37ee0060b
+MatrixXd adjoint 2 3:2:f54a17b37ee0060b
+MatrixXd transpose 3 3:3:22d5595263cf5622
+MatrixXd adjoint 3 3:3:22d5595263cf5622
+MatrixXd transpose 4 3:4:73a062ffeac9413b
+MatrixXd adjoint 4 3:4:73a062ffeac9413b
+MatrixXd transpose 5 3:5:02281a10cc6b2b20
+MatrixXd adjoint 5 3:5:02281a10cc6b2b20
+MatrixXd transpose 6 3:6:5bb6b1fb6168c608
+MatrixXd adjoint 6 3:6:5bb6b1fb6168c608
+MatrixXd transpose 7 3:7:9f68f95ec78806ae
+MatrixXd adjoint 7 3:7:9f68f95ec78806ae
+MatrixXd transpose 8 3:8:300382f09b4fcfc7
+MatrixXd adjoint 8 3:8:300382f09b4fcfc7
+MatrixXd transpose 9 3:9:4ee4d3afb71bb783
+MatrixXd adjoint 9 3:9:4ee4d3afb71bb783
+MatrixXd transpose 10 3:10:2ffb5b4e6765220e
+MatrixXd adjoint 10 3:10:2ffb5b4e6765220e
+MatrixXd transpose 11 3:11:df19606926b32932
+MatrixXd adjoint 11 3:11:df19606926b32932
+MatrixXd transpose 12 3:12:fced16d7b740d5b0
+MatrixXd adjoint 12 3:12:fced16d7b740d5b0
+MatrixXd transpose 13 3:13:a41795c7c91e7470
+MatrixXd adjoint 13 3:13:a41795c7c91e7470
+MatrixXd transpose 14 3:14:30e977dd033bd1e5
+MatrixXd adjoint 14 3:14:30e977dd033bd1e5
+MatrixXd transpose 15 3:15:9086500d94198701
+MatrixXd adjoint 15 3:15:9086500d94198701
+MatrixXd transpose 16 3:16:cc749a5c5374ee24
+MatrixXd adjoint 16 3:16:cc749a5c5374ee24
+MatrixXd transpose 17 3:17:6d4da9c2d665ec9a
+MatrixXd adjoint 17 3:17:6d4da9c2d665ec9a
+MatrixXd transpose 18 3:18:b22aa43d8d30e771
+MatrixXd adjoint 18 3:18:b22aa43d8d30e771
+MatrixXd transpose 19 3:19:6b35102e91f8eae6
+MatrixXd adjoint 19 3:19:6b35102e91f8eae6
+MatrixXd transpose 20 3:20:931819efd7e63580
+MatrixXd adjoint 20 3:20:931819efd7e63580
+MatrixXd transpose 21 3:21:1d45274db970c9ec
+MatrixXd adjoint 21 3:21:1d45274db970c9ec
+MatrixXd transpose 22 3:22:98e5ae4173954ce2
+MatrixXd adjoint 22 3:22:98e5ae4173954ce2
+MatrixXd transpose 23 3:23:45a17cf1bcf13e0a
+MatrixXd adjoint 23 3:23:45a17cf1bcf13e0a
+MatrixXd transpose 24 3:24:7acb5f20b34914b2
+MatrixXd adjoint 24 3:24:7acb5f20b34914b2
+MatrixXd transpose 25 3:25:69a6fc1fcd7654cf
+MatrixXd adjoint 25 3:25:69a6fc1fcd7654cf
+MatrixXd transpose 26 3:26:6772e09952edc5f3
+MatrixXd adjoint 26 3:26:6772e09952edc5f3
+MatrixXd transpose 27 3:27:74e2c62788ccfdd8
+MatrixXd adjoint 27 3:27:74e2c62788ccfdd8
+MatrixXd transpose 28 3:28:f4288fefb3a47762
+MatrixXd adjoint 28 3:28:f4288fefb3a47762
+MatrixXd transpose 29 3:29:9b8260658dfde41c
+MatrixXd adjoint 29 3:29:9b8260658dfde41c
+MatrixXd transpose 30 3:30:59e9566bc2191165
+MatrixXd adjoint 30 3:30:59e9566bc2191165
+MatrixXd transpose 31 3:31:fff066115d0c6e7d
+MatrixXd adjoint 31 3:31:fff066115d0c6e7d
+MatrixXd transpose 32 3:32:c6119659e2ad0701
+MatrixXd adjoint 32 3:32:c6119659e2ad0701
+MatrixXd transpose 33 3:33:a62efdfac87a58d8
+MatrixXd adjoint 33 3:33:a62efdfac87a58d8
+MatrixXd transpose 34 3:34:12f26dfd1a8f46ce
+MatrixXd adjoint 34 3:34:12f26dfd1a8f46ce
+MatrixXd transpose 35 3:35:87d7de6b951c199c
+MatrixXd adjoint 35 3:35:87d7de6b951c199c
+MatrixXd transpose 36 3:36:4bf4dbeadbce7664
+MatrixXd adjoint 36 3:36:4bf4dbeadbce7664
+MatrixXd transpose 37 3:37:e3464646f9f0d7c6
+MatrixXd adjoint 37 3:37:e3464646f9f0d7c6
+MatrixXd transpose 38 3:38:88736b8c5ef2de90
+MatrixXd adjoint 38 3:38:88736b8c5ef2de90
+MatrixXd transpose 39 3:39:1a529fd06c77a12e
+MatrixXd adjoint 39 3:39:1a529fd06c77a12e
+MatrixXd transpose 40 3:40:f4228cf82e83a2d5
+MatrixXd adjoint 40 3:40:f4228cf82e83a2d5
+MatrixXd transpose 41 3:41:d38a5dffcaa1e164
+MatrixXd adjoint 41 3:41:d38a5dffcaa1e164
