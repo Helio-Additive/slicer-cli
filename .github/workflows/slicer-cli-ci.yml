@@ -1784,9 +1784,7 @@ jobs:
     name: Package — ${{ matrix.os }}
     needs: build-nonlinux
     runs-on: ${{ matrix.runner }}
-    # Backstop: a hung test fails the job instead of holding it for hours.
-    # The Windows package tests take about an hour on the 4-core runner.
-    timeout-minutes: 150
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -1972,67 +1970,6 @@ jobs:
           dist/verify/slicer-cli/slicer_cli --help >/dev/null
           dist/verify/slicer-cli/slicer_cli-orcaslicer --help >/dev/null
           dist/verify/slicer-cli/slicer_cli-snapmaker --help >/dev/null
-          # Hang watchdog for the tests below: every 60 s, any slicer_cli,
-          # slicer_cli-orcaslicer or slicer_cli-snapmaker process running for 20 min or more is sampled
-          # to $RUNNER_TEMP/hang-<pid>.txt (uploaded on failure), its command
-          # line and the first 80 lines of the sample are printed, and it is
-          # killed, so a hung case fails instead of walling the job for hours.
-          # bash 3.2 (the runner's /bin/bash): no wait -n, no associative arrays.
-          hang_watchdog() {
-            set +e +o pipefail   # a failed probe must not end the watchdog
-            while sleep 60; do
-              ps -axo pid=,etime=,command= | while read -r pid etime cmd; do
-                exe="${cmd%% *}"; exe="${exe##*/}"
-                case "$exe" in slicer_cli|slicer_cli-orcaslicer|slicer_cli-snapmaker) ;; *) continue ;; esac
-                secs=$(echo "$etime" | awk -F'[-:]' '{n=NF; s=$n+60*$(n-1); if (n>=3) s+=3600*$(n-2); if (n==4) s+=86400*$1; print s}')
-                [ "$secs" -ge 1200 ] || continue
-                echo "::error::hang watchdog: $exe (pid $pid) has run for $etime; sampling and killing it"
-                ps -o command= -p "$pid" || true
-                sample "$pid" 10 -file "$RUNNER_TEMP/hang-$pid.txt" >/dev/null 2>&1 || true
-                head -n 80 "$RUNNER_TEMP/hang-$pid.txt" 2>/dev/null || true
-                kill -KILL "$pid" 2>/dev/null || true
-              done
-            done
-          }
-          hang_watchdog &
-          HANG_WATCHDOG=$!
-          trap 'kill "$HANG_WATCHDOG" 2>/dev/null || true' EXIT
-          # A packaged slice must resolve presets from the package and read the
-          # resource folders without a swallowed parse error (libslic3r logs
-          # "parse info/…" and continues on its hardcoded tables).
-          bash tests/test-packaged-slice.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
-          # A project line with no key is never reported as an unknown setting.
-          bash tests/test-unknown-setting-names.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
-          # The complete slice path (--slice, --arrange, presets by name, --export-3mf,
-          # --info, --list-presets) and the default-path checks, on both engines.
-          bash tests/test-complete-slice-path.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer
-          # Settings files and projects that name their parents, and a project
-          # moved to another printer (an H2D project given the H2D 0.6 mm printer).
-          bash tests/test-inherits-inputs.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer
-          # --list-settings: the settings table of both engines as JSON.
-          bash tests/test_list_settings.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer
-          # --list-flags: the flags of every binary as JSON.
-          bash tests/test_list_flags.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
-          # A project sliced for another printer keeps its maker's settings.
-          bash tests/test-printer-change.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
-          # What a run reads from its input and reports about it.
-          bash tests/test-project-inputs.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
-          # A person's own presets (--user-presets), by name, on every engine.
-          python3 tests/test_model_imports.py dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
-          bash tests/test-user-presets.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
-          # Refusals carry the engine's reason and the setting to change.
-          bash tests/test-error-messages.sh dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
-          # --presets-catalog: every printer against its own --list-presets --printer run.
-          python3 tests/test_presets_catalog.py dist/verify/slicer-cli/slicer_cli dist/verify/slicer-cli/slicer_cli-orcaslicer dist/verify/slicer-cli/slicer_cli-snapmaker
-          kill "$HANG_WATCHDOG" 2>/dev/null || true
-
-      - name: Upload hang samples (macOS)
-        if: failure() && matrix.os == 'macOS-arm64'
-        uses: actions/upload-artifact@v4
-        with:
-          name: hang-samples-${{ matrix.os }}
-          path: ${{ runner.temp }}/hang-*.txt
-          if-no-files-found: ignore
 
       - name: Assemble + validate package (Windows x86_64)
         if: matrix.os == 'Windows-x86_64'
@@ -2170,26 +2107,6 @@ jobs:
           & dist\verify\slicer-cli\slicer_cli.exe --help
           & dist\verify\slicer-cli\slicer_cli-orcaslicer.exe --help
           & dist\verify\slicer-cli\slicer_cli-snapmaker.exe --help
-          # A packaged slice must resolve presets from the package and read the
-          # resource folders without a swallowed parse error.
-          bash tests/test-packaged-slice.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
-          if ($LASTEXITCODE -ne 0) { throw "packaged slice assertion failed" }
-          bash tests/test-unknown-setting-names.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
-          if ($LASTEXITCODE -ne 0) { throw "unknown setting names assertion failed" }
-          bash tests/test-complete-slice-path.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe
-          if ($LASTEXITCODE -ne 0) { throw "complete slice path assertion failed" }
-          bash tests/test-printer-change.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
-          if ($LASTEXITCODE -ne 0) { throw "printer change assertion failed" }
-          bash tests/test-project-inputs.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
-          if ($LASTEXITCODE -ne 0) { throw "project inputs assertion failed" }
-          python tests/test_model_imports.py dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
-          if ($LASTEXITCODE -ne 0) { throw "model import assertion failed" }
-          bash tests/test-user-presets.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
-          if ($LASTEXITCODE -ne 0) { throw "user presets assertion failed" }
-          bash tests/test-error-messages.sh dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
-          if ($LASTEXITCODE -ne 0) { throw "error messages assertion failed" }
-          python tests/test_presets_catalog.py dist/verify/slicer-cli/slicer_cli.exe dist/verify/slicer-cli/slicer_cli-orcaslicer.exe dist/verify/slicer-cli/slicer_cli-snapmaker.exe
-          if ($LASTEXITCODE -ne 0) { throw "presets catalog assertion failed" }
 
       - name: Upload engine release package artifact
         uses: actions/upload-artifact@v4
@@ -2197,6 +2114,85 @@ jobs:
           name: slicer-cli-release-${{ matrix.os }}
           path: dist/release/*
           if-no-files-found: error
+
+  package-tests:
+    name: Package tests — ${{ matrix.os }} (${{ matrix.group }})
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    # Backstop: a hung test fails the job instead of holding it for hours.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macOS-arm64, Windows-x86_64]
+        # The groups of tests/run-package-tests.sh.
+        group: [slice-path, projects, presets]
+        include:
+          - { os: macOS-arm64, runner: macos-15 }
+          - { os: Windows-x86_64, runner: windows-2022 }
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Download the release package
+        uses: actions/download-artifact@v4
+        with:
+          name: slicer-cli-release-${{ matrix.os }}
+          path: dist/release
+
+      - name: Test the package (macOS arm64)
+        if: matrix.os == 'macOS-arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/verify
+          tar -C dist/verify -xzf dist/release/slicer-cli-v*.tar.gz
+          # Hang watchdog for the tests below: every 60 s, any slicer_cli,
+          # slicer_cli-orcaslicer or slicer_cli-snapmaker process running for 20 min or more is sampled
+          # to $RUNNER_TEMP/hang-<pid>.txt (uploaded on failure), its command
+          # line and the first 80 lines of the sample are printed, and it is
+          # killed, so a hung case fails instead of walling the job for hours.
+          # bash 3.2 (the runner's /bin/bash): no wait -n, no associative arrays.
+          hang_watchdog() {
+            set +e +o pipefail   # a failed probe must not end the watchdog
+            while sleep 60; do
+              ps -axo pid=,etime=,command= | while read -r pid etime cmd; do
+                exe="${cmd%% *}"; exe="${exe##*/}"
+                case "$exe" in slicer_cli|slicer_cli-orcaslicer|slicer_cli-snapmaker) ;; *) continue ;; esac
+                secs=$(echo "$etime" | awk -F'[-:]' '{n=NF; s=$n+60*$(n-1); if (n>=3) s+=3600*$(n-2); if (n==4) s+=86400*$1; print s}')
+                [ "$secs" -ge 1200 ] || continue
+                echo "::error::hang watchdog: $exe (pid $pid) has run for $etime; sampling and killing it"
+                ps -o command= -p "$pid" || true
+                sample "$pid" 10 -file "$RUNNER_TEMP/hang-$pid.txt" >/dev/null 2>&1 || true
+                head -n 80 "$RUNNER_TEMP/hang-$pid.txt" 2>/dev/null || true
+                kill -KILL "$pid" 2>/dev/null || true
+              done
+            done
+          }
+          hang_watchdog &
+          HANG_WATCHDOG=$!
+          trap 'kill "$HANG_WATCHDOG" 2>/dev/null || true' EXIT
+          bash tests/run-package-tests.sh "${{ matrix.group }}" dist/verify/slicer-cli
+          kill "$HANG_WATCHDOG" 2>/dev/null || true
+
+      - name: Upload hang samples (macOS)
+        if: failure() && matrix.os == 'macOS-arm64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hang-samples-${{ matrix.os }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/hang-*.txt
+          if-no-files-found: ignore
+
+      - name: Test the package (Windows x86_64)
+        if: matrix.os == 'Windows-x86_64'
+        shell: pwsh
+        run: |
+          $asset = Get-ChildItem dist\release -Filter slicer-cli-v*.zip
+          Expand-Archive -Path $asset.FullName -DestinationPath dist\verify
+          bash tests/run-package-tests.sh "${{ matrix.group }}" dist/verify/slicer-cli
+          if ($LASTEXITCODE -ne 0) { throw "package tests failed" }
 
   package-linux:
     name: Package - ${{ matrix.os }}
@@ -2212,8 +2208,7 @@ jobs:
           - os: Linux-arm64
             runner: ubuntu-22.04-arm
             platform: linux-arm64
-    # Backstop: a hung test fails the job instead of holding it for hours.
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v4
@@ -2420,26 +2415,6 @@ jobs:
           dist/verify/slicer-cli/bin/slicer_cli-orcaslicer --help >/dev/null
           bash tests/test-portable-bundle.sh dist/verify/slicer-cli
           python3 tests/test_hardening.py --packaged dist/verify/slicer-cli/bin/{slicer_cli,slicer_cli-orcaslicer,slicer_cli-snapmaker}
-          # A slicer run that crashes (rc 139 / 134) leaves its core in
-          # $RUNNER_TEMP/cores for the backtrace step below.
-          mkdir -p "$RUNNER_TEMP/cores"
-          ulimit -c unlimited
-          sudo sysctl -w kernel.core_pattern="$RUNNER_TEMP/cores/core.%e.%p" || echo "core_pattern not settable; no cores this run"
-          bash tests/test-complete-slice-path.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer
-          bash tests/test-inherits-inputs.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer
-          # A project line with no key is never reported as an unknown setting.
-          bash tests/test-unknown-setting-names.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
-          # A project sliced for another printer keeps its maker's settings.
-          bash tests/test-printer-change.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
-          # What a run reads from its input and reports about it.
-          bash tests/test-project-inputs.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
-          # A person's own presets (--user-presets), by name, on every engine.
-          python3 tests/test_model_imports.py dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
-          bash tests/test-user-presets.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
-          # Refusals carry the engine's reason and the setting to change.
-          bash tests/test-error-messages.sh dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
-          # --presets-catalog: every printer against its own --list-presets --printer run.
-          python3 tests/test_presets_catalog.py dist/verify/slicer-cli/bin/slicer_cli dist/verify/slicer-cli/bin/slicer_cli-orcaslicer dist/verify/slicer-cli/bin/slicer_cli-snapmaker
 
       - name: Build the preset catalog (Linux x86_64)
         # One platform-independent release asset: the three engines' preset
@@ -2461,6 +2436,81 @@ jobs:
           HASH="$(sha256sum dist/release/presets-catalog.json.zst | awk '{print $1}')"
           printf '%s  %s\n' "$HASH" presets-catalog.json.zst > dist/release/presets-catalog.json.zst.sha256
           ls -l dist/catalog/presets-catalog.json dist/release/presets-catalog.json.zst
+
+      - name: Upload Linux release package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: slicer-cli-release-${{ matrix.os }}
+          path: dist/release/*
+          if-no-files-found: error
+
+  package-linux-tests:
+    name: Package tests - ${{ matrix.os }} (${{ matrix.group }})
+    needs: package-linux
+    runs-on: ${{ matrix.runner }}
+    # Backstop: a hung test fails the job instead of holding it for hours.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [Linux-x86_64, Linux-arm64]
+        # The groups of tests/run-package-tests.sh.
+        group: [slice-path, projects, presets]
+        include:
+          - { os: Linux-x86_64, runner: ubuntu-22.04 }
+          - { os: Linux-arm64, runner: ubuntu-22.04-arm }
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install the slicer's runtime libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            patchelf \
+            libassimp5 \
+            libbrotli1 \
+            libssl3 \
+            libdraco4 \
+            libexpat1 \
+            libfontconfig1 \
+            libfreetype6 \
+            libgmp10 \
+            libicu70 \
+            libjpeg-turbo8 \
+            libminizip1 \
+            libmpfr6 \
+            libnlopt0 \
+            libopencv-core4.5d \
+            libopencv-imgproc4.5d \
+            libpng16-16 \
+            libqhullcpp8.0 \
+            libtbb12 \
+            libuuid1 \
+            libegl1 \
+            libegl-mesa0 \
+            libgl1-mesa-dri
+
+      - name: Download the release package
+        uses: actions/download-artifact@v4
+        with:
+          name: slicer-cli-release-${{ matrix.os }}
+          path: dist/release
+
+      - name: Test the package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/verify
+          tar -C dist/verify -xzf dist/release/slicer-cli-v*.tar.gz
+          # A slicer run that crashes (rc 139 / 134) leaves its core in
+          # $RUNNER_TEMP/cores for the backtrace step below.
+          mkdir -p "$RUNNER_TEMP/cores"
+          ulimit -c unlimited
+          sudo sysctl -w kernel.core_pattern="$RUNNER_TEMP/cores/core.%e.%p" || echo "core_pattern not settable; no cores this run"
+          bash tests/run-package-tests.sh "${{ matrix.group }}" dist/verify/slicer-cli
 
       - name: Backtraces of crashed slicer runs (Linux)
         if: failure()
@@ -2487,22 +2537,15 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: crash-cores-${{ matrix.os }}
+          name: crash-cores-${{ matrix.os }}-${{ matrix.group }}
           path: ${{ runner.temp }}/cores/
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Upload Linux release package artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: slicer-cli-release-${{ matrix.os }}
-          path: dist/release/*
-          if-no-files-found: error
-
   release:
     name: Publish slicer-cli release assets
-    if: ${{ (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/slicer-cli/v')) && needs.package.result == 'success' && needs['package-linux'].result == 'success' }}
-    needs: [package, package-linux]
+    if: ${{ (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/slicer-cli/v')) && needs.package.result == 'success' && needs['package-linux'].result == 'success' && needs['package-tests'].result == 'success' && needs['package-linux-tests'].result == 'success' }}
+    needs: [package, package-linux, package-tests, package-linux-tests]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -3,7 +3,8 @@
 # official command line does (BambuStudio.cpp at 5873b5f, OrcaSlicer.cpp at
 # 31f6803), on both engines. Every block FAILS on ba0dcfb for the reason in
 # its comment and passes once fixed. Every block runs; the script fails at the
-# end when any did. Run by tests/test-complete-slice-path.sh.
+# end when any did. Run by tests/test-complete-slice-path.sh, and by itself in
+# CI (tests/run-package-tests.sh).
 #
 # Usage: tests/test-pr35-findings.sh SLICER_CLI SLICER_CLI_ORCASLICER [BLOCK...]
 #   BLOCK: F1..F10, F7o (default: all).
