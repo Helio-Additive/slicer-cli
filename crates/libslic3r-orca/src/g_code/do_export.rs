@@ -15,6 +15,7 @@ use super::{
     PrintStatistics, WipeTowerIntegration, MAXIMUM_EXTRUDER_NUMBER,
 };
 use crate::belt_brim::belt_brim_prologue;
+use crate::calib::{is_pa_calib, CalibPressureAdvanceLine};
 use crate::imex_helpers::{
     find_imex_mode, imex_secondary_logical_slots, is_parallel_mode, parse_imex_active_tools, parse_imex_head_filament_map, physical_head_of,
     resolve_filament_for_head, ImexMode, IMEX_PRIMARY_MODE,
@@ -42,8 +43,9 @@ use crate::gcode::timelapse_pos_picker::TimelapsePosPicker;
 use crate::print_config::enums::{BedType, GCodeFlavor, InputShaperType, PowerLossRecoveryMode, PrintOrder, WipeTowerType};
 use crate::print_config::variants::PRINTER_OPTIONS_WITH_VARIANT_2;
 use libslic3r::bounding_box::BoundingBoxf;
+use libslic3r::calib::CalibMode;
 use libslic3r::config::{printf_f,
-    ConfigBase, ConfigEnum, ConfigOption, ConfigOptionBools, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts,
+    ConfigBase, ConfigEnum, ConfigOption, ConfigOptionBool, ConfigOptionBools, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts,
     ConfigOptionPoints, ConfigOptionStrings, DynamicConfig,
 };
 use libslic3r::extrusion_entity::ExtrusionRole;
@@ -668,6 +670,10 @@ impl<'a> GCode<'a> {
         }
 
         let mut processor = init_gcode_processor(print);
+        // GCode.cpp:3442 `set_mass_locator`
+        if print.live.keeps_exported_plate.is_some_and(|keeps| keeps.statistics) {
+            processor.keep_object_masses();
+        }
         let mut file = GCodeOutputStream::default();
         this._do_export(&mut file)?;
         processor.process_buffer(&file.text);
@@ -731,7 +737,52 @@ impl<'a> GCode<'a> {
         // Orca: label_object_enabled reflects whether objects are labeled in the g-code (EXCLUDE_OBJECT /
         // M486), which is driven by exclude_object for every printer
         let label_object_enabled = this.m_enable_exclude_object;
-        Ok(Exported { gcode, result: processor.into_result(), print_statistics: this.m_print_statistics, label_object_enabled, filament_printable })
+        let mut result = processor.into_result();
+        // Print.cpp:4101
+        this.export_layer_filaments(&mut result);
+        Ok(Exported { gcode, result, print_statistics: this.m_print_statistics, label_object_enabled, filament_printable })
+    }
+
+    /// GCode.cpp:4993-5066 `void GCode::export_layer_filaments(GCodeProcessorResult* result)`: export info requested for
+    /// filament change.
+    fn export_layer_filaments(&self, result: &mut GCodeProcessorResult) {
+        let filament_map = self.m_config.ints("filament_map"); // 1 based
+        let extruder_of = |filament: u32| filament_map.get(filament as usize).filter(|&&extruder| extruder > 0).map(|&extruder| extruder - 1);
+        let mut prev_filament = vec![-1; self.m_config.floats("nozzle_diameter").len()];
+        for (idx, sorted_filaments) in self.m_sorted_layer_filaments.iter().enumerate() {
+            for &filament in sorted_filaments {
+                let Some(prev) = extruder_of(filament).and_then(|extruder| prev_filament.get_mut(extruder as usize)) else { continue };
+                if *prev != -1 && filament as i32 != *prev {
+                    *result.filament_change_count_map.entry((*prev, filament as i32)).or_insert(0) += 1;
+                }
+                *prev = filament as i32;
+            }
+
+            // now we do not need sorted data, so we sort the filaments in id order
+            let mut layer_filaments = sorted_filaments.clone();
+            layer_filaments.sort_unstable();
+            let idx = idx as i32;
+            let ranges = result.layer_filaments.entry(layer_filaments).or_default();
+            match ranges.last_mut() {
+                // if layer id is sequential, expand the range
+                Some(range) if range.1 == idx - 1 => range.1 = idx,
+                _ => ranges.push((idx, idx)),
+            }
+        }
+
+        result.filament_change_sequence.clear();
+        result.nozzle_change_sequence.clear();
+        let mut prev_sequence = None;
+        for &filament in self.m_sorted_layer_filaments.iter().flatten() {
+            let nozzle = extruder_of(filament).unwrap_or(0);
+            if prev_sequence != Some((nozzle, filament)) {
+                result.nozzle_change_sequence.push(nozzle as u32);
+                result.filament_change_sequence.push(filament);
+                prev_sequence = Some((nozzle, filament));
+            }
+        }
+
+        result.optimal_assignment = filament_map.iter().map(|&nozzle| if nozzle > 0 { nozzle - 1 } else { 0 }).collect();
     }
 
     /// GCode.cpp:3057-3075
@@ -869,6 +920,14 @@ impl<'a> GCode<'a> {
         // Belt writers only: travel-speed selection becomes per-point, which must not change for non-belt printers.
         if belt {
             self.set_belt_point_test();
+        }
+
+        self.m_calib_config.clear();
+        // Orca: Calibration overrides are reapplied after object/region settings in _extrude().
+        // Keep inward wiping from masking retraction and pressure advance artifacts.
+        let calib_mode = self.calib_mode();
+        if is_pa_calib(calib_mode) || matches!(calib_mode, CalibMode::AutoPALine | CalibMode::RetractionTower) {
+            self.m_calib_config.set_key_value("wipe_inward", Box::new(ConfigOptionBool::with_value(false)));
         }
 
         // How many times will be change_layer() called?
@@ -1137,7 +1196,7 @@ impl<'a> GCode<'a> {
             // Set initial extruder only after custom start G-code.
             // Ugly hack: Do not set the initial extruder if the extruder is primed using the MMU priming towers at the edge
             // of the print bed.
-            file.write(&self.set_extruder(initial_extruder_id, 0.0, false, -1, false));
+            file.write(&self.set_extruder(initial_extruder_id, 0.0, false, -1, false)?);
             // IMEX parallel modes only: emit PA for all secondary active tools.
             file.write(&self.imex_pressure_advance(initial_extruder_id));
         }
@@ -1158,13 +1217,17 @@ impl<'a> GCode<'a> {
             self.m_brim_done = true;
         }
 
+        // SoftFever: calib
+        let pa_line = print.live.calib_params.as_ref().filter(|params| params.mode == CalibMode::PALine);
         // BBS: open spaghetti detector
-        if is_bbl_printers {
+        if is_bbl_printers && pa_line.is_none() {
             file.write("M981 S1 P20000 ;open spaghetti detector\n");
         }
 
         // Do all objects for each layer.
-        if by_object && !has_wipe_tower {
+        if let Some(params) = pa_line {
+            file.write(&self.pressure_advance_lines(params)?);
+        } else if by_object && !has_wipe_tower {
             let mut finished_objects = 0;
             let mut prev_object = print_object_instances_ordering[first_has_extrude_print_object].object_idx;
             for instance in &print_object_instances_ordering[first_has_extrude_print_object..] {
@@ -1210,6 +1273,8 @@ impl<'a> GCode<'a> {
                     },
                     file,
                 )?;
+                // save sorted filament sequences
+                self.m_sorted_layer_filaments.extend(tool_ordering.layer_tools().iter().map(|lt| lt.extruders.clone()));
                 self.disable_power_loss_recovery(file);
                 finished_objects += 1;
                 // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
@@ -1247,6 +1312,8 @@ impl<'a> GCode<'a> {
                 },
                 file,
             )?;
+            // save sorted filament sequences
+            self.m_sorted_layer_filaments.extend(tool_ordering.layer_tools().iter().map(|lt| lt.extruders.clone()));
             self.disable_power_loss_recovery(file);
             if self.m_wipe_tower.is_some() {
                 // Purge the extruder, pull out the active filament.
@@ -1398,7 +1465,11 @@ impl<'a> GCode<'a> {
             // BBS: total layer number
             file.write(&self.tag_only(ETags::TotalLayerNumberPlaceholder));
             // Orca: extra check for bbl printer
-            if is_bbl_printers {
+            if is_bbl_printers && self.calib_mode() != CalibMode::None {
+                // Don't support skipping in cali mode
+                self.m_enable_exclude_object = false;
+                self.m_label_objects_ids.clear();
+            } else if is_bbl_printers {
                 // list all label_object_id with sorted order here
                 self.m_enable_exclude_object = true;
                 self.m_label_objects_ids = print.instances().iter().map(|instance| instance.get_labeled_id()).collect();
@@ -1635,9 +1706,12 @@ impl<'a> GCode<'a> {
                 initial_non_support_extruder_id as usize,
                 self.get_filament_config_index(initial_non_support_id),
                 non_support_extruder,
-            );
+            )?;
             self.set_placeholder("outer_wall_volumetric_speed", outer_wall_volumetric_speed as f64);
             self.set_placeholder("has_tpu_in_first_layer", has_tpu_in_first_layer);
+            if self.calib_mode() == CalibMode::PALine {
+                self.set_placeholder("scan_first_layer", false);
+            }
         }
         self.set_placeholder("hold_chamber_temp_for_flat_print", self.hold_chamber_temp_for_flat_print());
 
@@ -1799,8 +1873,20 @@ impl<'a> GCode<'a> {
         // It does NOT encompass user extrusions generated by custom G-code,
         // therefore it does NOT encompass the initial purge line.
         // It does NOT encompass MMU/MMU2 starting (wipe) areas.
-        let pts: Vec<Vec2d> = print.first_layer_convex_hull().points.iter().map(|pt| print.translate_point_to_print_space(pt)).collect();
-        let bbox = BoundingBoxf::new_from_points_slice(&pts);
+        let (pts, bbox) = if self.calib_mode() == CalibMode::PALine {
+            // Derive X bounds from the actual calibration geometry.
+            let pattern_extents = CalibPressureAdvanceLine::new(self).print_extents(self, bbox_bed.clone());
+            let mut bbox = bbox_bed.clone();
+            bbox.offset(-25.0);
+            bbox.min.x = cpp_max(pattern_extents.min.x, bbox.min.x);
+            bbox.max.x = cpp_min(pattern_extents.max.x, bbox.max.x);
+            let (min, max) = (bbox.min, bbox.max);
+            (vec![Vec2d::new(min.x, min.y), Vec2d::new(max.x, min.y), Vec2d::new(max.x, max.y), Vec2d::new(min.x, max.y)], bbox)
+        } else {
+            let pts: Vec<Vec2d> = print.first_layer_convex_hull().points.iter().map(|pt| print.translate_point_to_print_space(pt)).collect();
+            let bbox = BoundingBoxf::new_from_points_slice(&pts);
+            (pts, bbox)
+        };
         let mut hull = ConfigOptionPoints::new();
         hull.values = pts;
         self.set_placeholder("first_layer_print_convex_hull", Box::new(hull) as Box<dyn ConfigOption>);
@@ -1878,7 +1964,7 @@ impl<'a> GCode<'a> {
             if self.m_enable_exclude_object && config.boolean("support_object_skip_flush") {
                 self.m_filament_instances_code = self._encode_label_ids_to_base64(&[instance.get_labeled_id()])?;
             }
-            file.write(&self.set_extruder(initial_extruder_id, config.float("initial_layer_print_height"), true, -1, false));
+            file.write(&self.set_extruder(initial_extruder_id, config.float("initial_layer_print_height"), true, -1, false)?);
             prime_extruder = true;
         } else {
             file.write(&self.retract_default());

@@ -26,6 +26,7 @@ use crate::print::{object_config, region_config, Print, PrintInstance};
 use crate::print_config::enums::{BedType, GCodeFlavor, PrintOrder};
 use crate::print_config::flow_variant::{get_config_idx, is_filament_flow_variant_option, ConfigFlowDomain, FlowValue};
 use libslic3r::bounding_box::BoundingBoxf;
+use libslic3r::calib::CalibMode;
 use libslic3r::config::{printf_f,
     CfgResult, ConfigBase, ConfigEnum, ConfigOption, ConfigOptionBools, ConfigOptionFloat, ConfigOptionFloats, ConfigOptionInt, ConfigOptionInts,
     ConfigOptionPoints, ConfigOptionResolver, DynamicConfig,
@@ -49,6 +50,8 @@ pub struct Exported {
     pub print_statistics: PrintStatistics,
     /// `GCodeProcessorResult::label_object_enabled`
     pub label_object_enabled: bool,
+    /// The extrusions of the print that the C++ has turned around.
+    pub reversed: libslic3r::shortest_path::ReversedEntities,
 }
 
 /// PrintConfig.hpp:474-498
@@ -508,6 +511,12 @@ impl<'a> GCode<'a> {
     /// rewrite the file at the end. Here the text is kept.
     pub fn do_export(print: &'a Print<'a>) -> ExportResult<Exported> {
         let mut this = GCode::new(print)?;
+        // Print.cpp 2609-2612: an object that is the same as another has the layers of that one.
+        for (at, object) in print.live.objects().iter().enumerate() {
+            if let Some(base) = print.live.shares_extrusions_with(at).map(|base| &print.live.objects()[base]) {
+                this.m_reversed.share_layers(object.exported_extrusions(), base.exported_extrusions());
+            }
+        }
         this.refuse_what_is_not_ported()?;
         set_full_gcode_comment(print.config().boolean("gcode_comments"));
 
@@ -569,7 +578,7 @@ impl<'a> GCode<'a> {
         this.update_print_estimated_stats(&processor);
 
         let label_object_enabled = print.is_bbl_printer() && this.m_enable_exclude_object;
-        Ok(Exported { gcode, result: processor.into_result(), print_statistics: this.m_print_statistics, label_object_enabled })
+        Ok(Exported { gcode, result: processor.into_result(), print_statistics: this.m_print_statistics, label_object_enabled, reversed: this.m_reversed })
     }
 
     /// What of the C++ is not here yet: the export says so instead of writing another file than the C++ would.
@@ -642,6 +651,7 @@ impl<'a> GCode<'a> {
 
         self.m_writer.set_is_bbl_machine(is_bbl_printers);
 
+        self.m_calib_config.clear();
         // How many times will be change_layer() called?
         // change_layer() in turn increments the progress bar status.
         self.m_layer_count = layer_count(print);
@@ -836,13 +846,17 @@ impl<'a> GCode<'a> {
             self.m_brim_done = true;
         }
 
+        // SoftFever: calib
+        let pa_line = print.live.calib_params.as_ref().filter(|params| params.mode == CalibMode::PALine);
         // BBS: open spaghetti detector
-        if is_bbl_printers {
+        if is_bbl_printers && pa_line.is_none() {
             file.write("M981 S1 P20000 ;open spaghetti detector\n");
         }
 
         // Do all objects for each layer.
-        if by_object && !has_wipe_tower {
+        if let Some(params) = pa_line {
+            file.write(&self.pressure_advance_lines(params)?);
+        } else if by_object && !has_wipe_tower {
             let mut finished_objects = 0;
             let mut prev_object = print_object_instances_ordering[sequential_active].object_idx;
             for instance in &print_object_instances_ordering[sequential_active..] {
@@ -1030,7 +1044,11 @@ impl<'a> GCode<'a> {
             // BBS: total layer number
             file.write(&self.tag_only(ETags::TotalLayerNumberPlaceholder));
             // Orca: extra check for bbl printer
-            if is_bbl_printers {
+            if is_bbl_printers && self.calib_mode() != CalibMode::None {
+                // Don't support skipping in cali mode
+                self.m_enable_exclude_object = false;
+                self.m_label_objects_ids.clear();
+            } else if is_bbl_printers {
                 // list all label_object_id with sorted order here
                 self.m_enable_exclude_object = true;
                 self.m_label_objects_ids = print.instances().iter().map(|instance| instance.get_labeled_id()).collect();
@@ -1209,14 +1227,17 @@ impl<'a> GCode<'a> {
                 outer_wall_line_width = if default_line_width == 0.0 { nozzle_diameter as f32 } else { default_line_width };
             }
             let outer_wall_flow =
-                Flow::new(outer_wall_line_width as f64, self.m_config.float("layer_height") as f32 as f64, nozzle_diameter as f32 as f64).map_err(|e| e.to_string())?;
+                Flow::new(outer_wall_line_width as f64, self.m_config.float("layer_height") as f32 as f64, nozzle_diameter as f32 as f64)?;
             let process_idx = get_config_idx(&self.m_config, ConfigFlowDomain::Process, initial_non_support_extruder_id);
             let outer_wall_speed = print.default_region_config().float_at("outer_wall_speed", process_idx) as f32;
-            let mut outer_wall_volumetric_speed = (outer_wall_speed as f64 * outer_wall_flow.mm3_per_mm().map_err(|e| e.to_string())?) as f32;
+            let mut outer_wall_volumetric_speed = (outer_wall_speed as f64 * outer_wall_flow.mm3_per_mm()?) as f32;
             if outer_wall_volumetric_speed > filament_max_volumetric_speed {
                 outer_wall_volumetric_speed = filament_max_volumetric_speed;
             }
             self.set_placeholder("outer_wall_volumetric_speed", outer_wall_volumetric_speed as f64);
+        }
+        if self.calib_mode() == CalibMode::PALine {
+            self.set_placeholder("scan_first_layer", false);
         }
 
         // Compute chamber cooling mode based on all filaments used on this plate.
@@ -1258,8 +1279,16 @@ impl<'a> GCode<'a> {
         // It does NOT encompass user extrusions generated by custom G-code,
         // therefore it does NOT encompass the initial purge line.
         // It does NOT encompass MMU/MMU2 starting (wipe) areas.
-        let pts: Vec<Vec2d> = print.first_layer_convex_hull().points.iter().map(|pt| print.translate_point_to_print_space(pt)).collect();
-        let bbox = BoundingBoxf::new_from_points_slice(&pts);
+        let (pts, bbox) = if self.calib_mode() == CalibMode::PALine {
+            let mut bbox = bbox_bed.clone();
+            bbox.offset(-25.0);
+            let (min, max) = (bbox.min, bbox.max);
+            (vec![Vec2d::new(min.x, min.y), Vec2d::new(max.x, min.y), Vec2d::new(max.x, max.y), Vec2d::new(min.x, max.y)], bbox)
+        } else {
+            let pts: Vec<Vec2d> = print.first_layer_convex_hull().points.iter().map(|pt| print.translate_point_to_print_space(pt)).collect();
+            let bbox = BoundingBoxf::new_from_points_slice(&pts);
+            (pts, bbox)
+        };
         let mut hull = ConfigOptionPoints::new();
         hull.values = pts;
         self.set_placeholder("first_layer_print_convex_hull", Box::new(hull) as Box<dyn ConfigOption>);

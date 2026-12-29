@@ -636,15 +636,11 @@ fn printable_size(config: &DynamicPrintConfig) -> (i32, i32) {
 fn printer_shape(config: &DynamicPrintConfig) -> PrinterShape {
     let (width, depth) = printable_size(config);
     let exclude = config.option("bed_exclude_area").and_then(|opt| opt.as_any().downcast_ref::<libslic3r::config::ConfigOptionPoints>());
-    let clearance = |key: &str| float_value(config, key).unwrap_or(0.) as f32;
-    let (radius, to_rod) =
-        if is_bambu() { ("extruder_clearance_max_radius", clearance("extruder_clearance_dist_to_rod")) } else { ("extruder_clearance_radius", 0.) };
     PrinterShape {
         width,
         depth,
         height: float_value(config, "printable_height").unwrap_or(0.) as i32,
         exclude_area: exclude.map(|area| area.values.clone()).unwrap_or_default(),
-        clearances: [clearance("extruder_clearance_height_to_rod"), clearance("extruder_clearance_height_to_lid"), clearance(radius), to_rod],
     }
 }
 
@@ -2342,9 +2338,12 @@ fn report_maker_settings(merge: &SettingsMerge, config: &DynamicPrintConfig) {
 /// The steps of a run over a project (`ProjectSettingsSteps`): its settings files and the merge, on the project's settings as
 /// loaded. `file` is what the project states.
 pub(crate) fn project_settings_steps(
-    job: Option<&MergeJob>, base: &mut libslic3r::app_slice::BaseSettings, file: &DynamicPrintConfig, model: &mut libslic3r::model::Model,
+    job: Option<&MergeJob>, base: &mut libslic3r::app_slice::BaseSettings, file: &libslic3r::app_slice::ProjectFile<'_>, model: &mut libslic3r::model::Model,
 ) -> anyhow::Result<ProjectMerge> {
-    let facts = ProjectFacts::read(file)?;
+    // cli_load_project_archive.cpp:811-823
+    let of_app = file.is_bbl_3mf || file.trailing_port;
+    let mut facts = if of_app { ProjectFacts::read(file.settings)? } else { ProjectFacts::of_model_files() };
+    facts.is_bbl_3mf = file.is_bbl_3mf;
     let merge = match job {
         Some(job) => merge_settings(job, base, &facts, Some(model))?,
         None => SettingsMerge::default(),
@@ -2360,7 +2359,7 @@ pub(crate) fn project_settings_steps(
         current_printer_system_name: facts.current_printer_system_name,
         current_printer_model: facts.current_printer_model,
         maker_settings_not_kept: merge.maker_settings_not_kept.iter().map(value_of).collect(),
-        project_printer: printer_shape(file),
+        project_printer: if of_app { printer_shape(file.settings) } else { PrinterShape::default() },
         shape_of: printer_shape,
     })
 }

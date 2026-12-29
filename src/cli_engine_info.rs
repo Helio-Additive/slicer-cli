@@ -1,6 +1,7 @@
 //! The placed objects of a project and their ids (cli_engine_info.cpp), which `--engine-info` lists and `--skip-objects`,
 //! `--simplify-objects` take.
 
+use libslic3r::model::Model;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -171,6 +172,27 @@ pub fn unknown_object_ids_refusal(flag: &str, wanted: &[i32], known: &BTreeSet<i
         );
     }
     format!("{flag}: no object has id {}; the file's object ids are {}", list(&missing), list(known))
+}
+
+/// Lines 202-221 `known_object_ids`
+pub(crate) fn known_object_ids(inputs: &[std::path::PathBuf], model: &Model) -> BTreeSet<i32> {
+    let mut known = BTreeSet::new();
+    for input in inputs {
+        if !input.to_string_lossy().to_ascii_lowercase().ends_with(".3mf") {
+            continue;
+        }
+        if let Some(settings) = libslic3r::app_slice::read_zip_member(input, "Metadata/model_settings.config") {
+            known.extend(project_object_ids(&String::from_utf8_lossy(&settings)));
+        }
+    }
+    // The loaded objects too; the loader's 0 for "no id" only when the run has no ids of a project.
+    let project_ids = !known.is_empty();
+    for instance in model.objects.iter().flat_map(|object| &object.instances) {
+        if instance.loaded_id > 0 || !project_ids {
+            known.insert(instance.loaded_id as i32);
+        }
+    }
+    known
 }
 
 #[cfg(test)]

@@ -4,6 +4,16 @@ use crate::scalar::{M3, V3};
 
 /// `MatrixBase::eulerAngles(a0, a1, a2)` of a 3x3 matrix (Eigen/src/Geometry/EulerAngles.h).
 pub fn euler_angles(m: &M3, a0: usize, a1: usize, a2: usize) -> V3 {
+    euler_angles_with(m, a0, a1, a2, hypot)
+}
+
+/// [`euler_angles`] of Eigen 3.3.7 (EulerAngles.h 36-110): the length in it is `Vector2(a, b).norm()`, the root of the
+/// sum of the two squares.
+pub fn euler_angles_3_3(m: &M3, a0: usize, a1: usize, a2: usize) -> V3 {
+    euler_angles_with(m, a0, a1, a2, |a, b| (a * a + b * b).sqrt())
+}
+
+fn euler_angles_with(m: &M3, a0: usize, a1: usize, a2: usize, hypot: impl Fn(f64, f64) -> f64) -> V3 {
     let pi = std::f64::consts::PI;
     let mut res = [0.0_f64; 3];
     let odd = if (a0 + 1) % 3 == a1 { 0 } else { 1 };

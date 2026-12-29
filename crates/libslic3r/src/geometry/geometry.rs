@@ -2605,10 +2605,60 @@ pub mod eigen {
         *v = normalized3(v);
     }
 
-    /// `a.dot(b)` of two `Vec3d` (eigen-min core/dot.rs).
+    /// `a.dot(b)` of two `Vec3d` ([`vec3d_dot`]).
     #[inline]
     pub fn dot3(a: &Vec3d, b: &Vec3d) -> f64 {
-        em_dot::dot3(&v3(a), &v3(b))
+        vec3d_dot(&v3(a), &v3(b))
+    }
+
+    /// EIGEN_3_3_DOT (faithful): `Vec3d::dot` and `Vec3f::dot` of the engine built with Eigen 3.3
+    /// ([`crate::engine::Engine::eigen_3_3`]), read from the disassembly of its build. `=0`: those of Eigen 5 for every
+    /// engine, which moved a ray that starts in the plane of a face to the other side of it.
+    #[inline]
+    fn eigen_3_3_dot() -> bool {
+        static GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        crate::engine::eigen_3_3() && *GATE.get_or_init(|| crate::faithful_gate("EIGEN_3_3_DOT"))
+    }
+
+    /// EIGEN_3_3_TRANSFORMS (faithful): the product of quaternions, `eulerAngles` and `computeRotationScaling` of the
+    /// engine built with Eigen 3.3. `=0`: those of Eigen 5 for every engine, which gave a turned object other last bits.
+    #[inline]
+    fn eigen_3_3_transforms() -> bool {
+        static GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        crate::engine::eigen_3_3() && *GATE.get_or_init(|| crate::faithful_gate("EIGEN_3_3_TRANSFORMS"))
+    }
+
+    /// `Vec3d::dot`: Eigen 5 fuses the third product into the sum of the first two (eigen-min core/dot.rs), Eigen 3.3
+    /// adds it, `(x + y) + z`.
+    #[inline]
+    pub fn vec3d_dot(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+        if eigen_3_3_dot() {
+            return (a[0] * b[0] + a[1] * b[1]) + a[2] * b[2];
+        }
+        em_dot::dot3(a, b)
+    }
+
+    /// `Vec3f::dot`: Eigen 5 as [`vec3d_dot`], Eigen 3.3 `x + (y + z)`.
+    #[inline]
+    pub fn vec3f_dot(a: &[f32; 3], b: &[f32; 3]) -> f32 {
+        if eigen_3_3_dot() {
+            return a[0] * b[0] + (a[1] * b[1] + a[2] * b[2]);
+        }
+        em_dot::dot3f(a, b)
+    }
+
+    /// `Vec3f::normalized()`: the squares are added as in [`vec3f_dot`], unfused with either Eigen.
+    #[inline]
+    pub fn vec3f_normalized(v: &[f32; 3]) -> [f32; 3] {
+        if eigen_3_3_dot() {
+            let z = v[0] * v[0] + (v[1] * v[1] + v[2] * v[2]);
+            if z > 0.0 {
+                let l = z.sqrt();
+                return [v[0] / l, v[1] / l, v[2] / l];
+            }
+            return *v;
+        }
+        em_dot::normalized3f(v)
     }
 
     /// `a.cross(b)` (eigen-min geometry/ortho_methods.rs).
@@ -2640,6 +2690,9 @@ pub mod eigen {
 
     /// `MatrixBase::eulerAngles(a0, a1, a2)` of a 3x3 matrix (eigen-min geometry/euler_angles.rs).
     pub fn euler_angles(m: &Matrix3d, a0: usize, a1: usize, a2: usize) -> Vec3d {
+        if eigen_3_3_transforms() {
+            return from_v3(em_euler::euler_angles_3_3(&to_arr3(m), a0, a1, a2));
+        }
         from_v3(em_euler::euler_angles(&to_arr3(m), a0, a1, a2))
     }
 
@@ -2681,8 +2734,12 @@ pub mod eigen {
             Self::of(em_quat::Quaterniond::from_rotation_matrix(&to_arr3(mat)))
         }
 
-        /// `a * b`.
+        /// `a * b`. EIGEN_3_3_TRANSFORMS (faithful): the generic product of the engine built with Eigen 3.3; `=0`:
+        /// the packet product of Eigen 5 for every engine.
         pub fn mul(&self, b: &Quaterniond) -> Quaterniond {
+            if eigen_3_3_transforms() {
+                return Self::of(self.em().mul_3_3(&b.em()));
+            }
             Self::of(self.em().mul(&b.em()))
         }
 
@@ -2710,6 +2767,9 @@ pub mod eigen {
 
         /// `setFromTwoVectors(a, b)`.
         pub fn set_from_two_vectors(a: &Vec3d, b: &Vec3d) -> Self {
+            if eigen_3_3_dot() {
+                return Self::of(em_quat::Quaterniond::set_from_two_vectors_3_3(&v3(a), &v3(b)));
+            }
             Self::of(em_quat::Quaterniond::set_from_two_vectors(&v3(a), &v3(b)))
         }
     }
@@ -2758,6 +2818,9 @@ pub mod eigen {
 
     /// The rotation of `Transform::rotate(AngleAxisd(z, UnitZ) * AngleAxisd(y, UnitY) * AngleAxisd(x, UnitX))`.
     pub fn zyx_quaternion(rotation: &Vec3d) -> Quaterniond {
+        if eigen_3_3_transforms() {
+            return Quaterniond::of(em_quat::zyx_quaternion_3_3(&v3(rotation)));
+        }
         Quaterniond::of(em_quat::zyx_quaternion(&v3(rotation)))
     }
 
@@ -2768,8 +2831,13 @@ pub mod eigen {
     }
 
     /// `Transform::computeRotationScaling(&rotation, &scaling)` of the linear part (eigen-min geometry/transform.rs).
+    /// EIGEN_3_3_TRANSFORMS (faithful): that of the engine built with Eigen 3.3; `=0`: that of Eigen 5 for every engine.
     pub fn compute_rotation_scaling(lin: &Matrix3d) -> (Matrix3d, Matrix3d) {
-        let (r, s) = em_tr::compute_rotation_scaling(&to_arr3(lin));
+        let (r, s) = if eigen_3_3_transforms() {
+            em_tr::compute_rotation_scaling_3_3(&to_arr3(lin))
+        } else {
+            em_tr::compute_rotation_scaling(&to_arr3(lin))
+        };
         (from_arr3(&r), from_arr3(&s))
     }
 

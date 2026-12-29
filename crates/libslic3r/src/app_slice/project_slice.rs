@@ -163,9 +163,18 @@ impl MmuTopBottomPrintObject for PaintedObject<'_> {
     fn printing_region_config(&self, i: usize) -> &TopBottomRegionCfg {
         &self.regions[i]
     }
-    fn effective_color_penetration_layers(&self, config: &TopBottomRegionCfg) -> EffectiveColorPenetrationLayers {
+    fn effective_color_penetration_layers(&self, config: &TopBottomRegionCfg, filament_override: usize) -> EffectiveColorPenetrationLayers {
         let i = self.regions.iter().position(|region| std::ptr::eq(region, config)).expect("a region of the object");
-        crate::multi_material_segmentation::effective_color_penetration_layers(self.print, self.object, &self.region_configs[i])
+        crate::multi_material_segmentation::effective_color_penetration_layers(self.print, self.object, &self.region_configs[i], filament_override as u32)
+    }
+    fn layer_region_slices(&self, layer_idx: usize) -> Vec<(&TopBottomRegionCfg, ExPolygons)> {
+        let regions = self.object.layers()[layer_idx].regions().iter().filter(|region| !region.slices.surfaces.is_empty());
+        regions.map(|region| (&self.regions[region.region_id()], region.slices.surfaces.iter().map(|s| s.expolygon.clone()).collect())).collect()
+    }
+    fn part_limiting_color_penetration(&self, volume_idx: usize) -> Option<&[ExPolygons]> {
+        let mut parts = self.object.model_object(self.print).volumes.iter().filter(|volume| volume.is_model_part());
+        let volume = parts.nth(volume_idx)?;
+        self.object.limits_color_penetration(self.print, volume).then(|| self.object.find_part_slices(volume.id()).unwrap_or(&[]))
     }
     fn zs_from_layers(&self) -> Vec<f32> {
         self.object.layers().iter().map(|layer| layer.slice_z as f32).collect()

@@ -12,26 +12,26 @@ use crate::engine_cli::PROGRAM;
 /// the parser fills `CliOptions` with it, `--help` and `--list-flags` say that it is supported.
 pub const NOT_CARRIED_OUT: &[&str] = &[
     // The run: cli_startup.cpp, cli_pipe.cpp, cli_file_info.cpp, cli_engine_info.cpp, cli_list_*.cpp
-    "estimate-mode", "export-settings", "info", "min-save",
+    "estimate-mode", "export-settings",
     // Settings files, presets and projects
-    "load-custom-gcodes", "skip-modified-gcodes",
     // What is done to the model, the plates and their arrangement
-    "align-to-y-axis", "allow-multicolor-oneplate", "arrange", "assemble", "avoid-extrusion-cali-region", "clone-objects",
-    "convert-unit", "enable-timelapse", "ensure-on-bed", "ground-face-normal", "ground-face-point", "ground-largest-face",
-    "import-positions", "layout", "layout-plan", "load-assemble-list", "orient", "plate", "repair", "repetitions",
-    "rotate", "rotate-x", "rotate-y", "scale", "simplify", "simplify-keep-paint", "simplify-objects",
-    "simplify-ratio", "simplify-triangles", "skip-objects",
-    // Calibration
-    "calib-end", "calib-extruder-id", "calib-mode", "calib-no-numbers", "calib-start", "calib-step",
-    // What a run writes
-    "export-3mf", "export-slicedata", "export-statistics", "export-stl", "export-stls", "load-slicedata", "makerlab-name",
-    "makerlab-version", "metadata-name", "metadata-value", "no-plate-pictures", "skip-useless-pick",
+    "repair",
 ];
 
 /// The flags of each gate of the port that is on unless it is `=0`: then they are refused by name, as before their round.
 const GATES: &[(&str, &[&str])] = &[
     ("CLI_GEOMETRY_OPTIONS", &["layer-height", "wall-loops", "sparse-infill-density", "perimeters", "infill"]),
     ("CLI_LEGACY_GCODE", &["no-normalize-legacy-gcode"]),
+    (
+        "CLI_MODEL_STEP_FLAGS",
+        &[
+            "align-to-y-axis", "allow-multicolor-oneplate", "arrange", "assemble", "avoid-extrusion-cali-region", "calib-end",
+            "calib-extruder-id", "calib-mode", "calib-no-numbers", "calib-start", "calib-step", "clone-objects", "convert-unit",
+            "enable-timelapse", "ensure-on-bed", "ground-face-normal", "ground-face-point", "ground-largest-face", "import-positions", "layout",
+            "layout-plan", "load-assemble-list", "load-custom-gcodes", "orient", "plate", "repetitions", "rotate", "rotate-x", "rotate-y",
+            "scale", "simplify", "simplify-keep-paint", "simplify-objects", "simplify-ratio", "simplify-triangles", "skip-objects",
+        ],
+    ),
     ("CLI_NOZZLE_DIAMETER", &["nozzle-diameter"]),
     ("CLI_NOZZLE_OVERRIDE", &["nozzle"]),
     ("CLI_NO_CHECK_FLAG", &["no-check", "allow-rotations"]),

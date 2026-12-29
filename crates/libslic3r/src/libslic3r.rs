@@ -30,6 +30,25 @@ pub fn scaled_epsilon() -> f64 {
     EPSILON / scaling_factor()
 }
 
+/// `scaled(v)` of one coordinate of a float vector (Point.hpp:550-553): divided by
+/// the factor as a float, then cut off to a `coord_t`.
+#[inline]
+pub fn scaled_coord_of_float(v: f32) -> crate::Coord {
+    (v / scaling_factor() as f32) as crate::Coord
+}
+
+/// The macro `scale_(mm)` (libslic3r.h:81) where its double is what the C++ goes on with: `mm / SCALING_FACTOR`, not
+/// rounded. In Bambu Studio `scale_(0.5)` is 49999.99999999999, so a line of exactly 0.5 mm is longer than it. Gate
+/// `SCALE_MACRO_DOUBLE`; off, the number is a whole one.
+pub fn scale_macro(mm: f64) -> f64 {
+    static GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *GATE.get_or_init(|| crate::faithful_gate("SCALE_MACRO_DOUBLE")) {
+        mm / scaling_factor()
+    } else {
+        scale(mm) as f64
+    }
+}
+
 /// `std::sort(v.begin(), v.end(), less)` of libc++ over elements that are no plain values: the positions are sorted, then
 /// the elements are put in that order.
 pub fn std_sort<T>(v: &mut Vec<T>, mut less: impl FnMut(&T, &T) -> bool) {

@@ -304,6 +304,16 @@ pub struct BuildVolume {
     circle: Circle,
 }
 
+/// `Polygon::new_scale(shape)` (BuildVolume.cpp 17, 109; Polygon.hpp 30-36): every corner is cut to whole units, not
+/// rounded. A bed that was unscaled before it comes here (the machine border of the tree support, TreeSupport3D.cpp
+/// 6056) can lose a unit on the way. Gate `BUILD_VOLUME_NEW_SCALE`; off, the corners are rounded.
+fn polygon_new_scale(shape: &[Vec2d]) -> Polygon {
+    if crate::faithful_gate("BUILD_VOLUME_NEW_SCALE") {
+        return Polygon::new_scale(shape);
+    }
+    Polygon::from_points(shape.iter().map(|p| Point::new(scale(p.x), scale(p.y))).collect())
+}
+
 impl BuildVolume {
     /// Create an uninitialized build volume
     /// BuildVolume.hpp:57
@@ -353,12 +363,7 @@ impl BuildVolume {
 
         // BuildVolume.cpp:18
         // C++: m_polygon = Polygon::new_scale(printable_area);
-        bv.polygon = Polygon::from_points(
-            printable_area
-                .iter()
-                .map(|p| Point::new(scale(p.x), scale(p.y)))
-                .collect(),
-        );
+        bv.polygon = polygon_new_scale(&printable_area);
 
         // Calcuate various metrics of the input polygon.
         // BuildVolume.cpp:21
@@ -545,12 +550,7 @@ impl BuildVolume {
                 } else {
                     // BuildVolume.cpp:110
                     // C++: Polygon poly = Polygon::new_scale(extruder_shape);
-                    let poly = Polygon::from_points(
-                        extruder_shape
-                            .iter()
-                            .map(|p| Point::new(scale(p.x), scale(p.y)))
-                            .collect(),
-                    );
+                    let poly = polygon_new_scale(&extruder_shape);
 
                     // BuildVolume.cpp:112
                     // C++: double poly_area = poly.area();

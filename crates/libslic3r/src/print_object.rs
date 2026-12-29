@@ -394,6 +394,8 @@ pub struct PrintObject {
     pub placed_instances: Vec<PlacedInstance>,
     /// The place of such an object, or of one that stands for one of its instances, in `print::faithful::Print::m_objects`.
     pub(crate) print_object_id: Option<usize>,
+    /// Its slicing came from a file (`Print::load_cached_data`): no step of it runs.
+    pub loaded_slicing: bool,
     /// `firstLayerReplacedBy` (PrintObjectSlice.cpp `fix_slicing_errors`): the layer whose slices the first one has.
     pub first_layer_replaced_by: i32,
     /// The painted regions of an object sliced on the loaded Model, by height range. Empty for an object of one merged part.
@@ -439,6 +441,9 @@ pub struct PrintObject {
     /// translation) and whether it is a negative volume; then `trafo_centered()`
     /// in the same layout.
     pub occlusion_volumes: Option<(Vec<(crate::triangle_mesh::TriangleMesh, [f64; 12], bool)>, [f64; 12])>,
+    /// The transformation of the object's first instance, in the same layout, where the object makes up for the filaments'
+    /// shrinkage: `trafo_centered()` holds that scale, `ModelInstance::get_transformation()` does not.
+    pub instance_trafo: Option<[f64; 12]>,
     /// `PrintObject::bounding_box()` (Print.hpp:442) where the object has no merged `mesh`: an object sliced on the
     /// loaded Model ([`PrintObject::take_sliced_layers`]).
     pub(crate) object_bounding_box: Option<crate::geometry::BoundingBox>,
@@ -559,6 +564,7 @@ impl PrintObject {
             fuzzy_skin_painted_regions: Vec::new(),
             placed_instances: Vec::new(),
             print_object_id: None,
+            loaded_slicing: false,
             first_layer_replaced_by: 0,
             painted_layer_ranges: Vec::new(),
             painted_strict_trafos: Vec::new(),
@@ -571,6 +577,7 @@ impl PrintObject {
             raft_gap_object: 0.,
             occlusion_place: None,
             occlusion_volumes: None,
+            instance_trafo: None,
             separated_body_bboxes: Vec::new(),
             object_bounding_box: None,
             object_size: None,
@@ -625,6 +632,7 @@ impl PrintObject {
             fuzzy_skin_painted_regions: Vec::new(),
             placed_instances: Vec::new(),
             print_object_id: None,
+            loaded_slicing: false,
             first_layer_replaced_by: 0,
             painted_layer_ranges: Vec::new(),
             painted_strict_trafos: Vec::new(),
@@ -637,6 +645,7 @@ impl PrintObject {
             raft_gap_object: 0.,
             occlusion_place: None,
             occlusion_volumes: None,
+            instance_trafo: None,
             separated_body_bboxes: Vec::new(),
             object_bounding_box: None,
             object_size: None,
@@ -738,6 +747,12 @@ impl PrintObject {
         self.mesh.as_ref()
     }
 
+    /// The infill and the supports of every layer: what the export chains, and turns around where it is.
+    pub fn exported_extrusions(&self) -> impl Iterator<Item = &crate::extrusion_entity::ExtrusionEntityType> {
+        let supports = self.support_layers.iter().filter_map(|layer| layer.support_fills.as_ref()).flat_map(|fills| &fills.entities);
+        self.layers.iter().flat_map(Layer::infill_entities).chain(supports)
+    }
+
     /// Get reference to layers
     pub fn layers(&self) -> &[Layer] {
         &self.layers
@@ -753,6 +768,22 @@ impl PrintObject {
     pub fn is_step_done(&self, step: PrintObjectStep) -> bool {
         let step_bit = 1 << (step as u32);
         (self.state & step_bit) != 0
+    }
+
+    /// PrintObject.cpp `PrintObject::copy_layers_from_shared_object()`: the layers of `base` as they are now, which stand
+    /// for the same pointers of the C++. False, and nothing changes, when the objects are not sliced at the same heights.
+    pub(crate) fn copy_layers_from_shared_object(&mut self, base: &Self) -> bool {
+        let same = |(a, b): (&Layer, &Layer)| a.print_z == b.print_z && a.height == b.height && a.regions().len() == b.regions().len();
+        if self.layers.len() != base.layers.len() || !self.layers.iter().zip(&base.layers).all(same) {
+            return false;
+        }
+        self.layers.clone_from(&base.layers);
+        self.state = base.state;
+        self.typed_slices = base.typed_slices;
+        self.l0_efc_done_in_slice = base.l0_efc_done_in_slice;
+        self.lightning_infill_outlines.clone_from(&base.lightning_infill_outlines);
+        self.adaptive_fill_octrees.clone_from(&base.adaptive_fill_octrees);
+        true
     }
 
     /// Mark step as done
@@ -785,6 +816,12 @@ impl PrintObject {
         self.l0_efc_done_in_slice = true;
         self.wire_layer_hierarchy();
         self.set_step_done(PrintObjectStep::Slice);
+        if self.loaded_slicing {
+            let (object_config, print_config) = (Arc::new(self.config.clone()), self.print_config.clone());
+            for layer in &mut self.support_layers {
+                layer.wire_config_hierarchy(&object_config, &print_config, &[]);
+            }
+        }
     }
 
     /// The steps of `PrintObject::slice_volumes()` and `PrintObject::slice()` after the slices are assigned to the regions, for an
@@ -807,7 +844,8 @@ impl PrintObject {
         }
         if self.fuzzy_skin_submesh.is_some() {
             if let Some(apply_fuzzy_skin_segmentation) = engine.apply_fuzzy_skin_segmentation() {
-                mm_painted |= apply_fuzzy_skin_segmentation(self)?;
+                self.fuzzy_painting_applies = apply_fuzzy_skin_segmentation(self)?;
+                mm_painted |= self.fuzzy_painting_applies;
             }
         }
         if let Some(make_slices_compensated) = engine.make_slices_compensated() {
@@ -5243,7 +5281,22 @@ impl PrintObject {
                         /// C++:     diff_ex(layerm->slices.surfaces, upper_layer->m_regions[region_id]->slices.surfaces, ApplySafetyOffset::Yes) :
                         /// C++:     diff_ex(layerm->slices.surfaces, upper_layer->lslices, ApplySafetyOffset::Yes);
                         let current_slices = layerm_slices_surfaces;
-                        let upper_diff = if interface_shells {
+                        // PrintObject.cpp 2106-2117 (7aff212): parts that limit color penetration to themselves cast no shadow
+                        // on the other parts below them, but still cover their own material.
+                        let transparent_upper = &layers[idx_layer].part_limited_transparent;
+                        let upper_diff = if !transparent_upper.is_empty() {
+                            let upper_layer = &layers[idx_layer + 1];
+                            let shells: Vec<crate::ExPolygon>;
+                            let covering = if interface_shells {
+                                shells = upper_layer.regions()[region_id].slices.surfaces.iter().map(|s| s.expolygon.clone()).collect();
+                                &shells
+                            } else {
+                                &upper_layer.lslices
+                            };
+                            let opening_r = crate::layer::tenth_of_external_perimeter(&layers[idx_layer].regions()[region_id], layer_height)?;
+                            let coverage = crate::layer::without_transparent(covering, transparent_upper, opening_r);
+                            diff_ex_surfaces_expolygons(current_slices, &coverage, ApplySafetyOffset::Yes)
+                        } else if interface_shells {
                             let upper_slices = &layers[idx_layer + 1].regions()[region_id]
                                 .slices
                                 .surfaces;
@@ -10239,7 +10292,14 @@ pub mod faithful {
                     let region = region.borrow();
                     let region_config = region.config();
 
-                    let entity_list: [&Vec<ExtrusionEntityType>; 3] = [&layerm.fills.entities, &layerm.thin_fills.entities, &layerm.perimeters.entities];
+                    // The walls of an island are one collection of `perimeters` (PerimeterGenerator.cpp:1340-1342,
+                    // 1837-1838). With an outer and an inner wall its role is mixed, and the loop below leaves it out.
+                    let perimeters = if crate::faithful_gate("PRINT_TIME_ISLAND_WALLS") {
+                        layerm.perimeter_island_collections()
+                    } else {
+                        layerm.perimeters.clone()
+                    };
+                    let entity_list: [&Vec<ExtrusionEntityType>; 3] = [&layerm.fills.entities, &layerm.thin_fills.entities, &perimeters.entities];
                     for eidx in 0..extruder_num {
                         for entities in entity_list.iter() {
                             for entity in entities.iter() {

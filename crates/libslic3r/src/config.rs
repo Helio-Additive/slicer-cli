@@ -6725,7 +6725,7 @@ fn json_type_name(v: &serde_json::Value) -> &'static str {
 /// `ifs >> j` of nlohmann::json over the bytes of a file, for the readers of Preset.cpp
 /// (get_version_from_json, get_values_from_json): `Err((true, what))` for a parse_error,
 /// `Err((false, what))` for the other exceptions.
-pub(crate) fn nlohmann_json_parse(data: &[u8]) -> Result<serde_json::Value, (bool, String)> {
+pub fn nlohmann_json_parse(data: &[u8]) -> Result<serde_json::Value, (bool, String)> {
     match nlohmann_json::parse(data) {
         Ok(v) => Ok(v),
         Err(nlohmann_json::Error::Parse(what)) => Err((true, what)),
@@ -6736,7 +6736,7 @@ pub(crate) fn nlohmann_json_parse(data: &[u8]) -> Result<serde_json::Value, (boo
 /// `nlohmann::json::parse(std::string)` of nlohmann::json 3.10.4 (strict: nothing may follow the
 /// value), with the lexer's correctly rounded `strtod` for floats: `Err(what)` where it throws.
 /// Desensitize.cpp's json_log and the assembly JSON readers call it.
-pub(crate) fn nlohmann_json_parse_strict(data: &[u8]) -> Result<serde_json::Value, String> {
+pub fn nlohmann_json_parse_strict(data: &[u8]) -> Result<serde_json::Value, String> {
     match nlohmann_json::parse_strict(data) {
         Ok(v) => Ok(v),
         Err(nlohmann_json::Error::Parse(what)) | Err(nlohmann_json::Error::Other(what)) => Err(what),
@@ -6744,7 +6744,7 @@ pub(crate) fn nlohmann_json_parse_strict(data: &[u8]) -> Result<serde_json::Valu
 }
 
 /// `nlohmann::json::type_name()`, for Preset.cpp.
-pub(crate) fn nlohmann_type_name(v: &serde_json::Value) -> &'static str {
+pub fn nlohmann_type_name(v: &serde_json::Value) -> &'static str {
     json_type_name(v)
 }
 
@@ -8326,12 +8326,13 @@ pub trait ConfigBase: ConfigOptionResolver {
 
     /// Config.cpp:1582-1636 (BBS: add json support). The text is what
     /// `c << std::setw(4) << j << std::endl` writes for an object of strings and arrays of
-    /// strings: members in key order, four spaces of indentation.
+    /// strings: members in key order. The indentation, and whether a project states its print host, are the engine's.
     fn save_to_json(&self, file: &str, name: &str, from: &str, version: &str) -> CfgResult<()> {
         enum J {
             Str(String),
             Arr(Vec<String>),
         }
+        let writer = crate::engine::engine().project_writer();
         let mut j: std::collections::BTreeMap<String, J> = std::collections::BTreeMap::new();
         // record the headers
         j.insert(BBL_JSON_KEY_VERSION.to_string(), J::Str(version.to_string()));
@@ -8340,7 +8341,7 @@ pub trait ConfigBase: ConfigOptionResolver {
 
         // record all the key-values
         for opt_key in self.keys() {
-            if from == "project" {
+            if from == "project" && !writer.states_print_host {
                 if opt_key == "print_host"
                     || opt_key == "print_host_webui"
                     || opt_key == "printhost_apikey"
@@ -8371,11 +8372,12 @@ pub trait ConfigBase: ConfigOptionResolver {
             }
         }
 
+        let indent = writer.settings_indent;
         let mut c = String::new();
         c.push_str("{\n");
         let count = j.len();
         for (n, (k, v)) in j.iter().enumerate() {
-            c.push_str("    ");
+            c.push_str(indent);
             json_dump_string(&mut c, k);
             c.push_str(": ");
             match v {
@@ -8386,14 +8388,16 @@ pub trait ConfigBase: ConfigOptionResolver {
                     } else {
                         c.push_str("[\n");
                         for (m, s) in a.iter().enumerate() {
-                            c.push_str("        ");
+                            c.push_str(indent);
+                            c.push_str(indent);
                             json_dump_string(&mut c, s);
                             if m + 1 != a.len() {
                                 c.push(',');
                             }
                             c.push('\n');
                         }
-                        c.push_str("    ]");
+                        c.push_str(indent);
+                        c.push(']');
                     }
                 }
             }

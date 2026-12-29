@@ -1065,9 +1065,12 @@ impl PartialEq for TreeSupportSettings {
 
 // TreeSupportCommon.hpp:582-595
 // inline void tree_supports_show_error(std::string_view message, bool critical)
-pub fn tree_supports_show_error(_message: &str, _critical: bool) {
+pub fn tree_supports_show_error(message: &str, critical: bool) {
     // todo Remove!  ONLY FOR PUBLIC BETA!!
     // printf("Error: %s, critical: %d\n", message.data(), int(critical));
+    if crate::engine::engine().tree_support_errors_are_printed() && crate::faithful_gate("TREE_SUPPORT_ERRORS_PRINTED") {
+        println!("Error: {message}, critical: {}", i32::from(critical));
+    }
     // The TREE_SUPPORT_SHOW_ERRORS_WIN32 block (TreeSupportCommon.hpp:585-594)
     // is a Win32 MessageBoxA path and is intentionally not ported (not wasm-safe,
     // and `#ifdef`-guarded off in the reference build).

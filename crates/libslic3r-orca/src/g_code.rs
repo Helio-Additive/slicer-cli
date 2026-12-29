@@ -6,12 +6,14 @@
 pub(crate) mod do_export;
 mod belt;
 pub(crate) mod extrude;
+pub(crate) mod mass_locator;
 mod nozzle_placeholders;
 mod pellet_routing;
 mod placeholder_parser_integration;
 mod process_layer;
 mod timelapse;
 mod travel;
+pub(crate) use travel::sanitize_instance_name;
 mod wipe;
 pub(crate) mod wipe_tower_integration;
 
@@ -251,9 +253,9 @@ pub struct GCode<'a> {
     m_last_processor_extrusion_role: ExtrusionRole,
     /// How many times will change_layer() be called?
     /// change_layer() will update the progress bar.
-    m_layer_count: u32,
+    pub(crate) m_layer_count: u32,
     /// Progress bar indicator. Increments from -1 up to layer_count.
-    m_layer_index: i32,
+    pub(crate) m_layer_index: i32,
     /// Current layer processed. In sequential printing mode, only a single copy will be printed.
     /// In non-sequential mode, all its copies will be printed.
     pub(crate) m_layer: Option<&'a Layer>,
@@ -300,6 +302,8 @@ pub struct GCode<'a> {
     /// Index of a last object copy extruded.
     m_last_obj_copy: (Option<usize>, Point),
     m_timelapse_warning_code: i32,
+    /// The filaments of every layer in the order they print.
+    m_sorted_layer_filaments: Vec<Vec<u32>>,
     m_support_traditional_timelapse: bool,
     pub(crate) m_timelapse_pos_picker: Option<TimelapsePosPicker<'a>>,
     /// Whether the template of the photo names a result of the picker, which is costly (GCode.cpp:3431-3437).
@@ -407,6 +411,7 @@ impl<'a> GCode<'a> {
             m_second_layer_things_done: false,
             m_last_obj_copy: (None, Point::new(i64::MAX, i64::MAX)),
             m_timelapse_warning_code: 0,
+            m_sorted_layer_filaments: Vec::new(),
             m_support_traditional_timelapse: true,
             m_timelapse_pos_picker: None,
             m_timelapse_uses_pos: false,

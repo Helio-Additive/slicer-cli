@@ -83,6 +83,11 @@ fn is_settings_form(value: &Value) -> bool {
 /// The value of an option in the form of a settings file: a list for an option of several values.
 fn settings_form(config: &DynamicPrintConfig, key: &str) -> Option<Value> {
     let option = config.option(key)?;
+    if crate::faithful_gate("SETTINGS_IN_FULL") {
+        if let Some(value) = super::numbers_in_full(option).ok().flatten() {
+            return Some(value);
+        }
+    }
     match option.as_vector_base().and_then(|vec| vec.vserialize().ok()) {
         Some(items) => Some(items.into()),
         None => ConfigBase::opt_serialize(config, key).ok().map(Value::String),
@@ -197,7 +202,7 @@ impl BaseSettings {
 /// Gate MESH_STATE_FACTS (faithful): the facets the STL import dropped, which the engines no longer count
 /// (cli_model_load.cpp 806-812), and the edges and points that make a closed mesh no solid body, named apart from the
 /// open edges (838-859). `=0`: the reports of the front end before them.
-pub(super) fn note_mesh_state(object: &ModelObject, path: &str, name: &str) {
+pub fn note_mesh_state(object: &ModelObject, path: &str, name: &str) {
     let mesh = object.raw_mesh();
     let stats = mesh.stats();
     let fixed = &stats.repaired_errors;

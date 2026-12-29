@@ -80,13 +80,15 @@ pub struct Tree {
     // The balanced tree storage - nodes addressed implicitly using power of two rule
     // AABBTreeIndirect.hpp:213
     nodes: Vec<Node>,
+    /// Whether this is a `Tree3f`, whose boxes are floats held as doubles.
+    floats: bool,
 }
 
 impl Tree {
     // Create an empty tree
     // AABBTreeIndirect.hpp:74
     pub fn new() -> Self {
-        Self { nodes: Vec::new() }
+        Self { nodes: Vec::new(), floats: false }
     }
 
     // Clear the tree
@@ -211,7 +213,11 @@ impl Tree {
 
         // Find dimension with maximum extent
         // AABBTreeIndirect.hpp:138-139
-        let size = bbox.size();
+        let mut size = bbox.size();
+        if self.floats {
+            // `bbox.diagonal()` of a `Tree3f` is a float: two sides that are equal as floats split along the first.
+            size = Point3F::new(f64::from(size.x as f32), f64::from(size.y as f32), f64::from(size.z as f32));
+        }
         let dimension = if size.x >= size.y && size.x >= size.z {
             0
         } else if size.y >= size.z {
@@ -701,9 +707,8 @@ fn cross_product(a: &Point3F, b: &Point3F) -> Point3F {
 /// Dot product of two 3D vectors
 /// AABBTreeIndirect.hpp:324 (inline)
 fn dot_product(a: &Point3F, b: &Point3F) -> f64 {
-    // `Vec3d::dot` as `fma(a.z, b.z, a.x * b.x + a.y * b.y)` (the order found
-    // for `Vec3f`, R880).
-    a.z.mul_add(b.z, a.x * b.x + a.y * b.y)
+    // `Vec3d::dot` in the order of the engine's Eigen
+    crate::geometry::geometry::eigen::vec3d_dot(&[a.x, a.y, a.z], &[b.x, b.y, b.z])
 }
 
 // ---------------------------------------------------------------------------
@@ -843,6 +848,8 @@ fn build_aabb_tree_over_indexed_triangle_set_impl(vertices: &[Point3F], faces: &
     // C++: out.build(std::move(input));
     // C++: return out;
     let mut tree = Tree::new();
+    // AABB_FLOAT_DIAGONAL (on unless =0): =0 splits a `Tree3f` along the longest side in double.
+    tree.floats = mode == CentroidMode::Float && crate::faithful_gate("AABB_FLOAT_DIAGONAL");
     tree.build(input);
     tree
 }
@@ -1813,10 +1820,10 @@ pub fn build_aabb_tree_over_indexed_triangle_set_f(vertices: &[Vec3f], faces: &[
     out
 }
 
-/// `Vec3f::dot`, `fma(a.z, b.z, a.x * b.x + a.y * b.y)` (R880)
+/// `Vec3f::dot` in the order of the engine's Eigen
 #[inline]
 fn dot_f(a: &Vec3f, b: &Vec3f) -> f32 {
-    a.z.mul_add(b.z, a.x * b.x + a.y * b.y)
+    crate::geometry::geometry::eigen::vec3f_dot(&[a.x, a.y, a.z], &[b.x, b.y, b.z])
 }
 
 /// AABBTreeIndirect.hpp:473-521 `closest_point_to_triangle` with `Vector = Vec3f`

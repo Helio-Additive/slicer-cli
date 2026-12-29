@@ -105,7 +105,7 @@ impl WipeTowerIntegration<'_> {
     /// GCode.cpp:1272-1473: the keys of `change_filament_gcode`.
     fn change_filament_config(
         &self, gcodegen: &GCode<'_>, tcr: &ToolChangeResult, change: &FilamentChange, z: f64, tool_change_start_pos: Vec2f, wipe_avoid_perimeter: bool,
-    ) -> DynamicConfig {
+    ) -> ExportResult<DynamicConfig> {
         let &FilamentChange { old_filament_id, old_extruder_id, new_filament_id, new_extruder_id } = change;
         let print = gcodegen.print;
         let full_config = &gcodegen.m_config;
@@ -170,7 +170,7 @@ impl WipeTowerIntegration<'_> {
             float("toolchange_z", z);
             // set volumetric speed of outer wall ,ignore per obejct,just use default setting
             let new_extruder = gcodegen.get_extruder_id(new_filament_id as u32);
-            float("outer_wall_volumetric_speed", gcodegen.get_outer_wall_volumetric_speed(new_filament, new_fi, new_extruder) as f64);
+            float("outer_wall_volumetric_speed", gcodegen.get_outer_wall_volumetric_speed(new_filament, new_fi, new_extruder)? as f64);
             // Bambu Studio's names for the wait position, used by its profiles, are those of the center.
             let stop_pos = self.tool_change_wait_pos(gcodegen, tool_change_start_pos);
             for name in ["wipe_tower_wait_pos", "wipe_tower_center_pos"] {
@@ -225,7 +225,7 @@ impl WipeTowerIntegration<'_> {
         config.set_key_value("flush_volumetric_speeds", Box::new(ConfigOptionFloats::from_values(flush_v_speed)));
         config.set_key_value("flush_temperatures", Box::new(ConfigOptionInts::from_values(flush_temps)));
         config.set_key_value("filament_cooling_before_tower", Box::new(ConfigOptionFloats::from_values(columns.iter().map(cooling).collect())));
-        config
+        Ok(config)
     }
 
     /// GCode.cpp:1102-1681. `z` is -1 to print at the current height.
@@ -373,7 +373,7 @@ impl WipeTowerIntegration<'_> {
         let need_travel_after_change_filament_gcode = !change_filament_gcode.is_empty();
         if need_travel_after_change_filament_gcode {
             let change = FilamentChange { old_filament_id: old_filament as i32, old_extruder_id: old_extruder_id as i32, new_filament_id, new_extruder_id };
-            let config = self.change_filament_config(gcodegen, tcr, &change, z, tool_change_start_pos, is_used_travel_avoid_perimeter);
+            let config = self.change_filament_config(gcodegen, tcr, &change, z, tool_change_start_pos, is_used_travel_avoid_perimeter)?;
             toolchange_gcode_str = gcodegen.placeholder_parser_process("change_filament_gcode", &change_filament_gcode, new_filament, Some(&config));
             check_add_eol(&mut toolchange_gcode_str);
             // Type1 wipe tower path (every BBL printer): bracket the same way set_extruder() does,

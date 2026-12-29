@@ -33,17 +33,17 @@ pub const SMOOTH_SPEED_STEP: f64 = 10.0;
 // GCode.cpp:89 — static const double not_split_length = scale_(1.0);
 #[inline]
 pub fn not_split_length() -> f64 {
-    crate::libslic3r::scale(1.0) as f64
+    crate::libslic3r::scale_macro(1.0)
 }
 // GCode.cpp:90 — static const double max_step_length = scale_(1.0); // cut path if the path too long
 #[inline]
 pub fn max_step_length() -> f64 {
-    crate::libslic3r::scale(1.0) as f64 // cut path if the path too long
+    crate::libslic3r::scale_macro(1.0) // cut path if the path too long
 }
 // GCode.cpp:91 — static const double min_step_length = scale_(0.4); // cut step
 #[inline]
 pub fn min_step_length() -> f64 {
-    crate::libslic3r::scale(0.4) as f64 // cut step
+    crate::libslic3r::scale_macro(0.4) // cut step
 }
 
 // GCode.cpp:218
@@ -12016,7 +12016,7 @@ pub fn get_outer_wall_volumetric_speed(
     extruder_id: i32,
     filament_config_idx: usize,
 ) -> f32 {
-    get_outer_wall_volumetric_speed_of_print(config, config, config, config, filament_id, extruder_id, filament_config_idx)
+    get_outer_wall_volumetric_speed_of_print(config, config, config, config, filament_id, extruder_id, filament_config_idx).unwrap_or(0.0)
 }
 
 /// [`get_outer_wall_volumetric_speed`] with the configurations it reads apart: `print.config()`,
@@ -12029,7 +12029,7 @@ pub fn get_outer_wall_volumetric_speed_of_print(
     filament_id: i32,
     extruder_id: i32,
     filament_config_idx: usize,
-) -> f32 {
+) -> crate::flow::FlowResult<f32> {
     use crate::config::ConfigOptionFloat;
     let filament_max_volumetric_speed =
         pp_get_at(&pp_floats(config, "filament_max_volumetric_speed"), filament_config_idx) as f32;
@@ -12057,14 +12057,14 @@ pub fn get_outer_wall_volumetric_speed_of_print(
     }
     let layer_height = pp_float(config, "layer_height").unwrap_or(0.0);
     let mm3_per_mm = crate::flow::Flow::new(outer_wall_line_width as f64, layer_height, nozzle_diameter as f64)
-        .and_then(|f| f.mm3_per_mm())
-        .unwrap_or(0.0);
+        .and_then(|f| f.mm3_per_mm());
+    let mm3_per_mm = if crate::faithful_gate("OUTER_WALL_FLOW_THROWS") { mm3_per_mm? } else { mm3_per_mm.unwrap_or(0.0) };
     let outer_wall_speed = pp_get_at(&pp_floats(default_region_config, "outer_wall_speed"), extruder_id.max(0) as usize) as f32;
     let mut outer_wall_volumetric_speed = (outer_wall_speed as f64 * mm3_per_mm) as f32;
     if outer_wall_volumetric_speed > filament_max_volumetric_speed {
         outer_wall_volumetric_speed = filament_max_volumetric_speed;
     }
-    outer_wall_volumetric_speed
+    Ok(outer_wall_volumetric_speed)
 }
 
 /// `ConfigOptionVector<T>::get_at` (Config.hpp): the value at `i`, or the first one past the end.
@@ -16274,7 +16274,7 @@ pub mod gcode_class {
 
     /// `boost::beast::detail::base64::encode` (boost/beast/core/detail/base64.ipp): the standard
     /// alphabet, `=` padding.
-    fn base64_encode(src: &[u8]) -> String {
+    pub(crate) fn base64_encode(src: &[u8]) -> String {
         const TAB: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut out = String::with_capacity(4 * src.len().div_ceil(3));
         let mut i = 0;
@@ -16906,6 +16906,8 @@ pub mod gcode_class {
         pub m_objsWithBrim: std::collections::BTreeSet<usize>,
         /// `std::set<ObjectID> m_objSupportsWithBrim`: indicates the objs' supports with brim
         pub m_objSupportsWithBrim: std::collections::BTreeSet<usize>,
+        /// What `thumbnail_cb` of `_do_export` draws: the pictures of the plate for a printer that shows them.
+        pub m_thumbnails: Vec<crate::gcode::thumbnail_data::ThumbnailData>,
     }
 
     impl<'a> Default for GCode<'a> {
@@ -17004,6 +17006,7 @@ pub mod gcode_class {
                 m_last_obj_copy: None,
                 m_objsWithBrim: Default::default(),
                 m_objSupportsWithBrim: Default::default(),
+                m_thumbnails: Vec::new(),
             }
         }
 
@@ -18685,6 +18688,25 @@ pub mod gcode_class {
             }
         }
         instances
+    }
+
+    /// What `Print::validate` leaves on the instances of a print by object (Print.cpp:1022-1024 and 1075; OrcaSlicer 1118-1120 and
+    /// 1166; Snapmaker Orca 1334-1336 and 1382): `ModelInstance::arrange_order` counts them in the order of the objects in the
+    /// model. Gate SEQUENTIAL_ORDER_OF_OBJECTS (`=0`: in the order of the instances' ids, as before, which is another one after an
+    /// arrangement of the whole project).
+    pub fn number_instances_by_object(print: &mut crate::print::faithful::Print) {
+        if !crate::faithful_gate("SEQUENTIAL_ORDER_OF_OBJECTS") {
+            sort_object_instances_by_model_order(print, true);
+            return;
+        }
+        let mut instances: Vec<(usize, usize)> = Vec::new();
+        for print_object in print.objects() {
+            instances.extend(print_object.m_instances.iter().map(|instance| (print_object.m_model_object, instance.model_instance)));
+        }
+        crate::clipper::libcxx_sort(&mut instances, |l, r| l.0 < r.0);
+        for (k, (object, instance)) in instances.into_iter().enumerate() {
+            print.m_model.objects[object].instances[instance].arrange_order = k as i32 + 1;
+        }
     }
 
     /// GCode.cpp:2420-2452 `std::vector<const PrintInstance*> sort_object_instances_by_model_order(const

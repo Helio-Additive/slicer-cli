@@ -127,7 +127,8 @@ fn conformal_fill_surface(
     }
     // Fill.cpp:787-789
     f.link_max_length = link_max_length;
-    f.loop_clipping = crate::scale(params.flow.nozzle_diameter() * 0.15);
+    // `coord_t(scale_(nozzle_diameter) * LOOP_CLIPPING_LENGTH_OVER_NOZZLE_DIAMETER)`
+    f.loop_clipping = (crate::libslic3r::scale_macro(params.flow.nozzle_diameter()) * 0.15) as crate::Coord;
     // Fill.cpp:844 — f->spacing = surface_fill.params.spacing;
     f.spacing = params.spacing;
     // Fill.cpp:791-811 — the FillParams.
@@ -475,6 +476,18 @@ pub struct LayerRegion {
     pub(crate) print_config: Option<Arc<crate::print_config::PrintConfig>>,
 }
 
+/// `layerm->flow(frExternalPerimeter).scaled_width() / 10.f`
+pub(crate) fn tenth_of_external_perimeter(lm: &LayerRegion, layer_height: f64) -> Result<f32> {
+    Ok(lm.flow(crate::flow::FlowRole::ExternalPerimeter, layer_height)?.scaled_width() as f32 / 10.)
+}
+
+/// The coverage of an upper layer without the parts that hide nothing below them (`Layer::part_limited_transparent`):
+/// `opening_ex(diff_ex(covering, transparent, ApplySafetyOffset::Yes), offset)`.
+pub(crate) fn without_transparent(covering: &[crate::geometry::ExPolygon], transparent: &[crate::geometry::ExPolygon], offset: f32) -> ExPolygons {
+    use crate::perimeter_generator::pgcu;
+    pgcu::opening_ex(&pgcu::diff_ex(covering, transparent, crate::clipper_utils::ApplySafetyOffset::Yes), offset)
+}
+
 /// R934 Layer.cpp:284-361 `generate_region_perimeters`, the lambda of `Layer::make_perimeters` that
 /// runs a region's walls (BBS multi-diameter adaptive layer height): a region inside a band is extruded on
 /// the group top only, at the height of the whole band. `get_layer(i)` stands for
@@ -532,7 +545,12 @@ pub fn generate_region_perimeters<'a>(
             }
         }
         // union_ex(const Polygons&) with pftNonZero (ClipperUtils.hpp)
-        upper_slices = Some(crate::clipper_utils::union_ex_clib(&upper_footprint, 1));
+        let footprint = crate::clipper_utils::union_ex_clib(&upper_footprint, 1);
+        // Layer.cpp:335-342: the same shadow-free coverage as in Layer::make_perimeters.
+        upper_slices = Some(match &get_layer(top_idx).part_limited_transparent {
+            transparent if transparent.is_empty() => footprint,
+            transparent => without_transparent(&footprint, transparent, tenth_of_external_perimeter(lm, layer_height)?),
+        });
     }
 
     // Layer.cpp:325-356
@@ -1620,7 +1638,7 @@ impl LayerRegion {
             // (PerimeterGenerator.cpp:911). ExPolygon::douglas_peucker takes the
             // *scaled* tolerance directly (forwards to MultiPoint::_douglas_peucker
             // without rescale), so scale print_config.resolution here.
-            let scaled_resolution = crate::scale(print_config.resolution) as f64;
+            let scaled_resolution = crate::libslic3r::scale_macro(print_config.resolution);
             let surface_simplify_resolution = if config.fuzzy_skin_type
                 == crate::region_config::FuzzySkinType::None
                 && (print_config.arc_fitting_enabled
@@ -2366,6 +2384,9 @@ pub struct Layer {
     /// Layer.hpp of OrcaSlicer, `lslices_separated_component_ids`: the connected body of the object each island of `lslices` is
     /// of, an index into `PrintObject::separated_body_bboxes`. Empty when the bodies do not matter.
     pub lslices_separated_component_ids: Vec<usize>,
+    /// Layer.hpp:189 of Bambu Studio: what lies above this layer of the parts that keep their colours to themselves
+    /// (`cross_part_color_penetration` off) and hides nothing below it (`PrintObject::build_part_limited_transparent()`).
+    pub part_limited_transparent: ExPolygons,
 
     /// Layer.hpp:168-170. R631: these were `Polygons`/`Vec<(Polygon, u32)>`;
     /// C++ declares `ExPolygons` and `vector<pair<ExPolygon, int>>`, and the
@@ -2395,6 +2416,9 @@ pub struct Layer {
     /// `SupportLayer::support_type == stInnerTree` (Layer.hpp `enum SupportInnerType`): a layer of
     /// `PrintObject::add_tree_support_layer()`, so not one of an organic tree.
     pub support_inner_tree: bool,
+
+    /// `SupportLayer::interface_id()` of a support layer.
+    pub support_interface_id: usize,
 
     /// `Layer::lslices` of a support layer, which only the layers of `TreeSupport::draw_circles()` have (those below the
     /// brim and the skirt): the live support layer keeps `SupportLayer::support_islands` in `lslices`.
@@ -2451,6 +2475,7 @@ impl Layer {
             lslices_extrudable: ExPolygons::new(),
             lslices_bboxes: Vec::new(),
             lslices_separated_component_ids: Vec::new(),
+            part_limited_transparent: ExPolygons::new(),
             loverhangs: ExPolygons::new(),
             loverhangs_with_type: Vec::new(),
             loverhangs_bbox: BoundingBox::empty(),
@@ -2460,6 +2485,7 @@ impl Layer {
             regions: Vec::new(),
             support_fills: None,
             support_inner_tree: false,
+            support_interface_id: 0,
             support_lslices: Vec::new(),
             object_config: None,
             object_bounding_box: None,
@@ -2495,6 +2521,14 @@ impl Layer {
     /// Layer.hpp:205
     pub fn set_id(&mut self, id: usize) {
         self.id = id;
+        // LAYER_ID_OF_REGIONS (faithful): a region of the C++ asks its layer (`m_layer->id()`, LayerRegion.cpp 28), so
+        // its number moves with the layer's. `=0`: the regions keep the number they were made with, so the first layer
+        // left after empty bottom layers were removed (PrintObjectSlice.cpp 1046-1053) had the walls of a later one.
+        if crate::faithful_gate("LAYER_ID_OF_REGIONS") {
+            for region in &mut self.regions {
+                region.set_layer_id(id);
+            }
+        }
     }
 
     /// R1031: record the id of the object's first layer (`object()->get_layer(0)->id()`), set by the raft lift.
@@ -2608,6 +2642,11 @@ impl Layer {
     /// Layer.hpp:218
     pub fn get_region_mut(&mut self, idx: usize) -> Option<&mut LayerRegion> {
         self.regions.get_mut(idx)
+    }
+
+    /// The extrusions of the infill of every region, which the export chains.
+    pub fn infill_entities(&self) -> impl Iterator<Item = &crate::extrusion_entity::ExtrusionEntityType> {
+        self.regions().iter().flat_map(|region| region.fills.entities.iter().chain(&region.thin_fills.entities))
     }
 
     /// Get all regions
@@ -2820,6 +2859,17 @@ impl Layer {
         let height = self.height;
         let id = self.id;
 
+        // Layer.cpp:232-244: parts that limit color penetration to themselves cast no shadow on the other parts
+        // below them, but still cover their own material: use the shadow-free upper coverage
+        // so top-only walls are not drawn around their footprint on the layer underneath.
+        let no_shadow_upper_slices = match self.regions.first() {
+            Some(LayerRegion { upper_slices: Some(upper), .. }) if !self.part_limited_transparent.is_empty() => {
+                let opening_r = tenth_of_external_perimeter(&self.regions[0], height)?;
+                Some(without_transparent(upper, &self.part_limited_transparent, opening_r))
+            }
+            _ => None,
+        };
+
         // Layer.cpp:205
         // C++: std::vector<unsigned char> done(m_regions.size(), false);
         let mut done = vec![false; self.regions.len()];
@@ -2947,6 +2997,7 @@ impl Layer {
                 let shared = MakePerimetersArgs {
                     perimeter_regions: Arc::new(perimeter_regions),
                     slice_z: self.slice_z,
+                    upper_slices_override: no_shadow_upper_slices.clone(),
                     ..MakePerimetersArgs::plain()
                 };
 
@@ -4090,7 +4141,7 @@ impl Layer {
                 //   * LOOP_CLIPPING_LENGTH_OVER_NOZZLE_DIAMETER), const = 0.15
                 //   (libslic3r.h:62).
                 let loop_clipping =
-                    crate::scale(surface_fill.params.flow.nozzle_diameter() * 0.15);
+                    (crate::libslic3r::scale_macro(surface_fill.params.flow.nozzle_diameter()) * 0.15) as crate::Coord;
 
                 // Fill.cpp:700-712 — the FillParams the filler reads.
                 let mut fp = crate::fill::FillParams::new();
@@ -5079,7 +5130,7 @@ impl Layer {
                         }
                         // FillGyroid.cpp:188-195 — drop very small bits, but keep lines that
                         // connect thin walls: minlength = scale_(0.8 * this->spacing).
-                        let minlength = crate::scale(0.8 * raw_line_spacing);
+                        let minlength = crate::libslic3r::scale_macro(0.8 * raw_line_spacing);
                         clipped_pls
                             .into_iter()
                             .filter(|pl| pl.length() >= minlength as f64)

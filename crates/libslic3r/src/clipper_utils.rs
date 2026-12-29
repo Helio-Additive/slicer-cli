@@ -702,6 +702,7 @@ const CLIB_MITER_LIMIT: f64 = 3.0;
 
 #[inline]
 fn assert_i32_scaled(v: Coord) {
+    crate::clipper::range_test(v);
     debug_assert!(
         v >= i32::MIN as i64 && v <= i32::MAX as i64,
         "clib offset: scaled coordinate {v} out of i32 range (ClipperLib is \
@@ -3389,6 +3390,8 @@ pub fn intersection_pl_clib(polylines: &[Polyline], clip: &[ExPolygon]) -> Vec<P
         }
         subject_lens.push(pl.points.len() as i32);
         for p in &pl.points {
+            assert_i32_scaled(p.x);
+            assert_i32_scaled(p.y);
             subject_xy.push(p.x as i32);
             subject_xy.push(p.y as i32);
         }

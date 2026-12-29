@@ -1,7 +1,7 @@
 //! GCode.cpp:4833-5167 and 5174-7163: one layer of the print, its extrusions grouped by extruder, object and island.
 //!
-//! FIDELITY-NOTE: the parts of `process_layer` for the calibration prints are left out. The export refuses a print that uses
-//! them (do_export.rs). The pointillism of mixed filaments is switched off in the C++ itself:
+//! FIDELITY-NOTE: the parts of `process_layer` for the calibration prints the command line has no name for are left out
+//! (GCode.cpp:5494-5503, 5513-5553: speeds, input shaping and junction deviation). The pointillism of mixed filaments is switched off in the C++ itself:
 //! `pointillism_sequence_for_row_for_gcode` (GCode.cpp:4553-4618) returns nothing, its body is in `#if 0`.
 
 use super::extrude::{entity_role, Region};
@@ -442,7 +442,7 @@ impl<'a> GCode<'a> {
 
         self.m_avoid_crossing_perimeters.use_external_mp(true);
         let previous = if skirt_done.len() == 1 { 0.0 } else { skirt_done[skirt_done.len() - 2] };
-        let layer_skirt_flow = print.skirt_flow()?.with_height((skirt_done[skirt_done.len() - 1] - previous) as f32 as f64).map_err(|e| e.to_string())?;
+        let layer_skirt_flow = print.skirt_flow()?.with_height((skirt_done[skirt_done.len() - 1] - previous) as f32 as f64)?;
         let mm3_per_mm = layer_skirt_flow.mm3_per_mm().map_err(|e| format!("{e:?}"))?;
         // Decide where to start looping:
         // - If it's the first layer or if we do NOT want a single-wall skirt/draft shield, start from loops.first (all loops).
@@ -956,6 +956,8 @@ impl<'a> GCode<'a> {
         // BBS: set layer time fan speed after layer change gcode
         gcode += ";_SET_FAN_SPEED_CHANGING_LAYER\n";
 
+        gcode += &self.calibration_layer_gcode(print_z);
+
         self.first_and_second_layer_settings(&mut gcode, first_layer);
 
         if single_object_instance_idx.is_none() {
@@ -1071,7 +1073,13 @@ impl<'a> GCode<'a> {
                         // Sequential (by-object) mode invokes process_layer once per object,
                         // so only brims of the objects printed in this pass may be consumed
                         // here; brims of later objects are emitted when their own pass starts.
-                        let printed_in_this_pass = layers.iter().any(|layer_to_print| layer_to_print.object_idx == object_idx);
+                        // `layer_to_print.object()` (GCode.cpp 6917-6920) is the object the layer was made for: the brim of
+                        // one that takes the layers of an equal object comes with its first extrusions, below.
+                        // SHARED_OBJECT_BRIM (on unless =0): =0 takes the object that is printed.
+                        let printed_in_this_pass = layers.iter().any(|layer_to_print| {
+                            let printed = layer_to_print.object_idx;
+                            object_idx == if libslic3r::faithful_gate("SHARED_OBJECT_BRIM") { print.live.object_of_layers(printed) } else { printed }
+                        });
                         // Each brim is owned by its object's first-layer wall extruder
                         // (object_extruder_map, 1-based). Emit a brim only in its owner's
                         // iteration so every brim is printed with its own filament; brims

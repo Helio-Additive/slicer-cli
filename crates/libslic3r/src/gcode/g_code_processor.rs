@@ -2240,6 +2240,8 @@ pub struct MoveVertex {
     pub interpolation_points: Vec<[f32; 3]>,
     pub object_label_id: i32,
     pub print_z: f32,
+    /// `internal_only` of OrcaSlicer: a vertex added inside a move to show its acceleration.
+    pub internal_only: bool,
 }
 
 impl Default for MoveVertex {
@@ -2269,6 +2271,7 @@ impl Default for MoveVertex {
             interpolation_points: Vec::new(),
             object_label_id: -1,
             print_z: 0.0,
+            internal_only: false,
         }
     }
 }
@@ -2387,6 +2390,16 @@ pub struct GCodeProcessorResult {
     /// GCodeProcessor.hpp:326-327 `std::vector<unsigned int> directly_used_filaments;`: 0-based physical filament
     /// slots used directly on the plate.
     pub directly_used_filaments: Vec<u32>,
+}
+
+impl GCodeProcessorResult {
+    /// A copy without the moves, which are the bulk of the result and which nothing after the export reads.
+    pub fn clone_without_moves(&mut self) -> Self {
+        let moves = std::mem::take(&mut self.moves);
+        let kept = self.clone();
+        self.moves = moves;
+        kept
+    }
 }
 
 impl Default for GCodeProcessorResult {
@@ -4845,8 +4858,11 @@ impl GCodeProcessor {
                 }
             }
 
+            // `max_allowable_speed(-acceleration, ...)`: of an arc the acceleration before the axes limit it
+            // (GCodeProcessor.cpp:5244, 5307), which only `block.acceleration` has.
+            let v_acceleration = if crate::faithful_gate("ARC_ENTRY_ACCELERATION") { acceleration } else { block.acceleration };
             let v_allowable =
-                max_allowable_speed(-block.acceleration, safe_feedrate, block.distance);
+                max_allowable_speed(-v_acceleration, safe_feedrate, block.distance);
             block.feedrate_profile.entry = vmax_junction.min(v_allowable);
             block.max_entry_speed = vmax_junction;
             block.flags.nominal_length = block.feedrate_profile.cruise <= v_allowable;
@@ -7289,6 +7305,7 @@ impl GCodeProcessor {
             interpolation_points: self.m_interpolation_points.clone(),
             object_label_id: self.m_object_label_id,
             print_z: self.m_print_z,
+            internal_only: false,
         };
         self.m_result.moves.push(move_vertex);
 

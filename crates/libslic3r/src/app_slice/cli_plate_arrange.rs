@@ -263,7 +263,7 @@ pub fn bambu_prime_tower_box(model: &Model, config: &DynamicPrintConfig, plate_i
         extruder_count,
         filaments,
         boolean("enable_wrapping_detection").unwrap_or(false),
-        &bed.plate_box,
+        Some(&bed.plate_box),
         &bed.exclude_boxes,
         true,
         &[],
@@ -445,15 +445,25 @@ pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintC
                 return Err(tower_refused(CLI_OBJECTS_PARTLY_INSIDE, &misfit));
             }
             let mut detail = format!(
-                "Object '{}' ({}) crosses the edge of the {} bed. Give --arrange 1 to re-arrange the plate on this bed, or use a \
-                 printer with a bigger bed.",
+                "Object '{}' ({}) crosses the edge of the {} bed.{}",
                 object.name,
                 object_size_text(&object.instance_bounding_box(i, false)),
-                cli_bed_size_text(config)
+                cli_bed_size_text(config),
+                if run.arranged {
+                    " Use a printer with a bigger bed."
+                } else if run.from_list {
+                    " Set need_arrange for this plate in the assemble list, or use a printer with a bigger bed."
+                } else {
+                    " Give --arrange 1 to re-arrange the plate on this bed, or use a printer with a bigger bed."
+                }
             );
             if crate::faithful_gate("CLI_BED_FIT_ADVICE") {
                 if let Some(turn) = cli_bed_fit::oversized_fitting_z_rotation(object, i, config) {
-                    let turned_fits = |turned: &mut Model| passes_bed_checks(turned, config, &build_volume, extruder_count);
+                    // A replay keeps the run's own --arrange 1 when it has one.
+                    let turned_fits = |turned: &mut Model| {
+                        (!run.arranged || cli_bed_fit::plate_arranges(turned, config, run, false))
+                            && passes_bed_checks(turned, config, &build_volume, extruder_count)
+                    };
                     let arrange_fits = || {
                         let mut plate = model.clone();
                         cli_bed_fit::plate_arranges(&mut plate, config, run, true) && passes_bed_checks(&mut plate, config, &build_volume, extruder_count)
@@ -478,6 +488,10 @@ pub(super) fn check_objects_inside_bed(model: &mut Model, config: &DynamicPrintC
             detail += &format!("Object '{}' is {};", object.name, object_size_text(&object_world_bbox(object)));
         }
         detail += &format!(" the bed is {}.", cli_bed_size_text(config));
+        // src/cli_plate_arrange.cpp:177-181, of OrcaSlicer (OrcaSlicer.cpp 6579-6586).
+        if run.says_arranged_without_rotations {
+            detail += " Arrange ran without rotations. If an object only fits the bed when rotated, pass --allow-rotations.";
+        }
         let event = serde_json::json!({"event": "plate_error", "tag": "NoObjectInsideBed", "message": detail});
         return Err(refused(CLI_NO_SUITABLE_OBJECTS, detail, event));
     }
@@ -584,4 +598,81 @@ fn extruder_reach_refusal(model: &Model, config: &DynamicPrintConfig, build_volu
         )
     };
     Some((sentence, blocked))
+}
+
+/// cli_plate_arrange.cpp:1271-1358 `assemble_tower_inside_plate` for a plate of an assemble list whose objects keep their places.
+pub(super) fn assemble_tower_inside_plate(model: &Model, config: &mut DynamicPrintConfig, plate_index: usize) {
+    if !crate::engine::engine().front_end_assemble_tower_inside_plate(model, config, plate_index) {
+        super::cli_assemble_tower_inside_plate(config, model, plate_index, false, "");
+    }
+}
+
+/// cli_plate_arrange.cpp:1443-1575 `arrange_assemble_plate` (BambuStudio.cpp 5350-5502; OrcaSlicer.cpp 4606-4760): one plate of an
+/// assemble list with `need_arrange`. Unlike the general arrange, the tower starts at the default corner and is sized for the
+/// filaments the plate's objects use, measured over every object of the list (`global_model`), and the objects are only moved, never
+/// dropped to the bed.
+pub(super) fn arrange_assemble_plate(
+    model: &mut Model, config: &mut DynamicPrintConfig, plate_index: usize, filaments_count: usize, global_model: &Model,
+    switches: &super::run_steps::RunSwitches, allow_rotations: bool,
+) -> anyhow::Result<()> {
+    use crate::arrange::ArrangePolygons;
+    let area = super::cli_arrange_points(config, "printable_area");
+    if area.len() < 3 {
+        return Err(PostSliceRefusal::new(crate::utils::CLI_OBJECT_ARRANGE_FAILED, "The printer states no bed shape (printable_area).".to_owned()).into());
+    }
+    let bed = BoundingBoxf::new_from_points_slice(&area).size();
+
+    // Step 1: every instance of the plate's objects.
+    let (mut selected, mut unselected) = (ArrangePolygons::new(), ArrangePolygons::new());
+    let mut owners = Vec::new();
+    for (oi, object) in model.objects.iter().enumerate() {
+        for (ii, instance) in object.instances.iter().enumerate() {
+            let mut ap = super::cli_instance_arrange_poly(object, instance, config);
+            ap.itemid = selected.len() as i32;
+            selected.push(ap);
+            owners.push((oi, ii));
+        }
+    }
+    let on = |key: &str| config.option(key).and_then(|option| option.get_bool().ok()).unwrap_or(false);
+    let wrapping_detect = on("enable_wrapping_detection") && !super::cli_arrange_points(config, "wrapping_exclude_area").is_empty();
+    let several_filaments = !super::run_steps::prints_by_object(config) && filaments_count > 1;
+    if !on("belt_printer") && (several_filaments || wrapping_detect) {
+        let plate_size = match &area[..] {
+            [first, _, third, _, ..] => ((third.x - first.x) as i32, (third.y - first.y) as i32),
+            _ => (bed.x as i32, bed.y as i32),
+        };
+        let tower = crate::engine::engine()
+            .front_end_assemble_tower(global_model, config, plate_index, filaments_count, plate_size)
+            .unwrap_or_else(|| super::cli_plate_plan::assemble_tower_bambu(global_model, config, plate_index, filaments_count, plate_size));
+        unselected.push(tower.item(0));
+    }
+    super::cli_arrange_add_exclude_areas(&mut unselected, config, 0, 1);
+
+    // Step 2: the same settings as the general arrange.
+    let (mut params, beds) = super::cli_model_files_arrange_params(config, allow_rotations, &switches.arrange, &mut selected, &mut unselected);
+    super::cli_arrange_add_exclude_areas(&mut params.excluded_regions, config, crate::scale(1.0), 1);
+
+    // Step 3 and the landing check (BambuStudio.cpp 5476-5499; OrcaSlicer.cpp 4733-4756).
+    crate::arrange::arrange(&mut selected, &unselected, &beds, &params);
+    let off_bed: Vec<String> = selected.iter().filter(|ap| ap.bed_idx != 0).map(|ap| format!("'{}'", ap.name)).collect();
+    if !off_bed.is_empty() {
+        let detail = format!(
+            "These objects of the assemble list's plate {} do not fit on the {} bed together: {}. Give the plate fewer objects or smaller copies, or use a bigger printer.",
+            plate_index + 1,
+            cli_bed_size_text(config),
+            off_bed.join(", ")
+        );
+        return Err(super::ArrangeRefusal { detail, larger_than_bed: None }.into());
+    }
+    super::apply_arrange_polys(model, &selected, &owners);
+    let placed: Vec<(String, f64, f64)> = model
+        .objects
+        .iter()
+        .map(|object| {
+            let center = object_world_bbox(object).center();
+            (object.name.clone(), center.x, center.y)
+        })
+        .collect();
+    super::cli_emit_arranged_event(&placed, config);
+    Ok(())
 }

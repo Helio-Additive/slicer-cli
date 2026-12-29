@@ -18,7 +18,8 @@ settings that still differs.
     python3 scripts/parity/benchy_fuzz.py --out <folder> --export tests/rust-engine/data/benchy_settings.json.gz
 
 --export adds every reduced failure the folder ever had, and those of the folders --failures-of names, with the
-answer of this C++ program to the cases tests/rust-engine/benchy_settings.py checks.
+answer of this C++ program to the cases tests/rust-engine/benchy_settings.py checks. With --hand it adds these settings
+instead ('{}': the base alone) and keeps the model in the file, for tests/rust-engine/model_settings.py.
 
 A --printer may name several filaments ("PRINTER|PROCESS|FILAMENT|FILAMENT"): the infill of its base prints in the
 second and the solid infill in the third, the settings that name a filament are varied too, and a value of a filament's
@@ -34,7 +35,7 @@ Use a C++ program that runs on one worker thread: the engines' own output can de
 job whose C++ output is not the same twice is set aside as "cpp-varies". The answers of the C++ are kept in
 the folder (a hash per job), so a second run with a new Rust build slices only with Rust.
 """
-import argparse, concurrent.futures, gzip, hashlib, json, os, random, re, shutil, signal, subprocess, sys, threading, time, zipfile
+import argparse, base64, concurrent.futures, gzip, hashlib, json, os, random, re, shutil, signal, subprocess, sys, threading, time, zipfile
 import benchy_parts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -231,6 +232,9 @@ class Fuzz:
         for n, role in ((2, 'sparse_infill'), (3, 'solid_infill')):
             key = next((k for k in (role + '_filament', role + '_filament_id') if k in b), None)
             if key and n <= filaments_of(b): b[key] = str(n)
+        # a start G-code may draw random numbers, which differ from run to run: the lower bound stands for them
+        fixed = lambda x: [fixed(y) for y in x] if isinstance(x, list) else re.sub(r'\{\s*random\(\s*(-?[\d.]+)\s*,[^()]*\)\s*\}', r'\1', x) if isinstance(x, str) else x
+        b = {k: fixed(v) if 'gcode' in k else v for k, v in b.items()}
         json.dump(b, open(f, 'w'), indent=1, sort_keys=True); shutil.rmtree(w)
 
     # ---- one slice
@@ -450,9 +454,14 @@ class Fuzz:
     def export(self, path, folders):
         """The reduced failures of the folders with the answers of the C++ program, added to the file `path`."""
         data = json.loads(gzip.decompress(open(path, 'rb').read())) if os.path.exists(path) else {'bases': {}, 'cases': []}
-        whys = {(o['base'], json.dumps(o['why'], sort_keys=True)) for f in folders for o in map(json.loads, open(os.path.join(f, 'results.jsonl')))
+        whys = {(o['base'], json.dumps(o['why'], sort_keys=True)) for f in ([] if self.a.hand else folders) for o in map(json.loads, open(os.path.join(f, 'results.jsonl')))
                 if o.get('why') and self.bad(o['kind']) and o['base'] in self.base
                 and not any(k in UNSET_AT_ZERO and v.rstrip('%') == '0' for k, v in o['why'].items())}
+        model = ''
+        if self.a.hand:
+            whys = {(b, json.dumps(json.loads(h), sort_keys=True)) for b in self.base for h in self.a.hand}
+            model = os.path.basename(self.a.model)
+            data.setdefault('models', {})[model] = base64.b64encode(gzip.compress(open(self.a.model, 'rb').read(), mtime=0)).decode()
         parts, projects = self.a.route == 'parts', {}
         if parts:  # the mesh is not exported: the projects of the answers have the one the test makes of the model
             body = benchy_parts.of_stl(self.a.model)
@@ -471,9 +480,10 @@ class Fuzz:
                 bundle = self.bundle(base, hand); own = {k: v for k, v in hand.items() if k[0] == '+' or ':' in k}
                 if parts and data['bases'].get(name, {}).get('settings', self.base[base]) != self.base[base]: name += ' (project)'
                 data['bases'][name] = {**data['bases'].get(name, {}), 'engine': self.a.engine, 'settings': self.base[base], **({'project': projects[base]} if parts else {})}
-                case = {'base': name, 'settings': {k: bundle[k] for k in sorted(hand) if k not in own}, **({'parts': own} if parts else {}), **{k: c[k] for k in ('code', 'text', 'lines', 'hash') if c.get(k) not in (None, '')}}
-                data['cases'] = [o for o in data['cases'] if (o['base'], o['settings'], o.get('parts')) != (name, case['settings'], case.get('parts'))] + [case]
-        with open(self.a.model, 'rb') as f: data['model'] = hashlib.sha256(f.read()).hexdigest()
+                case = {**({'model': model} if model else {}), 'base': name, 'settings': {k: bundle[k] for k in sorted(hand) if k not in own}, **({'parts': own} if parts else {}), **{k: c[k] for k in ('code', 'text', 'lines', 'hash') if c.get(k) not in (None, '')}}
+                data['cases'] = [o for o in data['cases'] if (o.get('model', ''), o['base'], o['settings'], o.get('parts')) != (model, name, case['settings'], case.get('parts'))] + [case]
+        if not model:
+            with open(self.a.model, 'rb') as f: data['model'] = hashlib.sha256(f.read()).hexdigest()
         data['cases'].sort(key=lambda o: json.dumps(o, sort_keys=True))
         with open(path, 'wb') as f: f.write(gzip.compress(json.dumps(data, sort_keys=True).encode(), mtime=0))
         print(f"{len(data['cases'])} cases of {len(data['bases'])} bases in {path}")
@@ -534,6 +544,7 @@ def main():
     p.add_argument('--again', action='store_true', help='the jobs that did not pass, once more'); p.add_argument('--every', action='store_true', help='all the jobs of the folder, once more')
     p.add_argument('--route', choices=['model', 'saved', 'presets', 'flags', 'parts'], default='', help='see above (default: model)'); p.add_argument('--report', action='store_true')
     p.add_argument('--export', metavar='FILE', help='see above'); p.add_argument('--failures-of', action='append', default=[], metavar='FOLDER')
+    p.add_argument('--hand', action='append', default=[], metavar='JSON', help='with --export: see above; repeat for more')
     a = p.parse_args(); a.out = os.path.abspath(a.out); a.model = os.path.abspath(a.model); saved = os.path.join(a.out, 'run.json')
     global NO_THUMBNAILS
     NO_THUMBNAILS = a.no_thumbnails

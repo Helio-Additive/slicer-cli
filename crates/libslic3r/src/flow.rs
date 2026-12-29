@@ -82,9 +82,18 @@ impl FlowError {
     /// The error as `Print::process()` throws it (src/cli_plate_print.cpp:1594-1612): `typeid(e).name()` and `what()` of its
     /// exception. The exceptions of Flow.hpp:25-47 are `Slic3r::InvalidArgument`s, not `Slic3r::RuntimeError`s.
     pub(crate) fn thrown_by_process(self) -> crate::Error {
+        if let FlowError::Runtime(message) = self {
+            return crate::Error::ProcessRuntime(crate::exception::RuntimeError::new(message));
+        }
+        let (kind, message) = self.exception();
+        crate::Error::Process(crate::app_slice::ExportSlicingError { kind, message })
+    }
+
+    /// `typeid(e).name()`, or the name the command line has for the type, and `what()` of the exception.
+    pub fn exception(self) -> (&'static str, String) {
         use crate::app_slice::ExportSlicingError;
-        let (kind, message) = match self {
-            FlowError::Runtime(message) => return crate::Error::ProcessRuntime(crate::exception::RuntimeError::new(message)),
+        match self {
+            FlowError::Runtime(message) => ("RuntimeError", message),
             FlowError::NegativeSpacing => (
                 "N6Slic3r24FlowErrorNegativeSpacingE",
                 "Flow::spacing() produced negative spacing. Did you set some extrusion width too small?".to_owned(),
@@ -96,8 +105,7 @@ impl FlowError {
             FlowError::InvalidArgument(message) => (ExportSlicingError::INVALID_ARGUMENT, message),
             FlowError::MissingVariable(message) => ("N6Slic3r24FlowErrorMissingVariableE", message),
             FlowError::WithSpacing { kind, message } => (kind, message.to_owned()),
-        };
-        crate::Error::Process(ExportSlicingError { kind, message })
+        }
     }
 }
 

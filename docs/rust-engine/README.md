@@ -163,6 +163,27 @@ A plate of model files names the nozzle of each filament in result.json, as
 a project's does (`src/cli_plate_report.cpp` 152-183;
 `CLI_MODEL_FILES_NOZZLE_MAPS=0` leaves it out, as before).
 
+What a run does with its models and plates before it slices works as in the C++ program of each engine
+(`src/cli_run_steps.rs`, `src/cli_slice_plate.rs`, `cli_plate_plan.rs` and `cli_plate_arrange.rs` in
+`crates/libslic3r/src/app_slice/`): the transforms (`--scale`, `--rotate*`, `--convert-unit`, `--ensure-on-bed`,
+`--assemble`, `--orient`, OrcaSlicer's `--ground-*`), `--arrange` and its switches, `--repetitions`,
+`--clone-objects`, `--skip-objects`, `--plate`, the `--simplify*` flags, model files after a project,
+`--load-assemble-list`, `--import-positions`, `--load-custom-gcodes`, the `--calib-*` flags, `--layout`,
+`--layout-plan` and `layout capabilities`. `CLI_MODEL_STEP_FLAGS=0` refuses them by name as before. Not there yet:
+
+- STEP, SVG (OpenCascade) and glTF, FBX (Assimp) files, which need those libraries, and OrcaSlicer's `--repair`
+  (`MeshRepair.cpp`);
+- `--layout` without a bed on OrcaSlicer and Snapmaker Orca, where the nester of the port is 32-bit.
+
+`tests/rust-engine/model_steps.py` compares them with recorded answers of the three C++ programs.
+
+What a run writes beside its G-code works as in the C++ program of each engine, also after such steps
+(`src/cli_slice_export.rs`, `src/cli_plate_pictures.rs`): `--export-3mf` with the plate pictures, `--min-save` and
+`--skip-modified-gcodes`, `--export-stl`, `--export-stls`, `--export-slicedata` and `--load-slicedata`, and
+`--export-statistics`. `--export-settings` is still refused, and no `engine_log` event is told: it needs the log lines of
+every engine function in the port. `tests/rust-engine/run_outputs.py` compares the files with recorded answers of the three
+C++ programs.
+
 The files follow today's `slicer_cli` in what its front end adds to the
 engine's G-code: the header states the filament volume in cm³
 (`src/cli_plate_report.cpp` 237-279, `CLI_FILAMENT_VOLUME_CM3=0`), and the
@@ -497,6 +518,22 @@ Every difference that was found and fixed is kept as a regression test with the 
 
 ```sh
 python3 tests/rust-engine/benchy_settings.py target/release/slicer_cli-rust --model tests/rust-engine/fixtures/3DBenchy.stl
+```
+
+The same script runs over other models (`--model`) and any shipped printer, process and filaments. What such runs found is in
+`tests/rust-engine/model_settings.py`, with the models in its data file; `--export <file> --hand '{"enable_support": "1"}'`
+adds a case there (`--hand '{}'` the preset alone), with the answer of the C++ program.
+
+```sh
+python3 tests/rust-engine/model_settings.py target/release/slicer_cli-rust
+```
+
+Runs of several objects with plate actions (`--clone-objects`, `--arrange`, `--rotate-y`, `--ensure-on-bed`, ...) are in
+`tests/rust-engine/model_scenes.py`. Its `--record` takes the C++ program and writes the program's answer; the events
+name warnings that need the `resources` of every engine beside `slicer_cli-rust`.
+
+```sh
+python3 tests/rust-engine/model_scenes.py target/release/slicer_cli-rust
 ```
 
 ## Scores
@@ -1308,8 +1345,7 @@ and `56a57d0`:
   the ones that need the rule sets of the multi-diameter mode read them from the
   folder `RESOURCES_DIR` names. Not ported from the range: what only a plate
   printing with two nozzle diameters reaches (`layer_under_fill` in
-  `Fill.cpp`), `cross_part_color_penetration`
-  (`PrintObject.cpp`, `Layer.cpp`, `MultiMaterialSegmentation.cpp`), the filament
+  `Fill.cpp`), the filament
   remap of `--old-to-new-filament-map`, the mixed filaments of another app's
   project, the cutting tool's new functions, and what only the desktop app's
   screens call. `crates/libslic3r/PORT_LEDGER.json` has a note for each file.

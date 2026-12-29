@@ -82,44 +82,56 @@ impl Item {
     }
 
     // CustomGCode.hpp:47-64
-    pub fn from_json(j: &serde_json::Value) -> Self {
-        let mut item = Item {
-            print_z: 0.0,
-            gcode_type: Type::Unknown,
-            extruder: 0,
-            color: String::new(),
-            extra: String::new(),
+    /// `Err` is the sentence of the nlohmann exception the C++ throws.
+    pub fn from_json(j: &serde_json::Value) -> Result<Self, String> {
+        // CustomGCode.hpp:48-58
+        let gcode_type = match json_string(json_at(j, "type")?)?.as_str() {
+            "ColorChange" => Type::ColorChange,
+            "PausePrint" => Type::PausePrint,
+            "ToolChange" => Type::ToolChange,
+            "Template" => Type::Template,
+            "Custom" => Type::Custom,
+            _ => Type::Unknown,
         };
-        // CustomGCode.hpp:48-49
-        let type_str: String = j["type"].as_str().unwrap().to_string();
-        // CustomGCode.hpp:50-55
-        let str2type: std::collections::HashMap<&str, Type> = [
-            ("ColorChange", Type::ColorChange),
-            ("PausePrint", Type::PausePrint),
-            ("ToolChange", Type::ToolChange),
-            ("Template", Type::Template),
-            ("Custom", Type::Custom),
-            ("Unknown", Type::Unknown),
-        ]
-        .into_iter()
-        .collect();
-        // CustomGCode.hpp:56
-        item.gcode_type = Type::Unknown;
-        // CustomGCode.hpp:57-58
-        if let Some(&t) = str2type.get(type_str.as_str()) {
-            item.gcode_type = t;
-        }
-        // CustomGCode.hpp:59
-        item.print_z = j["print_z"].as_f64().unwrap();
-        // CustomGCode.hpp:60
-        item.color = j["color"].as_str().unwrap().to_string();
-        // CustomGCode.hpp:61
-        item.extruder = j["extruder"].as_i64().unwrap() as i32;
-        // CustomGCode.hpp:62-63
-        if j.get("extra").is_some() {
-            item.extra = j["extra"].as_str().unwrap().to_string();
-        }
-        item
+        Ok(Item {
+            gcode_type,
+            // CustomGCode.hpp:59-61
+            print_z: json_at(j, "print_z")?.as_f64().ok_or_else(|| not_a_number(&j["print_z"]))?,
+            color: json_string(json_at(j, "color")?)?,
+            extruder: json_int(json_at(j, "extruder")?)?,
+            // CustomGCode.hpp:62-63
+            extra: j.get("extra").map(json_string).transpose()?.unwrap_or_default(),
+        })
+    }
+}
+
+/// `j.at(key)`
+fn json_at<'a>(j: &'a serde_json::Value, key: &str) -> Result<&'a serde_json::Value, String> {
+    if !j.is_object() {
+        return Err(format!("[json.exception.type_error.304] cannot use at() with {}", crate::config::nlohmann_type_name(j)));
+    }
+    j.get(key).ok_or_else(|| format!("[json.exception.out_of_range.403] key '{key}' not found"))
+}
+
+/// `get_to(std::string&)`
+fn json_string(j: &serde_json::Value) -> Result<String, String> {
+    let wrong = || format!("[json.exception.type_error.302] type must be string, but is {}", crate::config::nlohmann_type_name(j));
+    j.as_str().map(str::to_owned).ok_or_else(wrong)
+}
+
+fn not_a_number(j: &serde_json::Value) -> String {
+    format!("[json.exception.type_error.302] type must be number, but is {}", crate::config::nlohmann_type_name(j))
+}
+
+/// `get_to(int&)`: a number is cut to an int, and a boolean is one too.
+fn json_int(j: &serde_json::Value) -> Result<i32, String> {
+    match j {
+        serde_json::Value::Bool(value) => Ok(*value as i32),
+        serde_json::Value::Number(number) => Ok(number
+            .as_i64()
+            .or_else(|| number.as_u64().map(|value| value as i64))
+            .map_or_else(|| number.as_f64().unwrap_or(0.) as i32, |value| value as i32)),
+        _ => Err(not_a_number(j)),
     }
 }
 
@@ -207,37 +219,28 @@ impl Info {
     }
 
     // CustomGCode.hpp:94-110
-    pub fn from_json(j: &serde_json::Value) -> Self {
-        let mut info = Info {
-            mode: Mode::Undef,
-            gcodes: Vec::new(),
+    /// `Err` is the sentence of the nlohmann exception the C++ throws.
+    pub fn from_json(j: &serde_json::Value) -> Result<Self, String> {
+        // CustomGCode.hpp:95-101
+        let mode = match j.get("mode").map(json_string).transpose()?.as_deref() {
+            Some(SINGLE_EXTRUDER_MODE) => Mode::SingleExtruder,
+            Some(MULTI_AS_SINGLE_MODE) => Mode::MultiAsSingle,
+            Some(MULTI_EXTRUDER_MODE) => Mode::MultiExtruder,
+            _ => Mode::Undef,
         };
-        // CustomGCode.hpp:95-97
-        let mut mode_str = String::new();
-        if j.get("mode").is_some() {
-            mode_str = j["mode"].as_str().unwrap().to_string();
-        }
-        // CustomGCode.hpp:98-101
-        if mode_str == "SingleExtruder" {
-            info.mode = Mode::SingleExtruder;
-        } else if mode_str == "MultiAsSingle" {
-            info.mode = Mode::MultiAsSingle;
-        } else if mode_str == "MultiExtruder" {
-            info.mode = Mode::MultiExtruder;
-        } else {
-            info.mode = Mode::Undef;
-        }
+        // CustomGCode.hpp:103-109: the elements of an array, the values of an object, or a value that is neither itself.
+        let gcodes = match json_at(j, "gcodes")? {
+            serde_json::Value::Null => Vec::new(),
+            serde_json::Value::Array(items) => items.iter().map(Item::from_json).collect::<Result<_, _>>()?,
+            serde_json::Value::Object(items) => items.values().map(Item::from_json).collect::<Result<_, _>>()?,
+            item => vec![Item::from_json(item)?],
+        };
+        Ok(Info { mode, gcodes })
+    }
 
-        // CustomGCode.hpp:103
-        let j_gcodes = &j["gcodes"];
-        // CustomGCode.hpp:104 (gcodes.reserve(j_gcodes.size())) — Vec growth handles this.
-        info.gcodes.reserve(j_gcodes.as_array().map_or(0, |a| a.len()));
-        // CustomGCode.hpp:105-109
-        for jj in j_gcodes.as_array().unwrap() {
-            let item = Item::from_json(jj);
-            info.gcodes.push(item);
-        }
-        info
+    /// `ifs >> j`, then `from_json`: what comes after the first value of the file is not read.
+    pub fn from_json_file(data: &[u8]) -> Result<Self, String> {
+        Self::from_json(&crate::config::nlohmann_json_parse(data).map_err(|(_, what)| what)?)
     }
 }
 
@@ -493,7 +496,7 @@ mod tests {
             "color": "#FF0000",
             "extruder": 2
         });
-        let item = Item::from_json(&j);
+        let item = Item::from_json(&j).unwrap();
         assert_eq!(item.gcode_type, Type::ColorChange);
         assert_eq!(item.print_z, 1.5);
         assert_eq!(item.color, "#FF0000");
@@ -510,7 +513,7 @@ mod tests {
             "extruder": 0,
             "extra": "hello"
         });
-        let item = Item::from_json(&j);
+        let item = Item::from_json(&j).unwrap();
         // Unrecognized type falls back to Unknown (CustomGCode.hpp:56-58)
         assert_eq!(item.gcode_type, Type::Unknown);
         assert_eq!(item.extra, "hello");
@@ -525,7 +528,7 @@ mod tests {
                 {"type": "ColorChange", "print_z": 2.0, "color": "#00FF00", "extruder": 1}
             ]
         });
-        let info = Info::from_json(&j);
+        let info = Info::from_json(&j).unwrap();
         assert_eq!(info.mode, Mode::MultiExtruder);
         assert_eq!(info.gcodes.len(), 2);
         assert_eq!(info.gcodes[0].gcode_type, Type::ToolChange);

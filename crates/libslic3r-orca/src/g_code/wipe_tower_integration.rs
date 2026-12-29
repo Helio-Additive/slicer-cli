@@ -656,7 +656,7 @@ impl<'a> WipeTowerIntegration<'a> {
                 check_add_eol(&mut restore_layer_z_str);
             }
             let defer_temp_wait = wait_for_temp_enabled(&gcodegen.m_config);
-            toolchange_gcode_str = gcodegen.set_extruder(new_id, tcr.print_z as f64, false, toolchange_temp_override, defer_temp_wait);
+            toolchange_gcode_str = gcodegen.set_extruder(new_id, tcr.print_z as f64, false, toolchange_temp_override, defer_temp_wait)?;
             if !travel_to_tower_now && !tcr.priming && use_gap_wall(&gcodegen.m_config) {
                 // The tool changed in place (multi-tool printer without ramming), so the
                 // tower entry is the tcr's own positioning move — a straight line across

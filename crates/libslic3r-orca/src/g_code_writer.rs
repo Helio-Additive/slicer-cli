@@ -9,7 +9,7 @@ use crate::imex_helpers::imex_physical_heater_for;
 use crate::print_config::enums::{ArcFittingMode, GCodeFlavor, PowerLossRecoveryMode};
 use crate::print_config::get_extruder_index;
 use crate::print_config::variants::PRINTER_OPTIONS_WITH_VARIANT_2;
-use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionInts, ConfigOptionPointsGroups, ConfigOptionResolver};
+use libslic3r::config::{ConfigBase, ConfigEnum, ConfigOptionFloats, ConfigOptionInts, ConfigOptionPointsGroups, ConfigOptionResolver};
 use libslic3r::g_code_writer::{format_g, ostream_double, GCodeG1Formatter, GCodeG2G3Formatter};
 use libslic3r::geometry::{Line, Point, Polygon, Vec2d, Vec3d};
 use libslic3r::libslic3r::{scaling_factor, EPSILON};
@@ -479,6 +479,16 @@ impl GCodeWriter {
         for (key, map) in maps {
             config.set_key_value(key, Box::new(ConfigOptionInts::from_values(map)));
         }
+        for extruder in &mut self.m_extruders {
+            extruder.set_config(self.config.clone());
+        }
+    }
+
+    /// `writer().config.apply(_cfg)` of the retraction tower (GCode.cpp:6848-6852): the extruders read the length through the
+    /// configuration of the writer.
+    pub(crate) fn set_retraction_length(&mut self, length: f64) {
+        let config = Arc::make_mut(&mut self.config);
+        config.set_key_value("retraction_length", Box::new(ConfigOptionFloats::from_values(vec![length])));
         for extruder in &mut self.m_extruders {
             extruder.set_config(self.config.clone());
         }

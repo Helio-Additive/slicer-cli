@@ -1259,7 +1259,7 @@
     "status": "partial",
     "priority": 2,
     "fidelity": "fixed",
-    "notes": "Pin 7aff212: 685-727 (supports always get arcs) is in. Open: 232-243, 300-313 and 335-342 (cross_part_color_penetration: no_shadow_upper_ptr and the slices of a part that limits colour penetration) and 379-403 (the swallowed fill of adaptive merge patches). The first needs a painted object with stacked parts where a part sets the option to 0, the second a plate that prints with two nozzle diameters; no fixture has either."
+    "notes": "Pin 7aff212: 685-727 (supports always get arcs) is in. So are 232-243, 300-313 and 335-342 (cross_part_color_penetration; gate PIN_7AFF212_COLOR_PENETRATION). Open: 379-403 (the swallowed fill of adaptive merge patches), which needs a plate that prints with two nozzle diameters; no fixture has one."
   },
   {
     "cpp": "Polyline.cpp",
@@ -1733,7 +1733,7 @@
     "status": "partial",
     "priority": 2,
     "fidelity": "ok",
-    "notes": "The distance of remove_duplicates and the cell width of the edge grids are truncated as the C++ converts them, to 999 and 999999 units (MultiMaterialSegmentation.cpp 2205, 2259, 2288, 2520; gates MMS_DEDUP_EPS_TRUNC and MMS_GRID_RES_TRUNC). On a print object of a loaded Model the segmentation by painting runs over every part of the object (app_slice/project_slice.rs). Pin 7aff212: find_part_slices (cross_part_color_penetration) is open, with the PrintObject.cpp functions it serves."
+    "notes": "The distance of remove_duplicates and the cell width of the edge grids are truncated as the C++ converts them, to 999 and 999999 units (MultiMaterialSegmentation.cpp 2205, 2259, 2288, 2520; gates MMS_DEDUP_EPS_TRUNC and MMS_GRID_RES_TRUNC). On a print object of a loaded Model the segmentation by painting runs over every part of the object (app_slice/project_slice.rs). Pin 7aff212: the depth of the colours by region and the parts that keep theirs (cross_part_color_penetration) are in; gate PIN_7AFF212_COLOR_PENETRATION."
   },
   {
     "cpp": "Preset.cpp",
@@ -1766,7 +1766,7 @@
     "area": "root",
     "rust": "crates/libslic3r/src/print_object.rs",
     "rust_exists": true,
-    "notes": "R961 verifies the hole-intersection order in discover_vertical_shells (PrintObject.cpp 2476-2481) with nested and disjoint rings. The intersection, following difference and regularized shell at H2D layer 671 match the pinned engine. The rest of the function remains partial. discover_vertical_shells and bridge_over_infill work on polygons in scaled units in print_object/vertical_shells.rs and print_object/bridge_over_infill.rs (PrintObject.cpp 2301-2685, 3036-3890; gate PREPARE_INFILL_PIN). An object printed without supports is checked for regions that nothing holds (1335-1356; gate SUPPORT_NEED_CHECK). calc_estimated_filament_print_time (357-358) reads a variant row past the end of a filament list as get_at does, where the C++ reads past the end. Pin 7aff212: in are 2458-2464 (walls of the rule set), 3943-4004 automatic_raft_filament and 6104-6122 (the raft pinned to a filament). Open: find_volume_slices, limits_color_penetration, build_part_limited_transparent and the detect_surfaces_type hunk (cross_part_color_penetration; needs a painted object with stacked parts as a fixture), and warn_uncovered_overhangs with 6265 (a warning only; not in the port at either pin).",
+    "notes": "R961 verifies the hole-intersection order in discover_vertical_shells (PrintObject.cpp 2476-2481) with nested and disjoint rings. The intersection, following difference and regularized shell at H2D layer 671 match the pinned engine. The rest of the function remains partial. discover_vertical_shells and bridge_over_infill work on polygons in scaled units in print_object/vertical_shells.rs and print_object/bridge_over_infill.rs (PrintObject.cpp 2301-2685, 3036-3890; gate PREPARE_INFILL_PIN). An object printed without supports is checked for regions that nothing holds (1335-1356; gate SUPPORT_NEED_CHECK). calc_estimated_filament_print_time (357-358) reads a variant row past the end of a filament list as get_at does, where the C++ reads past the end. Pin 7aff212: in are 2458-2464 (walls of the rule set), 3943-4004 automatic_raft_filament and 6104-6122 (the raft pinned to a filament). So are find_volume_slices, limits_color_penetration, build_part_limited_transparent and the detect_surfaces_type hunk (cross_part_color_penetration; gate PIN_7AFF212_COLOR_PENETRATION).",
     "loc": 4128,
     "status": "partial",
     "priority": 2,

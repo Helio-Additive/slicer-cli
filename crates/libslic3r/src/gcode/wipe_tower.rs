@@ -6977,8 +6977,8 @@ impl WipeTower {
             let mut wipe_dist = self.filament_params[self.current_tool].wipe_dist as f64;
             let cur = writer.pos();
             let scaled_cur = crate::geometry::Point::new(
-                crate::scale(cur.x as f64),
-                crate::scale(cur.y as f64),
+                crate::libslic3r::scaled_coord_of_float(cur.x),
+                crate::libslic3r::scaled_coord_of_float(cur.y),
             );
             let closest_idx = outer_wall.closest_point_index(&scaled_cur);
             let mut wipe_path = outer_wall.split_at_index(closest_idx);
@@ -7461,7 +7461,10 @@ impl WipeTower {
         let mut wipe_dist = wipe_dist;
         let cur = writer.pos();
         let scaled_cur =
-            crate::geometry::Point::new(crate::scale(cur.x as f64), crate::scale(cur.y as f64));
+            crate::geometry::Point::new(
+                crate::libslic3r::scaled_coord_of_float(cur.x),
+                crate::libslic3r::scaled_coord_of_float(cur.y),
+            );
         let closest_idx = polygon.closest_point_index(&scaled_cur);
         let mut wipe_path = polygon.split_at_index(closest_idx);
         wipe_path.points.reverse();

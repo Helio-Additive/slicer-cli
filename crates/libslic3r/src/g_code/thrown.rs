@@ -28,6 +28,13 @@ impl From<String> for Thrown {
     }
 }
 
+impl From<crate::flow::FlowError> for Thrown {
+    fn from(error: crate::flow::FlowError) -> Self {
+        let (kind, message) = error.exception();
+        Self { kind, message }
+    }
+}
+
 impl From<&str> for Thrown {
     fn from(message: &str) -> Self {
         message.to_owned().into()

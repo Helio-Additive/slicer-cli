@@ -574,6 +574,8 @@ pub struct ToolOrdering {
     /// walls on its first layer.
     object_first_layer_wall_extruders: HashMap<usize, Vec<u32>>,
     m_mixed: MixedLayers,
+    /// The 0-based mixed slots that print (ToolOrdering.hpp:404).
+    m_used_mixed_filaments: Vec<u32>,
 }
 
 impl Default for ToolOrdering {
@@ -590,6 +592,7 @@ impl Default for ToolOrdering {
             m_nozzle_status: NozzleStatusRecorder::default(),
             object_first_layer_wall_extruders: HashMap::new(),
             m_mixed: MixedLayers::default(),
+            m_used_mixed_filaments: Vec::new(),
         }
     }
 }
@@ -738,6 +741,11 @@ impl ToolOrdering {
 
     pub fn clear(&mut self) {
         self.m_layer_tools.clear();
+    }
+
+    /// ToolOrdering.hpp:316
+    pub fn used_mixed_filaments(&self) -> &[u32] {
+        &self.m_used_mixed_filaments
     }
 
     /// Get the first extruder printing, including the extruder priming areas, returns -1 if there is no layer printed.

@@ -33,6 +33,7 @@ use crate::gcode::small_area_infill_flow_compensator::SmallAreaInfillFlowCompens
 use crate::gcode::spiral_vase::SpiralVase;
 use crate::print::{layer_object_config, object_config, Print, PrintInstance};
 use crate::print_config::flow_variant::{ConfigFlowDomain, FlowValue};
+use libslic3r::config::DynamicConfig;
 use libslic3r::extrusion_entity::ExtrusionRole;
 use libslic3r::geometry::{Point, Vec2d};
 use libslic3r::layer::Layer;
@@ -259,6 +260,8 @@ pub struct GCode<'a> {
     // SM_Orca
     m_next_wipe_x: f32,
     m_next_wipe_y: f32,
+    /// What a calibration puts over the configuration (GCode.hpp).
+    m_calib_config: DynamicConfig,
     m_last_pos: Point,
     /// The fills and supports of the print that `extrude_infill()` and `extrude_support()` have turned around.
     m_reversed: libslic3r::shortest_path::ReversedEntities,
@@ -345,6 +348,7 @@ impl<'a> GCode<'a> {
             m_last_width: 0.0,
             m_next_wipe_x: 0.0,
             m_next_wipe_y: 0.0,
+            m_calib_config: DynamicConfig::default(),
             m_last_pos: Point::new(0, 0),
             m_reversed: Default::default(),
             m_last_pos_defined: false,

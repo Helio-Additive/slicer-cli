@@ -101,6 +101,8 @@ pub(crate) struct SequentialOrderings {
     /// `Print::m_slice_used_filaments_first_layer` and `Print::m_slice_used_filaments`
     pub first_layer_used_filaments: Vec<u32>,
     pub used_filaments: Vec<u32>,
+    /// `Print::m_slice_used_mixed_filaments`
+    pub used_mixed_filaments: Vec<u32>,
     /// `printExtruders`
     print_extruders: Vec<u32>,
     /// `object->object_first_layer_wall_extruders.front()` of each object
@@ -298,6 +300,7 @@ fn sequential_orderings(print: &mut Print<'_>) -> Result<SequentialOrderings, St
     let mut print_extruders = Vec::new();
     let mut first_layer_wall_extruder = vec![None; print.objects().len()];
     let mut mixed_resolution = vec![BTreeMap::new(); print.objects().len()];
+    let mut used_mixed_filaments: Vec<u32> = Vec::new();
     let mut initial_extruder_id = NO_EXTRUDER;
     let mut dynamic_orderings: BTreeMap<usize, ToolOrdering> = BTreeMap::new();
     let mut prev_planned_object = None;
@@ -339,11 +342,15 @@ fn sequential_orderings(print: &mut Print<'_>) -> Result<SequentialOrderings, St
             made = ordering;
             &made
         };
+        // Only sorted orderings have run resolve_mixed_filaments, so only they know which
+        // mixed slots actually print.
+        used_mixed_filaments.extend_from_slice(tool_ordering.used_mixed_filaments());
         initial_extruder_id = tool_ordering.first_extruder();
         if initial_extruder_id != NO_EXTRUDER {
             print_extruders.extend_from_slice(&tool_ordering.tools_for_layer(first_print_z).extruders);
         }
     }
+    sort_remove_duplicates(&mut used_mixed_filaments);
     if dynamic_reorder && print.objects().len() > 1 {
         // Stitch the per-object plans into one print-wide selector result. A single-object
         // sequential print publishes (and writes back) from its own ordering instead: the
@@ -356,6 +363,7 @@ fn sequential_orderings(print: &mut Print<'_>) -> Result<SequentialOrderings, St
         objects_by_model_order,
         first_layer_used_filaments,
         used_filaments,
+        used_mixed_filaments,
         print_extruders,
         first_layer_wall_extruder,
         mixed_resolution,

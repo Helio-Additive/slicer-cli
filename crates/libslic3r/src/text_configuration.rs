@@ -66,6 +66,10 @@ pub struct FontProp {
     /// [ration x:y]
     pub skew: Option<f32>, // [ration x:y]
 
+    // TextConfiguration.hpp:41 (Bambu Studio 7aff212)  rotation of every character
+    /// [in degrees]
+    pub char_rotation: Option<f32>,
+
     // TextConfiguration.hpp:39  Parameter for True Type Font collections
     // TextConfiguration.hpp:40  Select index of font in collection
     pub collection_number: Option<u32>,
@@ -129,6 +133,7 @@ impl FontProp {
             line_gap: None,
             boldness: None,
             skew: None,
+            char_rotation: None,
             collection_number: None,
             per_glyph: false,
             // TextConfiguration.hpp:51  Align align = Align(HorizontalAlign::center, VerticalAlign::center);
@@ -178,6 +183,8 @@ impl PartialEq for FontProp {
             && case1
             && case2
             && case3
+            // TextConfiguration.hpp:87 (Bambu Studio 7aff212)
+            && is_approx_f32(self.char_rotation.unwrap_or(0.0), other.char_rotation.unwrap_or(0.0))
     }
 }
 
@@ -202,6 +209,7 @@ struct FontPropSerde {
     line_gap: Option<i32>,
     boldness: Option<f32>,
     skew: Option<f32>,
+    char_rotation: Option<f32>,
     collection_number: Option<u32>,
 }
 
@@ -218,6 +226,7 @@ impl Serialize for FontProp {
             line_gap: self.line_gap,
             boldness: self.boldness,
             skew: self.skew,
+            char_rotation: self.char_rotation,
             collection_number: self.collection_number,
         };
         s.serialize(serializer)
@@ -234,6 +243,7 @@ impl<'de> Deserialize<'de> for FontProp {
             line_gap: s.line_gap,
             boldness: s.boldness,
             skew: s.skew,
+            char_rotation: s.char_rotation,
             collection_number: s.collection_number,
             per_glyph: s.per_glyph,
             align: (s.align_first, s.align_second),

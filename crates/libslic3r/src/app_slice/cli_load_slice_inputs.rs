@@ -2,8 +2,8 @@
 //! over it, once for the run, and what a printer with another bed does to its plates.
 
 use super::cli_plate_arrange::{move_to_new_bed, prints_by_object};
+use super::cli_plate_plan::MovedProject;
 use super::project::{AsLoaded, PlateLayout};
-use super::project_load::ProjectRefusal;
 use super::{checked_job_config_of_plate, emit_event, project_presets, BaseSettings, CliJobSettings, DynamicPrintConfig, ImportedProject, ReplacedValues, SliceOverrides};
 use crate::config::{ConfigBase, ConfigOptionFloats, ConfigOptionResolver};
 use crate::geometry::geometry::Vec3d;
@@ -20,8 +20,6 @@ pub struct PrinterShape {
     pub depth: i32,
     pub height: i32,
     pub exclude_area: Vec<Vec2d>,
-    /// The extruder's clearances: to the rod, to the lid, its radius and, where the engine has it, its distance to the rod.
-    pub clearances: [f32; 4],
 }
 
 /// What the presets and the settings files did to a project (cli_load_settings.hpp `SettingsMerge`), with the facts of the file
@@ -43,9 +41,19 @@ pub struct ProjectMerge {
     pub shape_of: fn(&DynamicPrintConfig) -> PrinterShape,
 }
 
-/// The settings steps the command line's own files take over a project: `base` has the project's settings as loaded, the second
-/// is what the file states, and the objects follow a change of the extruders.
-pub type ProjectSettingsSteps<'a> = &'a dyn Fn(&mut BaseSettings, &DynamicPrintConfig, &mut Model) -> Result<ProjectMerge>;
+/// What the settings steps read of a project's file.
+pub struct ProjectFile<'a> {
+    pub settings: &'a DynamicPrintConfig,
+    /// The file is a project of the engine's kind, and no model file follows it (`ProjectFacts::is_bbl_3mf`,
+    /// src/cli_load_project_archive.cpp:811-823).
+    pub is_bbl_3mf: bool,
+    /// Model files follow it, and the run arranges every object anew (`trailing_port`).
+    pub trailing_port: bool,
+}
+
+/// The settings steps the command line's own files take over a project: `base` has the project's settings as loaded, and the
+/// objects follow a change of the extruders.
+pub type ProjectSettingsSteps<'a> = &'a dyn Fn(&mut BaseSettings, &ProjectFile<'_>, &mut Model) -> Result<ProjectMerge>;
 
 /// How [`super::settle_extruder_nozzle_stats`] treats a project that the run moved to another printer.
 #[derive(Clone, Copy, Default)]
@@ -85,9 +93,9 @@ fn loaded_plates(project: &ImportedProject, plate_id: i32) -> std::ops::Range<us
 }
 
 /// 334-464 `merge_slice_settings` and 1390-1465 of `load_slice_inputs`: the settings of the run over the project as loaded.
-/// `plate_id` is the plate loaded, 0 for all. `named_plate`: the run slices one plate by its number.
+/// `plate_id` is the plate loaded, 0 for all.
 pub(super) fn settle_project_settings(
-    project: &mut ImportedProject, mut loaded: AsLoaded, plate_id: i32, named_plate: bool, job: &CliJobSettings<'_>, steps: ProjectSettingsSteps<'_>,
+    project: &mut ImportedProject, mut loaded: AsLoaded, plate_id: i32, slice_mode: bool, job: &CliJobSettings<'_>, steps: ProjectSettingsSteps<'_>,
     failed: &mut super::FailedPlate,
 ) -> Result<AsLoaded> {
     let config = if loaded.flat {
@@ -104,7 +112,9 @@ pub(super) fn settle_project_settings(
     // `project_facts` describes the file, not what the load over the presets made of it.
     let mut file = DynamicPrintConfig::full_print_config();
     file.apply(&project.config, true)?;
-    let merge = steps(&mut base, &file, &mut project.model)?;
+    let trailing_port = job.run_steps.is_some_and(|steps| steps.trailing_models_port(slice_mode));
+    let is_bbl_3mf = project.is_bbl_3mf && !trailing_port;
+    let merge = steps(&mut base, &ProjectFile { settings: &file, is_bbl_3mf, trailing_port: project.is_bbl_3mf && trailing_port }, project.run_model_mut())?;
     // 433-456: a maker's setting that did not stay was replaced by a preset.
     for (key, value) in &merge.maker_settings_not_kept {
         if !loaded.replaced.contains(key) {
@@ -127,7 +137,7 @@ pub(super) fn settle_project_settings(
     loaded.flags_changed = base.flags_changed;
     let moved = merge.machine_switch || merge.printer_changed;
     loaded.extruders_before_move = moved.then_some(merge.project_extruder_count);
-    super::replace_filament::replace_in_settings(job.replace_filaments, &project.replaced_places, &mut loaded.value, true)?;
+    super::replace_filament::replace_in_settings(job.replace_filaments, project.replaced_places(), &mut loaded.value, true)?;
 
     // The settings with the flags over them, which the steps below read. Where a plate's settings are refused they do not run, and
     // the plate says it.
@@ -146,11 +156,17 @@ pub(super) fn settle_project_settings(
     if !accepted || project.model.objects.is_empty() {
         return Ok(loaded);
     }
-    let shrink_to_new_bed = move_loaded_project_to_bed(project, plates.clone(), &merge, &mut config, &mut loaded.value);
+    if is_bbl_3mf {
+        project.moved = MovedProject {
+            shrink_to_new_bed: move_loaded_project_to_bed(project, plates.clone(), &merge, &mut config, &mut loaded.value),
+            other_system_printer: !merge.new_printer_system_name.is_empty() && merge.new_printer_system_name != merge.current_printer_system_name,
+        };
+    }
+    let arrange_forced = job.run_steps.is_some_and(|steps| steps.switches().arrange_forced);
     let given = |key: &str| job.overrides.is_some_and(|o| o.values.contains_key(key));
     if crate::engine::engine().front_end_puts_towers_inside_plate() {
         // 1436-1462: on another printer the plate the tower must be inside is the new one.
-        if merge.printer_changed && !given("wipe_tower_x") && !given("wipe_tower_y") {
+        if merge.printer_changed && is_bbl_3mf && !arrange_forced && !given("wipe_tower_x") && !given("wipe_tower_y") {
             put_moved_towers_inside_plate(project, plates.clone(), &mut config, &mut loaded.value);
         }
         super::settle_extruder_nozzle_stats_of_move(
@@ -165,9 +181,6 @@ pub(super) fn settle_project_settings(
                 flags: overrides.as_ref().map(|given| given.values),
             },
         )?;
-    }
-    if named_plate && shrink_to_new_bed == 0 {
-        refuse_clearance_arrange(project, plates.start, &merge, &config)?;
     }
     Ok(loaded)
 }
@@ -200,7 +213,9 @@ fn move_loaded_project_to_bed(project: &mut ImportedProject, plates: std::ops::R
                 origin: layout.grid_origin(index),
                 members: match (alone, plates.contains(&index)) {
                     (true, false) => Vec::new(),
-                    (true, true) => layout.all_instances(&project.model),
+                    (true, true) => layout.all_instances(project.run_model()),
+                    // The one plate has the model files after the project too.
+                    _ if count == 1 => layout.all_instances(project.run_model()),
                     _ => layout.members(&project.model, &project.plates, index),
                 },
             })
@@ -211,7 +226,7 @@ fn move_loaded_project_to_bed(project: &mut ImportedProject, plates: std::ops::R
     let mut shrink_to_new_bed = 0;
     let mut moved_towers = false;
     for index in plates {
-        let plate = super::threemf_model_for_print(&PlateLayout::of(project).scope(&project.model, Some(placed[index].members.clone()), index));
+        let plate = super::threemf_model_for_print(&PlateLayout::of(project).scope(project.run_model(), Some(placed[index].members.clone()), placed[index].origin));
         let by_object = plate_is_sequence(project, index, config);
         let (shrink, offset) = move_to_new_bed(&plate, config, merge, moved_to_printer, index, by_object);
         shrink_to_new_bed = shrink;
@@ -219,7 +234,7 @@ fn move_loaded_project_to_bed(project: &mut ImportedProject, plates: std::ops::R
             continue;
         }
         for &(object, instance) in &placed[index].members {
-            let instance = &mut project.model.objects[object].instances[instance];
+            let instance = &mut project.run_model_mut().objects[object].instances[instance];
             let at = instance.get_offset();
             instance.set_offset(&Vec3d::new(at.x + offset.x, at.y + offset.y, at.z));
         }
@@ -252,7 +267,7 @@ fn move_loaded_project_to_bed(project: &mut ImportedProject, plates: std::ops::R
                 continue;
             }
             for &(object, instance) in &plate.members {
-                let instance = &mut project.model.objects[object].instances[instance];
+                let instance = &mut project.run_model_mut().objects[object].instances[instance];
                 let at = instance.get_offset();
                 instance.set_offset(&Vec3d::new(at.x + delta.0, at.y + delta.1, at.z));
             }
@@ -273,7 +288,7 @@ fn put_moved_towers_inside_plate(project: &ImportedProject, plates: std::ops::Ra
     };
     let mut towers = Vec::new();
     for index in plates {
-        let plate = super::threemf_model_for_print(&layout.scoped(&project.model, &project.plates, index));
+        let plate = super::threemf_model_for_print(&layout.scoped(project.run_model(), &project.plates, index));
         let before = place(config, index);
         super::cli_put_tower_inside_plate(config, &plate, index, count);
         if let (Some(before), Some(after)) = (before, place(config, index)) {
@@ -288,20 +303,4 @@ fn put_moved_towers_inside_plate(project: &ImportedProject, plates: std::ops::Ra
         emit_event(&json!({"event": "config_normalized", "tag": "PrimeTowerMoved",
             "message": format!("The prime tower was put inside the new printer's plate: {}", towers.join("; "))}));
     }
-}
-
-/// src/cli_slice_plate.cpp:496-534: a change of the extruder's clearances arranges a plate printed by object again. That
-/// arrangement of a project's plate is not ported, so the run is refused.
-fn refuse_clearance_arrange(project: &ImportedProject, index: usize, merge: &ProjectMerge, config: &DynamicPrintConfig) -> Result<(), ProjectRefusal> {
-    let printer_changed = !crate::engine::engine().front_end_puts_towers_inside_plate()
-        || !merge.new_printer_system_name.is_empty() && merge.new_printer_system_name != merge.current_printer_system_name;
-    let changed = merge.project_printer.clearances.iter().zip((merge.shape_of)(config).clearances).any(|(&old, new)| old != 0. && old != new);
-    if !(printer_changed && changed && plate_is_sequence(project, index, config)) {
-        return Ok(());
-    }
-    Err(ProjectRefusal::new(
-        crate::utils::CLI_UNSUPPORTED_OPERATION,
-        "The printer's extruder clearances differ from the project's, and this plate prints by object, so it has to be arranged again. \
-         This program does not arrange a project's plate yet; use the C++ program of this engine",
-    ))
 }

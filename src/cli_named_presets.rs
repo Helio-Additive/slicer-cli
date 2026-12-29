@@ -1026,7 +1026,7 @@ pub(crate) fn load_profile_files(files: &ProfileFiles, base: &mut BaseSettings, 
 }
 
 /// cli_named_presets.cpp:89-150 `apply_file_inherits`
-fn apply_file_inherits(path: &Path, kind: &str, config: &mut DynamicPrintConfig, verbose: bool) -> CfgResult<()> {
+pub(crate) fn apply_file_inherits(path: &Path, kind: &str, config: &mut DynamicPrintConfig, verbose: bool) -> CfgResult<()> {
     let doc = std::fs::read(path).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok());
     match doc.and_then(|doc| inherited_settings_of_file(path, kind, &doc, verbose)) {
         Some(with_parents) => config.apply(&with_parents, true),

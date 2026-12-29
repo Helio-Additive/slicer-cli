@@ -1173,6 +1173,16 @@ impl std::ops::DerefMut for ModelFacetsAnnotation {
     }
 }
 
+/// OrcaSlicer TriangleSelector.hpp `struct SavedPainting`: what `ModelVolume::save_painting` keeps.
+#[derive(Debug, Clone)]
+pub struct SavedPainting {
+    pub mesh: ModelMesh,
+    pub supported: FacetsAnnotation,
+    pub seam: FacetsAnnotation,
+    pub mmu: FacetsAnnotation,
+    pub fuzzy: FacetsAnnotation,
+}
+
 impl ModelFacetsAnnotation {
     /// Model.hpp:820 — default constructor assigns a unique ID.
     pub fn new() -> Self {
@@ -1312,7 +1322,7 @@ impl ModelFacetsAnnotation {
 
 /// Model.hpp:870-899 `struct TextInfo`, the members Model.cpp reads.
 ///
-/// FIDELITY-NOTE: `m_rr` (RaycastResult, the GUI's raycast of the text placement) is not carried.
+/// `m_rr` (RaycastResult, the GUI's raycast of the text placement) is carried without its mouse position, which no file states.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextInfo {
     pub m_font_name: String,
@@ -1329,6 +1339,10 @@ pub struct TextInfo {
     pub m_keep_horizontal: bool,
     pub m_surface_type: i32,
     pub m_text: String,
+    /// Model.hpp:867-869, 897 `RaycastResult m_rr`: `mesh_id`, `hit` and `normal`
+    pub m_rr_mesh_id: i32,
+    pub m_rr_hit: [f32; 3],
+    pub m_rr_normal: [f32; 3],
     /// Model.hpp:898
     pub text_configuration: crate::text_configuration::TextConfiguration,
 }
@@ -1350,6 +1364,9 @@ impl Default for TextInfo {
             m_keep_horizontal: false,
             m_surface_type: 1,
             m_text: String::new(),
+            m_rr_mesh_id: -1,
+            m_rr_hit: [0.0; 3],
+            m_rr_normal: [0.0; 3],
             text_configuration: crate::text_configuration::TextConfiguration::default(),
         }
     }
@@ -1511,8 +1528,13 @@ pub struct ModelVolume {
     /// Model.hpp:1018 — list of exterior faces
     pub exterior_facets: ModelFacetsAnnotation,
     /// Model.hpp:1023 `std::optional<EmbossShape> emboss_shape`: set only when the volume is an
-    /// embossed shape. FIDELITY-NOTE: only whether it is set is kept (`is_svg()`).
-    pub emboss_shape: Option<()>,
+    /// embossed shape. Shared by the copies of the volume, which never change it.
+    pub emboss_shape: Option<Arc<crate::emboss_shape::EmbossShape>>,
+    /// OrcaSlicer's and Snapmaker Orca's `std::optional<TextConfiguration> text_configuration` (Model.hpp): the text a volume
+    /// was embossed from, kept for the project the run writes.
+    pub text_configuration: Option<Arc<crate::text_configuration::TextConfiguration>>,
+    /// Snapmaker Orca's Model.hpp:1082-1084 `ObjectID m_merged_group_id`: the parts "Assemble" merged from one object, 0 for none.
+    pub merged_group_id: usize,
     /// Model.hpp:1217
     m_mesh: Option<Arc<ModelMesh>>,
     /// Model.hpp:1219
@@ -1553,6 +1575,18 @@ pub struct ModelVolume {
 }
 
 impl ModelVolume {
+    /// The facets after `fuzzy_skin_facets`: `exterior_facets`, or the facets of OrcaSlicer's texture displacement in its place
+    /// (Model.hpp:928-935 of OrcaSlicer), of which only the ids count here.
+    fn new_last_facets() -> ModelFacetsAnnotation {
+        match crate::engine::engine().texture_displacement_layers() {
+            0 => ModelFacetsAnnotation::new(),
+            layers => {
+                crate::object_id::take_ids(layers);
+                ModelFacetsAnnotation::new_invalid()
+            }
+        }
+    }
+
     /// The members every constructor starts from, the IDs allocated in the C++ declaration order:
     /// the volume, `config`, `supported_facets`, `seam_facets`, `mmu_segmentation_facets`,
     /// `fuzzy_skin_facets`, `exterior_facets`.
@@ -1563,7 +1597,7 @@ impl ModelVolume {
         let seam_facets = ModelFacetsAnnotation::new();
         let mmu_segmentation_facets = ModelFacetsAnnotation::new();
         let fuzzy_skin_facets = ModelFacetsAnnotation::new();
-        let exterior_facets = ModelFacetsAnnotation::new();
+        let exterior_facets = Self::new_last_facets();
         Self {
             base,
             name: String::new(),
@@ -1578,6 +1612,8 @@ impl ModelVolume {
             mmuseg_ts: Cell::new(0),
             exterior_facets,
             emboss_shape: None,
+            text_configuration: None,
+            merged_group_id: 0,
             m_mesh: mesh,
             m_type: type_,
             m_material_id: String::new(),
@@ -1627,7 +1663,9 @@ impl ModelVolume {
     /// FIDELITY-NOTE: `set_material_id(other.material_id())` registers the material in the
     /// parent's model; the caller with the model does that (`Model::add_material`).
     pub fn new_copy_of(other: &ModelVolume) -> Self {
-        let exterior_facets = ModelFacetsAnnotation::new();
+        // OrcaSlicer's facets after these are copied with their ids.
+        let exterior_facets =
+            if crate::engine::engine().texture_displacement_layers() > 0 { ModelFacetsAnnotation::new_invalid() } else { ModelFacetsAnnotation::new() };
         Self {
             base: other.base,
             name: other.name.clone(),
@@ -1641,7 +1679,9 @@ impl ModelVolume {
             mmuseg_extruders: std::cell::RefCell::new(Vec::new()),
             mmuseg_ts: Cell::new(0),
             exterior_facets,
-            emboss_shape: other.emboss_shape,
+            emboss_shape: other.emboss_shape.clone(),
+            text_configuration: other.text_configuration.clone(),
+            merged_group_id: other.merged_group_id,
             m_mesh: other.m_mesh.clone(),
             m_type: other.m_type,
             m_material_id: other.m_material_id.clone(),
@@ -1673,7 +1713,7 @@ impl ModelVolume {
         let seam_facets = ModelFacetsAnnotation::new();
         let mmu_segmentation_facets = ModelFacetsAnnotation::new();
         let fuzzy_skin_facets = ModelFacetsAnnotation::new();
-        let exterior_facets = ModelFacetsAnnotation::new();
+        let exterior_facets = Self::new_last_facets();
         let facets = mesh.facets_count();
         let mut v = Self {
             base,
@@ -1688,7 +1728,9 @@ impl ModelVolume {
             mmuseg_extruders: std::cell::RefCell::new(Vec::new()),
             mmuseg_ts: Cell::new(0),
             exterior_facets,
-            emboss_shape: other.emboss_shape,
+            emboss_shape: other.emboss_shape.clone(),
+            text_configuration: other.text_configuration.clone(),
+            merged_group_id: other.merged_group_id,
             m_mesh: Some(Arc::new(mesh)),
             m_type: other.m_type,
             m_material_id: other.m_material_id.clone(),
@@ -1868,6 +1910,8 @@ impl ModelVolume {
         self.fuzzy_skin_facets.set_new_unique_id();
         self.seam_facets.set_new_unique_id();
         self.mmu_segmentation_facets.set_new_unique_id();
+        // Model.hpp:1149-1150 and Model.cpp:3083-3084 of OrcaSlicer.
+        crate::object_id::take_ids(crate::engine::engine().texture_displacement_layers());
     }
 
     /// Model.hpp:1176
@@ -1967,6 +2011,39 @@ impl ModelVolume {
         self.fuzzy_skin_facets.reset();
         self.seam_facets.reset();
         self.mmu_segmentation_facets.reset();
+    }
+
+    /// OrcaSlicer Model.cpp:2164-2177 `save_painting`: the mesh and its four paint layers, of a painted model part.
+    pub fn save_painting(&self) -> Option<SavedPainting> {
+        let painted = [&self.supported_facets, &self.seam_facets, &self.mmu_segmentation_facets, &self.fuzzy_skin_facets].iter().any(|f| !f.is_empty());
+        (painted && self.is_model_part() && !self.mesh().its.indices.is_empty()).then(|| SavedPainting {
+            mesh: self.mesh().clone(),
+            supported: self.supported_facets.annotation().clone(),
+            seam: self.seam_facets.annotation().clone(),
+            mmu: self.mmu_segmentation_facets.annotation().clone(),
+            fuzzy: self.fuzzy_skin_facets.annotation().clone(),
+        })
+    }
+
+    /// OrcaSlicer Model.cpp:2179-2207 `restore_painting` with `keep_existing_paint` false: the saved layers remapped to
+    /// this volume's mesh.
+    pub fn restore_painting(&mut self, saved: Option<&SavedPainting>) {
+        self.reset_extra_facets();
+        let Some(saved) = saved else { return };
+        let target = self.mesh().to_triangle_mesh();
+        let remap_one = |src_data: &FacetsAnnotation, target_facets: &mut ModelFacetsAnnotation| {
+            if src_data.data.1.is_empty() {
+                return;
+            }
+            let result = crate::triangle_selector::TriangleSelector::remap_painting(saved.mesh.to_triangle_mesh(), &src_data.data, target.clone());
+            if !result.1.is_empty() {
+                target_facets.set_data(FacetsAnnotation { data: result });
+            }
+        };
+        remap_one(&saved.supported, &mut self.supported_facets);
+        remap_one(&saved.seam, &mut self.seam_facets);
+        remap_one(&saved.mmu, &mut self.mmu_segmentation_facets);
+        remap_one(&saved.fuzzy, &mut self.fuzzy_skin_facets);
     }
 
     /// Model.cpp:3268-3298 `reproject_paint_keep(new_mesh, out, progress, cancel)`: re-project the
@@ -2605,6 +2682,8 @@ impl ModelVolume {
         self.fuzzy_skin_facets.set_new_unique_id();
         self.seam_facets.set_new_unique_id();
         self.mmu_segmentation_facets.set_new_unique_id();
+        // Model.hpp:1149-1150 and Model.cpp:3083-3084 of OrcaSlicer.
+        crate::object_id::take_ids(crate::engine::engine().texture_displacement_layers());
     }
 
     /// Model.cpp:3865-3874 `rotate(double angle, Axis axis)`
@@ -2842,6 +2921,8 @@ pub struct ModelInstance {
     pub arrange_order: i32,
     /// Model.hpp:1472
     pub loaded_id: usize,
+    /// Model.hpp:1480 (7aff212): the id of the build item of the project the instance comes from.
+    pub uuid: String,
     /// Model.hpp:1573 `ModelObject* object`: the parent object, held as its ID (FIDELITY-NOTE
     /// (back pointers) at the top of this file).
     object: Option<ObjectID>,
@@ -2869,6 +2950,7 @@ impl ModelInstance {
             use_loaded_id_for_label: false,
             arrange_order: 0,
             loaded_id: 0,
+            uuid: String::new(),
             object: None,
         }
     }
@@ -2881,6 +2963,7 @@ impl ModelInstance {
         i.m_assemble_transformation.set(other.m_assemble_transformation.get());
         i.m_offset_to_assembly = other.m_offset_to_assembly;
         i.printable = other.printable;
+        i.uuid.clone_from(&other.uuid);
         i.position = other.position;
         i.rotation_z = other.rotation_z;
         i.scale = other.scale;
@@ -3503,6 +3586,10 @@ pub struct Model {
     pub curr_plate_index: i32,
     /// Model.hpp:1790
     pub plates_custom_gcodes: BTreeMap<i32, crate::custom_g_code::Info>,
+    /// OrcaSlicer's Model.hpp:1730 `std::string cad_recipe`: the recipe of its CAD parts, kept as the file states it.
+    pub cad_recipe: Vec<u8>,
+    /// OrcaSlicer: a volume of the project states texture displacement layers, which the reader does not read yet.
+    pub states_texture_displacement: bool,
     /// Model.hpp:1951-1954
     backup_path: String,
     need_backup: bool,
@@ -3559,6 +3646,8 @@ impl Default for Model {
             md_value: Vec::new(),
             curr_plate_index: 0,
             plates_custom_gcodes: BTreeMap::new(),
+            cad_recipe: Vec::new(),
+            states_texture_displacement: false,
             backup_path: String::new(),
             need_backup: false,
             object_backup_id_map: BTreeMap::new(),
@@ -3631,6 +3720,8 @@ impl Clone for Model {
             md_value: Vec::new(),
             curr_plate_index: 0,
             plates_custom_gcodes: BTreeMap::new(),
+            cad_recipe: Vec::new(),
+            states_texture_displacement: false,
             backup_path: String::new(),
             need_backup: false,
             object_backup_id_map: BTreeMap::new(),
@@ -3656,6 +3747,15 @@ impl Model {
 
     pub fn id(&self) -> ObjectID {
         self.base.id()
+    }
+
+    /// A copy that stands for the model itself: it also keeps the numbers of the objects' files in an exported project
+    /// (`object_backup_id_map`), which a copy of the C++ class does not take over.
+    pub fn clone_with_backup_ids(&self) -> Self {
+        let mut copy = self.clone();
+        copy.object_backup_id_map = self.object_backup_id_map.clone();
+        copy.next_object_backup_id = self.next_object_backup_id;
+        copy
     }
 
     /// Model.cpp:65-126 `assign_copy(const Model &rhs)`: the IDs copied.
@@ -3700,6 +3800,8 @@ impl Model {
         self.md_value = rhs.md_value.clone();
 
         self.step_import_path = rhs.step_import_path.clone();
+        self.cad_recipe = rhs.cad_recipe.clone();
+        self.states_texture_displacement = rhs.states_texture_displacement;
         self.m_assembly_tree_data = rhs.m_assembly_tree_data.clone();
         self.m_assembly_tree_json_str = rhs.m_assembly_tree_json_str.clone();
         self.m_assembly_steps_tree_data = rhs.m_assembly_steps_tree_data.clone();
@@ -3927,22 +4029,16 @@ impl Model {
             let mut obj_info = crate::format::obj::ObjInfo::new();
             let mut mtl_data = crate::format::objparser::MtlData::new();
             let gamma = matches!(is_xxx, Some(ref b) if **b);
-            match crate::format::obj::load_obj_to_model_with_mtl(
+            result = crate::format::obj::load_obj_into_model(
                 std::path::Path::new(input_file),
+                &mut model,
                 &mut obj_info,
                 &mut message,
                 None,
                 gamma,
                 Some(&mut mtl_data),
-            ) {
-                Ok(loaded) => {
-                    for o in loaded.objects {
-                        model.add_object(o);
-                    }
-                    result = true;
-                }
-                Err(_) => result = false,
-            }
+            )
+            .is_ok();
             if result {
                 if obj_info.has_uv_png && !obj_info.uvs.is_empty() && !model.objects.is_empty() {
                     // Model.cpp:350-363: same mapping as AssimpImport: (x, y, z) -> (x, -z, y).
@@ -4305,8 +4401,7 @@ impl Model {
         new_object.volumes.last_mut().unwrap().source.volume_idx = new_object.volumes.len() as i32 - 1 + volume_idx;
         // BBS: set default extruder id to 1 (Snapmaker Orca, Model.cpp:460-490: 0, the filaments of the print's settings)
         if !new_object.config.has("extruder") || new_object.config.extruder() == 0 {
-            let filament = crate::engine::engine().model_default_filament();
-            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(filament)));
+            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(crate::engine::engine().model_default_filament())));
         }
         new_object.invalidate_bounding_box();
         new_object
@@ -4320,8 +4415,7 @@ impl Model {
         new_object.set_model(Some(self.id()));
         // BBS: set default extruder id to 1 (Snapmaker Orca, Model.cpp:460-490: 0, the filaments of the print's settings)
         if !new_object.config.has("extruder") || new_object.config.extruder() == 0 {
-            let filament = crate::engine::engine().model_default_filament();
-            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(filament)));
+            new_object.config.set_key_value("extruder", Box::new(crate::config::ConfigOptionInt::with_value(crate::engine::engine().model_default_filament())));
         }
         self.objects.push(new_object);
         if self.need_backup {
@@ -4553,7 +4647,7 @@ impl Model {
                 return false;
             }
 
-            let zmin_this = obj.get_min_z();
+            let zmin_this = obj.min_z();
             if zmin == f64::MAX {
                 zmin = zmin_this;
             } else if (zmin - zmin_this).abs() > EPSILON {
@@ -5060,7 +5154,7 @@ impl Model {
             let filament_id0 = filament_id_at(&face, i, 0);
             let filament_id1 = filament_id_at(&face, i, 1);
             let filament_id2 = filament_id_at(&face, i, 2);
-            if filament_id0 <= 1 && filament_id1 <= 1 && filament_id2 <= 1 {
+            if crate::engine::engine().obj_vertex_colors_leave_unpainted([filament_id0, filament_id1, filament_id2], first_extruder_id) {
                 continue;
             }
             let mut vertex_color_case: Option<VertexColorCase> = None;
@@ -5162,7 +5256,7 @@ impl Model {
                 None => face_filament_ids[i] as i32,
                 Some(filament_id_callback) => filament_id_callback(volume_id, i as i32, 0),
             };
-            if filament_id < 1 {
+            if crate::engine::engine().obj_face_color_leaves_unpainted(filament_id, first_extruder_id) {
                 continue;
             }
             let mut result = String::new();
@@ -5485,6 +5579,8 @@ pub struct ModelObject {
     pub config: ModelConfigObject,
     /// Model.hpp:369 — whether or not this object is printable.
     pub printable: bool,
+    /// OrcaSlicer's Model.hpp:405: off for an object that keeps its height above the bed.
+    pub auto_drop: bool,
     base: ObjectBase,
     /// Model.hpp:353
     pub module_name: String,
@@ -5628,6 +5724,11 @@ impl ModelObjectInstanceBoxes for ModelObject {
     fn instance_convex_hull_bounding_box(object: &ModelObject, instance: &ModelInstance, dont_translate: bool) -> BoundingBoxf3 {
         object.instance_convex_hull_bounding_box_of(instance, dont_translate)
     }
+}
+
+/// OBJECT_HEIGHTS_OF_EVERY_VERTEX (on unless =0): =0 takes the heights of an object from the hulls for every engine.
+fn object_heights_of_every_vertex() -> bool {
+    crate::engine::engine().object_heights_of_every_vertex() && crate::faithful_gate("OBJECT_HEIGHTS_OF_EVERY_VERTEX")
 }
 
 /// Model.hpp:790 `FacetsAnnotation::get_facets`'s per-type overload under the C++ name (the inherent
@@ -5897,6 +5998,49 @@ impl ModelVolumeSetMesh<Arc<ModelMesh>> for ModelVolume {
 }
 
 /// ModelObject methods for geometry and instance management.
+/// Snapmaker Orca's Model.cpp:2191-2197 `CreatedObjectInfo`, in the order of the new objects of a split.
+struct CreatedObjectInfo {
+    /// The offset of the part, which the instances of its object took over.
+    absorbed_offset: Vec3d,
+    /// The part's box in the coordinates of the object that is split.
+    part_bbox: BoundingBoxf3,
+    /// [`ModelVolume::merged_group_id`] of the part.
+    group_id: usize,
+}
+
+/// Snapmaker Orca's Model.cpp:2148-2158 `bbox_overlap_volume`
+fn bbox_overlap_volume(a: &BoundingBoxf3, b: &BoundingBoxf3) -> f64 {
+    let x = a.max.x.min(b.max.x) - a.min.x.max(b.min.x);
+    let y = a.max.y.min(b.max.y) - a.min.y.max(b.min.y);
+    let z = a.max.z.min(b.max.z) - a.min.z.max(b.min.z);
+    if x > 0. && y > 0. && z > 0. {
+        x * y * z
+    } else {
+        0.
+    }
+}
+
+/// Snapmaker Orca's Model.cpp:2351-2378: the new object a volume that is no part goes to. The one its box shares the most
+/// room with, the first of equals: among those of its own source object if an "Assemble" noted one. Then the first of that
+/// source object, then the one of any with the most room shared, then the first.
+fn object_of_non_part_volume(bbox: &BoundingBoxf3, group_id: usize, created: &[CreatedObjectInfo]) -> Option<usize> {
+    let most_shared = |qualifies: &dyn Fn(&CreatedObjectInfo) -> bool| {
+        let mut best: Option<(usize, f64)> = None;
+        for (index, info) in created.iter().enumerate().filter(|(_, info)| qualifies(info)) {
+            let overlap = bbox_overlap_volume(bbox, &info.part_bbox);
+            if overlap > 0. && best.is_none_or(|(_, best_overlap)| overlap > best_overlap) {
+                best = Some((index, overlap));
+            }
+        }
+        best.map(|(index, _)| index)
+    };
+    let labeled = group_id != 0;
+    most_shared(&|info| !labeled || info.group_id == group_id)
+        .or_else(|| created.iter().position(|info| labeled && info.group_id == group_id))
+        .or_else(|| most_shared(&|_| true))
+        .or(if created.is_empty() { None } else { Some(0) })
+}
+
 impl ModelObject {
     /// An object of the loaders: one merged mesh and one default instance (the IDs as
     /// Model.hpp:574 `explicit ModelObject(Model* model)`, then the instance's).
@@ -5920,6 +6064,7 @@ impl ModelObject {
             instances: Vec::new(),
             config,
             printable: true,
+            auto_drop: true,
             base,
             module_name: String::new(),
             input_file: String::new(),
@@ -6465,25 +6610,28 @@ impl ModelObject {
         self.origin_translation += shift;
     }
 
-    /// Model.cpp:1883-1905
+    /// Model.cpp:1883-1905, and OrcaSlicer's Model.cpp:1898-1899 (no reader of another engine clears `auto_drop`)
     pub fn ensure_on_bed(&mut self, allow_negative_z: bool) {
+        if !self.auto_drop {
+            return;
+        }
         let mut z_offset = 0.0;
 
         if allow_negative_z {
             if self.parts_count() == 1 {
-                let min_z = self.get_min_z();
-                let max_z = self.get_max_z();
+                let min_z = self.min_z();
+                let max_z = self.max_z();
                 if min_z >= SINKING_Z_THRESHOLD as f64 || max_z < 0.0 {
                     z_offset = -min_z;
                 }
             } else {
-                let max_z = self.get_max_z();
+                let max_z = self.max_z();
                 if max_z < SINKING_MIN_Z_THRESHOLD {
                     z_offset = SINKING_MIN_Z_THRESHOLD - max_z;
                 }
             }
         } else {
-            z_offset = -self.get_min_z();
+            z_offset = -self.min_z();
         }
 
         if z_offset != 0.0 {
@@ -7124,11 +7272,24 @@ impl ModelObject {
     ///
     /// FIDELITY-NOTE: `FaceDetector::detect_exterior_face()` marks face properties of the meshes,
     /// which the crate's `indexed_triangle_set` has no member for; it is not run.
+    ///
+    /// Snapmaker Orca (Model.cpp:2160-2382) counts the parts alone, and gives every other volume to one of the new objects.
     pub fn split(&self, new_objects: &mut Vec<ModelObject>) {
         let mut all_meshes: Vec<ModelMesh> = Vec::with_capacity(self.volumes.len() * 5);
         let mut all_transfos: Vec<Transform3d> = Vec::new();
         let mut volume_mesh_counts: Vec<(usize, usize)> = Vec::new();
-        let is_multi_volume_object = self.volumes.len() > 1;
+        let keeps_other_volumes = crate::engine::engine().split_keeps_other_volumes();
+        let is_part = |volume: &&ModelVolume| volume.type_() == ModelVolumeType::ModelPart;
+        let is_multi_volume_object = if keeps_other_volumes { self.volumes.iter().filter(is_part).count() > 1 } else { self.volumes.len() > 1 };
+        let box_in_object = |mesh: &ModelMesh, volume: &ModelVolume| mesh.bounding_box().transformed(&volume.matrix().transpose().data.0);
+        let non_part_volumes: Vec<(&ModelVolume, BoundingBoxf3)> = self
+            .volumes
+            .iter()
+            .filter(|volume| keeps_other_volumes && !is_part(volume) && !volume.mesh().empty())
+            .map(|volume| (volume, box_in_object(volume.mesh(), volume)))
+            .collect();
+        let mut created_objects: Vec<CreatedObjectInfo> = Vec::new();
+        let first_new_object = new_objects.len();
 
         for (volume_idx, volume) in self.volumes.iter().enumerate() {
             if volume.type_() != ModelVolumeType::ModelPart {
@@ -7178,6 +7339,8 @@ impl ModelObject {
                 if mesh.facets_count() < 3 {
                     continue;
                 }
+
+                let part_bbox = keeps_other_volumes.then(|| box_in_object(&mesh, volume));
 
                 // XXX: this seems to be the only real usage of m_model, maybe refactor this so that it's not needed?
                 // m_model->add_object(): the new object's parent is this object's model.
@@ -7241,6 +7404,10 @@ impl ModelObject {
                 // BBS: keep the assembly-view world transform identical across split.
                 new_vol.set_assemble_transformation(volume.get_assemble_transformation());
 
+                if let Some(part_bbox) = part_bbox {
+                    created_objects.push(CreatedObjectInfo { absorbed_offset: new_vol_offset, part_bbox, group_id: volume.merged_group_id });
+                }
+
                 new_vol.set_offset(&Vec3d::zeros());
                 // reset the source to disable reload from disk
                 new_vol.source = ModelVolumeSource::default();
@@ -7248,6 +7415,14 @@ impl ModelObject {
             }
         }
         let _ = all_transfos;
+
+        for (nv, nv_bbox) in &non_part_volumes {
+            let Some(best) = object_of_non_part_volume(nv_bbox, nv.merged_group_id, &created_objects) else { continue };
+            // The instances took the offset of the part, so the volume stays where it was in the world.
+            let back = crate::geometry::geometry::translation_transform(&-created_objects[best].absorbed_offset);
+            let new_nv = new_objects[first_new_object + best].add_volume_copy(nv, ModelVolumeType::Invalid);
+            new_nv.set_transformation_matrix(&eigen_mul_affine(&back, &nv.matrix()));
+        }
     }
 
     /// Model.cpp:2840-2858
@@ -7418,6 +7593,40 @@ impl ModelObject {
         self.invalidate_bounding_box();
     }
 
+    /// The lowest point of the object: `get_min_z()` in Bambu Studio, `min_z()` in OrcaSlicer and Snapmaker Orca (Model.cpp
+    /// 1632-1672 of OrcaSlicer), which looks at every vertex of the first instance alone.
+    pub fn min_z(&self) -> f64 {
+        if object_heights_of_every_vertex() { self.min_max_z().0 } else { self.get_min_z() }
+    }
+
+    /// The highest point of the object, as [`Self::min_z`].
+    pub fn max_z(&self) -> f64 {
+        if object_heights_of_every_vertex() { self.min_max_z().1 } else { self.get_max_z() }
+    }
+
+    /// Model.cpp 1644-1672 of OrcaSlicer `ModelObject::update_min_max_z()`; what it keeps is computed again here.
+    fn min_max_z(&self) -> (f64, f64) {
+        // An object without an instance keeps the box it was made with.
+        let Some(instance) = self.instances.first() else { return (0.0, 0.0) };
+        let mat_instance = instance.get_transformation().matrix();
+        let (mut global_min_z, mut global_max_z) = (f64::MAX, -f64::MAX);
+        for v in self.volumes.iter().filter(|v| v.is_model_part()) {
+            let m = eigen_mul_affine(&mat_instance, &v.matrix());
+            let linear = linear_of(&m);
+            let row_z = [linear[(2, 0)], linear[(2, 1)], linear[(2, 2)]];
+            let shift_z = eigen_transform_point(&m, &Vec3d::zeros()).z;
+            let (mut this_min_z, mut this_max_z) = (f64::MAX, -f64::MAX);
+            for p in &v.mesh().its.vertices {
+                let z = crate::geometry::geometry::eigen::vec3d_dot(&row_z, &[p.x as f64, p.y as f64, p.z as f64]);
+                this_min_z = std_min(this_min_z, z);
+                this_max_z = std_max(this_max_z, z);
+            }
+            global_min_z = std_min(global_min_z, this_min_z + shift_z);
+            global_max_z = std_max(global_max_z, this_max_z + shift_z);
+        }
+        (global_min_z, global_max_z)
+    }
+
     /// Model.cpp:2995-3006
     pub fn get_min_z(&self) -> f64 {
         if self.instances.is_empty() {
@@ -7585,7 +7794,14 @@ impl ModelObject {
         println!("max_z = {:.6}", bb.max.z);
         println!("number_of_facets = {}", mesh.facets_count());
 
-        println!("manifold = {}", if mesh.stats().manifold() { "yes" } else { "no" });
+        // OrcaSlicer and Snapmaker Orca count the open edges alone (`TriangleMeshStats::manifold`) and tell nothing of the others.
+        let counts_edges = crate::engine::engine().mesh_stats_count_non_manifold_edges();
+        let manifold = if counts_edges { mesh.stats().manifold() } else { mesh.stats().open_edges == 0 };
+        println!("manifold = {}", if manifold { "yes" } else { "no" });
+        if counts_edges && !manifold {
+            println!("non_manifold_edges = {}", mesh.stats().non_manifold_edges);
+            println!("non_manifold_vertices = {}", mesh.stats().non_manifold_vertices);
+        }
         if mesh.stats().open_edges > 0 {
             println!("open_edges = {}", mesh.stats().open_edges);
         }

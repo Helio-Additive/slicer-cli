@@ -1632,6 +1632,9 @@ pub struct ReversedEntities {
     turned: std::collections::HashSet<u64>,
     /// Whether `turned` holds extrusions of a collection.
     within: bool,
+    /// The extrusions of an object that takes the layers of an equal one (`PrintObject::copy_layers_from_shared_object()`):
+    /// the C++ has the same pointers in both, so what is turned around for one object is for the other.
+    shared: std::collections::HashMap<u64, u64>,
 }
 
 /// An extrusion as [`ReversedEntities::chain_and_reorder`] leaves it.
@@ -1646,6 +1649,26 @@ impl ReversedEntities {
     /// The key of an extrusion of the print.
     pub fn key<T>(entity: &T) -> u64 {
         entity as *const T as u64
+    }
+
+    /// `extrusions`, those of a layer of an object, are the ones of `base` in the C++ (Print.cpp 2082-2095
+    /// `copy_layers_from_shared_object()`), and so is what their collections hold.
+    /// SHARED_OBJECT_REVERSED (on unless =0): =0 starts the equal object from the extrusions as they were sliced.
+    pub fn share_layers<'e>(
+        &mut self,
+        extrusions: impl IntoIterator<Item = &'e ExtrusionEntityType>,
+        base: impl IntoIterator<Item = &'e ExtrusionEntityType>,
+    ) {
+        if !crate::faithful_gate("SHARED_OBJECT_REVERSED") {
+            return;
+        }
+        for (entity, base) in extrusions.into_iter().zip(base) {
+            self.shared.insert(Self::key(entity), Self::key(base));
+            if let (ExtrusionEntityType::Collection(collection), ExtrusionEntityType::Collection(base)) = (entity, base) {
+                self.shared.insert(Self::key(&**collection), Self::key(&**base));
+                self.share_layers(&collection.entities, &base.entities);
+            }
+        }
     }
 
     /// The key of extrusion `index` of the collection `parent`, which has `len` of them in the order it has now.
@@ -1675,6 +1698,22 @@ impl ReversedEntities {
         }
     }
 
+    /// Leaves the extrusions of `entities`, a collection of the print, as the export of the C++ leaves them.
+    pub fn turn_in_place(&self, entities: &mut [ExtrusionEntityType]) {
+        for entity in entities {
+            // `ObjectByExtruder::Island::Region::append` takes the extrusions of a collection one by one where they may be sorted.
+            if let ExtrusionEntityType::Collection(collection) = entity {
+                self.turn_in_place(&mut collection.entities);
+            }
+            // The infill of Bambu Studio is told by the address of the collection itself.
+            let key = match entity {
+                ExtrusionEntityType::Collection(collection) if self.turned.contains(&Self::key(&**collection)) => Self::key(&**collection),
+                _ => Self::key(entity),
+            };
+            self.turn_as_it_is(key, entity);
+        }
+    }
+
     /// `chain_and_reorder_extrusion_entities()` of the extrusions with their keys: those of the print, or those `parent`,
     /// a collection chained before, holds.
     /// INFILL_REVERSED_IN_PLACE (on unless =0): =0 starts every copy from the extrusions as they were sliced.
@@ -1690,6 +1729,7 @@ impl ReversedEntities {
             .filter(|(_, entity)| engine.extrusion_entity_has_endpoints(entity))
             // The extrusions of a chained collection are as they are now already.
             .map(|(key, mut entity)| {
+                let key = if parent.is_none() { self.shared.get(&key).copied().unwrap_or(key) } else { key };
                 if parent.is_none() {
                     self.turn_as_it_is(key, &mut entity);
                 }

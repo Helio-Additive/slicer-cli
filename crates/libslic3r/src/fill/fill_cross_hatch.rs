@@ -68,6 +68,11 @@ fn point_from_vec2d(v: PointF) -> Point {
 
 // FillCrossHatch.cpp:28-38
 //   static Pointfs generate_one_cycle(double progress, coordf_t period)
+/// Gate CROSS_HATCH_FLOAT (faithful): the types and the contraction of the expressions as the C++ has them.
+fn float_expressions() -> bool {
+    crate::faithful_gate("CROSS_HATCH_FLOAT")
+}
+
 fn generate_one_cycle(progress: f64, period: CoordF) -> Vec<PointF> {
     // FillCrossHatch.cpp:30
     let mut out: Vec<PointF> = Vec::new();
@@ -310,7 +315,12 @@ fn generate_infill_layers(
     // FillCrossHatch.cpp:152 — coordf_t period = trans_layer_size + repeat_layer_size;
     let period = trans_layer_size + repeat_layer_size;
     // FillCrossHatch.cpp:153 — coordf_t remains = z_height - std::floor(z_height / period) * period;
-    let remains = z_height - (z_height / period).floor() * period;
+    // `z_height - std::floor(z_height / period) * period` is one expression, which clang contracts.
+    let remains = if float_expressions() {
+        (-(z_height / period).floor()).mul_add(period, z_height)
+    } else {
+        z_height - (z_height / period).floor() * period
+    };
     // FillCrossHatch.cpp:154 — coordf_t trans_z = remains - repeat_layer_size; // put repeat layer first.
     let trans_z = remains - repeat_layer_size; // put repeat layer first.
     // FillCrossHatch.cpp:155 — coordf_t repeat_z = remains;
@@ -403,7 +413,12 @@ impl FillCrossHatch {
         // FillCrossHatch.cpp:188-190 — linespace modifier
         //   double density_adjusted = params.density / params.multiline;
         //   coord_t line_spacing = coord_t(scale_(this->spacing) / density_adjusted);
-        let density_adjusted = params.density as f64 / params.multiline as f64;
+        // FillCrossHatch.cpp:189: `float / int`
+        let density_adjusted = if float_expressions() {
+            (params.density as f32 / params.multiline as f32) as f64
+        } else {
+            params.density as f64 / params.multiline as f64
+        };
         let mut line_spacing: Coord = (scale_(self.spacing) / density_adjusted) as Coord;
 
         // FillCrossHatch.cpp:192-193 — reduce density
@@ -426,7 +441,9 @@ impl FillCrossHatch {
         //Orca: optimize the cross-hatch infill pattern to improve strength when low infill density is used.
         let mut repeat_ratio: f64 = 1.0;
         if params.density < 0.3 {
-            repeat_ratio = (1.0 - (-5.0 * params.density as f64).exp()).clamp(0.2, 1.0);
+            // FillCrossHatch.cpp:201: `std::exp(-5 * params.density)` takes and gives a float
+            let exp = if float_expressions() { (-5.0f32 * params.density as f32).exp() as f64 } else { (-5.0 * params.density as f64).exp() };
+            repeat_ratio = (1.0 - exp).clamp(0.2, 1.0);
         }
 
         // FillCrossHatch.cpp:203 — Polylines polylines = generate_infill_layers(scale_(this->z), repeat_ratio, line_spacing, bb.size()(0), bb.size()(1));

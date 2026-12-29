@@ -479,7 +479,9 @@ const MAX_NUM_PLATES: usize = 36;
 const BIN_ID_UNFIT: i32 = -1;
 
 /// firstfit.hpp:32-228 `_FirstFitSelection::packItems(first, last, bin, pconfig)`
-pub fn pack_items(items: &mut [_Item], bin: &NestBin, pconfig: &NfpPConfig, rules: PlacerRules) {
+///
+/// `progress` hears of every packed item, by how many there are and its name (Arrange.cpp:782-798, `progressIndicator`).
+pub fn pack_items(items: &mut [_Item], bin: &NestBin, pconfig: &NfpPConfig, rules: PlacerRules, progress: Option<&dyn Fn(u32, &str)>) {
     let mut fixed_bins: Vec<Vec<usize>> = Vec::new();
     let mut store: Vec<usize> = Vec::new();
     for at in 0..items.len() {
@@ -554,6 +556,9 @@ pub fn pack_items(items: &mut [_Item], bin: &NestBin, pconfig: &NfpPConfig, rule
                 all[at].set_item_id(item_id);
                 item_id += 1;
                 placers[j].accept(&mut all, at, result);
+                if let Some(progress) = progress {
+                    progress(item_id as u32, &all[at].name);
+                }
             }
 
             if was_packed && has_tried_with_excluded {

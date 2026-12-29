@@ -1460,7 +1460,7 @@ pub fn colorize_line(
         let line_1 = &mut final_lines[line_idx - 1];
 
         if line_0.color == line_2.color && line_0.color != line_1.color {
-            if line_1.line.length() <= scale_(0.2) as f64 {
+            if line_1.line.length() <= crate::libslic3r::scale_macro(0.2) {
                 line_1.color = line_0.color;
             }
         }
@@ -1484,7 +1484,7 @@ pub fn colorize_line(
     // MultiMaterialSegmentation.cpp:792-796
     if final_lines.len() > 1
         && final_lines[0].color != final_lines[1].color
-        && final_lines[0].line.length() <= scale_(0.2) as f64
+        && final_lines[0].line.length() <= crate::libslic3r::scale_macro(0.2)
     {
         final_lines[1].line.a = final_lines[0].line.a;
         final_lines.remove(0);
@@ -1494,7 +1494,7 @@ pub fn colorize_line(
     if final_lines.len() > 1 {
         let n = final_lines.len();
         if final_lines[n - 1].color != final_lines[n - 2].color
-            && final_lines[n - 1].line.length() <= scale_(0.2) as f64
+            && final_lines[n - 1].line.length() <= crate::libslic3r::scale_macro(0.2)
         {
             let last_b = final_lines[n - 1].line.b;
             final_lines[n - 2].line.b = last_b;
@@ -1514,7 +1514,7 @@ pub fn filter_colorized_polygon(mut new_lines: ColoredLines) -> ColoredLines {
         let line_1 = &mut new_lines[line_idx - 1];
 
         if line_0.color == line_2.color && line_0.color != line_1.color && line_0.color >= 1 {
-            if line_1.line.length() <= scale_(0.5) as f64 {
+            if line_1.line.length() <= crate::libslic3r::scale_macro(0.5) {
                 line_1.color = line_0.color;
             }
         }
@@ -1534,7 +1534,7 @@ pub fn filter_colorized_polygon(mut new_lines: ColoredLines) -> ColoredLines {
         {
             let line_1_len = new_lines[line_idx - 2].line.length();
             let line_2_len = new_lines[line_idx - 1].line.length();
-            if (line_1_len + line_2_len) <= scale_(0.5) as f64 {
+            if (line_1_len + line_2_len) <= crate::libslic3r::scale_macro(0.5) {
                 new_lines[line_idx - 2].color = line_0.color;
                 new_lines[line_idx - 1].color = line_0.color;
             }
@@ -1570,7 +1570,7 @@ pub fn filter_colorized_polygon(mut new_lines: ColoredLines) -> ColoredLines {
             let seg0l = segment_length(&segments[curr_idx], &new_lines);
             let seg1l = segment_length(&segments[next_idx], &new_lines);
 
-            if color0 != color1 && seg0l >= scale_(0.1) as f64 && seg1l <= scale_(0.2) as f64 {
+            if color0 != color1 && seg0l >= crate::libslic3r::scale_macro(0.1) && seg1l <= crate::libslic3r::scale_macro(0.2) {
                 let mut seg_start_idx = segments[next_idx].0;
                 while seg_start_idx != segments[next_idx].1 {
                     new_lines[seg_start_idx].color = color0;
@@ -1596,7 +1596,7 @@ pub fn filter_colorized_polygon(mut new_lines: ColoredLines) -> ColoredLines {
             let color1 = new_lines[segments[next_idx].0].color;
             let seg1l = segment_length(&segments[next_idx], &new_lines);
 
-            if color0 >= 1 && color0 != color1 && seg1l <= scale_(0.2) as f64 {
+            if color0 >= 1 && color0 != color1 && seg1l <= crate::libslic3r::scale_macro(0.2) {
                 let mut seg_start_idx = segments[next_idx].0;
                 while seg_start_idx != segments[next_idx].1 {
                     new_lines[seg_start_idx].color = color0;
@@ -1625,7 +1625,7 @@ pub fn filter_colorized_polygon(mut new_lines: ColoredLines) -> ColoredLines {
             if color0 > 0
                 && color0 == color2
                 && color0 != color1
-                && segment_length(&segments[next_idx], &new_lines) <= scale_(0.5) as f64
+                && segment_length(&segments[next_idx], &new_lines) <= crate::libslic3r::scale_macro(0.5)
             {
                 let mut seg_start_idx = segments[next_next_idx].0;
                 while seg_start_idx != segments[next_next_idx].1 {
@@ -3379,6 +3379,7 @@ pub fn effective_color_penetration_layers(
     print: &crate::print::faithful::Print,
     object: &crate::print::faithful::PrintObject,
     config: &crate::print::faithful::PrintRegionConfig,
+    filament_override: u32,
 ) -> EffectiveColorPenetrationLayers {
     use crate::config::ConfigOptionResolver;
     use crate::print_config::config_def::{
@@ -3395,7 +3396,8 @@ pub fn effective_color_penetration_layers(
         return out;
     }
 
-    let nozzle_diameter: f64 = crate::print::faithful::nozzle_diameter_for_filament(print.config(), cfg_int("wall_filament") as u32) as f64;
+    let wall_filament = if filament_override > 0 { filament_override } else { cfg_int("wall_filament") as u32 };
+    let nozzle_diameter: f64 = crate::print::faithful::nozzle_diameter_for_filament(print.config(), wall_filament) as f64;
     // MultiMaterialSegmentation.cpp 1343-1344 (7aff212): the lookups take `object.print()->full_print_config()`.
     out.top = throw_configuration_error(multi_nozzle_top_color_penetration_layers(print.full_print_config(), nozzle_diameter, out.top));
     out.bottom = throw_configuration_error(multi_nozzle_bottom_color_penetration_layers(print.full_print_config(), nozzle_diameter, out.bottom));
@@ -3969,8 +3971,12 @@ pub trait MmuTopBottomPrintObject {
     fn num_printing_regions(&self) -> usize;
     /// MMS.cpp:1371 `print_object.printing_region(i).config()`.
     fn printing_region_config(&self, i: usize) -> &TopBottomRegionCfg;
-    /// MMS.cpp:1372 `effective_color_penetration_layers(print_object, config)` (MMS.cpp:1328-1353).
-    fn effective_color_penetration_layers(&self, config: &TopBottomRegionCfg) -> EffectiveColorPenetrationLayers;
+    /// MMS.cpp:1372 `effective_color_penetration_layers(print_object, config, filament_override)` (MMS.cpp:1328-1353).
+    fn effective_color_penetration_layers(&self, config: &TopBottomRegionCfg, filament_override: usize) -> EffectiveColorPenetrationLayers;
+    /// The regions with surfaces of `layers[layer_idx]->regions()`: the config and the slices of each.
+    fn layer_region_slices(&self, layer_idx: usize) -> Vec<(&TopBottomRegionCfg, ExPolygons)>;
+    /// MMS.cpp:1413-1419 `print_object.limits_color_penetration(*mv)` and, for a part it holds for, `find_part_slices()`.
+    fn part_limiting_color_penetration(&self, volume_idx: usize) -> Option<&[ExPolygons]>;
     /// MMS.cpp:1381 `zs_from_layers(layers)`.
     fn zs_from_layers(&self) -> Vec<f32>;
     /// MMS.cpp:1363 `layers.size()`.
@@ -4033,7 +4039,7 @@ pub fn mmu_segmentation_top_and_bottom_layers(
     let mut granularity: i32 = 1;
     for i in 0..print_object.num_printing_regions() {
         let config = print_object.printing_region_config(i);
-        let penetration = print_object.effective_color_penetration_layers(config);
+        let penetration = print_object.effective_color_penetration_layers(config, 0);
         max_top_layers = max_top_layers.max(penetration.top);
         max_bottom_layers = max_bottom_layers.max(penetration.bottom);
         granularity = granularity.max(penetration.top.max(penetration.bottom) - 1);
@@ -4043,10 +4049,19 @@ pub fn mmu_segmentation_top_and_bottom_layers(
     // project downards pointing painted triangles over bottom surfaces.
     let mut top_raw: Vec<Vec<crate::geometry::Polygons>> = vec![Vec::new(); num_extruders];
     let mut bottom_raw: Vec<Vec<crate::geometry::Polygons>> = vec![Vec::new(); num_extruders];
+    // MMS.cpp:1357-1365 `struct PartLimitedPaintProjection`: what a part that keeps its colours to itself is painted with.
+    struct PartLimitedPaintProjection<'p> {
+        color_idx: usize,
+        part_slices: &'p [ExPolygons],
+        top: Vec<crate::geometry::Polygons>,
+        bottom: Vec<crate::geometry::Polygons>,
+    }
+    let mut part_limited_projections: Vec<PartLimitedPaintProjection> = Vec::new();
     let zs: Vec<f32> = print_object.zs_from_layers();
 
     if max_top_layers > 0 || max_bottom_layers > 0 {
         for volume_idx in 0..print_object.model_part_volumes() {
+            let limited_to = print_object.part_limiting_color_penetration(volume_idx);
             for extruder_idx in 0..num_extruders {
                 let painted = print_object.get_facets_strict(volume_idx, extruder_idx);
                 if !painted.indices.is_empty() {
@@ -4116,46 +4131,44 @@ pub fn mmu_segmentation_top_and_bottom_layers(
                             }
                         }
                     };
-                    merge(top, &mut top_raw[extruder_idx]);
-                    merge(bottom, &mut bottom_raw[extruder_idx]);
+                    match limited_to {
+                        // Fail closed: without this part's slices the projection must not fall back to object-wide penetration.
+                        Some([]) => {}
+                        Some(part_slices) => {
+                            part_limited_projections.push(PartLimitedPaintProjection { color_idx: extruder_idx, part_slices, top, bottom })
+                        }
+                        None => {
+                            merge(top, &mut top_raw[extruder_idx]);
+                            merge(bottom, &mut bottom_raw[extruder_idx]);
+                        }
+                    }
                 }
             }
         }
     }
 
-    let filter_out_small_polygons = |raw_surfaces: &mut Vec<Vec<crate::geometry::Polygons>>, min_area: f64| {
-        for extruder_idx in 0..num_extruders {
-            if !raw_surfaces[extruder_idx].is_empty() {
-                for layer_idx in 0..num_layers {
-                    if !raw_surfaces[extruder_idx][layer_idx].is_empty() {
-                        // remove_small (Polygon.cpp:600): keeps |area| >= min_area.
-                        raw_surfaces[extruder_idx][layer_idx].retain(|p| p.area().abs() >= min_area);
-                    }
-                }
+    // Filter out polygons less than 0.1mm^2, because they are unprintable and causing dimples on outer primers (#7104)
+    let min_small_area = pin_min_area_0_1f();
+    let filter_out_small_polygons = |surfaces: &mut Vec<crate::geometry::Polygons>| {
+        // remove_small (Polygon.cpp:600): keeps |area| >= min_area.
+        surfaces.iter_mut().for_each(|layer_polygons| layer_polygons.retain(|p| p.area().abs() >= min_small_area));
+    };
+    // When the upper surface of an object is occluded, it should no longer be considered the upper surface
+    let apply_occlusion = |top: &mut Vec<crate::geometry::Polygons>, bottom: &mut Vec<crate::geometry::Polygons>| {
+        for layer_idx in 0..layers_size {
+            if layer_idx < top.len() && !top[layer_idx].is_empty() && layer_idx + 1 < layers_size {
+                top[layer_idx] = crate::clipper_utils::difference_polygons_clib(&top[layer_idx], &input_expolygons[layer_idx + 1]);
+            }
+            if layer_idx < bottom.len() && !bottom[layer_idx].is_empty() && layer_idx > 0 {
+                bottom[layer_idx] = crate::clipper_utils::difference_polygons_clib(&bottom[layer_idx], &input_expolygons[layer_idx - 1]);
             }
         }
     };
-
-    // Filter out polygons less than 0.1mm^2, because they are unprintable and causing dimples on outer primers (#7104)
-    filter_out_small_polygons(&mut top_raw, pin_min_area_0_1f());
-    filter_out_small_polygons(&mut bottom_raw, pin_min_area_0_1f());
-
-    // When the upper surface of an object is occluded, it should no longer be considered the upper surface
-    for extruder_idx in 0..num_extruders {
-        for layer_idx in 0..layers_size {
-            if !top_raw[extruder_idx].is_empty() && !top_raw[extruder_idx][layer_idx].is_empty() && layer_idx + 1 < layers_size {
-                top_raw[extruder_idx][layer_idx] = crate::clipper_utils::difference_polygons_clib(
-                    &top_raw[extruder_idx][layer_idx],
-                    &input_expolygons[layer_idx + 1],
-                );
-            }
-            if !bottom_raw[extruder_idx].is_empty() && !bottom_raw[extruder_idx][layer_idx].is_empty() && layer_idx > 0 {
-                bottom_raw[extruder_idx][layer_idx] = crate::clipper_utils::difference_polygons_clib(
-                    &bottom_raw[extruder_idx][layer_idx],
-                    &input_expolygons[layer_idx - 1],
-                );
-            }
-        }
+    let projections = top_raw.iter_mut().zip(bottom_raw.iter_mut());
+    for (top, bottom) in projections.chain(part_limited_projections.iter_mut().map(|projection| (&mut projection.top, &mut projection.bottom))) {
+        filter_out_small_polygons(top);
+        filter_out_small_polygons(bottom);
+        apply_occlusion(top, bottom);
     }
 
     // R940 probe MMSDUMP (diagnostic only): the raw projections after the occlusion trim.
@@ -4224,7 +4237,7 @@ pub fn mmu_segmentation_top_and_bottom_layers(
                     outer_wall_line_width_cfg
                 };
                 out.extrusion_width = out.extrusion_width.max(outer_wall_line_width);
-                let penetration = print_object.effective_color_penetration_layers(config);
+                let penetration = print_object.effective_color_penetration_layers(config, 0);
                 // Flow::rounded_rectangle_extrusion_spacing(float, float) throws FlowErrorNegativeSpacing on a
                 // non-positive spacing (Flow.cpp:191-199); the port takes 0 there, as the Tier-1 port does.
                 let extrusion_spacing: f32 =
@@ -4280,86 +4293,125 @@ pub fn mmu_segmentation_top_and_bottom_layers(
         out
     };
 
-    // MMS.cpp:1578-1634 (first tbb::parallel_for)
+    // Clip the surface projection to the LayerRegions on layer_idx whose penetration layers still
+    // cover layers_from_source, so regions with different penetration settings do not all use max.
+    let region_slices: Vec<Vec<(&TopBottomRegionCfg, ExPolygons)>> = if crate::pin_7aff212!("COLOR_PENETRATION") {
+        (0..num_layers).map(|layer_idx| print_object.layer_region_slices(layer_idx)).collect()
+    } else {
+        vec![Vec::new(); num_layers]
+    };
+    let clip_by_penetration_depth = |ex: &mut ExPolygons, layer_idx: usize, color_idx: usize, layers_from_source: i32, is_top: bool| -> bool {
+        let (covering, not_covering): (Vec<_>, Vec<_>) = region_slices[layer_idx].iter().partition(|(config, _)| {
+            let penetration = print_object.effective_color_penetration_layers(config, color_idx);
+            (if is_top { penetration.top } else { penetration.bottom }) > layers_from_source
+        });
+        if not_covering.is_empty() {
+            return true;
+        }
+        if covering.is_empty() {
+            ex.clear();
+            return false;
+        }
+        let slices: ExPolygons = covering.into_iter().flat_map(|(_, slices)| slices.iter().cloned()).collect();
+        let grown = crate::clipper_utils::offset_expolygons_clib(&tb_union_ex(&slices), tb_mm((10. * crate::libslic3r::scaled_epsilon()) as f32), OffsetJoinType::Miter);
+        *ex = crate::clipper_utils::intersection_clib(ex, &grown);
+        !ex.is_empty()
+    };
+
+    // One painted surface of a layer and what it gives the layers below a top (above a bottom): MMS.cpp:1629-1694, and
+    // 1717-1794 for a part that keeps its colours to itself, whose slices (`part_slices`) every layer is clipped to.
+    let project = |raw: &[crate::geometry::Polygon], layer_idx: usize, color_idx: usize, is_top: bool, part_slices: Option<&[ExPolygons]>| {
+        let intersection = crate::clipper_utils::intersection_clib;
+        let stat = layer_color_stat(layer_idx, color_idx);
+        let mut shells: Vec<(usize, ExPolygons)> = Vec::new();
+        let mut surface = crate::clipper_utils::union_ex_clib(raw, 1);
+        if let Some(part_slices) = part_slices {
+            // Clip the painted surface layer itself to this part's slice, so a slanted or
+            // thin feature crossing the layer slab cannot paint a neighbouring part.
+            surface = intersection(&surface, &part_slices[layer_idx]);
+        }
+        // Clean up thin projections. They are not printable anyways.
+        let mut surface = if surface.is_empty() { surface } else { tb_opening_ex(&surface, stat.small_region_threshold) };
+        let painted = surface.clone();
+        if surface.is_empty() {
+            return (painted, shells);
+        }
+        let mut offset: f32 = 0.0;
+        let mut layer_slices_trimmed = input_expolygons[layer_idx].clone();
+        if let Some(part_slices) = part_slices {
+            layer_slices_trimmed = intersection(&layer_slices_trimmed, &part_slices[layer_idx]);
+        }
+        // `std::max(int(layer_idx - stat.top_color_penetration_layers), int(0))` and
+        // `std::min(layer_idx + stat.bottom_color_penetration_layers, num_layers)`, in size_t.
+        let lower = ((layer_idx as u64).wrapping_sub(stat.top_color_penetration_layers as i64 as u64) as u32 as i32).max(0);
+        let upper = (layer_idx as u64).wrapping_add(stat.bottom_color_penetration_layers as i64 as u64).min(num_layers as u64) as i64;
+        for from_source in 1.. {
+            let last_idx = layer_idx as i64 + if is_top { -from_source } else { from_source };
+            if (is_top && last_idx <= lower as i64) || (!is_top && last_idx >= upper) {
+                break;
+            }
+            let last_idx = last_idx as usize;
+            if part_slices.is_some_and(|slices| last_idx >= slices.len())
+                || !clip_by_penetration_depth(&mut surface, layer_idx, color_idx, from_source as i32, is_top)
+            {
+                break;
+            }
+            //BBS: offset width should be 2*spacing to avoid too narrow area which has overlap of wall line
+            offset -= match (multi_diameter_mode, is_top) {
+                (true, true) => stat.top_color_penetration_inset_step,
+                (true, false) => stat.bottom_color_penetration_inset_step,
+                (false, _) => stat.extrusion_spacing + stat.extrusion_width,
+            };
+            layer_slices_trimmed = intersection(&layer_slices_trimmed, &input_expolygons[last_idx]);
+            if let Some(part_slices) = part_slices {
+                layer_slices_trimmed = intersection(&layer_slices_trimmed, &part_slices[last_idx]);
+            }
+            let inset = crate::clipper_utils::offset_expolygons_clib(&layer_slices_trimmed, tb_mm(offset), OffsetJoinType::Miter);
+            let last = tb_opening_ex(&intersection(&surface, &inset), stat.small_region_threshold);
+            if last.is_empty() {
+                break;
+            }
+            shells.push((last_idx, last));
+        }
+        (painted, shells)
+    };
+
+    // The first tbb::parallel_for
     let granularity = granularity as usize;
     for layer_idx in 0..num_layers {
         let group_idx = layer_idx / granularity;
         let layer_idx_offset = (group_idx & 1) * num_layers;
         for color_idx in 0..num_extruders {
             throw_on_cancel_callback();
-            let stat = layer_color_stat(layer_idx, color_idx);
-            if !top_raw[color_idx].is_empty() && !top_raw[color_idx][layer_idx].is_empty() {
-                let top_ex = crate::clipper_utils::union_ex_clib(&top_raw[color_idx][layer_idx], 1);
-                if !top_ex.is_empty() {
-                    // Clean up thin projections. They are not printable anyways.
-                    let top_ex = tb_opening_ex(&top_ex, stat.small_region_threshold);
-                    if !top_ex.is_empty() {
-                        triangles_by_color_top[color_idx][layer_idx + layer_idx_offset].extend(top_ex.iter().cloned());
-                        let mut offset: f32 = 0.0;
-                        let mut layer_slices_trimmed = input_expolygons[layer_idx].clone();
-                        // for (int last_idx = int(layer_idx) - 1; last_idx > std::max(int(layer_idx - stat.top_color_penetration_layers), int(0)); --last_idx)
-                        // `layer_idx - stat.top_color_penetration_layers` is size_t arithmetic, then cast to int.
-                        let lower: i32 = ((layer_idx as u64).wrapping_sub(stat.top_color_penetration_layers as i64 as u64) as u32 as i32).max(0);
-                        let mut last_idx: i32 = layer_idx as i32 - 1;
-                        while last_idx > lower {
-                            //BBS: offset width should be 2*spacing to avoid too narrow area which has overlap of wall line
-                            offset -= if multi_diameter_mode {
-                                stat.top_color_penetration_inset_step
-                            } else {
-                                stat.extrusion_spacing + stat.extrusion_width
-                            };
-                            layer_slices_trimmed =
-                                crate::clipper_utils::intersection_clib(&layer_slices_trimmed, &input_expolygons[last_idx as usize]);
-                            let last = tb_opening_ex(
-                                &crate::clipper_utils::intersection_clib(
-                                    &top_ex,
-                                    &crate::clipper_utils::offset_expolygons_clib(&layer_slices_trimmed, tb_mm(offset), OffsetJoinType::Miter),
-                                ),
-                                stat.small_region_threshold,
-                            );
-                            if last.is_empty() {
-                                break;
-                            }
-                            shell_triangles_by_color_top[color_idx][last_idx as usize + layer_idx_offset].extend(last);
-                            last_idx -= 1;
-                        }
+            for (raw, triangles, shells_of_color, is_top) in [
+                (&top_raw, &mut triangles_by_color_top, &mut shell_triangles_by_color_top, true),
+                (&bottom_raw, &mut triangles_by_color_bottom, &mut shell_triangles_by_color_bottom, false),
+            ] {
+                if !raw[color_idx].is_empty() && !raw[color_idx][layer_idx].is_empty() {
+                    let (painted, shells) = project(&raw[color_idx][layer_idx], layer_idx, color_idx, is_top, None);
+                    triangles[color_idx][layer_idx + layer_idx_offset].extend(painted);
+                    for (last_idx, last) in shells {
+                        shells_of_color[color_idx][last_idx + layer_idx_offset].extend(last);
                     }
                 }
             }
-            if !bottom_raw[color_idx].is_empty() && !bottom_raw[color_idx][layer_idx].is_empty() {
-                let bottom_ex = crate::clipper_utils::union_ex_clib(&bottom_raw[color_idx][layer_idx], 1);
-                if !bottom_ex.is_empty() {
-                    // Clean up thin projections. They are not printable anyways.
-                    let bottom_ex = tb_opening_ex(&bottom_ex, stat.small_region_threshold);
-                    if !bottom_ex.is_empty() {
-                        triangles_by_color_bottom[color_idx][layer_idx + layer_idx_offset].extend(bottom_ex.iter().cloned());
-                        let mut offset: f32 = 0.0;
-                        let mut layer_slices_trimmed = input_expolygons[layer_idx].clone();
-                        // std::min(layer_idx + stat.bottom_color_penetration_layers, num_layers), in size_t.
-                        let upper = (layer_idx as u64).wrapping_add(stat.bottom_color_penetration_layers as i64 as u64).min(num_layers as u64) as usize;
-                        let mut last_idx = layer_idx + 1;
-                        while last_idx < upper {
-                            //BBS: offset width should be 2*spacing to avoid too narrow area which has overlap of wall line
-                            offset -= if multi_diameter_mode {
-                                stat.bottom_color_penetration_inset_step
-                            } else {
-                                stat.extrusion_spacing + stat.extrusion_width
-                            };
-                            layer_slices_trimmed =
-                                crate::clipper_utils::intersection_clib(&layer_slices_trimmed, &input_expolygons[last_idx]);
-                            let last = tb_opening_ex(
-                                &crate::clipper_utils::intersection_clib(
-                                    &bottom_ex,
-                                    &crate::clipper_utils::offset_expolygons_clib(&layer_slices_trimmed, tb_mm(offset), OffsetJoinType::Miter),
-                                ),
-                                stat.small_region_threshold,
-                            );
-                            if last.is_empty() {
-                                break;
-                            }
-                            shell_triangles_by_color_bottom[color_idx][last_idx + layer_idx_offset].extend(last);
-                            last_idx += 1;
-                        }
+        }
+    }
+
+    // Keep projections from an opted-in part inside that part's own slices.
+    for projection in &part_limited_projections {
+        let (color_idx, part_slices) = (projection.color_idx, projection.part_slices);
+        for layer_idx in 0..num_layers.min(part_slices.len()) {
+            throw_on_cancel_callback();
+            for (raw, triangles, shells_of_color, is_top) in [
+                (&projection.top, &mut triangles_by_color_top, &mut shell_triangles_by_color_top, true),
+                (&projection.bottom, &mut triangles_by_color_bottom, &mut shell_triangles_by_color_bottom, false),
+            ] {
+                if raw.get(layer_idx).is_some_and(|polygons| !polygons.is_empty()) {
+                    let (painted, shells) = project(&raw[layer_idx], layer_idx, color_idx, is_top, Some(part_slices));
+                    triangles[color_idx][layer_idx].extend(painted);
+                    for (last_idx, last) in shells {
+                        shells_of_color[color_idx][last_idx].extend(last);
                     }
                 }
             }
@@ -4475,7 +4527,13 @@ impl<'a> MmuTopBottomPrintObject for TopBottomCtxPrintObject<'a> {
     fn printing_region_config(&self, i: usize) -> &TopBottomRegionCfg {
         &self.ctx.region_configs[i]
     }
-    fn effective_color_penetration_layers(&self, config: &TopBottomRegionCfg) -> EffectiveColorPenetrationLayers {
+    fn layer_region_slices(&self, _layer_idx: usize) -> Vec<(&TopBottomRegionCfg, ExPolygons)> {
+        Vec::new()
+    }
+    fn part_limiting_color_penetration(&self, _volume_idx: usize) -> Option<&[ExPolygons]> {
+        None
+    }
+    fn effective_color_penetration_layers(&self, config: &TopBottomRegionCfg, _filament_override: usize) -> EffectiveColorPenetrationLayers {
         // MMS.cpp:1330-1336 (`!multi_nozzle_diameter_mode_enabled`).
         EffectiveColorPenetrationLayers {
             top: config.top_color_penetration_layers,
@@ -4749,7 +4807,7 @@ pub fn multi_material_segmentation_by_painting_tier1(
     // MMS.cpp:2217): with negative volumes the side chain segments FILLED
     // geometry (holes filled back so painted lines can match all contour
     // edges) and the result is clipped back to the holed input (cpp:2369-83).
-    // Empty/None = no negative volumes.
+    // None = no negative volumes.
     negative_slices: Option<&[ExPolygons]>,
 ) -> Vec<Vec<ExPolygons>> {
     // MultiMaterialSegmentation.cpp:2098-2105
@@ -4918,7 +4976,11 @@ pub fn multi_material_segmentation_by_painting_tier1(
     // regions are clipped back to the holed `input_expolygons` afterwards
     // (cpp:2369-83). Gate MMSEG_NEGFILL.
     let has_negative_volumes = crate::faithful_gate("MMSEG_NEGFILL")
-        && negative_slices.map_or(false, |ns| ns.iter().any(|s| !s.is_empty()));
+        && negative_slices.map_or(false, |ns| {
+            // A negative volume that cuts no layer still has the regions clipped by the input below, which starts their
+            // rings elsewhere. MMSEG_NEGATIVE_WITHOUT_SLICES (on unless =0): =0 leaves them as they are.
+            crate::faithful_gate("MMSEG_NEGATIVE_WITHOUT_SLICES") || ns.iter().any(|s| !s.is_empty())
+        });
     let input_expolygons_filled: Vec<ExPolygons> = if has_negative_volumes {
         let ns = negative_slices.unwrap();
         let mut filled: Vec<ExPolygons> = Vec::with_capacity(num_layers);

@@ -684,7 +684,7 @@ impl SupportParameters {
             raft_angle_base,
             raft_angle_interface,
             independent_layer_height,
-            thresh_big_overhang: scale(10.0) as f64,
+            thresh_big_overhang: crate::libslic3r::scale_macro(10.0),
             enable_support_ironing,
             ironing_pattern,
             ironing_line_spacing,
@@ -1429,7 +1429,7 @@ impl Default for SupportParameters {
             // SupportParameters.hpp:312 — bool independent_layer_height = false;
             independent_layer_height: false,
             // SupportParameters.hpp:313 — const double thresh_big_overhang = scale_(10);
-            thresh_big_overhang: scale(10.0) as f64,
+            thresh_big_overhang: crate::libslic3r::scale_macro(10.0),
             // SupportParameters.hpp:316 — bool enable_support_ironing = false;
             enable_support_ironing: false,
             ironing_pattern: InfillPattern::default(),

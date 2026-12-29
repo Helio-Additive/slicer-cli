@@ -74,10 +74,10 @@ pub(super) fn oversized_fitting_z_rotation(object: &ModelObject, instance_index:
     fitting_z_rotation(object, instance_index, &bed)
 }
 
-/// src/cli_bed_fit.cpp:99-102 `rotate_flag_eligible` for a run without a rotation flag: --rotate turns every object, so
-/// it is offered for one object with one part and one copy.
-pub(super) fn rotate_flag_eligible(whole: &Model) -> bool {
-    matches!(whole.objects.as_slice(), [object] if object.instances.len() == 1 && object.volumes.len() == 1)
+/// src/cli_bed_fit.cpp:97-100 `rotate_flag_eligible`: --rotate turns every object, so it is offered for one object with one
+/// part and one copy, in a run that gave no turn of its own.
+pub(super) fn rotate_flag_eligible(whole: &Model, rotation_given: bool) -> bool {
+    !rotation_given && matches!(whole.objects.as_slice(), [object] if object.instances.len() == 1 && object.volumes.len() == 1)
 }
 
 /// src/cli_plate_arrange.cpp:903-918 `plate_arranges` with src/cli_bed_fit.cpp:122-145 `replay_arrange`: whether the
@@ -87,7 +87,7 @@ pub(super) fn plate_arranges(plate: &mut Model, config: &DynamicPrintConfig, run
     if run.replaying {
         return false;
     }
-    let replay = BedArrangement { allow_rotations, rotate_flag_ok: false, replaying: true, ..run.clone() };
+    let replay = BedArrangement { allow_rotations, rotate_flag_ok: false, replaying: true, landed: None, ..run.clone() };
     cli_arrange_model_files(plate, &mut config.clone(), &replay).is_ok()
 }
 

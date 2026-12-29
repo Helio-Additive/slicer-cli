@@ -2685,6 +2685,8 @@ impl PrintObject {
             }
         }
 
+        self.build_part_limited_transparent(print);
+
         // "Slicing volumes - make_slices in parallel - begin"
         {
             // Compensation value, scaled. Only applying the negative scaling here, as the positive scaling has already been applied during slicing.
@@ -2990,6 +2992,74 @@ pub(crate) fn xy_compensation_trimming(trimming: ExPolygons, xy_contour_scaled: 
 }
 
 impl PrintObject {
+    /// PrintObject.cpp 1953-1962 (7aff212) `bool PrintObject::limits_color_penetration(const ModelVolume &volume) const`. An engine
+    /// without the setting `cross_part_color_penetration` limits none.
+    pub fn limits_color_penetration(&self, print: &Print, volume: &ModelVolume) -> bool {
+        let crosses = |config: &DynamicPrintConfig| config.option("cross_part_color_penetration").and_then(|o| o.get_bool().ok());
+        volume.is_model_part()
+            && crate::pin_7aff212!("COLOR_PENETRATION")
+            && !crosses(volume.config.get())
+                .or_else(|| crosses(self.model_object(print).config.get()))
+                .or_else(|| crosses(&print.m_default_region_config))
+                .unwrap_or(true)
+    }
+
+    /// MultiMaterialSegmentation.cpp 1367-1373 `find_part_slices(print_object, volume_id)`
+    pub fn find_part_slices(&self, volume_id: ObjectID) -> Option<&[ExPolygons]> {
+        self.firstLayerObjSliceByVolume.iter().find(|slices| slices.volume_id == volume_id).map(|slices| &slices.slices[..])
+    }
+
+    /// PrintObject.cpp 1964-2022 (7aff212) `void PrintObject::build_part_limited_transparent()`
+    fn build_part_limited_transparent(&mut self, print: &Print) {
+        for layer in &mut self.m_layers {
+            layer.part_limited_transparent.clear();
+        }
+        if cfg_floats(print.config(), "filament_diameter").len() <= 1 || !self.is_mm_painted(print) {
+            return;
+        }
+        let parts: Vec<(ObjectID, bool)> = {
+            let volumes = self.model_object(print).volumes.iter().filter(|volume| volume.is_model_part());
+            volumes.map(|volume| (volume.id(), self.limits_color_penetration(print, volume))).collect()
+        };
+        let num_layers = self.m_layers.len();
+        if num_layers == 0 || !parts.iter().any(|(_, limited)| *limited) {
+            return;
+        }
+        // Union of part-limited parts / of all other model parts per layer, and the area a limited
+        // part covers with its own material continuing one layer up. The self coverage is
+        // paired per volume, so one limited part never "self-covers" another below it.
+        let mut limited_slices = vec![ExPolygons::new(); num_layers];
+        let mut non_limited_slices = vec![ExPolygons::new(); num_layers];
+        let mut self_coverage_slices = vec![ExPolygons::new(); num_layers];
+        for (id, limited) in parts {
+            let Some(slices) = self.find_part_slices(id) else { continue };
+            let layer_limit = num_layers.min(slices.len());
+            for i in 0..layer_limit {
+                (if limited { &mut limited_slices } else { &mut non_limited_slices })[i].extend(slices[i].iter().cloned());
+                if limited && i + 1 < layer_limit && !slices[i].is_empty() && !slices[i + 1].is_empty() {
+                    self_coverage_slices[i].extend(cu::intersection_clib(&slices[i + 1], &slices[i]));
+                }
+            }
+        }
+        for layer_slices in [&mut limited_slices, &mut non_limited_slices, &mut self_coverage_slices].into_iter().flatten() {
+            if layer_slices.len() > 1 {
+                *layer_slices = crate::perimeter_generator::pgcu::union_ex(&crate::geometry::to_polygons(layer_slices));
+            }
+        }
+        // Transparent above layer i: covered by limited parts only -- not by other parts,
+        // and not by a limited part's own material continuing into layer i.
+        for i in 0..num_layers - 1 {
+            if limited_slices[i + 1].is_empty() {
+                continue;
+            }
+            let mut transparent = cu::difference_clib(&limited_slices[i + 1], &non_limited_slices[i + 1]);
+            if !self_coverage_slices[i].is_empty() {
+                transparent = cu::difference_clib(&transparent, &self_coverage_slices[i]);
+            }
+            self.m_layers[i].part_limited_transparent = transparent;
+        }
+    }
+
     /// PrintObjectSlice.cpp:2449-2477 `double PrintObject::support_shrinkage_scale() const`
     pub fn support_shrinkage_scale(&self, print: &Print) -> f64 {
         if self.num_printing_regions() == 0 {

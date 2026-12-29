@@ -111,6 +111,12 @@ pub struct Simplify {
     pub keep_paint: bool,
 }
 
+impl Default for Simplify {
+    fn default() -> Self {
+        Self { level: String::new(), ratio: -1., triangles: -1, objects: Vec::new(), objects_given: false, keep_paint: false }
+    }
+}
+
 impl Default for CliOptions {
     fn default() -> Self {
         Self {
@@ -151,7 +157,7 @@ impl Default for CliOptions {
             user_presets: Vec::new(),
             preset_switch: false,
             export_3mf: String::new(),
-            simplify: Simplify { level: String::new(), ratio: -1., triangles: -1, objects: Vec::new(), objects_given: false, keep_paint: false },
+            simplify: Simplify::default(),
             replace_filaments: Vec::new(),
         }
     }
