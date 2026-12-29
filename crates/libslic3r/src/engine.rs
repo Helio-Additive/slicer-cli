@@ -51,6 +51,8 @@ pub struct ProjectReader {
     pub fuzzy_skin_attributes: &'static [&'static str],
     /// The mesh of a text part is centered as every other part's is.
     pub centers_text_parts: bool,
+    /// The shift of a mesh that several parts share goes through the turn and scale of each part's component.
+    pub shared_mesh_shift_by_component: bool,
     /// The parts state the text and the shape they were embossed from as PrusaSlicer's projects do (`slic3rpe:text`).
     pub text_configurations: bool,
     /// The objects state whether they drop to the bed.
@@ -79,6 +81,7 @@ impl ProjectReader {
         layer_heights_format_version: false,
         fuzzy_skin_attributes: &["paint_fuzzy_skin"],
         centers_text_parts: false,
+        shared_mesh_shift_by_component: false,
         text_configurations: false,
         auto_drop: false,
         cad_recipe: false,

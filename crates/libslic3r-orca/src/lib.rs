@@ -715,6 +715,8 @@ impl Engine for OrcaSlicer {
             settings_of_every_file: true,
             other_layers_end_below_int_max: false,
             centers_text_parts: true,
+            // bbs_3mf.cpp 5377-5383.
+            shared_mesh_shift_by_component: true,
             text_configurations: true,
             auto_drop: true,
             cad_recipe: true,

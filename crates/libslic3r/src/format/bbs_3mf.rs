@@ -7975,12 +7975,19 @@ impl _BBS_3MF_Importer {
 
             //set transform from 3mf
             let comp_transformatino = Transformation::from_transform(sub_comp.transform);
+            let turn = comp_transformatino.get_matrix_no_offset();
             let t = comp_transformatino * volume.get_transformation().clone();
             volume.set_transformation(&t);
             if shared_volume.is_some() {
                 let shift = volume.mesh().get_init_shift();
                 if !vec3d_is_approx(&shift, &Vec3d::zeros()) {
-                    volume.translate(&shift);
+                    // OrcaSlicer 2.5 takes the shift through the turn and scale of the component, as on the mesh's first
+                    // use (bbs_3mf.cpp 5380-5382); Bambu Studio and Snapmaker Orca add it as it is.
+                    if crate::engine::engine().project_reader().shared_mesh_shift_by_component && crate::faithful_gate("SHARED_MESH_SHIFT_BY_COMPONENT") {
+                        volume.translate(&crate::model::eigen_transform_point(&turn, &shift));
+                    } else {
+                        volume.translate(&shift);
+                    }
                 }
             }
 

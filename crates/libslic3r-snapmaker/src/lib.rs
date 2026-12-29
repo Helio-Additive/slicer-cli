@@ -758,6 +758,8 @@ impl Engine for SnapmakerOrca {
             layer_heights_format_version: true,
             fuzzy_skin_attributes: &["paint_fuzzy_skin", "paint_fuzzy"],
             centers_text_parts: true,
+            // bbs_3mf.cpp 4872-4877: the shift is added as it is.
+            shared_mesh_shift_by_component: false,
             text_configurations: true,
             auto_drop: false,
             cad_recipe: false,
