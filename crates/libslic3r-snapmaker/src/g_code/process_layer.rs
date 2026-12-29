@@ -1165,7 +1165,14 @@ impl<'a> GCode<'a> {
                         if let Some(layer) = self.m_layer {
                             // GCode.cpp 7054-7059 (2.4.3): once for a layer that is printed several times in a row. Upstream
                             // calls that the same; it is not, as the boundary is that of the first path around it.
-                            let printed = Some((inst.object_idx, std::ptr::from_ref(layer)));
+                            // A print object that is the same as an earlier one has that one's very layers (Print.cpp,
+                            // `copy_layers_from_shared_object`); gate AVOID_CROSSING_SHARED_LAYERS (`=0`: each has its own).
+                            let object = if libslic3r::faithful_gate("AVOID_CROSSING_SHARED_LAYERS") {
+                                print.live.object_of_layers(inst.object_idx)
+                            } else {
+                                inst.object_idx
+                            };
+                            let printed = Some((object, layer_to_print.object_layer.is_none(), layer.print_z.to_bits()));
                             if !crate::pin_4e2cec3!("AVOID_CROSSING") || self.m_avoid_crossing_last_init_layer != printed {
                                 self.m_avoid_crossing_perimeters.init_layer(print, layer, inst.object_idx);
                                 self.m_avoid_crossing_last_init_layer = printed;

@@ -217,8 +217,9 @@ pub struct GCode<'a> {
     m_ooze_prevention: OozePrevention,
     pub(crate) m_wipe: Wipe,
     pub(crate) m_avoid_crossing_perimeters: AvoidCrossingPerimeters,
-    /// GCode.hpp:617 `const Layer* m_avoid_crossing_last_init_layer`, with the object the layer is of.
-    pub(crate) m_avoid_crossing_last_init_layer: Option<(usize, *const Layer)>,
+    /// GCode.hpp:617 `const Layer* m_avoid_crossing_last_init_layer`: the object the layer is of, whether it is a support
+    /// layer, and the bits of its `print_z`.
+    pub(crate) m_avoid_crossing_last_init_layer: Option<(usize, bool, u64)>,
     m_retract_when_crossing_perimeters: RetractWhenCrossingPerimeters<'a>,
     m_enable_loop_clipping: bool,
     /// resonance avoidance
