@@ -1071,7 +1071,9 @@ impl ConflictChecker {
         // ConflictChecker.cpp:295 `bool   overlap  = l1._line.overlap(l2._line, overlap_length);`
         // The crate's `Line::overlap` returns Option<CoordF> (length) instead of
         // a bool + out-param; None means no overlap.
-        let overlap_opt = l1.line.overlap(&l2.line);
+        // Snapmaker Orca does not ask for it (gate CONFLICT_CHECK_OVERLAP_BY_ENGINE).
+        let overlaps = !crate::faithful_gate("CONFLICT_CHECK_OVERLAP_BY_ENGINE") || crate::engine::engine().conflict_check_overlapping_lines();
+        let overlap_opt = if overlaps { l1.line.overlap(&l2.line) } else { None };
         let overlap = overlap_opt.is_some();
         let overlap_length = overlap_opt.unwrap_or(0.0);
         // ConflictChecker.cpp:296 `if (overlap && overlap_length > scaled(OTHER_THRESHOLD)) return std::make_optional<ConflictComputeResult>(l1._id, l2._id);`

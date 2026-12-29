@@ -23,7 +23,7 @@ use libslic3r::mutable_polygon::remove_duplicates_expolygons;
 use libslic3r::normal_utils::{indexed_triangle_set, Vec3f};
 use libslic3r::print_object::PrintObject;
 use libslic3r::support::tree_support::expolygons_simplify;
-use libslic3r::triangle_mesh_slicer::{slice_mesh_at_z_transformed, slice_mesh_slabs_trafo, transform_mesh_vertices_for_slicing};
+use libslic3r::triangle_mesh_slicer::{slice_mesh_at_z_transformed, MeshSlicingParams, SliceMesh, slice_mesh_slabs_trafo, transform_mesh_vertices_for_slicing};
 use libslic3r::{Error, Result};
 
 /// `scaled<float>(double)`
@@ -424,7 +424,14 @@ fn project_on_surfaces(painted: &indexed_triangle_set, zs: &[f32], volume_trafo:
     let mut zs_sinking = vec![0f32];
     zs_sinking.extend_from_slice(zs);
     let (mut top, mut bottom) = slabs(&zs_sinking);
-    let bottom_slice = slice_mesh_at_z_transformed(painted, &vertices_transformed, zs[0]);
+    // MeshSlicingParams slicing_params; slicing_params.trafo = volume_trafo; the slicer leaves the junctions of coplanar
+    // triangles out where the engine's does.
+    let slicing_params = MeshSlicingParams { frame_trafo: Some(*volume_trafo), ..Default::default() };
+    let bottom_slice = if libslic3r::faithful_gate("PAINT_SINKING_BOTTOM_SLICER") {
+        painted.slice_mesh((zs[0], &slicing_params))
+    } else {
+        slice_mesh_at_z_transformed(painted, &vertices_transformed, zs[0])
+    };
     if want_top {
         top.remove(0);
     }

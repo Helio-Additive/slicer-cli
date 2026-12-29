@@ -1289,6 +1289,11 @@ impl Engine for OrcaSlicer {
         false
     }
 
+    /// ConflictChecker.cpp 331-333
+    fn conflict_check_overlapping_lines(&self) -> bool {
+        true
+    }
+
     fn shared_objects_have_same_layer_heights(&self) -> bool {
         // Print.cpp 3384-3435
         true

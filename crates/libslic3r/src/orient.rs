@@ -444,8 +444,9 @@ pub struct OrientRules {
     /// `OrientParams::ASCENT` and `OrientParams::overhang_angle` as they are initialized.
     pub ascent: f32,
     pub overhang_angle: f32,
-    /// `overhang_areas` is evaluated before it is summed, so its sum runs over packets.
-    pub overhang_evaluated: bool,
+    /// The conditions of the bottom areas and `overhang_areas` are evaluated (`.eval()`) before they are used: a `select`
+    /// on a plain array of booleans has no packets, the sum over plain `overhang_areas` has.
+    pub areas_evaluated: bool,
     /// Every line of the log goes to the standard output too.
     pub prints: bool,
     /// The cooling weights are those of the orientation chosen, not of the first one.
@@ -459,7 +460,7 @@ impl OrientRules {
         object_area_params: true,
         ascent: -0.86602540378,
         overhang_angle: 30.,
-        overhang_evaluated: false,
+        areas_evaluated: false,
         prints: false,
         cooling_of_the_chosen: false,
     };
@@ -469,7 +470,7 @@ impl OrientRules {
         object_area_params: false,
         ascent: -0.5,
         overhang_angle: 60.,
-        overhang_evaluated: true,
+        areas_evaluated: true,
         prints: true,
         cooling_of_the_chosen: true,
     };
@@ -1186,8 +1187,12 @@ impl AutoOrienter {
             }
             r
         };
-        let s1 = redux_sum(n, |i| if bottom_condition(i) { self.areas[i] } else { 0.0 });
-        let s2 = redux_sum(n, |i| if bottom_condition_2nd(i) { self.areas[i] } else { 0.0 });
+        // OrcaSlicer (Orient.cpp 412-434, 464) and Snapmaker Orca (385-407, 437): the conditions are arrays of booleans
+        // already, which `Select` cannot take in packets, and `overhang_areas` is a plain array, which has them.
+        let evaluated = crate::engine::engine().orient_rules().areas_evaluated && crate::faithful_gate("ORIENT_SUMS_OF_EVALUATED_AREAS");
+        let select_sum = |len: usize, f: &dyn Fn(usize) -> f32| if evaluated { seq_sum_n(len, f) } else { redux_sum(len, f) };
+        let s1 = select_sum(n, &|i| if bottom_condition(i) { self.areas[i] } else { 0.0 });
+        let s2 = select_sum(n, &|i| if bottom_condition_2nd(i) { self.areas[i] } else { 0.0 });
         costs.bottom = (s1 as f64 * 0.5 + s2 as f64) as f32;
 
         // filter overhang
@@ -1216,15 +1221,16 @@ impl AutoOrienter {
             (if 0.0 < d { 0.0 } else { d }).abs()
         };
         if min_volume {
-            costs.overhang = seq_sum_n(n, &|i| ((self.z_mean[i] - total_min_z) * overhang_area(i)) * inner(i));
+            let volume = |i: usize| ((self.z_mean[i] - total_min_z) * overhang_area(i)) * inner(i);
+            costs.overhang = if evaluated { redux_sum(n, volume) } else { seq_sum_n(n, &volume) };
         } else {
             let area = |i: usize| overhang_area(i).abs();
-            costs.overhang = if crate::engine::engine().orient_rules().overhang_evaluated { redux_sum(n, area) } else { seq_sum_n(n, &area) };
+            costs.overhang = if crate::engine::engine().orient_rules().areas_evaluated { redux_sum(n, area) } else { seq_sum_n(n, &area) };
         }
         // contour perimeter: the simple way
         costs.contour = 4.0 * costs.bottom.sqrt();
         // bottom of convex hull
-        costs.bottom_hull = redux_sum(self.z_max_hull.len(), |i| if bottom_condition_hull(i) { self.areas_hull[i] } else { 0.0 });
+        costs.bottom_hull = select_sum(self.z_max_hull.len(), &|i| if bottom_condition_hull(i) { self.areas_hull[i] } else { 0.0 });
         // low angle faces
         let laf_limit = total_min_z + p.first_lay_h;
         costs.area_laf = redux_sum(n, |i| {
@@ -1564,12 +1570,18 @@ impl AutoOrienter {
             let mut cost_items = self.get_features(orientation, self.params.min_volume, bbox_area, bbox_radius, volume);
             let unprintability = self.target_function(&mut cost_items, self.params.min_volume);
             if crate::probe_enabled("ORIENT_PROCESS_PROBE") {
+                let h = f32::to_bits;
                 eprintln!(
-                    "ORIENT_PROCESS_PROBE cand {i} {:08x} {:08x} {:08x} {:08x}",
-                    orientation.x.to_bits(),
-                    orientation.y.to_bits(),
-                    orientation.z.to_bits(),
-                    unprintability.to_bits()
+                    "ORI {i} {:08x} {:08x} {:08x} ov {:08x} bo {:08x} hu {:08x} co {:08x} laf {:08x} un {:08x}",
+                    h(orientation.x),
+                    h(orientation.y),
+                    h(orientation.z),
+                    h(cost_items.overhang),
+                    h(cost_items.bottom),
+                    h(cost_items.bottom_hull),
+                    h(cost_items.contour),
+                    h(cost_items.area_laf),
+                    h(unprintability)
                 );
             }
             log_line(|| format!("orientation:{}, cost:{}", row_text(&orientation, 4), cost_items.field_values()));
