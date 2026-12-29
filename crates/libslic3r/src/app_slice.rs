@@ -8959,6 +8959,19 @@ fn exact_elements(opt: &dyn crate::config::ConfigOption) -> Option<Vec<String>> 
     Some(texts)
 }
 
+/// Whether the file's `name` is an older name of the option `key` (PrintConfig.cpp 8306-8494 `handle_legacy`). The C++
+/// has one configuration, where the old name is gone once the file is read; settings that kept it beside the option would
+/// give the file's value again.
+fn is_former_name_of(name: &str, value: &serde_json::Value, key: &str) -> bool {
+    if name == key {
+        return false;
+    }
+    let mut opt_key = name.to_owned();
+    let mut text = value.as_str().unwrap_or_default().to_owned();
+    crate::print_config::config_def::PrintConfigDef::handle_legacy(&mut opt_key, &mut text);
+    opt_key == key
+}
+
 /// The options of `cfg` that are not those of `loaded` back into the settings, in the settings' own form.
 pub(crate) fn write_changed_settings(settings: &mut serde_json::Value, loaded: &DynamicPrintConfig, cfg: &DynamicPrintConfig) {
     use crate::config::{ConfigBase, ConfigOptionResolver};
@@ -8986,6 +8999,9 @@ pub(crate) fn write_changed_settings(settings: &mut serde_json::Value, loaded: &
         // Diagnostic only (ENGINE_SETTINGS_PROBE=1): the keys the steps changed.
         if crate::probe_enabled("ENGINE_SETTINGS_PROBE") {
             eprintln!("ENGINE_SETTINGS key={} before={:?} after={}", key, map.get(&key), value);
+        }
+        if crate::faithful_gate("SETTINGS_FORMER_NAMES_DROPPED") {
+            map.retain(|name, former| !is_former_name_of(name, former, &key));
         }
         map.insert(key, value);
     }
