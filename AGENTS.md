@@ -217,13 +217,16 @@ bash tests/test_filament_map_flag.sh build/slicer_cli        # engine read from 
 python3 tests/test_official_cli_parity.py build/slicer_cli   # any build; reads references/
 ```
 
-The package tests take the packaged programs, from the `Package` job (macOS and
-Windows) and the `Package - Linux-x86_64` and `Package - Linux-arm64` jobs. Linux keeps them in `bin/` (step
-`Assemble and validate Linux package`); macOS (step `Assemble + validate package
-(macOS arm64)`) and Windows (step `Assemble + validate package (Windows x86_64)`)
-put them at the package root, with `.exe` on Windows:
+The package tests take the packaged programs. The `Package` jobs build, check and
+upload each package; the `Package tests` jobs then unpack it and run
+`tests/run-package-tests.sh`, one job per group (`slice-path`, `projects`,
+`presets`) and system. A new package test goes into one group there. A release
+waits for all of them. Linux keeps the programs in `bin/`; macOS and Windows put
+them at the package root, with `.exe` on Windows:
 
 ```sh
+# one group of the tests below, as CI runs it
+bash tests/run-package-tests.sh slice-path|projects|presets <package root>
 # every OS, the first two programs, in that order
 bash tests/test-complete-slice-path.sh <slicer_cli> <slicer_cli-orcaslicer>
 # macOS and Windows; the second and third programs are optional

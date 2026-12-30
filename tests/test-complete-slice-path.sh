@@ -4191,6 +4191,11 @@ for e in bambu orca; do
 done
 echo "PASS: named filament presets keep each filament's own values on a two-extruder printer (both engines)"
 
+# Three scripts of their own, run here too. SLICE_PATH_ONLY=1 leaves them out:
+# tests/run-package-tests.sh sets it, and runs them in its projects group.
+if [ "${SLICE_PATH_ONLY:-0}" = 1 ]; then
+    echo "SKIP: test-pr35-findings.sh, test_refusal_sentences.sh and test-product-invariants.sh run by themselves"
+else
 # The PR #35 findings F1-F10 (and F7o), each a check of what the official
 # command line does, on both engines: tests/test-pr35-findings.sh runs every
 # block and lists each result.
@@ -4218,6 +4223,7 @@ if bash "$SCRIPT_DIR/test-product-invariants.sh" "$B" "$O" > invariants.log 2>&1
 else
     cat invariants.log
     fail "product invariants (tests/test-product-invariants.sh)"
+fi
 fi
 
 # --pipe (Linux only): one JSON line per progress step into the named pipe.
