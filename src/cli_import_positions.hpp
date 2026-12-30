@@ -9,7 +9,7 @@ namespace Slic3r { class Model; class DynamicPrintConfig; }
 namespace slicer_cli {
 
 /// --import-positions FILE (slicer_cli only; Bambu Studio 2.9.2): the
-/// instance places a desktop arrange exported, laid over a Bambu Studio
+/// instance places of a positions file, laid over a Bambu Studio
 /// project instead of the transforms and the arrange (BambuStudio.cpp
 /// 2508-2534, 5536-5557, 5929, 7044-7046 at 7aff212;
 /// slic3r/GUI/PositionConfigImport.cpp 12-158). The checks come first: a
